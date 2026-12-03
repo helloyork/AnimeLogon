@@ -18,6 +18,7 @@
 #include "animelogon/scenegraph.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/websettings.h"
 
@@ -61,6 +62,8 @@ public:
     virtual std::vector<animelogon::files::File> Fonts() const { return animelogon::files::Fonts(); }
     // How each plugin's program last ended on the logon screen (plugin.h ReadRuns).
     virtual std::map<std::wstring, animelogon::plugin::Run> PluginRuns() const { return animelogon::plugin::ReadRuns(); }
+    // How scenes and web wallpapers have fared on the logon screen (wallhealth.h Read).
+    virtual std::map<std::wstring, animelogon::wallhealth::Entry> WallpaperHealth() const { return animelogon::wallhealth::Read(); }
 };
 const Stores &DiskStores();
 

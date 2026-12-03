@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
+  ArrowClockwise16Regular,
   Dismiss16Regular,
   Play16Regular,
   Stop16Regular,
@@ -31,7 +32,7 @@ import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, openFeed, partsOn, select, setState, showSoundSettings, useStore } from '../store';
-import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting } from '../types';
+import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting, WallpaperHealth } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
@@ -433,6 +434,25 @@ function InteractiveField({ on }: { on: boolean }) {
   );
 }
 
+// A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
+// lock or three in a row, when and why; once it shows only its still picture, a way to have the next
+// lock try it again (the administrator's prompt, --retry-wallpaper).
+function HealthNote({ id, health }: { id: string; health: WallpaperHealth }) {
+  const when = health.when.replace('T', ' ').slice(0, 16);
+  const detail = [when, health.why].filter(Boolean).join(' · ');
+  return (
+    <div className="ihealth">
+      <p className="warn"><Warning16Regular />{health.stopped ? tr('inspector.health.stopped') : tr('inspector.health.failed', { n: health.failures })}</p>
+      {detail && <p className="t-cap selectable">{detail}</p>}
+      {health.stopped && (
+        <div className="adds">
+          <Button size="sm" variant="ghost" icon={<ArrowClockwise16Regular />} onClick={() => send('retryWallpaper', { id })}>{tr('inspector.health.retry')}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Overview() {
   const s = useStore();
   const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'music', 'greeting']);
@@ -456,6 +476,7 @@ function Overview() {
           {/* A plugin's theme keeps its plugin (app/src/library.h PluginOf). */}
           {!t.plugin && <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>}
         </div>
+        {wp.health && <HealthNote id={wp.ref} health={wp.health} />}
         {wp.kind !== 'none' && (
           <div className="props">
             {(wp.kind === 'video' || wp.kind === 'image') && (

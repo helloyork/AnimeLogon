@@ -15,6 +15,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
@@ -88,6 +89,8 @@ public:
     std::map<std::wstring, files::File> media;  // the library's pictures and videos
 
     std::map<std::wstring, plugin::Run> PluginRuns() const override { return runs; }
+    std::map<std::wstring, wallhealth::Entry> health;  // scene-health.ini
+    std::map<std::wstring, wallhealth::Entry> WallpaperHealth() const override { return health; }
 
     bool LoadFile(const std::wstring &id, files::File *out) const override {
         const auto it = files.find(id);
@@ -420,6 +423,24 @@ TEST(AppOffersAWebWallpapersSettings) {
         if (lib[L"themes"][i][L"id"].Str() == kThemeT) interactive = lib[L"themes"][i][L"interactive"].Bool();
     CHECK(interactive);
     CHECK(library.SetInteractive(false) && !library.settings().OverridesFor(kThemeT).wallpaperInteractive.has_value());
+
+    // How it fared on the logon screen: nothing while it never failed, then how often and why, and
+    // whether it is stopped.
+    const auto health = [&] {
+        json::Writer w;
+        library.WriteOpen(w);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        return v[L"wallpaper"][L"health"];
+    };
+    CHECK(health().IsNull());
+    stores.health[kWallpaperX] = {1, false, L"2026-12-03T09:30:00", L"web.exe reached its memory limit"};
+    CHECK(health()[L"failures"].Num() == 1 && !health()[L"stopped"].Bool() && health()[L"when"].Str() == L"2026-12-03T09:30:00" &&
+          health()[L"why"].Str() == L"web.exe reached its memory limit");
+    stores.health[kWallpaperX].failures = 3;
+    CHECK(health()[L"stopped"].Bool());
+    stores.health[kWallpaperX].failures = 0;
+    CHECK(health().IsNull());
     // A theme brought in to take clicks.
     library.MakeInteractive(kThemeU);
     CHECK(library.settings().OverridesFor(kThemeU).wallpaperInteractive == true);

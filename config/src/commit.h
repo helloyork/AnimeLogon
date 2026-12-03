@@ -19,6 +19,9 @@
 //   --switch-on, --switch-off        turn the logon screen overlay on or off
 //   --lock-feed, --unlock-feed       lock the Feed page, so that the settings app opens it only
 //                                    with an administrator's rights, or unlock it
+//   --retry-wallpaper <id>           let the logon screen try a scene or web wallpaper again that it
+//                                    stopped after failing on locks in a row: its failures in
+//                                    scene-health.ini (animelogon/wallhealth.h) are forgotten
 //
 // <dir> is an import directory (store::IsImportDir). One command line may hold several
 // commands one after another, so that one prompt covers, for example, removing a theme together

@@ -31,7 +31,9 @@ with the distribution's `LICENSE.txt` and `CREDITS.html` (Chromium's third-party
 ## Updating
 
 AnimeLogon follows CEF's long-term support branch: a newer build of the same branch keeps the API,
-so an update within it changes only the version and hashes.
+so an update within it changes only the version and hashes. When Chromium fixes a high-severity flaw
+that is being exploited in the wild, a release with a CEF build that has the fix comes out within two
+weeks; otherwise CEF is updated with feature releases.
 
 1. Take the new minimal distribution of both architectures; note each archive's SHA-256.
 2. Replace `include/`, `libcef_dll/` and `LICENSE` from the x64 one.
@@ -40,3 +42,21 @@ so an update within it changes only the version and hashes.
 4. Change the version and both hashes in `cmake/CefRuntime.cmake` and the version above.
 5. Check that web.exe still finds every pipe it makes (`web/src/pipes.cpp`): run the web wallpaper
    tests, which play sound inside the sandbox, where a pipe in the global namespace is refused.
+6. Build the installer with the runtime (`-DANIMELOGON_WEB_RUNTIME=ON`) and try it on a test machine
+   (a virtual machine will do; there Chromium draws without the graphics card), with sound turned on
+   in the settings. The logon screen writes to `%ProgramData%\AnimeLogon\logs\overlay.log`, the
+   settings app to `%LocalAppData%\AnimeLogon\app.log`:
+   - Import a web wallpaper as a folder. The import draws its still picture in the sandbox, and
+     app.log says `import: web trial ... after N ms, N frame(s)` with no reason after the frames.
+     Make a theme of it the one in use.
+   - Restart, and look at the logon screen before signing in; then sign in and lock. Each time the page
+     comes in over its still picture: `web: <id> starts at WxH ...`, then `web: <id> shows its page
+     N ms after it started` (a few seconds on the first start after the update, under a second after
+     that), and when the screen goes, `web: <id> drew N frame(s) this lock`. The sandbox line
+     `web: AppContainer child ...` says the limits it ran under.
+   - A page that plays sound is heard, and the spectrum components move with it.
+   - A page that never draws (a script that loops forever before anything is shown) keeps its still
+     picture: `web: <id> stopped (the page showed nothing within fifteen seconds); its still for this
+     lock, consecutive failures 1`, and the theme page says so.
+   - The installer replaced the runtime: `web\libcef.dll` in the installation folder has the new
+     version, and nothing was left to delete at restart.

@@ -566,6 +566,9 @@
   "inspector.greeting.add": "オーディオ ファイルを追加…",
   "inspector.greeting.add_scene": "シーンから追加",
   "inspector.greeting.reset": "テーマの既定のあいさつに戻す",
+  "inspector.health.failed": "前回のロックで表示できなかったため、静止画のみを表示しました (連続 {n} 回)。次回のロックで再試行し、3 回続けて表示できないとオフになります。",
+  "inspector.health.stopped": "オフ: ロック画面で 3 回続けて表示できなかったため、静止画のみを表示しています。",
+  "inspector.health.retry": "再試行",
   "inspector.music": "BGM",
   "inspector.music.source": "ソース",
   "inspector.music.source.detail": "ロック画面でループ再生します。複数のディスプレイを接続している場合は、メイン ディスプレイのテーマの BGM のみを再生します。",
@@ -1119,6 +1122,8 @@
   "msg.steam.updated": "「{name}」を更新しました",
   "msg.switch_failed": "操作に失敗しました。AnimeLogon がインストールされていること、および管理者権限があることを確認してください。",
   "msg.temp_dir": "一時フォルダー {path} を作成できませんでした。",
+  "msg.wallpaper_retry": "次回のロック時にこの壁紙を再試行します。",
+  "msg.wallpaper_retry_failed": "この壁紙をオンに戻せませんでした。",
   "msg.workshop_missing": "選択した壁紙が見つかりません。Wallpaper Engine から削除された可能性があります。",
   "msg.write_failed": "操作に失敗しました: 保護されたフォルダーに書き込めませんでした。",
 
