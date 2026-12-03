@@ -129,6 +129,12 @@ UINT32 Bitrate(UINT32 width, UINT32 height, double fps);
 // Frames from one IDR picture to the next: one second's worth, as Media Foundation's own encoder
 // has always written.
 UINT32 KeyFrameInterval(UINT32 fpsNum, UINT32 fpsDen);
+// The frame rate a source's frames come at, from their timestamps (100 ns units, in any order: coded
+// order puts B-frames out of order): the commonest gap between neighbours, as a common rate where it
+// is within 0.5 % of one (60000/1001, 24...). False with fewer than 8 frames or no steady gap.
+bool FrameRateFromTimes(std::vector<LONGLONG> times, UINT32 *num, UINT32 *den);
+// Whether two frame rates differ by more than 3 %: by then the one the container gave is wrong.
+bool RatesDiffer(UINT32 aNum, UINT32 aDen, UINT32 bNum, UINT32 bDen);
 // Whether to start on the graphics card.
 bool StartsOnHardware(Path path, bool hasHardwareEncoder);
 // After the graphics card's attempt failed: whether to convert again on the processor. Not after a
