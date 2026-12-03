@@ -564,7 +564,7 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
-                     const data::Snapshot *data, const std::wstring &themeId, const std::vector<std::wstring> *unseen) {
+                     const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen) {
     const size_t dot = only.find(L'.');
     const std::wstring onlyInstance = only.substr(0, dot);
     const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
@@ -585,10 +585,10 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
         SYSTEMTIME now{};
         GetLocalTime(&now);
         const RegionalFormat format = UserFormat();
-        // The battery and what is playing as given, or made up (pictures.h).
+        // The lock screen's data as given, or made up (pictures.h).
         FILETIME utc{};
         GetSystemTimeAsFileTime(&utc);
-        const data::Snapshot sample = data ? *data : data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+        const data::Snapshot sample = lock ? lock->data : data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
         for (size_t s = 0; s < where.size(); ++s) {
             if (!where[s].components) continue;
             RECT r{};
@@ -600,11 +600,14 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                 skin::Skin skin;
                 if (!i.visible || (!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, &skin)) continue;
                 // Only the values the component takes, as the logon screen resolves them; a format 2
-                // component's words written with the clock settings, as it writes them.
+                // component's words written with the clock settings, as it writes them, and its data
+                // read as it is evaluated: the lock screen's, when given (format 1 reads `sample`
+                // where it is drawn, below).
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
-                skin::Resolved resolved = skin::Resolve(skin, values, library_.settings().clock, format);
+                skin::Resolved resolved = lock ? skin::Resolve(skin, values, library_.settings().clock, format, lock->data, lock->user)
+                                               : skin::Resolve(skin, values, library_.settings().clock, format);
                 // The panels the page draws itself: in their places, bounded, but not seen.
                 if (unseen)
                     for (size_t k = 0; k < resolved.panels.size(); ++k) {
@@ -641,6 +644,34 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
     }
     *out = std::move(drawn);
     return true;
+}
+
+data::Snapshot LockSnapshot(const data::Snapshot &read, unsigned known, uint64_t now) {
+    data::Snapshot s = data::Sample(now);
+    if (known & data::kBatteryPart) s.battery = read.battery;
+    if (known & data::kMediaPart) s.media = read.media;
+    if (known & data::kCoverPart) s.cover = read.cover;
+    if (known & data::kSystemPart) s.system = read.system;
+    if (known & data::kWallpaperPart) s.wallpaper = read.wallpaper;
+    if (known & data::kMachinePart) {
+        // The counters and their histories; when Windows started is kBootPart's.
+        const uint64_t bootAt = s.machine.bootAt;
+        const bool restart = s.machine.restart;
+        s.machine = read.machine;
+        s.machine.bootAt = bootAt;
+        s.machine.restart = restart;
+    }
+    if (known & data::kBootPart) {
+        s.machine.bootAt = read.machine.bootAt;
+        s.machine.restart = read.machine.restart;
+    }
+    if (known & data::kNetworkPart) s.network = read.network;
+    if (known & data::kKeyboardPart) s.keyboard = read.keyboard;
+    if (known & data::kPicturePart) s.picture = read.picture;
+    if (known & data::kNotificationsPart) s.notifications = read.notifications;
+    if (known & data::kCalendarPart) s.calendar = read.calendar;
+    if (known & data::kFocusPart) s.focus = read.focus;
+    return s;
 }
 
 void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens) {

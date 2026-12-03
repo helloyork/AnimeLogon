@@ -804,25 +804,28 @@ RegionalFormat OwnFormat() {
 
 // A moment as on a lock screen, now, with the battery and music the previews show: by default with
 // the clock settings as they come in this computer's own format, or with the clock settings `style`
-// in `format`, which is already in their language (FormatFor).
+// in `format`, which is already in their language (FormatFor). With `data`, that in place of the
+// made-up data, and `user` as the person signed in.
 struct Sampled {
     data::Snapshot sample;
     alc::Moment moment;
 
     Sampled() : Sampled(ClockStyle{}, OwnFormat()) {}
-    Sampled(const ClockStyle &style, const RegionalFormat &format) {
+    Sampled(const ClockStyle &style, const RegionalFormat &format, const data::Snapshot *data = nullptr,
+            const std::wstring &user = L"") {
         SYSTEMTIME local{};
         GetLocalTime(&local);
         FILETIME ft{};
         GetSystemTimeAsFileTime(&ft);
         const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
-        sample = data::Sample(utc);
+        sample = data ? *data : data::Sample(utc);
         moment.local = local;
         moment.utc = utc;
         moment.data = &sample;
         moment.style = style;
         moment.format = format;
         moment.locked = true;
+        moment.user = user;
     }
     Sampled(const Sampled &) = delete;
     Sampled &operator=(const Sampled &) = delete;
@@ -2259,6 +2262,13 @@ Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style
     // Its words are written when it is evaluated, not where it is drawn: in the clock settings'
     // style and language from the start, as the logon screen's SkinView evaluates it.
     Sampled now(style, FormatFor(format, style.locale));
+    return Previewed(skin, values, now);
+}
+
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format,
+                 const data::Snapshot &data, const std::wstring &user) {
+    if (!skin.format2) return Resolve(skin, values);
+    Sampled now(style, FormatFor(format, style.locale), &data, user);
     return Previewed(skin, values, now);
 }
 

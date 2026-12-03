@@ -33,6 +33,22 @@ struct Bound {
     float holdX[3]{}, holdY[3]{};
 };
 
+// What the lock-screen preview shows its components besides the clock, as this person's own lock
+// screen would: this computer's data (Host::LockData, made with LockSnapshot) and the name of the
+// person signed in (Session.user).
+struct LockMoment {
+    animelogon::data::Snapshot data;
+    std::wstring user;
+};
+
+// The lock-screen preview's data: the parts of `read` that `known` names (data::Part bits) as this
+// computer gave them, and every other part as previews make it up (data::Sample at `now`, UTC
+// FILETIME ticks), so that a component reading what this computer did not give -- yet, or at all --
+// shows it as it shows anywhere else, rather than nothing. kMachinePart takes the counters and their
+// histories, kBootPart when Windows started and whether a restart waits; kMediaPart takes what plays
+// and kCoverPart its cover.
+animelogon::data::Snapshot LockSnapshot(const animelogon::data::Snapshot &read, unsigned known, uint64_t now);
+
 // What a picture of a theme shows.
 enum class Draw {
     Everything,
@@ -71,15 +87,16 @@ public:
     // The theme as a display of that size shows it. With `screens`, the picture is a wall of
     // displays, as spanning shows it: the wallpaper fitted to all of it, the components drawn on
     // each screen that shows them as on a display of that screen's size. `only`, as
-    // "<instance>.<panel>" (clock.p1), draws that one panel and no other component. Components
-    // that show the battery or what is playing show `data`; without it, made-up values (a battery
-    // part used, a song partway through), so that they can be seen and placed on any machine.
+    // "<instance>.<panel>" (clock.p1), draws that one panel and no other component. With `lock`,
+    // the components show its data and person, format 1 and format 2 alike, as the lock-screen
+    // preview shows them; without it, made-up values (a battery part used, a song partway through),
+    // so that they can be seen and placed on any machine.
     // `unseen` names panels, as "<instance>.p<n>" (a format 2 one by its place among its markup's
     // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
     // (livespectrum.h), which it can still pick and drag by their bounds.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
-               const std::wstring &only = L"", const animelogon::data::Snapshot *data = nullptr,
+               const std::wstring &only = L"", const LockMoment *lock = nullptr,
                const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr);
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of

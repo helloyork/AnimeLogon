@@ -445,6 +445,7 @@ TEST(AppPicturesDrawTheClockAsTheClockSettingsSay) {
     FILETIME utc{};
     GetSystemTimeAsFileTime(&utc);
     const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    const app::LockMoment lockMoment{sample, L""};
     stores.settings = L"theme = " + id + L"\r\n";
     app::Library library(stores);
     app::Pictures pictures(library);
@@ -484,7 +485,7 @@ TEST(AppPicturesDrawTheClockAsTheClockSettingsSay) {
         for (int attempt = 0; attempt < 3 && !compared; ++attempt) {
             SYSTEMTIME before{}, after{};
             GetLocalTime(&before);
-            CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &sample));
+            CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lockMoment));
             GetLocalTime(&after);
             if (before.wMinute != after.wMinute || before.wHour != after.wHour || before.wDay != after.wDay) continue;
             CHECK(locked(before, &lock));
@@ -503,6 +504,209 @@ TEST(AppPicturesDrawTheClockAsTheClockSettingsSay) {
     }
     // And the settings make a difference: no two of these pictures are the same.
     CHECK(drawn.size() == 3 && drawn[0].bgra != drawn[1].bgra && drawn[1].bgra != drawn[2].bgra && drawn[0].bgra != drawn[2].bgra);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+namespace {
+
+// A library of one theme, `id`, made of built-in components, with the built-in wallpaper.
+struct BuiltInThemeStores : app::Stores {
+    struct Store : ThemeStore {
+        std::wstring id;
+        std::string xml;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            return theme == id && theme::Parse(xml, theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    } store;
+    BuiltInThemeStores(const std::wstring &id, std::string xml) {
+        store.id = id;
+        store.xml = std::move(xml);
+    }
+    const ThemeStore &Store() const override { return store; }
+    std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {store.id, L"T", L"", false}}; }
+    std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+    std::vector<ComponentEntry> Components() const override {
+        std::vector<ComponentEntry> all;
+        for (const std::wstring &c : BuiltInComponents()) all.push_back({c, c, L"AnimeLogon", true});
+        return all;
+    }
+    Settings ReadSettings() const override { return ParseSettings(L"theme = " + store.id + L"\r\n"); }
+    bool WriteSettings(const std::wstring &) const override { return true; }
+};
+
+uint64_t UtcNow() {
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    return (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime;
+}
+
+// The pixels of two pictures of one size that tell apart, beyond rounding.
+size_t PixelsApart(const Picture &a, const Picture &b) {
+    if (a.bgra.size() != b.bgra.size()) return SIZE_MAX;
+    size_t apart = 0;
+    for (size_t k = 0; k + 3 < a.bgra.size(); k += 4) {
+        bool differs = false;
+        for (size_t ch = 0; ch < 4; ++ch) differs = differs || std::abs((int)a.bgra[k + ch] - (int)b.bgra[k + ch]) > 12;
+        apart += differs;
+    }
+    return apart;
+}
+
+// The pixels something is drawn on, over nothing.
+size_t PixelsDrawn(const Picture &p) {
+    size_t drawn = 0;
+    for (size_t k = 3; k < p.bgra.size(); k += 4) drawn += p.bgra[k] > 12;
+    return drawn;
+}
+
+// What the lock-screen preview's data is made of on a machine that gave only these: the battery,
+// what plays (nothing, unless the test says), its cover, the keyboard and the account picture --
+// what Host::LockData reads before the machine's own counters and network come in.
+constexpr unsigned kReadAtOnce = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
+
+}  // namespace
+
+// The lock-screen preview draws format 2 components -- every built-in one is -- with the data this
+// computer gives (Host::LockData), as the person's own lock screen would: a battery at 42 % and a
+// song of its own are drawn as the logon screen draws the same placements with the same data, and
+// not as previews make them up.
+TEST(AppLockPreviewDrawsFormat2ComponentsWithThisComputersData) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    BuiltInThemeStores stores(L"c3c3c3c3c3c3c3c3",
+                              "<theme format=\"1\" name=\"L\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                              "<component id=\"battery\" ref=\"battery\"/>"
+                              "<component id=\"media\" ref=\"media\"><set key=\"p1.anchor\" value=\"bottom\"/></component>"
+                              "</theme>");
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    const theme::Theme t = library.Edited(stores.store.id);
+    CHECK(t.components.size() == 2);
+    const uint64_t now = UtcNow();
+    // A battery at 42 % with an hour left, and a song paused partway through (paused, so that where
+    // it has got to does not move while the pictures are drawn).
+    data::Snapshot read;
+    read.battery = {data::BatteryState::Discharging, 42, 3600};
+    read.media.state = data::MediaState::Paused;
+    read.media.title = L"Lock Data Song";
+    read.media.artist = L"The Testers";
+    read.media.app = L"Player";
+    read.media.position = 61.0;
+    read.media.duration = 180.0;
+    read.media.at = now;
+    const app::LockMoment lock{app::LockSnapshot(read, kReadAtOnce, now), L""};
+    CHECK(lock.data.battery.percent == 42 && lock.data.media.title == L"Lock Data Song");
+
+    constexpr UINT W = 640, H = 360;
+    Picture shown, sampled;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lock));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &sampled));
+    // As the logon screen draws the same placements, each evaluated where it is drawn with the data.
+    Picture logon;
+    logon.width = W;
+    logon.height = H;
+    logon.bgra.assign((size_t)W * H * 4, 0);
+    SYSTEMTIME local{};
+    GetLocalTime(&local);
+    SkinPreview preview;
+    for (const theme::Instance &i : t.components) {
+        skin::Skin s;
+        CHECK(library.LoadSkin(i.ref, &s) && s.format2);
+        if (!s.format2) continue;
+        skin::Values values;
+        for (const auto &[key, value] : i.sets)
+            if (skin::Accepts(s, key, value)) values[key] = value;
+        Picture next;
+        CHECK(preview.Render(logon, std::make_shared<const alc::Instance>(s.format2, values), true, library.settings().clock,
+                             app::UserFormat(), local, &next, nullptr, true, &lock.data));
+        logon = std::move(next);
+    }
+    const size_t fromLogon = PixelsApart(shown, logon), fromSample = PixelsApart(shown, sampled);
+    if (fromLogon) std::printf("  %zu pixels apart from the logon screen's\n", fromLogon);
+    CHECK(fromLogon == 0);
+    CHECK(fromSample > 0 && fromSample != SIZE_MAX);
+    // Each component shows its own: drawn alone, each differs from its made-up self.
+    for (const wchar_t *part : {L"battery.p1", L"media.p1"}) {
+        Picture mine, made;
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &mine, nullptr, nullptr, part, &lock));
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &made, nullptr, nullptr, part));
+        CHECK(PixelsDrawn(mine) > 0 && PixelsApart(mine, made) > 0);
+    }
+    // And the battery is what it reads: another level, another picture.
+    app::LockMoment other = lock;
+    other.data.battery.percent = 9;
+    Picture low;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &low, nullptr, nullptr, L"battery.p1", &other));
+    Picture at42;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &at42, nullptr, nullptr, L"battery.p1", &lock));
+    CHECK(PixelsApart(low, at42) > 0);
+    // The person signed in is the lock screen's: the account component writes their name.
+    skin::Skin user;
+    CHECK(BuiltInComponent(L"user", &user));
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    CHECK(skin::Resolve(user, {}, ClockStyle{}, us, lock.data, L"Lock Tester") != skin::Resolve(user, {}, ClockStyle{}, us, lock.data, L""));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// What this computer has not given the lock-screen preview -- the machine's counters and network
+// before they are first read, and the notifications, calendar and focus, which it never reads -- is
+// as previews make it up rather than nothing: components that read it still show something, the
+// same as anywhere else. What it did give is its own, nothing playing included.
+TEST(AppLockPreviewKeepsTheSamplesForWhatThisComputerDidNotGive) {
+    const uint64_t now = UtcNow();
+    const data::Snapshot sample = data::Sample(now);
+    data::Snapshot read;
+    read.battery = {data::BatteryState::Plugged, 100, -1, true};
+    const data::Snapshot s = app::LockSnapshot(read, kReadAtOnce, now);
+    CHECK(s.battery.percent == 100 && s.battery.mains);
+    CHECK(s.media.state == data::MediaState::None && !s.cover.has());  // nothing plays, as read
+    CHECK(s.keyboard.caps == -1 && !s.picture.has());
+    CHECK(s.machine.cpu == sample.machine.cpu && s.machine.cpuHistory == sample.machine.cpuHistory && s.machine.bootAt == sample.machine.bootAt);
+    CHECK(s.network.state == data::NetworkState::Internet && s.network.name == sample.network.name);
+    CHECK(s.notifications.count == sample.notifications.count && s.notifications.latest.size() == sample.notifications.latest.size());
+    CHECK(s.calendar.has && s.calendar.title == sample.calendar.title && s.calendar.start == sample.calendar.start);
+    CHECK(s.focus.active == sample.focus.active && s.focus.dnd == sample.focus.dnd);
+    CHECK(s.system.volume == sample.system.volume && s.wallpaper.volume == sample.wallpaper.volume);
+    // Once read, the machine's own: the counters with kMachinePart, when Windows started with
+    // kBootPart, the network with kNetworkPart -- an empty network included.
+    read.machine.cpu = 0.5f;
+    read.machine.cpuHistory = {0.4f, 0.5f};
+    read.machine.bootAt = now - 3600ull * 10000000ull;
+    read.machine.restart = true;
+    const data::Snapshot counters = app::LockSnapshot(read, kReadAtOnce | data::kMachinePart | data::kNetworkPart, now);
+    CHECK(counters.machine.cpu == 0.5f && counters.machine.cpuHistory.size() == 2);
+    CHECK(counters.machine.bootAt == sample.machine.bootAt && !counters.machine.restart);
+    CHECK(counters.network.state == data::NetworkState::None && counters.network.name.empty());
+    const data::Snapshot boot = app::LockSnapshot(read, kReadAtOnce | data::kBootPart, now);
+    CHECK(boot.machine.bootAt == read.machine.bootAt && boot.machine.restart && boot.machine.cpu == sample.machine.cpu);
+
+    // Drawn: the network, the notifications and the next event, none of which this computer gave,
+    // look as previews make them up -- not as they would with nothing to read.
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    BuiltInThemeStores stores(L"c4c4c4c4c4c4c4c4",
+                              "<theme format=\"1\" name=\"S\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                              "<component id=\"network\" ref=\"network\"><set key=\"p1.anchor\" value=\"top-left\"/></component>"
+                              "<component id=\"notifications\" ref=\"notifications\"><set key=\"p1.anchor\" value=\"left\"/></component>"
+                              "<component id=\"event\" ref=\"next_event\"><set key=\"p1.anchor\" value=\"bottom-right\"/></component>"
+                              "</theme>");
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    const theme::Theme t = library.Edited(stores.store.id);
+    CHECK(t.components.size() == 3);
+    constexpr UINT W = 640, H = 360;
+    const app::LockMoment lock{app::LockSnapshot(read, kReadAtOnce, UtcNow()), L""};
+    const app::LockMoment bare{read, L""};
+    Picture shown, sampled, empty;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lock));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &sampled));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &empty, nullptr, nullptr, L"", &bare));
+    const size_t apart = PixelsApart(shown, sampled);
+    if (apart) std::printf("  %zu pixels apart from the made-up picture\n", apart);
+    CHECK(apart == 0 && PixelsDrawn(shown) > 0);
+    // Which is what the samples are for: with only what was read, they would show less, or nothing.
+    CHECK(PixelsApart(shown, empty) > 0);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
