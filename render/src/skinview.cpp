@@ -877,6 +877,37 @@ void Figure(ID2D1DeviceContext *dc, ID2D1Factory *factory, const skin::Text &tex
     figure->Release();
 }
 
+D2D1_RECT_F Covered(const D2D1_RECT_F &r, const D2D1_MATRIX_3X2_F &m) {
+    float x0 = FLT_MAX, y0 = FLT_MAX, x1 = -FLT_MAX, y1 = -FLT_MAX;
+    for (const D2D1_POINT_2F &p : {D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.top), D2D1::Point2F(r.left, r.bottom),
+                                   D2D1::Point2F(r.right, r.bottom)}) {
+        const float x = p.x * m._11 + p.y * m._21 + m._31, y = p.x * m._12 + p.y * m._22 + m._32;
+        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+    }
+    return D2D1::RectF(x0, y0, x1, y1);
+}
+
+TurnedArea Turned(const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &m) {
+    TurnedArea out;
+    // A turn and a scale alike in both directions: the columns are as long as each other and at
+    // right angles, the second a quarter turn clockwise from the first (no mirroring).
+    const float scale = std::hypot(m._11, m._12);
+    const bool similar = scale > 0.0f && std::fabs(std::hypot(m._21, m._22) - scale) <= 1e-3f * scale &&
+                         std::fabs(m._21 + m._12) <= 1e-3f * scale && std::fabs(m._22 - m._11) <= 1e-3f * scale;
+    if (!similar) {
+        out.area = D2D1::RoundedRect(Covered(area.rect, m), area.radiusX, area.radiusY);
+        return out;
+    }
+    const D2D1_RECT_F &r = area.rect;
+    const float cx = (r.left + r.right) / 2.0f, cy = (r.top + r.bottom) / 2.0f;
+    const float x = cx * m._11 + cy * m._21 + m._31, y = cx * m._12 + cy * m._22 + m._32;
+    const float hw = (r.right - r.left) * scale / 2.0f, hh = (r.bottom - r.top) * scale / 2.0f;
+    out.area = D2D1::RoundedRect(D2D1::RectF(x - hw, y - hh, x + hw, y + hh), area.radiusX * scale, area.radiusY * scale);
+    out.degrees = std::atan2(m._12, m._11) * 180.0f / 3.14159265f;
+    if (std::fabs(out.degrees) < 1e-3f) out.degrees = 0.0f;
+    return out;
+}
+
 }  // namespace parts
 
 float PanelShift(float lo, float hi, float limit) {
@@ -2937,13 +2968,19 @@ std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
         for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
+    // What is not turned is its own frame.
+    for (Bound &b : out)
+        if (b.rotate == 0.0f) b.frame = b.rect;
     return out;
 }
 
-std::vector<D2D1_RECT_F> SkinView::PanelBoxes(size_t slot) const {
-    std::vector<D2D1_RECT_F> out;
+std::vector<SkinView::Bound> SkinView::PanelBoxes(size_t slot) const {
+    std::vector<Bound> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.push_back(b.bounds.empty() ? D2D1_RECT_F{} : b.bounds.front().rect);
+        for (const Built &b : slots_[slot].panels) {
+            out.push_back(b.bounds.empty() ? Bound{} : b.bounds.front());
+            if (out.back().rotate == 0.0f) out.back().frame = out.back().rect;
+        }
     return out;
 }
 
@@ -3085,11 +3122,12 @@ D2D1_RECT_F SkinView::AreaOf(const Built &b, const skin::Panel &panel) const {
         add(x - blur, y - blur, x + (float)size.width + blur, y + (float)size.height + blur);
     }
     if (b.plate) {
-        const D2D1_RECT_F &r = b.plateArea.rect;
+        const D2D1_RECT_F r = parts::Covered(b.plateArea.rect, b.turn);
         add(r.left, r.top, r.right, r.bottom);
     } else if (b.backdrop) {
         const D2D1_ELLIPSE &e = b.backdropArea;
-        add(e.point.x - e.radiusX, e.point.y - e.radiusY, e.point.x + e.radiusX, e.point.y + e.radiusY);
+        const D2D1_RECT_F r = parts::Covered(D2D1::RectF(e.point.x - e.radiusX, e.point.y - e.radiusY, e.point.x + e.radiusX, e.point.y + e.radiusY), b.turn);
+        add(r.left, r.top, r.right, r.bottom);
     }
     return area;
 }
@@ -3105,7 +3143,7 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
         const Built &b = s.panels[i];
         Mirror m;
         if (!b.bounds.empty() &&
-            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.plate, b.plateArea.rect), a, b.px, &m)) {
+            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), a, b.px, &m)) {
             const D2D1_RECT_F r = MirrorArea(drawn_.panels[i].reflection, m);
             a = D2D1::RectF(std::min(a.left, r.left), std::min(a.top, r.top), std::max(a.right, r.right), std::max(a.bottom, r.bottom));
         }
@@ -3168,12 +3206,14 @@ std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
         // As Composite draws them: the boxes' glass, then the ready-made backdrop's.
         for (const Built::Glass &g : b.glasses) {
             const std::wstring filter = FilterText(g.filters, px);
-            if (!filter.empty()) out.push_back({i, g.area, shown, filter});
+            const parts::TurnedArea at = parts::Turned(g.area, g.turn);
+            if (!filter.empty()) out.push_back({i, at.area, at.degrees, shown, filter});
         }
         if (b.glass && b.plate && panel.glass > 0.0f) {
             wchar_t blur[48];
             swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px / 2.0f));
-            out.push_back({i, b.plateArea, shown, blur});
+            const parts::TurnedArea at = parts::Turned(b.plateArea, b.turn);
+            out.push_back({i, at.area, at.degrees, shown, blur});
         }
     }
     return out;
@@ -3280,7 +3320,7 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         float reach = 0.0f;
         std::vector<D2D1_RECT_F> areas;
         for (const Built::Glass &g : b.glasses) {
-            areas.push_back(g.area.rect);
+            areas.push_back(parts::Covered(g.area.rect, g.turn));
             for (const css::Filter &f : g.filters) {
                 if (f.kind == css::Filter::Kind::Blur) reach = std::max(reach, 3.0f * px(f.radius));
                 else if (f.kind == css::Filter::Kind::DropShadow)
@@ -3292,14 +3332,14 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
             std::vector<ComPtr<ID2D1Effect>> chain;
             std::vector<Pane> panes;
             for (const Built::Glass &g : b.glasses)
-                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true)});
+                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true), g.turn});
             Glaze(target, behind.Get(), region, panes, move, shown);
         }
     }
 
     // Glass: what is under the plate, blurred, cut to the plate, under its tint.
     if (b.glass && b.plate && panel.glass > 0.0f) {
-        const D2D1_RECT_U region = glassRegion({b.plateArea.rect}, 3.0f * std::max(0.5f, panel.glass * b.px / 2.0f));
+        const D2D1_RECT_U region = glassRegion({parts::Covered(b.plateArea.rect, b.turn)}, 3.0f * std::max(0.5f, panel.glass * b.px / 2.0f));
         ComPtr<ID2D1Effect> blur;
         if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region); behind && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
             blur->SetInput(0, behind.Get());
@@ -3307,7 +3347,7 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
             blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
             ComPtr<ID2D1Image> made;
             blur->GetOutput(&made);
-            Glaze(target, behind.Get(), region, {{b.plateArea, made}}, move, shown);
+            Glaze(target, behind.Get(), region, {{b.plateArea, made, b.turn}}, move, shown);
         }
     }
 
@@ -3367,7 +3407,7 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
             if (FAILED(dc_->CreateCommandList(&mask))) break;
             dc_->SetTarget(mask.Get());
             dc_->BeginDraw();
-            dc_->SetTransform(move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+            dc_->SetTransform(p.turn * move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
             dc_->FillRoundedRectangle(p.area, white.Get());
             dc_->EndDraw();
             if (FAILED(mask->Close())) break;
@@ -3423,8 +3463,14 @@ void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U
 }
 
 void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
-    if (b.backdrop && b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
-    else if (b.backdrop) dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
+    if (b.backdrop) {
+        D2D1_MATRIX_3X2_F before;
+        dc_->GetTransform(&before);
+        dc_->SetTransform(b.turn * before);
+        if (b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
+        else dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
+        dc_->SetTransform(before);
+    }
     if (b.under) dc_->DrawImage(b.under.Get(), b.at);
     // The text and the spectra each have shadow effects of their own. With elements drawn apart, the
     // text is the panel put together with them as they are now, whose shadows move with them.
@@ -3644,7 +3690,8 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
         return;
     }
     Mirror m;
-    if (b.bounds.empty() || !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.plate, b.plateArea.rect), AreaOf(b, panel), b.px, &m))
+    if (b.bounds.empty() ||
+        !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), AreaOf(b, panel), b.px, &m))
         return;
     // Fading from its strength at the edge to nothing at `fade`, as (1 - d/fade)^1.6, which eases
     // into nothing rather than stopping: an opacity brush along d, in the reflection's frame.
@@ -3766,15 +3813,19 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         dc_->SetTarget(b.live.Get());
         dc_->BeginDraw();
         dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
-        for (const Built::Spectrum &place : b.spectra)
+        for (const Built::Spectrum &place : b.spectra) {
+            dc_->SetTransform(place.world);
             DrawSpectrum(place, place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text], b.px);
+        }
+        dc_->SetTransform(D2D1::IdentityMatrix());
         for (const Built::Ticker &t : b.tickers) {
             // Round and round, with a pause where the words begin and a gap before they come again.
             const float gap = std::max(1.0f, 1.5f * b.px), pause = 1.5f;
             const double cycle = (t.width + gap) / std::max(1.0f, t.speed) + pause;
             const double into = std::fmod(now, cycle);
             const float offset = into < pause ? 0.0f : (float)((into - pause) * t.speed);
-            dc_->PushAxisAlignedClip(t.box, D2D1_ANTIALIAS_MODE_ALIASED);
+            if (t.clip) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), t.clip.Get()), nullptr);
+            else dc_->PushAxisAlignedClip(t.box, D2D1_ANTIALIAS_MODE_ALIASED);
             if (t.paint) {
                 t.paint(-offset);
                 t.paint(-offset + t.width + gap);
@@ -3782,7 +3833,8 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
                 dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset, t.box.top), t.layout.Get(), t.brush.Get());
                 dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset + t.width + gap, t.box.top), t.layout.Get(), t.brush.Get());
             }
-            dc_->PopAxisAlignedClip();
+            if (t.clip) dc_->PopLayer();
+            else dc_->PopAxisAlignedClip();
         }
         for (Built::Movie &m : s.panels[i].movies) {
             const Frameset *set = Frames(m.asset);

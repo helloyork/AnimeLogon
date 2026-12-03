@@ -54,7 +54,6 @@
       <color id="mat_color" label="底色" detail="空白区域为纯色时的颜色。" default="#14161C"/>
     </option>
   </choice>
-  <number id="tilt" label="倾斜" detail="正值顺时针旋转，负值逆时针旋转。" default="-3" min="-8" max="8" step="0.5" unit="degrees"/>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
 
   <animation/>
@@ -123,12 +122,13 @@
 {#if src}
   <div anchor="left"
        size="6"
+       rotate="-3"
        margin="7"
        label="相框"
        extend="animation shadow halo reflection"
        style="opacity: {Settings.opacity}">
     <div class="frame" class:polaroid={polaroid}
-         style="rotate: {Settings.tilt}deg; --paper: {paper}; --margin: {Settings.sheet.margin}rem; --bottom: {Settings.sheet.bottom}rem; --sheet-radius: {Settings.sheet.radius}rem"
+         style="--paper: {paper}; --margin: {Settings.sheet.margin}rem; --bottom: {Settings.sheet.bottom}rem; --sheet-radius: {Settings.sheet.radius}rem"
          style:filter={ring}>
       <div class="window"
            style="width: {w}rem; border-radius: {corner}"
@@ -201,8 +201,6 @@
   <string key="透明">Transparent</string>
   <string key="底色">Background color</string>
   <string key="空白区域为纯色时的颜色。">The color of the empty area when it is a solid color.</string>
-  <string key="倾斜">Tilt</string>
-  <string key="正值顺时针旋转，负值逆时针旋转。">Positive values turn it clockwise, negative values counterclockwise.</string>
   <string key="组件不透明度">Component opacity</string>
   <string key="整个组件的不透明度。">The opacity of the whole component.</string>
   <string key="大小">Size</string>
@@ -268,8 +266,6 @@
   <string key="透明">透明</string>
   <string key="底色">背景色</string>
   <string key="空白区域为纯色时的颜色。">空白部分が単色のときの色です。</string>
-  <string key="倾斜">傾き</string>
-  <string key="正值顺时针旋转，负值逆时针旋转。">正の値で時計回り、負の値で反時計回りに回転します。</string>
   <string key="组件不透明度">コンポーネントの不透明度</string>
   <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
   <string key="大小">サイズ</string>
@@ -335,8 +331,6 @@
   <string key="透明">透明</string>
   <string key="底色">底色</string>
   <string key="空白区域为纯色时的颜色。">空白區域為純色時的顏色。</string>
-  <string key="倾斜">傾斜</string>
-  <string key="正值顺时针旋转，负值逆时针旋转。">正值順時針旋轉，負值逆時針旋轉。</string>
   <string key="组件不透明度">元件不透明度</string>
   <string key="整个组件的不透明度。">整個元件的不透明度。</string>
   <string key="大小">大小</string>

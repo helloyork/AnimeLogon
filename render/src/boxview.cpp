@@ -1621,9 +1621,10 @@ public:
         };
         std::vector<Slide> slides;
         struct Spectrum {
-            D2D1_RECT_F box;
+            D2D1_RECT_F box;  // under `world`
             skin::Text text;
             const skin::Box *source;
+            D2D1_MATRIX_3X2_F world;
         };
         std::vector<Spectrum> spectra;
         struct Movie {
@@ -1637,11 +1638,13 @@ public:
             ComPtr<IDWriteTextLayout> layout;
             float width, speed;
             std::function<void(float)> paint;  // SkinView::Built::Ticker::paint
+            ComPtr<ID2D1Geometry> clip;         // SkinView::Built::Ticker::clip
         };
         std::vector<Ticker> tickers;
         struct Glass {
-            D2D1_ROUNDED_RECT area;
+            D2D1_ROUNDED_RECT area;  // under `world`
             std::vector<css::Filter> filters;
+            D2D1_MATRIX_3X2_F world;
         };
         std::vector<Glass> glasses;
     } found;
@@ -1958,9 +1961,10 @@ private:
         found.presses.push_back({button, rect});
     }
 
+    // Its box as laid out, with how it is turned and moved into the bitmap's pixels, so that glass
+    // under a turned box is turned with it.
     void Glass(const Item &item, const D2D1_MATRIX_3X2_F &world, const float radii[4][2]) {
-        const D2D1_RECT_F at = Bounds(world, item.rect);
-        found.glasses.push_back({D2D1::RoundedRect(at, radii[0][0], radii[0][1]), item.box->style.backdropFilter});
+        found.glasses.push_back({D2D1::RoundedRect(item.rect, radii[0][0], radii[0][1]), item.box->style.backdropFilter, world * base_});
     }
 
     ComPtr<ID2D1Brush> Solid(const D2D1_COLOR_F &c) {
@@ -2388,7 +2392,7 @@ private:
             skin::Text t = *b.item;
             if (t.audio.stops.size() == 1 && t.audio.stops[0].color == 0xFFFFFFFF) t.audio.stops[0].color = s.color.Argb();
             t.opacity = opacity;
-            found.spectra.push_back({Bounds(world, box), t, &b});
+            found.spectra.push_back({box, t, &b, world * base_});
             return;
         }
         if (b.tag == L"input") {
@@ -2646,6 +2650,16 @@ private:
             const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
             Found::Ticker ticker{D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
                                  std::max(1.0f, u_.Px(p.block->marqueeSpeed))};
+            // Turned (in a turned panel, or by CSS): the room's own outline, turned as the words are.
+            if (now._12 != 0.0f || now._21 != 0.0f) {
+                const D2D1_RECT_F room = D2D1::RectF(item.rect.left, item.rect.top - p.trimTop, item.rect.right, item.rect.bottom + p.trimBottom);
+                ComPtr<ID2D1RectangleGeometry> shape;
+                ComPtr<ID2D1TransformedGeometry> turned;
+                if (SUCCEEDED(factory_->CreateRectangleGeometry(room, &shape)) &&
+                    SUCCEEDED(factory_->CreateTransformedGeometry(shape.Get(), now, &turned)))
+                    ticker.clip = turned;
+                ticker.box = parts::Covered(room, now);
+            }
             // Drawn `shift` along its line from where it was laid out: through the transform the still
             // words would be drawn through, their inline backgrounds and what fills their letters with
             // them, faded as they would be, by the groups around them too.
@@ -2886,6 +2900,15 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         for (const auto &f : it.floating) reach(*f.item);
     };
     reach(*laid);
+    // A panel turned as a whole (skin::Panel::rotate) is painted turned about the middle of its box,
+    // so that its words are drawn at their angle rather than turned once drawn; its bitmap then holds
+    // all its ink turned.
+    const D2D1_RECT_F &frame = laid->rect;
+    const D2D1_MATRIX_3X2_F turn =
+        panel.rotate != 0.0f
+            ? D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F((frame.left + frame.right) / 2.0f, (frame.top + frame.bottom) / 2.0f))
+            : D2D1::IdentityMatrix();
+    if (panel.rotate != 0.0f) ink = parts::Covered(ink, turn);
     float shadowReach = 0.05f;
     for (const skin::Shadow &s : panel.shadows) shadowReach = std::max(shadowReach, s.blur * 3.0f + std::max(std::fabs(s.x), std::fabs(s.y)));
     const float pad = std::ceil(u.em * shadowReach) + 2.0f;
@@ -2927,7 +2950,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         dc_->BeginDraw();
         dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
         paint.Pass(pass);
-        paint.Paint(*laid, D2D1::IdentityMatrix(), 1.0f);
+        paint.Paint(*laid, turn, 1.0f);
         dc_->SetTransform(D2D1::IdentityMatrix());
         const HRESULT hr = dc_->EndDraw();
         dc_->SetTarget(nullptr);
@@ -2964,17 +2987,26 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     const float holdX = column == 0 ? box.left : column == 1 ? (box.left + box.right) / 2.0f : box.right;
     const float holdY = row == 0 ? box.top : row == 1 ? (box.top + box.bottom) / 2.0f : box.bottom;
     built.at = D2D1::Point2F(std::floor(anchorX - (offsetX + holdX)), std::floor(anchorY - (offsetY + holdY)));
-    built.at.x += PanelShift(built.at.x + offsetX + box.left, built.at.x + offsetX + box.right, w);
-    built.at.y += PanelShift(built.at.y + offsetY + box.top, built.at.y + offsetY + box.bottom, h);
+    // Kept on the display by all it covers, turned (the box turns about its middle, which stays put).
+    const D2D1_RECT_F covers = parts::Covered(box, turn);
+    built.at.x += PanelShift(built.at.x + offsetX + covers.left, built.at.x + offsetX + covers.right, w);
+    built.at.y += PanelShift(built.at.y + offsetY + covers.top, built.at.y + offsetY + covers.bottom, h);
     built.px = u.em;
     const D2D1_POINT_2F o = D2D1::Point2F(built.at.x + offsetX, built.at.y + offsetY);
     const std::wstring pk = L"p" + std::to_wstring(panel.part > 0 ? panel.part : (int)index + 1);
-    Bound whole{pk, D2D1::RectF(o.x + box.left, o.y + box.top, o.x + box.right, o.y + box.bottom)};
+    Bound whole{pk, D2D1::RectF(o.x + covers.left, o.y + covers.top, o.x + covers.right, o.y + covers.bottom)};
+    whole.frame = D2D1::RectF(o.x + box.left, o.y + box.top, o.x + box.right, o.y + box.bottom);
+    whole.rotate = panel.rotate;
+    // Its anchor holds its box as if it were not turned.
     whole.holds = true;
     for (int c = 0; c < 3; ++c) {
-        whole.holdX[c] = c == 0 ? whole.rect.left : c == 1 ? (whole.rect.left + whole.rect.right) / 2.0f : whole.rect.right;
-        whole.holdY[c] = c == 0 ? whole.rect.top : c == 1 ? (whole.rect.top + whole.rect.bottom) / 2.0f : whole.rect.bottom;
+        whole.holdX[c] = c == 0 ? whole.frame.left : c == 1 ? (whole.frame.left + whole.frame.right) / 2.0f : whole.frame.right;
+        whole.holdY[c] = c == 0 ? whole.frame.top : c == 1 ? (whole.frame.top + whole.frame.bottom) / 2.0f : whole.frame.bottom;
     }
+    // Its backdrop turns with it, about the middle of its box where it is drawn.
+    if (panel.rotate != 0.0f)
+        built.turn = D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F((whole.frame.left + whole.frame.right) / 2.0f,
+                                                                            (whole.frame.top + whole.frame.bottom) / 2.0f));
     built.bounds.push_back(whole);
     // Where it can be pressed and dragged, in the target's pixels.
     for (const auto &p : paint.found.presses)
@@ -3013,6 +3045,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         place.line = kBoxLine;
         place.text = at->second;
         place.box = sp.box;
+        place.world = sp.world;
         place.own = sp.text;
         if (place.audio < spectra_.size() && Brushes(place, sp.text)) built.spectra.push_back(std::move(place));
     }
@@ -3031,13 +3064,14 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         ticker.width = t.width;
         ticker.speed = t.speed;
         ticker.paint = t.paint;
+        ticker.clip = t.clip;
         ticker.keep = tree;
         built.tickers.push_back(std::move(ticker));
     }
     for (const auto &g : paint.found.glasses) {
         Built::Glass glass;
         glass.area = g.area;
-        glass.area.rect = D2D1::RectF(built.at.x + g.area.rect.left, built.at.y + g.area.rect.top, built.at.x + g.area.rect.right, built.at.y + g.area.rect.bottom);
+        glass.turn = g.world * D2D1::Matrix3x2F::Translation(built.at.x, built.at.y);
         glass.filters = g.filters;
         built.glasses.push_back(std::move(glass));
     }

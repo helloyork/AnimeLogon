@@ -36,6 +36,7 @@
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
+#include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
 #include "animelogon/rotation.h"
@@ -389,6 +390,7 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
     w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
+    if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
     w.Member(L"filter", g.filter).EndObject();
 }
 
@@ -1080,6 +1082,12 @@ void Host::SendPreview(int seq) {
             for (float x : b.holdX) w.Number(x);
             for (float y : b.holdY) w.Number(y);
             w.EndArray();
+        }
+        // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
+        // left, top, right and bottom are then all it covers.
+        if (b.rotate != 0.0f) {
+            w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
+            w.Member(L"rotate", (double)b.rotate);
         }
         w.EndObject();
     }
@@ -2020,6 +2028,13 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         files::File f;
         if (library_.stores().LoadFont(path.substr(5), &f)) streamed = f.path;
         type = f.format == L"otf" ? L"font/otf" : f.format == L"ttc" ? L"font/collection" : L"font/ttf";
+    } else if (path.rfind(L"photo/", 0) == 0 && EndsWith(path, L".png")) {
+        // A picture the library keeps for a component's <picture> setting, small, for that setting's row
+        // on the page: photo/<id>.png. The page asks for it by URL rather than finding it in the state it
+        // is sent, which goes out whole after every edit: the row loads its picture once, when it shows
+        // it, and the messages stay the size they were. The page never reads the library itself.
+        body = PictureThumbnail(path.substr(6, path.size() - 10));
+        type = L"image/png";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -2140,7 +2155,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
@@ -2391,6 +2406,8 @@ void Host::OnMessage(const json::Value &m) {
         if (!m[L"key"].Str().empty()) ImportSound(true, m[L"key"].Str());
     } else if (op == L"importFont") {
         ImportFont(instance, m[L"key"].Str());
+    } else if (op == L"importPicture") {
+        ImportPicture(instance, m[L"key"].Str());
     } else if (op == L"removeFont") {
         RemoveFont(m[L"id"].Str());
     } else if (op == L"retryWallpaper") {
@@ -2458,7 +2475,8 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"remove") {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
-        ExportTheme(m[L"theme"].Str());
+        // With `pictures` once the person has said whether the theme's pictures go with it.
+        ExportTheme(m[L"theme"].Str(), m[L"pictures"]);
     } else if (op == L"exportPreview") {
         ExportPreview(m[L"theme"].Str());
     } else if (op == L"switch") {
@@ -3538,6 +3556,69 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
     SendState();
 }
 
+void Host::ImportPicture(const std::wstring &instance, const std::wstring &key) {
+    if (RefuseWhileBusy() || library_.open().empty()) return;
+    // Only a <picture> setting of one of the open theme's instances.
+    const theme::Theme shown = library_.Edited(library_.open());
+    const theme::Instance *placed = shown.Find(instance);
+    skin::Skin skin;
+    const skin::Setting *setting = placed && library_.LoadSkin(placed->ref, &skin) ? skin.Find(key) : nullptr;
+    if (!setting || setting->kind != skin::SettingKind::Picture) return;
+    // The types the wallpaper import takes as pictures (importable.h).
+    const std::wstring path = PickFile(
+        hwnd_,
+        Filters({{i18n::Tr("filter.pictures"), importable::Patterns(importable::kPictures).c_str()}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(),
+        nullptr, false, L"");
+    if (path.empty()) return;
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) {
+        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+        return;
+    }
+    // Decoded here, as the person: a large photo takes a moment, during which the window waits.
+    std::wstring id;
+    const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    const staging::Result r = staging::Picture(path, dir, &id);
+    SetCursor(was);
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        Problem(r.error);
+        return;
+    }
+    if (!library_.RoomForPicture(instance, key, id)) {
+        secure::RemoveTree(dir);
+        ALOG(L"picture: %s would be theme %s's picture number %zu -- refused", r.name.c_str(), library_.open().c_str(),
+             package::kMaxPictures + 1);
+        Problem(i18n::Tr("msg.picture_limit", {{L"n", std::to_wstring(package::kMaxPictures)}}));
+        return;
+    }
+    // Kept by its content: a picture the library has already needs no prompt.
+    files::File known;
+    const int code = library_.stores().LoadPicture(id, &known) ? commit::kOk
+                                                              : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" picture");
+    secure::RemoveTree(dir);
+    if (code == commit::kOk) {
+        ALOG(L"picture: %s is setting %s's %s.%s", r.name.c_str(), library_.open().c_str(), instance.c_str(), key.c_str());
+        Toast(i18n::Tr("msg.picture_set", {{L"name", r.name}}));
+        Edited(library_.SetValue(instance, key, id, 0), false, 0);
+        return;
+    }
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+    else Problem(i18n::Tr("msg.import_write.picture"));
+    SendState();
+}
+
+const std::vector<uint8_t> &Host::PictureThumbnail(const std::wstring &id) {
+    static const std::vector<uint8_t> none;
+    if (!files::IsFileId(id)) return none;
+    if (const auto it = thumbnails_.find(id); it != thumbnails_.end()) return it->second;
+    data::Picture whole;
+    Picture shrunk;  // not `small`, which rpcndr.h defines as a macro
+    if (!files::LoadPicture(id, &whole) || !Thumbnail(whole, kThumbnailSide, &shrunk)) return none;
+    if (thumbnails_.size() >= 64) thumbnails_.clear();
+    return thumbnails_[id] = Png(shrunk);
+}
+
 void Host::RemoveFont(const std::wstring &id) {
     files::File font;
     if (RefuseWhileBusy() || !library_.stores().LoadFont(id, &font)) return;
@@ -3725,11 +3806,25 @@ void Host::RemoveTheme(const std::wstring &id) {
     if (gone && steam_ && !steamShown_.empty()) SendSteamItems();
 }
 
-void Host::ExportTheme(const std::wstring &id) {
+void Host::AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"pictures").Member(L"theme", id).Member(L"count", (int)count);
+    w.Member(L"purpose", purpose).Member(L"op", op).EndObject();
+    Send(w);
+}
+
+void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
     if (RefuseWhileBusy()) return;
     const ThemeEntry *e = library_.Entry(id);
     // A package cannot carry a plugin, which comes only as the .alplugin file it was installed from.
     if (!e || !library_.PluginOf(id).empty()) return;
+    // The pictures the person chose for its components may be their own photos, or someone else's:
+    // whether they go with it is asked each time, and only when the library has any to carry. Without
+    // them their settings go empty in the package (exporter.h).
+    if (!pictures.IsBool()) {
+        if (const size_t kept = library_.PicturesKept(id)) return AskPictures(id, kept, L"export", L"export");
+    }
+    const bool withPictures = pictures.Bool();
     const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;
     const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.theme_export"), L"*.altheme"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(), L"altheme",
                                        true, FileNameFor(name) + L".altheme");
@@ -3743,28 +3838,13 @@ void Host::ExportTheme(const std::wstring &id) {
     exportCancel_ = false;
     exporting_ = true;
     Busy(i18n::Tr("busy.exporting", {{L"name", name}}), -1);
-    ALOG(L"export: %s to %s", id.c_str(), path.c_str());
+    ALOG(L"export: %s to %s%s", id.c_str(), path.c_str(), withPictures ? L", with its pictures" : L"");
     // The theme as it is now: the settings are copied, and the stores are only read.
-    exporter_ = std::thread([this, id, path, settings = library_.settings()] {
+    exporter_ = std::thread([this, id, path, withPictures, settings = library_.settings()] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::wstring error;
-        bool ok = false;
-        // As exporter::Export does it, with a look between gathering the files (the sound encoded
-        // into the video) and packing them, so that a cancel stops there.
-        const std::wstring work = exporter::NewWorkDir();
-        if (work.empty()) {
-            error = i18n::Tr("error.temp_dir");
-        } else {
-            std::vector<package::Item> items;
-            ok = exporter::Build(id, settings, DiskStore(), work, &items, &error);
-            std::wstring why;
-            if (ok && !exportCancel_ && !package::Write(items, path, &why)) {
-                ALOG(L"export: %s", why.c_str());
-                error = i18n::Tr("export.error.write", {{L"path", path}});
-                ok = false;
-            }
-            secure::RemoveTree(work);
-        }
+        // A cancel stops it between gathering the files (the sound encoded into the video) and packing them.
+        bool ok = exporter::Export(id, settings, DiskStore(), path, &error, withPictures, exportCancel_);
         // Cancelled after the archive was written: it is not left there either.
         if (exportCancel_ && ok && DeleteFileW(path.c_str())) ok = false;
         if (SUCCEEDED(co)) CoUninitialize();

@@ -636,7 +636,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                     for (const SkinView::Glass &g : preview_.Glasses()) {
                         const D2D1_RECT_F &a = g.area.rect;
                         glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
-                                            g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter});
+                                            g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate});
                     }
                 if (bounds)
                     for (const SkinView::Bound &b : placed) {
@@ -647,6 +647,8 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                             placedAt.holdX[k] = b.holdX[k] + r.left;
                             placedAt.holdY[k] = b.holdY[k] + r.top;
                         }
+                        placedAt.frame = D2D1::RectF(b.frame.left + r.left, b.frame.top + r.top, b.frame.right + r.left, b.frame.bottom + r.top);
+                        placedAt.rotate = b.rotate;
                         bounds->push_back(placedAt);
                     }
             }
@@ -719,6 +721,34 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
 
 bool PlaceWallpaper(const Picture &still, Scaling fit, UINT width, UINT height, Picture *out, Focus focus) {
     return width && height && still.width && still.height && Place(still, fit, focus, width, height, out);
+}
+
+bool Thumbnail(const data::Picture &picture, UINT maxSide, Picture *out) {
+    if (!picture.has() || !maxSide || picture.bgra->size() < (size_t)picture.width * picture.height * 4) return false;
+    const UINT w0 = (UINT)picture.width, h0 = (UINT)picture.height, longer = std::max(w0, h0);
+    const UINT w = longer <= maxSide ? w0 : std::max(1u, (UINT)std::lround((double)w0 * maxSide / longer));
+    const UINT h = longer <= maxSide ? h0 : std::max(1u, (UINT)std::lround((double)h0 * maxSide / longer));
+    out->width = w;
+    out->height = h;
+    out->bgra.assign((size_t)w * h * 4, 0);
+    const uint8_t *in = picture.bgra->data();
+    for (UINT y = 0; y < h; ++y) {
+        // The source rows and columns this pixel stands for: at least one of each.
+        const UINT top = (UINT)((uint64_t)y * h0 / h), bottom = std::max(top + 1, (UINT)((uint64_t)(y + 1) * h0 / h));
+        for (UINT x = 0; x < w; ++x) {
+            const UINT left = (UINT)((uint64_t)x * w0 / w), right = std::max(left + 1, (UINT)((uint64_t)(x + 1) * w0 / w));
+            uint64_t sum[4] = {};
+            for (UINT sy = top; sy < bottom; ++sy) {
+                const uint8_t *p = in + ((size_t)sy * w0 + left) * 4;
+                for (UINT sx = left; sx < right; ++sx, p += 4)
+                    for (int c = 0; c < 4; ++c) sum[c] += p[c];
+            }
+            const uint64_t n = (uint64_t)(bottom - top) * (right - left);
+            uint8_t *o = &out->bgra[((size_t)y * w + x) * 4];
+            for (int c = 0; c < 4; ++c) o[c] = (uint8_t)((sum[c] + n / 2) / n);
+        }
+    }
+    return true;
 }
 
 std::vector<uint8_t> Bmp(const Picture &picture) {

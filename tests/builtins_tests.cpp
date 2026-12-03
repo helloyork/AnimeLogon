@@ -818,8 +818,8 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
             {cutout, "a cut-out, an instant photo", {}},
             {landscape, "a caption in Chinese", {{L"words", L"去年夏天，海边"}}},
             {landscape, "a caption in English", {{L"words", L"Summer by the sea"}}},
-            {landscape, "turned 8 degrees anticlockwise", {{L"tilt", L"-8"}}},
-            {landscape, "turned 8 degrees clockwise", {{L"tilt", L"8"}}},
+            {landscape, "turned 8 degrees anticlockwise", {{L"p1.rotate", L"-8"}}},
+            {landscape, "turned 8 degrees clockwise", {{L"p1.rotate", L"8"}}},
             {portrait, "whole, over a blurred copy", {{L"shape", L"rounded"}, {L"fit", L"contain"}}},
             {portrait, "whole, over a colour", {{L"shape", L"rounded"}, {L"fit", L"contain"}, {L"mat", L"color"}}},
             {portrait, "whole and round, over nothing", {{L"shape", L"circle"}, {L"fit", L"contain"}, {L"mat", L"none"}}},
@@ -859,7 +859,7 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         auto box = [&](const std::wstring &picture) {
             Picture out;
             std::vector<SkinView::Bound> bounds;
-            const auto instance = std::make_shared<const alc::Instance>(photo.format2, skin::Values{{L"photo", picture}, {L"ratio", L"original"}, {L"tilt", L"0"}});
+            const auto instance = std::make_shared<const alc::Instance>(photo.format2, skin::Values{{L"photo", picture}, {L"ratio", L"original"}, {L"p1.rotate", L"0"}});
             D2D1_RECT_F all{1e9f, 1e9f, -1e9f, -1e9f};
             if (preview.Render(background, instance, true, ClockStyle{}, StandardFormat(L"en-US"), when, &out, &bounds, false, &sample))
                 for (const SkinView::Bound &b : bounds)
@@ -910,7 +910,7 @@ TEST(ThePhotoFramesCaptionTakesTheHanFormsOfOtherWords) {
         auto draw = [&](const wchar_t *words, const wchar_t *locale) {
             Picture out;
             const auto instance = std::make_shared<const alc::Instance>(
-                photo.format2, skin::Values{{L"photo", id}, {L"words", words}, {L"caption.size", L"0.6"}, {L"tilt", L"0"}});
+                photo.format2, skin::Values{{L"photo", id}, {L"words", words}, {L"caption.size", L"0.6"}, {L"p1.rotate", L"0"}});
             if (!preview.Render(background, instance, true, ClockStyle{}, StandardFormat(locale), Day(2026, 11, 27), &out)) return std::vector<uint8_t>{};
             return out.bgra;
         };
