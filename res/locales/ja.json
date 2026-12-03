@@ -75,6 +75,8 @@
   "capability.network.detail": "PC のロック中に次のアドレスに接続します。これらを通じて情報が収集される場合があります:",
   "capability.network_lan": "ローカル ネットワークへのアクセス",
   "capability.network_lan.detail": "PC のロック中にローカル ネットワーク上の次のデバイスに接続します。これらを通じて情報が収集される場合があります:",
+  "capability.network_loopback": "この PC 上のプログラムへのアクセス",
+  "capability.network_loopback.detail": "PC のロック中にこの PC 上のプログラムの次のポートに接続します。これらを通じて情報が収集される場合があります:",
   "capability.network_feed": "ご自身のサーバーへのアクセス",
   "capability.network_feed.detail": "PC のロック中に [コンポーネント データ] ページで入力したアドレスに接続します。これを通じて情報が収集される場合があります:",
   "capability.secret": "アクセス トークン",

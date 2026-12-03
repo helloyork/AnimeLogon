@@ -652,6 +652,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         {"backend", L"runs a background script"},
         {"network", L"connects to the internet:"},
         {"network_lan", L"connects to the local network:"},
+        {"network_loopback", L"connects to programs on this computer:"},
         {"network_feed", L"connects to an address the person fills in:"},
         {"secret", L"uses tokens the person fills in:"},
         {"call", L"may be called by any program in a signed-in session:"},

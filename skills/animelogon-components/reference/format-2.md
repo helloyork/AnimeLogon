@@ -2197,7 +2197,7 @@ A component reaches the network only while all of these hold:
 - The address is one `<permissions>` declares.
 - Settings › Components › Allow components to use the network is on (it is by default).
 
-The requests leave from a separate AnimeLogon process in the person's session, with their proxy and VPN; the component's scripts have no network of their own.
+The requests leave from a separate AnimeLogon process in the person's session, with their proxy and VPN; the component's scripts have no network of their own. Requests to [programs on this computer](#network-this-computer) leave from another process, without a proxy.
 
 <a id="network-addresses"></a>
 
@@ -2208,20 +2208,41 @@ The requests leave from a separate AnimeLogon process in the person's session, w
   <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
   <http url="https://*.example.com/feeds/*" description="Reads the example.com news feeds"/>
   <http url="http://192.168.1.20:8080/*" description="Reads the printer's status page"/>
+  <http url="http://127.0.0.1:8085/data.json" description="Reads the hardware monitor's readings"/>
   <http host={Feed.ha} description="Your Home Assistant"/>
   <websocket url="wss://stream.example.com/*" description="Live scores"/>
 </permissions>
 ```
 
 - `<http>` is for `fetch` and `<fetch>` (`https`, `http`); `<websocket>` for `ws.connect` (`wss`, `ws`).
-- Each needs a `description` (at most 200 characters) saying what it is for. The install confirmation lists every address with it, those in the local network apart. At most 32.
+- Each needs a `description` (at most 200 characters) saying what it is for. The install confirmation lists every address with it, those in the local network and those of programs on this computer each apart. At most 32.
 - `url="scheme://host[:port][/path]"`: the scheme is always written. Without a port, the scheme's own (443 or 80); without a path, every path. `*` in the path stands for any characters, `/` included. A request is allowed when its scheme, host and port are the entry's and its path matches; its query is not looked at.
 - The host may start with `*.`: `*.example.com` covers every subdomain of `example.com` at any depth, but not `example.com` itself, which is an entry of its own. What follows `*.` may not be a public suffix, a name under which anybody can register one (the [Public Suffix List](https://publicsuffix.org)): `*.com`, `*.co.uk`, `*.github.io` and `*.local` are refused. `*` stands only for the whole leftmost label: `a*.example.com` and `api.*.example.com` are refused.
 - An IP address is written whole (`192.168.1.20`, `[fe80::1]`), never with a wildcard. A machine's name (`nas`, `homeassistant.local`) is written whole too.
 - Private, loopback and link-local addresses, names of one label, and names under `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost` are local-network addresses. A request to an internet entry whose name leads to such an address is refused.
+- `localhost`, `127.0.0.1` and `[::1]` are this computer's addresses: see [Programs on this computer](#network-this-computer) below.
 - `host={Feed.<id>}` names a `<host>` module of the Feed: it allows the address the person fills in on the Component data page (such as `http://192.168.1.10:8123`), with every path. Until it is filled in, it allows nothing. The person alone writes that address.
 
 The import and `parser` check all of these rules.
+
+<a id="network-this-computer"></a>
+
+#### Programs on this computer
+
+Many programs offer an interface on this computer itself: hardware monitors, music players, streaming software. A component that declares an address of `localhost`, `127.0.0.1` or `[::1]` reaches them, with `fetch`, `<fetch>` and `ws.connect` written as ever:
+
+```svelte
+<permissions>
+  <http url="http://127.0.0.1:8085/data.json" description="Reads the hardware monitor's readings"/>
+  <websocket url="ws://localhost:4455/*" description="Reads the streaming software's current scene"/>
+</permissions>
+```
+
+- The install confirmation lists these addresses apart, as Programs on this computer.
+- Only the ports and paths declared are reached. A redirect may only stay on the same port: one to another port or another host gives `blocked`.
+- Only these three are this computer. Another name is not, even one that leads here; other `127.x.x.x` addresses cannot be reached.
+- These requests leave from another AnimeLogon process, without a proxy. It starts only while the computer is locked, at a component's first request to this computer, and it too needs Allow components to use the network on.
+- The address the person fills in on the Component data page (`host={Feed.<id>}`) may be this computer's too, such as `http://127.0.0.1:8123`.
 
 <a id="network-fetch"></a>
 
@@ -2319,9 +2340,9 @@ A request that gets no answer gives `nil, why, detail`:
 
 | `why` | When |
 |---|---|
-| `offline` | The sign-in screen at startup, Allow components to use the network off, or the network process is not there |
+| `offline` | The sign-in screen at startup, Allow components to use the network off, or the network process is not there (the one for programs on this computer could not start, too) |
 | `invalid` | The address or the options are not ones it takes |
-| `blocked` | The address, or a redirect, is not declared, or leads from an internet entry into the local network |
+| `blocked` | The address, or a redirect, is not declared, leads from an internet entry into the local network, or leaves the port of a program on this computer |
 | `busy` | More than 4 requests of the component at once, or 60 in a minute |
 | `timeout` | No answer in time |
 | `too large` | An answer larger than 4 MB |
@@ -2644,6 +2665,7 @@ Before a component, or a theme that brings components, comes in, the app shows R
 | Interface script | `<script lang="lua">` |
 | Internet access | Internet addresses: how many, then each with its description when expanded |
 | Local network access | Local-network addresses, expanded the same way |
+| Programs on this computer | This computer's addresses (`localhost`, `127.0.0.1`, `[::1]`), expanded the same way |
 | Your own server | `host={Feed.<id>}` |
 | Shared component data | `<feed>` |
 | Access tokens | `<secret>`, listing the tokens it uses |

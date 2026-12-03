@@ -75,6 +75,8 @@
   "capability.network.detail": "Connects to these addresses while the computer is locked, and may collect information through them:",
   "capability.network_lan": "Local network access",
   "capability.network_lan.detail": "Connects to these devices on your local network while the computer is locked, and may collect information through them:",
+  "capability.network_loopback": "Programs on this computer",
+  "capability.network_loopback.detail": "Connects to these ports of programs on this computer while the computer is locked, and may collect information through them:",
   "capability.network_feed": "Your own server",
   "capability.network_feed.detail": "Connects to the address you enter on the Component data page while the computer is locked, and may collect information through it:",
   "capability.secret": "Access tokens",

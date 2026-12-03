@@ -30,7 +30,7 @@ bool Declared(const Component &c, const wchar_t *name, bool has, std::vector<std
 
 using Details = std::vector<std::wstring>;
 
-enum class Where { Internet, Local, Feed };
+enum class Where { Internet, Local, ThisComputer, Feed };
 
 // The component's network entries of one kind, as details "<address>\t<label>".
 bool NetworkRows(const Component &c, Where where, Details *d) {
@@ -43,7 +43,8 @@ bool NetworkRows(const Component &c, Where where, Details *d) {
         }
         netallow::Pattern p;
         if (!netallow::ParsePattern(a.url, &p)) continue;
-        if ((where == Where::Local) == p.lan && where != Where::Feed) d->push_back(a.url + L"\t" + a.label);
+        const Where is = p.loopback ? Where::ThisComputer : p.lan ? Where::Local : Where::Internet;
+        if (is == where) d->push_back(a.url + L"\t" + a.label);
     }
     return !d->empty();
 }
@@ -89,10 +90,12 @@ const Rule kRules[] = {
     // Its own backend script, run in the sandbox while a lock screen or the start-up screen is up.
     {"backend", [](const Component &c, const Reads &, Details *) { return c.backend.has_value(); }},
     // The addresses its backend connects to once somebody has signed in (netallow.h), each with the
-    // author's words for it: on the internet, in the local network, and the person's own address
-    // from the Feed page, each a row of its own. A detail is "<address>\t<label>".
+    // author's words for it: on the internet, in the local network, programs on this computer, and
+    // the person's own address from the Feed page, each a row of its own. A detail is
+    // "<address>\t<label>".
     {"network", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Internet, d); }},
     {"network_lan", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Local, d); }},
+    {"network_loopback", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::ThisComputer, d); }},
     {"network_feed", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Feed, d); }},
     // The tokens the person gives it on the Feed page, which its backend reads and may send to any
     // address it declares: a detail is the module's label.

@@ -3,22 +3,32 @@
 #include <algorithm>
 
 #include "animelogon/components.h"
+#include "animelogon/log.h"
+#include "animelogon/netallow.h"
 #include "animelogon/paths.h"
 #include "animelogon/text.h"
 
 namespace animelogon::backend {
 namespace {
 
-constexpr size_t kMaxQueued = 64ull * 1024 * 1024;  // waiting to be written to the network process
-constexpr size_t kMaxInbox = 8192;                  // read from it and not taken yet
+constexpr size_t kMaxQueued = 64ull * 1024 * 1024;  // waiting to be written to a network process
+constexpr size_t kMaxInbox = 8192;                  // read from them and not taken yet
 
 double SteadySeconds() { return (double)GetTickCount64() / 1000.0; }
+
+// Whether a request's address is this computer's own, which only the loopback process reaches. An
+// address that does not read goes to the other process, which says why.
+bool ToThisComputer(const std::wstring &written) {
+    netallow::Url url;
+    return netallow::ParseUrl(written, &url) && netallow::IsLoopbackHost(url.host, url.ip);
+}
 
 }  // namespace
 
 NetworkClient::NetworkClient(Options options) : options_(std::move(options)) {
     if (options_.program.empty()) options_.program = paths::ModuleDir() + L"fetcher.exe";
     arrived_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    loop_.loopback = true;
 }
 
 NetworkClient::~NetworkClient() {
@@ -28,89 +38,119 @@ NetworkClient::~NetworkClient() {
 
 double NetworkClient::Now() const { return options_.clock ? options_.clock() : SteadySeconds(); }
 
-bool NetworkClient::Running() const {
+bool NetworkClient::ChannelRunning(const Channel &c) const {
     std::lock_guard<std::mutex> hold(lock_);
-    return running_;
+    return c.running;
 }
+
+bool NetworkClient::Running() const { return ChannelRunning(main_); }
+
+bool NetworkClient::LoopbackRunning() const { return ChannelRunning(loop_); }
 
 bool NetworkClient::Start(std::wstring *why) {
     EndProcess();
+    loop_.failed.clear();
+    return StartChannel(main_, why);
+}
+
+bool NetworkClient::StartChannel(Channel &c, std::wstring *why) {
+    EndChannel(c);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE childRead = nullptr, childWrite = nullptr;
-    if (!CreatePipe(&childRead, &write_, &sa, 64 * 1024) || !CreatePipe(&read_, &childWrite, &sa, 64 * 1024)) {
+    if (!CreatePipe(&childRead, &c.write, &sa, 64 * 1024) || !CreatePipe(&c.read, &childWrite, &sa, 64 * 1024)) {
         if (childRead) CloseHandle(childRead);
         if (childWrite) CloseHandle(childWrite);
+        if (c.write) CloseHandle(c.write);
+        c.write = nullptr;
         if (why) *why = Format(L"the network process's pipes could not be made (%lu)", GetLastError());
         return false;
     }
-    SetHandleInformation(read_, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(write_, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(c.read, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(c.write, HANDLE_FLAG_INHERIT, 0);
     sandbox::Options o;
     o.program = options_.program;
     o.arguments = std::to_wstring(reinterpret_cast<uintptr_t>(childRead)) + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(childWrite));
     o.inherit = {childRead, childWrite};
     o.memory = options_.memory;
     o.cpuPercent = options_.cpuPercent;
-    o.capabilities = {sandbox::kInternetClient, sandbox::kPrivateNetwork};
-    o.profile = L"AnimeLogon.Network";
-    o.displayName = L"AnimeLogon Network";
-    o.description = L"Sends the network requests of components' backends";
-    o.stationPrefix = L"AnimeLogonNetwork";
-    o.desktopPrefix = L"Network";
     o.priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
-    process_.reset();
-    process_ = std::make_unique<sandbox::Process>();
-    const bool started = process_->Start(o, why);
+    if (c.loopback) {
+        // No AppContainer can reach this computer's own addresses: this one runs without a
+        // container, from the restricted token alone.
+        o.arguments += L" loopback";
+        o.container = false;
+        o.stationPrefix = L"AnimeLogonLoopback";
+        o.desktopPrefix = L"Loopback";
+    } else {
+        o.capabilities = {sandbox::kInternetClient, sandbox::kPrivateNetwork};
+        o.profile = L"AnimeLogon.Network";
+        o.displayName = L"AnimeLogon Network";
+        o.description = L"Sends the network requests of components' backends";
+        o.stationPrefix = L"AnimeLogonNetwork";
+        o.desktopPrefix = L"Network";
+    }
+    c.process = std::make_unique<sandbox::Process>();
+    const bool started = c.process->Start(o, why);
     CloseHandle(childRead);
     CloseHandle(childWrite);
     if (!started) {
-        CloseHandle(read_);
-        CloseHandle(write_);
-        read_ = write_ = nullptr;
+        CloseHandle(c.read);
+        CloseHandle(c.write);
+        c.read = c.write = nullptr;
         return false;
     }
     {
         std::lock_guard<std::mutex> hold(lock_);
-        stopping_ = false;
-        running_ = true;
+        c.stopping = false;
+        c.running = true;
     }
-    reader_ = std::thread([this] { Read(); });
-    writer_ = std::thread([this] { Write(); });
+    c.reader = std::thread([this, &c] { Read(c); });
+    c.writer = std::thread([this, &c] { Write(c); });
     for (const auto &[component, policy] : policies_) {
         Message m;
         m.kind = backend::Kind::Policy;
         m.component = component;
         m.policy = policy;
-        Send(m);
+        Send(c, m);
     }
     return true;
 }
 
-void NetworkClient::EndProcess() {
+void NetworkClient::EndChannel(Channel &c) {
     {
         std::lock_guard<std::mutex> hold(lock_);
-        stopping_ = true;
-        running_ = false;
-        outbox_.clear();
+        c.stopping = true;
+        c.running = false;
+        c.outbox.clear();
         wake_.notify_all();
     }
-    if (process_) process_->End(0);
-    if (reader_.joinable()) reader_.join();
-    if (writer_.joinable()) writer_.join();
-    if (read_) CloseHandle(read_);
-    if (write_) CloseHandle(write_);
-    read_ = write_ = nullptr;
+    if (c.process) c.process->End(0);
+    if (c.reader.joinable()) c.reader.join();
+    if (c.writer.joinable()) c.writer.join();
+    if (c.read) CloseHandle(c.read);
+    if (c.write) CloseHandle(c.write);
+    c.read = c.write = nullptr;
+}
+
+void NetworkClient::EndProcess() {
+    EndChannel(main_);
+    EndChannel(loop_);
     std::lock_guard<std::mutex> hold(lock_);
     inbox_.clear();
 }
 
 void NetworkClient::Stop() {
     EndProcess();
-    Fail(L"offline", L"the computer is no longer locked, or components may no longer use the network");
+    Fail(true, false, L"offline", L"the computer is no longer locked, or components may no longer use the network");
 }
 
-void NetworkClient::Fail(const wchar_t *why, const std::wstring &detail) {
-    for (const auto &[n, r] : routes_) {
+void NetworkClient::Fail(bool all, bool loopback, const wchar_t *why, const std::wstring &detail) {
+    for (auto it = routes_.begin(); it != routes_.end();) {
+        const Route &r = it->second;
+        if (!all && r.loopback != loopback) {
+            ++it;
+            continue;
+        }
         if (r.kind == Kind::Socket) {
             Message m;
             m.kind = backend::Kind::WsClosed;
@@ -120,8 +160,8 @@ void NetworkClient::Fail(const wchar_t *why, const std::wstring &detail) {
         } else {
             Answer(r.component, r.id, why, detail);
         }
+        it = routes_.erase(it);
     }
-    routes_.clear();
     SetEvent(arrived_);
 }
 
@@ -134,57 +174,57 @@ void NetworkClient::Answer(const std::wstring &component, uint64_t id, const wch
     SetEvent(arrived_);
 }
 
-void NetworkClient::Send(const Message &m) {
+void NetworkClient::Send(Channel &c, const Message &m) {
     std::string payload = Encode(m);
     std::lock_guard<std::mutex> hold(lock_);
-    if (!running_ || stopping_) return;
+    if (!c.running || c.stopping) return;
     size_t queued = payload.size();
-    for (const std::string &s : outbox_) queued += s.size();
+    for (const std::string &s : c.outbox) queued += s.size();
     if (payload.size() > kMaxMessage || queued > kMaxQueued) {
         // It is not reading: it ends, and Tick answers for what it had.
-        TerminateProcess(process_->process(), 0);
+        TerminateProcess(c.process->process(), 0);
         return;
     }
-    outbox_.push_back(std::move(payload));
-    wake_.notify_one();
+    c.outbox.push_back(std::move(payload));
+    wake_.notify_all();
 }
 
-void NetworkClient::Write() {
+void NetworkClient::Write(Channel &c) {
     for (;;) {
         std::string payload;
         {
             std::unique_lock<std::mutex> hold(lock_);
-            wake_.wait(hold, [this] { return stopping_ || !outbox_.empty(); });
-            if (stopping_) return;
-            payload = std::move(outbox_.front());
-            outbox_.pop_front();
+            wake_.wait(hold, [&c] { return c.stopping || !c.outbox.empty(); });
+            if (c.stopping) return;
+            payload = std::move(c.outbox.front());
+            c.outbox.pop_front();
         }
-        if (!WriteFrame(write_, payload)) return;
+        if (!WriteFrame(c.write, payload)) return;
     }
 }
 
-void NetworkClient::Read() {
+void NetworkClient::Read(Channel &c) {
     std::string payload;
-    while (ReadFrame(read_, &payload, kMaxMessage)) {
+    while (ReadFrame(c.read, &payload, kMaxMessage)) {
         Message m;
         if (!Decode(payload, &m) ||
             (m.kind != backend::Kind::Fetched && m.kind != backend::Kind::WsMessage && m.kind != backend::Kind::WsClosed && m.kind != backend::Kind::Log)) {
-            TerminateProcess(process_->process(), 0);
+            TerminateProcess(c.process->process(), 0);
             break;
         }
         std::lock_guard<std::mutex> hold(lock_);
         if (inbox_.size() >= kMaxInbox) {
-            TerminateProcess(process_->process(), 0);
+            TerminateProcess(c.process->process(), 0);
             break;
         }
-        inbox_.push_back(std::move(m));
+        inbox_.emplace_back(c.loopback, std::move(m));
         SetEvent(arrived_);
     }
 }
 
-void NetworkClient::Receive(Message m) {
+void NetworkClient::Receive(Message m, bool loopback) {
     std::lock_guard<std::mutex> hold(lock_);
-    inbox_.push_back(std::move(m));
+    inbox_.emplace_back(loopback, std::move(m));
     SetEvent(arrived_);
 }
 
@@ -198,7 +238,8 @@ void NetworkClient::Policy(const std::wstring &component, const expr::Value &pol
     m.kind = backend::Kind::Policy;
     m.component = component;
     m.policy = policy;
-    Send(m);
+    Send(main_, m);
+    Send(loop_, m);
 }
 
 void NetworkClient::Request(const std::wstring &component, const Message &in) {
@@ -211,29 +252,43 @@ void NetworkClient::Request(const std::wstring &component, const Message &in) {
         case backend::Kind::Fetch:
         case backend::Kind::WsOpen: {
             if (!Running()) return Answer(component, in.id, L"offline", L"there is no network process");
+            const bool here = ToThisComputer(in.text);
+            if (here && !LoopbackRunning()) {
+                // The first request to this computer's own addresses on this lock screen starts the
+                // process for them; one that could not start, or ended, is not started again.
+                if (!loop_.failed.empty()) return Answer(component, in.id, L"offline", loop_.failed);
+                std::wstring why;
+                if (!StartChannel(loop_, &why)) {
+                    loop_.failed = L"the process for this computer's addresses could not start: " + why;
+                    ALOG(L"network: %s", loop_.failed.c_str());
+                    return Answer(component, in.id, L"offline", loop_.failed);
+                }
+                ALOG(L"network: the process for this computer's addresses started");
+            }
             asked_.insert(component);  // what the network process says of it may be logged, even once answered
             const uint64_t n = ++next_;
-            routes_[n] = {component, in.id, in.kind == backend::Kind::Fetch ? Kind::Fetch : Kind::Opening, Now()};
+            routes_[n] = {component, in.id, in.kind == backend::Kind::Fetch ? Kind::Fetch : Kind::Opening, Now(), here};
             Message m;
             m.kind = in.kind;
             m.component = component;
             m.id = n;
             m.text = in.text;
             m.values = in.values;
-            Send(m);
+            Send(here ? loop_ : main_, m);
             break;
         }
         case backend::Kind::WsSend:
         case backend::Kind::WsClose: {
             const uint64_t n = socketOf(in.id);
             if (!n) return;
+            const bool here = routes_[n].loopback;
             if (in.kind == backend::Kind::WsClose) routes_.erase(n);
             Message m;
             m.kind = in.kind;
             m.component = component;
             m.id = n;
             m.text = in.text;
-            Send(m);
+            Send(here ? loop_ : main_, m);
             break;
         }
         case backend::Kind::Stopped: {
@@ -242,7 +297,8 @@ void NetworkClient::Request(const std::wstring &component, const Message &in) {
             Message m;
             m.kind = backend::Kind::StopAll;
             m.component = component;
-            Send(m);
+            Send(main_, m);
+            Send(loop_, m);
             break;
         }
         default: break;
@@ -250,12 +306,12 @@ void NetworkClient::Request(const std::wstring &component, const Message &in) {
 }
 
 std::vector<std::pair<std::wstring, Message>> NetworkClient::Take() {
-    std::deque<Message> came;
+    std::deque<std::pair<bool, Message>> came;
     {
         std::lock_guard<std::mutex> hold(lock_);
         came.swap(inbox_);
     }
-    for (Message &m : came) {
+    for (auto &[fromLoopback, m] : came) {
         if (m.kind == backend::Kind::Log) {
             // A line about a component goes to that component's log, a file the agent names after it:
             // only a component id this client was told of passes, so a network process broken into
@@ -264,13 +320,14 @@ std::vector<std::pair<std::wstring, Message>> NetworkClient::Take() {
             continue;
         }
         const auto it = routes_.find(m.id);
-        if (it == routes_.end()) {
+        // An answer counts only from the process the request went to.
+        if (it == routes_.end() || it->second.loopback != fromLoopback) {
             // An answer to what is no longer waited for: a socket opened for nobody is closed again.
-            if (m.kind == backend::Kind::Fetched && !m.values.empty() && !m.values[0].nil()) {
+            if (it == routes_.end() && m.kind == backend::Kind::Fetched && !m.values.empty() && !m.values[0].nil()) {
                 Message close;
                 close.kind = backend::Kind::WsClose;
                 close.id = m.id;
-                Send(close);
+                Send(fromLoopback ? loop_ : main_, close);
             }
             continue;
         }
@@ -295,20 +352,31 @@ std::vector<std::pair<std::wstring, Message>> NetworkClient::Take() {
 }
 
 void NetworkClient::Tick() {
-    bool ended = false;
-    {
+    auto ended = [&](Channel &c) {
         std::lock_guard<std::mutex> hold(lock_);
-        ended = running_ && process_ && !process_->Running();
-        if (ended) running_ = false;
-    }
-    if (ended) {
-        const DWORD code = process_->ExitCode();
-        EndProcess();
-        Fail(L"offline", Format(L"the network process ended (0x%08lX)", code));
+        const bool gone = c.running && c.process && !c.process->Running();
+        if (gone) c.running = false;
+        return gone;
+    };
+    auto note = [&](const std::wstring &text) {
         Message log;
         log.kind = backend::Kind::Log;
-        log.text = Format(L"network: the network process ended (0x%08lX)", code);
+        log.text = text;
         out_.emplace_back(L"", std::move(log));
+    };
+    if (ended(main_)) {
+        // The network process went: everything waits for the next lock screen, this computer's
+        // addresses too.
+        const DWORD code = main_.process->ExitCode();
+        EndProcess();
+        Fail(true, false, L"offline", Format(L"the network process ended (0x%08lX)", code));
+        note(Format(L"network: the network process ended (0x%08lX)", code));
+    } else if (ended(loop_)) {
+        const DWORD code = loop_.process->ExitCode();
+        EndChannel(loop_);
+        loop_.failed = Format(L"the process for this computer's addresses ended (0x%08lX)", code);
+        Fail(false, true, L"offline", loop_.failed);
+        note(L"network: " + loop_.failed);
     }
     const double now = Now();
     for (auto it = routes_.begin(); it != routes_.end();) {

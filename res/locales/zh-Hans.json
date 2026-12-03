@@ -75,6 +75,8 @@
   "capability.network.detail": "锁屏时连接以下地址，可能借此收集信息：",
   "capability.network_lan": "访问本地网络",
   "capability.network_lan.detail": "锁屏时连接本地网络中的以下设备，可能借此收集信息：",
+  "capability.network_loopback": "访问本机程序",
+  "capability.network_loopback.detail": "锁屏时连接这台电脑上以下程序的端口，可能借此收集信息：",
   "capability.network_feed": "访问你的服务器",
   "capability.network_feed.detail": "锁屏时连接你在“数据”页中填写的地址，可能借此收集信息：",
   "capability.secret": "访问令牌",

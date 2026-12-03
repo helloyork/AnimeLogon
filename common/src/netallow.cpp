@@ -291,6 +291,7 @@ bool ParsePattern(std::wstring_view text, Pattern *out, std::wstring *why) {
         p.path = std::wstring(path);
     }
     p.lan = IsLocalHost(p.host, p.ip, p.ipv6);
+    p.loopback = IsLoopbackHost(p.host, p.ip);
     *out = std::move(p);
     return true;
 }
@@ -326,6 +327,7 @@ bool ParseOrigin(std::wstring_view text, Pattern *web, Pattern *socket, std::wst
     if (!ParseAuthority(authority, false, &p.host, &p.wildcard, &p.ip, &p.ipv6, &p.port, &hasPort, why)) return false;
     p.path = L"/*";
     p.lan = IsLocalHost(p.host, p.ip, p.ipv6);
+    p.loopback = IsLoopbackHost(p.host, p.ip);
     if (web) *web = p;
     if (socket) {
         *socket = p;
@@ -358,6 +360,36 @@ bool IsLocalAddress(const std::wstring &address) {
         return false;
     }
     return false;
+}
+
+bool IsLoopbackAddress(const std::wstring &address) {
+    IN_ADDR v4{};
+    if (InetPtonW(AF_INET, address.c_str(), &v4) == 1) return reinterpret_cast<const uint8_t *>(&v4)[0] == 127;
+    IN6_ADDR v6{};
+    if (InetPtonW(AF_INET6, address.c_str(), &v6) != 1) return false;
+    const uint8_t *b = v6.u.Byte;
+    bool zero = true;
+    for (int i = 0; i < 15; ++i)
+        if (b[i]) zero = false;
+    if (zero) return b[15] == 1;
+    bool mapped = b[10] == 0xFF && b[11] == 0xFF;
+    for (int i = 0; i < 10; ++i)
+        if (b[i]) mapped = false;
+    return mapped && b[12] == 127;
+}
+
+bool IsLoopbackHost(const std::wstring &host, bool ip) {
+    if (!ip) return host == L"localhost";
+    IN_ADDR v4{};
+    if (InetPtonW(AF_INET, host.c_str(), &v4) == 1) {
+        const uint8_t *b = reinterpret_cast<const uint8_t *>(&v4);
+        return b[0] == 127 && b[1] == 0 && b[2] == 0 && b[3] == 1;
+    }
+    IN6_ADDR v6{};
+    if (InetPtonW(AF_INET6, host.c_str(), &v6) != 1) return false;
+    for (int i = 0; i < 15; ++i)
+        if (v6.u.Byte[i]) return false;
+    return v6.u.Byte[15] == 1;
 }
 
 bool IsLocalHost(const std::wstring &host, bool ip, bool) {

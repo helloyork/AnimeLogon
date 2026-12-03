@@ -5,6 +5,13 @@
 // with the person's proxy and VPN. Its command line is the two pipe handles it inherits from the
 // agent: what the agent sends, then where it answers. It refuses to run outside an AppContainer.
 //
+// Run with a third word, "loopback", it is the process for this computer's own addresses
+// (localhost, 127.0.0.1, ::1), which no AppContainer can reach: the agent starts it without a
+// container, from a restricted low-integrity token (animelogon/sandbox.h), and it refuses to run
+// with any more than that. It reaches nothing but those addresses, only at the ports components
+// declare for them, never through a proxy, and follows a redirect only to the same port of this
+// computer. The other process refuses this computer's addresses, a redirect into them included.
+//
 // It does what components' backends ask through the agent (backendwire.h), and nothing else:
 //   Policy    the addresses a component declares (netpolicy.h), read again from scratch
 //   Fetch     an HTTP request; answered with Fetched {ok, status, headers, body, url} or nil, why, detail
@@ -53,13 +60,25 @@ constexpr int kExitArguments = 1, kExitNotSandboxed = 2, kExitProtocol = 4;
 
 double Now() { return (double)GetTickCount64() / 1000.0; }
 
-bool Sandboxed() {
+// In an AppContainer; or, for the loopback process, outside one but from a restricted token at low
+// integrity or below.
+bool Sandboxed(bool loopback) {
     HANDLE token = nullptr;
     DWORD container = 0, n = 0;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
     GetTokenInformation(token, TokenIsAppContainer, &container, sizeof(container), &n);
+    bool ok = container != 0;
+    if (loopback) {
+        DWORD level = SECURITY_MANDATORY_SYSTEM_RID;
+        BYTE label[TOKEN_INTEGRITY_LEVEL_MAX_SIZE]{};
+        if (GetTokenInformation(token, TokenIntegrityLevel, label, sizeof(label), &n)) {
+            PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL *>(label)->Label.Sid;
+            level = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+        }
+        ok = container == 0 && IsTokenRestricted(token) && level <= SECURITY_MANDATORY_LOW_RID;
+    }
     CloseHandle(token);
-    return container != 0;
+    return ok;
 }
 
 std::wstring FromBytes(const std::string &bytes) {
@@ -137,9 +156,14 @@ struct Socket {
 
 class Fetcher {
 public:
-    explicit Fetcher(Out *out) : out_(out) {
-        session_ = WinHttpOpen(L"AnimeLogon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-        if (!session_) session_ = WinHttpOpen(L"AnimeLogon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    Fetcher(Out *out, bool loopback) : out_(out), loopback_(loopback) {
+        if (loopback_) {
+            // This computer is reached directly: a proxy would take the request somewhere else.
+            session_ = WinHttpOpen(L"AnimeLogon", WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        } else {
+            session_ = WinHttpOpen(L"AnimeLogon", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!session_) session_ = WinHttpOpen(L"AnimeLogon", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        }
         // TLS as Windows has it set up (1.2, and 1.3 where Windows offers it): no older protocol is asked for.
         std::thread([this] { Watch(); }).detach();
     }
@@ -273,6 +297,41 @@ private:
             *why = L"blocked";
             *detail = url.Text() + L" is not an address the component declares in <permissions>";
             return false;
+        }
+        const bool here = na::IsLoopbackHost(url.host, url.ip);
+        if (loopback_ != here) {
+            *why = L"blocked";
+            *detail = loopback_ ? url.Text() + L" is not this computer's own address, the only kind this process reaches"
+                                : url.Text() + L" is this computer's own address, which is not reached from here";
+            return false;
+        }
+        if (loopback_) {
+            // localhost is this computer for Windows itself; it is still read, and refused if it
+            // leads anywhere else.
+            if (url.ip) return true;
+            ADDRINFOW hints{}, *found = nullptr;
+            hints.ai_family = AF_UNSPEC;
+            hints.ai_socktype = SOCK_STREAM;
+            if (GetAddrInfoW(url.host.c_str(), nullptr, &hints, &found) != 0) {
+                *why = L"failed";
+                *detail = Format(L"%s could not be resolved (%d)", url.host.c_str(), WSAGetLastError());
+                return false;
+            }
+            bool elsewhere = false;
+            for (ADDRINFOW *a = found; a; a = a->ai_next) {
+                wchar_t text[64]{};
+                const void *address = a->ai_family == AF_INET    ? (const void *)&reinterpret_cast<const sockaddr_in *>(a->ai_addr)->sin_addr
+                                      : a->ai_family == AF_INET6 ? (const void *)&reinterpret_cast<const sockaddr_in6 *>(a->ai_addr)->sin6_addr
+                                                                 : nullptr;
+                if (!address || !InetNtopW(a->ai_family, address, text, ARRAYSIZE(text)) || !na::IsLoopbackAddress(text)) elsewhere = true;
+            }
+            FreeAddrInfoW(found);
+            if (elsewhere) {
+                *why = L"blocked";
+                *detail = url.host + L" leads somewhere other than this computer";
+                return false;
+            }
+            return true;
         }
         if (!entry->lan && !url.ip) {
             // A name of the internet that leads into the local network is refused.
@@ -441,6 +500,8 @@ private:
                 na::Url next;
                 if (!net::Resolve(url, location, &next, &detail)) return fail(L"invalid", L"the redirect: " + detail);
                 if (!na::IsWeb(next.scheme)) return fail(L"blocked", L"the redirect leaves http and https");
+                // A program on this computer may send the request on only to itself.
+                if (loopback_ && next.port != url.port) return fail(L"blocked", L"the redirect leaves the port the request was sent to");
                 if (status == 303 || ((status == 301 || status == 302) && method == L"POST")) {
                     method = L"GET";
                     hasBody = false;
@@ -675,6 +736,7 @@ private:
     }
 
     Out *out_;
+    const bool loopback_;  // the process for this computer's own addresses
     HINTERNET session_ = nullptr;
     std::mutex lock_;
     std::map<std::wstring, Component> components_;
@@ -688,14 +750,15 @@ private:
 int wmain(int argc, wchar_t **argv) {
     _set_invalid_parameter_handler([](const wchar_t *, const wchar_t *, const wchar_t *, unsigned, uintptr_t) {});
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    if (argc != 3) return kExitArguments;
-    if (!Sandboxed()) return kExitNotSandboxed;
+    if (argc != 3 && !(argc == 4 && !wcscmp(argv[3], L"loopback"))) return kExitArguments;
+    const bool loopback = argc == 4;
+    if (!Sandboxed(loopback)) return kExitNotSandboxed;
     WSADATA wsa{};
     WSAStartup(MAKEWORD(2, 2), &wsa);
     HANDLE in = reinterpret_cast<HANDLE>(_wcstoui64(argv[1], nullptr, 10));
     HANDLE out = reinterpret_cast<HANDLE>(_wcstoui64(argv[2], nullptr, 10));
     Out sender(out);
-    Fetcher fetcher(&sender);
+    Fetcher fetcher(&sender, loopback);
     std::string payload;
     while (ReadFrame(in, &payload, kMaxMessage)) {
         Message m;
