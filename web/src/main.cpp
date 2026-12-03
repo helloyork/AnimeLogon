@@ -348,7 +348,10 @@ CefRefPtr<Client> g_client;
 void Tend() {
     static ULONGLONG beat = 0;
     static LONG pointerSeen = 0, spectrumSeen = 0, paused = 0, fps = 0;
-    static ULONGLONG spectrumAt = 0;
+    static ULONGLONG spectrumAt = 0, givenAt = 0;
+    // How long the parent may give no levels before the page hears silence instead: well over its
+    // thirty times a second, so that silence never comes between two levels it gives.
+    constexpr ULONGLONG kSilenceAfterMs = 250;
     const ULONGLONG now = GetTickCount64();
     if (now - beat >= 250) {
         beat = now;
@@ -393,10 +396,25 @@ void Tend() {
                 break;
             }
         }
-        // The audio levels at most thirty times a second.
+        // The audio levels at most thirty times a second. Wallpaper Engine calls a page's audio
+        // listener that often whether anything plays or not, with zeros in silence, and pages count
+        // on it: one that was never called can take it for music playing and draw nothing until it
+        // is. So where the parent gives no levels (the settings app's previews, the stills drawn at
+        // import and on the desktop) or has stopped giving them a while, a listening page hears
+        // silence.
         float levels[ipc::kSpectrumBands];
-        if (now - spectrumAt >= 33 &&
-            ReadLocked(&g_block->spectrumSequence, &spectrumSeen, [&] { std::copy(g_block->spectrum, g_block->spectrum + ipc::kSpectrumBands, levels); })) {
+        bool give = false;
+        if (now - spectrumAt >= 33) {
+            if (ReadLocked(&g_block->spectrumSequence, &spectrumSeen,
+                           [&] { std::copy(g_block->spectrum, g_block->spectrum + ipc::kSpectrumBands, levels); })) {
+                givenAt = now;
+                give = true;
+            } else if (g_block->listens && !paused && now - givenAt >= kSilenceAfterMs) {
+                std::fill(levels, levels + ipc::kSpectrumBands, 0.f);
+                give = true;
+            }
+        }
+        if (give) {
             spectrumAt = now;
             std::string js = "window.__animelogon_spectrum&&__animelogon_spectrum([";
             char number[24];

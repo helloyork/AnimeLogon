@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 
 #include "animelogon/bitmap.h"
@@ -235,31 +236,71 @@ TEST(WebSoundIsTakenFromTheRingWhateverWebExeSays) {
     CHECK(take(LLONG_MAX, &read, 4) == 4);
 }
 
-// web.exe in the sandbox on a page that answers: the tint property paints it, a click turns it
-// green, it declares a clickable region and plays a tone.
-TEST(WebWallpaperDrawsHearsAndAnswersInTheSandbox) {
+namespace {
+
+// A hardware device whose frames web.exe in the sandbox can share, with the CEF runtime beside
+// web.exe and readable from the container; otherwise says why the test is skipped and gives false.
+bool SandboxReady(ComPtr<ID3D11Device> *device) {
     const std::wstring program = web::Program();
     const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
     if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
         std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
-        return;
+        return false;
     }
-    ComPtr<ID3D11Device> device;
     D3D_FEATURE_LEVEL level{};
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                 D3D11_SDK_VERSION, &device, &level, nullptr))) {
+                                 D3D11_SDK_VERSION, device->ReleaseAndGetAddressOf(), &level, nullptr))) {
         std::printf("  skipped: no hardware adapter\n");
-        return;
+        return false;
     }
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
     DXGI_ADAPTER_DESC description{};
-    if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+    if (FAILED(device->As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
         (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
         std::printf("  skipped: the Basic Render Driver cannot share textures with the sandbox\n");
-        return;
+        return false;
     }
     CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    return true;
+}
+
+// The middle pixel of a 320 x 180 run's latest frame, as B, G, R.
+bool Centre(web::Host &host, uint8_t *b, uint8_t *g, uint8_t *r) {
+    std::wstring why;
+    const auto bmp = host.Bitmap(&why);
+    if (bmp.size() != bitmap::kHeaderBytes + 320 * 180 * 4) return false;
+    const size_t at = bitmap::kHeaderBytes + (size_t)(90 * 320 + 160) * 4;
+    *b = bmp[at], *g = bmp[at + 1], *r = bmp[at + 2];
+    return true;
+}
+
+// Waits for a 320 x 180 run to show `want` (B, G, R) in its middle, polling frames, for at most
+// `seconds`; `between` runs between two polls.
+bool Shows(web::Host &host, uint8_t wb, uint8_t wg, uint8_t wr, int seconds, const std::function<void()> &between = {}) {
+    const ULONGLONG until = GetTickCount64() + seconds * 1000ull;
+    uint8_t b = 0, g = 0, r = 0;
+    std::wstring why;
+    while (GetTickCount64() < until) {
+        if (host.Failed(&why, 5000) != web::Failure::None) {
+            std::printf("  failed: %ls\n", why.c_str());
+            return false;
+        }
+        if (host.Poll() && Centre(host, &b, &g, &r) && std::abs(b - wb) < 8 && std::abs(g - wg) < 8 && std::abs(r - wr) < 8) return true;
+        if (between) between();
+        Sleep(10);
+    }
+    std::printf("  the page showed %u,%u,%u (B,G,R)\n", b, g, r);
+    return false;
+}
+
+}  // namespace
+
+// web.exe in the sandbox on a page that answers: the tint property paints it, a click turns it
+// green, it declares a clickable region and plays a tone.
+TEST(WebWallpaperDrawsHearsAndAnswersInTheSandbox) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
     const std::wstring dir = TempDir(L"webrun"), folder = dir + L"\\wallpaper";
     Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%}</style></head>
 <body><script src="app.js"></script></body></html>)");
@@ -292,34 +333,12 @@ addEventListener('load', function () {
     web::Host host;
     CHECK(host.Start(device.Get(), options, &why));
     if (!why.empty()) std::printf("  %ls\n", why.c_str());
-    auto centre = [&](uint8_t *b, uint8_t *g, uint8_t *r) {
-        const auto bmp = host.Bitmap(&why);
-        if (bmp.size() != bitmap::kHeaderBytes + 320 * 180 * 4) return false;
-        const size_t at = bitmap::kHeaderBytes + (size_t)(90 * 320 + 160) * 4;
-        *b = bmp[at], *g = bmp[at + 1], *r = bmp[at + 2];
-        return true;
-    };
-    // Waits for the page to show `want` (B, G, R), polling frames, for at most `seconds`.
-    auto shows = [&](uint8_t wb, uint8_t wg, uint8_t wr, int seconds) {
-        const ULONGLONG until = GetTickCount64() + seconds * 1000ull;
-        uint8_t b = 0, g = 0, r = 0;
-        while (GetTickCount64() < until) {
-            if (host.Failed(&why, 5000) != web::Failure::None) {
-                std::printf("  failed: %ls\n", why.c_str());
-                return false;
-            }
-            if (host.Poll() && centre(&b, &g, &r) && std::abs(b - wb) < 8 && std::abs(g - wg) < 8 && std::abs(r - wr) < 8) return true;
-            Sleep(10);
-        }
-        std::printf("  the page showed %u,%u,%u (B,G,R)\n", b, g, r);
-        return false;
-    };
     // The tint property, given before the start: blue. (A cold start of Chromium takes a while.)
-    CHECK(shows(255, 0, 0, 30));
+    CHECK(Shows(host, 255, 0, 0, 30));
     // A click: green.
     host.Pointer(1, 5, 5);
     host.Pointer(2, 5, 5);
-    CHECK(shows(0, 255, 0, 10));
+    CHECK(Shows(host, 0, 255, 0, 10));
     // The one region that is a region.
     std::vector<web::Region> regions;
     for (int i = 0; i < 200 && regions.empty(); ++i, Sleep(10)) regions = host.Regions();
@@ -343,6 +362,60 @@ addEventListener('load', function () {
     size_t left = 0;
     for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
     CHECK(left == 0);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// A page that listens to what plays hears silence when the parent gives no levels, as Wallpaper
+// Engine gives it about thirty times a second while nothing plays; the levels the parent gives come
+// with no silence between them, and once it stops giving them the page hears silence again. The page
+// is red until it hears anything, green for silence, blue for the parent's levels.
+TEST(WebWallpaperHearsSilenceWhenItsParentGivesNoLevels) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"websilence"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
+<body><script>
+wallpaperRegisterAudioListener(function (levels) {
+  var silent = levels.length === 128 && levels.every(function (v) { return v === 0; });
+  var given = levels.length === 128 && levels.every(function (v) { return v > 0.4 && v < 0.6; });
+  document.body.style.background = silent ? '#0f0' : given ? '#00f' : '#ff0';
+});
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    // Nothing given: silence. (A cold start of Chromium takes a while.)
+    CHECK(Shows(host, 0, 255, 0, 30));
+    CHECK(host.Listens());
+    // Levels given every 20 ms: the page has them, and for a second no silence comes between them.
+    float levels[web::kSpectrumBands];
+    std::fill(levels, levels + web::kSpectrumBands, 0.5f);
+    ULONGLONG givenAt = 0;
+    auto give = [&] {
+        if (GetTickCount64() - givenAt < 20) return;
+        givenAt = GetTickCount64();
+        host.Spectrum(levels);
+    };
+    CHECK(Shows(host, 255, 0, 0, 10, give));
+    bool silence = false;
+    uint8_t b = 0, g = 0, r = 0;
+    for (const ULONGLONG until = GetTickCount64() + 1000; GetTickCount64() < until; Sleep(5)) {
+        give();
+        if (host.Poll() && Centre(host, &b, &g, &r) && g > 200) silence = true;
+    }
+    CHECK(!silence);
+    // No more given: silence again.
+    CHECK(Shows(host, 0, 255, 0, 10));
+    CHECK(host.Failed(&why) == web::Failure::None);
+    host.Stop();
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }
