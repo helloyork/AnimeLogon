@@ -33,6 +33,19 @@ struct Bound {
     float holdX[3]{}, holdY[3]{};
 };
 
+// A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the
+// picture's pixels (SkinView::Glass). Over a picture of the components alone (Draw::ComponentsOnly)
+// it shows nothing of the wallpaper the page plays under it; the page draws it there itself, with
+// the browser's backdrop-filter, `filter` its CSS with lengths in the picture's pixels.
+struct Glass {
+    std::wstring instance;
+    D2D1_RECT_F rect{};
+    float rx = 0.0f, ry = 0.0f;  // its corners
+    float opacity = 1.0f;
+    size_t screen = 0;
+    std::wstring filter;
+};
+
 // What the lock-screen preview shows its components besides the clock, as this person's own lock
 // screen would: this computer's data (Host::LockData, made with LockSnapshot) and the name of the
 // person signed in (Session.user).
@@ -93,11 +106,14 @@ public:
     // so that they can be seen and placed on any machine.
     // `unseen` names panels, as "<instance>.p<n>" (a format 2 one by its place among its markup's
     // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
-    // (livespectrum.h), which it can still pick and drag by their bounds.
+    // (livespectrum.h), which it can still pick and drag by their bounds. `glasses` gets the glass of
+    // the components drawn, in the order drawn, wherever it lies -- as it shows over the wallpaper drawn
+    // here, or what the page is to draw under a picture of the components alone.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
-               const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr);
+               const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
+               std::vector<Glass> *glasses = nullptr);
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of
     // `width` x `height` with its default values: the component library's picture of it. The battery

@@ -510,7 +510,8 @@ LockSession::Answer LockSession::Tick() {
     return a;
 }
 
-bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where, bool *same, bool *moving) {
+bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where, bool *same, bool *moving,
+                        std::vector<SkinView::Glass> *glasses) {
     Impl &m = *impl_;
     size_t index = m.placements.size();
     for (size_t i : m.all)
@@ -521,6 +522,15 @@ bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where,
     *same = it != m.sent.end() && it->second == h;
     m.sent[instance] = h;
     *moving = m.layer.Moving(index);
+    if (glasses) {
+        glasses->clear();
+        for (size_t s = 0; s < m.slots.size(); ++s)
+            for (SkinView::Glass g : m.layer.Glasses(index, s)) {
+                const float x = (float)m.slots[s].rect.left, y = (float)m.slots[s].rect.top;
+                g.area.rect = D2D1::RectF(g.area.rect.left + x, g.area.rect.top + y, g.area.rect.right + x, g.area.rect.bottom + y);
+                glasses->push_back(std::move(g));
+            }
+    }
     return true;
 }
 

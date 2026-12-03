@@ -8,6 +8,7 @@ import { Add16Regular, Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizon
 import { UacShield } from '../icons';
 import { SceneFrames, WallpaperVideo } from '../media';
 import { layerUrl, send, thumbUrl } from '../native';
+import { LayerPicture } from '../glass';
 import { motion } from '../preview';
 import {
   addToList,
@@ -171,7 +172,8 @@ export function ThemePicture({ t, width, playing }: { t: ThemeEntry; width: numb
       <img src={thumbUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />
       {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && <SceneFrames theme={t.id} width={width} moving />}
-      {play && s.lib!.settings.components && <img src={layerUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />}
+      {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
+      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick)} />}
     </>
   );
 }

@@ -5,7 +5,7 @@
 //              [--component clock|battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration|album"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
-//              [--vars vars.json] [--user name] [--cover none] [--battery percent] [--with key=value ...]
+//              [--vars vars.json] [--user name] [--cover none|<image>] [--battery percent] [--with key=value ...]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
 // AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
@@ -32,7 +32,7 @@
 // the script would have left them: this tool runs no scripts, so without it they are all nil, as in
 // the app's previews. --user names the account a component.alc reads as Session.user on a lock screen
 // (none otherwise, as in the app's previews); --cover none takes the sample's cover
-// away, as from an app that gives none; --battery sets the battery's charge, in percent, as of
+// away, as from an app that gives none, and --cover with an image file shows that as the cover; --battery sets the battery's charge, in percent, as of
 // --data (the sample's, discharging, without it). --with changes one part of the data, the sample's
 // without --data, to draw a state it does not show: battery.state, .percent, .mains, .saver;
 // system.volume, .mute, .device, .brightness; machine.cpu, .memory, .gpu, .disk, .memoryUsed,
@@ -230,6 +230,7 @@ int wmain(int argc, wchar_t **argv) {
     expr::Value variables;  // the interface script's, with --vars
     std::wstring account;  // Session.user, with --user
     bool noCover = false;
+    std::wstring coverFile;  // --cover <image>: the cover, in place of the sample's
     int charge = -1;  // --battery
     std::vector<std::pair<std::wstring, std::wstring>> changes;  // --with
     for (int i = 3; i < argc; ++i) {
@@ -260,7 +261,9 @@ int wmain(int argc, wchar_t **argv) {
         } else if (arg == L"--battery" && more) {
             charge = std::clamp(_wtoi(argv[++i]), 0, 100);
         } else if (arg == L"--cover" && more) {
-            noCover = std::wstring(argv[++i]) == L"none";
+            coverFile = argv[++i];
+            noCover = coverFile == L"none";
+            if (noCover) coverFile.clear();
         } else if (arg == L"--store" && more) {
             std::ifstream in(argv[++i], std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -389,6 +392,21 @@ int wmain(int argc, wchar_t **argv) {
         snapshot.battery.percent = charge;
     }
     if (noCover) snapshot.cover = {};
+    if (!coverFile.empty()) {
+        // A picture of the person's own for the cover, as large as covers come (read with COM, as
+        // the background is below).
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        Picture cover;
+        if (!LoadPicture(coverFile, (UINT)data::kMaxPictureSide, &cover) || !cover.width) {
+            fwprintf(stderr, L"cannot read the cover %ls\n", coverFile.c_str());
+            return 1;
+        }
+        snapshot.cover.width = (int)cover.width;
+        snapshot.cover.height = (int)cover.height;
+        snapshot.cover.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(cover.bgra));
+        snapshot.cover.id = data::PictureId(snapshot.cover.width, snapshot.cover.height, snapshot.cover.bgra->data(),
+                                            snapshot.cover.bgra->size());
+    }
     if (!changes.empty()) {
         FILETIME ft;
         GetSystemTimeAsFileTime(&ft);

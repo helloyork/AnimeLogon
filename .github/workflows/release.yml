@@ -3,9 +3,15 @@ name: Release
 # Pushing a tag such as v1.0.0 or v1.1.0-beta1 builds ARM64 and x64 and attaches the one setup
 # program, which installs either, to a draft GitHub release. The draft is published by hand once its
 # files have been checked.
+#
+# Run by hand on a branch (Actions > Release > Run workflow, or
+# `gh workflow run release.yml --ref develop`), it is a rehearsal: the same builds and packaging,
+# with the version read from CMakeLists.txt and the suffix -rehearsal, and the files kept as the
+# run's artifact for a week instead of going to a release. Nothing is published.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,17 +41,23 @@ jobs:
       - uses: actions/checkout@v7
 
       # v1.1.0-beta1 is version 1.1.0 with the suffix -beta1. The numbers must be the ones in
-      # CMakeLists.txt, so that a tag cannot ship programs that carry another version.
+      # CMakeLists.txt, so that a tag cannot ship programs that carry another version. A rehearsal
+      # takes CMakeLists.txt's numbers with the suffix -rehearsal, so its programs say what they are.
       - name: Read the version from the tag
         id: version
         run: |
-          if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$') {
-            throw "Tag $env:TAG is not v<major>.<minor>.<patch> with an optional -<suffix>"
-          }
-          $numbers = $Matches[1]
-          $suffix = "$($Matches[2])"
           $project = (Select-String -Path CMakeLists.txt -Pattern 'project\(AnimeLogon VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
-          if ($project -ne $numbers) { throw "Tag $env:TAG does not match version $project in CMakeLists.txt" }
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            $numbers = $project
+            $suffix = '-rehearsal'
+          } else {
+            if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$') {
+              throw "Tag $env:TAG is not v<major>.<minor>.<patch> with an optional -<suffix>"
+            }
+            $numbers = $Matches[1]
+            $suffix = "$($Matches[2])"
+            if ($project -ne $numbers) { throw "Tag $env:TAG does not match version $project in CMakeLists.txt" }
+          }
           "version=$numbers$suffix" >> $env:GITHUB_OUTPUT
           "suffix=$suffix" >> $env:GITHUB_OUTPUT
           "prerelease=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
@@ -146,8 +158,19 @@ jobs:
           } | Set-Content (Join-Path $dist SHA256SUMS.txt)
           Get-Content (Join-Path $dist SHA256SUMS.txt)
 
+      # A rehearsal keeps its files with the run, to be downloaded and tried; nothing is published.
+      - name: Keep a rehearsal's files
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rehearsal-${{ env.VERSION }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
       # A draft, so that its files can be checked and its notes written before anyone sees it.
       - name: Create a draft release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

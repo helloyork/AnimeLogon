@@ -98,8 +98,10 @@ public:
     // Placement `instance` as it is now, premultiplied, cut to what it touches (`where`, in the
     // picture's pixels): drawn again each time it is asked. `same`: exactly what was last given for
     // it. `moving`: it is moving on its own and is worth asking for again soon. False when it is not
-    // one of the session's, or nothing could be drawn.
-    bool Frame(const std::wstring &instance, animelogon::Picture *out, RECT *where, bool *same, bool *moving);
+    // one of the session's, or nothing could be drawn. `glasses`, if given, gets its glass, in the
+    // picture's pixels (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
+    bool Frame(const std::wstring &instance, animelogon::Picture *out, RECT *where, bool *same, bool *moving,
+               std::vector<animelogon::SkinView::Glass> *glasses = nullptr);
 
     UINT width() const { return width_; }
     UINT height() const { return height_; }

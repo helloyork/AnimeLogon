@@ -163,8 +163,9 @@ std::string WindowsFont(const wchar_t *name) {
 }
 
 // A format 2 component, packed as a theme package carries one: an .alcomp of component.alc and the
-// manifest.json packing writes.
-std::string Alcomp() {
+// manifest.json packing writes -- or, `manifested` false, of component.alc alone, which the import
+// refuses.
+std::string Alcomp(bool manifested = true) {
     const std::string alc =
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
         "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
@@ -174,10 +175,10 @@ std::string Alcomp() {
     std::wstring why;
     alc::Parse(alc, &c, &why);
     const std::string manifest = alc::PackageManifest(c, alc);
+    std::vector<package::Item> items = {{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())}};
+    if (manifested) items.push_back({"manifest.json", L"", std::vector<uint8_t>(manifest.begin(), manifest.end())});
     std::vector<uint8_t> out;
-    package::WriteToMemory({{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())},
-                            {"manifest.json", L"", std::vector<uint8_t>(manifest.begin(), manifest.end())}},
-                           &out, &why);
+    package::WriteToMemory(items, &out, &why);
     return std::string(out.begin(), out.end());
 }
 
@@ -900,7 +901,7 @@ TEST(PluginComesWithItsTheme) {
     const std::string font = WindowsFont(L"arial.ttf");
     CHECK(!font.empty());
     const std::wstring fontId = Sha256Of(font.data(), font.size());
-    auto themed = [&](const std::string &wallpaper, const std::string &extra) {
+    auto themed = [&](const std::string &wallpaper, const std::string &extra, const std::string &clock = Alcomp()) {
         FakePlugin p;
         p.files["assets/face.ttf"] = font;
         p.files["theme/theme.xml"] =
@@ -909,7 +910,7 @@ TEST(PluginComesWithItsTheme) {
             "  <component id=\"clock\" ref=\"components/clock.alcomp\">\n"
             "    <set key=\"font\" value=\"" + ToUtf8(fontId) + "\"/>\n  </component>\n"
             "  <component id=\"plain\" ref=\"clock\"/>\n</theme>\n";
-        p.files["theme/components/clock.alcomp"] = Alcomp();
+        p.files["theme/components/clock.alcomp"] = clock;
         if (!extra.empty()) p.files[extra] = "x";
         const std::vector<uint8_t> archive = Packed(p);
         const std::wstring path = scratch + L"\\" + RandomHex(4) + L".alplugin";
@@ -951,6 +952,15 @@ TEST(PluginComesWithItsTheme) {
     CHECK(has && !r.ok && !r.error.empty());
     r = staging::PluginTheme(themed("none", "theme/notes.txt"), dir(), L"", &has);
     CHECK(has && !r.ok);
+    // Refused: a component archive without the manifest.json that packing writes, as a theme
+    // package's would be. The plugin itself still checks: plugin_check stages the theme to say so.
+    const std::wstring unpacked = themed("none", "", Alcomp(false));
+    {
+        plugin::Checked c;
+        CHECK(plugin::CheckArchive(unpacked, &c, &why));
+    }
+    r = staging::PluginTheme(unpacked, dir(), L"", &has);
+    CHECK(has && !r.ok && !r.error.empty());
     secure::RemoveTree(scratch);
 }
 

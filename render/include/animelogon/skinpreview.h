@@ -53,6 +53,9 @@ public:
     // the script would have left them; none (nil) unless given, as in the app's previews, which run no
     // scripts (authors' tools and tests, to draw what a script works out).
     void SetScript(const expr::Value &variables) { script_ = variables; }
+    // The glass of the last picture drawn (SkinView::Glasses), in its pixels: over a transparent
+    // background it shows nothing of what will be under it, for the caller to draw there.
+    const std::vector<SkinView::Glass> &Glasses() const { return glasses_; }
 
 private:
     bool Ready();
@@ -69,6 +72,7 @@ private:
     bool moving_ = false;
     std::wstring user_;
     expr::Value script_;
+    std::vector<SkinView::Glass> glasses_;
 };
 
 // A skin drawn again and again over nothing, for a preview that moves with the sound: its view

@@ -6,7 +6,8 @@
 //       Checks each path: a plugin.xml on its own (the manifest only: its elements, settings and
 //       limits, and that this AnimeLogon speaks its contract), a plugin folder (plugin.xml and every
 //       file it lists, with nothing else in the folder), or an .alplugin, which is checked as the
-//       settings app and its elevated helper check one before installing it.
+//       settings app and its elevated helper check one before installing it. The theme a folder or
+//       an .alplugin comes with (theme/) is staged as installing the plugin stages it.
 //   plugin_check --files <folder>
 //       Prints the <files> element for every file in the folder but plugin.xml (and plugin.sig, which
 //       is ignored), to put into its plugin.xml.
@@ -16,6 +17,7 @@
 //
 // Exit codes: 0 all good, 1 something was refused (and what is printed), 2 usage.
 #include <windows.h>
+#include <objbase.h>
 
 #include <fcntl.h>
 #include <io.h>
@@ -29,8 +31,11 @@
 
 #include "animelogon/package.h"
 #include "animelogon/plugin.h"
+#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+
+#include "../config/src/staging.h"
 
 using namespace animelogon;
 namespace fs = std::filesystem;
@@ -138,17 +143,78 @@ bool CheckFolder(const fs::path &dir, std::vector<package::Item> *items) {
     return ok && !m.engine.empty();
 }
 
+// A folder of this run's own under %TEMP%, or empty when none can be made.
+std::wstring ScratchFolder() {
+    wchar_t temp[MAX_PATH + 1];
+    const DWORD n = GetTempPathW(MAX_PATH + 1, temp);
+    if (!n || n > MAX_PATH) return L"";
+    static unsigned made = 0;
+    const std::wstring dir = std::wstring(temp, n) + Format(L"plugin_check-%lu-%u", GetCurrentProcessId(), ++made);
+    return CreateDirectoryW(dir.c_str(), nullptr) ? dir : L"";
+}
+
+// The theme the .alplugin at `archive` comes with (theme/), staged as the settings app stages it when
+// it installs the plugin (staging::PluginTheme), into a scratch folder removed afterwards. The settings
+// app installs a plugin whose theme does not stage all the same, with a theme of the clock alone in its
+// place, so its author would find out only on the lock screen: here it is refused, with the reason.
+// True for a plugin without a theme. `shown` names the plugin in what is printed.
+bool CheckTheme(const std::wstring &archive, const std::wstring &shown) {
+    const std::wstring dir = ScratchFolder();
+    if (dir.empty()) {
+        Print(shown + L": no folder could be made under %TEMP% to stage the theme it comes with in");
+        return false;
+    }
+    bool has = false;
+    const staging::Result r = staging::PluginTheme(archive, dir, L"", &has);
+    secure::RemoveTree(dir);
+    if (!has) return true;
+    if (r.ok) {
+        Print(L"  theme/: stages as installing the plugin stages it");
+        return true;
+    }
+    Print(shown + L": theme/: installing the plugin would leave out the theme it comes with, and give it the clock alone: " + r.error);
+    return false;
+}
+
+// The theme a plugin folder comes with, checked as its archive's: `items`, the folder's files as
+// CheckFolder gathers them, packed into a scratch .alplugin as --pack would write it.
+bool CheckFolderTheme(const fs::path &dir, const std::vector<package::Item> &items) {
+    if (std::none_of(items.begin(), items.end(), [](const package::Item &i) { return i.name == plugin::kThemeFile; })) return true;
+    const std::wstring scratch = ScratchFolder();
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    if (scratch.empty() || !package::WritePluginToMemory(items, &bytes, &why)) {
+        Print(dir.wstring() + L": the theme it comes with could not be staged: " + (why.empty() ? L"no folder under %TEMP%" : why));
+        if (!scratch.empty()) secure::RemoveTree(scratch);
+        return false;
+    }
+    const std::wstring archive = scratch + L"\\plugin.alplugin";
+    bool ok = false;
+    {
+        std::ofstream f(archive, std::ios::binary | std::ios::trunc);
+        ok = (bool)f.write((const char *)bytes.data(), (std::streamsize)bytes.size());
+    }
+    if (!ok) Print(dir.wstring() + L": the theme it comes with could not be staged: " + archive + L" could not be written");
+    ok = ok && CheckTheme(archive, dir.wstring());
+    secure::RemoveTree(scratch);
+    return ok;
+}
+
 bool CheckPath(const std::wstring &path) {
     std::error_code ec;
     bool ok = false;
     if (fs::is_directory(path, ec)) {
-        ok = CheckFolder(path, nullptr);
+        std::vector<package::Item> items;
+        ok = CheckFolder(path, &items) && CheckFolderTheme(path, items);
     } else if (EndsWith(path, L".alplugin")) {
-        plugin::Checked c;
-        std::wstring why;
-        ok = plugin::CheckArchive(path, &c, &why);
-        if (!ok) Print(path + L": " + why);
-        else Describe(c.manifest);
+        {
+            plugin::Checked c;
+            std::wstring why;
+            ok = plugin::CheckArchive(path, &c, &why);
+            if (!ok) Print(path + L": " + why);
+            else Describe(c.manifest);
+        }
+        ok = ok && CheckTheme(path, path);
     } else {
         plugin::Manifest m;
         std::vector<uint8_t> xml;
@@ -215,6 +281,8 @@ int wmain(int argc, wchar_t **argv) {
     _setmode(_fileno(stdout), _O_U8TEXT);
     _setmode(_fileno(stderr), _O_U8TEXT);
     if (argc < 2) return Usage();
+    // Staging a theme reads its components' pictures and its fonts, which want COM.
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const std::wstring first = argv[1];
     if (first == L"--files") return argc == 3 ? Files(argv[2]) : Usage();
     if (first == L"--pack") return argc == 4 ? Pack(argv[2], argv[3]) : Usage();
