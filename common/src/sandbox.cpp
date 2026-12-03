@@ -60,6 +60,33 @@ bool OwnedByItsAccount(HANDLE token) {
     return ok;
 }
 
+// A token restricted to the SIDs a child without a container keeps (see sandbox.h) checks every
+// object twice, the second time against those alone: what its processes create must allow
+// RESTRICTED as well, or the child could not open its own process, threads and events.
+bool OpenToRestricted(HANDLE token) {
+    DWORD n = 0;
+    GetTokenInformation(token, TokenDefaultDacl, nullptr, 0, &n);
+    std::vector<BYTE> current(n);
+    if (!n || !GetTokenInformation(token, TokenDefaultDacl, current.data(), n, &n)) return false;
+    BYTE restricted[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(restricted);
+    if (!CreateWellKnownSid(WinRestrictedCodeSid, nullptr, restricted, &size)) return false;
+    EXPLICIT_ACCESSW grant{};
+    grant.grfAccessPermissions = GENERIC_ALL;
+    grant.grfAccessMode = GRANT_ACCESS;
+    grant.grfInheritance = NO_INHERITANCE;
+    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(restricted);
+    PACL dacl = nullptr;
+    if (SetEntriesInAclW(1, &grant, reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, &dacl) != ERROR_SUCCESS)
+        return false;
+    TOKEN_DEFAULT_DACL given{dacl};
+    const bool ok = SetTokenInformation(token, TokenDefaultDacl, &given, sizeof(given)) != FALSE;
+    LocalFree(dacl);
+    return ok;
+}
+
 // Lets the container `sid` read and write `dir` and what is made in it.
 bool GrantWriting(const std::wstring &dir, PSID sid) {
     PACL current = nullptr, updated = nullptr;
@@ -235,10 +262,11 @@ JobEvents Process::Events() {
 }
 
 bool Process::Start(const Options &options, std::wstring *why) {
-    if (process_ || !profile_.empty()) {
+    if (started_) {
         if (why) *why = L"a sandbox starts one process";
         return false;
     }
+    started_ = true;
     std::lock_guard<std::mutex> stationLock(stationMutex);
     std::wstring failure;
     auto record = [&](bool ok, const wchar_t *stage) {
@@ -250,9 +278,22 @@ bool Process::Start(const Options &options, std::wstring *why) {
     DWORD n = sizeof(admin);
     CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &n);
     SID_AND_ATTRIBUTES deny{admin, 0};
+    // Without a container, the token itself keeps the child from what only the person's account
+    // may open, their profile above all: every access is checked again against these SIDs alone.
+    // Authenticated Users is among them because WinHTTP refuses to send anything without it.
+    BYTE everyone[SECURITY_MAX_SID_SIZE], users[SECURITY_MAX_SID_SIZE], authenticated[SECURITY_MAX_SID_SIZE],
+        restrictedCode[SECURITY_MAX_SID_SIZE];
+    DWORD sizes[4] = {sizeof(everyone), sizeof(users), sizeof(authenticated), sizeof(restrictedCode)};
+    CreateWellKnownSid(WinWorldSid, nullptr, everyone, &sizes[0]);
+    CreateWellKnownSid(WinBuiltinUsersSid, nullptr, users, &sizes[1]);
+    CreateWellKnownSid(WinAuthenticatedUserSid, nullptr, authenticated, &sizes[2]);
+    CreateWellKnownSid(WinRestrictedCodeSid, nullptr, restrictedCode, &sizes[3]);
+    std::vector<SID_AND_ATTRIBUTES> restricting = {{everyone, 0}, {users, 0}, {authenticated, 0}, {restrictedCode, 0}};
     bool ok = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own) != FALSE;
     record(ok, L"opening the parent token");
-    if (ok) ok = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &deny, 0, nullptr, 0, nullptr, &token) != FALSE;
+    if (ok)
+        ok = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &deny, 0, nullptr, options.container ? 0 : (DWORD)restricting.size(),
+                                   options.container ? nullptr : restricting.data(), &token) != FALSE;
     record(ok, L"restricting the parent token");
     if (own) CloseHandle(own);
     if (ok) ok = ConvertStringSidToSidW(L"S-1-16-4096", &low) != FALSE;
@@ -262,10 +303,11 @@ bool Process::Start(const Options &options, std::wstring *why) {
     }
     if (low) LocalFree(low);
     if (ok) ok = OwnedByItsAccount(token);
+    if (ok && !options.container) ok = OpenToRestricted(token);
     record(ok, L"creating a restricted low-integrity token");
     const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
-    profile_ = options.profile + L"." + unique;
-    if (ok) {
+    if (options.container) profile_ = options.profile + L"." + unique;
+    if (ok && options.container) {
         HRESULT made = MakeProfile(profile_, options, &package);
         // A profile of this very name can only have been left by an earlier process that had this
         // process's id and ended without deleting it (SweepLeftovers): it goes, and this one is made.
@@ -279,14 +321,14 @@ bool Process::Start(const Options &options, std::wstring *why) {
     }
     record(ok, L"creating the AppContainer profile");
     for (const std::wstring &dir : options.writable) {
-        if (!ok) break;
+        if (!ok || !options.container) break;
         ok = GrantWriting(dir, package);
         record(ok, L"letting the container write in its directory");
     }
     // The capabilities it is given, if any.
     std::vector<PSID> capabilitySids;
     std::vector<SID_AND_ATTRIBUTES> capabilities;
-    for (const std::wstring &text : options.capabilities) {
+    for (const std::wstring &text : options.container ? options.capabilities : std::vector<std::wstring>{}) {
         PSID sid = nullptr;
         if (!ConvertStringSidToSidW(text.c_str(), &sid)) {
             ok = false;
@@ -301,15 +343,17 @@ bool Process::Start(const Options &options, std::wstring *why) {
     caps.Capabilities = capabilities.empty() ? nullptr : capabilities.data();
     caps.CapabilityCount = (DWORD)capabilities.size();
     SIZE_T size = 0;
-    InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
+    const DWORD attributes = options.container ? 2 : 1;
+    InitializeProcThreadAttributeList(nullptr, attributes, 0, &size);
     std::vector<BYTE> storage(size);
     auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    const bool initialized = InitializeProcThreadAttributeList(list, 2, 0, &size) != FALSE;
+    const bool initialized = InitializeProcThreadAttributeList(list, attributes, 0, &size) != FALSE;
     std::vector<HANDLE> inherit = options.inherit;
     ok = ok && initialized && !inherit.empty() &&
          UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(), inherit.size() * sizeof(HANDLE), nullptr,
                                    nullptr) &&
-         UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr);
+         (!options.container ||
+          UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr));
     record(ok, L"setting inherited handles and AppContainer attributes");
     job_ = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
@@ -341,7 +385,10 @@ bool Process::Start(const Options &options, std::wstring *why) {
             ALOG(L"sandbox: the processor cap could not be set (%lu) -- running without it", GetLastError());
     }
     PSECURITY_DESCRIPTOR sd = nullptr;
-    ConvertStringSecurityDescriptorToSecurityDescriptorW(SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr);
+    // A child without a container reaches its station and desktop through RESTRICTED as well.
+    std::wstring stationSddl = SharedSddl();
+    if (!options.container) stationSddl.insert(stationSddl.find(L"S:"), L"(A;;GA;;;RC)");
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(stationSddl.c_str(), SDDL_REVISION_1, &sd, nullptr);
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
     std::wstring stationName = options.stationPrefix + unique;
     const std::wstring desktopName = options.desktopPrefix + unique;

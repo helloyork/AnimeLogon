@@ -94,7 +94,7 @@ const wchar_t *const kNetworked = LR"(<meta format="2" name="Test weather" autho
 <permissions>
   <http url="https://api.example.com/*" description="Fetches the forecast"/>
 </permissions>
-<fetch id="wx" type="json" every="1h" url="https://api.example.com/forecast"/>
+<var><fetch id="wx" type="json" every="1h" url="https://api.example.com/forecast"/></var>
 <div><p><span>{wx.value.now}</span></p></div>
 )";
 

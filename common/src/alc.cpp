@@ -1754,11 +1754,15 @@ public:
                            L"}> names no <host> module of the component's <feed>";
                 return Failed(error);
             }
-        if (!CheckNamespace() || !CheckSignals() || !CheckSources()) return Failed(error);
+        if (!CheckNamespace() || !CheckSignals() || !CheckSources() || !CheckSourceReaders()) return Failed(error);
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
         for (const auto &[at, name] : scriptBinds_) {
+            if (FindSource(*out_, name)) {
+                Fail(at, L"a <slider> cannot set " + name + L", which its <fetch> fills");
+                return Failed(error);
+            }
             if (!out_->frontend) {
                 Fail(at, L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume, or with a frontend "
                          L"script one of its variables, not " + name);
@@ -1797,7 +1801,8 @@ public:
                 return Failed(error);
             }
         }
-        // A placement's variables are its frontend script's: the markup cannot set them.
+        // A placement's variables are its frontend script's: the markup cannot set them. A <fetch> in
+        // <var> fills its own, and needs no script.
         if (!out_->vars.empty() && !out_->frontend) {
             message_ = L"<var> declares a frontend script's variables: it needs <script lang=\"lua\">";
             return Failed(error);
@@ -2993,6 +2998,11 @@ private:
         const std::wstring name = vars ? L"<var>" : L"<store>";
         if (!section.attributes.empty()) return Fail(at, name + L" has no attributes");
         for (const xml::Element &e : section.children) {
+            // A <fetch> in <var>: a variable that holds what it fetches.
+            if (vars && e.name == L"fetch") {
+                if (!FetchOf(e, starts_[e.line - 1], true)) return false;
+                continue;
+            }
             Entry entry;
             if (!EntryOf(e, 0, false, &entry)) return false;
             if (FindEntry(*out, entry.id)) return Fail(starts_[e.line - 1], entry.id + L" is declared twice in " + name);
@@ -3213,8 +3223,9 @@ private:
     }
 
     // <fetch> (alc.h): its form here; what it names of the rest of the file -- settings, Feed modules,
-    // the addresses, the other names -- once the whole file is read (CheckSources).
-    bool FetchOf(const xml::Element &e, size_t at) {
+    // the addresses, the other names, its handler's script -- once the whole file is read
+    // (CheckSources). `variable`: written in <var>, a variable that holds its result.
+    bool FetchOf(const xml::Element &e, size_t at, bool variable) {
         static const wchar_t *const kTypes[] = {L"json", L"text", L"xml", L"rss", L"ics", L"image"};
         Source s;
         const std::wstring type = e.Find(L"type") ? Get(e, L"type") : L"";
@@ -3225,19 +3236,25 @@ private:
         bool attributes = false;
         switch (s.kind) {
             case SourceKind::Json:
-            case SourceKind::Xml: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every"}); break;
+            case SourceKind::Xml: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"handler"}, {L"handler"}); break;
             case SourceKind::Text:
-            case SourceKind::Rss: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"max"}); break;
-            case SourceKind::Ics: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"days", L"max"}); break;
-            case SourceKind::Image: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"size"}); break;
+            case SourceKind::Rss: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"max", L"handler"}, {L"handler"}); break;
+            case SourceKind::Ics: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"days", L"max", L"handler"}, {L"handler"}); break;
+            case SourceKind::Image: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"size", L"handler"}, {L"handler"}); break;
         }
         if (!attributes) return false;
         s.id = Get(e, L"id");
+        s.variable = variable;
         if (!IsSettingId(s.id) || !expr::IsName(s.id) || IsReserved(s.id))
-            return Fail(at, L"a <fetch> needs an id, the name its result is read by: a lowercase letter, then lowercase letters, digits and _, "
-                            L"32 at most, and not a reserved name");
+            return Fail(at, L"a <fetch> needs an id: a lowercase letter, then lowercase letters, digits and _, 32 at most, and not a "
+                            L"reserved name");
         for (const Source &o : out_->sources)
             if (o.id == s.id) return Fail(at, L"two <fetch>es are called " + s.id);
+        // What it fetched goes to a function of the frontend script, by its name.
+        if (e.Find(L"handler")) {
+            if (!Reference(e, L"handler", &s.handler) || !expr::IsName(s.handler) || IsReserved(s.handler))
+                return Fail(at, L"a <fetch>'s handler is a function of the frontend script: handler={onWeather}");
+        }
         s.url = Get(e, L"url");
         std::wstring why;
         if (s.url.empty() || s.url.size() > netallow::kMaxEntryText) return Fail(at, L"<fetch> needs a url of at most 512 characters");
@@ -3292,13 +3309,29 @@ private:
         return true;
     }
 
+    // Where what each <fetch> fetches goes: to its handler, a function of the frontend script; to its
+    // variable, written in <var>; or, with neither, to the backend script (Fetch.<id>.of). A fetch
+    // nothing reads is refused rather than made for nothing.
+    bool CheckSourceReaders() {
+        for (const Source &s : out_->sources) {
+            const std::wstring said = L"<fetch id=\"" + s.id + L"\">: ";
+            if (!s.handler.empty() && !out_->frontend)
+                return message_ = said + L"its handler " + s.handler + L" is a function of the frontend script: the component needs "
+                                         L"<script lang=\"lua\">", false;
+            if (s.handler.empty() && !s.variable && !out_->backend)
+                return message_ = said + L"nothing reads what it fetches: give it handler={fn}, a function of the frontend script, "
+                                         L"or write it in <var> to read it as " + s.id, false;
+        }
+        return true;
+    }
+
     // What each <fetch> names: settings and Feed modules that are there and that an address can take,
     // its id free, its address one <permissions> declares.
     bool CheckSources() {
         for (Source &s : out_->sources) {
             const std::wstring said = L"<fetch id=\"" + s.id + L"\">: ";
             // Its id is its own: in the store block, beside the Feed's modules and the Store's keys,
-            // and as a name, beside the placement's variables.
+            // and beside the placement's variables, which one in <var> is.
             if (FindModule(out_->feed, s.id)) return message_ = said + L"the Feed has a module " + s.id + L" too; give one another id", false;
             if (FindEntry(out_->store, s.id)) return message_ = said + L"<store> has a key " + s.id + L" too; give one another id", false;
             if (FindEntry(out_->vars, s.id)) return message_ = said + L"<var> has a variable " + s.id + L" too; give one another id", false;
@@ -3414,9 +3447,9 @@ private:
         if (name == L"reflection")
             return Fail(at, L"a reflection is a ready-made group: write <reflection .../> in <settings> (in its <properties>, as a rule) "
                             L"and name it in a panel's extend=\"reflection\"");
-        if (name == L"fetch") return FetchOf(e, at);
+        if (name == L"fetch") return FetchOf(e, at, false);
         if (name == L"sources")
-            return Fail(at, L"what a component fetches is written <fetch id=\"...\" type=\"json\" url=\"...\"/>, each on its own, and read by its id");
+            return Fail(at, L"what a component fetches is written <fetch id=\"...\" type=\"json\" url=\"...\"/>, each on its own");
         // Written as they were before <permissions>.
         if (name == L"network") return Fail(at, L"addresses are declared in <permissions>: <http url=\"...\" description=\"...\"/>");
         if (name == L"keys") return Fail(at, L"keys are declared in <permissions>: <keys key=\"space\" action={...} description=\"...\"/>");
@@ -4367,8 +4400,12 @@ private:
         for (const std::wstring &path : e.paths()) {
             const std::wstring root = path.substr(0, path.find(L'.'));
             if (std::find(locals.begin(), locals.end(), root) != locals.end()) continue;
-            // A <fetch>'s result, read by its id.
-            if (FindSource(*out_, root)) continue;
+            // A <fetch> in <var>: the variable that holds its result. Another <fetch>'s id is no name.
+            if (const Source *src = FindSource(*out_, root)) {
+                if (src->variable) continue;
+                return Fail(at, root + L" is a <fetch>'s id, which is not read as a name: write the <fetch> in <var> to read its result "
+                                       L"as " + root + L", or give it handler={fn} to keep what it needs in <var> or the Store");
+            }
             const auto &roots = DataRoots();
             if (std::find(roots.begin(), roots.end(), root) != roots.end()) {
                 if (root == L"Fetch" && path.size() > 6) {

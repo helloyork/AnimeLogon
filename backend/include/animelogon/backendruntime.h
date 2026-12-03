@@ -45,6 +45,9 @@
 //                        component declares, whose handler takes it: to the placement given (one of
 //                        Instances, or its id), or to every placement of the component without one;
 //                        at most kMaxSignalsPerSecond a second
+//   Fetch.<id>           how a <fetch> went, {updated, checked, error}, and of(instance), the result
+//                        that placement reads (one of Instances, or its id); a fetch's id is no name
+//                        of its own here
 //
 // A component with <fetch>es (alc.h) runs AnimeLogon's own program for them first
 // (backend/src/sources.cpp) in the same state, then its own script, if any: one backend for both.
@@ -158,7 +161,7 @@ private:
     // Whether `key` of `part` may be set to `value` (null: nil), as the component declares; `why`
     // when not.
     bool CheckWrite(Part part, const std::wstring &key, const expr::Value *value, std::wstring *why) const;
-    // Sets the globals of the fetches' results, each by its id, and Fetch, from the store block.
+    // Sets Fetch, how each fetch went and of(instance), from the store block.
     void SetFetches();
     void SetInstances(const std::vector<Instance> &instances);
     void PushInstance(lua_State *L, const Instance &i);

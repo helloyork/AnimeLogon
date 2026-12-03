@@ -617,8 +617,8 @@ TEST(FrontendScriptsCallAnimeLogonsMethods) {
 TEST(FrontendScriptsReadWhatTheComponentFetches) {
     const std::wstring text = kMeta + L"<settings><text id=\"city\" label=\"City\" default=\"a\"/></settings>"
                                       L"<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>"
-                                      L"<fetch id=\"wx\" type=\"json\" url=\"https://api.example.com/now\"/>"
-                                      L"<fetch id=\"per\" type=\"text\" url=\"https://api.example.com/{Settings.city}\"/>"
+                                      L"<var><fetch id=\"wx\" type=\"json\" url=\"https://api.example.com/now\"/></var>"
+                                      L"<fetch id=\"per\" type=\"text\" url=\"https://api.example.com/{Settings.city}\" handler={onPer}/>"
                                       L"<script lang=\"lua\">\n</script><div><span>x</span></div>";
     const auto c = Parse(text);
     CHECK(c != nullptr);
@@ -626,27 +626,42 @@ TEST(FrontendScriptsReadWhatTheComponentFetches) {
     // A fetch made per setting keeps an entry for each; this placement reads its own.
     const expr::Value settings = Record({{L"city", Str(L"b")}});
     const std::wstring key = alc::SourceKey(c->sources[1], settings);
-    auto entries = [&](double t) {
+    auto entries = [&](double t, double perUpdated, const wchar_t *mine) {
         return Record({{L"wx", Record({{L"value", Record({{L"t", Num(t)}})}, {L"updated", Num(5)}, {L"checked", Num(6)}})},
-                       {L"per", Record({{key.c_str(), Record({{L"value", Str(L"mine")}, {L"checked", Num(6)}})},
-                                        {L"0123456789abcdef", Record({{L"value", Str(L"theirs")}, {L"checked", Num(6)}})}})}});
+                       {L"per", Record({{key.c_str(), Record({{L"value", Str(mine)}, {L"updated", Num(perUpdated)}, {L"checked", Num(t)}})},
+                                        {L"0123456789abcdef", Record({{L"value", Str(L"theirs")}, {L"updated", Num(t)}, {L"checked", Num(6)}})}})}});
     };
     Bench b;
     b.alc = ToUtf8(text);
-    b.fetches = entries(7);
-    CHECK(b.Start("temp = wx.t\nwhen = Fetch.wx.updated\nmine = per\nset = select(2, pcall(function() wx = 1 end))\n"
+    b.fetches = entries(7, 7, L"mine");
+    // The <fetch> in <var> is a variable the script reads and cannot set; the other's id is no name,
+    // and its handler has this placement's result once the first run ends.
+    CHECK(b.Start("calls = 0\nfunction onPer(v) mine = v; calls = calls + 1 end\ntemp = wx.t\nwhen = Fetch.wx.updated\n"
+                  "plain = per\nset = select(2, pcall(function() wx = 1 end))\n"
                   "store = select(2, pcall(function() Store.wx = 1 end))\nfunction again() temp = wx.t end\n",
-                  {L"temp", L"when", L"mine", L"set", L"store"}, {}, {}, settings));
-    CHECK(b.Shown(L"temp").number() == 7 && b.Shown(L"when").number() == 5 && b.Shown(L"mine").string() == L"mine");
+                  {L"temp", L"when", L"mine", L"calls", L"plain", L"set", L"store"}, {}, {}, settings));
+    CHECK(b.Shown(L"temp").number() == 7 && b.Shown(L"when").number() == 5);
+    CHECK(b.Shown(L"mine").string() == L"mine" && b.Shown(L"calls").number() == 1 && b.Shown(L"plain").nil());
     CHECK(b.Shown(L"set").string().find(L"wx is what <fetch id=\"wx\"> fetched: a script reads it and cannot set it") != std::wstring::npos);
-    CHECK(b.Shown(L"store").string().find(L"Store has no key wx: wx is what <fetch id=\"wx\"> fetched") != std::wstring::npos);
-    // A new answer reaches the script with the store.
-    front::Message store;
-    store.kind = front::Kind::Store;
-    store.store = ForScript({}, entries(8));
-    b.runtime.Take(store);
+    CHECK(b.Shown(L"store").string().find(L"Store has no key wx: wx is a <fetch>'s id") != std::wstring::npos);
+    // A new answer reaches the script with the store: the variable has it, and the handler is called
+    // with this placement's new result, once.
+    auto give = [&](const expr::Value &fetches) {
+        front::Message store;
+        store.kind = front::Kind::Store;
+        store.store = ForScript({}, fetches);
+        b.runtime.Take(store);
+    };
+    give(entries(8, 8, L"mine again"));
     b.Send(front::Kind::Event, L"again");
     CHECK(b.Shown(L"temp").number() == 8);
+    CHECK(b.Shown(L"mine").string() == L"mine again" && b.Shown(L"calls").number() == 2);
+    give(entries(8, 8, L"mine again"));
+    // A failed try keeps the result and its `updated`, and calls nothing; another placement's new
+    // result does not reach this one.
+    give(entries(9, 8, L"mine again"));
+    b.Send(front::Kind::Event, L"again");
+    CHECK(b.Shown(L"calls").number() == 2 && b.Shown(L"temp").number() == 9);
 }
 
 TEST(FrontendAndMarkupSeeWhichSecretsAreFilledInNeverAValue) {

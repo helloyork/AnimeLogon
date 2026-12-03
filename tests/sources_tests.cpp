@@ -452,10 +452,12 @@ namespace {
 const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" default="31.23,121.47"/></settings>
 <feed><text id="city" label="City"/><secret id="key" label="Key"/></feed>
 <permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
-<fetch id="wx" type="json" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
-  <header name="Authorization" value="Bearer {Secret.key}"/>
-</fetch>
-<fetch id="news" type="rss" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
+<var>
+  <fetch id="wx" type="json" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
+    <header name="Authorization" value="Bearer {Secret.key}"/>
+  </fetch>
+  <fetch id="news" type="rss" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
+</var>
 <div><p><span>{wx and wx.current.temp}</span> <span>{Fetch.wx.error}</span></p></div>
 )";
 
@@ -475,7 +477,9 @@ TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
     CHECK(alc::UsesSettings(wx) && !alc::UsesSettings(c->sources[1]));
     CHECK(alc::HasBackend(*c) && !c->backend);
     CHECK(alc::FindSource(*c, L"news") == &c->sources[1] && !alc::FindSource(*c, L"Store"));
-    // The markup reads a result by its id, and Fetch, with no frontend script to hold them.
+    // Written in <var>, each is a variable the markup reads by its id, with Fetch, and with no
+    // frontend script to hold them; none has a handler, and <var> holds no entries of its own.
+    CHECK(wx.variable && c->sources[1].variable && wx.handler.empty() && c->vars.empty() && !c->frontend);
     CHECK(c->variables.empty() && alc::ReadsOf(*c).store);
     auto refused = [](const std::wstring &body, const wchar_t *words) {
         std::wstring why;
@@ -516,12 +520,32 @@ TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
                   L"which <permissions> does not declare: <http host={Feed.ha}"));
     CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\"/></sources>" + panel, L"what a component fetches is written <fetch"));
     CHECK(refused(list + L"<div><span>{Fetch.nothing.error}</span></div>", L"there is no <fetch id=\"nothing\">"));
+    // What a fetch brings goes to its handler, its variable or the backend script; one nothing reads
+    // is refused, and an id outside <var> is no name.
+    const std::wstring fetch = L"<fetch id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\"";
+    const std::wstring frontend = L"<script lang=\"lua\">\nfunction got(v) end\n</script>\n";
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\""), L"<fetch id=\"n\">: nothing reads what it fetches"));
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\" handler={got}"),
+                  L"its handler got is a function of the frontend script: the component needs <script lang=\"lua\">"));
+    CHECK(refused(frontend + one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\" handler=\"got\""), L"a <fetch>'s handler is a function"));
+    CHECK(refused(frontend + one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\" handler={got(1)}"), L"a <fetch>'s handler is a function"));
+    CHECK(refused(frontend + one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\" handler={Store}"), L"a <fetch>'s handler is a function"));
+    CHECK(refused(frontend + list + fetch + L" handler={got}/><div><span>{n}</span></div>", L"n is a <fetch>'s id, which is not read as a name"));
+    CHECK(refused(frontend + list + L"<var>" + fetch + L"/></var><div><input type=\"range\" bind:value={n}/></div>",
+                  L"a <slider> cannot set n, which its <fetch> fills"));
+    CHECK(refused(list + L"<var>" + fetch + L"/>" + fetch + L"/></var>" + panel, L"two <fetch>es are called n"));
+    CHECK(refused(list + L"<var>" + fetch + L"/><number id=\"n\"/></var>" + frontend + panel, L"<var> has a variable n too"));
+    const auto handled = Parse(frontend + list + fetch + L" handler={got}/>" + panel);
+    CHECK(handled && handled->sources[0].handler == L"got" && !handled->sources[0].variable);
+    const auto both = Parse(frontend + list + L"<var>" + fetch + L" handler={got}/></var><div><span>{n}</span></div>");
+    CHECK(both && both->sources[0].handler == L"got" && both->sources[0].variable && both->vars.empty() && both->variables.empty());
+    CHECK(Parse(L"<script lang=\"lua\" context=\"service\">\n</script>\n" + list + fetch + L"/>" + panel));
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
     CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><permissions><http host={Feed.ha} description=\"HA\"/></permissions>"
-                L"<fetch id=\"n\" type=\"json\" url=\"{Feed.ha}/api/states\"/>" + panel));
+                L"<var><fetch id=\"n\" type=\"json\" url=\"{Feed.ha}/api/states\"/></var>" + panel));
     const auto ics = Parse(L"<feed><secret id=\"ics\" label=\"Link\"/></feed>"
                            L"<permissions><http url=\"https://calendar.example.com/*\" description=\"c\"/></permissions>"
-                           L"<fetch id=\"cal\" type=\"ics\" url=\"{Secret.ics}\" days=\"14\"/>" + panel);
+                           L"<var><fetch id=\"cal\" type=\"ics\" url=\"{Secret.ics}\" days=\"14\"/></var>" + panel);
     CHECK(ics != nullptr);
     if (!ics) return;
     // A secret that is the whole address goes in as the person wrote it, not encoded.
@@ -585,7 +609,7 @@ TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
 TEST(FetchesTakeTheSettingInEffectAsTheMarkupReadsIt) {
     const std::wstring text = LR"(<settings><text id="city" label="City" default="a"/><text id="town" label="Town" default={Settings.city}/></settings>
 <permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
-<fetch id="wx" type="text" url="https://api.example.com/v1/{Settings.town}"/>
+<var><fetch id="wx" type="text" url="https://api.example.com/v1/{Settings.town}"/></var>
 <div><p><span>{wx}</span></p></div>
 )";
     Bench b;
@@ -655,7 +679,7 @@ TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
 
 TEST(TheFetchProgramKeepsTheLastValuesWhenAFetchFails) {
     const wchar_t *alcText = LR"(<permissions><http url="https://api.example.com/*" description="x"/></permissions>
-<fetch id="wx" type="json" url="https://api.example.com/now"/>
+<var><fetch id="wx" type="json" url="https://api.example.com/now"/></var>
 <div><span>{wx.t}</span></div>)";
     // Tried long ago: due at once.
     const expr::Value before = Record({{L"wx", Record({{L"value", Record({{L"t", Num(7)}})}, {L"updated", Num(1)}, {L"checked", Num(1)}})}});
@@ -693,20 +717,22 @@ TEST(TheFetchProgramKeepsTheLastValuesWhenAFetchFails) {
     s.now += 60;
     s.runtime.Advance();
     CHECK(s.Of(Kind::Fetch).empty() && s.Of(Kind::Write).empty());
-    // A component with a script of its own runs both, in one backend; the script reads the result by
-    // its id and Fetch by the fetch's, a placement's with of(), and cannot set either.
+    // A component with a script of its own runs both, in one backend; the script reads a placement's
+    // result with Fetch.<id>.of(), and a fetch's id is no name there: the script's own global wx is
+    // nil until it sets it.
     Bench both;
     CHECK(both.Start(std::wstring(alcText) +
                          L"<store><text id=\"mine\"/><number id=\"t\"/><number id=\"of\"/><text id=\"set\"/><text id=\"store\"/></store>\n"
                          L"<script lang=\"lua\" context=\"service\">\n"
-                         L"Store.mine = 'yes'\nStore.t = wx.t\nStore.of = Fetch.wx.of(Instances[1]).t\n"
-                         L"Store.set = select(2, pcall(function() wx = 1 end))\n"
+                         L"Store.mine = 'yes'\nStore.t = wx == nil and 0 or 1\nStore.of = Fetch.wx.of(Instances[1]).t\n"
+                         L"wx = 1\nStore.set = tostring(wx)\n"
                          L"Store.store = select(2, pcall(function() Store.wx = 1 end))\n</script>\n",
                      {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before));
     CHECK(both.Store().table()->Field(L"mine").string() == L"yes");
-    CHECK(both.Store().table()->Field(L"t").number() == 7 && both.Store().table()->Field(L"of").number() == 7);
-    CHECK(both.Store().table()->Field(L"set").string().find(L"wx is what <fetch id=\"wx\"> fetched: a script reads it and cannot set it") != std::wstring::npos);
-    CHECK(both.Store().table()->Field(L"store").string().find(L"Store has no key wx: wx is what <fetch id=\"wx\"> fetched") != std::wstring::npos);
+    CHECK(both.Store().table()->Field(L"t").number() == 0 && both.Store().table()->Field(L"of").number() == 7);
+    CHECK(both.Store().table()->Field(L"set").string() == L"1");
+    CHECK(both.Store().table()->Field(L"store").string().find(L"Store has no key wx: wx is a <fetch>'s id; read what it fetched with Fetch.wx.of(instance)") !=
+          std::wstring::npos);
     both.now += 1.5;
     both.runtime.Advance();
     CHECK(both.Of(Kind::Fetch).size() == 1);
@@ -898,7 +924,7 @@ TEST(FetchesAloneStartNoBackendOnTheStartUpScreen) {
     } leave{dir};
     const std::string alcText = "<meta format=\"2\" name=\"Alone\" author=\"t\"/>\n"
                                 "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
-                                "<fetch id=\"news\" type=\"rss\" url=\"https://api.example.com/feed\"/>\n"
+                                "<var><fetch id=\"news\" type=\"rss\" url=\"https://api.example.com/feed\"/></var>\n"
                                 "<div><span>{news and news.title}</span></div>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;

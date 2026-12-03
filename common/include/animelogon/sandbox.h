@@ -13,6 +13,13 @@
 // processes it starts are in the same container, desktop and job, and the memory limit can hold
 // the whole job rather than each process. What happens in the job -- a process ending with a
 // crash, a limit reached -- is reported to the parent (Process::Events).
+//
+// One child cannot be in an AppContainer: the process that sends components' requests to this
+// computer's own addresses (127.0.0.1, ::1, localhost), since Windows closes the loopback to every
+// AppContainer. It runs without one (Options::container false), held by the token alone: besides
+// the restrictions above, its token is restricted to Everyone, Users, Authenticated Users and
+// RESTRICTED, so that what only the person's account may open -- their profile, their documents --
+// stays shut to it. It is still on its own station and desktop, in its own job, at low integrity.
 #pragma once
 
 #include <windows.h>
@@ -44,6 +51,9 @@ struct Options {
     // runs; the parent removes them afterwards.
     std::vector<std::wstring> writable;
     std::vector<std::wstring> capabilities;  // SIDs as SDDL strings; empty: none
+    // False: no AppContainer, a restricted token instead (see the top of this file). `capabilities`
+    // and `writable` are then not taken.
+    bool container = true;
     // The AppContainer profile is named <profile>.<pid>.<serial> and deleted again (SweepLeftovers
     // reads the maker's id from that name); the window station and desktop are named the same way
     // after their prefixes.
@@ -98,6 +108,7 @@ public:
 private:
     HANDLE process_ = nullptr, job_ = nullptr, port_ = nullptr;
     JobEvents events_;
+    bool started_ = false;
     DWORD id_ = 0;
     HDESK desktop_ = nullptr;
     HWINSTA station_ = nullptr;

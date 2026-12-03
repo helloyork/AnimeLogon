@@ -20,6 +20,11 @@
 // one label, or a name under .local, .lan, .home.arpa, .internal or .localhost, is a local-network
 // entry; the install confirmation lists those apart. A request to an entry that is not one may not
 // end up at such an address (a name on the internet that leads into the local network).
+//
+// This computer: an entry whose host is localhost, 127.0.0.1 or [::1] reaches a program on this
+// computer. It is a local-network entry too, but the install confirmation lists it apart again, and
+// its requests leave from a process of their own (backend/src/netclient.cpp), since the sandbox the
+// others leave from cannot reach this computer's own addresses.
 #pragma once
 
 #include <string>
@@ -71,6 +76,7 @@ struct Pattern {
     int port = 443;
     std::wstring path = L"/*";
     bool lan = false;       // a local-network entry
+    bool loopback = false;  // an entry of this computer's: localhost, 127.0.0.1, [::1]
     std::wstring Text() const;  // as it would be written, the port only when not the scheme's own
 };
 
@@ -93,6 +99,11 @@ bool IsLocalHost(const std::wstring &host, bool ip, bool ipv6);
 // Whether an address, as text (four decimal parts, or IPv6 without brackets), is private, loopback,
 // link-local, shared (100.64.0.0/10) or unspecified.
 bool IsLocalAddress(const std::wstring &address);
+// Whether a host as read above is this computer: localhost, or the address 127.0.0.1 or ::1 however
+// it is spelt. No other name is, whatever it leads to.
+bool IsLoopbackHost(const std::wstring &host, bool ip);
+// Whether an address, as text, is a loopback address: 127.0.0.0/8, ::1, or 127.x mapped into IPv6.
+bool IsLoopbackAddress(const std::wstring &address);
 
 // The whole of the addresses a component declares as the import checks them (in psl.cpp): every url
 // entry reads and is admissible, and every host entry names one of its Feed <host> modules. A

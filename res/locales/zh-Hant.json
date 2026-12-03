@@ -75,6 +75,8 @@
   "capability.network.detail": "鎖定畫面時連線下列位址，可能藉此收集資訊：",
   "capability.network_lan": "存取區域網路",
   "capability.network_lan.detail": "鎖定畫面時連線區域網路中的下列裝置，可能藉此收集資訊：",
+  "capability.network_loopback": "存取本機程式",
+  "capability.network_loopback.detail": "鎖定畫面時連線這台電腦上下列程式的連接埠，可能藉此收集資訊：",
   "capability.network_feed": "存取你的伺服器",
   "capability.network_feed.detail": "鎖定畫面時連線你在「資料」頁中填寫的位址，可能藉此收集資訊：",
   "capability.secret": "存取權杖",

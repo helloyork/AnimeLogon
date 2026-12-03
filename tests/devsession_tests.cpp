@@ -218,8 +218,10 @@ Network StandIn(const std::string &png, std::vector<std::wstring> *asked) {
 const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="tests"/>
 <settings><text id="city" label="City" default="a"/></settings>
 <permissions><http url="https://example.invalid/*" description="Test"/></permissions>
-<fetch id="wx" type="json" every="5m" url="https://example.invalid/wx?city={Settings.city}"/>
-<fetch id="pic" type="image" every="5m" size="64" url="https://example.invalid/pic.png"/>
+<var>
+  <fetch id="wx" type="json" every="5m" url="https://example.invalid/wx?city={Settings.city}"/>
+  <fetch id="pic" type="image" every="5m" size="64" url="https://example.invalid/pic.png"/>
+</var>
 <div>
   <p><span>{wx and wx.current.t or "none"}</span></p>
   <p><img src={pic and pic.picture} style="height: 2em"/></p>
