@@ -29,6 +29,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
+#include "animelogon/sandbox.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "greeting.h"
@@ -361,6 +362,10 @@ int RunAgent() {
     instance::Guard only;
     if (only.Acquire(L"Local\\AnimeLogon.Agent") == instance::Result::AlreadyRunning) return 0;
     if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\agent.log");
+    // The sandbox profiles an earlier agent left in this account when it was ended from outside --
+    // the console moved to another session, a shutdown -- with its backends running, and those of
+    // a settings app that crashed (sandbox::SweepLeftovers).
+    if (const int n = sandbox::SweepLeftovers()) ALOG(L"agent: %d sandbox profiles left behind deleted", n);
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
