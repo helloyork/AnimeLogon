@@ -172,9 +172,14 @@
 .props { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
 /* A scene's own group of settings: a heading across the grid, in the labels' size. */
 .props .pgroup { grid-column: 1 / -1; margin-top: var(--s2); font-size: 12px; line-height: 18px; }
-/* Labels in English and Japanese run longer than the four characters the column is cut for. */
-:root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 92px minmax(0, 1fr); }
-.plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; cursor: default; }
+/* Labels in English and Japanese run longer than the six characters the column is cut for: eight
+   Japanese characters (コンポーネントの) to a line. Wider, it would squeeze the sliders. */
+:root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 96px minmax(0, 1fr); }
+/* A label too long for its column wraps into lines of even length, its control centred beside them;
+   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), any word too long for
+   a line inside it. */
+.plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; text-wrap: balance; cursor: default; }
+:root:lang(ja) .plabel { word-break: auto-phrase; }
 .plabel.top { align-self: start; padding-top: 5px; }
 .pctl { display: flex; align-items: center; gap: var(--s1); min-width: 0; min-height: var(--h-sm); }
 .pmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
