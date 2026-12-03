@@ -631,6 +631,28 @@ TEST(AppLibraryGreetingFollowsTheSceneUntilChanged) {
     CHECK(library.Undo() && !library.settings().OverridesFor(kThemeT).greeting);
 }
 
+// A theme's own greeting (theme.xml <greeting>, as an imported theme package gives it) is what the
+// theme page starts from and goes back to, over its scene's suggestion; its sounds count as named.
+TEST(AppLibraryGreetingFollowsTheThemesOwn) {
+    auto stores = Stores();
+    const std::wstring mine(64, L'c'), other(64, L'd');
+    stores.files[mine] = files::File{mine, files::Kind::Audio, L"Morning.wav", 2};
+    stores.files[other] = files::File{other, files::Kind::Audio, L"Night.wav", 3};
+    stores.store.themes[kThemeT] = "<theme format=\"2\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/>"
+                                   "<greeting volume=\"0.4\"><sound ref=\"" + ToUtf8(mine) + "\"/></greeting></theme>";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    auto g = library.Greeting(kThemeT);
+    CHECK(g.on && g.ownOn && g.sounds.size() == 1 && g.sounds[0].label == L"Morning.wav" && std::abs(g.volume - 0.4f) < 1e-6);
+    CHECK(library.NamedFiles().count(mine));
+    // Saying what the theme says keeps nothing; anything else is kept, and put back.
+    CHECK(library.SetGreeting(true) && library.SetGreetingVolume(0.4f, 0) && library.SetGreetingSounds({mine}) &&
+          library.Modifications(kThemeT) == 0);
+    CHECK(library.AddGreetingSound(other) && library.SetGreeting(false) && library.Modifications(kThemeT) == 2);
+    CHECK(!library.Greeting(kThemeT).Plays());
+    CHECK(library.ResetGreeting() && library.Modifications(kThemeT) == 0 && library.Greeting(kThemeT).Plays());
+}
+
 // A theme's background music follows the theme until changed: only what differs is kept, only music
 // it can play is taken, and the page is told what plays and what the theme gives.
 TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {

@@ -697,7 +697,11 @@ std::set<std::wstring> Library::NamedFiles() const {
         if (files::IsFileId(value)) named.insert(value);
     };
     for (const auto &[id, themes] : FileUsers()) named.insert(id);
-    for (const ThemeEntry &e : themes_) add(Own(e.id).music);
+    for (const ThemeEntry &e : themes_) {
+        const theme::Theme own = Own(e.id);
+        add(own.music);
+        for (const theme::GreetingSound &s : own.greeting.sounds) add(s.ref);
+    }
     for (const auto &[theme, o] : set_.themeOverrides) {
         for (const auto &[instance, i] : o.instances)
             for (const auto &[key, value] : i.values) add(value);
@@ -1371,7 +1375,10 @@ animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
     WallpaperInfo info;
     std::vector<uint8_t> bytes;
     scenegraph::Document scene;
-    const bool hasScene = stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) &&
+    // The theme's own greeting stays as its theme.xml gives it: Edited does not apply the greeting's
+    // overrides, which Resolve does.
+    const theme::Theme edited = Edited(id);
+    const bool hasScene = stores_.Store().LoadWallpaper(edited.wallpaper, &info, nullptr) &&
                           info.kind == WallpaperKind::Scene && !info.sceneLegacy &&
                           secure::ReadFileBytes(info.scenePath, &bytes, scenegraph::kMaxTextBytes) &&
                           scenegraph::Parse(std::string_view((const char *)bytes.data(), bytes.size()), scenegraph::Mode::Stored,
@@ -1379,7 +1386,8 @@ animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
     const std::wstring dir = hasScene ? info.scenePath.substr(0, info.scenePath.find_last_of(L'\\')) : L"";
     const auto it = set_.themeOverrides.find(id);
     greeting::Greeting g = greeting::Resolve(hasScene ? &scene : nullptr, dir, it == set_.themeOverrides.end() ? nullptr : &it->second,
-                                             [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); });
+                                             [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); },
+                                             &edited.greeting);
     for (greeting::Sound &s : g.offered) s.seconds = greeting::SecondsOf(s.path);
     for (greeting::Sound &s : g.sounds)
         if (s.scene) s.seconds = greeting::SecondsOf(s.path);

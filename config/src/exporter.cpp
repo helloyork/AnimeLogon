@@ -11,6 +11,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/greeting.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
@@ -228,6 +229,31 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         }
     }
 
+    // The greeting as it plays: settings.ini's choices over the theme's own and its scene's. Each sound
+    // goes in as the WAV the library (or the scene) keeps, so that importing the package keeps the same
+    // file; one longer than a greeting's sound may be, which only a hand-written settings.ini names, is
+    // left out, as is a greeting left with no sound.
+    std::vector<package::Item> greetingItems;
+    t.greeting = {};
+    if (const greeting::Greeting g = greeting::ForTheme(settings, themeId, store); g.Plays()) {
+        theme::Greeting packed;
+        packed.declared = true;
+        packed.volume = g.volume;
+        for (const greeting::Sound &s : g.sounds) {
+            if (s.seconds > scenegraph::kMaxSoundSeconds + 0.001 || s.path.empty()) {
+                ALOG(L"export: theme %s: greeting sound %s (%.1f s): longer than a greeting's -- left out", themeId.c_str(), s.ref.c_str(),
+                     s.seconds);
+                continue;
+            }
+            const std::wstring file = L"greeting/" + std::to_wstring(packed.sounds.size() + 1) + L".wav";
+            std::wstring name = s.label.substr(0, theme::kMaxGreetingName);
+            name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 0x20 || c == 0x7F; }), name.end());
+            packed.sounds.push_back({file, name});
+            greetingItems.push_back({ToUtf8(file), s.path, {}});
+        }
+        if (!packed.sounds.empty()) t.greeting = std::move(packed);
+    }
+
     // The font files the components' values name, when asked for, each once; one the library does
     // not have stays out, and its value still names it.
     std::vector<package::Item> fontItems;
@@ -262,6 +288,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     if (!music.name.empty()) items->push_back(std::move(music));
     for (package::Item &f : fontItems) items->push_back(std::move(f));
     for (package::Item &p : pictureItems) items->push_back(std::move(p));
+    for (package::Item &g : greetingItems) items->push_back(std::move(g));
     return true;
 }
 

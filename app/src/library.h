@@ -158,8 +158,9 @@ public:
     // Reads settings.ini again, and nothing else: what other programs saved while this one waited
     // (for a prompt to be answered), before it edits and saves. Edits not saved are lost.
     void RereadSettings();
-    // Gives theme `to` what settings.ini alone keeps of `from`, overrides of another theme, that a
-    // theme.xml cannot carry: the greeting, and the wallpaper's values and whether it takes clicks.
+    // Gives theme `to` what settings.ini alone keeps of `from`, overrides of another theme, that
+    // Edited does not write into a theme.xml: the person's greeting choices (the copy keeps the theme's
+    // own <greeting>), and the wallpaper's values and whether it takes clicks.
     // For a copy of a theme made with its edits (Edited): the rest of them are part of the copy. True
     // when anything was given, and settings.ini is to be saved.
     bool CarrySettingsOnly(const animelogon::ThemeOverrides &from, const std::wstring &to);
@@ -200,7 +201,7 @@ public:
     size_t PicturesKept(const std::wstring &id) const;
     // Every library file id (files.h) a theme or settings.ini names, as the elevated side's tidying
     // counts them (store.h RemoveUnnamedFiles): each installed theme's component values as it is
-    // shown and its music, and every value settings.ini holds for any theme, installed or not, its
+    // shown, its music and its own greeting's sounds, and every value settings.ini holds for any theme, installed or not, its
     // wallpaper's, greeting sounds and music included.
     std::set<std::wstring> NamedFiles() const;
 

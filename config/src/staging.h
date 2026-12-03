@@ -83,10 +83,12 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // An .altheme, staged for --commit-package. The archive must pass package::Reader; its
 // theme.xml must parse; the wallpaper file it carries must be the one theme.xml names (or none
 // when theme.xml names a built-in wallpaper or none), its component files exactly those theme.xml
-// names, its music file the one theme.xml names, if any, and each font file one a value of
-// theme.xml's components names. Components are written normalised, the wallpaper goes through the
-// same normalisation as Media, the music is decoded into dir\music\ as Sound does it (at most
-// files::kMaxSoundSeconds), each font file whose bytes are what its name says and that reads as a
+// names, its music file the one theme.xml names, if any, its greeting sound files exactly those
+// theme.xml's <greeting> names, and each font file one a value of theme.xml's components names.
+// Components are written normalised, the wallpaper goes through the same normalisation as Media, the
+// music is decoded into dir\music\ as Sound does it (at most files::kMaxSoundSeconds), each greeting
+// sound into dir\greeting\<n>\ likewise (at most scenegraph::kMaxSoundSeconds, n counting theme.xml's
+// <sound>s from 1, shown as its `name` or else its file's name), each font file whose bytes are what its name says and that reads as a
 // font is staged in dir\fonts\<its id>\ as Font stages one, each picture (pictures/<id>.png), which a
 // value of theme.xml's components must name, is decoded as Picture decodes one and staged in
 // dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- and

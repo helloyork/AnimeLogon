@@ -31,6 +31,7 @@
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/secure.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
@@ -488,6 +489,7 @@ Result PluginTheme(const std::wstring &source, const std::wstring &dir, const st
     // The plugin is the theme's wallpaper; what theme.xml names in its place is a stand-in.
     if (t.wallpaper != L"none") return refused(L"names a wallpaper of its own: a plugin's theme names \"none\"");
     if (theme::IsPackageMusicRef(t.music)) return refused(L"names a music file: a plugin's theme carries none");
+    if (t.greeting.declared) return refused(L"has a greeting: a plugin's theme carries no sound files");
 
     // A theme package of its own, in memory: theme.xml, the component files it names (under theme/ in
     // the plugin), and each font a value names by the SHA-256 of a file the plugin lists.
@@ -576,6 +578,13 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     if (namesMusic && FromUtf8(music->name) != t.music)
         return Error(animelogon::i18n::Tr("package.error.music_mismatch", {{L"name", FromUtf8(music->name)}, {L"named", t.music}}));
     if (!namesMusic && music) return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
+    // The greeting's sound files: exactly those its <sound>s name.
+    for (const theme::GreetingSound &s : t.greeting.sounds)
+        if (!reader.Find(ToUtf8(s.ref))) return Error(animelogon::i18n::Tr("package.error.no_greeting", {{L"name", s.ref}}));
+    for (const package::Entry *sound : reader.Greetings())
+        if (std::none_of(t.greeting.sounds.begin(), t.greeting.sounds.end(),
+                         [&](const theme::GreetingSound &s) { return s.ref == FromUtf8(sound->name); }))
+            return Error(animelogon::i18n::Tr("package.error.unused_greeting", {{L"name", FromUtf8(sound->name)}}));
     // Each font file must be one that a value of theme.xml's components names (files.h); a font a
     // value names may be left out, for the library to have or the default font to stand in for.
     std::set<std::wstring> namedFonts;
@@ -679,6 +688,22 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             return Error(animelogon::i18n::Tr("error.temp_file"));
         }
         const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, t.name);
+        DeleteFileW(packed.c_str());
+        if (!r.ok) return r;
+    }
+
+    // The greeting's sounds likewise, each in dir\greeting\<n>\ for the n-th <sound>, as short as a
+    // greeting's sound chosen in the settings app must be, and shown as the name theme.xml gives it or
+    // else as its file is named.
+    for (size_t n = 0; n < t.greeting.sounds.size(); ++n) {
+        const theme::GreetingSound &s = t.greeting.sounds[n];
+        const std::wstring leaf = s.ref.substr(s.ref.find(L'/') + 1);
+        const std::wstring packed = dir + L"\\greeting-" + leaf, soundDir = dir + L"\\greeting\\" + std::to_wstring(n + 1);
+        if (!paths::CreateDirectories(soundDir) || !reader.Extract(*reader.Find(ToUtf8(s.ref)), packed, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), s.ref.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        const Result r = Sound(packed, soundDir, scenegraph::kMaxSoundSeconds, nullptr, nullptr, s.name.empty() ? leaf : s.name);
         DeleteFileW(packed.c_str());
         if (!r.ok) return r;
     }

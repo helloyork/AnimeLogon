@@ -10,7 +10,11 @@
 // format has one wallpaper.mp4 and no separate place for the sound. Each imported component goes
 // in as components/<its id>.xml; the built-in clock as no file. Music of the theme's own or the
 // user's (music.h) goes in as music.m4a, AAC encoded from the library's WAV (remux.h SoundOnly); the
-// wallpaper's sound track, or none, as no file. Font files go in only when asked for (`fonts`, as a
+// wallpaper's sound track, or none, as no file. The greeting, when it plays (greeting.h: on, with a
+// sound), goes in as theme.xml's <greeting> with its volume, each of its sounds as
+// greeting/<n>.wav, the library's WAV byte for byte (or the scene's own sound), named as the theme
+// page shows it; a sound longer than a greeting's may be is left out. A greeting that is off goes in
+// as none. Font files go in only when asked for (`fonts`, as a
 // theme published to the Steam Workshop carries them): fonts/<sha256>.<format> for each font file of
 // the library a component's value names; otherwise the values still name them, and a PC whose
 // library lacks one draws that text in the default font. Pictures a component's <picture> setting

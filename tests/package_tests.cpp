@@ -476,12 +476,15 @@ TEST(PackageRefusesTooManyEntries) {
         snprintf(tail, sizeof(tail), "%02x", n);
         return Entry("pictures/" + std::string(62, 'b') + tail + ".png", "p");
     };
+    // And a sound of its greeting.
+    auto sound = [](int n) { return Entry("greeting/s" + std::to_string(n) + ".wav", "s"); };
     std::vector<Raw> e = Minimal();
     for (int i = 0; i < 67; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
-    CHECK(e.size() == 101);
-    CHECK(RefusedWith(e, L"101 entries"));
+    for (int i = 0; i < 16; ++i) e.push_back(sound(i));
+    CHECK(e.size() == 117);
+    CHECK(RefusedWith(e, L"117 entries"));
     e = Minimal();
     for (int i = 0; i < 65; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     CHECK(RefusedWith(e, L"65 components"));
@@ -491,12 +494,16 @@ TEST(PackageRefusesTooManyEntries) {
     e = Minimal();
     for (int i = 0; i < 17; ++i) e.push_back(picture(i));
     CHECK(RefusedWith(e, L"17 pictures"));
+    e = Minimal();
+    for (int i = 0; i < 17; ++i) e.push_back(sound(i));
+    CHECK(RefusedWith(e, L"17 greeting sounds"));
     // The most a theme package holds: theme.xml, a wallpaper, music, a preview, 64 components, 16
-    // font files and 16 pictures.
+    // font files, 16 pictures and 16 greeting sounds.
     e = Minimal();
     for (int i = 0; i < 64; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
+    for (int i = 0; i < 16; ++i) e.push_back(sound(i));
     e.push_back(Entry("music.mp3", "m"));
     e.push_back(Entry("preview.png", "p"));
     CHECK(e.size() == package::kMaxEntries);

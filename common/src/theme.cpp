@@ -7,6 +7,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/library.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -25,19 +26,43 @@ constexpr wchar_t kComponentsPrefix[] = L"components/";
 constexpr wchar_t kXmlSuffix[] = L".xml";
 // A format 2 component travels in a theme package as its own component archive.
 constexpr wchar_t kAlcompSuffix[] = L".alcomp";
+constexpr wchar_t kGreetingPrefix[] = L"greeting/";
+// What a greeting's sound may be packed as: what music may.
+const wchar_t *const kSoundSuffixes[] = {L".wav", L".mp3", L".m4a", L".flac"};
 
 bool EndsWith(const std::wstring &s, const wchar_t *suffix) {
     const size_t n = wcslen(suffix);
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
-// Room for the root, the wallpaper, and every instance with all of its sets.
+// A file's name in a package's folder, without its extension: [a-z0-9][a-z0-9_-]{0,31}, and none
+// Windows keeps for a device.
+bool IsPackageName(const std::wstring &name) {
+    if (name.empty() || name.size() > kMaxPackageName || alc::IsDeviceName(name)) return false;
+    for (size_t i = 0; i < name.size(); ++i) {
+        const wchar_t c = name[i];
+        const bool alnum = (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9');
+        if (!alnum && (i == 0 || (c != L'-' && c != L'_'))) return false;
+    }
+    return true;
+}
+
+// Room for the root, the wallpaper, the greeting with its sounds, and every instance with all of
+// its sets.
 xml::Limits ThemeLimits() {
     xml::Limits limits;
     limits.bytes = kMaxBytes;
     limits.depth = 3;
-    limits.elements = 4 + kMaxInstances * (1 + kMaxSets);
+    limits.elements = 5 + kMaxGreetingSounds + kMaxInstances * (1 + kMaxSets);
     return limits;
+}
+
+// A sound's name as the person is shown it: no control characters, 1 to kMaxGreetingName characters.
+bool IsGreetingName(const std::wstring &text) {
+    if (text.empty() || text.size() > kMaxGreetingName) return false;
+    for (wchar_t c : text)
+        if (c < 0x20 || c == 0x7F) return false;
+    return true;
 }
 
 bool IsLabel(const std::wstring &text) {
@@ -89,7 +114,7 @@ public:
             }
         }
         if (!format || theme_->name.empty()) return Fail(root, L"<theme> needs format and name");
-        bool wallpaper = false, wake = false, music = false;
+        bool wallpaper = false, wake = false, music = false, greeting = false;
         for (const xml::Element &e : root.children) {
             if (e.name == L"wallpaper") {
                 if (wallpaper) return Fail(e, L"<wallpaper> must come once");
@@ -106,6 +131,12 @@ public:
                 if (music) return Fail(e, L"<music> may come once");
                 music = true;
                 if (!Music(e)) return false;
+            } else if (e.name == L"greeting") {
+                // Format 2 only, as <music> is.
+                if (!second) return Fail(e, L"<greeting> needs format 2");
+                if (greeting) return Fail(e, L"<greeting> may come once");
+                greeting = true;
+                if (!GreetingElement(e)) return false;
             } else if (e.name == L"component") {
                 if (theme_->components.size() >= kMaxInstances) return Fail(e, L"too many components");
                 // More than 8 say format 2 (theme.h), as music does.
@@ -188,6 +219,45 @@ private:
         if (!ref) return Fail(e, L"<music> needs ref");
         if (!IsMusicRefIn(form_, *ref)) return Fail(e, L"a bad music ref " + *ref);
         theme_->music = *ref;
+        return true;
+    }
+
+    bool GreetingElement(const xml::Element &e) {
+        theme::Greeting &g = theme_->greeting;
+        g.declared = true;
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"volume") {
+                if (!ParseThemeVolume(value, &g.volume)) return Fail(e, L"a bad greeting volume " + value);
+            } else {
+                return Fail(e, L"unknown attribute " + name + L" on <greeting>");
+            }
+        }
+        for (const xml::Element &s : e.children) {
+            if (s.name != L"sound") return Fail(s, L"<greeting> holds only <sound>");
+            if (!s.children.empty()) return Fail(s, L"<sound> holds nothing");
+            if (g.sounds.size() >= kMaxGreetingSounds) return Fail(s, L"a greeting has at most 16 sounds");
+            GreetingSound sound;
+            bool hasRef = false;
+            for (const auto &[name, value] : s.attributes) {
+                if (name == L"ref") {
+                    sound.ref = value;
+                    hasRef = true;
+                } else if (name == L"name" && form_ == Form::Package) {
+                    // Installed, the library keeps what a sound is shown as.
+                    if (!IsGreetingName(value)) return Fail(s, L"a bad sound name");
+                    sound.name = value;
+                } else {
+                    return Fail(s, L"unknown attribute " + name + L" on <sound>");
+                }
+            }
+            if (!hasRef) return Fail(s, L"<sound> needs ref");
+            if (form_ == Form::Installed ? !files::IsFileId(sound.ref) : !IsPackageGreetingRef(sound.ref))
+                return Fail(s, L"a bad greeting sound ref " + sound.ref);
+            if (std::any_of(g.sounds.begin(), g.sounds.end(), [&](const GreetingSound &x) { return x.ref == sound.ref; }))
+                return Fail(s, L"greeting sound " + sound.ref + L" is repeated");
+            g.sounds.push_back(std::move(sound));
+        }
+        if (g.sounds.empty()) return Fail(e, L"<greeting> needs a <sound>");
         return true;
     }
 
@@ -361,14 +431,17 @@ bool IsPackageComponentRef(const std::wstring &ref) {
     if (ref.size() <= prefix + suffix || ref.compare(0, prefix, kComponentsPrefix) != 0 ||
         !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcompSuffix)))
         return false;
-    const std::wstring name = ref.substr(prefix, ref.size() - prefix - suffix);
-    if (name.size() > kMaxPackageName || alc::IsDeviceName(name)) return false;
-    for (size_t i = 0; i < name.size(); ++i) {
-        const wchar_t c = name[i];
-        const bool alnum = (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9');
-        if (!alnum && (i == 0 || (c != L'-' && c != L'_'))) return false;
+    return IsPackageName(ref.substr(prefix, ref.size() - prefix - suffix));
+}
+
+bool IsPackageGreetingRef(const std::wstring &ref) {
+    const size_t prefix = wcslen(kGreetingPrefix);
+    if (ref.compare(0, prefix, kGreetingPrefix) != 0) return false;
+    for (const wchar_t *suffix : kSoundSuffixes) {
+        const size_t n = wcslen(suffix);
+        if (ref.size() > prefix + n && EndsWith(ref, suffix)) return IsPackageName(ref.substr(prefix, ref.size() - prefix - n));
     }
-    return true;
+    return false;
 }
 
 bool IsPackageFormat2Ref(const std::wstring &ref) { return IsPackageComponentRef(ref) && EndsWith(ref, kAlcompSuffix); }
@@ -380,11 +453,13 @@ std::vector<std::wstring> PackageFiles(const Theme &theme) {
         if (IsPackageComponentRef(i.ref) && std::find(files.begin(), files.end(), i.ref) == files.end())
             files.push_back(i.ref);
     if (IsPackageMusicRef(theme.music)) files.push_back(theme.music);
+    for (const GreetingSound &s : theme.greeting.sounds)
+        if (IsPackageGreetingRef(s.ref)) files.push_back(s.ref);
     return files;
 }
 
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
-                 std::wstring *error, const std::wstring &musicId) {
+                 std::wstring *error, const std::wstring &musicId, const std::map<std::wstring, std::wstring> &greetingIds) {
     Theme t = *theme;
     if (IsPackageMusicRef(t.music)) {
         if (!IsMusicRef(musicId) || musicId == kMusicVideo || musicId == kMusicNone)
@@ -393,6 +468,20 @@ bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<s
     } else if (!IsMusicRef(t.music)) {
         return Failed(error, L"a bad music ref " + t.music);
     }
+    std::vector<GreetingSound> sounds;
+    for (const GreetingSound &s : t.greeting.sounds) {
+        std::wstring id = s.ref;
+        if (IsPackageGreetingRef(s.ref)) {
+            const auto it = greetingIds.find(s.ref);
+            if (it == greetingIds.end() || !files::IsFileId(it->second)) return Failed(error, L"no library file for " + s.ref);
+            id = it->second;
+        } else if (!files::IsFileId(s.ref)) {
+            return Failed(error, L"a bad greeting sound ref " + s.ref);
+        }
+        // Two files of the same sound are kept as one library file, and played as one sound.
+        if (std::none_of(sounds.begin(), sounds.end(), [&](const GreetingSound &x) { return x.ref == id; })) sounds.push_back({id, L""});
+    }
+    t.greeting.sounds = std::move(sounds);
     if (IsPackageWallpaperRef(t.wallpaper)) {
         if (!IsWallpaperId(wallpaperId)) return Failed(error, L"no wallpaper id for " + t.wallpaper);
         t.wallpaper = wallpaperId;
@@ -421,6 +510,8 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
     } else if (!IsMusicRefIn(Form::Package, t.music)) {
         return Failed(error, L"a bad music ref " + t.music);
     }
+    for (const GreetingSound &s : t.greeting.sounds)
+        if (!IsPackageGreetingRef(s.ref)) return Failed(error, L"no package file for the greeting sound " + s.ref);
     if (IsWallpaperId(t.wallpaper)) {
         if (!IsPackageWallpaperRef(wallpaperFile)) return Failed(error, L"no package file for wallpaper " + t.wallpaper);
         t.wallpaper = wallpaperFile;
@@ -508,7 +599,9 @@ std::string Normalize(const Theme &theme) {
     const bool focused = FocusText(theme.focus) != FocusText(Focus{});
     // And a web wallpaper, which no version before it shows.
     const bool web = theme.wallpaper == L"wallpaper.alweb";
-    const bool second = music || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
+    // And a greeting of its own, as music.
+    const bool greeting = theme.greeting.declared && !theme.greeting.sounds.empty();
+    const bool second = music || greeting || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
                         theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
@@ -538,6 +631,19 @@ std::string Normalize(const Theme &theme) {
         if (theme.musicCrossfade != kCrossfadeDefault && theme.music != kMusicNone)
             m.attributes.emplace_back(L"crossfade", Format(L"%g", theme.musicCrossfade));
         root.children.push_back(std::move(m));
+    }
+    if (greeting) {
+        xml::Element g;
+        g.name = L"greeting";
+        if (theme.greeting.volume != 1.0f) g.attributes.emplace_back(L"volume", Format(L"%g", theme.greeting.volume));
+        for (const GreetingSound &s : theme.greeting.sounds) {
+            xml::Element sound;
+            sound.name = L"sound";
+            sound.attributes = {{L"ref", s.ref}};
+            if (!s.name.empty()) sound.attributes.emplace_back(L"name", s.name);
+            g.children.push_back(std::move(sound));
+        }
+        root.children.push_back(std::move(g));
     }
     for (const Instance &i : theme.components) {
         xml::Element c;

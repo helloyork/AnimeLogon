@@ -16,6 +16,7 @@ namespace animelogon::package {
 
 static_assert(kMaxPictureBytes == image::kMaxSourceBytes, "a packed picture must be one the importer accepts");
 static_assert(kMaxXmlBytes == theme::kMaxBytes, "a packed theme.xml must be one the parser accepts");
+static_assert(kMaxGreetingSounds == kGreetingSoundsMax, "a package carries as many greeting sounds as a greeting plays from");
 
 namespace {
 
@@ -156,6 +157,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Preview: return kMaxPreviewBytes;
     case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
+    case Kind::Greeting: return kMaxGreetingBytes;
     case Kind::Font: return files::kMaxFontBytes;
     case Kind::Picture: return kMaxPictureBytes;
     case Kind::Alc: return alc::kMaxBytes;
@@ -185,6 +187,7 @@ int Rank(Kind kind) {
     case Kind::Music: return 4;
     case Kind::Font: return 5;
     case Kind::Picture: return 6;
+    case Kind::Greeting: return 7;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
@@ -248,9 +251,10 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         return false;
     }
     size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0,
-           pictures = 0;
+           pictures = 0, greetings = 0;
     for (Kind k : kinds) {
         pictures += k == Kind::Picture;
+        greetings += k == Kind::Greeting;
         alcs += k == Kind::Alc;
         manifests += k == Kind::Manifest;
         parts += k == Kind::Part;
@@ -289,6 +293,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
     else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
     else if (pictures > kMaxPictures) *why = Format(L"has %zu pictures, more than %zu", pictures, kMaxPictures);
+    else if (greetings > kMaxGreetingSounds) *why = Format(L"has %zu greeting sounds, more than %zu", greetings, kMaxGreetingSounds);
     else return true;
     return false;
 }
@@ -591,6 +596,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (wide == L"preview.png") k = Kind::Preview;
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;
     else if (theme::IsPackageMusicRef(wide)) k = Kind::Music;
+    else if (theme::IsPackageGreetingRef(wide)) k = Kind::Greeting;
     else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
     if (kind) *kind = k;
@@ -992,6 +998,13 @@ std::vector<const Entry *> Reader::Pictures() const {
     std::vector<const Entry *> out;
     for (const Entry &e : entries_)
         if (e.kind == Kind::Picture) out.push_back(&e);
+    return out;
+}
+
+std::vector<const Entry *> Reader::Greetings() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Greeting) out.push_back(&e);
     return out;
 }
 

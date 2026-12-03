@@ -49,7 +49,11 @@
 //                       pictures\<sha256>\, each staged as for --commit-file picture, one for each
 //                       picture the package carried (at most package::kMaxPictures), which a value of
 //                       theme.xml's components names and whose picture.bmp's SHA-256 is the folder's
-//                       name; kept in files\ as --commit-file keeps one.
+//                       name; kept in files\ as --commit-file keeps one;
+//                       greeting\1\ to greeting\<n>\, each staged as for --commit-file, exactly when
+//                       theme.xml's <greeting> names n sounds: the first <sound>'s in 1\, and so on;
+//                       kept in files\ as --commit-file keeps one, and theme.xml then names each by
+//                       its library id.
 //   --commit-plugin     plugin.alplugin, a plugin (plugin.h), checked in full here: its contract and
 //                       architecture, and every file against the manifest. Nothing says who made it:
 //                       the settings app has warned the person and asked them to confirm before this

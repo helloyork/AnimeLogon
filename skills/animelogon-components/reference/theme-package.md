@@ -1,9 +1,10 @@
 # Themes and theme packages
 
-A theme is one wallpaper and up to 64 components placed over it, and the background music the lock
-screen plays with it. The wallpaper is a video, a picture or, from AnimeLogon 1.1 on, a web page
+A theme is one wallpaper and up to 64 components placed over it, the background music the lock
+screen plays with it, and the greeting AnimeLogon plays at the desktop after each sign-in and unlock.
+The wallpaper is a video, a picture or, from AnimeLogon 1.1 on, a web page
 ([web wallpapers](#web-wallpapers-wallpaperalweb)). A theme package (`.altheme`) carries a theme
-with its wallpaper, component, music and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
+with its wallpaper, component, music, greeting and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
 ## theme.xml (format 1 or 2)
 
@@ -13,6 +14,10 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
   <wallpaper ref="wallpaper.mp4" fit="fill" focus="0.3,0.4" brightness="0.8" blur="0" crossfade="0"/>
   <wake style="slide" duration="0.6"/>
   <music ref="music.m4a" volume="0.7" crossfade="2"/>
+  <greeting volume="0.8">
+    <sound ref="greeting/morning.wav" name="Good morning"/>
+    <sound ref="greeting/back.m4a"/>
+  </greeting>
   <component id="clock" ref="clock">
     <set key="position" value="bottom-left"/>
     <set key="p1.l1.t1.weight" value="600"/>
@@ -22,7 +27,7 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, a wallpaper `focus`, a wallpaper
+- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, `<greeting>`, a wallpaper `focus`, a wallpaper
   `crossfade` other than the default or more than 8 components. Write `2` as well, as AnimeLogon does when
   it exports a theme, for a theme AnimeLogon 1.0 cannot read: one with a web wallpaper, a format 2
   component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
@@ -62,6 +67,18 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
     loops with its video instead.
   - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
     other music, or none, for the theme in AnimeLogon.
+- `<greeting volume?>`, at most once, format 2 only: the greeting AnimeLogon plays once the person
+  reaches the desktop, after every sign-in and every unlock, while the theme is the one shown. Each
+  time it plays one of its sounds at random, never the same one twice in a row.
+  - It holds 1 to 16 `<sound ref name?>`. `ref` is a file in the package,
+    `greeting/<name>.wav`, `.mp3`, `.m4a` or `.flac`, where `<name>` is 1–32 characters of lowercase
+    letters, digits, `_` and `-`, starting with a letter or digit; each at most 30 seconds, and named
+    once. `name` is what AnimeLogon shows the sound as once it is imported, up to 128 characters; without
+    it, the file's name.
+  - `volume`: 0 to 1, default 1.
+  - With `<greeting>` the greeting is on for the theme; without it, off (or what a scene wallpaper
+    suggests). The person can turn it off, change its volume, and add or remove sounds for the theme
+    in AnimeLogon.
 - `<component id ref visible?>`, up to 64.
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
@@ -97,6 +114,7 @@ these entries, with these lowercase names, and nothing else:
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
+| `greeting/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each sound `theme.xml`'s `<greeting>` names, and no others; up to 16, each at most 32 MB and 30 seconds. AnimeLogon decodes each when the package is imported and keeps it in its own library, as it keeps a sound the person adds to a greeting. |
 | `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported, where every theme can use it and it stays, even after the theme is deleted, until the user deletes it. |
 | `pictures/<id>.png` | pictures a `<picture>` setting's `<set>` value names, up to 16, each at most 256 MB: a PNG (its transparency kept) named by that value. AnimeLogon decodes each when the package is imported, as it decodes a picture the person chooses (at most 2048 pixels on its longer side), and keeps it in its own library under the id of what it decoded to, which the values that named it then take. A picture no theme names any more is removed. |
 | `preview.png` | optional, at most 16 MB |
@@ -225,6 +243,8 @@ evening\
   theme.xml
   wallpaper.mp4            optional
   music.m4a                optional
+  greeting\
+    morning.wav            optional: a sound theme.xml's <greeting> names
   fonts\
     3f1c…e9.ttf            optional: a font file named by the SHA-256 of its bytes
   components\
@@ -258,7 +278,9 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
 - To share a theme as it is now, open its menu in the theme library and select **Export theme
   package…**. The
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
-  components it uses go with it. Font files do not: the values still name them, so share a font
+  components it uses go with it. So do its music and, when the greeting is on, the greeting as it
+  plays: `<greeting>` with its volume, and each of its sounds as `greeting/<n>.wav`, named as the
+  theme page shows it. Font files do not: the values still name them, so share a font
   file alongside the package for others to import, or put it in `fonts/` yourself and pack the
   package with `parser pack`. A theme published to the Steam Workshop from AnimeLogon
   (planned) carries its font files. Pictures the person chose for `<picture>` settings go with it

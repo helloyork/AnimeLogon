@@ -5,6 +5,9 @@
 //     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" focus="0.3,0.4" brightness="0.7" blur="1.5" crossfade="1"/>
 //     <wake style="slide" duration="0.8"/>
 //     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6" crossfade="2"/>
+//     <greeting volume="0.8">
+//       <sound ref="5d41402abc4b2a76b9719d911017c592ae2b9c1f5b4d8e1a3c5d7e9f0a1b2c3d"/>
+//     </greeting>
 //     <component id="clock" ref="clock">
 //       <set key="p1.anchor" value="bottom-left"/>
 //       <set key="p1.l1.t1.weight" value="600"/>
@@ -28,14 +31,21 @@
 //   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
 //   how a sound file goes back to its start, 0 for a cut, 1 without it; the wallpaper's sound track loops as its
 //   picture does instead. Without <music>, the wallpaper's sound track at full volume.
+// - <greeting volume?>, at most once, holding 1 to 16 <sound ref name?>: the greeting AnimeLogon plays
+//   at the desktop after each sign-in and unlock (greeting.h), on, drawing one of these sounds each
+//   time. `ref` names a sound file -- installed, a library file id (files.h); in a package,
+//   greeting/<name>.wav, .mp3, .m4a or .flac, <name> matching [a-z0-9][a-z0-9_-]{0,31} -- each once.
+//   `name`, only in a package, is what the sound is shown as once imported (1 to 128 characters; the
+//   file's name without it). `volume`, from 0 to 1, 1 without it. Without <greeting>, the theme's
+//   scene's suggestion, or no greeting. Only in format 2.
 // - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
 //   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
 //   twice. They are drawn in the order written, so a later one covers an earlier one.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music>, a focal point, a wallpaper crossfade other than 1 or more than 8
-//   components: a theme written with any of them says 2, so that an AnimeLogon from before them
+// - `format` is 1, or 2 for a theme with <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
+//   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads.
 //   Normalize also writes 2 for anything else AnimeLogon 1.0 cannot read: a web wallpaper, a format 2
 //   component, a built-in component other than its five (clock, battery, media, countdown, spectrum),
@@ -47,11 +57,11 @@
 //
 // An installed theme lives in %ProgramData%\AnimeLogon\themes\<id>\theme.xml, written only by
 // the settings app's elevated helper, and its refs name ids: a wallpaper id, "default" or
-// "none"; a component id; a library file id for the music. In a theme package (.altheme) the refs
-// name the package's files instead: wallpaper.mp4, .png, .jpg or .webp (or wallpaper.alscene, a
-// scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml and music.wav, .mp3, .m4a or
-// .flac; built-in ids ("default", "none", "clock", "video") mean the same in both. ToInstalled and
-// ToPackage rewrite them.
+// "none"; a component id; a library file id for the music and for each greeting sound. In a theme
+// package (.altheme) the refs name the package's files instead: wallpaper.mp4, .png, .jpg or .webp
+// (or wallpaper.alscene, a scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml,
+// music.wav, .mp3, .m4a or .flac, and greeting/<name>.<extension>; built-in ids ("default", "none",
+// "clock", "video") mean the same in both. ToInstalled and ToPackage rewrite them.
 //
 // What the person changes is never written into theme.xml: it is kept as overrides in
 // settings.ini (settings.h) and applied over the theme by Edited, and by ResolveTheme
@@ -83,6 +93,20 @@ struct Instance {
     skin::Values sets;  // by setting id or adjustment key
 };
 
+struct GreetingSound {
+    std::wstring ref;   // a library file id; in a package, greeting/<name>.<extension>
+    std::wstring name;  // in a package only, what it is shown as once imported; may be empty
+};
+
+// What <greeting> says. `declared` is false for a theme without it.
+struct Greeting {
+    bool declared = false;
+    float volume = 1.0f;
+    std::vector<GreetingSound> sounds;  // 1 to kMaxGreetingSounds when declared
+};
+constexpr size_t kMaxGreetingSounds = kGreetingSoundsMax;
+constexpr size_t kMaxGreetingName = 128;
+
 struct Theme {
     std::wstring name, author;
     std::wstring wallpaper = L"default";  // the wallpaper's ref
@@ -96,6 +120,7 @@ struct Theme {
     std::wstring music = L"video";  // the music's ref (settings.h kMusicVideo, kMusicNone, a file)
     float musicVolume = 1.0f;
     float musicCrossfade = kCrossfadeDefault;  // seconds a music file's loop crossfades over, 0 for a cut
+    Greeting greeting;  // the theme's own; settings.ini's greeting overrides are applied by greeting.h, not Edited
     std::vector<Instance> components;
 
     const Instance *Find(const std::wstring &instanceId) const;
@@ -119,19 +144,26 @@ bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .j
 bool IsPackageComponentRef(const std::wstring &ref);
 bool IsPackageFormat2Ref(const std::wstring &ref);  // components/<name>.alcomp
 bool IsPackageMusicRef(const std::wstring &ref);      // music.wav, .mp3, .m4a, .flac
+// greeting/<name>.wav, .mp3, .m4a or .flac; name [a-z0-9][a-z0-9_-]{0,31}.
+bool IsPackageGreetingRef(const std::wstring &ref);
 
 // The files a package-form theme names: its wallpaper file, if it names one, then each
-// component file once, then its music file, if it names one. Built-in refs name no file.
+// component file once, then its music file, if it names one, then its greeting's sounds. Built-in
+// refs name no file.
 std::vector<std::wstring> PackageFiles(const Theme &theme);
 // Package form to installed form, for the importer. `wallpaperId` is what the wallpaper file
 // was installed as; `componentIds` maps each component file to the id it was installed as;
-// `musicId` is the library file the music file was kept as. Built-in refs are kept. Fails,
-// leaving `theme` alone, when a file has no id.
+// `musicId` is the library file the music file was kept as; `greetingIds` maps each greeting
+// sound file to the library file it was kept as. Two sound files kept as the same library file
+// become one sound, and the sounds' names are dropped: the library keeps them. Built-in refs are
+// kept. Fails, leaving `theme` alone, when a file has no id.
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
-                 std::wstring *error, const std::wstring &musicId = L"");
+                 std::wstring *error, const std::wstring &musicId = L"",
+                 const std::map<std::wstring, std::wstring> &greetingIds = {});
 // Installed form to package form, for export: the reverse, with `wallpaperFile` (one of the
 // package wallpaper names), `componentFiles` mapping each component id to its file, and
-// `musicFile` (one of the package music names) for a music file.
+// `musicFile` (one of the package music names) for a music file. A greeting must be in package
+// form already: the exporter writes it from what plays (greeting.h), not from theme.xml alone.
 bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<std::wstring, std::wstring> &componentFiles,
                std::wstring *error, const std::wstring &musicFile = L"");
 

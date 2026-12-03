@@ -1175,6 +1175,8 @@
   "package.error.no_music": "主题包里缺少 theme.xml 指定的音乐文件 {name}。",
   "package.error.music_mismatch": "主题包里的音乐文件是 {name}，与 theme.xml 指定的 {named} 不一致。",
   "package.error.unused_music": "主题包里有音乐文件 {name}，但 theme.xml 没有使用它。",
+  "package.error.no_greeting": "主题包里缺少 theme.xml 指定的问候音频文件 {name}。",
+  "package.error.unused_greeting": "主题包里有问候音频文件 {name}，但 theme.xml 没有使用它。",
   "package.error.picture": "主题包里的壁纸图片无法使用：{why}",
   "package.error.scene": "场景包有误：{why}",
   "package.error.scene_wallpaper": "这个主题的壁纸是场景，这个版本的 AnimeLogon 暂不支持导入场景壁纸。",

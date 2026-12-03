@@ -18,7 +18,7 @@ double SecondsOf(const std::wstring &wav) {
 }
 
 Greeting Resolve(const scenegraph::Document *scene, const std::wstring &sceneDir, const ThemeOverrides *o,
-                 const std::function<bool(const std::wstring &, files::File *)> &file) {
+                 const std::function<bool(const std::wstring &, files::File *)> &file, const theme::Greeting *own) {
     Greeting g;
     // The scene's sounds, offered whether or not its greeting plays them.
     if (scene) {
@@ -37,6 +37,13 @@ Greeting Resolve(const scenegraph::Document *scene, const std::wstring &sceneDir
             g.ownVolume = (float)scene->greeting.volume;
             g.ownSounds = scene->greeting.sounds;
         }
+    }
+    // The theme's own greeting, as its theme.xml gives it, over what its scene suggests.
+    if (own && own->declared) {
+        g.ownOn = true;
+        g.ownVolume = own->volume;
+        g.ownSounds.clear();
+        for (const theme::GreetingSound &s : own->sounds) g.ownSounds.push_back(s.ref);
     }
     g.on = o && o->greeting ? *o->greeting : g.ownOn;
     g.volume = o && o->greetingVolume ? *o->greetingVolume : g.ownVolume;
@@ -77,9 +84,12 @@ Greeting ForTheme(const Settings &loaded, const std::wstring &themeId, const The
                    scenegraph::Parse(std::string_view((const char *)xml.data(), xml.size()), scenegraph::Mode::Stored, &scene, &why);
         dir = r.wallpaper->scenePath.substr(0, r.wallpaper->scenePath.find_last_of(L'\\'));
     }
+    theme::Theme own;
+    const bool hasTheme = r.themeId == themeId && store.LoadTheme(themeId, &own, nullptr);
     const auto it = loaded.themeOverrides.find(themeId);
     Greeting g = Resolve(hasScene ? &scene : nullptr, dir, it == loaded.themeOverrides.end() ? nullptr : &it->second,
-                         [](const std::wstring &id, files::File *f) { return files::LoadSound(id, f); });
+                         [&store](const std::wstring &id, files::File *f) { return store.LoadSound(id, f, nullptr); },
+                         hasTheme ? &own.greeting : nullptr);
     for (Sound &s : g.offered) s.seconds = SecondsOf(s.path);
     for (Sound &s : g.sounds)
         if (s.scene) s.seconds = SecondsOf(s.path);

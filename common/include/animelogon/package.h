@@ -16,6 +16,9 @@
 //                                   agree is the importer's check, not the reader's.
 //   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
 //   music.m4a, music.flac           at most kMaxMusicBytes
+//   greeting/<name>.wav, .mp3,      0 to kMaxGreetingSounds: the sounds theme.xml's <greeting> names
+//   .m4a or .flac                   (theme.h), <name> matching [a-z0-9][a-z0-9_-]{0,31}; each at most
+//                                   kMaxGreetingBytes. That theme.xml names each is the importer's check.
 //   fonts/<sha256>.ttf, .otf, .ttc  0 to kMaxFonts: font files (files.h), each named by the SHA-256
 //                                   of its bytes in lowercase hex, which is how theme.xml's component
 //                                   values name it, and of the format its extension says; each at
@@ -105,14 +108,18 @@ constexpr size_t kMaxSceneEntries = 4096;
 constexpr size_t kMaxComponents = 64;
 constexpr size_t kMaxFonts = 16;
 constexpr size_t kMaxPictures = 16;  // pictures for <picture> settings: as many as one theme names at most
-// A theme package: theme.xml, a wallpaper, music and a preview besides its component, font and picture
-// files.
-constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts + kMaxPictures;
+constexpr size_t kMaxGreetingSounds = 16;  // as many as a greeting plays from (settings.h kGreetingSoundsMax)
+// A theme package: theme.xml, a wallpaper, music and a preview besides its component, font, picture and
+// greeting sound files.
+constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts + kMaxPictures + kMaxGreetingSounds;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
 // A theme's music: room for the longest the library keeps (files.h), 20 minutes, as a WAV at 48 kHz.
 constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
+// A greeting's sound plays for at most 30 seconds (scenegraph.h kMaxSoundSeconds); this leaves room for
+// one written as a WAV of more channels or a higher rate than AnimeLogon keeps, as a scene's sound may be.
+constexpr uint32_t kMaxGreetingBytes = 32 * 1024 * 1024;
 // A format 2 component inside a theme package: what importing one on its own stages at most.
 constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 
@@ -120,10 +127,11 @@ constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 // Manifest its manifest.json.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
-// Font: a theme package's font file; Picture: its picture for a <picture> setting.
+// Font: a theme package's font file; Picture: its picture for a <picture> setting; Greeting: a sound
+// of its greeting.
 // WebPak and WebSettings: a web wallpaper archive's web.pak and settings.xml.
 enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest,
-                  WebPak, WebSettings, Picture };
+                  WebPak, WebSettings, Picture, Greeting };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;
@@ -186,6 +194,7 @@ public:
     const Entry *Music() const;  // the music file, or nullptr when the archive carries none
     std::vector<const Entry *> Fonts() const;  // the font files, in central directory order
     std::vector<const Entry *> Pictures() const;  // the pictures, likewise
+    std::vector<const Entry *> Greetings() const;  // the greeting's sounds, likewise
 
     // Reads an entry into memory, refusing one larger than `limit`, and checks its CRC
     // again.

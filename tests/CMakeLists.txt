@@ -128,6 +128,9 @@ target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
+# A theme's own greeting in theme.xml and the sounds a theme package carries for it: the format, the
+# entries, the library keeping them, and exporting and importing a theme with them.
+target_sources(animelogon_tests PRIVATE greeting_package_tests.cpp)
 # Which of the other displays get a still after a wake, what each is cut from, and the blur.
 target_sources(animelogon_tests PRIVATE stills_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/stills.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src)
