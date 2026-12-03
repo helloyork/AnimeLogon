@@ -14,6 +14,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
@@ -88,6 +89,7 @@ bool IsElevated() {
 }
 
 constexpr const wchar_t *kServe = L"--serve";
+constexpr const wchar_t *kCommitPlugin = L"--commit-plugin";
 
 // The arguments a command line holds, after the program name it lacks.
 std::vector<std::wstring> ArgsOf(const std::wstring &line) {
@@ -171,26 +173,49 @@ static DWORD ParentProcessId() {
     return parent;
 }
 
+// Whether `process` began before this one did. The window that started this helper did; a process
+// that was given the window's id after the window ended did not.
+static bool StartedBeforeThis(HANDLE process) {
+    FILETIME theirs{}, mine{}, ended{}, kernel{}, user{};
+    return GetProcessTimes(process, &theirs, &ended, &kernel, &user) && GetProcessTimes(GetCurrentProcess(), &mine, &ended, &kernel, &user) &&
+           CompareFileTime(&theirs, &mine) <= 0;
+}
+
 // The helper that stays for its window (--serve): runs what the window that started it sends, until
-// the window closes the pipe.
+// the window closes the pipe. For a window of another account it runs one command line and leaves.
 static int Serve(const std::wstring &token, DWORD window) {
     HANDLE pipe = wire::Dial(token);
     if (pipe == INVALID_HANDLE_VALUE) {
         ALOG(L"commit: the window's pipe cannot be opened (%lu)", GetLastError());
         return kFailed;
     }
+    // Opened before the pipe's other end is checked and held while this helper serves, so that the
+    // id the pipe gives stays the window's. A window of another account may not be opened at all.
+    HANDLE process = window ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, window) : nullptr;
     // The pipe is taken from no one else: the process at its other end must be the window that
     // asked for this helper.
     ULONG server = 0;
     if (!window || !GetNamedPipeServerProcessId(pipe, &server) || server != window) {
         ALOG(L"commit: the pipe is not the window's that started this helper (%lu, not %lu)", server, window);
+        if (process) CloseHandle(process);
         CloseHandle(pipe);
         return kFailed;
     }
-    ALOG(L"commit: serving window %lu", window);
-    wire::Answer(pipe, [](const std::wstring &line) { return RunLine(line, store::Disk()); });
+    // Staying for a window of another account would let whatever runs as that account have this
+    // one's rights, unasked, for as long as the window is open.
+    const std::wstring mine = secure::ProcessUser(GetCurrentProcess());
+    const std::wstring theirs = process && StartedBeforeThis(process) ? secure::ProcessUser(process) : std::wstring();
+    const bool stays = StaysFor(mine, theirs);
+    if (stays)
+        ALOG(L"commit: serving window %lu", window);
+    else
+        ALOG(L"commit: window %lu runs as %s, this helper as %s -- one command line, then this helper leaves", window,
+             theirs.empty() ? L"an account this helper cannot read" : theirs.c_str(), mine.c_str());
+    if (wire::Greet(pipe, stays))
+        wire::Answer(pipe, [](const std::wstring &line) { return ServeLine(line, store::Disk()); }, stays ? 0 : 1);
+    if (process) CloseHandle(process);
     CloseHandle(pipe);
-    ALOG(L"commit: window %lu has closed", window);
+    ALOG(stays ? L"commit: window %lu has closed" : L"commit: answered window %lu, and leaves", window);
     return kOk;
 }
 
@@ -227,6 +252,29 @@ int RunLine(const std::wstring &line, const store::Target &target) {
         return kBadArgs;
     }
     return RunCommands(commands, target, L"commit");
+}
+
+bool InstallsPlugin(const std::wstring &line) {
+    // Read word by word rather than parsed, so that a line that would not parse counts too.
+    for (const std::wstring &word : ArgsOf(line))
+        if (word == kCommitPlugin) return true;
+    return false;
+}
+
+int ServeLine(const std::wstring &line, const store::Target &target) {
+    if (InstallsPlugin(line)) {
+        ALOG(L"commit: %s came down the window's pipe -- refused, a plugin is installed only on a prompt of its own", kCommitPlugin);
+        return kBadArgs;
+    }
+    return RunLine(line, target);
+}
+
+bool StaysFor(const std::wstring &helperAccount, const std::wstring &windowAccount) {
+    return !helperAccount.empty() && helperAccount == windowAccount;
+}
+
+Route RouteFor(const std::wstring &args, bool helperRefused) {
+    return helperRefused || InstallsPlugin(args) ? Route::OneTime : Route::Helper;
 }
 
 std::wstring Quote(const std::wstring &arg) {
@@ -267,24 +315,29 @@ constexpr DWORD kHelperStartMs = 30000;
 struct Helper {
     HANDLE pipe = INVALID_HANDLE_VALUE;  // the window's end
     HANDLE process = nullptr;
+    bool stays = false;  // what it said as it came on: false, it answers one command line and leaves
     void End() {
         // Closing the window's end is what makes the helper leave.
         if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
         if (process) CloseHandle(process);
         pipe = INVALID_HANDLE_VALUE;
         process = nullptr;
+        stays = false;
     }
 };
 
 std::mutex g_helperLock;
 Helper g_helper;
+// A helper has said it runs as another account than this process: from then on, for as long as this
+// process runs, each command line takes a one-time elevated child and a prompt of its own.
+bool g_helperRefused = false;
 // RunElevated under way: on any thread, and on this one.
 std::atomic<int> g_elevating{0};
 thread_local bool t_elevating = false;
 
-// Waits for the helper just started to open the other end of `pipe`, and makes sure that end is
-// that very process. ERROR_SUCCESS, or why not.
-DWORD AwaitHelper(HANDLE pipe, HANDLE process) {
+// Waits for the helper just started to open the other end of `pipe`, makes sure that end is that
+// very process, and hears whether it stays. ERROR_SUCCESS, or why not.
+DWORD AwaitHelper(HANDLE pipe, HANDLE process, bool *stays) {
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ov.hEvent) return GetLastError();
@@ -303,6 +356,8 @@ DWORD AwaitHelper(HANDLE pipe, HANDLE process) {
     ULONG client = 0;
     if (e == ERROR_SUCCESS && (!GetNamedPipeClientProcessId(pipe, &client) || client != GetProcessId(process)))
         e = ERROR_ACCESS_DENIED;
+    // A helper that leaves before it says anything (not elevated after all, say) leaves its exit code.
+    if (e == ERROR_SUCCESS && !wire::AwaitGreeting(pipe, process, kHelperStartMs, stays)) e = ERROR_INVALID_DATA;
     return e;
 }
 
@@ -339,7 +394,8 @@ int StartHelper(HWND owner, Helper *h) {
         comeBack();
         return e == ERROR_CANCELLED ? kDeclined : kFailed;
     }
-    const DWORD e = AwaitHelper(pipe, ei.hProcess);
+    bool stays = false;
+    const DWORD e = AwaitHelper(pipe, ei.hProcess, &stays);
     comeBack();
     if (e != ERROR_SUCCESS) {
         // Without the window's end, a helper still on its way finds nothing to open, and leaves.
@@ -351,10 +407,47 @@ int StartHelper(HWND owner, Helper *h) {
         ALOG(L"commit: the elevated helper did not come on (%lu, exit %lu)", e, left);
         return (int)left;
     }
-    ALOG(L"commit: elevated helper %lu started", GetProcessId(ei.hProcess));
+    ALOG(L"commit: elevated helper %lu started%s", GetProcessId(ei.hProcess), stays ? L"" : L", for one command line");
     h->pipe = pipe;
     h->process = ei.hProcess;
+    h->stays = stays;
     return kOk;
+}
+
+// Runs `args` as the one-time elevated child (the command line itself, without --serve) on a prompt
+// of its own, and waits for it: its exit code, or kDeclined.
+int RunOnce(HWND owner, const std::wstring &args) {
+    // The prompt takes the foreground, and gives it to the child; the window that asked takes it
+    // back afterwards, if it had it to begin with.
+    const bool front = owner && GetForegroundWindow() == owner;
+    const auto comeBack = [&] {
+        if (front && GetForegroundWindow() != owner) SetForegroundWindow(owner);
+    };
+    wchar_t self[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
+    SHELLEXECUTEINFOW ei{};
+    ei.cbSize = sizeof(ei);
+    ei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    ei.hwnd = owner;
+    ei.lpVerb = L"runas";
+    ei.lpFile = self;
+    ei.lpParameters = args.c_str();
+    ei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&ei) || !ei.hProcess) {
+        const int code = GetLastError() == ERROR_CANCELLED ? kDeclined : kFailed;
+        comeBack();
+        ALOG(L"commit: the one-time elevated child did not start (%d)", code);
+        return code;
+    }
+    const DWORD child = GetProcessId(ei.hProcess);
+    ALOG(L"commit: one-time elevated child %lu started", child);
+    WaitForSingleObject(ei.hProcess, INFINITE);
+    DWORD code = kFailed;
+    GetExitCodeProcess(ei.hProcess, &code);
+    CloseHandle(ei.hProcess);
+    comeBack();
+    ALOG(L"commit: one-time elevated child %lu left with %lu", child, code);
+    return (int)code;
 }
 
 }  // namespace
@@ -381,6 +474,14 @@ int RunElevated(HWND owner, const std::wstring &args) {
         }
     } under;
     std::lock_guard<std::mutex> hold(g_helperLock);
+    // A plugin's program runs as SYSTEM on the logon screen: its installing is approved on a prompt
+    // of its own, whatever helper is there. A window whose helper runs as another account asks
+    // each time, as the one-time child always did.
+    if (RouteFor(args, g_helperRefused) == Route::OneTime) {
+        ALOG(g_helperRefused ? L"commit: a prompt of its own, as this window's helper runs as another account"
+                             : L"commit: a prompt of its own, to install a plugin");
+        return RunOnce(owner, args);
+    }
     if (g_helper.process && WaitForSingleObject(g_helper.process, 0) != WAIT_TIMEOUT) {
         ALOG(L"commit: the elevated helper has gone");
         g_helper.End();
@@ -395,6 +496,14 @@ int RunElevated(HWND owner, const std::wstring &args) {
         ALOG(L"commit: the elevated helper did not answer");
         g_helper.End();
         return kFailed;
+    }
+    if (!g_helper.stays) {
+        // It runs as another account (a standard user typed an administrator's password): it took
+        // this one command line and leaves, and none is started again for this window.
+        ALOG(L"commit: elevated helper %lu runs as another account than this window -- each change from now on takes a prompt of its own",
+             GetProcessId(g_helper.process));
+        g_helper.End();
+        g_helperRefused = true;
     }
     return code;
 }
@@ -446,6 +555,45 @@ HANDLE Dial(const std::wstring &token) {
     return pipe;
 }
 
+namespace {
+
+// The helper's first four bytes: "STAY", it stays for the window's command lines until the window
+// closes; "ONCE", it answers one and leaves.
+constexpr int32_t kStays = 0x59415453;
+constexpr int32_t kOnce = 0x45434E4F;
+
+// Waits for what was just started on the window's end of `pipe` with `ov` (`started`: what the call
+// returned) to finish, for at most `ms`, unless `helper` is signalled first: then it is cancelled.
+// True when it finished, with the bytes it moved in `n`; finished after all, though the helper went,
+// it counts.
+bool Finish(HANDLE pipe, OVERLAPPED *ov, HANDLE helper, DWORD ms, BOOL started, DWORD *n) {
+    if (!started && GetLastError() != ERROR_IO_PENDING) return false;
+    HANDLE both[] = {ov->hEvent, helper};
+    if (WaitForMultipleObjects(helper ? 2 : 1, both, FALSE, ms) != WAIT_OBJECT_0) CancelIoEx(pipe, ov);
+    return GetOverlappedResult(pipe, ov, n, TRUE) != FALSE;
+}
+
+}  // namespace
+
+bool Greet(HANDLE pipe, bool stays) {
+    const int32_t words = stays ? kStays : kOnce;
+    DWORD wrote = 0;
+    return WriteFile(pipe, &words, sizeof(words), &wrote, nullptr) && wrote == sizeof(words);
+}
+
+bool AwaitGreeting(HANDLE pipe, HANDLE helper, unsigned long ms, bool *stays) {
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return false;
+    int32_t words = 0;
+    DWORD n = 0;
+    const bool heard = Finish(pipe, &ov, helper, ms, ReadFile(pipe, &words, sizeof(words), nullptr, &ov), &n) && n == sizeof(words);
+    CloseHandle(ov.hEvent);
+    if (!heard || (words != kStays && words != kOnce)) return false;
+    *stays = words == kStays;
+    return true;
+}
+
 bool Ask(HANDLE pipe, HANDLE helper, const std::wstring &line, int *code) {
     const size_t bytes = line.size() * sizeof(wchar_t);
     if (bytes > kMaxLineBytes) {
@@ -456,29 +604,21 @@ bool Ask(HANDLE pipe, HANDLE helper, const std::wstring &line, int *code) {
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ov.hEvent) return false;
-    // Waits for what was just started on the pipe to finish, unless the helper goes first.
-    const auto finish = [&](BOOL done, DWORD *n) {
-        if (!done && GetLastError() != ERROR_IO_PENDING) return false;
-        HANDLE both[] = {ov.hEvent, helper};
-        if (WaitForMultipleObjects(helper ? 2 : 1, both, FALSE, INFINITE) != WAIT_OBJECT_0) CancelIoEx(pipe, &ov);
-        // Finished after all, though the helper went, it counts.
-        return GetOverlappedResult(pipe, &ov, n, TRUE) != FALSE;
-    };
     DWORD n = 0;
-    bool ok = finish(WriteFile(pipe, line.data(), (DWORD)bytes, nullptr, &ov), &n) && n == bytes;
+    bool ok = Finish(pipe, &ov, helper, INFINITE, WriteFile(pipe, line.data(), (DWORD)bytes, nullptr, &ov), &n) && n == bytes;
     int32_t answer = kFailed;
     if (ok) {
         ResetEvent(ov.hEvent);
-        ok = finish(ReadFile(pipe, &answer, sizeof(answer), nullptr, &ov), &n) && n == sizeof(answer);
+        ok = Finish(pipe, &ov, helper, INFINITE, ReadFile(pipe, &answer, sizeof(answer), nullptr, &ov), &n) && n == sizeof(answer);
     }
     CloseHandle(ov.hEvent);
     if (ok) *code = answer;
     return ok;
 }
 
-void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run) {
+void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run, unsigned most) {
     std::vector<wchar_t> text(kMaxLineBytes / sizeof(wchar_t));
-    for (;;) {
+    for (unsigned answered = 0; most == 0 || answered < most; ++answered) {
         DWORD got = 0;
         int32_t code = kBadArgs;
         if (ReadFile(pipe, text.data(), kMaxLineBytes, &got, nullptr)) {

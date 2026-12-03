@@ -7,7 +7,8 @@
 // "Content-Length: <bytes>" header, an empty line, and that many bytes of UTF-8 JSON. Only the
 // person who started the session can open the pipe: its only access entry is theirs, so neither
 // another account nor an AppContainer sandbox (where a component's scripts run) can, and it takes no
-// clients from other machines.
+// clients from other machines. The other way round, a client sends nothing to a pipe of that name
+// that another account made first (PipeClient::Connect).
 #pragma once
 
 #include <windows.h>
@@ -72,12 +73,18 @@ private:
     uint64_t nextId_ = 0;
 };
 
+// Whether the process at the other end of `pipe` (a client's end) runs as the same account as this
+// one. A process of another account, or one that cannot be looked at, is not.
+bool ServedByThisUser(HANDLE pipe);
+
 // A client's end, for alc and the tests: one request at a time, and the messages that come.
 class PipeClient {
 public:
     ~PipeClient();
-    // Opens the pipe, waiting up to `waitMs` while every instance is busy. False when no session has it.
-    bool Connect(const std::wstring &name, DWORD waitMs);
+    // Opens the pipe, waiting up to `waitMs` while every instance is busy. False when no session has
+    // it, or (with `foreign`) when the process that has it runs as another account (ServedByThisUser):
+    // then the pipe is closed again before anything is sent.
+    bool Connect(const std::wstring &name, DWORD waitMs, bool *foreign = nullptr);
     bool Send(const std::string &body);
     // The next message's body, waiting up to `waitMs` (INFINITE: for as long as it takes); false when
     // the session is gone or the time ran out.

@@ -41,7 +41,19 @@ bool Ask(const componentdata::Request &request, componentdata::Answer *answer, s
     const ULONGLONG until = GetTickCount64() + kBusyMs;
     while (true) {
         h = CreateFileW(componentdata::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
-        if (h != INVALID_HANDLE_VALUE) break;
+        if (h != INVALID_HANDLE_VALUE) {
+            // Only the service, in session 0, serves it. A pipe of that name made by anything else
+            // (another person's program, while the service restarts) is told nothing: not the
+            // Feed page's writes, and not the secrets they may carry.
+            ULONG server = 1;
+            if (!GetNamedPipeServerSessionId(h, &server) || server != 0) {
+                CloseHandle(h);
+                if (reachable) *reachable = false;
+                if (why) *why = L"the pipe is not the service's";
+                return false;
+            }
+            break;
+        }
         const DWORD e = GetLastError();
         const ULONGLONG now = GetTickCount64();
         if (e != ERROR_PIPE_BUSY || now >= until || !WaitNamedPipeW(componentdata::kPipeName, (DWORD)(until - now))) {

@@ -1403,6 +1403,117 @@ TEST(TheWindowNoticesItsHelperHasGone) {
     CloseHandle(window);
 }
 
+// The helper stays only for a window of its own account. A standard user's window whose helper runs
+// as the administrator who typed a password gets one command line out of it, as the one-time child
+// would have run; an account that cannot be read is nobody's.
+TEST(TheHelperStaysOnlyForAWindowOfItsOwnAccount) {
+    const std::wstring admin = L"S-1-5-21-1111111111-2222222222-3333333333-500";
+    const std::wstring person = L"S-1-5-21-1111111111-2222222222-3333333333-1001";
+    CHECK(commit::StaysFor(admin, admin) && commit::StaysFor(person, person));
+    CHECK(!commit::StaysFor(admin, person) && !commit::StaysFor(person, admin));
+    CHECK(!commit::StaysFor(admin, L"") && !commit::StaysFor(L"", person) && !commit::StaysFor(L"", L""));
+    CHECK(!commit::StaysFor(L"S-1-5-18", person));
+    // What the helper reads of itself and of a process it may look at.
+    const std::wstring me = secure::ProcessUser(GetCurrentProcess());
+    CHECK(me.rfind(L"S-1-5-", 0) == 0);
+    HANDLE self = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId());
+    CHECK(self && secure::ProcessUser(self) == me && commit::StaysFor(me, secure::ProcessUser(self)));
+    if (self) CloseHandle(self);
+    CHECK(secure::ProcessUser(nullptr).empty());
+}
+
+// A plugin's program runs as SYSTEM on the logon screen, so its installing never rides on the
+// helper that stays: the window gives it a prompt of its own, and the helper refuses it from the
+// pipe, the whole command line, whoever wrote it there. Everything else still goes to the helper,
+// until a helper has said it runs as another account.
+TEST(APluginIsNeverInstalledThroughTheHelperThatStays) {
+    using commit::Route;
+    const std::wstring scratch = ScratchDir(), dir = ImportDir(scratch);
+    const std::wstring plugin = L"--commit-plugin " + commit::Quote(dir);
+    CHECK(commit::InstallsPlugin(plugin));
+    CHECK(commit::InstallsPlugin(plugin + L" --commit-theme 0123456789abcdef " + commit::Quote(dir)));
+    CHECK(commit::InstallsPlugin(L"--remove-theme 0123456789abcdef " + plugin));
+    CHECK(commit::InstallsPlugin(L"--commit-plugin"));  // would not even parse: still one
+    CHECK(!commit::InstallsPlugin(L"--commit-theme 0123456789abcdef " + commit::Quote(dir)));
+    CHECK(!commit::InstallsPlugin(L"--remove-wallpaper 0123456789abcdef") && !commit::InstallsPlugin(L"--switch-off"));
+    CHECK(!commit::InstallsPlugin(L"--commit-file " + commit::Quote(dir) + L" picture"));
+    CHECK(commit::RouteFor(plugin, false) == Route::OneTime && commit::RouteFor(plugin, true) == Route::OneTime);
+    CHECK(commit::RouteFor(L"--remove-wallpaper 0123456789abcdef", false) == Route::Helper);
+    CHECK(commit::RouteFor(L"--remove-wallpaper 0123456789abcdef", true) == Route::OneTime);
+    CHECK(commit::RouteFor(L"--switch-on", false) == Route::Helper && commit::RouteFor(L"--switch-on", true) == Route::OneTime);
+
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring theme = store::In(t, ThemeDir(L"0123456789abcdef"));
+    CHECK(paths::CreateDirectories(theme) && WriteAll(theme + L"\\theme.xml", "<theme/>", 8));
+    // Every command is checked first: refused, the theme before it is not removed either.
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef " + plugin, t) == commit::kBadArgs && Exists(theme));
+    CHECK(commit::ServeLine(plugin, t) == commit::kBadArgs);
+    CHECK(commit::ServeLine(L"--remove-theme 0123456789abcdef", t) == commit::kOk && !Exists(theme));
+    CHECK(commit::ServeLine(L"--remove-theme", t) == commit::kBadArgs);
+    secure::RemoveTree(scratch);
+}
+
+// The helper speaks first: it stays, or it answers one command line and leaves. A helper that goes
+// without a word, or says something else, has not come on.
+TEST(TheHelperSaysWhetherItStays) {
+    using namespace commit::wire;
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring first = store::In(t, ThemeDir(L"0123456789abcdef")), second = store::In(t, ThemeDir(L"fedcba9876543210"));
+    for (const std::wstring &dir : {first, second}) CHECK(paths::CreateDirectories(dir) && WriteAll(dir + L"\\theme.xml", "<theme/>", 8));
+    {
+        // Another account's window: one command line, then the helper's end closes.
+        const std::wstring token = RandomHex(16);
+        HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+        CHECK(window != INVALID_HANDLE_VALUE && helperEnd != INVALID_HANDLE_VALUE);
+        CHECK(Greet(helperEnd, false));
+        bool stays = true;
+        CHECK(AwaitGreeting(window, nullptr, 5000, &stays) && !stays);
+        struct Once {
+            HANDLE pipe;
+            PlainTarget *t;
+        } once{helperEnd, &t};
+        HANDLE helper = CreateThread(
+            nullptr, 0,
+            [](void *p) -> DWORD {
+                auto *o = static_cast<Once *>(p);
+                commit::wire::Answer(o->pipe, [o](const std::wstring &line) { return commit::ServeLine(line, *o->t); }, 1);
+                CloseHandle(o->pipe);  // the helper leaves
+                return 0;
+            },
+            &once, 0, nullptr);
+        int code = -1;
+        CHECK(Ask(window, helper, L"--remove-theme 0123456789abcdef", &code) && code == commit::kOk && !Exists(first));
+        CHECK(WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0);
+        code = -1;
+        CHECK(!Ask(window, helper, L"--remove-theme fedcba9876543210", &code) && code == -1 && Exists(second));
+        CloseHandle(helper);
+        CloseHandle(window);
+    }
+    {
+        // Its own account's window: it stays.
+        const std::wstring token = RandomHex(16);
+        HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+        CHECK(Greet(helperEnd, true));
+        bool stays = false;
+        CHECK(AwaitGreeting(window, nullptr, 5000, &stays) && stays);
+        // Four bytes that are not a greeting (an exit code, say) are not taken for one.
+        const int32_t zero = commit::kOk;
+        DWORD n = 0;
+        CHECK(WriteFile(helperEnd, &zero, sizeof(zero), &n, nullptr));
+        CHECK(!AwaitGreeting(window, nullptr, 5000, &stays));
+        // Nothing comes, and the helper has gone: no greeting, at once.
+        HANDLE gone = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+        const ULONGLONG t0 = GetTickCount64();
+        CHECK(!AwaitGreeting(window, gone, 5000, &stays) && GetTickCount64() - t0 < 3000);
+        CloseHandle(gone);
+        CloseHandle(helperEnd);
+        CHECK(!AwaitGreeting(window, nullptr, 5000, &stays));
+        CloseHandle(window);
+    }
+    secure::RemoveTree(scratch);
+}
+
 // Where the profile or AppData was moved with mklink /J, %LOCALAPPDATA% leads through a junction.
 // The elevated side refuses staged files reached through one, so a new import directory is named
 // by the path it really has, and what is staged there is taken.

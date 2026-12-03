@@ -251,7 +251,11 @@ TEST(DevPipeTakesOneSessionAFolderAndCarriesMessagesBothWays) {
     CHECK(!second.Start(name, [](uint64_t, const std::string &) {}, nullptr, &taken, &why) && taken);
 
     PipeClient a, b;
-    CHECK(a.Connect(name, 2000) && b.Connect(name, 2000));
+    bool foreign = true;
+    CHECK(a.Connect(name, 2000, &foreign) && !foreign && b.Connect(name, 2000));
+    // The session is this account's own: what alc sends, secrets included, goes to no one else.
+    CHECK(ServedByThisUser(a.handle()) && ServedByThisUser(b.handle()));
+    CHECK(!ServedByThisUser(INVALID_HANDLE_VALUE));
     CHECK(a.Send("{\"from\":\"a\"}") && b.Send("{\"from\":\"b\"}"));
     const ULONGLONG until = GetTickCount64() + 5000;
     for (;;) {
