@@ -378,10 +378,10 @@ TEST(ThemeSaysFormat2WhereverOneDotZeroCannotReadIt) {
         others += !known;
     }
     CHECK(others > 0);
-    // A key 1.0 does not take: format 2's setting keys, with a group before them or a `_` in them, which
-    // are all a theme takes that 1.0 does not.
+    // A key 1.0 does not take: format 2's setting keys, with a group before them or a `_` in them, and a
+    // format 2 panel's box and turn, which are all a theme takes that 1.0 does not.
     for (const wchar_t *key : {L"time.size", L"shade_strength", L"shadow.opacity", L"animation.delay", L"q1.size",
-                               L"backdrop.padding_x", L"a_b"}) {
+                               L"backdrop.padding_x", L"a_b", L"p1.width", L"p1.height", L"p1.rotate"}) {
         CHECK(theme::IsSetKey(key));
         theme::Theme t = plain;
         t.components[0].sets[key] = L"1";
@@ -393,7 +393,7 @@ TEST(ThemeSaysFormat2WhereverOneDotZeroCannotReadIt) {
     }
     // What 1.0 refused as a key no theme holds now either.
     const std::wstring tooLong(33, L'a');
-    for (const wchar_t *key : {L"p1.width", L"p1.l1.t1.outline", L"p1.b.blur", L"p1.l1.t1.value", L"p1.when", L"p0.size",
+    for (const wchar_t *key : {L"p1.l1.t1.outline", L"p1.b.blur", L"p1.l1.t1.value", L"p1.when", L"p0.size",
                                L"p100.size", L"p1.l1.x1.size", L"p1.s1.spread", L"Size", L"p1.l1.t1.size.x", tooLong.c_str()})
         CHECK(!theme::IsSetKey(key));
     theme::Theme longest = plain;
