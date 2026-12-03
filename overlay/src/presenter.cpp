@@ -577,6 +577,14 @@ void Presenter::KeepOnTop() {
     }
 }
 
+void Presenter::PutBack() {
+    for (const Window &w : windows_) {
+        if (w.shows >= targets_.size()) continue;
+        const RECT &r = targets_[w.shows].rect;
+        SetWindowPos(w.hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+    }
+}
+
 bool Presenter::SecondsToNextComposition(double *seconds) const {
     DCOMPOSITION_FRAME_STATISTICS st{};
     if (!dcomp_ || FAILED(dcomp_->GetFrameStatistics(&st)) || !st.timeFrequency.QuadPart ||

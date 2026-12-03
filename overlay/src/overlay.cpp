@@ -110,6 +110,20 @@ constexpr ULONGLONG kFirstFrameWaitMs = 1500;
 constexpr ULONGLONG kSettleMs = 300;
 // How often the frame loop compares the displays with the layout its windows were made for.
 constexpr ULONGLONG kLayoutCheckMs = 500;
+// Input this recent when the screen has been taken down to lay it out again for a display change
+// means somebody is at the PC -- the key that lit a dark panel, or typing into the password box
+// the screen uncovered -- so it is not covered again.
+constexpr DWORD kStillThereMs = 3000;
+// How long one round of the parked wait's own work -- turning the theme list, baking the sign-in
+// background -- may go without a step before the watchdog ends the process. Baking from a long
+// video on a slow disk takes a while.
+constexpr ULONGLONG kParkedWorkMs = 60000;
+
+// Whether anybody gave any input (a key, a click, a touch, the mouse moving) within `ms`.
+static bool InputWithin(DWORD ms) {
+    LASTINPUTINFO li{sizeof(li)};
+    return GetLastInputInfo(&li) && GetTickCount() - li.dwTime < ms;
+}
 
 struct Options {
     bool windowed = false;   // run on the ordinary desktop, for development
@@ -145,6 +159,9 @@ struct Overlay {
     bool leaving = false;        // the service stopping or the rescue key asked us to go
     bool endingSession = false;  // WM_ENDSESSION for a shutdown arrived (see GoingDown)
     bool displaysChanged = false; // a resolution, scale or monitor change while live
+    // The appearance ended to be laid out again from the start for a display change (not for
+    // another theme components asked for): see kStillThereMs.
+    bool rebuildForDisplays = false;
     DWORD session = 0xFFFFFFFF;
     bool lockNotified = false;   // WTS_SESSION_LOCK seen, and no unlock or logon since
     bool hadUser = false;        // somebody has been signed in to this session
@@ -867,6 +884,9 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // drawn with them first (scenestills.h), and a plugin's engine draws the room its theme's next
         // screen shows (pluginstills.h); the background waits for them.
         if (atDesktop && GetTickCount64() - bakedAt > kBakeCheckMs) {
+            // A step here that never returned would leave this process parked for good and no later
+            // lock covered: it is timed, and the launcher starts a fresh overlay in its place.
+            Watch(kParkedWorkMs, L"baking the sign-in background");
             TurnRotation();
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
@@ -877,6 +897,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                 bake::Refresh();
                 LoadStill(presenter);
             }
+            g_watched.store(false);
             bakedAt = GetTickCount64();
         }
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
@@ -1292,6 +1313,27 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         ALOG(L"cover: %s is up, %llu ms after the logon screen", still ? L"the sign-in background" : L"the wallpaper",
              GetTickCount64() - g_overlay.seenAt);
     }
+    // Without raw input nothing could wake the screen, so it is never covered. Raw input and the
+    // keyboard hook go in as soon as the screen is covered, before the engines and components start
+    // (which can take a few hundred milliseconds): a key pressed meanwhile wakes the screen instead
+    // of reaching the password box beneath it unseen.
+    Beat();
+    if (!inputsink::Register(g_overlay.inputWindow)) {
+        ALOG(L"overlay: raw input could not be registered (%lu) -- leaving the screen to Windows", GetLastError());
+        presenter.DestroyWindows();
+        g_overlay.inputWindow = nullptr;
+        return LiveEnd::Dismissed;
+    }
+    g_overlay.intent.Prime(wake::CaptureKeys(), GetTickCount());
+    if (!RegisterHotKey(g_overlay.inputWindow, kRescueHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F11))
+        ALOG(L"overlay: the rescue hotkey could not be registered (%lu)", GetLastError());
+    if (!opt.windowed) {
+        keyhook::ResetLatch();
+        keyhook::State().notify.store(g_overlay.inputWindow);
+        keyhook::State().displayOff.store(false);
+        keyhook::State().armed.store(true);
+        g_overlay.keyhookOn = keyhook::Install();
+    }
     // Two notes about this logon screen, each written through to the disk (secure::WriteBytes flushes),
     // which on a busy disk takes long enough to be seen: they wait until the cover is up. Neither
     // changes what this screen shows -- the theme was read above, rotation.ini's time of the last
@@ -1554,29 +1596,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     };
     placeComponents();
 
-    // Without raw input nothing could wake the screen, so it is never covered.
-    Beat();
-    if (!inputsink::Register(g_overlay.inputWindow)) {
-        ALOG(L"overlay: raw input could not be registered (%lu) -- leaving the screen to Windows", GetLastError());
-        presenter.DestroyWindows();
-        g_overlay.inputWindow = nullptr;
-        return LiveEnd::Dismissed;
-    }
-    g_overlay.intent.Prime(wake::CaptureKeys(), GetTickCount());
-    if (!RegisterHotKey(g_overlay.inputWindow, kRescueHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F11))
-        ALOG(L"overlay: the rescue hotkey could not be registered (%lu)", GetLastError());
-    if (!opt.windowed) {
-        keyhook::ResetLatch();
-        keyhook::State().notify.store(g_overlay.inputWindow);
-        keyhook::State().displayOff.store(false);
-        keyhook::State().armed.store(true);
-        g_overlay.keyhookOn = keyhook::Install();
-    }
     HPOWERNOTIFY power =
         RegisterPowerSettingNotification(g_overlay.inputWindow, &kConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
     // Raw input, the rescue hotkey, the display's power state and the keyboard hook's word all go
     // to the primary window; when the windows are made again they move to the new one. A press
-    // still queued for the old window is read first, so none is lost in between.
+    // still queued for the old window is read first, so none is lost in between. Raw input that
+    // cannot move would leave a screen a click cannot wake: `inputLost`, and the screen is laid out
+    // again from the start, where raw input that cannot be registered leaves the screen to Windows.
+    bool inputLost = false;
     auto bindInput = [&](HWND window) {
         if (!window || window == g_overlay.inputWindow) return;
         const HWND old = g_overlay.inputWindow;
@@ -1584,7 +1611,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         UnregisterHotKey(old, kRescueHotkeyId);
         if (power) UnregisterPowerSettingNotification(power);
         g_overlay.inputWindow = window;
-        if (!inputsink::Register(window)) ALOG(L"overlay: raw input could not be moved to the new window (%lu)", GetLastError());
+        if (!inputsink::Register(window)) {
+            ALOG(L"overlay: raw input could not be moved to the new window (%lu)", GetLastError());
+            inputLost = true;
+        }
         if (!RegisterHotKey(window, kRescueHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F11))
             ALOG(L"overlay: the rescue hotkey could not be moved to the new window (%lu)", GetLastError());
         keyhook::State().notify.store(window);
@@ -1718,7 +1748,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         UnregisterHotKey(g_overlay.inputWindow,kRescueHotkeyId);
         if (power) UnregisterPowerSettingNotification(power);
         g_overlay.inputWindow = staticCover.primary();
-        inputsink::Register(g_overlay.inputWindow);
+        // Without raw input a click could not wake the static cover: exit, as for a lost device,
+        // so that a fresh overlay starts.
+        if (!inputsink::Register(g_overlay.inputWindow)) {
+            ALOG(L"overlay: raw input could not be moved to the static cover (%lu)", GetLastError());
+            power = nullptr;  // unregistered above
+            return false;
+        }
         RegisterHotKey(g_overlay.inputWindow,kRescueHotkeyId,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F11);
         keyhook::State().notify.store(g_overlay.inputWindow);
         power = RegisterPowerSettingNotification(g_overlay.inputWindow,&kConsoleDisplayState,DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -1784,6 +1820,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // When the displays last changed under the windows, to lay the screen out again once they
     // hold still (0: no change waiting), and when the layout was last compared.
     ULONGLONG relayoutAt = 0, lastLayoutCheck = 0;
+    // No display was attached at the last look: the screen is still laid out for those before.
+    bool displaysGone = false;
 
     // Another installed theme components asked for (theme.next, theme.previous), for as long as the
     // screen is up: settings.ini as loaded with that theme shown. Nothing is written, so the next lock
@@ -1811,8 +1849,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         std::wstring why;
         const animelogon::Settings fresh = switched ? *switched : animelogon::rotation::LoadShown(&why);
         plan::Plan next = given ? std::move(*given) : plan::Build(fresh, animelogon::EnumerateMonitors(), animelogon::DiskStore());
-        madeFor = displaylayout::Current();
+        // With no display at all the screen stays laid out for the displays it was made for, so
+        // that the same displays coming back (a panel that powered down and dropped off its port)
+        // are no change at all.
         if (next.displays.empty()) return Relaid::NoDisplays;
+        madeFor = displaylayout::Current();
         if (anyScene(plan) || anyScene(next)) return Relaid::Fallback;
         if (given)
             ALOG(L"components: another theme was asked for -- showing it in place for this lock: %s", next.displays.front().themeId.c_str());
@@ -1861,6 +1902,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         replaceUnplayable();
         bindInput(presenter.primary());
+        if (inputLost) return Relaid::Fallback;
         setUpComponents();
         // Instances new to this layout come in at once, as those already up did long ago.
         componentsFading = withComponents;
@@ -2377,6 +2419,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 }
                 if (relaid == Relaid::Fallback) {
                     ALOG(L"overlay: another theme could not be shown in place -- laying the screen out again from the start");
+                    g_overlay.rebuildForDisplays = false;
                     end = LiveEnd::Rebuild;
                     break;
                 }
@@ -2397,7 +2440,18 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (!emergency && !g_overlay.woke && !opt.windowed) {
             if (now - lastLayoutCheck >= kLayoutCheckMs) {
                 lastLayoutCheck = now;
-                if (!displaylayout::Same(displaylayout::Current(), madeFor)) g_overlay.displaysChanged = true;
+                // No display at all is waited out as it is (see relayOut); the displays coming back
+                // as they were only need the windows put back where they were.
+                const std::vector<RECT> layoutNow = displaylayout::Current();
+                if (layoutNow.empty()) {
+                    displaysGone = true;
+                } else if (!displaylayout::Same(layoutNow, madeFor)) {
+                    g_overlay.displaysChanged = true;
+                } else if (displaysGone) {
+                    displaysGone = false;
+                    ALOG(L"overlay: the displays are back as they were -- the windows are put back over them");
+                    presenter.PutBack();
+                }
             }
             if (g_overlay.displaysChanged) {
                 g_overlay.displaysChanged = false;
@@ -2414,8 +2468,19 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 end = LiveEnd::Dismissed;
                 break;
             }
-            const Relaid relaid = relayOut(t);
-            if (relaid == Relaid::NoDisplays) {
+            // A scene's renderer, a plugin's engine and a web wallpaper can only be laid out again
+            // from the start, which takes the screen down for a moment. When the displays are the
+            // ones the screen was laid out for -- they went away and came back -- they keep going.
+            const std::vector<RECT> layoutNow = displaylayout::Current();
+            const bool asBefore = !layoutNow.empty() && displaylayout::Same(layoutNow, madeFor);
+            if (asBefore) displaysGone = false;
+            const bool keep = asBefore && anyScene(plan);
+            const Relaid relaid = keep ? Relaid::Done : relayOut(t);
+            if (keep) {
+                ALOG(L"overlay: the displays changed and are back as they were -- the wallpaper keeps going, the windows are put back over them");
+                presenter.PutBack();
+            } else if (relaid == Relaid::NoDisplays) {
+                displaysGone = true;
                 ALOG(L"overlay: the displays changed and none is attached now -- the screen stays as it is until one is");
             } else if (relaid == Relaid::DeviceLost) {
                 ALOG(L"overlay: the graphics device was lost laying the screen out again -- exiting so a fresh one starts");
@@ -2423,6 +2488,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 break;
             } else if (relaid == Relaid::Fallback) {
                 ALOG(L"overlay: the displays changed -- laying the screen out again from the start");
+                g_overlay.rebuildForDisplays = true;
                 end = LiveEnd::Rebuild;
                 break;
             }
@@ -2454,7 +2520,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     presenter.Hide();
     // After the windows: an engine that took the screen over is beneath them, and is kept.
     plugins.End();
-    g_watched.store(false);
+    // Still timed from here to the end: a step that never returns would leave this process alive
+    // and parked nowhere, so that no later lock showed anything.
+    Watch(watchdog::kLiveMs, L"taking the screen down");
     // Somebody waved the screen away: the launcher is told, for "Switch user" (overlayexit.h).
     if (g_overlay.woke) PublishDismissed(true);
     if (power) UnregisterPowerSettingNotification(power);
@@ -2487,7 +2555,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // it ends instead, and the launcher starts a parked overlay in its place.
     Watch(watchdog::kLiveMs, L"closing the videos");
     players.clear();
-    g_watched.store(false);
+    // What the components used -- the volume and brightness control, the machine and media feeds,
+    // their front ends and calls -- goes as this returns, joining threads that may be waiting on
+    // Windows (WMI, media sessions). Timed until then (Unwatch, above), more loosely.
+    Watch(watchdog::kPrepareMs, L"letting go of what the screen used");
     presenter.DestroyWindows();
     g_overlay.inputWindow = nullptr;
     if (timer) CloseHandle(timer);
@@ -2634,6 +2705,14 @@ int wmain(int argc, wchar_t **argv) {
             // screen is covered again only if the gate would cover it now.
             if (!opt.windowed && !opt.now && !LogonScreenNow()) {
                 ALOG(L"overlay: the displays changed, and this is no longer a screen to cover -- staying off");
+                end = LiveEnd::Dismissed;
+                break;
+            }
+            // The screen was down while it was laid out again. Somebody giving input meanwhile, or
+            // just before, may be typing into the password box it uncovered: rather than cover them
+            // again and take their next key as a wake, it is left to them.
+            if (!opt.windowed && !opt.now && g_overlay.rebuildForDisplays && InputWithin(kStillThereMs)) {
+                ALOG(L"overlay: the displays changed while somebody is at the PC -- not covering it again");
                 end = LiveEnd::Dismissed;
                 break;
             }
