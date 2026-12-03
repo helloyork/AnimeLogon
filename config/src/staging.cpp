@@ -757,8 +757,8 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     for (const std::wstring &id : carried)  // one no value names is refused below; numbered all the same
         if (!number.count(id)) number.emplace(id, (int)number.size() + 1);
     for (const package::Entry *picture : pictures) {
-        std::wstring named;
-        package::IsPictureEntry(picture->name, &named);
+        std::wstring entryId;
+        package::IsPictureEntry(picture->name, &entryId);
         const std::wstring shown = FromUtf8(picture->name);
         image::Picture p;
         std::vector<uint8_t> bmp;
@@ -771,12 +771,12 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), shown.c_str(), why.c_str());
             return Error(animelogon::i18n::Tr("package.error.picture_file", {{L"name", shown}}));
         }
-        pictureIds[named] = id;
+        pictureIds[entryId] = id;
         const std::wstring sub = dir + L"\\pictures\\" + id;
         if (GetFileAttributesW(sub.c_str()) != INVALID_FILE_ATTRIBUTES) continue;  // another entry decoded the same
         files::File f;
         f.kind = files::Kind::Picture;
-        f.name = stem + (carried.size() > 1 ? L" " + std::to_wstring(number[named]) : std::wstring()) + L".png";
+        f.name = stem + (carried.size() > 1 ? L" " + std::to_wstring(number[entryId]) : std::wstring()) + L".png";
         f.width = p.width;
         f.height = p.height;
         if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\picture.bmp", bmp.data(), bmp.size()) ||
