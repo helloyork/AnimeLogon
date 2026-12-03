@@ -12,6 +12,8 @@ Use GitHub's private vulnerability reporting: on the repository's **Security** t
 <https://github.com/helloyork/AnimeLogon/security/advisories/new>. Only the maintainer sees the
 report.
 
+If you cannot use GitHub, email the report to <security@animelogon.com>.
+
 Do not report a vulnerability in a public issue, pull request or discussion.
 
 Reports in English or Chinese are welcome. Include:
