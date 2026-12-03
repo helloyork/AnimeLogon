@@ -203,6 +203,10 @@
 .topbar .busy ~ .gear { margin-left: 0; }
 .topbar .gear ~ .winctl { margin-left: 0; }
 .topbar .gear.on { background: var(--surface-3); color: var(--text-1); }
+/* The newer-version notice: at the right, before the gear and after what is being done. */
+.topbar .update { margin-left: auto; white-space: nowrap; flex: none; }
+.topbar .busy ~ .update,
+.topbar .update ~ .gear { margin-left: 0; }
 
 @media (max-width: 900px) {
   .crail { width: 196px; }

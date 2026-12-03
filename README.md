@@ -25,7 +25,7 @@ can place videos, widgets and other content on it.
 - ARM64 PCs: Windows 11
 - Administrator rights for installation
 - The Microsoft Edge WebView2 runtime for the AnimeLogon window. Windows 11 includes it;
-  on Windows 10 the installer says so if it is missing.
+  on Windows 10 the installer installs it if it is missing, which takes an internet connection.
 
 Windows N and KN editions are not supported.
 
@@ -57,8 +57,13 @@ switches between them at the interval you set (at least 5 minutes), after each l
 period. The sign-in screen background changes with them. Themes switch only while someone is signed in and the PC is
 unlocked.
 
-Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English or
-日本語. It follows Windows unless you choose one.
+Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English,
+日本語 or **Same as Windows**. Until you choose, it is the language the installer was shown in.
+
+Each time the AnimeLogon window opens, it asks GitHub and the GitCode mirror for the latest version,
+sending only the program's name and version. When a newer one is out, the window says so and links
+to its setup program on whichever of the two answers from your PC. Turn this off under
+**Settings > About > Check for updates**.
 
 AnimeLogon shows an icon in the system tray. Click it to open the settings; right-click it to
 switch between recently used themes. Under **System tray** in the settings, the icon can be hidden
@@ -94,6 +99,9 @@ and the number of themes in its menu changed.
   after a restart** is on by default: after a restart, such as for a Windows update, Windows no longer
   signs in and locks automatically. The setting is the Windows policy
   `DisableAutomaticRestartSignOn`; turning it off restores the value it had.
+- **The Microsoft Edge WebView2 runtime may be installed.** If Windows does not have it, the
+  installer downloads Microsoft's installer for it from `go.microsoft.com`, checks that Microsoft
+  signed it and runs it. Other apps use the runtime too, so uninstalling AnimeLogon leaves it.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
 - **.altheme, .alcomp and .alplugin files open with AnimeLogon.** The installer registers the

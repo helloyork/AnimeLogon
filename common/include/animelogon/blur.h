@@ -29,4 +29,21 @@ int Factor(float sigma);
 // for a sigma of zero or less.
 void Apply(uint8_t *pixels, int width, int height, int stride, float sigma);
 
+// A rectangle in pixels, right and bottom exclusive.
+struct Box {
+    int left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// How far past a display's edges its part of a wall is blurred with. Spanning, each display shows
+// its slice of one picture and blurs it on its own; where the wall goes on past an edge -- into the
+// next display, or wall no display shows -- that much of the picture beyond it is blurred along with
+// it and then cut away, so that the blur runs on across the seam instead of holding the edge there.
+// As far as the blur reaches (every cell whose Gaussian or bilinear step touches the display), whole
+// cells of Factor(sigma), but never past the wall; nothing where the display's edge is the wall's.
+struct Margins {
+    int left = 0, top = 0, right = 0, bottom = 0;
+    bool Any() const { return left || top || right || bottom; }
+};
+Margins Reach(const Box &wall, const Box &display, float sigma);
+
 }  // namespace animelogon::blur

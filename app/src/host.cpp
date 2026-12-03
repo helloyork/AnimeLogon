@@ -86,6 +86,7 @@ constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to im
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
 constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
+constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has its answer (updates.h)
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -685,6 +686,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kDiagnosticsDone:
         FinishDiagnostics();
         return 0;
+    case kUpdateDone:
+        if (updateCheck_) update_ = updateCheck_->answer();
+        SendEnvironment();
+        return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
     case kReveal:
@@ -1022,6 +1027,18 @@ void Host::SendEnvironment() {
             w.BeginObject().Member(L"name", p.name).Member(L"on", p.on).EndObject();
     w.EndArray();
     w.Member(L"version", L"" ANIMELOGON_VERSION);
+    // Whether a newer version is out, and whether a link to it answered (updates.h); the page opens
+    // the links by name, through "link".
+    {
+        const bool on = updates::Enabled();
+        const wchar_t *state = !on ? L"off"
+                             : update_.outcome == updates::Outcome::Current ? L"current"
+                             : update_.outcome == updates::Outcome::Newer   ? L"newer"
+                             : update_.outcome == updates::Outcome::Failed  ? L"failed"
+                                                                            : L"checking";
+        w.Key(L"update").BeginObject().Member(L"state", state).Member(L"version", update_.version)
+            .Member(L"host", update_.host).Member(L"link", !update_.download.empty()).EndObject();
+    }
     // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
     // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
@@ -1036,8 +1053,10 @@ void Host::SendEnvironment() {
         w.Member(L"battery", b.state != data::BatteryState::None);
         w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
     }
-    // The language the page is shown in, and whether the person chose it or it follows Windows.
-    w.Member(L"lang", i18n::Tag(i18n::Current())).Member(L"langChoice", i18n::UserChoice());
+    // The language the page is shown in, and the one its language list shows as chosen: the person's,
+    // else the installer's for the machine (the one in use), else none, for following Windows.
+    w.Member(L"lang", i18n::Tag(i18n::Current()))
+        .Member(L"langChoice", i18n::ShownChoice(i18n::UserChoice(), i18n::MachineChoice()));
     // Who the sign-in screen would greet, for the lock-screen preview.
     w.Member(L"user", AccountName()).Member(L"accountPicture", !AccountPicture().empty());
     // Where the themes are (library.h), and whether that is a drive of its own that is not there just
@@ -2297,6 +2316,7 @@ void Host::OnMessage(const json::Value &m) {
         SendEnvironment();
         SendState();
         ready_ = true;
+        if (!updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
     } else if (op == L"refresh") {
@@ -2515,11 +2535,12 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"showDiagnostics") {
         ShowDiagnostics();
     } else if (op == L"language") {
-        // The person's own choice, or none to follow Windows again; everything is said again in it.
+        // The person's own choice, or none to follow Windows, which is stored as a choice of its own so
+        // that it outranks the installer's language; everything is said again in it.
         const std::wstring tag = m[L"tag"].Str();
         i18n::Lang lang;
         if (!tag.empty() && !i18n::FromTag(tag, &lang)) return;
-        const DWORD e = i18n::SetUserChoice(tag);
+        const DWORD e = i18n::SetUserChoice(tag.empty() ? std::wstring(i18n::kFollowWindows) : tag);
         if (e != ERROR_SUCCESS) ALOG(L"language: not stored (%lu)", e);
         i18n::Use(i18n::Preferred());
         if (!paths::Sandbox().empty()) {
@@ -2535,7 +2556,16 @@ void Host::OnMessage(const json::Value &m) {
         std::wstring target;
         if (to == L"home") target = project;
         else if (to == L"issues") target = project + L"/issues";
-        else if (to == L"releases") target = project + L"/releases";
+        // Every release, where the last check found them answering (GitCode's mirror or GitHub); before
+        // any answer, the mirror for Chinese, which is where people GitHub is closed to read.
+        else if (to == L"releases") {
+            const i18n::Lang lang = i18n::Current();
+            const bool mirror = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            target = update_.place ? update_.place->releases : (mirror ? updates::kGitCode : updates::kGitHub).releases;
+        }
+        // The newer version's setup program, and its release page, at the place that sent it just now.
+        else if (to == L"update") target = update_.download;
+        else if (to == L"updatePage") target = update_.page;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -2544,6 +2574,13 @@ void Host::OnMessage(const json::Value &m) {
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
         else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (op == L"checkUpdates") {
+        // The person's switch for the check; turned on, it asks now.
+        const bool on = m[L"on"].Bool();
+        const DWORD e = updates::SetEnabled(on);
+        if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
+        if (on) CheckForUpdate();
+        SendEnvironment();
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {
             Problem(i18n::Tr("msg.sandbox.uninstall"));
@@ -2552,6 +2589,17 @@ void Host::OnMessage(const json::Value &m) {
         const std::wstring dir = machine::InstallDir();
         if (!dir.empty()) ShellExecuteW(hwnd_, L"runas", (dir + L"\\uninstall.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+}
+
+// Asks whether a newer version is out (updates.h), unless the person turned that off; a check
+// still running is stopped first. The answer arrives as kUpdateDone.
+void Host::CheckForUpdate() {
+    if (!updates::Enabled()) return;
+    updateCheck_.reset();
+    update_ = {};
+    const i18n::Lang lang = i18n::Current();
+    const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+    updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------

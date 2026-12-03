@@ -23,7 +23,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 - x64 电脑：Windows 10 或 Windows 11
 - ARM64 电脑：Windows 11
 - 安装需要管理员权限
-- AnimeLogon 窗口需要 Microsoft Edge WebView2 运行时。Windows 11 已自带；Windows 10 上如果没有，安装程序会提示。
+- AnimeLogon 窗口需要 Microsoft Edge WebView2 运行时。Windows 11 已自带；Windows 10 上如果没有，安装程序会自动安装，这需要联网。
 
 不支持 Windows N 和 KN 版本。
 
@@ -45,7 +45,9 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 在主题库底部的「轮播」中加入两个或更多主题后，锁屏按设定的间隔（最短 5 分钟）、在每次锁屏后或按时段更换主题，登录界面背景随之更换。切换只在已登录且未锁定时进行。
 
-界面语言可在「设置 > 常规 > 显示语言」中选择：简体中文、繁體中文、English 或日本語，默认跟随 Windows。
+界面语言可在「设置 > 常规 > 显示语言」中选择：简体中文、繁體中文、English、日本語或「跟随 Windows」。选择之前，使用安装程序所用的语言。
+
+每次打开 AnimeLogon 窗口时，它会向 GitHub 和 GitCode 镜像查询最新版本，只发送程序名称和版本号。有新版本时，窗口中会显示提示，并给出两者中此电脑能连上的那个的安装程序下载链接。可以在「设置 > 关于 > 检查更新」中关闭。
 
 AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右键单击可以切换最近使用的主题。在设置的「系统托盘」中可以隐藏图标，或更改菜单列出的主题个数。
 
@@ -57,6 +59,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 - **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。装在其他磁盘时，导入中的网页壁纸和主题包也在该磁盘上准备，位于 `<盘符>:\AnimeLogon\Import\` 中各账户自己的文件夹里。
 - **网页壁纸在锁屏和登录界面上运行网页。** 网页壁纸的网页可能来自互联网（Wallpaper Engine 的网页壁纸就是这样），它在 `web.exe` 中运行，处在锁屏为它启动的沙盒里：一个不能联网、除自己的文件外不能读写文件的应用容器，有自己的桌面，最多使用 3 GB 内存和一半的处理器。安装程序把绘制网页的 `web.exe` 和 Chromium Embedded Framework 运行库（约 355 MB）放在安装文件夹的 `web\` 中，并允许应用容器读取；卸载时删除。
 - **重启后先显示登录界面。** 「设置 › 常规 › 重启后显示登录界面」默认开启：因 Windows 更新等原因重启后，Windows 不再自动登录并锁定。这项设置写入 Windows 策略 `DisableAutomaticRestartSignOn`，关闭该设置时恢复原来的值。
+- **可能会安装 Microsoft Edge WebView2 运行时。** 如果 Windows 中没有该运行时，安装程序会从 `go.microsoft.com` 下载 Microsoft 的安装程序，确认它由 Microsoft 签名后运行。其他应用也会使用该运行时，因此卸载 AnimeLogon 时不会删除它。
 - **登录时运行系统托盘图标。** 安装程序添加一个对所有账户生效的启动项，卸载时删除。也可以在任务管理器的「启动应用」中禁用。
 - **用 AnimeLogon 打开 .altheme、.alcomp 和 .alplugin 文件。** 安装程序为所有账户注册这些文件类型，卸载时删除。
 - **安装名为 AnimeLogon 的 Windows 服务。** 该服务以本地系统账户运行，随 Windows 启动，负责显示锁屏。关闭「启用 AnimeLogon」后服务停止并改为手动启动，卸载时删除。

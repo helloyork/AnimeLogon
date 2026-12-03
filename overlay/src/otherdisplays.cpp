@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <thread>
 
 #include "animelogon/blur.h"
@@ -117,23 +118,38 @@ std::wstring KindOf(const plan::Wallpaper &w) {
 // what the display was showing. A wallpaper that cannot be shown gives way to the built-in one, as it
 // does on the screen. `what` says which it is, for the log.
 std::vector<uint8_t> Picture(const stills::Still &still, std::wstring *what) {
+    // As the screen blurs it: by this display's height, or the primary's when spanning (plan.h), with
+    // the wall around the display as far as the blur reaches, so that it runs on across the seams
+    // (blur.h Reach; the presenter does the same). The picture is made that much larger, then cut.
+    const int w = Width(still.rect), h = Height(still.rect);
+    const float sigma = plan::BlurSigma(still.wallpaper, h);
+    const animelogon::blur::Margins m = animelogon::blur::Reach(
+        {(int)(still.canvas.left - still.rect.left), (int)(still.canvas.top - still.rect.top), (int)(still.canvas.right - still.rect.left),
+         (int)(still.canvas.bottom - still.rect.top)},
+        {0, 0, w, h}, sigma);
+    stills::Still wide = still;
+    wide.rect = {still.rect.left - m.left, still.rect.top - m.top, still.rect.right + m.right, still.rect.bottom + m.bottom};
+    const int wideW = Width(wide.rect), wideH = Height(wide.rect);
+
     std::vector<uint8_t> bgr;
     std::wstring why;
-    const bool ok = still.wallpaper.source == plan::Source::Video
-                        ? bake::FirstFrameOn(still.wallpaper.path, still.canvas, still.rect, still.wallpaper.fit, &bgr, still.wallpaper.focus) ||
+    const bool ok = wide.wallpaper.source == plan::Source::Video
+                        ? bake::FirstFrameOn(wide.wallpaper.path, wide.canvas, wide.rect, wide.wallpaper.fit, &bgr, wide.wallpaper.focus) ||
                               (why = L"its first frame could not be decoded", false)
-                        : stills::Compose(still, &bgr, &why);
+                        : stills::Compose(wide, &bgr, &why);
     if (ok) {
         *what = KindOf(still.wallpaper);
     } else {
         *what = L"the built-in wallpaper, as " + KindOf(still.wallpaper) + L" cannot be shown (" + why + L")";
-        bgr = stills::BuiltIn(still);
+        bgr = stills::BuiltIn(wide);
     }
     animelogon::ApplyBrightness(bgr.data(), bgr.size() / 3, 3, still.wallpaper.brightness);
-    // As the screen blurs it: by this display's height, or the primary's when spanning (plan.h).
-    const int h = Height(still.rect);
-    animelogon::blur::Apply(bgr.data(), Width(still.rect), h, 3, plan::BlurSigma(still.wallpaper, h));
-    return bgr;
+    animelogon::blur::Apply(bgr.data(), wideW, wideH, 3, sigma);
+    if (!m.Any() || bgr.size() != (size_t)wideW * wideH * 3) return bgr;
+    std::vector<uint8_t> cut((size_t)w * h * 3);
+    for (int y = 0; y < h; ++y)
+        memcpy(&cut[(size_t)y * w * 3], &bgr[(((size_t)y + m.top) * wideW + m.left) * 3], (size_t)w * 3);
+    return cut;
 }
 
 // A top-down 32-bit DIB of the still, ready to be put in a layered window.
