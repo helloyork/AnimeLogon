@@ -1,0 +1,6 @@
+/* Components' glass drawn by the page under a picture of the components alone (glass.tsx): a layer
+   as large as the picture, a size container so that the pieces' lengths are in its cqh, and each
+   piece a box that blurs (and so on) what is drawn under it. Nothing here may take an opacity, a
+   filter, a mask or a clip-path: the layer would become the backdrop root and see nothing. */
+.glass-layer { position: absolute; inset: 0; container-type: size; pointer-events: none; }
+.glass-piece { position: absolute; }

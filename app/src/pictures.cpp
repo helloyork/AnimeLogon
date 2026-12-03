@@ -564,7 +564,8 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
-                     const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen) {
+                     const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen,
+                     std::vector<Glass> *glasses) {
     const size_t dot = only.find(L'.');
     const std::wstring onlyInstance = only.substr(0, dot);
     const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
@@ -626,6 +627,12 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                                      bounds ? &placed : nullptr, draw == Draw::ComponentsOnly, &sample))
                     continue;
                 part = std::move(next);
+                if (glasses)
+                    for (const SkinView::Glass &g : preview_.Glasses()) {
+                        const D2D1_RECT_F &a = g.area.rect;
+                        glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
+                                            g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter});
+                    }
                 if (bounds)
                     for (const SkinView::Bound &b : placed) {
                         const D2D1_RECT_F at = D2D1::RectF(b.rect.left + r.left, b.rect.top + r.top, b.rect.right + r.left,

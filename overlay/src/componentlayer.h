@@ -108,6 +108,9 @@ public:
     // preview draws each instance apart).
     bool Reach(size_t instance, size_t slot, D2D1_RECT_F *area) const;
     bool Moving(size_t instance) const;
+    // The glass `instance` last drew in slot `slot` (SkinView::Glasses): drawn over nothing, as the
+    // lock-screen preview draws it, the page draws it over its wallpaper.
+    std::vector<animelogon::SkinView::Glass> Glasses(size_t instance, size_t slot) const;
 
     // A sound to play: the file it is kept in, and how loud, 0..1.
     struct Sound {

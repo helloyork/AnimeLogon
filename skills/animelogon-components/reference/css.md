@@ -189,7 +189,7 @@ What a format 2 component's markup may be styled with: in an element's `style` a
 
 | Property | Inherited | Eases | Notes |
 |---|---|---|---|
-| `backdrop-filter` | no | yes | `blur()`: what is under the box, the wallpaper included. |
+| `backdrop-filter` | no | yes | `blur()` and the other functions of `filter`, on what is under the box -- the wallpaper and the panels drawn before -- cut to its border box, every corner rounded as its top left one. With a translucent background over it, `blur()` and `saturate()` make acrylic. |
 | `box-shadow` | no | yes |  |
 | `filter` | no | yes | `blur()` `brightness()` `contrast()` `grayscale()` `hue-rotate()` `invert()` `opacity()` `saturate()` `sepia()` `drop-shadow()`. |
 | `isolation` | no | no |  |

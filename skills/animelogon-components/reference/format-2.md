@@ -571,11 +571,24 @@ A panel whose box may change should place what it holds by the box rather than s
 
 ### Glass and blending
 
-`backdrop-filter: blur()` blurs what is under an element before its background is drawn: a translucent white background lightens it and a black one darkens it, as frosted glass.
+`backdrop-filter` shows what is under an element -- the wallpaper and the panels drawn before -- through its filters, and draws the element's own background and content over that. Besides `blur()`, the other functions of `filter` work too, such as `saturate()` and `brightness()`. A translucent white background lightens it and a black one darkens it, as frosted glass; blurred, made more vivid, with a translucent colour and a thin light edge over it, it is acrylic:
+
+```svelte
+<div anchor="bottom-left" size="2.2" class="card">
+  <p>Acrylic</p>
+</div>
+
+<style>
+  .card { padding: 0.75em 1em; border-radius: 1.2em; border: 1px solid rgba(255, 255, 255, 0.14);
+          background: rgba(20, 22, 28, 0.38); backdrop-filter: blur(0.7em) saturate(1.6); }
+</style>
+```
+
+The glass is cut to the element's border box, every corner rounded as its top left one is; it fades in and out with its panel, not with the element's own `opacity`. The built-in cover card is an acrylic card by default, a place to start from.
 
 `mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel.
 
-Both act on the wallpaper and on panels drawn before. The app's live preview draws the wallpaper apart, so a preview shows no blur and no blending of a panel with the wallpaper.
+Both act on the wallpaper and on panels drawn before. In the settings app, a preview over a picture wallpaper is as the lock screen shows it; a video, scene or web wallpaper plays in the page, drawn apart from the components: the page draws the glass over the wallpaper as it plays, with the same filters, and a panel's blending with the wallpaper does not show in such a preview.
 
 <a id="graphics"></a>
 

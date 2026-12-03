@@ -14,6 +14,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
+import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import { listen, lockUrl, ORIGIN, send } from '../native';
@@ -123,9 +124,10 @@ interface Entering {
   query: string;  // what its pictures were asked for with
   url: string;
   box: number[];
+  glass: PictureGlass | null;  // its glass, which the page draws under it (glass.tsx)
 }
 
-type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme'>;
+type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass'>;
 const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 
 // Each visible panel's picture and entrance, fetched and decoded before anything comes in, so that
@@ -158,7 +160,7 @@ function useEntering(id: string, query: string, wall: boolean) {
         const img = new Image();
         img.src = url;
         await img.decode();
-        return { ...e, audio, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number) };
+        return { ...e, audio, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
       }
@@ -224,13 +226,28 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
           ? `opacity 0s linear ${calm() ? 0 : p.delay}s`
           : `opacity ${p.duration}s ease-in-out ${p.delay}s, transform ${p.duration}s cubic-bezier(.33, 1, .68, 1) ${p.delay}s`,
   };
+  // Its glass under it, coming in and leaving with it: moved by a layer of its own and faded piece by
+  // piece, as a faded layer would see nothing under it (glass.tsx).
+  const glass = p.glass && (
+    <GlassLayer glass={p.glass.glass} width={p.glass.width} height={p.glass.height}
+      style={{ transform: style.transform, transformOrigin: style.transformOrigin, transition: style.transition }}
+      fade={{ shown: Number(style.opacity), transition: style.transition }} />
+  );
   if (p.audio)
     return (
-      <div className="lock-fill" style={style}>
-        <SpectrumFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} />
-      </div>
+      <>
+        {glass}
+        <div className="lock-fill" style={style}>
+          <SpectrumFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} />
+        </div>
+      </>
     );
-  return <img className="lock-fill" src={p.url} style={style} alt="" />;
+  return (
+    <>
+      {glass}
+      <img className="lock-fill" src={p.url} style={style} alt="" />
+    </>
+  );
 }
 
 // What a component's long press did, as a live frame's response says it (host.cpp lock/<theme>/live/).
@@ -253,8 +270,10 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   const img = useRef<HTMLImageElement>(null);
   const callbacks = useRef({ active, onShown, onAnswer });
   callbacks.current = { active, onShown, onAnswer };
+  // Its glass, which the page draws under it (glass.tsx), as the last picture's response said it.
+  const [glass, setGlass] = useState<PictureGlass | null>(null);
   useEffect(() => {
-    let alive = true, timer = 0, url = '', fails = 0, shown = false, placed = '';
+    let alive = true, timer = 0, url = '', fails = 0, shown = false, placed = '', glassSaid = '';
     const next = async () => {
       if (!alive) return;
       if (document.hidden || !callbacks.current.active) {
@@ -286,6 +305,11 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
             }
             el.src = fresh;
           }
+          const said = r.headers.get('X-Part-Glass') || '';
+          if (said !== glassSaid) {
+            glassSaid = said;
+            setGlass(glassOf(r));
+          }
           const old = url;
           url = fresh;
           if (old) requestAnimationFrame(() => URL.revokeObjectURL(old));
@@ -308,7 +332,12 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
       if (url) URL.revokeObjectURL(url);
     };
   }, [theme, instance, query]);
-  return <img ref={img} className="lock-live" alt="" draggable={false} />;
+  return (
+    <>
+      {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} />}
+      <img ref={img} className="lock-live" alt="" draggable={false} />
+    </>
+  );
 }
 
 // A plugin's sound in its preview: as the settings' Play sound says, as on the logon screen, until

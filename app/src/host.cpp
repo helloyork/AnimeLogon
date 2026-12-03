@@ -382,6 +382,27 @@ std::vector<MonitorInfo> SandboxDisplays() {
     return list;
 }
 
+// One piece of a component's glass for the page (pictures.h Glass), in the picture's pixels: its
+// instance, its box and corners, how visible it is, its filter as CSS.
+void WriteGlass(json::Writer &w, const Glass &g) {
+    w.BeginObject().Member(L"instance", g.instance).Member(L"screen", (int)g.screen);
+    w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
+    w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
+    w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
+    w.Member(L"filter", g.filter).EndObject();
+}
+
+// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON.
+std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height) {
+    if (glasses.empty()) return L"";
+    json::Writer w;
+    w.BeginObject().Member(L"width", (int)width).Member(L"height", (int)height);
+    w.Key(L"glass").BeginArray();
+    for (const Glass &g : glasses) WriteGlass(w, g);
+    w.EndArray().EndObject();
+    return w.text();
+}
+
 }  // namespace
 
 std::vector<MonitorInfo> Host::Displays() {
@@ -1063,6 +1084,11 @@ void Host::SendPreview(int seq) {
         w.EndObject();
     }
     w.EndArray();
+    // The components' glass, in the picture's pixels: drawn by the page where the picture is a layer
+    // over a wallpaper it plays, and over the wallpaper under a component it moves (Canvas.tsx).
+    w.Key(L"glass").BeginArray();
+    for (const Glass &g : glasses_) WriteGlass(w, g);
+    w.EndArray();
     // Several only when spanning: the displays, in the picture's pixels.
     w.Key(L"screens").BeginArray();
     for (const Screen &s : screens_) {
@@ -1120,6 +1146,7 @@ constexpr UINT kLiveWidth = 1280;
 
 void Host::RenderPreview(bool live) {
     bounds_.clear();
+    glasses_.clear();
     previewBytes_.clear();
     screens_.clear();
     previewLayer_ = false;
@@ -1144,7 +1171,7 @@ void Host::RenderPreview(bool live) {
     if (previewMotion_ && screens_.empty() && library_.settings().components) previewSpectra_ = spectra_.Panels(t);
     Picture p;
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewSpectra_))
+                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
     ++previewRev_;
 }
@@ -1781,6 +1808,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
     std::wstring partBox;  // X-Part-Box: where a lone panel is, in fractions of the picture
+    std::wstring glassHeader;  // X-Part-Glass: the glass of a picture of components over nothing (GlassHeader)
     std::wstring liveHeaders;  // a live component's (lock/<theme>/live/...)
     bool liveSame = false;     // and it is as it was last sent: 204
     Picture p;
@@ -1921,7 +1949,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const bool shaped = h == 0;
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
-            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, nullptr, &wall)) body = Png(p);
+            std::vector<Glass> glasses;
+            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", nullptr, &glasses)) {
+                body = Png(p);
+                glassHeader = GlassHeader(glasses, w, h);
+            }
         }
         type = L"image/png";
     } else if (path.rfind(L"greeting/", 0) == 0 && EndsWith(path, L".wav")) {
@@ -2049,9 +2081,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             std::vector<Bound> placed;
+            std::vector<Glass> glasses;
             const LockMoment now{LockData(nullptr), AccountName()};
-            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now)) {
+            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now, L"", nullptr, &glasses)) {
                 body = Png(p);
+                glassHeader = GlassHeader(glasses, w, h);
                 for (const Bound &b : placed)
                     if (b.holds) {
                         wchar_t box[96];
@@ -2082,13 +2116,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
             RECT where{};
             bool same = false, moving = false;
-            if (session->Frame(instance, &p, &where, &same, &moving)) {
+            std::vector<SkinView::Glass> glass;
+            if (session->Frame(instance, &p, &where, &same, &moving, &glass)) {
                 liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
                 liveSame = same;
                 if (!same) {
                     body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
                     const double w = session->width(), h = session->height();
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
+                    std::vector<Glass> glasses;
+                    for (const SkinView::Glass &g : glass)
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter});
+                    glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
         }
@@ -2159,7 +2198,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     const std::wstring headers = L"Content-Type: " + type + L"\r\nCache-Control: no-store"+
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
-        (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) + liveHeaders;
+        (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) +
+        (glassHeader.empty() ? L"" : L"\r\nX-Part-Glass: " + glassHeader) + liveHeaders;
     if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
     else if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);

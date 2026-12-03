@@ -208,6 +208,7 @@ bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const 
 bool SkinPreview::Finish(const Picture &background, const std::function<void(SkinView &)> &set, const SYSTEMTIME &now,
                          Picture *out, std::vector<SkinView::Bound> *bounds, bool transparent,
                          const data::Snapshot *data, const spectrum::Frame *audio) {
+    glasses_.clear();
     if (!background.width || !background.height || !Ready()) return false;
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = background.width;
@@ -247,6 +248,7 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     }
     if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
     if (bounds) *bounds = view_.Bounds(0);
+    glasses_ = view_.Glasses(0);
 
     desc.BindFlags = 0;
     desc.Usage = D3D11_USAGE_STAGING;

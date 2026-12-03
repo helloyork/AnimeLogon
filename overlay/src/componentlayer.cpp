@@ -241,6 +241,11 @@ bool ComponentLayer::Reach(size_t instance, size_t slot, D2D1_RECT_F *area) cons
     return instance < views_.size() && views_[instance]->Reach(slot, area);
 }
 
+std::vector<animelogon::SkinView::Glass> ComponentLayer::Glasses(size_t instance, size_t slot) const {
+    if (instance >= views_.size()) return {};
+    return views_[instance]->Glasses(slot);
+}
+
 bool ComponentLayer::Moving(size_t instance) const {
     return instance < views_.size() && rate_[instance] != animelogon::kFpsStill &&
            (views_[instance]->Moving() || views_[instance]->Animating());

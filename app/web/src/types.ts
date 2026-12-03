@@ -470,10 +470,26 @@ export interface ScreenRect {
   components: boolean;
 }
 
+// A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the
+// picture's pixels (app/src/pictures.h Glass): drawn by the page under a picture of the components
+// alone, over the wallpaper it plays, where the picture's own glass sees nothing (glass.tsx).
+export interface Glass {
+  instance: string;
+  screen: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  rx: number;
+  ry: number;
+  opacity: number;
+  filter: string;  // CSS, its lengths in the picture's pixels
+}
+
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
