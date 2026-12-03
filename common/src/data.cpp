@@ -115,6 +115,45 @@ const Picture &SamplePicture() {
     return picture;
 }
 
+}  // namespace
+
+const Picture &SamplePhoto() {
+    // A landscape: a sky from a clear blue down to a warm horizon, a pale sun low on the right, and
+    // two hills, the far one hazy, the near one dark, their ridges gentle sums of sines.
+    static const Picture photo = [] {
+        constexpr int kWidth = 640, kHeight = 480;
+        std::vector<uint8_t> bgra((size_t)kWidth * kHeight * 4);
+        // (`far` and `near` are empty macros of windows.h.)
+        const Rgb zenith{74, 128, 196}, horizon{246, 196, 150}, sun{255, 244, 222}, farHill{120, 128, 160}, nearHill{46, 52, 74};
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) {
+                const double px = x + 0.5, py = y + 0.5, u = px / kWidth;
+                Rgb c = Mix(zenith, horizon, std::pow(py / (kHeight * 0.72), 1.6));
+                const double glow = std::hypot(px - 470.0, py - 250.0);
+                c = Mix(c, sun, 0.35 * std::exp(-glow / 90.0));
+                c = Mix(c, sun, Inside(glow - 26.0));
+                const double farRidge = 300.0 - 34.0 * std::sin(u * 5.1 + 0.6) - 16.0 * std::sin(u * 11.3 + 1.9);
+                c = Mix(c, Mix(farHill, horizon, 0.25), Inside(farRidge - py));
+                const double nearRidge = 372.0 - 52.0 * std::sin(u * 3.3 + 2.4) - 12.0 * std::sin(u * 9.7 + 0.3);
+                c = Mix(c, Mix(nearHill, farHill, 0.15 * (1.0 - (py - nearRidge) / kHeight)), Inside(nearRidge - py));
+                uint8_t *at = bgra.data() + ((size_t)y * kWidth + x) * 4;
+                at[0] = (uint8_t)std::lround(std::clamp(c.b, 0.0, 255.0));
+                at[1] = (uint8_t)std::lround(std::clamp(c.g, 0.0, 255.0));
+                at[2] = (uint8_t)std::lround(std::clamp(c.r, 0.0, 255.0));
+                at[3] = 255;
+            }
+        Picture p;
+        p.width = kWidth;
+        p.height = kHeight;
+        p.id = PictureId(kWidth, kHeight, bgra.data(), bgra.size());
+        p.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(bgra));
+        return p;
+    }();
+    return photo;
+}
+
+namespace {
+
 const std::vector<Variable> kVariables = {
     {L"time", Kind::Text, Source::Clock, {}, L"时间"},
     {L"ampm", Kind::Text, Source::Clock, {}, L"上午/下午"},

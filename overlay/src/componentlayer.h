@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,12 @@ public:
     // Where the pictures components' stores name are read from (StorePictures::SetLoader): the
     // service's files unless a tool says otherwise; set before Add and SetStore.
     void SetPictureLoader(StorePictures::Loader loader) { pictureFiles_.SetLoader(std::move(loader)); }
+    // Where the pictures components' <picture> settings name are read from, by library id: the
+    // library's files (files::LoadPicture) unless a tool says otherwise; set before Add. Add reads
+    // each once, at most kMaxChosenPictures different ones in all.
+    using ChosenLoader = std::function<bool(const std::wstring &id, animelogon::data::Picture *out, std::wstring *why)>;
+    void SetChosenLoader(ChosenLoader loader) { chosenLoader_ = std::move(loader); }
+    static constexpr size_t kMaxChosenPictures = 16;
     // The component `instance` places (its id), empty for format 1.
     std::wstring ComponentOf(size_t instance) const { return instance < components_.size() ? components_[instance] : std::wstring(); }
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
@@ -154,6 +161,13 @@ private:
     std::map<std::wstring, std::vector<std::wstring>> secrets_;
     StorePictures pictureFiles_;
     std::map<std::wstring, std::shared_ptr<const StorePictures::Map>> storePictures_;
+    // The pictures <picture> settings name, read once each, by library id; those that could not be
+    // read or were past kMaxChosenPictures; whether that was logged.
+    ChosenLoader chosenLoader_;
+    std::map<std::wstring, animelogon::data::Picture> chosen_;
+    std::set<std::wstring> unshown_;
+    bool toldTooMany_ = false;
+    const animelogon::data::Picture *Chosen(const std::wstring &id);
     std::map<std::wstring, bool> ready_;           // by component
     std::vector<std::vector<std::wstring>> pending_;  // for each view
     bool locked_ = false;

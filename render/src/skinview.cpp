@@ -1178,7 +1178,12 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
         std::vector<uint8_t> bgra;
         if (picture != pictures_.end()) {
             const data::Picture &p = picture->second;
-            if (index == 0 && p.has() && p.width <= data::kMaxPictureSide && p.height <= data::kMaxPictureSide) {
+            // As large as its kind may be: a picture the person chose (files.h), one a backend made
+            // (alc.h), or one from their session (data.h).
+            std::wstring kind;
+            alc::IsDataPicture(asset, &kind);
+            const int most = kind == L"file" ? files::kMaxPictureSide : kind == L"picture" ? alc::kMaxPictureSide : data::kMaxPictureSide;
+            if (index == 0 && p.has() && p.width <= most && p.height <= most) {
                 w = p.width;
                 h = p.height;
                 bgra = *p.bgra;
@@ -1418,7 +1423,8 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.pointer = pointer_;
     moment.store = &store_;
     moment.secrets = &secrets_;
-    moment.pictures = storePictures_.get();
+    moment.pictures = Pictures();
+    moment.samples = samples_;
     moment.ready = ready_;
     moment.pending = pending_;
     moment.script = &script_;
@@ -1641,8 +1647,31 @@ void SkinView::SetStore(const expr::Value &store, std::shared_ptr<const std::map
     // Blocks are read whole and never changed in place, so another block is another table.
     if (store.type() == store_.type() && store.table() == store_.table() && pictures == storePictures_) return;
     store_ = store;
+    if (pictures != storePictures_) allPictures_.reset();
     storePictures_ = std::move(pictures);
     if (instance_ && instance_->reads().store) ++storeVersion_;
+}
+
+void SkinView::SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples) {
+    if (pictures == chosenPictures_ && samples == samples_) return;
+    chosenPictures_ = std::move(pictures);
+    samples_ = samples;
+    allPictures_.reset();
+    // Evaluated again with the store's version: what its settings read as depends on them.
+    ++storeVersion_;
+}
+
+const std::map<std::wstring, data::Picture> *SkinView::Pictures() {
+    // Its backend's pictures ("picture#...") and those its settings name ("file#...") never share a
+    // value; one map of both only when there are both.
+    if (!chosenPictures_ || chosenPictures_->empty()) return storePictures_.get();
+    if (!storePictures_ || storePictures_->empty()) return chosenPictures_.get();
+    if (!allPictures_) {
+        auto all = std::make_shared<std::map<std::wstring, data::Picture>>(*storePictures_);
+        for (const auto &[value, picture] : *chosenPictures_) all->emplace(value, picture);
+        allPictures_ = std::move(all);
+    }
+    return allPictures_.get();
 }
 
 void SkinView::SetSecrets(const std::vector<std::wstring> &secrets) {

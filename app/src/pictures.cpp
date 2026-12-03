@@ -551,6 +551,7 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
     skin::Skin skin;
     if (!width || !height || !library_.LoadSkin(ref, &skin)) return false;
     skin.sampled = true;
+    skin.samples = true;
     // Its words as the logon screen writes them, with the clock settings and this person's format.
     const RegionalFormat format = UserFormat();
     const skin::Resolved resolved = skin::Resolve(skin, {}, library_.settings().clock, format);
@@ -565,7 +566,7 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
                      const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen,
-                     std::vector<Glass> *glasses) {
+                     std::vector<Glass> *glasses, bool samples) {
     const size_t dot = only.find(L'.');
     const std::wstring onlyInstance = only.substr(0, dot);
     const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
@@ -600,6 +601,9 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
             for (const theme::Instance &i : theme.components) {
                 skin::Skin skin;
                 if (!i.visible || (!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, &skin)) continue;
+                // An empty <picture> shows the sample only on the stage, never as the lock screen
+                // shows the theme.
+                skin.samples = samples && !lock;
                 // Only the values the component takes, as the logon screen resolves them; a format 2
                 // component's words written with the clock settings, as it writes them, and its data
                 // read as it is evaluated: the lock screen's, when given (format 1 reads `sample`

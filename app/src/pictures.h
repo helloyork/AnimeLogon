@@ -108,16 +108,20 @@ public:
     // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
     // (livespectrum.h), which it can still pick and drag by their bounds. `glasses` gets the glass of
     // the components drawn, in the order drawn, wherever it lies -- as it shows over the wallpaper drawn
-    // here, or what the page is to draw under a picture of the components alone.
+    // here, or what the page is to draw under a picture of the components alone. A picture a format 2
+    // <picture> setting names is read from the library, as the lock screen reads it; one with none
+    // chosen shows nothing, unless `samples` -- the theme page's stage, where a component is placed
+    // before a picture is chosen for it -- where it shows the sample picture (skin::Skin::samples).
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
                const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
-               std::vector<Glass> *glasses = nullptr);
+               std::vector<Glass> *glasses = nullptr, bool samples = false);
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of
     // `width` x `height` with its default values: the component library's picture of it. The battery
-    // and what is playing are made up, and a format 2 component shows its Feed samples.
+    // and what is playing are made up, a format 2 component shows its Feed samples, and a <picture>
+    // setting the sample picture.
     bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
 
     // The themes whose still with their values the lock screen has drawn since a picture of them

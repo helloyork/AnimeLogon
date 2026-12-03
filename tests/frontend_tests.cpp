@@ -525,6 +525,23 @@ TEST(FrontendScriptsReadSettingsAsTheMarkupDoes) {
     CHECK(boxes::Words(instance.Render(alc::Moment{})) == L"7 #102030 #102030");
 }
 
+// A <picture> setting reaches the script as its words alone, "file#<library id>", never its pixels.
+TEST(FrontendScriptsSeeAPictureSettingAsItsWordsAlone) {
+    const auto c = Parse(kMeta + L"<settings><picture id=\"photo\" label=\"Photo\"/></settings>\n"
+                                 L"<script lang=\"lua\">\n</script>"
+                                 L"<div>{#if Settings.photo}<img src={Settings.photo}/>{/if}</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::wstring id(64, L'b');
+    Bench b;
+    CHECK(b.Start("photo = Settings.photo\nkind = type(Settings.photo)\n", {L"photo", L"kind"}, {}, {},
+                  backend::SettingsOf(*c, {{L"photo", id}})));
+    CHECK(b.Shown(L"photo").string() == L"file#" + id && b.Shown(L"kind").string() == L"string");
+    Bench none;
+    CHECK(none.Start("photo = Settings.photo\n", {L"photo"}, {}, {}, backend::SettingsOf(*c, {})));
+    CHECK(none.Shown(L"photo").nil());
+}
+
 TEST(FrontendScriptsCallAnimeLogonsMethods) {
     // Each method is the action it stands for, sent to the overlay, which carries it out.
     Bench b;

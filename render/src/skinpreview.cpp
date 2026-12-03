@@ -198,6 +198,8 @@ bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const 
         background,
         [&](SkinView &v) {
             v.SetSession(locked, locked ? user_ : L"");
+            // Before it is first evaluated, so that a picture it shows is there from the start.
+            v.SetPictures(pictures_, samples_);
             v.Set(instance, style, format);
             if (store) v.SetStore(*store);
             v.SetScript(script_);

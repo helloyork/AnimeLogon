@@ -204,6 +204,7 @@ const wchar_t *KindName(skin::SettingKind kind) {
     case skin::SettingKind::Date: return L"date";
     case skin::SettingKind::Colors: return L"colors";
     case skin::SettingKind::Text: return L"text";
+    case skin::SettingKind::Picture: return L"picture";
     default: return L"choice";
     }
 }
@@ -2166,8 +2167,16 @@ void Library::WriteOpen(json::Writer &w) const {
                     w.Member(L"follows", s.follows).Member(L"followsLabel", f ? Said(skin, f->label) : s.follows);
                 }
                 if (!only) {
-                    w.Member(L"value", skin::ValueOf(skin, s, i.sets)).Member(L"modified", mine.count(s.id) > 0);
+                    const std::wstring value = skin::ValueOf(skin, s, i.sets);
+                    w.Member(L"value", value).Member(L"modified", mine.count(s.id) > 0);
                     w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
+                    // A picture chosen: what the library says of it, or that it is missing.
+                    if (s.kind == skin::SettingKind::Picture && !value.empty()) {
+                        files::File f;
+                        const bool there = stores_.LoadPicture(value, &f);
+                        w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+                        if (there) w.Member(L"width", f.width).Member(L"height", f.height);
+                    }
                     WriteOptions(w, s.options, &skin);
                 } else {
                     // The value in effect: set by hand or by the theme, else the setting's. Putting

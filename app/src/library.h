@@ -45,6 +45,9 @@ public:
     virtual bool LoadFont(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadFont(id, out); }
     // A picture or a video the library keeps for a web wallpaper's page.
     virtual bool LoadMedia(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadMedia(id, out); }
+    // What the library says of a picture it keeps for a component's <picture> setting: its name and
+    // size, its pixels unread (files.h LoadPictureInfo).
+    virtual bool LoadPicture(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadPictureInfo(id, out); }
     virtual std::vector<animelogon::files::File> Fonts() const { return animelogon::files::Fonts(); }
     // How each plugin's program last ended on the logon screen (plugin.h ReadRuns).
     virtual std::map<std::wstring, animelogon::plugin::Run> PluginRuns() const { return animelogon::plugin::ReadRuns(); }

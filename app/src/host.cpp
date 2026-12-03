@@ -1170,8 +1170,9 @@ void Host::RenderPreview(bool live) {
     // displays, where one component can be drawn on several of them.
     if (previewMotion_ && screens_.empty() && library_.settings().components) previewSpectra_ = spectra_.Panels(t);
     Picture p;
+    // The stage: a <picture> with none chosen shows the sample picture.
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_))
+                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
     ++previewRev_;
 }
@@ -1888,7 +1889,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_))
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_, nullptr, true))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";

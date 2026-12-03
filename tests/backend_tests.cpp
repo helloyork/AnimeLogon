@@ -667,6 +667,34 @@ TEST(BackendScriptsReadSettingsAsTheMarkupDoes) {
     CHECK(boxes::Words(instance.Render(alc::Moment{})) == L"7 #102030 #102030");
 }
 
+// A <picture> setting reaches a script as its words alone, "file#<library id>": nothing a script can
+// call gives it the picture's pixels, and picture() takes it for bytes that are no picture.
+TEST(BackendScriptsSeeAPictureSettingAsItsWordsAlone) {
+    const auto c = Parse(LR"(<settings>
+  <picture id="photo" label="Photo"/>
+  <group id="more" label="More"><picture id="second" label="Second"/></group>
+</settings>
+<div>{#if Settings.photo}<img src={Settings.photo}/>{/if}</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::wstring id(64, L'a');
+    const std::map<std::wstring, std::wstring> values = {{L"photo", id}};
+    const expr::Value settings = backend::SettingsOf(*c, values);
+    CHECK(settings.table() && settings.table()->Field(L"photo").string() == L"file#" + id);
+    CHECK(settings.table() && settings.table()->Field(L"more").table() && settings.table()->Field(L"more").table()->Field(L"second").nil());
+    const backend::Instance placed{L"c1", L"i1", L"t1", L"d1", values, settings};
+    Bench b;
+    CHECK(b.Start(R"(
+        local s = Instances[1].settings
+        local made, why = picture(s.photo)
+        Store.read = type(s.photo) .. " " .. s.photo .. " " .. tostring(s.more.second) .. " " .. tostring(made) .. " " .. tostring(why ~= nil)
+    )",
+                  {}, {placed}));
+    CHECK(b.runtime.Snapshot(backend::Block::Store).table()->Field(L"read").string() ==
+          L"string file#" + id + L" nil nil true");
+    CHECK(b.Of(Kind::Picture).empty());
+}
+
 TEST(BackendPrintingIsCutShortEachRun) {
     Bench b;
     CHECK(b.Start("function Service.chatty() for i = 1, 500 do print('line', i) end end"));

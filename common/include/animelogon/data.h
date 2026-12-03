@@ -198,6 +198,10 @@ void WatchEnergySaver(HWND tell = nullptr, UINT message = 0);
 // in every preview: a cover of soft colour bands and a record, and the outline of a head and
 // shoulders.
 Snapshot Sample(uint64_t now);
+// The picture the component library's card and the theme page's stage show for a <picture> setting
+// with none chosen (alc::kSamplePicture): a sky going from blue to a warm horizon over the silhouette
+// of a hill, 640 x 480, drawn here, the same each time.
+const Picture &SamplePhoto();
 
 struct Date {
     int year = 0, month = 0, day = 0;  // 0: no date

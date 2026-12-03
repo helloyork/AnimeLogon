@@ -67,10 +67,25 @@ Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstr
 Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why,
                    uint64_t maxPixels = kMaxSourcePixels);
 
+// A picture for a component's <picture> setting (files.h), from an image file's bytes: decoded as
+// DecodeImage decodes it, its longer side at most files::kMaxPictureSide, into the file the library
+// keeps it as (`file`, the canonical bitmap of bitmap::BuildPremultiplied) and that file's id, the
+// SHA-256 of its bytes. `pixels` (optional) gets the premultiplied pixels. Failed when the bitmap
+// cannot be made of what was decoded.
+Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, Picture *pixels,
+                           std::wstring *why);
+
 // A PNG of opaque pixels (`bgra` as Picture holds them; the fourth byte is ignored), written
 // as 8-bit RGB without interlacing, for exporting an image wallpaper. The same pixels give the
 // same bytes. Normalize reads it back to exactly these pixels.
 bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
                std::wstring *why);
+// A PNG of premultiplied pixels (`bgra` as DecodeImage gives them), with their transparency: 8-bit
+// RGBA with straight alpha, or 8-bit RGB as EncodePng writes it when every pixel is opaque, without
+// interlacing, for exporting a picture a component's <picture> setting names. The same pixels give the
+// same bytes. DecodeImage reads an opaque one back to exactly these pixels, and one with transparency
+// to pixels within a level or so of them.
+bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
+                            std::wstring *why);
 
 }  // namespace animelogon::image
