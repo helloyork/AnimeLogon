@@ -15,6 +15,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 - [x] 自定义时钟样式
 - [x] 小组件
 - [x] 主题轮播
+- [x] 网页壁纸（含 Wallpaper Engine 的网页壁纸）
 - [ ] 场景壁纸（HLSL 和 Lottie）
 
 ## 系统要求
@@ -40,7 +41,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 锁定电脑（<kbd>Win</kbd>+<kbd>L</kbd>）或重新启动后，锁屏显示当前使用的主题。按任意键或点击鼠标，即显示 Windows 登录界面。
 
-如需更换，在「主题库」中单击一个主题即可套用。视频、图片和主题包（.altheme）用「导入… › 主题」添加，导入的主题会直接设为当前主题。双击 .altheme 文件也会以同样方式导入。组件用「导入… › 组件」或在组件库中添加，双击 .alcomp 文件也会以同样方式导入。选择主题的「自定义」可以调整壁纸和组件。主题可以导出为 .altheme 文件分享给他人。
+如需更换，在「主题库」中单击一个主题即可套用。视频、图片、网页、Wallpaper Engine 的视频与网页壁纸以及主题包（.altheme）用「导入… › 主题」添加，导入的主题会直接设为当前主题。双击 .altheme 文件也会以同样方式导入。组件用「导入… › 组件」或在组件库中添加，双击 .alcomp 文件也会以同样方式导入。选择主题的「自定义」可以调整壁纸和组件。主题可以导出为 .altheme 文件分享给他人。
 
 在主题库底部的「轮播」中加入两个或更多主题后，锁屏按设定的间隔（最短 5 分钟）、在每次锁屏后或按时段更换主题，登录界面背景随之更换。切换只在已登录且未锁定时进行。
 
@@ -53,7 +54,8 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 - **关闭 Windows 锁屏。** 这是显示视频的必要条件。安装期间，Windows 聚焦和锁屏小组件不可用。
 - **登录界面背景由 AnimeLogon 设置。** 已登录账户的锁屏图片会被设为当前主题的画面，该账户的 Windows 聚焦随之关闭；在 Windows 设置中更改的锁屏图片会被替换。关闭「启用 AnimeLogon」或卸载时，所有账户的锁屏图片和 Windows 聚焦都会恢复原状：已登录的账户立即恢复，其他账户在下次登录时恢复。
 - **删除隐藏登录界面背景的策略。** 如果开启了 Windows 策略 `DisableLogonBackgroundImage`（登录界面显示纯色而不显示背景），AnimeLogon 会记录它的值并将其删除。关闭「启用 AnimeLogon」或卸载时恢复。
-- **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。
+- **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。装在其他磁盘时，导入中的网页壁纸也在该磁盘上准备，位于 `<盘符>:\AnimeLogon\Import\` 中各账户自己的文件夹里。
+- **网页壁纸在锁屏和登录界面上运行网页。** 网页壁纸的网页可能来自互联网（Wallpaper Engine 的网页壁纸就是这样），它在 `web.exe` 中运行，处在锁屏为它启动的沙盒里：一个不能联网、除自己的文件外不能读写文件的应用容器，有自己的桌面，最多使用 3 GB 内存和一半的处理器。安装程序把绘制网页的 `web.exe` 和 Chromium Embedded Framework 运行库（约 355 MB）放在安装文件夹的 `web\` 中，并允许应用容器读取；卸载时删除。
 - **重启后先显示登录界面。** 「设置 › 常规 › 重启后显示登录界面」默认开启：因 Windows 更新等原因重启后，Windows 不再自动登录并锁定。这项设置写入 Windows 策略 `DisableAutomaticRestartSignOn`，关闭该设置时恢复原来的值。
 - **登录时运行系统托盘图标。** 安装程序添加一个对所有账户生效的启动项，卸载时删除。也可以在任务管理器的「启动应用」中禁用。
 - **用 AnimeLogon 打开 .altheme、.alcomp 和 .alplugin 文件。** 安装程序为所有账户注册这些文件类型，卸载时删除。
@@ -76,6 +78,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | 组件（格式 2：文件夹中的 `component.alc`，打包为 `.alcomp`） | 主题中绘制在壁纸之上的内容，如时钟、日期、电量、正在播放和待办事项。用 HTML 元素和 CSS 写成，可以带脚本、联网和交互。见[格式 2](skills/animelogon-components/reference/format-2.md)和[CSS](skills/animelogon-components/reference/css.md)（英文）。 |
 | 组件（格式 1：`.xml`，根元素 `<component>`） | AnimeLogon 1.0 的组件格式，仍可导入和使用。见[组件格式](skills/animelogon-components/reference/component-format.md)和[组件属性](skills/animelogon-components/reference/attributes.md)（英文）。 |
 | 主题（`theme.xml`）与主题包（`.altheme`） | 主题由一个壁纸和最多 64 个组件组成。主题包是不压缩的 zip 文件，包含主题及其壁纸、组件、音乐和字体文件。见[主题与主题包](skills/animelogon-components/reference/theme-package.md)（英文）。 |
+| 网页壁纸（含网页的文件夹；主题包中为 `wallpaper.alweb`） | 作为壁纸实时显示的网页，与 Wallpaper Engine 的网页壁纸相同，从它的文件夹导入。网页按 Wallpaper Engine 的方式接收设置（`settings.xml`，由 Wallpaper Engine 的 `project.json` 生成），在不能联网的沙盒中运行。见[网页壁纸](skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb)（英文）。 |
 | 场景壁纸（`.alscene`） | 当前版本不导入。 |
 | 插件（`.alplugin`） | 由插件自己的程序绘制的场景。该程序在登录界面上以 SYSTEM 身份运行，可以控制整台电脑。在「设置 › 插件」中经过警告和管理员批准后安装；AnimeLogon 不验证插件由谁制作。见[插件格式](skills/animelogon-plugins/reference/plugin-format.md)和[插件程序](skills/animelogon-plugins/reference/engine.md)（英文）。契约版本 `1`。 |
 
@@ -164,10 +167,15 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 | 位置 | 内容 |
 |---|---|
 | `C:\Program Files\AnimeLogon\`，装在其他磁盘时为 `<盘符>:\AnimeLogon\` | 程序、`uninstall.exe` 和第三方许可证（`licenses\`）。装在其他磁盘时，这个文件夹由安装程序建在磁盘根目录下，只有管理员可以修改，主题也放在里面（`Library\`）。 |
+| 安装文件夹中的 `web\` | 绘制网页壁纸的 `web.exe` 及其旁边的 Chromium Embedded Framework 运行库，约 355 MB。`web.exe` 在应用容器中运行，所以所有应用容器都可以读取这个文件夹。 |
+| `<盘符>:\AnimeLogon\Import\`（装在其他磁盘时） | 导入网页壁纸时准备内容的地方，每个账户一个自己的文件夹，其他账户不能打开或列出。每次安装都会清空。装在 Windows 所在磁盘时，这个位置是 `%LOCALAPPDATA%\AnimeLogon\import\`。 |
+| `%ProgramData%\AnimeLogon\web-runs\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\web-runs\`） | 网页壁纸的 `web.exe` 在锁屏上运行时写入的内容，每次运行一个文件夹，运行结束时删除。 |
 | `%ProgramData%\AnimeLogon\settings.ini` | 全机设置：当前主题、多显示器、时钟、声音，以及对各主题的修改。每行一个 `键 = 值`，只含 id、枚举和带类型的值，不含路径或自由文本。键的说明见 [settings.h](common/include/animelogon/settings.h)。 |
 | `%ProgramData%\AnimeLogon\themes\`、`components\`、`wallpapers\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\…`） | 已导入的主题、组件和壁纸，以及安装程序写入的默认主题壁纸。只有管理员可以写入，内容由 AnimeLogon 规范化后写入。 |
-| `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景设置的主题各有一张按这些设置渲染的场景静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
+| `%ProgramData%\AnimeLogon\files\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\files\`） | 在设置程序中为背景音乐、问候语、文字和网页壁纸的文件设置选择的声音、字体、图片和视频文件，每个文件按其内容的 SHA-256 只保存一份（`<sha256>.wav`；字体按原文件为 `.ttf`、`.otf` 或 `.ttc`；图片和视频按原文件为 `.png`、`.jpg`、`.gif`、`.webp`、`.bmp`、`.mp4` 或 `.webm`），旁边的 `<sha256>.ini` 描述它。字体设置和网页壁纸的文件设置用这个 SHA-256 指定文件；其中的图片和视频只有网页壁纸的网页会打开。不再有主题使用的声音、图片和视频文件会被删除；字体文件会一直保留供所有主题使用，直到在「设置 › 字体」中删除，用过它的主题改用默认字体。只有管理员可以写入。 |
+| `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景或网页壁纸设置的主题各有一张按这些设置渲染的静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景或网页开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
 | `%ProgramData%\AnimeLogon\plugins\`、`%ProgramData%\AnimeLogon\plugin-runs.ini` | 各已安装插件的程序在两次锁屏之间保存的内容，每个对应主题一个文件夹（`plugins\<插件 id>\<主题 id>\`），以及各插件的程序上次在锁屏界面上如何结束。只由锁屏程序写入。 |
+| `%ProgramData%\AnimeLogon\scene-health.ini` | 各场景和网页壁纸在锁屏上的情况，`<壁纸 id>=<连续失败的锁屏次数>,<自上次有人在桌面以来失败过为 1，否则为 0>`。失败过的壁纸在有人回到桌面之前只显示静止画面；连续 3 次后，直到别的壁纸显示过一次之前都只显示静止画面。由锁屏写入。 |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | 各组件后台连续崩溃或超时的次数，`<组件 id>=<次数>,<哈希>`；达到 3 次后不再启动，直到组件更新。由服务写入。 |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | 各组件前端脚本的同类计数。由锁屏写入。 |
 | `components\<组件 id>\keep.data`（在上面的组件文件夹里） | 组件前端脚本为下一次锁屏保存的内容（`keep`），每个放置一份。只有 SYSTEM 能读；由锁屏写入，随组件一起删除。 |
@@ -208,6 +216,8 @@ cmake --build --preset x64-release
 | `-DANIMELOGON_BUILD=<n>` | 写入版本信息的构建号，默认为 `0`。 |
 | `-DANIMELOGON_VERSION_SUFFIX=<后缀>` | 写入版本号的预发布后缀，例如 `-beta1`，默认为空。 |
 | `-DANIMELOGON_ARM64_PAYLOAD_DIR=<路径>` | 仅用于 x64 构建：ARM64 Release 构建的 `bin\Release` 目录。指定后，`install.exe` 同时包含 ARM64 版本，可在两种电脑上安装。 |
+| `-DANIMELOGON_WEB_RUNTIME=ON` | 获取网页壁纸运行所需的 Chromium Embedded Framework 运行库：按构建的架构下载约 165 MB，并与 [cmake/CefRuntime.cmake](cmake/CefRuntime.cmake) 中的 SHA-256 核对。构建时把它放在 `web.exe` 旁边，`install.exe` 以压缩形式带上它。默认为 `OFF`：网页壁纸无法绘制。与 `ANIMELOGON_ARM64_PAYLOAD_DIR` 同用时，ARM64 构建也必须带上它。 |
+| `-DANIMELOGON_CEF_DOWNLOADS=<路径>` | 下载内容的保存位置（或已有下载的位置），默认为构建目录中的 `cef-downloads`。 |
 | `-DBUILD_TESTING=OFF` | 不构建测试和开发工具，默认为 `ON`。 |
 | `-DCMAKE_GENERATOR_INSTANCE=<路径>` | 安装了多个 Visual Studio 时，指定使用哪一个。 |
 
@@ -220,9 +230,9 @@ ctest --preset x64-release --output-on-failure
 生成与发布版相同、同时包含两种架构的安装程序：先构建 ARM64，再在 x64 构建中指定 ARM64 的输出目录。
 
 ```powershell
-cmake --preset arm64
+cmake --preset arm64 -DANIMELOGON_WEB_RUNTIME=ON
 cmake --build --preset arm64-release
-cmake --preset x64 -DANIMELOGON_ARM64_PAYLOAD_DIR="$PWD\build\arm64\bin\Release"
+cmake --preset x64 -DANIMELOGON_WEB_RUNTIME=ON -DANIMELOGON_ARM64_PAYLOAD_DIR="$PWD\build\arm64\bin\Release"
 cmake --build --preset x64-release
 ```
 
