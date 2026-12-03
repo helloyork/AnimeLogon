@@ -964,6 +964,80 @@ TEST(alcmotion_a_panel_at_rest_is_drawn_from_its_image_as_it_was_drawn_afresh) {
     DrawnFromItsImage(true);
 }
 
+// Direct2D draws a panel's shadows -- blurs -- a level apart here and there by where they fall on a
+// surface, against a grid of a few pixels, and by how much of them the surface's edge cuts off. A
+// panel with two shadows, as the built-ins have (the wider one coloured, so that it shows over black
+// too), at many sizes and so at many places: in the middle of the target and against its edges, with
+// and without a reflection, at rest, rising in, fading in, and with an element turning that is drawn
+// apart. The second and third time it is drawn, at the same moment, from its image where that can be
+// put down, it is what it was the first time.
+TEST(alcmotion_a_panel_is_drawn_from_its_image_as_afresh_wherever_its_shadows_fall) {
+    struct Case {
+        const char *name;
+        bool mirrored;
+        const wchar_t *enter;
+        float at;      // the moment on its way in, or -1 at rest
+        bool turning;  // with a mark turning round, drawn apart from the rest of the panel
+    };
+    const Case cases[] = {{"at rest", false, L"fade", -1.0f, false},
+                          {"reflected, at rest", true, L"fade", -1.0f, false},
+                          {"rising in", false, L"rise", 0.3f, false},
+                          {"reflected, fading in", true, L"fade", 0.3f, false},
+                          {"turning", false, L"fade", -1.0f, true},
+                          {"reflected, turning", true, L"fade", -1.0f, true}};
+    for (bool coverage : {false, true}) {
+        Canvas canvas;
+        canvas.coverage = coverage;
+        CHECK(canvas.Ready());
+        if (!canvas.Ready()) return;
+        const int allowed = canvas.Software() ? 1 : 0;  // as DrawnFromItsImage explains
+        for (const Case &k : cases)
+            for (const wchar_t *anchor : {L"center", L"top-left", L"right", L"bottom"}) {
+                int drawn = 0, composed = 0, apart = 0, differ = 0, most = 0;
+                for (int s = 0; s <= 20; ++s) {
+                    const std::wstring size = std::to_wstring(2.0 + 0.2 * s);
+                    const auto c = Compile(L"<settings><reflection/><properties><shadow blur=\"0.05\" opacity=\"0.5\" y=\"0.025\"/>"
+                                           L"<shadow id=\"halo\" blur=\"0.35\" opacity=\"0.4\" y=\"0.06\" color=\"#3060C0\"/></properties></settings>"
+                                           L"<div anchor=\"" + std::wstring(anchor) + L"\" size=\"" + size + L"\" margin=\"0\" enter=\"" +
+                                           k.enter + L"\" extend=\"shadow halo reflection\"><p style=\"margin: 0; color: #FFFFFF\">Twelve, +8 hours</p>" +
+                                           (k.turning ? L"<div class=\"mark\"></div></div><style>.mark { width: 1.5em; height: 0.3em; background: #FFD040;"
+                                                        L" animation: turn 4s linear infinite } @keyframes turn { from { rotate: 0deg } to { rotate: 360deg } }</style>"
+                                                      : L"</div>"));
+                    CHECK(c != nullptr);
+                    if (!c) return;
+                    std::map<std::wstring, std::wstring> values;
+                    if (k.mirrored) values = {{L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"}, {L"reflection.blur", L"0.05"}};
+                    canvas.clock = 0.0;
+                    canvas.view.SetData({});
+                    canvas.view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs);
+                    canvas.view.Tick(Friday(), 1);
+                    canvas.view.SetEntrance(k.at);
+                    canvas.clock = 0.7;  // a moment into its turning
+                    const std::vector<uint8_t> fresh = canvas.Draw(), kept = canvas.Draw(), again = canvas.Draw();
+                    composed += canvas.view.ComposedBytes() > 0;
+                    apart += canvas.view.ApartBytes() > 0;
+                    canvas.view.SetEntrance(-1.0f);
+                    CHECK(!fresh.empty() && fresh.size() == kept.size() && fresh.size() == again.size());
+                    if (fresh.empty() || fresh.size() != kept.size() || fresh.size() != again.size()) return;
+                    int here = 0;
+                    for (size_t i = 0; i < fresh.size(); ++i) {
+                        const int d = std::max(std::abs((int)fresh[i] - (int)kept[i]), std::abs((int)fresh[i] - (int)again[i]));
+                        most = std::max(most, d);
+                        here += d > allowed;
+                    }
+                    differ += here > 0;
+                    ++drawn;
+                }
+                if (differ)
+                    std::printf("  %s, %ls, %s: %d of %d sizes differ, by %d at most\n", coverage ? "over nothing" : "over black", anchor,
+                                k.name, differ, drawn, most);
+                CHECK(differ == 0);
+                CHECK(composed == drawn);  // each has an image kept, used wherever it can be put down
+                CHECK(apart == (k.turning ? drawn : 0));
+            }
+    }
+}
+
 namespace {
 
 // The same component drawn two ways at the same moments: with its elements that move only by their

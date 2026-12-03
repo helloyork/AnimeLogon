@@ -3142,11 +3142,10 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         return copied ? copy : nullptr;
     };
     // Everything the panel draws, in the target's pixels before it is moved: from the image of it
-    // made at rest while it is moved by whole pixels at most, which keeps its pixels as they are;
-    // drawn afresh when it is scaled, so that it stays sharp.
-    const bool whole = move._11 == 1.0f && move._22 == 1.0f && move._12 == 0.0f && move._21 == 0.0f && move._31 == std::round(move._31) &&
-                       move._32 == std::round(move._32);
-    const bool kept = b.composed.bitmap && whole;
+    // made at rest where that comes out as drawing it afresh would (Lands) -- unmoved, or moved by
+    // whole steps of the grid it was made on; drawn afresh otherwise, and when it is scaled, so that
+    // it stays sharp.
+    const bool kept = Lands(b.composed, move, targetSize);
     auto paint = [&]() {
         if (kept) dc_->DrawImage(b.composed.bitmap.Get(), b.composed.at);
         else PaintPanel(b, panel);
@@ -3279,12 +3278,49 @@ bool SameShadows(const std::vector<skin::Shadow> &a, const std::vector<skin::Sha
 constexpr size_t kKeptBytes = 128u << 20;
 std::atomic<size_t> g_kept{0};
 
+// Direct2D does not draw a panel's shadows -- blurs of its words -- quite the same wherever they fall
+// on a surface: drawn at another place on it relative to a grid of a few pixels (4 or 8 on the
+// graphics card measured), or with part of them cut off by its edges, a few of their pixels come out a
+// level apart. So that an image kept of what a panel draws is what drawing it afresh onto the target
+// gives, pixel for pixel, the image lies on the target's grid -- its top left on a whole multiple of
+// kKeptGrid pixels of the target, which only takes up to that many more pixels -- and ends where the
+// target does.
+constexpr float kKeptGrid = 16.0f;
+
+// The pixels of a target `target` large that an image kept of what reaches over `area` covers (above):
+// with `atEdges`, only those on the target, `cut` saying whether that left out any of `area`.
+D2D1_RECT_F KeptArea(const D2D1_RECT_F &area, D2D1_SIZE_U target, bool atEdges, bool *cut) {
+    const float width = (float)target.width, height = (float)target.height;
+    D2D1_RECT_F r = D2D1::RectF(std::floor(area.left / kKeptGrid) * kKeptGrid, std::floor(area.top / kKeptGrid) * kKeptGrid, std::ceil(area.right),
+                                std::ceil(area.bottom));
+    *cut = atEdges && (r.left < 0.0f || r.top < 0.0f || r.right > width || r.bottom > height);
+    if (atEdges) r = D2D1::RectF(std::max(0.0f, r.left), std::max(0.0f, r.top), std::min(width, r.right), std::min(height, r.bottom));
+    return r;
+}
+
 }  // namespace
 
-bool SkinView::KeepImage(Built::Kept *kept, D2D1_POINT_2F at, UINT32 width, UINT32 height, const std::function<void()> &paint) {
+bool SkinView::Lands(const Built::Kept &kept, const D2D1_MATRIX_3X2_F &move, D2D1_SIZE_U target) {
+    if (!kept.bitmap || move._11 != 1.0f || move._22 != 1.0f || move._12 != 0.0f || move._21 != 0.0f) return false;
+    if (move._31 == 0.0f && move._32 == 0.0f) return true;
+    // Moved: where drawn afresh it would fall on the same place on the grid, nothing of it cut off
+    // by the target's edges, there or where it was made.
+    if (kept.cut || std::fmod(move._31, kKeptGrid) != 0.0f || std::fmod(move._32, kKeptGrid) != 0.0f) return false;
+    const D2D1_SIZE_U size = kept.bitmap->GetPixelSize();
+    const float left = kept.at.x + move._31, top = kept.at.y + move._32;
+    return left >= 0.0f && top >= 0.0f && left + (float)size.width <= (float)target.width && top + (float)size.height <= (float)target.height;
+}
+
+bool SkinView::KeepImage(Built::Kept *kept, const D2D1_RECT_F &area, D2D1_SIZE_U target, bool atEdges, const std::function<void()> &paint) {
     *kept = Built::Kept{};
+    bool cut = false;
+    const D2D1_RECT_F on = KeptArea(area, target, atEdges, &cut);
+    if (!(on.right - on.left >= 1.0f && on.bottom - on.top >= 1.0f && on.right - on.left <= 16384.0f && on.bottom - on.top <= 16384.0f))
+        return false;
+    const D2D1_POINT_2F at = D2D1::Point2F(on.left, on.top);
+    const UINT32 width = (UINT32)(on.right - on.left), height = (UINT32)(on.bottom - on.top);
     const size_t bytes = (size_t)width * height * 4;
-    if (!width || !height || width > 16384 || height > 16384 || g_kept + bytes > kKeptBytes) return false;
+    if (g_kept + bytes > kKeptBytes) return false;
     const D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> image;
@@ -3300,21 +3336,37 @@ bool SkinView::KeepImage(Built::Kept *kept, D2D1_POINT_2F at, UINT32 width, UINT
     if (FAILED(hr)) return false;
     kept->bitmap = image;
     kept->at = at;
+    kept->cut = cut;
     g_kept += bytes;
     kept->held = std::shared_ptr<void>(nullptr, [bytes](void *) { g_kept -= bytes; });
     return true;
 }
 
-void SkinView::Compose(Built &b, const skin::Panel &panel) {
+void SkinView::Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, bool first) {
     if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows)) return;
     b.reflected = Built::Kept{};  // made from the image this replaces
-    // On whole pixels of the target, all it can touch.
-    const D2D1_RECT_F area = AreaOf(b, panel);
-    const float left = std::floor(area.left), top = std::floor(area.top);
-    const float width = std::ceil(area.right) - left, height = std::ceil(area.bottom) - top;
-    if (width < 1.0f || height < 1.0f || width > 16384.0f || height > 16384.0f) return;
-    if (KeepImage(&b.composed, D2D1::Point2F(left, top), (UINT32)width, (UINT32)height, [&] { PaintPanel(b, panel); }))
-        b.composedShadows = panel.shadows;
+    // All it can touch: what AreaOf works out, and all Direct2D finds it draws (a shadow's blur now
+    // and then reaches a pixel further than AreaOf allows for), so that the image leaves out nothing
+    // a fresh drawing shows.
+    D2D1_RECT_F area = AreaOf(b, panel);
+    ComPtr<ID2D1CommandList> list;
+    if (SUCCEEDED(dc_->CreateCommandList(&list))) {
+        dc_->SetTarget(list.Get());
+        dc_->BeginDraw();
+        PaintPanel(b, panel);
+        const bool recorded = SUCCEEDED(dc_->EndDraw());
+        dc_->SetTarget(nullptr);
+        D2D1_RECT_F drawn{};
+        if (recorded && SUCCEEDED(list->Close()) && SUCCEEDED(dc_->GetImageLocalBounds(list.Get(), &drawn)) && drawn.right > drawn.left &&
+            drawn.bottom > drawn.top)
+            area = D2D1::RectF(std::min(area.left, drawn.left), std::min(area.top, drawn.top), std::max(area.right, drawn.right),
+                               std::max(area.bottom, drawn.bottom));
+    }
+    // One drawn from its image from the first time (`first`) has nothing drawn afresh to be the same
+    // as: the image holds all of it, past the target's edges as well, so that its reflection, drawn
+    // from the image too, shows what lies past them. Any other one was drawn afresh the first time,
+    // and its image is cut where the target cut that drawing.
+    if (KeepImage(&b.composed, area, target, !first, [&] { PaintPanel(b, panel); })) b.composedShadows = panel.shadows;
 }
 
 size_t SkinView::ComposedBytes() const {
@@ -3395,10 +3447,14 @@ void SkinView::Assemble(Built &b, const std::vector<float> &poses) {
 void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
                        const std::function<void()> &paint) {
     const skin::Reflection &r = panel.reflection;
-    // Kept once it is as visible two frames running, so that a fade does not make an image each frame.
-    keep = keep && shown == b.lastShown;
+    // Kept once it is as visible two frames running, so that a fade does not make an image each frame,
+    // and from the panel's second drawing, so that a panel built again each frame does not either.
+    keep = keep && shown == b.lastShown && b.draws >= 2;
     b.lastShown = shown;
-    if (keep && b.reflected.bitmap && b.reflectedAs == r && b.reflectedShown == shown) {
+    // Drawn from its image where that comes out as drawing it afresh would (Lands).
+    const D2D1_SIZE_U size = target->GetPixelSize();
+    const bool made = b.reflected.bitmap && b.reflectedAs == r && b.reflectedShown == shown;
+    if (keep && made && Lands(b.reflected, move, size)) {
         dc_->SetTransform(move);
         dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
         dc_->SetTransform(D2D1::IdentityMatrix());
@@ -3468,27 +3524,26 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
         }
     }
     // Kept from now on: drawn as it would be onto the target, onto an image of its own on the same
-    // whole pixels, which is drawn instead.
-    if (keep) {
+    // place on the target's grid and cut where the target cuts it (KeepImage), which is drawn instead.
+    if (keep && !made) {
         D2D1_RECT_F bounds{};
         dc_->SetTransform(m.out);
         dc_->GetImageWorldBounds(image.Get(), &bounds);
         dc_->SetTransform(D2D1::IdentityMatrix());
-        const float left = std::floor(bounds.left), top = std::floor(bounds.top);
-        const float width = std::ceil(bounds.right) - left, height = std::ceil(bounds.bottom) - top;
         dc_->EndDraw();
-        const bool made = width >= 1.0f && height >= 1.0f && width <= 16384.0f && height <= 16384.0f &&
-                          KeepImage(&b.reflected, D2D1::Point2F(left, top), (UINT32)width, (UINT32)height, [&] {
-                              D2D1_MATRIX_3X2_F there;
-                              dc_->GetTransform(&there);
-                              dc_->SetTransform(m.out * there);
-                              dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
-                          });
+        const bool stored = KeepImage(&b.reflected, bounds, size, true, [&] {
+            D2D1_MATRIX_3X2_F there;
+            dc_->GetTransform(&there);
+            dc_->SetTransform(m.out * there);
+            dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
+        });
         dc_->SetTarget(target);
         dc_->BeginDraw();
-        if (made) {
+        if (stored) {
             b.reflectedAs = r;
             b.reflectedShown = shown;
+        }
+        if (stored && Lands(b.reflected, move, size)) {
             dc_->SetTransform(move);
             dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
             dc_->SetTransform(D2D1::IdentityMatrix());
@@ -3583,12 +3638,17 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         }
         Assemble(b, poses);
     }
-    // A panel drawn a second time without having been built again, and without moving parts, is drawn
-    // from an image of it from now on (Built::composed).
+    // A panel drawn a second time without having been built again (or with its elements drawn apart
+    // where they were), and without moving parts, is drawn from an image of it from now on
+    // (Built::composed). One with a reflection has its image made the first time: its reflection is
+    // drawn from what the panel is drawn from, and a reflection drawn from the panel painted afresh
+    // comes out a level apart here and there from one drawn from its image. That costs it an image
+    // for each frame its elements drawn apart move, in place of painting it twice.
     for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
         Built &b = s.panels[i];
         if (b.draws < 2) ++b.draws;
-        if (b.text && !b.live && b.draws >= 2) Compose(b, drawn_.panels[i]);
+        const bool reflected = drawn_.panels[i].reflection.edge != skin::Edge::None;
+        if (b.text && !b.live && (b.draws >= 2 || reflected)) Compose(b, drawn_.panels[i], target->GetPixelSize(), reflected);
     }
     dc_->SetTarget(target);
     dc_->BeginDraw();

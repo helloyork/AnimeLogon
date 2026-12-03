@@ -286,13 +286,15 @@ private:
         // kept (KeepImage). Freed with the rest when the panel is built again.
         struct Kept {
             Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
-            D2D1_POINT_2F at{};          // its top left, on a whole pixel of the target
+            D2D1_POINT_2F at{};          // its top left, on a whole pixel of the target (KeptArea)
+            bool cut = false;            // it was cut off at the target's edges, leaving out some of what it is of
             std::shared_ptr<void> held;  // its bytes counted
         };
         // All it draws but its glass and its reflection -- its backdrop, the layer under its words, the
         // shadows of its words and the words -- at full opacity (Compose). Made the second time it is
-        // drawn since it was built, so that a panel built again each frame never makes one; none for a
-        // panel with moving parts (live), which change each frame.
+        // drawn since it was built, so that a panel built again each frame never makes one -- but the
+        // first time for a panel with a reflection, drawn from it too (Draw); none for a panel with
+        // moving parts (live), which change each frame.
         Kept composed;
         std::vector<skin::Shadow> composedShadows;  // the panel's shadows it was made with
         // Its reflection as Reflect draws it, made from `composed`, as visible as `reflectedShown`.
@@ -459,13 +461,19 @@ private:
     // backdrop, the layer under its words, the shadows of its words and of its moving parts, and
     // both, onto whatever is being drawn, through the transform set.
     void PaintPanel(const Built &b, const skin::Panel &panel);
-    // Makes b.composed, unless it has one made with the panel's shadows as they are; outside a
-    // BeginDraw.
-    void Compose(Built &b, const skin::Panel &panel);
-    // Makes `kept` an image `width` by `height` pixels whose top left is `at` in the target, of what
-    // `paint` draws there in the target's pixels; false, `kept` left empty, when the images kept may
-    // not take that much more (kKeptBytes) or it cannot be made. Outside a BeginDraw.
-    bool KeepImage(Built::Kept *kept, D2D1_POINT_2F at, UINT32 width, UINT32 height, const std::function<void()> &paint);
+    // Makes b.composed for a target `target` pixels large, unless it has one made with the panel's
+    // shadows as they are; `first` when the panel is drawn from it from the first time, not afresh.
+    // Outside a BeginDraw.
+    void Compose(Built &b, const skin::Panel &panel, D2D1_SIZE_U target, bool first);
+    // Makes `kept` an image of what `paint` draws, in the target's pixels, over `area` of a target
+    // `target` pixels large, from a point on the grid (KeptArea) -- with `atEdges` only of the part of
+    // it on the target; false, `kept` left empty, when there is none, the images kept may not take that
+    // much more (kKeptBytes) or it cannot be made. Outside a BeginDraw.
+    bool KeepImage(Built::Kept *kept, const D2D1_RECT_F &area, D2D1_SIZE_U target, bool atEdges, const std::function<void()> &paint);
+    // Whether `kept`, moved by `move`, comes out on a target `target` pixels large as what it is of
+    // drawn afresh there would: put down where it was made, or moved by whole steps of the grid
+    // (KeptArea) with nothing of it cut off and all of it on the target.
+    static bool Lands(const Built::Kept &kept, const D2D1_MATRIX_3X2_F &move, D2D1_SIZE_U target);
     // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
     // faded, folded and blurred, moved by `move` and as visible as `shown`. With `keep`, from
     // b.reflected, made first if it is not made for the reflection as it is.
