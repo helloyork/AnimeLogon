@@ -15,6 +15,7 @@
 #include <climits>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <memory>
 #include <cwctype>
 #include <cstdio>
@@ -24,6 +25,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/hanforms.h"
 #include "animelogon/image.h"
 #include <fstream>
 #include <regex>
@@ -231,6 +233,32 @@ std::vector<FeedState> FeedStates() {
         {L"quote", "the person's own sentence", {{L"content.sentences", L"own"}}, own},
         {L"contact", "details on the Component data page", {}, details},
     };
+}
+
+// A picture as the library keeps one for a <picture> setting (files.h), `w` x `h` premultiplied BGRA:
+// one opaque colour, or, as a cut-out with transparency is, a disc of it on nothing.
+data::Picture Chosen(int w, int h, uint8_t b, uint8_t g, uint8_t r, bool disc = false) {
+    std::vector<uint8_t> px((size_t)w * h * 4, 0);
+    const float radius = std::min(w, h) * 0.4f;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (disc && std::hypot(x + 0.5f - w / 2.0f, y + 0.5f - h / 2.0f) > radius) continue;
+            uint8_t *p = &px[((size_t)y * w + x) * 4];
+            p[0] = b, p[1] = g, p[2] = r, p[3] = 255;
+        }
+    data::Picture out;
+    out.width = w, out.height = h;
+    out.id = data::PictureId(w, h, px.data(), px.size());
+    out.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(px));
+    return out;
+}
+
+// How many of a picture's pixels are the colour b, g, r, give or take a little.
+size_t PixelsOf(const Picture &picture, uint8_t b, uint8_t g, uint8_t r) {
+    size_t n = 0;
+    for (size_t i = 0; i + 3 < picture.bgra.size(); i += 4)
+        n += std::abs(picture.bgra[i] - b) <= 6 && std::abs(picture.bgra[i + 1] - g) <= 6 && std::abs(picture.bgra[i + 2] - r) <= 6;
+    return n;
 }
 
 }  // namespace
@@ -523,9 +551,10 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
     const uint64_t utc = 134070000000000000ull;
     const SYSTEMTIME when = Day(2026, 11, 27);
     const data::Snapshot sample = data::Sample(utc), none;
-    // A contact card and a text with nothing written in them yet, and a to-do list and a note with
-    // nothing on the Component data page (their states with data are drawn below).
-    const std::vector<std::wstring> empty = {L"contact", L"text", L"todo", L"note"};
+    // A contact card and a text with nothing written in them yet, a to-do list and a note with nothing
+    // on the Component data page, and a photo frame with no picture chosen (their states with data and
+    // pictures are drawn below).
+    const std::vector<std::wstring> empty = {L"contact", L"text", L"todo", L"note", L"photo"};
     // The sample data with what plays paused, without a cover, or nothing playing.
     data::Snapshot paused = sample, bare = sample, silent = sample;
     paused.media.state = data::MediaState::Paused;
@@ -710,6 +739,143 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
             }
     }
     preview.SetScript({});
+    // The photo frame with a picture chosen, its pixels under its value as the lock screen reads them
+    // from the library: a landscape, a portrait and a cut-out with transparency in each shape; a
+    // caption in Chinese and in English; turned to either end; shown whole over a blurred copy of
+    // itself, over a colour and over nothing; in the picture's own proportions, and as a sticker with an
+    // outline. Each in the five lock screen languages, the first of them on the start-up screen too:
+    // drawn, on the screen, and showing its picture.
+    skin::Skin photo;
+    CHECK(BuiltInComponent(L"photo", &photo) && photo.format2);
+    if (photo.format2) {
+        const std::wstring landscape(64, L'a'), portrait(64, L'b'), cutout(64, L'c');
+        struct Colour {
+            uint8_t b, g, r;
+        };
+        const std::map<std::wstring, Colour> colours = {{landscape, {0, 128, 255}}, {portrait, {160, 160, 0}}, {cutout, {255, 0, 255}}};
+        auto chosen = std::make_shared<std::map<std::wstring, data::Picture>>();
+        (*chosen)[alc::PictureValue(landscape)] = Chosen(320, 240, 0, 128, 255);
+        (*chosen)[alc::PictureValue(portrait)] = Chosen(240, 320, 160, 160, 0);
+        (*chosen)[alc::PictureValue(cutout)] = Chosen(256, 256, 255, 0, 255, true);
+        const struct {
+            const std::wstring &picture;
+            const char *what;
+            skin::Values values;
+        } framed[] = {
+            {landscape, "a landscape, rounded", {{L"shape", L"rounded"}}},
+            {portrait, "a portrait, rounded", {{L"shape", L"rounded"}}},
+            {cutout, "a cut-out, rounded", {{L"shape", L"rounded"}}},
+            {landscape, "a landscape, round", {{L"shape", L"circle"}}},
+            {portrait, "a portrait, round", {{L"shape", L"circle"}}},
+            {cutout, "a cut-out, round", {{L"shape", L"circle"}}},
+            {landscape, "a landscape, an instant photo", {}},
+            {portrait, "a portrait, an instant photo", {}},
+            {cutout, "a cut-out, an instant photo", {}},
+            {landscape, "a caption in Chinese", {{L"words", L"去年夏天，海边"}}},
+            {landscape, "a caption in English", {{L"words", L"Summer by the sea"}}},
+            {landscape, "turned 8 degrees anticlockwise", {{L"tilt", L"-8"}}},
+            {landscape, "turned 8 degrees clockwise", {{L"tilt", L"8"}}},
+            {portrait, "whole, over a blurred copy", {{L"shape", L"rounded"}, {L"fit", L"contain"}}},
+            {portrait, "whole, over a colour", {{L"shape", L"rounded"}, {L"fit", L"contain"}, {L"mat", L"color"}}},
+            {portrait, "whole and round, over nothing", {{L"shape", L"circle"}, {L"fit", L"contain"}, {L"mat", L"none"}}},
+            {portrait, "in its own proportions", {{L"ratio", L"original"}}},
+            {cutout, "a sticker with an outline", {{L"ratio", L"original"}, {L"shape", L"rounded"}, {L"frame.outline", L"0.06"}}},
+        };
+        preview.SetPictures(chosen);
+        for (const auto &state : framed) {
+            skin::Values values = state.values;
+            values[L"photo"] = state.picture;
+            const auto instance = std::make_shared<const alc::Instance>(photo.format2, values);
+            const Colour c = colours.at(state.picture);
+            for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US", L"ko-KR"})
+                for (const bool locked : {true, false}) {
+                    if (!locked && locale != std::wstring(L"zh-CN")) continue;
+                    Picture out;
+                    std::vector<SkinView::Bound> bounds;
+                    const bool drawn = preview.Render(background, instance, locked, ClockStyle{}, StandardFormat(locale), when, &out, &bounds, false, &sample);
+                    if (!drawn) std::printf("  photo, %s, %ls: not drawn\n", state.what, locale);
+                    CHECK(drawn);
+                    if (!drawn) continue;
+                    bool on = !bounds.empty();
+                    for (const SkinView::Bound &bound : bounds) {
+                        const D2D1_RECT_F &r = bound.rect;
+                        on = on && r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
+                    }
+                    // Most of a 178-pixel frame (5.5em at 6 % of 540) is the picture's own colour.
+                    const size_t shown = PixelsOf(out, c.b, c.g, c.r);
+                    if (!on || shown < 5000)
+                        std::printf("  photo, %s, %ls, %s: %s, %zu pixels of the picture\n", state.what, locale, locked ? "lock screen" : "start-up",
+                                    on ? "on the screen" : "off the screen", shown);
+                    CHECK(on && shown >= 5000);
+                }
+        }
+        // In its own proportions the frame is as tall as the picture makes it: a portrait's taller than
+        // a landscape's, both as wide.
+        auto box = [&](const std::wstring &picture) {
+            Picture out;
+            std::vector<SkinView::Bound> bounds;
+            const auto instance = std::make_shared<const alc::Instance>(photo.format2, skin::Values{{L"photo", picture}, {L"ratio", L"original"}, {L"tilt", L"0"}});
+            D2D1_RECT_F all{1e9f, 1e9f, -1e9f, -1e9f};
+            if (preview.Render(background, instance, true, ClockStyle{}, StandardFormat(L"en-US"), when, &out, &bounds, false, &sample))
+                for (const SkinView::Bound &b : bounds)
+                    all = {std::min(all.left, b.rect.left), std::min(all.top, b.rect.top), std::max(all.right, b.rect.right), std::max(all.bottom, b.rect.bottom)};
+            return all;
+        };
+        const D2D1_RECT_F wide = box(landscape), tall = box(portrait);
+        CHECK(std::fabs((wide.right - wide.left) - (tall.right - tall.left)) < 2.0f && (tall.bottom - tall.top) > (wide.bottom - wide.top) + 50.0f);
+        // With no picture chosen, or one whose pixels the library has not got, nothing on the lock screen
+        // or at startup; the sample, where asked for as the component library's card and the theme page's
+        // stage ask, with none chosen.
+        auto shows = [&](const skin::Values &values, bool locked) {
+            Picture out;
+            const auto instance = std::make_shared<const alc::Instance>(photo.format2, values);
+            if (!preview.Render(background, instance, locked, ClockStyle{}, StandardFormat(L"zh-CN"), when, &out, nullptr, false, &sample)) return true;
+            for (size_t i = 0; i < out.bgra.size(); i += 4)
+                if (out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96) return true;
+            return false;
+        };
+        for (const bool locked : {true, false}) CHECK(!shows({}, locked) && !shows({{L"photo", std::wstring(64, L'd')}}, locked));
+        auto samples = std::make_shared<std::map<std::wstring, data::Picture>>(*chosen);
+        (*samples)[alc::kSamplePicture] = data::SamplePhoto();
+        preview.SetPictures(samples, true);
+        CHECK(shows({}, true) && shows({{L"photo", landscape}}, true));
+        preview.SetPictures(nullptr);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The photo frame's caption is drawn as any words are: Han characters in it are drawn on an English lock
+// screen exactly as on a Chinese one when that is the person's language (hanforms.h), and in their own
+// forms on a Japanese one.
+TEST(ThePhotoFramesCaptionTakesTheHanFormsOfOtherWords) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    skin::Skin photo;
+    CHECK(BuiltInComponent(L"photo", &photo) && photo.format2);
+    if (photo.format2) {
+        const std::wstring id(64, L'a');
+        auto chosen = std::make_shared<std::map<std::wstring, data::Picture>>();
+        (*chosen)[alc::PictureValue(id)] = Chosen(320, 240, 0, 128, 255);
+        Picture background;
+        background.width = 960;
+        background.height = 540;
+        background.bgra.assign((size_t)960 * 540 * 4, 255);
+        for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
+        SkinPreview preview;
+        preview.SetPictures(chosen);
+        auto draw = [&](const wchar_t *words, const wchar_t *locale) {
+            Picture out;
+            const auto instance = std::make_shared<const alc::Instance>(
+                photo.format2, skin::Values{{L"photo", id}, {L"words", words}, {L"caption.size", L"0.6"}, {L"tilt", L"0"}});
+            if (!preview.Render(background, instance, true, ClockStyle{}, StandardFormat(locale), Day(2026, 11, 27), &out)) return std::vector<uint8_t>{};
+            return out.bgra;
+        };
+        han::Use(L"zh-CN");
+        const wchar_t *words = L"海边的直路";
+        const std::vector<uint8_t> zh = draw(words, L"zh-CN"), en = draw(words, L"en-US"), ja = draw(words, L"ja-JP"), bare = draw(L"", L"zh-CN");
+        CHECK(!zh.empty() && en == zh && bare != zh);
+        CHECK(!ja.empty() && ja != zh);  // other glyphs: the comparison can fail
+        han::Use(L"");
+    }
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
