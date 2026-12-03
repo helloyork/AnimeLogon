@@ -529,3 +529,54 @@ TEST(NetworkProcessStartsAgainAfterItStopped) {
     net.Stop();
     CHECK(!net.Running());
 }
+
+// The agent writes what the network process logs about a component into the log named after it: the
+// network process cannot name a file anywhere else, nor a component the agent did not tell it of.
+TEST(NetworkLogLinesNameOnlyComponentsTheAgentKnows) {
+    backend::NetworkClient net({});
+    const std::wstring known = L"0123456789abcdef";
+    net.Policy(known, Record({}));  // no process to send it to: kept
+    auto log = [](const std::wstring &component, const wchar_t *text) {
+        Message m;
+        m.kind = Kind::Log;
+        m.component = component;
+        m.text = text;
+        return m;
+    };
+    net.Receive(log(known, L"network: GET https://example.org/ -- 200"));
+    net.Receive(log(L"..\\..\\..\\Users\\Public\\x", L"network: anywhere"));
+    net.Receive(log(L"C:\\Windows\\Temp\\x", L"network: anywhere"));
+    net.Receive(log(L"fedcba9876543210", L"network: a component it was not told of"));
+    net.Receive(log(L"", L"network: no component"));
+    const auto out = net.Take();
+    CHECK(out.size() == 1 && out[0].first == known && out[0].second.text == L"network: GET https://example.org/ -- 200");
+}
+
+// The same with the network process itself: a list it cannot take is logged for the component it was
+// given for, and a name that is no component's is not passed on to be written.
+TEST(NetworkProcessLogsReachOnlyComponentLogs) {
+    backend::NetworkClient net({});
+    std::wstring why;
+    if (!net.Start(&why)) {
+        std::printf("  skipped: no sandbox can start here (%ls)\n", why.c_str());
+        return;
+    }
+    const std::wstring known = L"0123456789abcdef", escape = L"..\\..\\..\\escape";
+    net.Policy(escape, Str(L"not a list"));  // the network process logs that it was not taken, under that name
+    net.Policy(known, Str(L"not a list"));
+    std::vector<std::pair<std::wstring, Message>> got;
+    const ULONGLONG until = GetTickCount64() + 10000;
+    auto loggedFor = [&](const std::wstring &c) {
+        for (const auto &[component, m] : got)
+            if (component == c && m.kind == Kind::Log) return true;
+        return false;
+    };
+    while (!loggedFor(known) && GetTickCount64() < until) {
+        WaitForSingleObject(net.Arrived(), 100);
+        for (auto &x : net.Take()) got.push_back(std::move(x));
+    }
+    CHECK(loggedFor(known));      // the second list's line came, so the first's had come before it
+    CHECK(!loggedFor(escape));
+    for (const auto &[component, m] : got) CHECK(component == known);
+    net.Stop();
+}
