@@ -4,7 +4,7 @@
 import { calm } from './motion';
 import { fetchPicture, ORIGIN, send } from './native';
 import { getState } from './store';
-import type { Bound, ScreenRect } from './types';
+import type { Bound, Glass, ScreenRect } from './types';
 
 interface Pending {
   inst: string;
@@ -31,6 +31,9 @@ export const pv = {
   shown: 0,
   shownSeq: 0,
   shownLayer: false,
+  // The components' glass in the shown picture (glass.tsx), in its pixels: drawn under it where it is
+  // a layer, and under a component lifted and moved.
+  shownGlass: { width: 0, height: 0, glass: [] as Glass[] },
   wallpaper: '',    // the wallpaper and fit the shown picture has
 };
 
@@ -71,19 +74,19 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, bounds: [], screens: [], layer: false, spectra: [], url: '', previous: '', wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, bounds: [], screens: [], layer: false, spectra: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; spectra?: string[] }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; spectra?: string[]; glass?: Glass[] }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : pv.bounds.filter(b => b.instance === 'wallpaper');
   Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, spectra: m.spectra || [], waiting: false });
   notify();
-  show(m.rev, m.seq, !!m.layer);
+  show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
   if (pv.pending) pump();
   else if (pv.commit) {
     pv.commit = false;
@@ -91,7 +94,7 @@ export function onPreview(m: { rev: number; seq: number; width: number; height: 
   }
 }
 
-function show(rev: number, seq: number, layer: boolean) {
+function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGlass) {
   const open = getState().open;
   const wallpaper = open ? open.wallpaper.ref + '/' + open.fit : '';
   fetchPicture(`${ORIGIN}preview?r=${rev}`).then(url => {
@@ -105,7 +108,7 @@ function show(rev: number, seq: number, layer: boolean) {
     const changed = !!old && !!pv.wallpaper && wallpaper !== pv.wallpaper;
     if (pv.previous && pv.previous !== old) URL.revokeObjectURL(pv.previous);
     pv.previous = changed ? old : '';
-    Object.assign(pv, { url, shown: rev, shownSeq: seq, shownLayer: layer, wallpaper });
+    Object.assign(pv, { url, shown: rev, shownSeq: seq, shownLayer: layer, shownGlass: glass, wallpaper });
     notify();
     if (old && !changed) URL.revokeObjectURL(old);
   });

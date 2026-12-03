@@ -45,6 +45,7 @@ import {
 } from '../preview';
 import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
+import { GlassLayer } from '../glass';
 import { mocks, SignIn } from '../lock/LockPreview';
 import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
@@ -577,6 +578,13 @@ export function Canvas() {
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
+              {/* The components' glass, over the wallpaper playing here, where the picture is the
+                  components alone and so has nothing under its glass (glass.tsx); the one lifted
+                  carries its own with it, below. */}
+              {lockShown && pv.url && pv.shownLayer && (
+                <GlassLayer glass={pv.shownGlass.glass.filter(g => !lifted || g.instance !== drag?.inst)}
+                  width={pv.shownGlass.width} height={pv.shownGlass.height} />
+              )}
               {lockShown && pv.url && <Picture url={pv.url} hidden={!!lifted} />}
               {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
               {/* A component pointed at in the list of those to add, faded, where it would go. */}
@@ -593,6 +601,14 @@ export function Canvas() {
                 </div>
               )}
               {rest && <div className="sprite" style={rest} />}
+              {/* The lifted component's glass, moved with it: drawn alone over nothing, its picture
+                  has nothing under its glass. Not cut at its display's edges as the picture is: a
+                  clip-path round it would leave the glass nothing to see. */}
+              {sprite && drag && (
+                <GlassLayer glass={pv.shownGlass.glass.filter(g => g.instance === drag.inst)}
+                  width={pv.shownGlass.width} height={pv.shownGlass.height}
+                  style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }} />
+              )}
               {sprite && <div className="cut" style={cut ?? undefined}><div className="sprite" style={sprite} /></div>}
               {/* The components drawn over the one moving, which stay over it. */}
               {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}

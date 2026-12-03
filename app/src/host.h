@@ -385,6 +385,7 @@ private:
     std::vector<uint8_t> previewBytes_;
     std::vector<uint8_t> snapshot_;  // Snapshot's PNG until the page has fetched it
     std::vector<Bound> bounds_;
+    std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
