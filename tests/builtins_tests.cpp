@@ -523,9 +523,10 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
     const uint64_t utc = 134070000000000000ull;
     const SYSTEMTIME when = Day(2026, 11, 27);
     const data::Snapshot sample = data::Sample(utc), none;
-    // A contact card and a text with nothing written in them yet, and a to-do list and a note with
-    // nothing on the Component data page (their states with data are drawn below).
-    const std::vector<std::wstring> empty = {L"contact", L"text", L"todo", L"note"};
+    // A contact card and a text with nothing written in them yet, a to-do list and a note with nothing
+    // on the Component data page, and a photo frame with no picture chosen (their states with data and
+    // pictures are drawn below).
+    const std::vector<std::wstring> empty = {L"contact", L"text", L"todo", L"note", L"photo"};
     // The sample data with what plays paused, without a cover, or nothing playing.
     data::Snapshot paused = sample, bare = sample, silent = sample;
     paused.media.state = data::MediaState::Paused;
