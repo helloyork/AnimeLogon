@@ -709,11 +709,18 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
     }
     // Where the displays leave part of the wall's bounds bare, that part is blurred as one piece.
     if (covered < (uint64_t)width * height) animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma);
+    // Each display as the logon screen blurs it: its part with the wall around it as far as the blur
+    // reaches, so that the blur runs on across the seams (blur.h Reach), then cut back to the part.
     for (const RECT &r : parts) {
-        Picture part = Crop(whole, r);
+        const animelogon::blur::Margins m =
+            animelogon::blur::Reach({0, 0, (int)width, (int)height}, {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom}, sigma);
+        const RECT wide{r.left - m.left, r.top - m.top, r.right + m.right, r.bottom + m.bottom};
+        Picture part = Crop(whole, wide);
         animelogon::blur::Apply(part.bgra.data(), (int)part.width, (int)part.height, 4, sigma);
-        for (UINT y = 0; y < part.height; ++y)
-            memcpy(bgra + (((size_t)r.top + y) * width + r.left) * 4, &part.bgra[(size_t)y * part.width * 4], (size_t)part.width * 4);
+        const UINT partW = (UINT)(r.right - r.left), partH = (UINT)(r.bottom - r.top);
+        for (UINT y = 0; y < partH; ++y)
+            memcpy(bgra + (((size_t)r.top + y) * width + r.left) * 4, &part.bgra[(((size_t)y + m.top) * part.width + m.left) * 4],
+                   (size_t)partW * 4);
     }
 }
 

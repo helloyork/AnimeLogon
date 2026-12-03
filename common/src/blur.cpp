@@ -40,6 +40,20 @@ int Factor(float sigma) {
     return f;
 }
 
+Margins Reach(const Box &wall, const Box &display, float sigma) {
+    Margins m;
+    if (!(sigma > 0.0f)) return m;
+    const int f = Factor(sigma);
+    // The Gaussian's cells on each side, and one more for the bilinear step between cell centres.
+    const int cells = (int)std::ceil(3.0f * sigma / (float)f) + 1;
+    const int reach = cells * f;
+    m.left = std::clamp(display.left - wall.left, 0, reach);
+    m.top = std::clamp(display.top - wall.top, 0, reach);
+    m.right = std::clamp(wall.right - display.right, 0, reach);
+    m.bottom = std::clamp(wall.bottom - display.bottom, 0, reach);
+    return m;
+}
+
 void Apply(uint8_t *pixels, int width, int height, int stride, float sigma) {
     if (!(sigma > 0.0f) || width <= 0 || height <= 0 || (stride != 3 && stride != 4)) return;
     const int f = Factor(sigma);

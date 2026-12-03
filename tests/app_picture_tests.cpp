@@ -1030,21 +1030,29 @@ TEST(AppPicturesBlurEachDisplayOfAWallOnItsOwn) {
     std::vector<uint8_t> blurred = picture;
     app::BlurWallpaper(blurred.data(), W, H, 2.8f, wall);
 
-    // Each display's part is exactly that part blurred alone by the main display's sigma.
+    // Each display's part is that part blurred by the main display's sigma together with the wall
+    // around it as far as the blur reaches (blur.h Reach), then cut back to the part.
     const float sigma = blur::Sigma(2.8f, 216);
     for (const app::Screen &screen : wall) {
         const UINT w = (UINT)(screen.rect.right - screen.rect.left), h = (UINT)(screen.rect.bottom - screen.rect.top);
-        std::vector<uint8_t> alone((size_t)w * h * 4);
-        for (UINT y = 0; y < h; ++y)
-            memcpy(&alone[(size_t)y * w * 4], &picture[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4], (size_t)w * 4);
-        blur::Apply(alone.data(), (int)w, (int)h, 4, sigma);
+        const blur::Margins m = blur::Reach({0, 0, (int)W, (int)H},
+                                            {(int)screen.rect.left, (int)screen.rect.top, (int)screen.rect.right, (int)screen.rect.bottom}, sigma);
+        CHECK(m.Any());
+        const UINT ww = w + m.left + m.right, wh = h + m.top + m.bottom;
+        std::vector<uint8_t> around((size_t)ww * wh * 4);
+        for (UINT y = 0; y < wh; ++y)
+            memcpy(&around[(size_t)y * ww * 4], &picture[(((size_t)screen.rect.top - m.top + y) * W + screen.rect.left - m.left) * 4], (size_t)ww * 4);
+        blur::Apply(around.data(), (int)ww, (int)wh, 4, sigma);
         bool same = true;
         for (UINT y = 0; y < h && same; ++y)
-            same = memcmp(&alone[(size_t)y * w * 4], &blurred[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4], (size_t)w * 4) == 0;
+            same = memcmp(&around[(((size_t)y + m.top) * ww + m.left) * 4], &blurred[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4],
+                          (size_t)w * 4) == 0;
         CHECK(same);
     }
-    // At the seam, the main display's last column stays white and the side display's first black.
-    CHECK(blurred[((size_t)150 * W + 383) * 4] == 255 && blurred[((size_t)150 * W + 384) * 4] == 0);
+    // Across the seam, white into black, the blur runs on: no hard edge between the main display's last
+    // column and the side display's first, both on the way from white to black.
+    const uint8_t mainSide = blurred[((size_t)150 * W + 383) * 4], sideSide = blurred[((size_t)150 * W + 384) * 4];
+    CHECK(mainSide < 250 && sideSide > 5 && mainSide - sideSide < 24);
     // The side display's mark spreads as far as the main display's sigma takes it, not its own.
     std::vector<uint8_t> ownHeight((size_t)256 * 205 * 4);
     for (UINT y = 0; y < 205; ++y)
