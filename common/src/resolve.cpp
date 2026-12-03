@@ -1,5 +1,7 @@
 #include "animelogon/resolve.h"
 
+#include <map>
+
 #include "animelogon/components.h"
 #include "animelogon/plugin.h"
 #include "animelogon/scenegraph.h"
@@ -122,16 +124,31 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Plugin) r.wallpaperValues = overrides.wallpaperValues;
 
     if (!s.components) return r;
+    // Each component is read and parsed once, however many instances place it: a theme can place
+    // one component 64 times, and a large one takes a while to parse.
+    struct Loaded {
+        bool ok = false;
+        skin::Skin skin;
+        std::wstring why;
+    };
+    std::map<std::wstring, Loaded> loaded;
     for (const theme::Instance &instance : edited.components) {
         if (!instance.visible) continue;
         ResolvedComponent c;
         c.instance = instance.id;
         c.component = instance.ref;
-        if (!store.LoadComponent(instance.ref, &c.skin, &why)) {
-            Report(problems, L"theme " + id + L": " + instance.id + L": component " + instance.ref + L": " + why +
-                                 L" -- left out");
+        auto read = loaded.find(instance.ref);
+        if (read == loaded.end()) {
+            Loaded l;
+            l.ok = store.LoadComponent(instance.ref, &l.skin, &l.why);
+            read = loaded.emplace(instance.ref, std::move(l)).first;
+        }
+        if (!read->second.ok) {
+            Report(problems, L"theme " + id + L": " + instance.id + L": component " + instance.ref + L": " +
+                                 read->second.why + L" -- left out");
             continue;
         }
+        c.skin = read->second.skin;
         // The theme's own sets count only while the instance places the component they were
         // written for.
         const theme::Instance *declared = own.Find(instance.id);

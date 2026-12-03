@@ -37,6 +37,7 @@ public:
     std::map<std::wstring, std::string> themes;      // theme.xml, installed form
     std::map<std::wstring, WallpaperInfo> wallpapers;
     std::map<std::wstring, std::string> components;  // component.xml
+    mutable std::map<std::wstring, int> componentReads;  // how often each component was asked for
 
     bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *why) const override {
         if (id == kDefaultTheme) return ::animelogon::LoadTheme(id, t, why);
@@ -52,6 +53,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const override {
+        ++componentReads[id];
         if (id == kClockComponent) return ::animelogon::LoadComponent(id, component, why);
         const auto it = components.find(id);
         if (it == components.end()) return *why = L"no such component", false;
@@ -405,6 +407,25 @@ TEST(ResolveInstances) {
     s.componentDisplays = ComponentDisplays::Primary;
     r = ResolveTheme(s, kMonitorA, store);
     CHECK(r.components.empty() && r.componentDisplays == ComponentDisplays::Primary && r.wallpaper);
+}
+
+// A component placed many times is read once, and each placement still gets it; one that does not
+// load is asked for once too, and each placement of it is reported.
+TEST(ResolveReadsEachComponentOnce) {
+    const FakeStore store = Store();
+    const std::wstring missing = L"9999999999999999";
+    Settings s;
+    s.theme = kThemeU;
+    ThemeOverrides &o = s.themeOverrides[kThemeU];
+    for (int i = 1; i <= 5; ++i) o.instances[L"battery" + std::to_wstring(i)].ref = kBattery;
+    o.instances[L"lost1"].ref = missing;
+    o.instances[L"lost2"].ref = missing;
+    std::vector<std::wstring> problems;
+    const ResolvedTheme r = ResolveTheme(s, kMonitorA, store, &problems);
+    CHECK(r.components.size() == 5);
+    for (const ResolvedComponent &c : r.components) CHECK(c.component == kBattery && c.skin.name == L"Battery");
+    CHECK(store.componentReads[kBattery] == 1 && store.componentReads[missing] == 1);
+    CHECK(problems.size() == 2);
 }
 
 TEST(ResolvePerMonitorSelection) {
