@@ -1,8 +1,9 @@
 # Themes and theme packages
 
 A theme is one wallpaper and up to 64 components placed over it, and the background music the lock
-screen plays with it. A theme package (`.altheme`) carries a theme with its wallpaper, component,
-music and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
+screen plays with it. The wallpaper is a video, a picture or, from AnimeLogon 1.1 on, a web page
+([web wallpapers](#web-wallpapers-wallpaperalweb)). A theme package (`.altheme`) carries a theme
+with its wallpaper, component, music and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
 ## theme.xml (format 1 or 2)
 
@@ -27,7 +28,9 @@ music and font files, for sharing. AnimeLogon exports and imports them; you can 
   attributes are refused.
 - `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
-    `default` for AnimeLogon's built-in wallpaper; `none` for black.
+    `wallpaper.alweb` for a web wallpaper in the package (AnimeLogon 1.1 and later,
+    [below](#web-wallpapers-wallpaperalweb)); `default` for AnimeLogon's built-in wallpaper; `none`
+    for black.
   - `fit`: `fill` (cover the display, cropping), `fit` (whole wallpaper, with bars) or `stretch`.
   - `focus`, format 2 only: the focal point, `x,y`, each from 0 to 1 measured from the wallpaper's
     top-left corner, with no spaces; default `0.5,0.5`, the middle. Where `fill` crops the wallpaper
@@ -47,8 +50,8 @@ music and font files, for sharing. AnimeLogon exports and imports them; you can 
   while it shows the theme. Only one plays at a time: with several displays, the main display's
   theme's.
   - `ref`: `music.wav`, `music.mp3`, `music.m4a` or `music.flac` in the package, at most 20 minutes;
-    `video` for the wallpaper's own audio (a video wallpaper, or a scene's video); `none` for
-    silence.
+    `video` for the wallpaper's own audio (a video wallpaper, a scene's video, or the sound a web
+    wallpaper's page plays); `none` for silence.
   - `volume`: 0 to 1, default 1.
   - `crossfade`: 0 to 5 seconds, default 1. How a music file gets back to its start, as the
     wallpaper's `crossfade` does; at most a third of the file crossfades. The wallpaper's own audio
@@ -82,7 +85,7 @@ these entries, with these lowercase names, and nothing else:
 | Entry | |
 |---|---|
 | `theme.xml` | required, at most 64 KB |
-| `wallpaper.mp4`, `.png`, `.jpg` or `.webp` | the one `theme.xml` names; none when it names `default` or `none` |
+| `wallpaper.mp4`, `.png`, `.jpg`, `.webp` or `.alweb` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)). |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
@@ -91,6 +94,118 @@ these entries, with these lowercase names, and nothing else:
 
 AnimeLogon refuses a package with compressed entries, folders as entries, other files, encryption,
 or zip64. The whole file is at most 1 GB; a picture at most 256 MB.
+
+## Web wallpapers (wallpaper.alweb)
+
+A web wallpaper is a web page that AnimeLogon shows as the wallpaper, live, on the lock screen and the
+sign-in screen: a folder with an HTML page and what it loads, as Wallpaper Engine's web wallpapers
+are. It is imported with **Import… › Theme › Web wallpaper (folder)**, or from Wallpaper Engine's
+list. The page is the one the folder's `project.json` (Wallpaper Engine's) names in `file`, or
+`index.html`; it is `.html` or `.htm`. The whole folder is copied into the library as one file,
+`web.pak`, with the page's settings beside it as `settings.xml`, which the import makes from
+`project.json`'s `general.properties`. A folder may hold up to 20,000 files, 32 folders deep, each at
+most 1 GB, 2 GB in all, and no links.
+
+In a theme package, a web wallpaper is `wallpaper.alweb`: an archive of the same kind as the
+`.altheme` (a zip file whose entries are all stored), holding exactly these two entries:
+
+| Entry | |
+|---|---|
+| `web.pak` | the folder as AnimeLogon keeps it (below), byte for byte |
+| `settings.xml` | its settings (below), at most 1 MB. When AnimeLogon exports a theme, each setting's `default` is the value the theme gives it. |
+
+AnimeLogon writes `wallpaper.alweb` when it exports a theme with a web wallpaper; the theme package
+is then at most 1 GB, as any is. Importing the package draws the page again for its still picture.
+What a theme does not carry: the files the person chose for the page's file settings (each keeps its
+default, none), and whether the wallpaper takes clicks, which the person turns on for each theme
+(**Interactive** on the theme page, while **Settings › Interactive lock screen content** is on).
+
+### web.pak
+
+Little-endian, with nothing before, between or after its parts:
+
+| Part | |
+|---|---|
+| Header, 32 bytes | `ALWEBPAK` (8 bytes), version `1` (uint32), the number of files (uint32), the index's length in bytes (uint64), zero (uint64) |
+| Index | for each file: the length of its path in bytes (uint16), the path (UTF-8, `/` between folders), its size in bytes (uint64) |
+| Data | the files' bytes, one after another in the index's order |
+
+A file starts where the sizes before it say, and the pack is exactly as long as its header, index and
+files together. The index is sorted by the paths in lowercase, by byte value, and no two paths are
+the same ignoring case. A path is at most 512 bytes; none of its names is empty, `.`, `..`, a
+Windows device name or ends in a dot or a space, and none holds a control character or any of
+`\ : * ? " < > |`.
+
+### settings.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<web-settings format="1">
+  <toggle id="showclock" name="showClock" default="true" label="Show the clock" label.zh-Hans="显示时钟"/>
+  <group label="Look">
+    <color id="schemecolor" name="schemecolor" default="#AB47BC" label="Colour"/>
+    <number id="speed" name="speed" min="0" max="5" step="0.01" precision="2" default="2.5" label="Speed"
+            when="showclock == true"/>
+    <choice id="mode" name="mode" default="1" numeric="true" label="Mode">
+      <option value="1" label="One"/>
+      <option value="2" label="Two"/>
+    </choice>
+  </group>
+  <text id="name" name="userName" default="" label="Your name"/>
+  <file id="bgm" name="bgmFile" label="Music"/>
+  <note label="Made by …"/>
+</web-settings>
+```
+
+- `<web-settings format="1">` holds settings and `<group>`s, at most 256 of them together, shown in
+  their order. A `<group label when?>` holds settings, one or more, and no groups.
+- Every element may have `label`, the words shown, and `label.zh-Hans`, `label.zh-Hant`, `label.en`
+  and `label.ja` for those interface languages; up to 300 characters each.
+- `id`: the setting's key, 1–32 lowercase letters, digits and `-`, not `ref` or `visible`; a theme
+  keeps its value as `theme.<theme id>.wallpaper.<id>` in `settings.ini`. `name`: the property's name
+  as the page knows it, 1–64 letters, digits, `_` and `$`. Both are unique in the file.
+- The settings, and what each one's values are:
+  - `<toggle default>`: `true` or `false`.
+  - `<number min max step precision default>`: a number from `min` to `max`, written as plain
+    decimals; `precision` is the decimals shown, 0 to 6.
+  - `<choice default numeric?>` with up to 100 `<option value label…>`: one of the values. With
+    `numeric="true"` the values are numbers and the page gets them as numbers.
+  - `<color default>`: `#RRGGBB`. The page gets it as Wallpaper Engine gives colours, `"r g b"` with
+    each from 0 to 1.
+  - `<text default>`: one line of at most 128 characters.
+  - `<file accept?>`: a picture, a video or a sound the person picks; `accept` is `image` or `video`
+    (a video or a sound), or absent for any. It has no default.
+  - `<note>`: words shown among the settings, with nothing to set; it needs a `label`.
+- `when`, on a setting or a group: it is shown only while the condition holds, over other settings'
+  ids: `!`, `&&`, `||`, parentheses, `==` and `!=` against `true`, `false`, a number or `'text'`,
+  compared as the page's script would compare the values. Up to 512 characters.
+
+The page gets the settings as Wallpaper Engine gives them: each `name` with `{ "type": …, "value": … }`
+through `window.wallpaperPropertyListener.applyUserProperties` once it has loaded, and again with
+those that changed. A file setting's value is `animelogon-files/<name>`, which the page may load as it
+is or after `file:///`, as Wallpaper Engine's pages load a file's path; it is empty when no file is
+chosen.
+
+### What the page can use
+
+- `wallpaperPropertyListener.applyUserProperties(properties)`; `applyGeneralProperties({ fps })`,
+  the frame rate the lock screen asks for; `setPaused(paused)`, while the display is dark or the
+  person's performance settings hold the wallpaper still.
+- `window.wallpaperRegisterAudioListener(callback)`: 128 levels from 0 to 1, the first 64 the left
+  channel, of what the lock screen plays. Wallpaper Engine's media listeners and
+  `wallpaperRequestRandomFileForProperty` do nothing.
+- `window.animelogon.setClickableRegions([{ x, y, width, height }, …])`, AnimeLogon's own: up to 32
+  rectangles, in CSS pixels, where the page takes clicks while its theme is interactive. Without
+  them, the whole page takes clicks; anywhere else a click wakes the lock screen. A key always wakes
+  it, and so does a swipe up from the bottom of a touch screen.
+- Sound, which is the wallpaper's own audio: it plays while the theme's music is `video`, the
+  default, as a video wallpaper's does, and not while other music or none is chosen.
+- The page runs in a sandbox with no network: it can load only its own files, `data:` and `blob:`
+  URLs, and the files its file settings name. Its video and sound cannot be H.264, HEVC or AAC;
+  WebM plays. All its processes together may use 3 GB of memory and half the processor; one that
+  shows nothing within 15 seconds, stops answering or goes over is ended, and its still picture
+  stays until someone has been at the desktop. After three locks in a row that end so, it shows its
+  still picture until another wallpaper has been shown in its place.
 
 ## Building one
 
