@@ -63,6 +63,8 @@
   "capabilities.lead.theme": "这些主题中的组件安装后，可以在锁屏界面上执行以下操作。",
   "capabilities.lead.theme.one": "此主题中的组件安装后，可以在锁屏界面上执行以下操作。",
   "capabilities.install": "安装",
+  "capabilities.author": "组件作者的说明",
+  "capabilities.author.show": "查看组件作者的说明",
   "capability.media": "正在播放",
   "capability.media.detail": "读取已登录用户的会话中正在播放的标题、艺术家和专辑。仅在该用户锁定自己的帐户时显示。",
   "capability.cover": "专辑封面",

@@ -63,6 +63,8 @@
   "capabilities.lead.theme": "這些主題中的元件安裝後，可以在鎖定畫面上執行以下操作。",
   "capabilities.lead.theme.one": "此主題中的元件安裝後，可以在鎖定畫面上執行以下操作。",
   "capabilities.install": "安裝",
+  "capabilities.author": "元件作者的說明",
+  "capabilities.author.show": "檢視元件作者的說明",
   "capability.media": "正在播放",
   "capability.media.detail": "讀取已登入使用者的工作階段中正在播放的標題、演出者和專輯。僅在該使用者鎖定自己的帳戶時顯示。",
   "capability.cover": "專輯封面",

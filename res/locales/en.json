@@ -63,6 +63,8 @@
   "capabilities.lead.theme": "Once installed, the components in these themes can do the following on the lock screen.",
   "capabilities.lead.theme.one": "Once installed, the components in this theme can do the following on the lock screen.",
   "capabilities.install": "Install",
+  "capabilities.author": "Written by the component's author",
+  "capabilities.author.show": "Show what the component's author wrote",
   "capability.media": "What's playing",
   "capability.media.detail": "Reads the title, artist and album of what plays in the signed-in user's session. Shown only when that user locks their own account.",
   "capability.cover": "Album cover",
