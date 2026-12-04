@@ -11,12 +11,16 @@
 //   ALC_IT_THEME      a copy of the skill's example theme package, checked too (optional);
 //   ALC_IT_SAMPLE     a component.alc whose highlighting is checked (optional), its tokens written
 //                     to ALC_IT_TOKENS when that is set;
+//   ALC_IT_SETUP      when set, alc is made to be missing (a LOCALAPPDATA and a PATH of the test's
+//                     own) and Install alc and Update alc are run against a mirror nothing answers
+//                     on, so that nothing is downloaded or installed;
 //   ALC_PARSER        as alc reads it, when the parser is not the installed AnimeLogon's.
 //
 // Run it with the installed VS Code, a profile of its own and no other extensions:
 //   Code.exe --user-data-dir=<new folder> --extensions-dir=<new folder> --disable-extensions
 //     --extensionDevelopmentPath=<editors\vscode> --extensionTestsPath=<editors\vscode\out\test\integration>
-// with animelogon.alcPath set in that profile's settings.json when the extension carries no alc.
+// with animelogon.alcPath set to an alc.exe in that profile's settings.json.
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -100,6 +104,83 @@ async function commands(folder: string, uri: vscode.Uri): Promise<void> {
   const exit = await until('alc dev to end after Ctrl+C', () => terminal.exitStatus, 30);
   step(`Preview ran alc dev in a terminal (pid ${pid}) for 8 s; Ctrl+C ended it with exit code ${exit.code}`);
   terminal.dispose();
+}
+
+// The command line of a running process, as Windows has it.
+function commandLineOf(pid: number): string {
+  const powerShell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return execFileSync(powerShell, ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], {
+    encoding: 'utf8',
+    windowsHide: true,
+  }).trim();
+}
+
+// alc missing, installed and updated (ALC_IT_SETUP set). alc is made to be missing by a LOCALAPPDATA
+// and a PATH of the test's own, which the extension reads each time it looks for alc; Install alc
+// runs against an https:// mirror nothing answers on, and "installing" is copying the alc.exe of
+// animelogon.alcPath to where the script would put it.
+async function setup(folder: string, uri: vscode.Uri, doc: vscode.TextDocument, api: { status(): { state: string; text: string } | undefined }): Promise<void> {
+  const config = () => vscode.workspace.getConfiguration('animelogon');
+  const alc = config().get<string>('alcPath', '');
+  check(alc && fs.existsSync(alc), 'ALC_IT_SETUP needs animelogon.alcPath set to an alc.exe');
+  const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATH: process.env.PATH };
+  const local = path.join(path.dirname(folder), 'localappdata');
+  fs.mkdirSync(local, { recursive: true });
+  process.env.LOCALAPPDATA = local;
+  process.env.PATH = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+  try {
+    await config().update('alcPath', '', vscode.ConfigurationTarget.Global);
+    await replace(doc, '<p>{Settings.words}</p>', '<p fade="1">{Settings.words}</p>');
+    await until('the status to say alc is not installed', () => api.status()?.state === 'no-alc', 60);
+    check(alcProblems(uri).length === 0, 'a problem without alc');
+    step(`no alc: the status bar says "${api.status()!.text}"`);
+
+    const before = vscode.window.terminals.length;
+    await config().update('alcMirror', 'http://127.0.0.1:1/alc', vscode.ConfigurationTarget.Global);
+    // Its error message waits to be closed: the command is not waited for.
+    void vscode.commands.executeCommand('animelogon.installAlc');
+    await pause(2000);
+    check(vscode.window.terminals.length === before, 'Install alc ran with an http:// mirror');
+    step('Install alc refused an http:// mirror');
+
+    await config().update('alcMirror', "https://127.0.0.1:1/it's/", vscode.ConfigurationTarget.Global);
+    await vscode.commands.executeCommand('animelogon.installAlc');
+    const install = await until('the Install alc terminal', () => vscode.window.terminals.find((t) => t.name === 'Install alc'), 10);
+    const pid = await install.processId;
+    check(pid, 'the Install alc terminal has no process');
+    const line = commandLineOf(pid!);
+    const want = "$env:ALC_MIRROR = 'https://127.0.0.1:1/it''s'; irm 'https://127.0.0.1:1/it''s/install.ps1' | iex";
+    check(line.includes(want) && /powershell\.exe/i.test(line), `Install alc runs ${line}`);
+    step(`Install alc runs: ${line}`);
+    await pause(4000);
+
+    // alc where the script puts it; closing the terminal looks for it again, without a reload.
+    const installed = path.join(local, 'Programs', 'alc', 'alc.exe');
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.copyFileSync(alc, installed);
+    install.dispose();
+    await until('the status to say AnimeLogon', () => api.status()?.state === 'ok', 60);
+    const problem = await until('the problem from alc again', () => alcProblems(uri)[0], 60);
+    step(`after Install alc's terminal closed: the status bar says "${api.status()!.text}", and the problem is back on line ${problem.range.start.line}`);
+
+    await vscode.commands.executeCommand('animelogon.updateAlc');
+    const update = await until('the alc update terminal', () => vscode.window.terminals.find((t) => t.name === 'alc update'), 10);
+    const options = update.creationOptions as vscode.TerminalOptions;
+    check(options.shellPath?.toLowerCase() === installed.toLowerCase(), `alc update runs ${options.shellPath}`);
+    check(JSON.stringify(options.shellArgs) === '["update"]', `alc update's arguments are ${JSON.stringify(options.shellArgs)}`);
+    check(options.env?.ALC_MIRROR === "https://127.0.0.1:1/it's", `alc update's ALC_MIRROR is ${options.env?.ALC_MIRROR}`);
+    const exit = await until('alc update to end', () => update.exitStatus, 60);
+    step(`Update alc ran ${options.shellPath} update with ALC_MIRROR=${options.env?.ALC_MIRROR}; exit code ${exit.code}`);
+    update.dispose();
+
+    await replace(doc, '<p fade="1">', '<p>');
+    await until('the problem to go', () => alcProblems(uri).length === 0, 60);
+  } finally {
+    process.env.LOCALAPPDATA = saved.LOCALAPPDATA;
+    process.env.PATH = saved.PATH;
+    await config().update('alcPath', alc, vscode.ConfigurationTarget.Global);
+    await config().update('alcMirror', undefined, vscode.ConfigurationTarget.Global);
+  }
 }
 
 // A theme package (ALC_IT_THEME, a copy of the skill's example theme): a problem in a component it
@@ -228,6 +309,7 @@ export async function run(): Promise<void> {
     if (process.env.ALC_IT_COMMANDS) await commands(folder!, uri);
     if (process.env.ALC_IT_THEME) await theme(process.env.ALC_IT_THEME);
     if (process.env.ALC_IT_SAMPLE) await grammar(process.env.ALC_IT_SAMPLE);
+    if (process.env.ALC_IT_SETUP) await setup(folder!, uri, doc, extension!.exports);
     result.ok = true;
   } catch (e) {
     result.error = e instanceof Error ? (e.stack ?? e.message) : String(e);

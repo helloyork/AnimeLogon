@@ -46,8 +46,8 @@ export function statusOf(doctor: Doctor | undefined, why = ''): Status {
   if (!doctor)
     return {
       state: 'no-alc',
-      text: 'alc not found',
-      tooltip: why || 'The extension found no alc to run. Set animelogon.alcPath, or install alc.',
+      text: 'alc not installed',
+      tooltip: `${why || 'The extension found no alc to run.'}\nSelect to install alc.`,
     };
   const parser = doctor.parser ?? {};
   const installed = doctor.animelogon ?? {};

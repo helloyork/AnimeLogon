@@ -1,6 +1,6 @@
 // Runs alc and collects what it prints. alc writes UTF-8; it runs without a window.
 import { execFile } from 'child_process';
-import { AlcProgram, invocation } from './locate';
+import { AlcProgram } from './locate';
 
 export interface RunResult {
   /** alc's exit code; undefined when it did not run or was ended. */
@@ -19,17 +19,20 @@ export const enum Exit {
   NoParser = 3,
 }
 
-export function runAlc(program: AlcProgram, args: string[], cwd: string, timeoutMs: number): Promise<RunResult> {
-  const call = invocation(program.path, args, process.env.ComSpec || 'cmd.exe');
+/**
+ * Runs alc with `args` in `cwd`, its environment the extension host's with `extra` over it (the
+ * mirror alc downloads from, ALC_MIRROR).
+ */
+export function runAlc(program: AlcProgram, args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}): Promise<RunResult> {
   return new Promise((resolve) => {
     execFile(
-      call.file,
-      call.args,
+      program.path,
+      args,
       {
         cwd,
+        env: { ...process.env, ...extra },
         encoding: 'utf8',
         windowsHide: true,
-        windowsVerbatimArguments: call.verbatim,
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       },
@@ -43,6 +46,8 @@ export function runAlc(program: AlcProgram, args: string[], cwd: string, timeout
           result.failure = `${program.path} did not finish within ${Math.round(timeoutMs / 1000)} seconds`;
         } else if (error.code === 'ENOENT') {
           result.failure = `${program.path} is not there`;
+        } else if (error.code === 'EINVAL') {
+          result.failure = `${program.path} cannot be run: animelogon.alcPath names an alc.exe`;
         } else {
           result.failure = `${program.path} could not be started: ${error.message}`;
         }

@@ -53,7 +53,7 @@ test('installed but unusable: no parser, too old, alc too old, a parser that is 
 test('no alc at all', () => {
   const s = statusOf(undefined, 'D:\\x\\alc.exe is not there');
   assert.equal(s.state, 'no-alc');
-  assert.equal(s.text, 'alc not found');
-  assert.equal(s.tooltip, 'D:\\x\\alc.exe is not there');
+  assert.equal(s.text, 'alc not installed');
+  assert.equal(s.tooltip, 'D:\\x\\alc.exe is not there\nSelect to install alc.');
   assert.equal(parseDoctor('not json'), undefined);
 });

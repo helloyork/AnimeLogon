@@ -1,6 +1,6 @@
 # What a VSIX leaves out: the sources, the tests and the tools that build it. It holds package.json,
-# the README, LICENSE, icon.png, out/ (without its tests), the grammar, the snippets, the language
-# configuration and, in a release's VSIX, bin/alc.exe.
+# the README, LICENSE, icon.png, out/ (without its tests), the grammar, the snippets and the language
+# configuration. alc is not in it: it is installed apart, by its own script.
 src/**
 out/test/**
 scripts/**
