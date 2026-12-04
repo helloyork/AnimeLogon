@@ -45,6 +45,7 @@
 //                                                    toggles with pictures next to each other as one grid
 //   <number id label [detail] min max [step] default [when]/>
 //   <choice id label [detail] default [when]> <option value label/> ... </choice>
+//   <color id label [detail] default [when]/>        "#RRGGBB", or "#RRGGBBAA" with the opacity last
 //   <file id kind="audio|font" label [detail] [when]/>   a file the person chooses (files.h); empty
 //                                                    leaves the plugin's own
 // `when` is "$id", "!$id" or "$id=value" for a toggle or choice: the setting is shown only while

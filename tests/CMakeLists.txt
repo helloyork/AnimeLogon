@@ -235,6 +235,8 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scen
 # and press router.
 target_sources(animelogon_tests PRIVATE lock_session_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/locksession.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp)
+# The logon screen's component layer under its budget: when its instances' spectra are known.
+target_sources(animelogon_tests PRIVATE componentlayer_tests.cpp)
 # How much of the logon screen's frame loop its components may take, and which are hidden when they
 # cannot keep up (overlay/src/workbudget.h, header-only).
 target_sources(animelogon_tests PRIVATE workbudget_tests.cpp)
