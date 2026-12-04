@@ -1,7 +1,8 @@
 // The client of the language server: `alc lsp`, which hands its stdin and stdout to the language
 // server of the AnimeLogon installed on the machine (parser lsp). The documents of AnimeLogon projects
 // are told to it as they are opened, typed into and closed; it answers with problems as you type,
-// completion, descriptions on hover, definitions and an outline, which become VS Code's own.
+// completion, descriptions on hover, how a function is called, quick fixes, definitions and an
+// outline, which become VS Code's own.
 //
 // A parser without a language server (AnimeLogon 1.1.0's) makes `alc lsp` say so and end with 3:
 // start() then says why, and the extension checks on save with `alc check` as before.
@@ -29,6 +30,11 @@ function markdown(value: string | undefined): vscode.MarkdownString | undefined 
   return value ? new vscode.MarkdownString(value) : undefined;
 }
 
+// A problem by its file, where it starts and what it says.
+function problemKey(uri: string, range: vscode.Range, message: string): string {
+  return `${uri}|${range.start.line}:${range.start.character}|${message}`;
+}
+
 // The protocol numbers its kinds from 1; VS Code's enums from 0, in the same order.
 function symbolOf(s: any): vscode.DocumentSymbol {
   const symbol = new vscode.DocumentSymbol(s.name, s.detail ?? '', (s.kind - 1) as vscode.SymbolKind, rangeOf(s.range), rangeOf(s.selectionRange));
@@ -43,6 +49,9 @@ export class LanguageClient implements vscode.Disposable {
   private readonly pending = new Map<number, Pending>();
   private readonly problems: vscode.DiagnosticCollection;
   private readonly registrations: vscode.Disposable[] = [];
+  // Each problem as the server sent it, by where it is and what it says: a quick fix is asked with
+  // the server's own diagnostic, its code and data, which VS Code's diagnostics do not carry back.
+  private readonly sent = new Map<string, any>();
   private stderr = '';
   private running = false;
 
@@ -83,7 +92,17 @@ export class LanguageClient implements vscode.Disposable {
       processId: process.pid,
       clientInfo: { name: 'AnimeLogon Components for VS Code' },
       rootUri: null,
-      capabilities: { textDocument: { publishDiagnostics: {}, completion: {}, hover: {}, definition: {}, documentSymbol: { hierarchicalDocumentSymbolSupport: true } } },
+      capabilities: {
+        textDocument: {
+          publishDiagnostics: {},
+          completion: { completionItem: { snippetSupport: true } },
+          hover: {},
+          signatureHelp: {},
+          codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix'] } } },
+          definition: {},
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+        },
+      },
     });
     const first = await Promise.race([initialized.then((r) => ({ r })), ended.then((why) => ({ why }))]);
     if ('why' in first) {
@@ -138,13 +157,63 @@ export class LanguageClient implements vscode.Disposable {
               item.sortText = i.sortText;
               if (i.textEdit) {
                 item.range = rangeOf(i.textEdit.range);
-                item.insertText = i.textEdit.newText;
+                // A snippet puts the cursor where its $1 is: between an attribute's quotes.
+                item.insertText = i.insertTextFormat === 2 ? new vscode.SnippetString(i.textEdit.newText) : i.textEdit.newText;
               }
+              // Such as asking again for an attribute's values once its name is in.
+              if (i.command) item.command = { title: i.command.title ?? '', command: i.command.command, arguments: i.command.arguments };
               return item;
             });
           },
         },
         ...triggers,
+      ),
+      vscode.languages.registerSignatureHelpProvider(
+        selector,
+        {
+          provideSignatureHelp: async (doc, at) => {
+            const r = await this.request('textDocument/signatureHelp', position(doc, at)).catch(() => null);
+            if (!r?.signatures?.length) return undefined;
+            const help = new vscode.SignatureHelp();
+            help.signatures = r.signatures.map((s: any) => {
+              const signature = new vscode.SignatureInformation(s.label, markdown(s.documentation?.value));
+              signature.parameters = (s.parameters ?? []).map((p: any) => new vscode.ParameterInformation(p.label));
+              return signature;
+            });
+            help.activeSignature = r.activeSignature ?? 0;
+            help.activeParameter = r.activeParameter ?? 0;
+            return help;
+          },
+        },
+        ...(capabilities.signatureHelpProvider?.triggerCharacters ?? []),
+      ),
+      vscode.languages.registerCodeActionsProvider(
+        selector,
+        {
+          provideCodeActions: async (doc, range, context) => {
+            // The server's own diagnostics among those the fixes are asked for.
+            const ours = context.diagnostics
+              .map((d) => ({ d, sent: this.sent.get(problemKey(doc.uri.toString(), d.range, d.message)) }))
+              .filter((x) => x.sent?.code);
+            if (ours.length === 0) return [];
+            const r = await this.request('textDocument/codeAction', {
+              textDocument: { uri: doc.uri.toString() },
+              range: { start: { line: range.start.line, character: range.start.character }, end: { line: range.end.line, character: range.end.character } },
+              context: { diagnostics: ours.map((x) => x.sent) },
+            }).catch(() => null);
+            return (Array.isArray(r) ? r : []).map((a: any) => {
+              const action = new vscode.CodeAction(a.title, vscode.CodeActionKind.QuickFix);
+              action.isPreferred = a.isPreferred === true;
+              action.diagnostics = ours.filter((x) => (a.diagnostics ?? []).some((d: any) => d.message === x.d.message)).map((x) => x.d);
+              const edit = new vscode.WorkspaceEdit();
+              for (const [uri, edits] of Object.entries(a.edit?.changes ?? {}))
+                for (const e of edits as any[]) edit.replace(vscode.Uri.parse(uri), rangeOf(e.range), e.newText);
+              action.edit = edit;
+              return action;
+            });
+          },
+        },
+        { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] },
       ),
       vscode.languages.registerHoverProvider(selector, {
         provideHover: async (doc, at) => {
@@ -197,11 +266,15 @@ export class LanguageClient implements vscode.Disposable {
     }
     if (m.method === 'textDocument/publishDiagnostics') {
       const uri = vscode.Uri.parse(m.params.uri);
+      const key = uri.toString();
+      for (const k of [...this.sent.keys()]) if (k.startsWith(key + '|')) this.sent.delete(k);
       this.problems.set(
         uri,
         (m.params.diagnostics ?? []).map((d: any) => {
           const diagnostic = new vscode.Diagnostic(rangeOf(d.range), d.message, severities[(d.severity ?? 1) - 1] ?? vscode.DiagnosticSeverity.Error);
           diagnostic.source = d.source ?? 'AnimeLogon';
+          if (d.code) diagnostic.code = d.code;
+          this.sent.set(problemKey(key, diagnostic.range, d.message), d);
           return diagnostic;
         }),
       );
@@ -238,6 +311,7 @@ export class LanguageClient implements vscode.Disposable {
     for (const r of this.registrations) r.dispose();
     this.registrations.length = 0;
     this.problems.clear();
+    this.sent.clear();
   }
 
   /** Asks the server to end, and ends it if it does not within a few seconds. */

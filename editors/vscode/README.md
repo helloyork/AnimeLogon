@@ -45,14 +45,26 @@ Eclipse's, Cordova's) is not taken for AnimeLogon's.
   - problems as you type, without saving, on the word or tag they are about (the readers stop at
     the first error: one at a time);
   - completion of element names for where they are written (the markup, `<settings>`, `<feed>`,
-    `<store>`, `<permissions>`...), a setting's attributes, a panel's, class names from the style
-    sheet, assets for `src`, the objects of runtime data and their fields after `{`, the ids of
-    settings, Feed modules and the store after `Settings.`, `Feed.` and `Store.`, built-in methods,
-    CSS properties and their keywords;
-  - descriptions on hover, taken from the component reference: elements, fields, methods (with what
-    each needs declared), CSS properties, and a setting's kind, label and default;
+    `<store>`, `<permissions>`...), every element's attributes and the values they take (the cursor
+    lands between the quotes, and the values are offered next), class names from the style sheet,
+    assets for `src`, the objects of runtime data and their fields after `{`, the markup's functions,
+    the ids of settings, Feed modules and the store after `Settings.`, `Feed.` and `Store.`, built-in
+    methods, the background script's functions after `Service.`, CSS properties and their keywords;
+  - in `<script>`, completion of what that script has: the interface script's names and the
+    background script's differ (`onStop`, `fetch` and `Signals` are the background's; `Battery` and
+    `Settings` the interface's), Lua's own libraries, and the script's own functions and globals;
+  - how a function is called while its arguments are typed: the markup's functions, the scripts'
+    names, built-in methods and the functions the scripts write, the argument at the cursor marked;
+  - descriptions on hover, taken from the component reference: elements, attributes, fields, methods
+    (with what each needs declared), CSS properties, a script's names, and a setting's kind, label
+    and default;
+  - quick fixes for some problems: a method or data not declared gets its `<permissions>` entry, an
+    attribute an element does not take is changed to the one a letter or two off or taken out, a bare
+    `&` becomes `&amp;`, a value gets its quotes, an old name its new one, and a file without
+    `<meta>` gets one;
   - Go to Definition from `Settings.<id>` (and Feed modules, the store, variables) to its declaration,
-    from a class to its rule, and from `src`, `preview` and `<import file>` to the file;
+    from a function a script writes (`Service.save`) to where it is written, from a class to its rule,
+    and from `src`, `preview` and `<import file>` to the file;
   - an outline: the settings tree, the declarations, the panels and the style sheet's classes.
 
   A theme package's and a plugin's files are checked as they are saved. While the language server
