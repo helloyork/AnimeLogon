@@ -2024,6 +2024,18 @@ void Library::WriteLibrary(json::Writer &w) const {
         // A web wallpaper the theme lets take clicks on the logon screen.
         w.Member(L"interactive", wallpaper && wallpaper->kind == WallpaperKind::Web &&
                                      set_.OverridesFor(e.id).wallpaperInteractive.value_or(false));
+        // Its music, for the lock-screen preview to play as the logon screen does: a library file, or
+        // a video wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings'
+        // volumes, the preview's own switch standing in for Play sound. A page's or a plugin's sound
+        // is their own, which the preview plays through them.
+        {
+            const music::Music m = Music(e.id);
+            AudioSettings heard = set_.audio;
+            heard.enabled = true;
+            const bool track = m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Video;
+            w.Member(L"music", m.source == music::Source::File ? m.file : track ? L"video:" + edited.wallpaper : std::wstring());
+            w.Key(L"musicGain").Number((double)MusicGain(heard, m.volume));
+        }
         w.Member(L"summary", summary.empty() ? i18n::Tr("theme.summary.none") : summary);
         w.Member(L"modifications", Modifications(e.id)).Key(L"revision").Int(Revision(e.id));
         w.EndObject();

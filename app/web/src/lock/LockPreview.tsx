@@ -17,7 +17,7 @@ import { t as tr } from '../i18n';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { listen, lockUrl, ORIGIN, send } from '../native';
+import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
 import { Button, cx } from '../ui/controls';
@@ -340,9 +340,9 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   );
 }
 
-// A plugin's or a web wallpaper's sound in its preview: as the settings' Play sound says, as on the
-// logon screen, until it is turned on or off here; then as it was left while the app is open. Without
-// sound the plugin still talks, with its subtitles, only nothing is heard.
+// The preview's sound -- a plugin's or a web wallpaper's own, the theme's music -- as the settings' Play
+// sound says, as on the logon screen, until it is turned on or off here; then as it was left while the
+// app is open. Without sound the plugin still talks, with its subtitles, only nothing is heard.
 let soundChosen: boolean | null = null;
 
 // Where the sketch's controls are in `frame`, for a plugin's program to keep clear of them as it
@@ -407,6 +407,22 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   }, [plugin, woke, handed]);
   const leaves = woke && (!plugin || handed);
   const [sound, setSound] = useState(soundChosen ?? !!s.lib?.settings.audio.enabled);
+  // The theme's music, as the logon screen plays it: a music file, or a video wallpaper's sound track
+  // (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
+  // while the preview's sound is on. It goes on over the sign-in screen, as the logon screen's does.
+  const music = motion() && t?.music ? musicUrl(id, t.music) : '';
+  const gain = Math.min(1, Math.max(0, t?.musicGain ?? 0));
+  useEffect(() => {
+    if (!music || !sound || !gain) return;
+    const el = new Audio(music);
+    el.loop = true;
+    el.volume = gain;
+    void el.play().catch(() => {});
+    return () => {
+      el.pause();
+      el.removeAttribute('src');
+    };
+  }, [music, sound, gain]);
   // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
   // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
   // `query`), so that a press and a release between two frames still both arrive; moves with the
@@ -618,7 +634,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       <div className="lock-actions">
         {/* Turning it on or off starts the program, or the page, again: a plugin's program can only be
             asked for it at its start. */}
-        {hears && (
+        {(hears || !!music) && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
             onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>
             {tr(sound ? 'lock.sound.off' : 'lock.sound.on')}

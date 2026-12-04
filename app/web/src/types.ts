@@ -147,6 +147,8 @@ export interface ThemeEntry {
   wakeSeconds: number;
   sceneStatic: boolean;
   interactive: boolean;     // a web wallpaper that takes clicks on the logon screen (theme.<id>.wallpaper_interactive)
+  music: string;            // what its lock-screen preview plays (musicUrl's `m`): a file id, "video:<wallpaper>", or ''
+  musicGain: number;        // how loud, 0..1, under the settings' volumes
   summary: string;          // the visible components, or a word saying there are none
   modifications: number;
   revision: number;
