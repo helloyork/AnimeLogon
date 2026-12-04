@@ -5,7 +5,7 @@
 // alc prints one line of JSON:
 //   check: {"ok":bool,"items":[item...]}
 //   pack:  {"ok":bool,"out":path|null,"item":item}
-// item: {"path","kind":"component"|"theme","format","ok","diagnostics":[...],"summary"}
+// item: {"path","kind":"component"|"theme"|"plugin","format","ok","diagnostics":[...],"summary"}
 // diagnostic: {"severity":"error"|"warning"|"note","file":string|null,"line":n|null,
 //              "column":null,"message":string,"code":null}
 // `file` is relative to the folder checked (the project's root); the readers stop at their first
@@ -91,7 +91,7 @@ export function severityOf(severity: string | undefined): Severity {
 export interface MapOptions {
   /** The folder alc checked: the project's root. */
   root: string;
-  /** The project's own file, for problems that name no file: component.alc or theme.xml. */
+  /** The project's own file, for problems that name no file: component.alc, theme.xml or plugin.xml. */
   mainFile: string;
   /** Whether an absolute path is a file on disk. */
   isFile: (absolute: string) => boolean;
@@ -122,7 +122,8 @@ export function problemsByFile(report: AlcReport, options: MapOptions): Map<stri
     else byFile.set(file, [problem]);
   };
   for (const item of report.items ?? []) {
-    const main = path.win32.join(root, item.kind === 'theme' ? 'theme.xml' : item.kind === 'component' ? 'component.alc' : options.mainFile);
+    const own = item.kind === 'theme' ? 'theme.xml' : item.kind === 'component' ? 'component.alc' : item.kind === 'plugin' ? 'plugin.xml' : options.mainFile;
+    const main = path.win32.join(root, own);
     for (const d of item.diagnostics ?? []) {
       const severity = severityOf(d.severity);
       const words = (d.message ?? '').trim() || 'alc reported a problem without saying what it is';
@@ -164,4 +165,14 @@ export function countProblems(report: AlcReport): string {
   if (warnings) parts.push(`${warnings} warning${warnings === 1 ? '' : 's'}`);
   if (notes) parts.push(`${notes} note${notes === 1 ? '' : 's'}`);
   return parts.length ? parts.join(', ') : 'no problems';
+}
+
+/**
+ * A check's result in a few words, for the Projects view: "accepted" (with its warnings, when it
+ * has some), or what it refused for ("1 error").
+ */
+export function resultSummary(report: AlcReport): string {
+  const problems = countProblems(report);
+  if (!report.ok) return problems;
+  return problems === 'no problems' ? 'accepted' : `accepted, ${problems}`;
 }
