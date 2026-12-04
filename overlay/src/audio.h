@@ -64,6 +64,10 @@ public:
     void FadeOut(float seconds);
     void Pause();
     void Resume();
+    // The display is dark (or lit again): the engine stops, so that no stream stays open on the
+    // output device -- Windows counts an open one as sound in use, which keeps the machine from
+    // sleeping -- and starts again as it lights.
+    void SetDark(bool dark);
     // How loud the music is for as long as the screen is up, 0..1 of what the theme and the settings
     // give it (a component's wallpaper.volume): whatever plays now or starts later. 1 until set.
     void SetLevel(float level);
@@ -123,6 +127,7 @@ private:
     bool wantFollows_ = true;  // the remembered track is the video's sound track
     Pull wantStream_;          // the remembered track is a web wallpaper's sound
     bool paused_ = false;  // a track that starts now starts paused
+    bool dark_ = false;    // the display is dark: the engine is stopped (SetDark)
     float level_ = 1.0f;   // SetLevel
     // The components' sounds playing, the samples of those played lately by file, and when each file
     // last started.

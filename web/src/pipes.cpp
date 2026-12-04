@@ -29,7 +29,12 @@ HANDLE WINAPI OpenLocalPipe(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_
     return CreateFileW(local.empty() ? name : local.c_str(), access, share, sa, disposition, flags, templ);
 }
 
-// Points `module`'s KERNEL32 imports of the two functions at the wrappers above.
+// The overlay's to ask for (pipes.h): taken, and not passed on.
+BOOL WINAPI KeepPowerRequest(HANDLE, POWER_REQUEST_TYPE) { return TRUE; }
+BOOL WINAPI KeepPowerClear(HANDLE, POWER_REQUEST_TYPE) { return TRUE; }
+EXECUTION_STATE WINAPI KeepExecutionState(EXECUTION_STATE) { return ES_CONTINUOUS; }
+
+// Points `module`'s KERNEL32 imports of the functions above at the wrappers.
 void Patch(HMODULE module) {
     auto base = reinterpret_cast<BYTE *>(module);
     auto nt = reinterpret_cast<IMAGE_NT_HEADERS *>(base + reinterpret_cast<IMAGE_DOS_HEADER *>(base)->e_lfanew);
@@ -42,9 +47,12 @@ void Patch(HMODULE module) {
         for (; names->u1.AddressOfData; ++names, ++slots) {
             if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
             const char *fn = reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(base + names->u1.AddressOfData)->Name;
-            const ULONG_PTR to = !strcmp(fn, "CreateNamedPipeW") ? reinterpret_cast<ULONG_PTR>(&CreateLocalPipe)
-                                 : !strcmp(fn, "CreateFileW")    ? reinterpret_cast<ULONG_PTR>(&OpenLocalPipe)
-                                                                 : 0;
+            const ULONG_PTR to = !strcmp(fn, "CreateNamedPipeW")          ? reinterpret_cast<ULONG_PTR>(&CreateLocalPipe)
+                                 : !strcmp(fn, "CreateFileW")              ? reinterpret_cast<ULONG_PTR>(&OpenLocalPipe)
+                                 : !strcmp(fn, "PowerSetRequest")          ? reinterpret_cast<ULONG_PTR>(&KeepPowerRequest)
+                                 : !strcmp(fn, "PowerClearRequest")        ? reinterpret_cast<ULONG_PTR>(&KeepPowerClear)
+                                 : !strcmp(fn, "SetThreadExecutionState") ? reinterpret_cast<ULONG_PTR>(&KeepExecutionState)
+                                                                           : 0;
             if (!to) continue;
             DWORD old = 0;
             if (!VirtualProtect(&slots->u1.Function, sizeof(ULONG_PTR), PAGE_READWRITE, &old)) continue;

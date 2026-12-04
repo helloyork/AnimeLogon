@@ -2145,6 +2145,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (hushed) audio.Pause();
             else audio.Resume();
         }
+        // With the panel dark, no stream is left open on the output either (AudioSystem::SetDark).
+        audio.SetDark(!draw);
         // A sound track that starts late -- an output device that appears seconds into the boot
         // screen -- starts from where the clock is.
         const ULONGLONG dark = stopped ? darkMs + (screen::AwakeMs() - darkSince) : darkMs;

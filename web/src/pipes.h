@@ -8,11 +8,19 @@
 //
 // When CEF is updated, a pipe Chromium makes elsewhere would fail the same way: the sound test in
 // a sandbox (tests/web_runtime_tests.cpp) shows it.
+//
+// Power requests are kept from Windows the same way. Chromium asks to keep the display on while it
+// captures a page's sound -- which is how every page's sound reaches the parent (CefAudioHandler),
+// a "Capturing" request under powercfg /requests -- and to keep the machine awake while media plays:
+// on the logon screen the display never went dark, and a laptop never slept, for as long as a web
+// wallpaper showed, whatever the overlay's own keep_display_on said. Whether the screen stays on is
+// the overlay's to decide (overlay/src/displayhold.h), so libcef.dll's PowerSetRequest and
+// SetThreadExecutionState do nothing here.
 #pragma once
 
 namespace animelogon::web {
 
-// Loads libcef.dll and renames its pipes; false when libcef.dll is not there.
+// Loads libcef.dll, renames its pipes and keeps its power requests; false when libcef.dll is not there.
 bool PipesUnderLocal();
 
 }  // namespace animelogon::web

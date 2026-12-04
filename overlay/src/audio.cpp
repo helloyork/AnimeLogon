@@ -685,6 +685,15 @@ void AudioSystem::Pause() {
     }
 }
 
+void AudioSystem::SetDark(bool dark) {
+    if (dark == dark_) return;
+    dark_ = dark;
+    if (!engine_) return;  // as it opens, Tick stops it if it is still dark
+    if (dark) engine_->StopEngine();
+    else engine_->StartEngine();
+    ALOG(dark ? L"audio: the display is dark -- the output is let go" : L"audio: the display is lit -- the output is taken again");
+}
+
 void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
 
 void AudioSystem::Resume() {
@@ -786,6 +795,7 @@ void AudioSystem::Tick(double pictureClock) {
         }
         pending_.reset();
         if (master_) Opened(pictureClock);
+        if (engine_ && dark_) engine_->StopEngine();
     }
     // The components' sounds that have finished let their voices go.
     effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),
