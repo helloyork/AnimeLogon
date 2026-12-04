@@ -28,6 +28,9 @@ struct Item {
     size_t folder = 0;     // which of the scanned folders it is in
     std::wstring dir;      // the project's directory, in that folder
     std::wstring title;    // as Wallpaper Engine shows it, on one line
+    // The Steam Workshop item it is, by its id, or empty: a download's directory is named by it, and a
+    // project the person made says it in project.json once they have put it on the Workshop.
+    std::wstring workshop;
     std::wstring video;    // the video's file name, in the project's directory
     std::wstring preview;  // the preview picture's file name there, or empty
     uint64_t bytes = 0;    // the video's size
@@ -50,13 +53,16 @@ std::vector<Folder> FoldersUnder(const std::vector<std::wstring> &libraries);
 
 // What the project.json of the directory `dir` says, when it is a video wallpaper: its title
 // (the directory's name when it has none), its video and preview picture as plain file names in
-// that directory. False for anything else; `project` says whether the text was a project at all.
+// that directory, and the Steam Workshop item it names (`workshopid`, a string or a number), if any.
+// False for anything else; `project` says whether the text was a project at all.
 bool ReadProject(std::string_view json, const std::wstring &dir, Item *item, bool *project);
-// The same for a web wallpaper: its title as ReadProject reads one, its page (`file`, index.html when
-// it names none) as a path in the directory, and its preview picture. False for anything else.
+// The same for a web wallpaper: its title and Workshop item as ReadProject reads them, its page
+// (`file`, index.html when it names none) as a path in the directory, and its preview picture. False
+// for anything else.
 bool ReadWebProject(std::string_view json, const std::wstring &dir, Item *item);
 
-// Every video wallpaper in `folders` whose video is there, and every web wallpaper whose page is.
+// Every video wallpaper in `folders` whose video is there, and every web wallpaper whose page is. One
+// in a folder of Workshop downloads is the item its directory is named by, whatever its project says.
 Found Scan(const std::vector<Folder> &folders);
 
 // The folders on this computer, under every Steam library (steam_library::Libraries). Empty when

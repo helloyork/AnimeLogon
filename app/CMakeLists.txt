@@ -70,6 +70,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/json.cpp
         src/resources.cpp
         src/stagedcapabilities.cpp
+        src/steam_authors.cpp
         src/steam_client.cpp
         src/steam_library.cpp
         src/steam_workshop.cpp

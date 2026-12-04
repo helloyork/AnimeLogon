@@ -131,6 +131,9 @@ export interface ThemeEntry {
   id: string;
   name: string;
   author: string;
+  // Where its wallpaper comes from (common theme.h <credit>): what the work is called there and its
+  // Steam Workshop item, each empty when the theme does not say it. The person may change them.
+  credit: { name: string; workshop: string };
   builtIn: boolean;
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;

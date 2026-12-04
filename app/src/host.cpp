@@ -57,6 +57,7 @@
 #include "placesearch.h"
 #include "resources.h"
 #include "stagedcapabilities.h"
+#include "steam_authors.h"
 #include "tray.h"
 #include "traymenu.h"
 
@@ -2578,6 +2579,8 @@ void Host::OnMessage(const json::Value &m) {
         CopyTheme(m[L"theme"].Str(), m[L"name"].Str());
     } else if (op == L"rename") {
         RenameTheme(m[L"theme"].Str(), m[L"name"].Str());
+    } else if (op == L"credit") {
+        CreditTheme(m[L"theme"].Str(), m[L"author"].Str(), {m[L"name"].Str(), m[L"workshop"].Str()});
     } else if (op == L"remove") {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
@@ -2633,6 +2636,9 @@ void Host::OnMessage(const json::Value &m) {
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
         else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
         else if (to == L"graphics") target = L"ms-settings:display-advancedgraphics";  // Windows' graphics settings (gpu.h)
+        // A theme's credit's Steam Workshop item, by its id alone (theme.h), on Steam's site.
+        else if (to == L"workshop" && theme::IsWorkshopId(m[L"item"].Str()))
+            target = L"https://steamcommunity.com/sharedfiles/filedetails/?id=" + m[L"item"].Str();
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (op == L"checkUpdates") {
         // The person's switch for the check; turned on, it asks now.
@@ -2858,9 +2864,24 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     importPermille_ = 0;
     importIndex_ = 0;
     Busy(ImportLabel(), 0);
-    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper] {
+    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper]() mutable {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::vector<staging::Result> results(jobs.size());
+        // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
+        // author, and goes in without the name when Steam does not say it in time.
+        std::vector<std::wstring> items;
+        for (const ImportJob &j : jobs)
+            if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
+        if (!items.empty() && !wallpaper && !cancel_) {
+            importAsking_ = true;
+            PostMessageW(hwnd_, kImportProgress, 0, 0);
+            const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
+            for (ImportJob &j : jobs) {
+                const auto name = names.find(j.origin.credit.workshop);
+                if (name != names.end()) j.origin.author = name->second;
+            }
+            importAsking_ = false;
+        }
         for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
             const ImportJob &j = jobs[i];
             importIndex_ = (int)i;
@@ -2877,11 +2898,11 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
             results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
-                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name)
+                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
                          : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
                          : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
-                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name);
+                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
             // The page shows the message; the log keeps it, with the transcoder's lines before it.
             if (!results[i].ok && !cancel_)
                 ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
@@ -2895,6 +2916,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
 // What the busy bar says: the file being staged now, and which of how many when there are several.
 std::wstring Host::ImportLabel() const {
     if (importJobs_.empty()) return L"";
+    if (importAsking_) return i18n::Tr("busy.asking_steam");
     const size_t i = std::min<size_t>((size_t)importIndex_.load(), importJobs_.size() - 1);
     const ImportJob &j = importJobs_[i];
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
@@ -3397,9 +3419,12 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interacti
     std::vector<ImportJob> jobs;
     for (const json::Value &id : ids.Items()) {
         bool found = false;
+        // Its title and Workshop item go into the theme's credit, as it was named there.
         for (const workshop::Item &v : workshop_.videos)
             if (v.id == id.Str()) {
-                jobs.push_back({workshop_.folders[v.folder].path + L"\\" + v.dir + L"\\" + v.video, v.title, L""});
+                ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir + L"\\" + v.video, v.title, L""};
+                j.origin.credit = {v.title, v.workshop};
+                jobs.push_back(std::move(j));
                 found = true;
                 break;
             }
@@ -3409,6 +3434,7 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interacti
                 ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir, v.title, L""};
                 j.web = j.wallpaperEngine = true;
                 j.interactive = interactive;
+                j.origin.credit = {v.title, v.workshop};
                 jobs.push_back(std::move(j));
                 break;
             }
@@ -3988,10 +4014,28 @@ void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
 void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     const ThemeEntry *e = library_.Entry(id);
     if (!e || e->builtIn) return;
-    // A theme's name is in its protected theme.xml, and installed entries are never written
-    // over: the theme goes in again under a new id, and the old entry goes, on one prompt.
     theme::Theme t = library_.Own(id);
     t.name = name;
+    Rewrite(id, t, i18n::Tr("msg.renamed", {{L"name", name}}));
+}
+
+void Host::CreditTheme(const std::wstring &id, const std::wstring &author, const theme::Credit &credit) {
+    const ThemeEntry *e = library_.Entry(id);
+    if (!e || e->builtIn) return;
+    // What the page sends is the person's to say, but must still be what theme.xml holds.
+    const std::wstring who(Trim(author));
+    const theme::Credit where{std::wstring(Trim(credit.name)), std::wstring(Trim(credit.workshop))};
+    if ((!who.empty() && !theme::IsLabel(who)) || !theme::IsCredit(where)) return;
+    theme::Theme t = library_.Own(id);
+    if (t.author == who && t.credit == where) return;
+    t.author = who;
+    t.credit = where;
+    Rewrite(id, t, i18n::Tr("msg.credited", {{L"name", t.name}}));
+}
+
+void Host::Rewrite(const std::wstring &id, const theme::Theme &t, const std::wstring &done) {
+    // What theme.xml says is in the protected file, and installed entries are never written over:
+    // the theme goes in again under a new id, and the old entry goes, on one prompt.
     const std::wstring added = CommitTheme(t, L" --remove-theme " + id);
     if (added.empty()) return;
     // What other windows saved while the prompt was up is read before the overrides move, so that
@@ -4000,7 +4044,7 @@ void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     if (!ThemeExists(id)) library_.Move(id, added);
     Save();
     library_.Reload();
-    Toast(i18n::Tr("msg.renamed", {{L"name", name}}));
+    Toast(done);
     if (library_.open() == added) RenderPreview();
     SendState();
     if (library_.open() == added) SendPreview(0);

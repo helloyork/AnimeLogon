@@ -18,7 +18,6 @@
 namespace animelogon::theme {
 namespace {
 
-constexpr size_t kMaxLabel = 40;
 constexpr size_t kMaxPackageName = 32;
 const wchar_t *const kPackageWallpapers[] = {L"wallpaper.mp4", L"wallpaper.png", L"wallpaper.jpg", L"wallpaper.webp"};
 const wchar_t *const kPackageMusic[] = {L"music.wav", L"music.mp3", L"music.m4a", L"music.flac"};
@@ -47,13 +46,13 @@ bool IsPackageName(const std::wstring &name) {
     return true;
 }
 
-// Room for the root, the wallpaper, the greeting with its sounds, and every instance with all of
-// its sets.
+// Room for the root, the credit, the wallpaper, the wake, the music, the greeting with its sounds,
+// and every instance with all of its sets.
 xml::Limits ThemeLimits() {
     xml::Limits limits;
     limits.bytes = kMaxBytes;
     limits.depth = 3;
-    limits.elements = 5 + kMaxGreetingSounds + kMaxInstances * (1 + kMaxSets);
+    limits.elements = 6 + kMaxGreetingSounds + kMaxInstances * (1 + kMaxSets);
     return limits;
 }
 
@@ -65,8 +64,9 @@ bool IsGreetingName(const std::wstring &text) {
     return true;
 }
 
-bool IsLabel(const std::wstring &text) {
-    if (text.empty() || text.size() > kMaxLabel) return false;
+// 1 to `most` characters, none of them control characters.
+bool IsLine(const std::wstring &text, size_t most) {
+    if (text.empty() || text.size() > most) return false;
     for (wchar_t c : text)
         if (c < 0x20 || c == 0x7F) return false;
     return true;
@@ -114,9 +114,15 @@ public:
             }
         }
         if (!format || theme_->name.empty()) return Fail(root, L"<theme> needs format and name");
-        bool wallpaper = false, wake = false, music = false, greeting = false;
+        bool wallpaper = false, wake = false, music = false, greeting = false, credit = false;
         for (const xml::Element &e : root.children) {
-            if (e.name == L"wallpaper") {
+            if (e.name == L"credit") {
+                // Format 2 only, as <music> is: an AnimeLogon that does not know it says why.
+                if (!second) return Fail(e, L"<credit> needs format 2");
+                if (credit) return Fail(e, L"<credit> may come once");
+                credit = true;
+                if (!Credit(e)) return false;
+            } else if (e.name == L"wallpaper") {
                 if (wallpaper) return Fail(e, L"<wallpaper> must come once");
                 wallpaper = true;
                 if (!Wallpaper(e, second)) return false;
@@ -158,6 +164,23 @@ private:
     bool Fail(const xml::Element &e, const std::wstring &what) {
         if (error_.empty()) error_ = Format(L"line %d: %s", e.line, what.c_str());
         return false;
+    }
+
+    bool Credit(const xml::Element &e) {
+        if (!e.children.empty()) return Fail(e, L"<credit> holds nothing");
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"name") {
+                if (!IsCreditName(value)) return Fail(e, L"a bad credit name");
+                theme_->credit.name = value;
+            } else if (name == L"workshop") {
+                if (!IsWorkshopId(value)) return Fail(e, L"a bad Steam Workshop id " + value);
+                theme_->credit.workshop = value;
+            } else {
+                return Fail(e, L"unknown attribute " + name + L" on <credit>");
+            }
+        }
+        if (theme_->credit.Empty()) return Fail(e, L"<credit> needs a name or a workshop");
+        return true;
     }
 
     // `second`: the theme says format 2, which a crossfade needs (theme.h).
@@ -388,6 +411,22 @@ bool Is10Instance(const Instance &i) {
 
 }  // namespace
 
+bool IsLabel(const std::wstring &text) { return IsLine(text, kMaxLabel); }
+
+bool IsCreditName(const std::wstring &text) { return IsLine(text, kMaxCreditName); }
+
+bool IsWorkshopId(const std::wstring &text) {
+    // 2^64 - 1 has 20 digits; one of 20 is compared with it digit by digit, as text of one length sorts.
+    if (text.empty() || text.size() > 20 || text[0] == L'0') return false;
+    for (wchar_t c : text)
+        if (c < L'0' || c > L'9') return false;
+    return text.size() < 20 || text <= L"18446744073709551615";
+}
+
+bool IsCredit(const Credit &credit) {
+    return (credit.name.empty() || IsCreditName(credit.name)) && (credit.workshop.empty() || IsWorkshopId(credit.workshop));
+}
+
 const Instance *Theme::Find(const std::wstring &instanceId) const {
     for (const Instance &i : components)
         if (i.id == instanceId) return &i;
@@ -604,10 +643,19 @@ std::string Normalize(const Theme &theme) {
     const bool web = theme.wallpaper == L"wallpaper.alweb";
     // And a greeting of its own, as music.
     const bool greeting = theme.greeting.declared && !theme.greeting.sounds.empty();
-    const bool second = music || greeting || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
+    // And a credit, which no version before it reads.
+    const bool credit = !theme.credit.Empty();
+    const bool second = credit || music || greeting || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
                         theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
+    if (credit) {
+        xml::Element c;
+        c.name = L"credit";
+        if (!theme.credit.name.empty()) c.attributes.emplace_back(L"name", theme.credit.name);
+        if (!theme.credit.workshop.empty()) c.attributes.emplace_back(L"workshop", theme.credit.workshop);
+        root.children.push_back(std::move(c));
+    }
     xml::Element wallpaper;
     wallpaper.name = L"wallpaper";
     wallpaper.attributes = {{L"ref", theme.wallpaper}, {L"fit", ToString(theme.fit)}};

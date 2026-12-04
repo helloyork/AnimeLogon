@@ -2011,6 +2011,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.BeginObject();
         // A built-in theme's name is AnimeLogon's own, so it is shown in the language; a person's is theirs.
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
+        // Where its wallpaper comes from, as theme.xml says it: what the person or the import wrote there.
+        w.Key(L"credit").BeginObject().Member(L"name", edited.credit.name).Member(L"workshop", edited.credit.workshop).EndObject();
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
         w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
