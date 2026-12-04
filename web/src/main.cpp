@@ -462,6 +462,18 @@ void Tend() {
                 frame->ExecuteJavaScript("window.__animelogon_properties&&__animelogon_properties(" +
                                              CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")", "", 0);
         }
+        // What plays, once the page has loaded (the shim keeps the latest for a listener that comes
+        // later). Its words are another program's: given as JSON written again, never as script.
+        static LONG mediaSeen = 0;
+        std::string media;
+        if (g_block->loadedSequence && ReadLocked(&g_block->mediaSequence, &mediaSeen, [&] {
+                media.assign(g_block->media, std::min<uint32_t>(g_block->mediaBytes, ipc::kMaxMedia));
+            })) {
+            CefRefPtr<CefValue> v = CefParseJSON(media, JSON_PARSER_RFC);
+            if (v && v->GetType() == VTYPE_DICTIONARY)
+                frame->ExecuteJavaScript("window.__animelogon_media&&__animelogon_media(" + CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")",
+                                         "", 0);
+        }
     }
     CefPostDelayedTask(TID_UI, CefCreateClosureTask(base::BindOnce(&Tend)), 8);
 }

@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/data.h"
 #include "animelogon/i18n.h"
 #include "animelogon/spectrum.h"
 #include "animelogon/websettings.h"
@@ -28,6 +29,8 @@ constexpr int kMaxFps = 60;               // Chromium's own limit for windowless
 constexpr size_t kSpectrumBands = 128;    // Host::Spectrum's levels: 64 for the left channel, then 64 for the right
 // The most a page's localStorage takes, as the JSON object Options::storage and Host::Stored hold.
 constexpr size_t kMaxStorage = 16 * 1024 * 1024;
+// The most what plays takes, as Host::SetMedia's JSON object.
+constexpr size_t kMaxMedia = 1024 * 1024;
 
 // Locale codes web.exe knows; anything else is taken as English.
 constexpr const char *kEnglish = "en-US";
@@ -132,6 +135,9 @@ public:
     bool Listens() const;
     // Properties that changed: a JSON object.
     void SetProperties(const std::string &json);
+    // What plays, for the page's media listeners: Playing's JSON object. Given again only when it
+    // has changed.
+    void SetMedia(const std::string &json);
     // What the page's localStorage holds, whole, if the page has changed it since the last call: a
     // JSON object of strings as web.exe wrote it, at most kMaxStorage. web.exe's word, which a page
     // that has taken it over may make anything: it is kept, and checked when given back.
@@ -174,6 +180,23 @@ private:
 // taken as where reading goes on from, one more than a ring ahead loses what the ring no longer
 // holds, and nothing is read outside the ring or written outside `out` whatever it says.
 size_t TakeSound(const float *ring, size_t ringFrames, long long written, unsigned long long *read, float *out, size_t frames);
+
+// What plays, as a page's Wallpaper Engine media listeners are told it (Host::SetMedia, shim.js): a
+// JSON object with whether media is given at all ("enabled", false where the settings' Media switch is
+// off, on the boot screen and in previews other than the lock screen's), its state (0 stopped, 1
+// playing, 2 paused, Wallpaper Engine's wallpaperMediaIntegration), title, artist and album, position
+// and duration in seconds, and its cover as a PNG data: URL, at most 256 pixels a side, with colours
+// taken from it.
+class Playing {
+public:
+    // `now`: UTC FILETIME ticks, which the position is moved on to while it plays. Needs COM for the
+    // cover's PNG.
+    std::string Json(bool enabled, const data::Media &media, const data::Picture &cover, unsigned long long now);
+
+private:
+    uint64_t coverId_ = 0;
+    std::string thumbnail_;  // the cover's members of the JSON object, made when it changes
+};
 
 // A page's localStorage between runs (Options::storage, Host::Stored), in one file: each wallpaper
 // keeps one for the lock and logon screens, written by the overlay, and one in each account for the

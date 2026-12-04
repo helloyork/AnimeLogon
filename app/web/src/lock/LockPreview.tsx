@@ -597,7 +597,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
+              style={fade(started, 0)} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the

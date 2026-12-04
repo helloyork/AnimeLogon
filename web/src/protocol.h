@@ -43,6 +43,8 @@ constexpr uint32_t kMaxFileName = 80;
 // The most a page's localStorage takes as JSON. The page may store 5 MB counted as browsers count it
 // (two bytes a character, shim.js); written out as JSON that is at most three times as long.
 constexpr uint32_t kMaxStorage = 16 * 1024 * 1024;
+// The most what plays takes as JSON, its cover's picture as a data: URL with it.
+constexpr uint32_t kMaxMedia = 1024 * 1024;
 
 // Block::flags.
 constexpr uint32_t kIgnoreGpuBlocklist = 1;  // use the graphics card even where Chromium refuses it
@@ -95,6 +97,13 @@ struct Block {
     volatile LONG propertiesSequence = 0;  // properties written between two increments
     uint32_t propertiesBytes = 0;
     char properties[kMaxProperties]{};  // a JSON object for wallpaperPropertyListener.applyUserProperties
+
+    // What plays, for Wallpaper Engine's media listeners (shim.js): a JSON object (webhost.h Playing),
+    // written between two increments of mediaSequence; none while it is 0. Left uninitialised as
+    // `storage` is.
+    volatile LONG mediaSequence = 0;
+    uint32_t mediaBytes = 0;
+    char media[kMaxMedia];
 
     // The page's localStorage, a JSON object of strings: the parent's before web.exe starts, then
     // web.exe's, written between two increments of storageSequence each time the page changes it.

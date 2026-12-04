@@ -133,17 +133,56 @@
     if (!audioListeners.length) say(token + 'listens');
     audioListeners.push(callback);
   };
-  // What AnimeLogon does not give: media sessions, files picked at random from a folder. A page that
-  // asks whether media sessions are given is told they are not, as Wallpaper Engine tells it while its
-  // own setting for them is off; the constants their events are told by are there all the same.
-  ['wallpaperRegisterMediaPropertiesListener', 'wallpaperRegisterMediaThumbnailListener',
-   'wallpaperRegisterMediaPlaybackListener', 'wallpaperRegisterMediaTimelineListener',
-   'wallpaperRequestRandomFileForProperty'
-  ].forEach(function (name) { window[name] = function () {}; });
-  window.wallpaperRegisterMediaStatusListener = function (callback) {
-    if (typeof callback === 'function')
-      setTimeout(function () { try { callback({ enabled: false }); } catch (e) { console.error(e); } }, 0);
+  // What AnimeLogon does not give: files picked at random from a folder.
+  window.wallpaperRequestRandomFileForProperty = function () {};
+
+  // Wallpaper Engine's media listeners: what plays, as the lock screen and its preview in the settings
+  // app have it while the settings' Media switch is on (web.exe calls __animelogon_media with all of
+  // it, webhost.h Playing, each time it changes). Each kind of listener is told when its part changes,
+  // and once as it registers. Elsewhere -- the boot screen, the theme page's preview, a still being
+  // drawn -- media is not given: the status listener is told so, as Wallpaper Engine tells a page while
+  // its own setting for media is off, and the others are not called.
+  var later = window.setTimeout.bind(window), stringify = JSON.stringify;
+  var media = { enabled: false };
+  var mediaListeners = { status: [], properties: [], thumbnail: [], playback: [], timeline: [] };
+  function mediaPart(kind, m) {
+    var text = function (v) { return typeof v === 'string' ? v : ''; };
+    switch (kind) {
+    case 'status': return { enabled: !!m.enabled };
+    case 'properties':
+      return { title: text(m.title), artist: text(m.artist), subTitle: text(m.subTitle), albumTitle: text(m.albumTitle),
+               albumArtist: text(m.albumArtist), genres: text(m.genres), contentType: text(m.contentType) };
+    case 'thumbnail':
+      return { thumbnail: text(m.thumbnail), primaryColor: text(m.primaryColor), secondaryColor: text(m.secondaryColor),
+               tertiaryColor: text(m.tertiaryColor), textColor: text(m.textColor), highContrastColor: text(m.highContrastColor) };
+    case 'playback': return { state: m.enabled ? Number(m.state) || 0 : 0 };
+    default: return { position: Number(m.position) || 0, duration: Number(m.duration) || 0 };
+    }
+  }
+  function tellMedia(callback, value) {
+    try { callback(value); } catch (e) { console.error(e); }
+  }
+  window.__animelogon_media = function (m) {
+    var before = media;
+    media = m && typeof m === 'object' ? m : { enabled: false };
+    Object.keys(mediaListeners).forEach(function (kind) {
+      if (kind !== 'status' && !media.enabled && !before.enabled) return;
+      var now = mediaPart(kind, media);
+      if (stringify(now) === stringify(mediaPart(kind, before))) return;
+      mediaListeners[kind].forEach(function (callback) { tellMedia(callback, now); });
+    });
   };
+  [['status', 'wallpaperRegisterMediaStatusListener'], ['properties', 'wallpaperRegisterMediaPropertiesListener'],
+   ['thumbnail', 'wallpaperRegisterMediaThumbnailListener'], ['playback', 'wallpaperRegisterMediaPlaybackListener'],
+   ['timeline', 'wallpaperRegisterMediaTimelineListener']
+  ].forEach(function (named) {
+    var kind = named[0];
+    window[named[1]] = function (callback) {
+      if (typeof callback !== 'function') return;
+      mediaListeners[kind].push(callback);
+      later(function () { if (kind === 'status' || media.enabled) tellMedia(callback, mediaPart(kind, media)); }, 0);
+    };
+  });
   window.wallpaperMediaIntegration = Object.freeze({ PLAYBACK_STOPPED: 0, PLAYBACK_PLAYING: 1, PLAYBACK_PAUSED: 2 });
 
   // AnimeLogon's own: the parts of the wallpaper that take clicks (CSS pixels of the page).

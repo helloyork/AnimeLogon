@@ -1399,6 +1399,18 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     MediaControl mediaControl;
     DataFeed feed(g_overlay.session, settings.media);
     feed.SetMediaControl(&mediaControl);
+    // What plays, for a web wallpaper's media listeners (web::Playing): while the settings' Media
+    // switch is on and someone is signed in -- the boot screen has nobody, and gives none -- with the
+    // cover of what plays.
+    animelogon::web::Playing playing;
+    ULONGLONG playingAt = 0;
+    const bool mediaGiven = settings.media && [] (DWORD session) {
+        HANDLE token = nullptr;
+        if (!WTSQueryUserToken(session, &token)) return false;
+        CloseHandle(token);
+        return true;
+    }(g_overlay.session);
+    if (!webs.Empty() && mediaGiven) feed.ReadPictures(true, false);
     // The components' own data, read as they come up and again as the service changes it.
     StoreFeed stores;
     // The components' backends, run by the service while the screen is up.
@@ -1423,6 +1435,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     };
     animelogon::front::Screen fronts(frontOptions);
     animelogon::data::Snapshot snapshot;
+    auto giveMedia = [&] {
+        FILETIME utc{};
+        GetSystemTimeAsFileTime(&utc);
+        webs.SetMedia(playing.Json(mediaGiven, snapshot.media, snapshot.cover, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime));
+        playingAt = GetTickCount64();
+    };
     bool withComponents = false;
     // Every instance set up so far, by key; kept when the displays change, so an instance on the
     // new layout that was on the old is the same view, already laid out and in.
@@ -1597,7 +1615,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     } webInput;
     webs.SetInput(settings.componentInput);
     if (settings.componentInput) g_webs = &webs;
-    if (withComponents && feed.Poll(&snapshot)) layer.SetData(snapshot);
+    if ((withComponents || !webs.Empty()) && feed.Poll(&snapshot)) {
+        if (withComponents) layer.SetData(snapshot);
+    }
+    if (!webs.Empty()) giveMedia();
     if (withComponents) {
         presenter.SetComponentOpacity(0.0f);
         ALOG(L"components: %zu instance(s) set up", layer.size());
@@ -2132,9 +2153,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             w.mute = g_overlay.wallpaperMute;
             feed.SetWallpaper(w);
         }
-        if (!emergency && feed.Poll(&snapshot) && withComponents) {
-            layer.SetData(snapshot);
-            fronts.Data(snapshot);
+        if (!emergency && (withComponents || !webs.Empty()) && feed.Poll(&snapshot)) {
+            if (withComponents) {
+                layer.SetData(snapshot);
+                fronts.Data(snapshot);
+            }
+            if (!webs.Empty()) giveMedia();
+        } else if (!emergency && !webs.Empty() && snapshot.media.state == animelogon::data::MediaState::Playing &&
+                   GetTickCount64() - playingAt >= 1000) {
+            // Where what plays has got to, once a second while it plays.
+            giveMedia();
         }
         // What the service wrote to a component's data while the screen is up shows at once.
         if (!emergency && withComponents) {

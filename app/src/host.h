@@ -483,6 +483,7 @@ private:
                      SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
     int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
+    animelogon::web::Playing playing_;  // what plays, as web wallpapers' previews are told it
     // LockFor's session, what it was made for, and when it was last asked for and last given data:
     // let go when the preview closes, or once nothing has asked for it in a while.
     std::unique_ptr<LockSession> lock_;

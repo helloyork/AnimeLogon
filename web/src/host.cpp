@@ -12,6 +12,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
+#include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
@@ -146,6 +147,7 @@ struct Host::State {
     ULONGLONG beatAt = 0;
     unsigned long long audioRead = 0;  // sound frames taken from the ring
     LONG storageTaken = 0;  // storageSequence when the page's localStorage was last taken
+    std::string media;      // what plays, as last given
     ULONGLONG pausedAt = 0;  // when the page was paused; 0 while it is not
     bool frozen = false;     // web.exe's processes are suspended (Tend)
     bool unfreezable = false;  // suspending them failed once: the run is left as it is
@@ -499,6 +501,105 @@ void Host::SetProperties(const std::string &json) {
         s_->block->propertiesBytes = (uint32_t)json.size();
         memcpy(s_->block->properties, json.data(), json.size());
     });
+}
+
+void Host::SetMedia(const std::string &json) {
+    if (!s_ || json.size() > ipc::kMaxMedia || json == s_->media) return;
+    s_->media = json;
+    s_->Locked(&s_->block->mediaSequence, [&] {
+        s_->block->mediaBytes = (uint32_t)json.size();
+        memcpy(s_->block->media, json.data(), json.size());
+    });
+}
+
+namespace {
+
+template <typename... Args>
+std::string Printed(const char *format, Args... args) {
+    char text[64];
+    snprintf(text, sizeof(text), format, args...);
+    return text;
+}
+
+// `text` as a JSON string, quotes and all.
+std::string JsonString(const std::wstring &text) {
+    std::string out = "\"";
+    for (const char c : ToUtf8(text)) {
+        if (c == '"' || c == '\\') out += '\\', out += c;
+        else if ((unsigned char)c < 0x20) out += Printed("\\u%04x", (unsigned)(unsigned char)c);
+        else out += c;
+    }
+    return out + "\"";
+}
+
+std::string Base64(const std::vector<uint8_t> &bytes) {
+    static const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((bytes.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = (uint32_t)bytes[i] << 16 | (i + 1 < bytes.size() ? (uint32_t)bytes[i + 1] << 8 : 0) |
+                           (i + 2 < bytes.size() ? bytes[i + 2] : 0);
+        out += kDigits[n >> 18 & 63];
+        out += kDigits[n >> 12 & 63];
+        out += i + 1 < bytes.size() ? kDigits[n >> 6 & 63] : '=';
+        out += i + 2 < bytes.size() ? kDigits[n & 63] : '=';
+    }
+    return out;
+}
+
+std::string ColourHex(double r, double g, double b) {
+    auto c = [](double v) { return (unsigned)std::lround(std::clamp(v, 0.0, 255.0)); };
+    return Printed("\"#%02x%02x%02x\"", c(r), c(g), c(b));
+}
+
+}  // namespace
+
+std::string Playing::Json(bool enabled, const data::Media &media, const data::Picture &cover, unsigned long long now) {
+    if (!enabled) return R"({"enabled":false})";
+    const int state = media.state == data::MediaState::Playing ? 1 : media.state == data::MediaState::Paused ? 2 : 0;
+    // Where it has got to now: on from where it was read, at its rate, while it plays.
+    double position = media.position;
+    if (state == 1 && media.at && now > media.at) position += (double)(now - media.at) / 1e7 * media.rate;
+    if (media.duration > 0) position = std::min(position, media.duration);
+    std::string out = "{\"enabled\":true,\"state\":" + std::to_string(state);
+    out += ",\"title\":" + JsonString(media.title) + ",\"artist\":" + JsonString(media.artist);
+    out += ",\"albumTitle\":" + JsonString(media.album) + ",\"albumArtist\":" + JsonString(media.artist);
+    out += ",\"subTitle\":\"\",\"genres\":\"\",\"contentType\":\"music\"";
+    out += Printed(",\"position\":%.3f,\"duration\":%.3f", std::max(0.0, position), std::max(0.0, media.duration));
+    // The cover, made again only when it changes: a PNG at most 256 pixels a side, and its average
+    // colour with a darker, a lighter and one to write over it.
+    const uint64_t id = cover.has() ? cover.id : 0;
+    if (id != coverId_ || (id && thumbnail_.empty())) {
+        coverId_ = id;
+        thumbnail_.clear();
+        if (cover.has() && cover.bgra->size() >= (size_t)cover.width * cover.height * 4) {
+            const int side = std::max(cover.width, cover.height);
+            const double shrink = side > 256 ? 256.0 / side : 1.0;
+            const int w = std::max(1, (int)std::lround(cover.width * shrink)), h = std::max(1, (int)std::lround(cover.height * shrink));
+            std::vector<uint8_t> shrunk((size_t)w * h * 4);
+            double sum[3] = {0, 0, 0};
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const uint8_t *from = cover.bgra->data() + ((size_t)std::min(cover.height - 1, (int)(y / shrink)) * cover.width +
+                                                                std::min(cover.width - 1, (int)(x / shrink))) * 4;
+                    std::copy(from, from + 4, shrunk.data() + ((size_t)y * w + x) * 4);
+                    for (int k = 0; k < 3; ++k) sum[k] += from[k];
+                }
+            std::vector<uint8_t> png;
+            std::wstring why;
+            if (image::EncodePng(w, h, shrunk.data(), shrunk.size(), &png, &why)) {
+                const double n = (double)w * h, b = sum[0] / n, g = sum[1] / n, r = sum[2] / n;
+                const bool light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 140;
+                thumbnail_ = ",\"thumbnail\":\"data:image/png;base64," + Base64(png) + "\"";
+                thumbnail_ += ",\"primaryColor\":" + ColourHex(r, g, b) + ",\"secondaryColor\":" + ColourHex(r * .6, g * .6, b * .6);
+                thumbnail_ += ",\"tertiaryColor\":" + ColourHex(r + (255 - r) * .4, g + (255 - g) * .4, b + (255 - b) * .4);
+                thumbnail_ += ",\"textColor\":" + std::string(light ? "\"#000000\"" : "\"#ffffff\"");
+                thumbnail_ += ",\"highContrastColor\":" + std::string(light ? "\"#000000\"" : "\"#ffffff\"");
+            }
+        }
+    }
+    out += thumbnail_.empty() ? ",\"thumbnail\":\"\"" : thumbnail_;
+    return out + "}";
 }
 
 bool Host::Stored(std::string *json) {

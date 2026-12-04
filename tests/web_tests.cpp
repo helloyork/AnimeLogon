@@ -649,6 +649,72 @@ setInterval(function () { localStorage.ticks = String(ticks); }, 100);
     std::filesystem::remove_all(dir, ignored);
 }
 
+// What plays, as Wallpaper Engine's media listeners are told it: not given, only the status listener
+// hears, that it is off; given, each listener hears its part -- the words, the cover as a PNG with its
+// colours, the state, where it has got to -- and again when it changes. The page is red until it has
+// heard it all, green then, and blue once it has heard the song paused.
+TEST(WebPageIsToldWhatPlays) {
+    // The JSON itself: off, and a song a second and a half on from where it was read.
+    web::Playing playing;
+    CHECK(playing.Json(false, {}, {}, 0) == R"({"enabled":false})");
+    data::Media song;
+    song.state = data::MediaState::Playing;
+    song.title = L"Song \"One\"";
+    song.artist = L"Band";
+    song.album = L"Album";
+    song.position = 10;
+    song.duration = 200;
+    song.at = 1000000000;
+    data::Picture cover;
+    cover.width = cover.height = 300;
+    auto pixels = std::make_shared<std::vector<uint8_t>>((size_t)300 * 300 * 4, (uint8_t)200);
+    cover.bgra = pixels;
+    cover.id = data::PictureId(300, 300, pixels->data(), pixels->size());
+    const std::string json = playing.Json(true, song, cover, song.at + 15000000);
+    CHECK(json.find(R"("title":"Song \"One\"")") != std::string::npos);
+    CHECK(json.find(R"("position":11.500)") != std::string::npos && json.find(R"("state":1)") != std::string::npos);
+    CHECK(json.find(R"("thumbnail":"data:image/png;base64,)") != std::string::npos);
+    CHECK(json.find(R"("primaryColor":"#c8c8c8")") != std::string::npos && json.find(R"("textColor":"#000000")") != std::string::npos);
+
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webmedia"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
+<body><script>
+var got = { off: 0 };
+function paint() {
+  var all = got.enabled && got.title === 'Song "One"' && got.album === 'Album' && /^data:image\/png;base64,/.test(got.thumbnail || '') &&
+    got.state === 1 && got.position >= 10 && got.duration === 200 && got.off === 1;
+  document.body.style.background = !all ? '#f00' : got.paused ? '#00f' : '#0f0';
+}
+wallpaperRegisterMediaStatusListener(function (s) { if (!s.enabled) got.off++; got.enabled = s.enabled; paint(); });
+wallpaperRegisterMediaPropertiesListener(function (p) { got.title = p.title; got.album = p.albumTitle; paint(); });
+wallpaperRegisterMediaThumbnailListener(function (t) { got.thumbnail = t.thumbnail; paint(); });
+wallpaperRegisterMediaPlaybackListener(function (p) { if (p.state === 2) got.paused = true; else got.state = p.state; paint(); });
+wallpaperRegisterMediaTimelineListener(function (t) { got.position = t.position; got.duration = t.duration; paint(); });
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    host.SetMedia(playing.Json(false, {}, {}, 0));
+    CHECK(Shows(host, 0, 0, 255, 30));  // red: it has loaded, and been told only that media is off
+    host.SetMedia(json);
+    CHECK(Shows(host, 0, 255, 0, 15));
+    song.state = data::MediaState::Paused;
+    host.SetMedia(playing.Json(true, song, cover, song.at));
+    CHECK(Shows(host, 255, 0, 0, 10));
+    host.Stop();
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 // The names pages read their language by, for AnimeLogon's own.
 TEST(WebPagesAreToldTheLanguageAsWallpaperEngineNamesIt) {
     CHECK(std::string(web::PageLanguage(i18n::Lang::ZhHans)) == "zh-chs");

@@ -230,8 +230,13 @@ chosen.
   channel, of what the lock screen plays, about thirty times a second; in the settings app's previews,
   of what the computer plays. As in Wallpaper Engine the callback keeps coming while nothing plays,
   with zeros; so it does while the wallpaper's still is drawn, which hears nothing.
-- Wallpaper Engine's media listeners: `wallpaperRegisterMediaStatusListener` is told once
-  `{ enabled: false }`, and the others are never called; `window.wallpaperMediaIntegration` has the
+- Wallpaper Engine's media listeners, on the lock screen and in its preview in the settings app while
+  **Settings › Media** is on: the status listener is told `{ enabled: true }`, then the properties
+  (title, artist, album), the thumbnail (the cover as a PNG `data:` URL, at most 256 pixels a side,
+  with colours taken from it), the playback state and the timeline (position and duration in seconds,
+  about once a second while it plays), each once as it registers and again when it changes. On the
+  boot screen, in the theme page's preview and while the switch is off, the status listener is told
+  `{ enabled: false }` and the others are not called. `window.wallpaperMediaIntegration` has the
   `PLAYBACK_STOPPED`, `PLAYBACK_PLAYING` and `PLAYBACK_PAUSED` constants. Folder settings and
   `wallpaperRequestRandomFileForProperty` do nothing.
 - The pointer: moves while the lock screen's content takes input, and the left button, held down

@@ -75,6 +75,11 @@ public:
     // what is heard, at most about thirty times a second.
     bool Listens() const;
     void Hear(const animelogon::spectrum::Frame &frame);
+    // What plays, for the pages' media listeners (web::Playing), given to each page and to those that
+    // start later.
+    void SetMedia(const std::string &json);
+    // No web wallpaper is shown.
+    bool Empty() const { return runs_.empty(); }
 
     // Pointer input, `at` in desktop pixels; nothing unless SetInput turned it on. Move gives the page
     // under `at` the pointer and every other page a leave; null: it has gone.
@@ -129,5 +134,6 @@ private:
     bool input_ = false;
     int held_ = -1;  // the run a press went to, until its release
     animelogon::web::Hearing hearing_;
+    std::string media_ = R"({"enabled":false})";  // what plays, as last given
     bool swept_ = false;  // the runs' directories left from an overlay that did not end its own
 };

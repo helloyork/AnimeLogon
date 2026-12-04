@@ -1646,6 +1646,17 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     // A page that listens to what plays hears what this computer plays, as the spectra in the
     // previews do and as the logon screen gives it what it hears.
     if (!entry->failed && entry->web->Listens()) entry->web->Listen(spectra_.Heard());
+    // What plays, for its media listeners: in the lock-screen preview (`for=lock`) as the logon
+    // screen tells it, while the settings' Media switch is on; not given in the theme page's.
+    if (!entry->failed) {
+        data::Picture cover;
+        bool read = true;
+        const bool lock = Param(query, L"for") == L"lock" && library_.settings().media;
+        const data::Media media = lock ? previewMedia_.Get(true, &read, &cover) : data::Media{};
+        FILETIME utc{};
+        GetSystemTimeAsFileTime(&utc);
+        entry->web->SetMedia(playing_.Json(lock, media, cover, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime));
+    }
     // Its sound, when the theme's music is the wallpaper's own: at the theme's music volume under the
     // settings' volumes, whether or not the logon screen's sound is on, which the preview's own switch
     // stands in for. Once the lock-screen preview has been woken (`woke`) it stops, as the logon

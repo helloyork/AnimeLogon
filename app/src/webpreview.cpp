@@ -142,6 +142,10 @@ void WebPreview::Quiet() { sound_.reset(); }
 
 bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
 
+void WebPreview::SetMedia(const std::string &json) {
+    if (host_) host_->SetMedia(json);
+}
+
 bool WebPreview::Still(std::vector<uint8_t> *bitmap, std::wstring *why) const {
     if (!host_ || failed_ || host_->Frames() <= 0) return false;
     *bitmap = host_->Bitmap(why);

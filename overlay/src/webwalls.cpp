@@ -150,6 +150,7 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
             continue;
         }
         r.host = std::move(host);
+        r.host->SetMedia(media_);
         r.started = GetTickCount64();
         ALOG(L"web: %s starts at %dx%d, %.2f pixels a CSS pixel, in %llu ms", r.id.c_str(), r.width, r.height, r.scale,
              r.started - began);
@@ -306,6 +307,12 @@ void WebWalls::Hear(const spectrum::Frame &frame) {
     if (!hearing_.Hear(frame, GetTickCount64(), levels)) return;
     for (Run &r : runs_)
         if (r.host && r.active && !r.failed && r.host->Listens()) r.host->Spectrum(levels);
+}
+
+void WebWalls::SetMedia(const std::string &json) {
+    media_ = json;
+    for (Run &r : runs_)
+        if (r.host && r.active && !r.failed) r.host->SetMedia(json);
 }
 
 int WebWalls::At(POINT at, float *x, float *y) const {
