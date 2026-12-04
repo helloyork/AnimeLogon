@@ -399,8 +399,8 @@ void Tend() {
         // The audio levels at most thirty times a second. Wallpaper Engine calls a page's audio
         // listener that often whether anything plays or not, with zeros in silence, and pages count
         // on it: one that was never called can take it for music playing and draw nothing until it
-        // is. So where the parent gives no levels (the settings app's previews, the stills drawn at
-        // import and on the desktop) or has stopped giving them a while, a listening page hears
+        // is. So where the parent gives no levels (the stills drawn at import and on the desktop) or
+        // has stopped giving them a while (a preview no longer looked at), a listening page hears
         // silence.
         float levels[ipc::kSpectrumBands];
         bool give = false;

@@ -220,10 +220,10 @@ chosen.
   the frame rate the lock screen asks for; `setPaused(paused)`, while the display is dark or the
   person's performance settings hold the wallpaper still.
 - `window.wallpaperRegisterAudioListener(callback)`: 128 levels from 0 to 1, the first 64 the left
-  channel, of what the lock screen plays, about thirty times a second. As in Wallpaper Engine the
-  callback keeps coming while nothing plays, with zeros; so it does in the settings app's previews
-  and while the wallpaper's still is drawn, which hear nothing. Wallpaper Engine's media listeners and
-  `wallpaperRequestRandomFileForProperty` do nothing.
+  channel, of what the lock screen plays, about thirty times a second; in the settings app's previews,
+  of what the computer plays. As in Wallpaper Engine the callback keeps coming while nothing plays,
+  with zeros; so it does while the wallpaper's still is drawn, which hears nothing. Wallpaper
+  Engine's media listeners and `wallpaperRequestRandomFileForProperty` do nothing.
 - `window.animelogon.setClickableRegions([{ x, y, width, height }, …])`, AnimeLogon's own: up to 32
   rectangles, in CSS pixels, where the page takes clicks while its theme is interactive. Without
   them, the whole page takes clicks; anywhere else a click wakes the lock screen. A key always wakes

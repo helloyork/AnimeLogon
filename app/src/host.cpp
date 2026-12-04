@@ -1634,6 +1634,9 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         entry->failed = true;
         ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
     }
+    // A page that listens to what plays hears what this computer plays, as the spectra in the
+    // previews do and as the logon screen gives it what it hears.
+    if (!entry->failed && entry->web->Listens()) entry->web->Listen(spectra_.Heard());
     // Its sound, when the theme's music is the wallpaper's own: at the theme's music volume under the
     // settings' volumes, whether or not the logon screen's sound is on, which the preview's own switch
     // stands in for.

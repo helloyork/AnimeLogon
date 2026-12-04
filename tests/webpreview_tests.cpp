@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +53,60 @@ bool Middle(const std::vector<uint8_t> &bmp, uint8_t *bgr) {
     const size_t at = bitmap::kHeaderBytes + ((size_t)(height / 2) * width + width / 2) * 4;
     bgr[0] = bmp[at], bgr[1] = bmp[at + 1], bgr[2] = bmp[at + 2];
     return true;
+}
+
+// Whether a preview can run here: the CEF runtime beside web.exe, readable from the container, and a
+// graphics card to share frames on; otherwise says why the test is skipped.
+bool PreviewReady() {
+    const std::wstring program = web::Program();
+    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
+        return false;
+    }
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC description{};
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, nullptr, nullptr)) ||
+        FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+        std::printf("  skipped: no graphics card to share frames on\n");
+        return false;
+    }
+    CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    return true;
+}
+
+// Waits for the middle of the preview's page to be near `b g r`, taking each new frame, for at most
+// 20 seconds; `between` runs between two looks. Says how long it took, or what it saw instead.
+bool Until(app::WebPreview &preview, uint8_t b, uint8_t g, uint8_t r, const char *what, const std::function<void()> &between = {}) {
+    const ULONGLONG start = GetTickCount64();
+    uint8_t at[3] = {};
+    std::wstring why;
+    while (GetTickCount64() - start < 20000) {
+        std::vector<uint8_t> bmp;
+        bool fresh = false;
+        if (preview.Failed(&why)) break;
+        if (preview.Frame(&bmp, &fresh, &why) && fresh && Middle(bmp, at) && std::abs(at[0] - b) < 24 && std::abs(at[1] - g) < 24 &&
+            std::abs(at[2] - r) < 24) {
+            std::printf("  %s after %llu ms\n", what, GetTickCount64() - start);
+            return true;
+        }
+        if (between) between();
+        Sleep(20);
+    }
+    std::printf("  no %s: the middle is %u,%u,%u (B,G,R)%s%ls\n", what, at[0], at[1], at[2], why.empty() ? "" : "; ", why.c_str());
+    return false;
+}
+
+// A preview's folder goes once web.exe, which ends on a thread of its own, has let go of the pack.
+void RemoveWhenFree(const std::wstring &dir) {
+    for (int i = 0; i < 100 && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; ++i) {
+        secure::RemoveTree(dir);
+        Sleep(50);
+    }
 }
 
 }  // namespace
@@ -172,26 +227,7 @@ window.wallpaperPropertyListener = { applyUserProperties: function (p) {
 }
 
 TEST(WebPreviewShowsThePageWithTheThemesValuesAndPointer) {
-    const std::wstring program = web::Program();
-    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
-    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
-        return;
-    }
-    {
-        ComPtr<ID3D11Device> device;
-        ComPtr<IDXGIDevice> dxgi;
-        ComPtr<IDXGIAdapter> adapter;
-        DXGI_ADAPTER_DESC description{};
-        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                     D3D11_SDK_VERSION, &device, nullptr, nullptr)) ||
-            FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
-            (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
-            std::printf("  skipped: no graphics card to share frames on\n");
-            return;
-        }
-    }
-    CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    if (!PreviewReady()) return;
     wchar_t temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
     const std::wstring dir = std::wstring(temp) + L"webpreview-" + std::to_wstring(GetCurrentProcessId()), folder = dir + L"\\page";
@@ -215,53 +251,76 @@ window.animelogon.setClickableRegions([{x: 0, y: 0, width: 80, height: 45}]);
                     "<toggle id=\"other\" name=\"other\" label=\"Other\" default=\"false\"/></web-settings>",
                     &d, &why));
 
-    // Ending it happens on a thread of its own: its folder goes once web.exe has let go of the pack.
-    auto remove = [&] {
-        for (int i = 0; i < 100 && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; ++i) {
-            secure::RemoveTree(dir);
-            Sleep(50);
-        }
-    };
     auto owned = std::make_unique<app::WebPreview>();
     app::WebPreview &preview = *owned;
     CHECK(preview.Open(w, d, {}, 320, 180, 1.0f, &why));
     if (!preview.open()) {
         std::printf("  %ls\n", why.c_str());
         owned.reset();
-        remove();
+        RemoveWhenFree(dir);
         return;
     }
-    // Waits for the middle of the page to be near `b g r`, taking each new frame; how long it took.
-    auto until = [&](uint8_t b, uint8_t g, uint8_t r, const char *what) {
-        const ULONGLONG start = GetTickCount64();
-        uint8_t at[3] = {};
-        while (GetTickCount64() - start < 20000) {
-            std::vector<uint8_t> bmp;
-            bool fresh = false;
-            if (preview.Failed(&why)) break;
-            if (preview.Frame(&bmp, &fresh, &why) && fresh && Middle(bmp, at) && std::abs(at[0] - b) < 24 &&
-                std::abs(at[1] - g) < 24 && std::abs(at[2] - r) < 24) {
-                std::printf("  %s after %llu ms\n", what, GetTickCount64() - start);
-                return true;
-            }
-            Sleep(20);
-        }
-        std::printf("  no %s: the middle is %u,%u,%u (B,G,R)%s%ls\n", what, at[0], at[1], at[2], why.empty() ? "" : "; ", why.c_str());
-        return false;
-    };
     // The theme's default at first; a changed value, given alone; a press where the page takes clicks.
-    CHECK(until(255, 0, 0, "the default tint"));
+    CHECK(Until(preview, 255, 0, 0, "the default tint"));
     preview.SetValues({{L"tint", L"#FFFF00"}});
-    CHECK(until(0, 255, 255, "the new tint"));
+    CHECK(Until(preview, 0, 255, 255, "the new tint"));
     const std::vector<float> regions = preview.Regions();
     CHECK(regions.size() == 4 && std::abs(regions[0]) < 0.01f && std::abs(regions[2] - 0.25f) < 0.01f &&
           std::abs(regions[3] - 0.25f) < 0.01f);
     preview.Point(0.1f, 0.1f, false);
     preview.Point(0.1f, 0.1f, true);
     preview.Point(0.1f, 0.1f, false);
-    CHECK(until(0, 0xcc, 0, "the press"));
+    CHECK(Until(preview, 0, 0xcc, 0, "the press"));
     CHECK(!preview.Failed(&why));
     preview.Point(-1, -1, false);
     owned.reset();
-    remove();
+    RemoveWhenFree(dir);
+}
+
+// A page that listens to what plays hears what the preview is given (Listen) -- in the settings app,
+// what this computer plays -- one channel in both halves of its levels, and silence while it is given
+// nothing. The page is red until it hears anything, green for silence, blue for a sound.
+TEST(WebPreviewPageHearsWhatItIsGiven) {
+    if (!PreviewReady()) return;
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"webpreview-hears-" + std::to_wstring(GetCurrentProcessId()), folder = dir + L"\\page";
+    CHECK(Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
+<body><script>
+wallpaperRegisterAudioListener(function (levels) {
+  var silent = levels.every(function (v) { return v === 0; }), mirrored = true, loud = false;
+  for (var i = 0; i < 64; ++i) { mirrored = mirrored && levels[i] === levels[i + 64]; loud = loud || levels[i] > 0.1; }
+  document.body.style.background = levels.length !== 128 ? '#ff0' : silent ? '#0f0' : mirrored && loud ? '#00f' : '#f0f';
+});
+</script></body></html>)"));
+    std::wstring why;
+    WallpaperInfo w;
+    w.kind = WallpaperKind::Web;
+    w.webPakPath = dir + L"\\web.pak";
+    w.webEntry = L"index.html";
+    CHECK(webpak::Pack(folder, w.webPakPath, nullptr, &why));
+    auto owned = std::make_unique<app::WebPreview>();
+    app::WebPreview &preview = *owned;
+    CHECK(preview.Open(w, ws::Document{}, {}, 320, 180, 1.0f, &why));
+    if (!preview.open()) {
+        std::printf("  %ls\n", why.c_str());
+        owned.reset();
+        RemoveWhenFree(dir);
+        return;
+    }
+    // Given nothing: silence.
+    CHECK(Until(preview, 0, 255, 0, "silence"));
+    CHECK(preview.Listens());
+    // Given a sound as it goes on, frame after frame: the page hears it.
+    spectrum::Frame frame = spectrum::Sample();
+    auto play = [&] {
+        frame.seconds = GetTickCount64() / 1000.0;
+        preview.Listen(frame);
+    };
+    CHECK(Until(preview, 255, 0, 0, "the sound", play));
+    // No longer given anything: silence again.
+    CHECK(Until(preview, 0, 255, 0, "silence after it"));
+    CHECK(!preview.Failed(&why));
+    owned.reset();
+    RemoveWhenFree(dir);
 }

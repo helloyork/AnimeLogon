@@ -116,6 +116,13 @@ bool WebPreview::Hear(float volume, std::wstring *why) {
 // Stops the page's sound; the thread that fed it is gone before this returns, so web.exe's host may go.
 void WebPreview::Quiet() { sound_.reset(); }
 
+bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
+
+void WebPreview::Listen(const spectrum::Frame &frame) {
+    float levels[web::kSpectrumBands];
+    if (Listens() && hearing_.Hear(frame, GetTickCount64(), levels)) host_->Spectrum(levels);
+}
+
 bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &document, const ws::Values &values, int width,
                       int height, float scale, std::wstring *why) {
     Close();
@@ -173,6 +180,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
 
 void WebPreview::Close() {
     Quiet();
+    hearing_ = web::Hearing();  // a page opened next hears from silence up
     if (!host_ && scratch_.empty()) return;
     // Ending web.exe waits for its processes; the window does not.
     std::thread([host = std::move(host_), device = std::move(device_), scratch = std::move(scratch_)]() mutable {

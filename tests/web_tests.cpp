@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -201,6 +202,35 @@ TEST(WebExeWarmsItsRuntimeAndEnds) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     CloseHandle(job);
+}
+
+// What a page hears of a sound, on the logon screen and in the settings app's previews alike: one
+// channel's bands in both halves of its levels, rising as a spectrum's bands rise, given at most about
+// thirty times a second.
+TEST(WebPageHearsOneChannelInBothHalvesAtMostThirtyTimesASecond) {
+    web::Hearing hearing;
+    float levels[web::kSpectrumBands];
+    spectrum::Frame frame = spectrum::Sample();
+    // The first frame starts the bands: nothing has risen yet, and that is given at once.
+    frame.seconds = 10.0;
+    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
+    CHECK(hearing.Hear(frame, 1000, levels));
+    CHECK(std::all_of(levels, levels + web::kSpectrumBands, [](float v) { return v >= 0.0f && v < 0.05f; }));
+    // Followed but not given within 33 ms of the last given.
+    frame.seconds = 10.02;
+    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
+    CHECK(!hearing.Hear(frame, 1032, levels));
+    CHECK(levels[0] == -1.0f);
+    // Given after: risen toward the sound, the right half as the left.
+    frame.seconds = 10.2;
+    CHECK(hearing.Hear(frame, 1033, levels));
+    bool risen = false, mirrored = true, inRange = true;
+    for (size_t i = 0; i < web::kSpectrumBands / 2; ++i) {
+        risen = risen || levels[i] > 0.1f;
+        mirrored = mirrored && levels[i] == levels[i + web::kSpectrumBands / 2];
+        inRange = inRange && levels[i] >= 0.0f && levels[i] <= 1.0f;
+    }
+    CHECK(risen && mirrored && inRange);
 }
 
 // The sound ring as the parent reads it, whatever web.exe says it has written: web.exe runs pages,

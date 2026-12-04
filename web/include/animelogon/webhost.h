@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/spectrum.h"
 #include "animelogon/websettings.h"
 
 namespace animelogon::web {
@@ -120,6 +121,22 @@ public:
 private:
     struct State;
     std::unique_ptr<State> s_;
+};
+
+// What a page's audio listener is given of a sound heard (Host::Spectrum): one channel's bands,
+// followed as the lock screen's spectra follow theirs, in both halves of the kSpectrumBands levels.
+// The logon screen gives it what the lock screen hears, the settings app's previews what this
+// computer plays, so that a page moves alike in both.
+class Hearing {
+public:
+    // Follows `frame`; true, with the levels in `levels` (kSpectrumBands of them), when they are to be
+    // given now: at most about thirty times a second, as Wallpaper Engine calls a page's listener.
+    bool Hear(const spectrum::Frame &frame, unsigned long long now, float *levels);
+
+private:
+    spectrum::Bands bands_;
+    unsigned long long givenAt_ = 0;
+    bool given_ = false;
 };
 
 // Takes sound from a ring of `ringFrames` interleaved stereo frames that web.exe writes into: what it

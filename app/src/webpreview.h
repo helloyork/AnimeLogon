@@ -54,6 +54,11 @@ public:
     // Plays the page's sound on the default output at `volume`, 0..1 (the lock-screen preview's, as the
     // logon screen would play it); 0 stops it. False, saying why, when there is no output to play on.
     bool Hear(float volume, std::wstring *why);
+    // Whether the page listens to what plays (Wallpaper Engine's audio listener); then Listen gives it
+    // the levels of `frame`, what this computer plays (livespectrum.h), at most about thirty times a
+    // second, as the logon screen gives it what it hears. While it is given nothing it hears silence.
+    bool Listens() const;
+    void Listen(const animelogon::spectrum::Frame &frame);
     bool open() const { return host_ != nullptr; }
 
 private:
@@ -65,6 +70,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::unique_ptr<animelogon::web::Host> host_;
     std::unique_ptr<Sound> sound_;  // while the page's sound plays; ends before host_ does
+    animelogon::web::Hearing hearing_;
     std::wstring scratch_;
     animelogon::websettings::Document document_;
     animelogon::websettings::Values values_;

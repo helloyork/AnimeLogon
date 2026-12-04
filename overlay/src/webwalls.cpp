@@ -284,16 +284,8 @@ bool WebWalls::Listens() const {
 }
 
 void WebWalls::Hear(const spectrum::Frame &frame) {
-    spectrum::Shape shape;
-    shape.bands = (int)web::kSpectrumBands / 2;
-    bands_.Follow(frame, shape);
-    const ULONGLONG now = GetTickCount64();
-    if (now - heardAt_ < 33) return;
-    heardAt_ = now;
-    // What is heard is one channel: both of the page's halves get it.
-    float levels[web::kSpectrumBands]{};
-    const std::vector<float> &l = bands_.levels();
-    for (size_t i = 0; i < web::kSpectrumBands / 2 && i < l.size(); ++i) levels[i] = levels[i + web::kSpectrumBands / 2] = l[i];
+    float levels[web::kSpectrumBands];
+    if (!hearing_.Hear(frame, GetTickCount64(), levels)) return;
     for (Run &r : runs_)
         if (r.host && r.active && !r.failed && r.host->Listens()) r.host->Spectrum(levels);
 }

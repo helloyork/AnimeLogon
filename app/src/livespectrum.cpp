@@ -64,14 +64,7 @@ bool LiveSpectrum::Frame(const std::wstring &stream, const theme::Theme &theme, 
     r.panels.assign(1, std::move(alone));
 
     const ULONGLONG now = GetTickCount64();
-    asked_ = now;
-    if (!capture_.Listening()) capture_.Start();  // this person's default output
-    if (now - analysed_ >= kAnalyseMs) {
-        float rate = 0.0f;
-        if (capture_.Latest(&samples_, &rate)) analyzer_.Run(samples_.data(), samples_.size(), rate, now / 1000.0, &heard_);
-        else heard_ = {{}, 0.0f, false, now / 1000.0};  // not open yet: silence
-        analysed_ = now;
-    }
+    Heard();
 
     // Another component, other values or another size start the bands afresh; so do other clock
     // settings, which a format 2 panel's words were written with.
@@ -85,6 +78,19 @@ bool LiveSpectrum::Frame(const std::wstring &stream, const theme::Theme &theme, 
     if (!entry.view) entry.view = std::make_unique<LivePreview>();
     entry.used = now;
     return entry.view->Draw(signature, r, library_.settings().clock, UserFormat(), data, width, height, heard_, out, where);
+}
+
+const spectrum::Frame &LiveSpectrum::Heard() {
+    const ULONGLONG now = GetTickCount64();
+    asked_ = now;
+    if (!capture_.Listening()) capture_.Start();  // this person's default output
+    if (now - analysed_ >= kAnalyseMs) {
+        float rate = 0.0f;
+        if (capture_.Latest(&samples_, &rate)) analyzer_.Run(samples_.data(), samples_.size(), rate, now / 1000.0, &heard_);
+        else heard_ = {{}, 0.0f, false, now / 1000.0};  // not open yet: silence
+        analysed_ = now;
+    }
+    return heard_;
 }
 
 void LiveSpectrum::Idle() {

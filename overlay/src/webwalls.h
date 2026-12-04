@@ -126,7 +126,6 @@ private:
     bool live_ = false;
     bool input_ = false;
     int held_ = -1;  // the run a press went to, until its release
-    animelogon::spectrum::Bands bands_;
-    ULONGLONG heardAt_ = 0;
+    animelogon::web::Hearing hearing_;
     bool swept_ = false;  // the runs' directories left from an overlay that did not end its own
 };

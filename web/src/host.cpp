@@ -402,6 +402,19 @@ void Host::Discard() {
 int Host::Rate() const { return s_ ? s_->block->audioRate : 0; }
 bool Host::Listens() const { return s_ && s_->block->listens; }
 
+bool Hearing::Hear(const spectrum::Frame &frame, unsigned long long now, float *levels) {
+    spectrum::Shape shape;
+    shape.bands = (int)kSpectrumBands / 2;
+    bands_.Follow(frame, shape);
+    if (given_ && now - givenAt_ < 33) return false;
+    given_ = true;
+    givenAt_ = now;
+    // What is heard is one channel: both of the page's halves get it.
+    const std::vector<float> &l = bands_.levels();
+    for (size_t i = 0; i < kSpectrumBands / 2; ++i) levels[i] = levels[i + kSpectrumBands / 2] = i < l.size() ? l[i] : 0.0f;
+    return true;
+}
+
 bool HasContent(const std::vector<uint8_t> &bmp, int width, int height) {
     if (width <= 0 || height <= 0 || bmp.size() < bitmap::kHeaderBytes + (size_t)width * height * 4) return false;
     const uint8_t *px = bmp.data() + bitmap::kHeaderBytes;
