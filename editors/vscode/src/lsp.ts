@@ -1,0 +1,265 @@
+// The client of the language server: `alc lsp`, which hands its stdin and stdout to the language
+// server of the AnimeLogon installed on the machine (parser lsp). The documents of AnimeLogon projects
+// are told to it as they are opened, typed into and closed; it answers with problems as you type,
+// completion, descriptions on hover, definitions and an outline, which become VS Code's own.
+//
+// A parser without a language server (AnimeLogon 1.1.0's) makes `alc lsp` say so and end with 3:
+// start() then says why, and the extension checks on save with `alc check` as before.
+import { ChildProcess, spawn } from 'child_process';
+import * as vscode from 'vscode';
+import { frame, servesFile, unframe } from './lspwire';
+
+interface Pending {
+  resolve: (result: any) => void;
+  reject: (error: Error) => void;
+}
+
+const severities = [
+  vscode.DiagnosticSeverity.Error,
+  vscode.DiagnosticSeverity.Warning,
+  vscode.DiagnosticSeverity.Information,
+  vscode.DiagnosticSeverity.Hint,
+];
+
+function rangeOf(r: any): vscode.Range {
+  return new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+}
+
+function markdown(value: string | undefined): vscode.MarkdownString | undefined {
+  return value ? new vscode.MarkdownString(value) : undefined;
+}
+
+// The protocol numbers its kinds from 1; VS Code's enums from 0, in the same order.
+function symbolOf(s: any): vscode.DocumentSymbol {
+  const symbol = new vscode.DocumentSymbol(s.name, s.detail ?? '', (s.kind - 1) as vscode.SymbolKind, rangeOf(s.range), rangeOf(s.selectionRange));
+  symbol.children = (s.children ?? []).map(symbolOf);
+  return symbol;
+}
+
+export class LanguageClient implements vscode.Disposable {
+  private child?: ChildProcess;
+  private buffer: Buffer = Buffer.alloc(0);
+  private nextId = 1;
+  private readonly pending = new Map<number, Pending>();
+  private readonly problems: vscode.DiagnosticCollection;
+  private readonly registrations: vscode.Disposable[] = [];
+  private stderr = '';
+  private running = false;
+
+  /** `onEnd` is told when the server ends without being asked to (a crash, alc replaced). */
+  constructor(
+    private readonly program: string,
+    private readonly env: NodeJS.ProcessEnv,
+    private readonly output: vscode.OutputChannel,
+    private readonly onEnd: (why: string) => void,
+  ) {
+    this.problems = vscode.languages.createDiagnosticCollection('animelogon-lsp');
+  }
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  /** Whether the server looks after `doc`'s problems (so a check on save is not needed for it). */
+  serves(doc: vscode.TextDocument): boolean {
+    return this.running && doc.uri.scheme === 'file' && servesFile(doc.uri.fsPath, doc.languageId);
+  }
+
+  /** Starts the server. Undefined when it runs; otherwise why it does not (alc's own words). */
+  async start(): Promise<string | undefined> {
+    const child = spawn(this.program, ['lsp'], { env: this.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.child = child;
+    const ended = new Promise<string>((resolve) => {
+      child.on('error', (e) => resolve(`${this.program} could not be started: ${e.message}`));
+      child.on('exit', (code) => resolve(this.stderr.trim() || `alc lsp ended (${code})`));
+    });
+    child.stdout!.on('data', (bytes: Buffer) => this.receive(bytes));
+    child.stderr!.on('data', (bytes: Buffer) => {
+      const text = bytes.toString('utf8');
+      this.stderr += text;
+      this.output.append(text);
+    });
+    const initialized = this.request('initialize', {
+      processId: process.pid,
+      clientInfo: { name: 'AnimeLogon Components for VS Code' },
+      rootUri: null,
+      capabilities: { textDocument: { publishDiagnostics: {}, completion: {}, hover: {}, definition: {}, documentSymbol: { hierarchicalDocumentSymbolSupport: true } } },
+    });
+    const first = await Promise.race([initialized.then((r) => ({ r })), ended.then((why) => ({ why }))]);
+    if ('why' in first) {
+      this.child = undefined;
+      return first.why;
+    }
+    this.running = true;
+    void ended.then((why) => this.ended(why));
+    this.notify('initialized', {});
+    const info = first.r?.serverInfo;
+    if (info) this.output.appendLine(`Language server: ${info.name} ${info.version ?? ''}`.trim());
+    this.registerProviders(first.r?.capabilities ?? {});
+    for (const doc of vscode.workspace.textDocuments) this.opened(doc);
+    return undefined;
+  }
+
+  private registerProviders(capabilities: any): void {
+    const selector: vscode.DocumentSelector = [{ scheme: 'file', language: 'animelogon-component' }, { scheme: 'file', pattern: '**/*.alc' }];
+    const position = (doc: vscode.TextDocument, at: vscode.Position) => ({
+      textDocument: { uri: doc.uri.toString() },
+      position: { line: at.line, character: at.character },
+    });
+    const triggers: string[] = capabilities.completionProvider?.triggerCharacters ?? [];
+    this.registrations.push(
+      vscode.workspace.onDidOpenTextDocument((d) => this.opened(d)),
+      vscode.workspace.onDidChangeTextDocument((e) => {
+        if (!this.serves(e.document) || e.contentChanges.length === 0) return;
+        this.notify('textDocument/didChange', {
+          textDocument: { uri: e.document.uri.toString(), version: e.document.version },
+          contentChanges: [{ text: e.document.getText() }],
+        });
+      }),
+      vscode.workspace.onDidSaveTextDocument((d) => {
+        if (this.serves(d)) this.notify('textDocument/didSave', { textDocument: { uri: d.uri.toString() } });
+      }),
+      vscode.workspace.onDidCloseTextDocument((d) => {
+        if (this.serves(d)) this.notify('textDocument/didClose', { textDocument: { uri: d.uri.toString() } });
+      }),
+      vscode.languages.registerCompletionItemProvider(
+        selector,
+        {
+          provideCompletionItems: async (doc, at, _token, context) => {
+            const result = await this.request('textDocument/completion', {
+              ...position(doc, at),
+              context: { triggerKind: context.triggerKind + 1, triggerCharacter: context.triggerCharacter },
+            }).catch(() => null);
+            const items: any[] = Array.isArray(result) ? result : result?.items ?? [];
+            return items.map((i) => {
+              const item = new vscode.CompletionItem(i.label, ((i.kind ?? 1) - 1) as vscode.CompletionItemKind);
+              item.detail = i.detail;
+              item.documentation = markdown(i.documentation?.value);
+              item.sortText = i.sortText;
+              if (i.textEdit) {
+                item.range = rangeOf(i.textEdit.range);
+                item.insertText = i.textEdit.newText;
+              }
+              return item;
+            });
+          },
+        },
+        ...triggers,
+      ),
+      vscode.languages.registerHoverProvider(selector, {
+        provideHover: async (doc, at) => {
+          const h = await this.request('textDocument/hover', position(doc, at)).catch(() => null);
+          if (!h?.contents?.value) return undefined;
+          return new vscode.Hover(new vscode.MarkdownString(h.contents.value), h.range ? rangeOf(h.range) : undefined);
+        },
+      }),
+      vscode.languages.registerDefinitionProvider(selector, {
+        provideDefinition: async (doc, at) => {
+          const r = await this.request('textDocument/definition', position(doc, at)).catch(() => null);
+          const list: any[] = !r ? [] : Array.isArray(r) ? r : [r];
+          return list.map((l) => new vscode.Location(vscode.Uri.parse(l.uri), rangeOf(l.range)));
+        },
+      }),
+      vscode.languages.registerDocumentSymbolProvider(selector, {
+        provideDocumentSymbols: async (doc) => {
+          const r = await this.request('textDocument/documentSymbol', { textDocument: { uri: doc.uri.toString() } }).catch(() => null);
+          return Array.isArray(r) ? r.map(symbolOf) : [];
+        },
+      }),
+    );
+  }
+
+  private opened(doc: vscode.TextDocument): void {
+    if (!this.serves(doc)) return;
+    this.notify('textDocument/didOpen', {
+      textDocument: { uri: doc.uri.toString(), languageId: doc.languageId, version: doc.version, text: doc.getText() },
+    });
+  }
+
+  private receive(bytes: Buffer): void {
+    const { messages, rest, bad } = unframe(Buffer.concat([this.buffer, bytes]));
+    this.buffer = rest;
+    for (const m of messages) this.handle(m as any);
+    if (bad) {
+      this.output.appendLine('The language server sent what is not a message; it is stopped.');
+      this.child?.kill();
+    }
+  }
+
+  private handle(m: any): void {
+    if (m.id !== undefined && (m.result !== undefined || m.error !== undefined) && m.method === undefined) {
+      const p = this.pending.get(m.id);
+      this.pending.delete(m.id);
+      if (!p) return;
+      if (m.error) p.reject(new Error(m.error.message));
+      else p.resolve(m.result);
+      return;
+    }
+    if (m.method === 'textDocument/publishDiagnostics') {
+      const uri = vscode.Uri.parse(m.params.uri);
+      this.problems.set(
+        uri,
+        (m.params.diagnostics ?? []).map((d: any) => {
+          const diagnostic = new vscode.Diagnostic(rangeOf(d.range), d.message, severities[(d.severity ?? 1) - 1] ?? vscode.DiagnosticSeverity.Error);
+          diagnostic.source = d.source ?? 'AnimeLogon';
+          return diagnostic;
+        }),
+      );
+    }
+  }
+
+  private send(message: unknown): void {
+    this.child?.stdin?.write(frame(message));
+  }
+
+  private request(method: string, params: unknown): Promise<any> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      if (!this.child) return reject(new Error('the language server is not running'));
+      this.pending.set(id, { resolve, reject });
+      this.send({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
+  private notify(method: string, params: unknown): void {
+    this.send({ jsonrpc: '2.0', method, params });
+  }
+
+  private ended(why: string): void {
+    const asked = !this.running;
+    this.running = false;
+    for (const [, p] of this.pending) p.reject(new Error('the language server ended'));
+    this.pending.clear();
+    this.clear();
+    if (!asked) this.onEnd(why);
+  }
+
+  private clear(): void {
+    for (const r of this.registrations) r.dispose();
+    this.registrations.length = 0;
+    this.problems.clear();
+  }
+
+  /** Asks the server to end, and ends it if it does not within a few seconds. */
+  async stop(): Promise<void> {
+    const child = this.child;
+    if (!child) return;
+    this.running = false;
+    this.clear();
+    const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    try {
+      await Promise.race([this.request('shutdown', null), new Promise((r) => setTimeout(r, 2000))]);
+      this.notify('exit', null);
+    } catch {
+      // Ended already.
+    }
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
+    if (child.exitCode === null) child.kill();
+    this.child = undefined;
+  }
+
+  dispose(): void {
+    void this.stop();
+    this.problems.dispose();
+  }
+}

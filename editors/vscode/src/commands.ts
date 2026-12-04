@@ -3,6 +3,7 @@
 // finds one (projects.ts, projectFor).
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { restartLanguageServer } from './languageServer';
 import { alcEnvironment, extensionDir, failed, findAlc, firstLine, mirror, NO_ALC, offerInstall, output, programFor, run } from './alc';
 import { pluginsUnreadable, requestCheck, scheduler, show } from './checks';
 import { isFile, key, projectOf } from './disk';
@@ -68,6 +69,7 @@ export async function updateCommandRun(): Promise<void> {
 
 /** After alc was installed or updated, or its settings changed: the status bar and the open projects again. */
 export function lookAgain(): void {
+  void restartLanguageServer();
   void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri));
   for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
 }

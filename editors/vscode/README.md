@@ -40,6 +40,24 @@ Eclipse's, Cordova's) is not taken for AnimeLogon's.
   `{#if}`/`{#each}`/`{#key}` blocks, directives such as `style:color={…}` and `on:click={…}`, the
   CSS in `<style>` and the Lua in `<script>`; snippets for the declarations and blocks; folding by
   element and block. Every `.alc` file is this language.
+- **The language server** of the installed AnimeLogon (`alc lsp`, from AnimeLogon 1.2 on), while
+  `.alc` files are edited:
+  - problems as you type, without saving, on the word or tag they are about (the readers stop at
+    the first error: one at a time);
+  - completion of element names for where they are written (the markup, `<settings>`, `<feed>`,
+    `<store>`, `<permissions>`...), a setting's attributes, a panel's, class names from the style
+    sheet, assets for `src`, the objects of runtime data and their fields after `{`, the ids of
+    settings, Feed modules and the store after `Settings.`, `Feed.` and `Store.`, built-in methods,
+    CSS properties and their keywords;
+  - descriptions on hover, taken from the component reference: elements, fields, methods (with what
+    each needs declared), CSS properties, and a setting's kind, label and default;
+  - Go to Definition from `Settings.<id>` (and Feed modules, the store, variables) to its declaration,
+    from a class to its rule, and from `src`, `preview` and `<import file>` to the file;
+  - an outline: the settings tree, the declarations, the panels and the style sheet's classes.
+
+  A theme package's and a plugin's files are checked as they are saved. While the language server
+  runs, the checks on save leave the Problems panel to it and only keep the Projects view's results.
+  AnimeLogon 1.1 has none: then the checks on save show problems, as below.
 - **Problems on save.** Each time a file of a project is opened or saved, the extension runs
   `alc check` on the project and shows what it reports in the Problems panel, on the file and line
   it names. The check is the one AnimeLogon's own import makes, so what it accepts is what that
@@ -88,6 +106,7 @@ These are user settings: a workspace cannot set them.
 |---|---|---|
 | `animelogon.alcPath` | empty | The `alc.exe` to run. When empty: `%LOCALAPPDATA%\Programs\alc\alc.exe`, then `alc.exe` on the `PATH`. |
 | `animelogon.alcMirror` | empty | A mirror of alc's downloads: an `https://` base URL under which the files of the release `alc-latest` are found by the same names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). Install alc and Update alc then download from it alone, and every alc the extension runs gets it as `ALC_MIRROR`. When empty, alc comes from GitHub, its only official source. |
+| `animelogon.languageServer` | `true` | Run the installed AnimeLogon's language server (`alc lsp`) where it has one. |
 | `animelogon.checkOnSave` | `true` | Run `alc check` when a project's file is opened or saved. |
 
 To check against a build of AnimeLogon instead of the installed one, set the environment variable

@@ -284,6 +284,11 @@
           "scope": "machine",
           "markdownDescription": "A mirror of alc's downloads: an `https://` base URL under which the files of the release `alc-latest` are found by the same names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). **AnimeLogon: Install alc** and **AnimeLogon: Update alc** then download from it alone, and every alc the extension runs is given it as `ALC_MIRROR`. Empty: GitHub, alc's only official source."
         },
+        "animelogon.languageServer": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run the installed AnimeLogon's language server (`alc lsp`) for problems as you type, completion, descriptions on hover, going to definitions and an outline of `.alc` files. AnimeLogon 1.1 has none; then problems come from `alc check` when a file is saved."
+        },
         "animelogon.checkOnSave": {
           "type": "boolean",
           "default": true,

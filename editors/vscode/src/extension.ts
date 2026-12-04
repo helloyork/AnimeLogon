@@ -12,9 +12,10 @@
 //   projects.ts      the workspace's projects, context keys, the project a command acts on
 //   projectsView.ts  the Projects view                    newProject.ts   New Project
 //   pluginFiles.ts   Update Files List (a plugin's <files>)
+//   languageServer.ts, lsp.ts  the installed AnimeLogon's language server through alc lsp, where it has one
 import * as vscode from 'vscode';
 import { initAlc, output } from './alc';
-import { disposeChecks, initChecks, requestCheck } from './checks';
+import { disposeChecks, hideProblems, initChecks, requestCheck } from './checks';
 import {
   appCommand,
   checkCommand,
@@ -29,6 +30,7 @@ import {
 } from './commands';
 import { projectOf } from './disk';
 import { foldingRanges } from './folding';
+import { initLanguageServer, languageServerRunning, restartLanguageServer, stopLanguageServer } from './languageServer';
 import { Status } from './info';
 import { newProjectCommand } from './newProject';
 import { pluginFilesCommand } from './pluginFiles';
@@ -51,12 +53,19 @@ export interface Api {
   contextPaths(): Readonly<Record<string, readonly string[]>>;
   /** The last result shown for a project in the Projects view. */
   result(root: string): { ok: boolean; summary: string } | undefined;
+  /** Whether the language server runs. */
+  languageServer(): boolean;
 }
 
 export function activate(context: vscode.ExtensionContext): Api {
   initAlc(context);
   initStatus(context);
   initChecks(context);
+  // While the language server runs it shows the problems; when it ends, the checks show them again.
+  initLanguageServer(context, (running) => {
+    if (running) hideProblems();
+    else for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
+  });
   const projects = initProjects(context);
   registerProjectsView(context, projects);
 
@@ -92,10 +101,12 @@ export function activate(context: vscode.ExtensionContext): Api {
     vscode.window.onDidCloseTerminal(terminalClosed),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('animelogon.alcPath') || e.affectsConfiguration('animelogon.alcMirror')) lookAgain();
+      else if (e.affectsConfiguration('animelogon.languageServer')) void restartLanguageServer();
     }),
   );
 
   for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
+  void restartLanguageServer();
   void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri));
   return {
     status: currentStatus,
@@ -106,9 +117,11 @@ export function activate(context: vscode.ExtensionContext): Api {
     },
     contextPaths: () => projects.contextPaths(),
     result: (root) => projects.result(root),
+    languageServer: languageServerRunning,
   };
 }
 
-export function deactivate(): void {
+export async function deactivate(): Promise<void> {
   disposeChecks();
+  await stopLanguageServer();
 }

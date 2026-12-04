@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { findAlc, NO_ALC, offerInstall, output, RELEASES, run, settings, whyNot, firstLine } from './alc';
 import { isFile, key, projectFs, projectOf } from './disk';
+import { languageServerRunning } from './languageServer';
 import { readsNoPlugins } from './info';
 import { findProject, Project } from './project';
 import { projects } from './projects';
@@ -53,6 +54,13 @@ function rangeOf(uri: vscode.Uri, line: number): vscode.Range {
  * longer names. The Projects view keeps its result.
  */
 export function show(project: Project, report: AlcReport): void {
+  // The language server gives the problems while it runs; the check keeps the Projects view's result.
+  if (languageServerRunning()) {
+    for (const before of reported.get(key(project.root)) ?? []) problems.delete(vscode.Uri.parse(before));
+    reported.delete(key(project.root));
+    projects.record(project.root, report);
+    return;
+  }
   const byFile = problemsByFile(report, { root: project.root, mainFile: path.basename(project.mainFile), isFile });
   const now = new Set<string>();
   for (const [file, list] of byFile) {
@@ -128,6 +136,12 @@ async function check(root: string): Promise<void> {
   output.appendLine(`  ${project.root}: ${countProblems(report)}`);
   vscode.window.setStatusBarMessage(`$(${report.ok ? 'check' : 'error'}) alc check ${path.basename(project.root)}: ${countProblems(report)}`, 5000);
   if (currentStatus()?.state !== 'ok') void refreshStatus(project);
+}
+
+/** Takes away the problems the checks showed: the language server shows them from now on. */
+export function hideProblems(): void {
+  problems.clear();
+  reported.clear();
 }
 
 /** Checks the project of a document opened or saved, when checking on save is on. */

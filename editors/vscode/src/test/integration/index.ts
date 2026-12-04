@@ -22,6 +22,8 @@
 //                     puts no problem and the status bar says so (optional);
 //   ALC_IT_LINGER     seconds to stay open at the end, the Projects view shown and the plugin's
 //                     plugin.xml in front, after the step "lingering": time for a screenshot (optional);
+//   ALC_IT_LSP        when set, the language server is checked too: it needs a parser that has one
+//                     (AnimeLogon 1.2 on); the checks on save are checked with it turned off;
 //   ALC_PARSER        as alc reads it, when the parser is not the installed AnimeLogon's.
 //
 // Run it with the installed VS Code, a profile of its own and no other extensions:
@@ -68,6 +70,61 @@ async function until<T>(what: string, f: () => T | undefined | false, seconds: n
 }
 
 const alcProblems = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.source === 'alc');
+const serverProblems = (uri: vscode.Uri) => vscode.languages.getDiagnostics(uri).filter((d) => d.source === 'AnimeLogon');
+
+async function setLanguageServer(on: boolean, api: Api): Promise<void> {
+  await vscode.workspace.getConfiguration('animelogon').update('languageServer', on, vscode.ConfigurationTarget.Global);
+  await until(`the language server ${on ? 'to start' : 'to stop'}`, () => api.languageServer() === on, 30);
+}
+
+// The language server (ALC_IT_LSP): problems as the text is typed, without saving, on the word they
+// are about; completion, hover, definition and the outline of component.alc.
+async function languageServer(uri: vscode.Uri, doc: vscode.TextDocument, api: Api): Promise<void> {
+  await setLanguageServer(true, api);
+  step('the language server runs');
+  const lines = doc.getText().split(/\r?\n/);
+  const line = lines.findIndex((l) => l.includes('<p>{Settings.words}</p>'));
+  const column = lines[line].indexOf('<p>');
+  const typed = async (from: string, to: string) => {
+    const at = doc.getText().indexOf(from);
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to);
+    check(await vscode.workspace.applyEdit(edit), 'the edit was not applied');
+  };
+  await typed('<p>{Settings.words}</p>', '<p fade="1">{Settings.words}</p>');
+  const problem = await until('a problem from the language server', () => serverProblems(uri)[0], 30);
+  check(doc.isDirty, 'component.alc was saved');
+  check(problem.range.start.line === line && problem.range.start.character === column, `the problem is at ${JSON.stringify(problem.range.start)}`);
+  check(problem.range.end.character > column, 'the problem marks nothing');
+  check(alcProblems(uri).length === 0, 'the checks on save show problems beside the language server');
+  step(`typed, not saved: problem at line ${line}, columns ${problem.range.start.character}-${problem.range.end.character}: ${problem.message}`);
+  await typed('<p fade="1">', '<p>');
+  await until('the problem to go as it is typed away', () => serverProblems(uri).length === 0, 30);
+  step('typed away: the problem went');
+
+  const at = new vscode.Position(line, lines[line].indexOf('Settings.') + 'Settings.'.length);
+  const list = await vscode.commands.executeCommand<vscode.CompletionList>('vscode.executeCompletionItemProvider', uri, at, '.');
+  const labels = list.items.map((i) => (typeof i.label === 'string' ? i.label : i.label.label));
+  check(labels.includes('words'), `completion after Settings.: ${JSON.stringify(labels.slice(0, 20))}`);
+  step(`completion after Settings.: ${labels.filter((l) => l === 'words').join(', ')}`);
+  const word = new vscode.Position(line, at.character + 2);
+  const hovers = await vscode.commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', uri, word);
+  const words = hovers.flatMap((h) => h.contents.map((c) => (typeof c === 'string' ? c : 'value' in c ? c.value : ''))).join(' ');
+  check(/Settings\.words/.test(words) && /<text>/.test(words), `hover: ${words}`);
+  step(`hover: ${words.split('\n')[0]}`);
+  const declared = lines.findIndex((l) => l.includes('id="words"'));
+  const places = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>('vscode.executeDefinitionProvider', uri, word);
+  const target = places[0] && ('range' in places[0] ? places[0].range : places[0].targetRange);
+  check(target && target.start.line === declared, `definition: ${JSON.stringify(places)}`);
+  step(`definition: line ${target!.start.line}`);
+  const symbols = await vscode.commands.executeCommand<vscode.DocumentSymbol[]>('vscode.executeDocumentSymbolProvider', uri);
+  const settings = symbols.find((s) => s.name === 'settings');
+  check(settings && settings.children.some((c) => c.name === 'words'), `outline: ${JSON.stringify(symbols.map((s) => s.name))}`);
+  step(`outline: ${symbols.map((s) => s.name).join(', ')}`);
+  await doc.save();
+  await setLanguageServer(false, api);
+  step('the language server stopped again for the checks on save');
+}
 
 async function replace(doc: vscode.TextDocument, from: string, to: string): Promise<void> {
   const at = doc.getText().indexOf(from);
@@ -215,9 +272,10 @@ interface Api {
   projects(): Promise<ReadonlyArray<{ root: string; kind: string }>>;
   contextPaths(): Readonly<Record<string, readonly string[]>>;
   result(root: string): { ok: boolean; summary: string } | undefined;
+  languageServer(): boolean;
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const same =(a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 // The workspace's projects (ALC_IT_PLUGIN, a plugin beside the component in the folder VS Code opened).
 async function folders(component: string, plugin: string, api: Api): Promise<void> {
@@ -352,6 +410,8 @@ export async function run(): Promise<void> {
     check(extension, 'the extension is not there');
     await extension!.activate();
     step('activated');
+    // The checks on save are checked first, without the language server.
+    if (process.env.ALC_IT_LSP) await setLanguageServer(false, extension!.exports as Api);
 
     const lines = doc.getText().split(/\r?\n/);
     const settings = lines.findIndex((l) => l.startsWith('<settings>'));
@@ -409,6 +469,7 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('animelogon.info', uri);
     step('the Info command ran');
 
+    if (process.env.ALC_IT_LSP) await languageServer(uri, doc, extension!.exports as Api);
     if (process.env.ALC_IT_PLUGIN) await folders(folder!, process.env.ALC_IT_PLUGIN, extension!.exports as Api);
     if (process.env.ALC_IT_COMMANDS) await commands(folder!, uri);
     if (process.env.ALC_IT_THEME) await theme(process.env.ALC_IT_THEME);
