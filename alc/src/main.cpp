@@ -133,7 +133,9 @@ const Help kHelp[] = {
     {L"builtin", L"alc builtin [<id>]", L"Lists the built-in components, or prints one's component.alc to start from."},
     {L"schema", L"alc schema", L"Prints, as JSON, what the installed AnimeLogon's formats take, for editors."},
     {L"doctor", L"alc doctor [--json]", L"Says what alc found: AnimeLogon, its parser, the protocol, WebView2, the project."},
-    {L"self-update", L"alc self-update", L"Replaces alc with the newest release (not for an alc installed by npm or VS Code)."},
+    {L"update", L"alc update [--mirror <https://...>]",
+     L"Replaces alc with the newest release, from GitHub, or only from a mirror of the release alc-latest when one is given (--mirror, "
+     L"or the ALC_MIRROR environment variable)."},
 };
 
 int ShowHelp(const std::wstring &command) {
@@ -536,6 +538,9 @@ int Doctor(const Args &a) {
     const std::wstring dir = InstallDir();
     const std::wstring webview = WebView2Version();
     const Project p = FindProject(fs::current_path());
+    bool mirror = false;
+    std::wstring mirrorProblem;
+    const std::wstring updates = UpdateSource(L"", &mirror, &mirrorProblem);
     const wchar_t *kind = p.kind == ProjectKind::Component ? L"component"
                           : p.kind == ProjectKind::Theme   ? L"theme"
                           : p.kind == ProjectKind::Plugin  ? L"plugin"
@@ -549,6 +554,7 @@ int Doctor(const Args &a) {
         w.Member(L"animelogon", link.hello.animelogon).Member(L"oldest", link.hello.oldest).Member(L"newest", link.hello.newest);
         w.Member(L"protocol", link.protocol).Member(L"problem", link.problem).EndObject();
         w.Key(L"webview2").BeginObject().Member(L"version", webview).EndObject();
+        w.Key(L"update").BeginObject().Member(L"from", updates).Member(L"mirror", mirror).Member(L"problem", mirrorProblem).EndObject();
         w.Key(L"project").BeginObject().Member(L"root", p.root.wstring()).Member(L"kind", kind).EndObject();
         w.Member(L"ok", link.ok()).EndObject();
         Print(w.text());
@@ -565,6 +571,7 @@ int Doctor(const Args &a) {
     Print(webview.empty() ? L"WebView2 runtime: not found; alc dev shows no panel without it (https://developer.microsoft.com/microsoft-edge/webview2/)"
                           : L"WebView2 runtime: " + webview);
     Print(L"project: " + p.root.wstring() + L" (" + kind + L")");
+    Print(L"alc update: " + (updates.empty() ? mirrorProblem : (mirror ? L"from the mirror " : L"from ") + updates));
     return link.ok() ? kOk : kNoParser;
 }
 
@@ -585,6 +592,7 @@ int wmain(int argc, wchar_t **argv) {
     a.parser = Take(&all, L"--parser");
     a.app = Take(&all, L"--app");
     a.json = TakeFlag(&all, L"--json");
+    CleanUpAfterUpdate();
     if (all.empty()) return ShowHelp(L"");
     a.command = all[0];
     a.rest.assign(all.begin() + 1, all.end());
@@ -603,7 +611,11 @@ int wmain(int argc, wchar_t **argv) {
     if (c == L"secret") return SecretCommand(a);
     if (c == L"call") return CallCommand(a);
     if (c == L"listen") return ListenCommand(a);
-    if (c == L"self-update") return SelfUpdate();
+    if (c == L"update") {
+        const std::wstring mirror = Take(&a.rest, L"--mirror");
+        if (!a.rest.empty()) return ShowHelp(L"update"), kUsage;
+        return Update(mirror);
+    }
     if (c == L"templates" || c == L"builtin" || c == L"schema") {
         Link link;
         int code = kOk;

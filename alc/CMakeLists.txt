@@ -1,5 +1,5 @@
 # alc: the component developer's command line (src/main.cpp). It is not installed with AnimeLogon:
-# authors get it from its own releases, npm or an editor's extension, and it hands its work to the
+# authors install it with its own install.ps1 and it updates itself (alc update); it hands its work to the
 # parser of the AnimeLogon installed on their machine. It has a version of its own (version.txt), and
 # links nothing of the formats: only Win32, the JSON writer and reader (app/src/json.cpp), the
 # protocol (common/include/animelogon/alcprotocol.h) and the session pipe's client (parser/src/devpipe.cpp).

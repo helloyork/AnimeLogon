@@ -154,7 +154,7 @@ the formats itself and hands its work to the parser of the AnimeLogon installed 
 (`parser.exe`, installed from AnimeLogon 1.1 on), so what it accepts is what that AnimeLogon accepts:
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # or: npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # alc update keeps it current
 alc new my-clock --template clock
 cd my-clock
 alc dev      # the component on the desktop as the lock screen draws it, its scripts in the lock screen's sandboxes
@@ -166,12 +166,15 @@ alc pack     # .alc\build\my-clock.alcomp
 Component data page's modules, its namespace's actions and events, calls and requests, and what the
 scripts print; `alc feed`, `alc call` and `alc listen` reach it from another terminal. `alc shot`
 saves what the component shows without a window, and `alc app` opens the package in the app's
-sandbox. A build from source can use its own parser: set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
+sandbox. Where GitHub is out of reach, set `ALC_MIRROR` to a mirror of the release `alc-latest`
+([alc/README.md](alc/README.md#installing-and-updating)). A build from source can use its own parser:
+set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
 A build also includes `skin_preview`, which draws a component over a picture.
 
-A VS Code extension, [`editors/vscode`](editors/vscode), is attached to each stable alc release (a `.vsix`
-for x64 and one for ARM64, alc included): highlighting and snippets for `component.alc`, `alc check`'s
-problems on every save, and Preview, Take Shot, Pack and Open in AnimeLogon as commands.
+A VS Code extension, [`editors/vscode`](editors/vscode), is attached to each stable alc release (one
+`.vsix`, which runs the alc installed above and offers to install it): highlighting and snippets for
+`component.alc`, `alc check`'s problems on every save, and Preview, Take Shot, Pack and Open in
+AnimeLogon as commands.
 
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.

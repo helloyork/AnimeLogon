@@ -50,8 +50,9 @@ Read these as you need them:
    **View log**; AnimeLogon's own is `%ProgramData%\AnimeLogon\logs\overlay.log`. The settings app's
    preview runs the engine in preview mode as the signed-in user, which is a quick first check.
 
-`alc` is AnimeLogon's command line for authors (`npm i -g @animelogon/alc`, or the install script in
-the alc releases). It hands the work to the parser of the AnimeLogon installed on the computer
+`alc` is AnimeLogon's command line for authors
+(`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex`; `alc update`
+keeps it current). It hands the work to the parser of the AnimeLogon installed on the computer
 (`parser.exe` in its folder), which uses AnimeLogon's own reader, so what it accepts is what that
 AnimeLogon accepts. The parser of AnimeLogon 1.1.0 reads no plugins: alc says so, and a newer
 AnimeLogon is needed. Without alc, the parser takes the same work directly:

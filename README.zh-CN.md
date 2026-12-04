@@ -94,7 +94,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 [`alc`](alc) 是开发组件和主题包的命令行。它本身不懂任何格式，所有工作都交给本机已安装的 AnimeLogon 里的解析器（`parser.exe`，AnimeLogon 1.1 起随安装程序安装），因此它接受的就是该 AnimeLogon 接受的：
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # 或者：npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # 之后用 alc update 更新
 alc new my-clock --template clock
 cd my-clock
 alc dev      # 在桌面上按锁屏的方式绘制组件，脚本在锁屏使用的沙盒中运行
@@ -104,7 +104,9 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 `alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；`alc feed`、`alc call`、`alc listen` 可在另一个终端中操作它。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
 
-每个正式的 alc 版本都附带一个 VS Code 扩展 [`editors/vscode`](editors/vscode)（x64 和 ARM64 各一个 `.vsix`，内含 alc）：为 `component.alc` 提供语法高亮和代码片段，每次保存时显示 `alc check` 报告的问题，并提供“预览”“截图”“打包”“在 AnimeLogon 中打开”等命令。
+连不上 GitHub 时，把 `ALC_MIRROR` 设为 `alc-latest` 这个 release 的镜像地址（见 [alc/README.md](alc/README.md#installing-and-updating)）。
+
+每个正式的 alc 版本都附带一个 VS Code 扩展 [`editors/vscode`](editors/vscode)（一个 `.vsix`，使用上面安装的 alc，没有时提示安装）：为 `component.alc` 提供语法高亮和代码片段，每次保存时显示 `alc check` 报告的问题，并提供“预览”“截图”“打包”“在 AnimeLogon 中打开”等命令。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 

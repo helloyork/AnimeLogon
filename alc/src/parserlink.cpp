@@ -97,7 +97,7 @@ Link Connect(const std::wstring &given) {
         case protocol::Meeting::Agreed: link.protocol = version; break;
         case protocol::Meeting::AlcTooOld:
             link.problem = L"This alc is too old for AnimeLogon " + link.hello.animelogon +
-                           L". Update it: alc self-update, or npm i -g @animelogon/alc@latest.";
+                           L". Update it: alc update.";
             break;
         case protocol::Meeting::ParserTooOld:
             link.problem = L"AnimeLogon " + link.hello.animelogon + L" is too old for this alc. Update AnimeLogon, or install an older alc.";
