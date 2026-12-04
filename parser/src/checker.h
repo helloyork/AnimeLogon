@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -22,7 +23,8 @@ struct Diagnostic {
     // The file it is about, by its name within what was checked ("component.alc", "lib/util.lua",
     // "theme.xml", "components/clock.alcomp/component.alc"); empty when it is about the whole.
     std::wstring file;
-    int line = 0;  // from 1; 0 when no line is known
+    int line = 0;    // from 1; 0 when no line is known
+    int column = 0;  // from 1, in UTF-16 code units; 0 when no column is known (most readers know none)
     std::wstring message;
 };
 
@@ -36,6 +38,8 @@ public:
     void Warning(const std::wstring &file, const std::wstring &said) { Add(Severity::Warning, file, said); }
     void Note(const std::wstring &file, const std::wstring &said) { Add(Severity::Note, file, said); }
     void Add(Severity severity, const std::wstring &file, const std::wstring &said);
+    // One whose place is known apart from the words.
+    void AddAt(Severity severity, const std::wstring &file, int line, int column, const std::wstring &message);
     // Everything `inner` says, of files inside `file` (an .alcomp a theme package carries).
     void Take(const std::wstring &file, const Report &inner);
 
@@ -67,6 +71,12 @@ struct Result {
 // their work, .git\, .vscode\, .gitignore) is passed over. In an archive it is refused, as the
 // importer refuses it.
 Result Check(const std::filesystem::path &path);
+
+// Checks a format 2 component's folder as an editor holds it, for the language server (lsp.cpp):
+// each file of `edited` (by its name in the folder as a package names it, "component.alc",
+// "lib/util.lua", "feed.alc", with its text in UTF-8) in place of what is saved. A file that is not
+// saved yet is not part of the component, as it would not be packed.
+Result CheckEdited(const std::filesystem::path &folder, const std::map<std::string, std::string> &edited);
 
 // Checks a format 2 component's folder, a theme package's folder or a plugin's folder and, when it is
 // accepted, packs it into `out` (.alcomp, .altheme or .alplugin): a zip of stored entries in name

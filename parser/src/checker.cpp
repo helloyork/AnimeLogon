@@ -91,7 +91,7 @@ bool PlaceAtStart(const std::wstring &said, std::wstring *file, int *line, std::
 }  // namespace
 
 void Report::Add(Severity severity, const std::wstring &file, const std::wstring &said) {
-    Diagnostic d{severity, file, 0, said};
+    Diagnostic d{severity, file, 0, 0, said};
     std::wstring named, rest;
     int line = 0;
     if (PlaceAtStart(said, &named, &line, &rest)) {
@@ -109,6 +109,10 @@ void Report::Add(Severity severity, const std::wstring &file, const std::wstring
         }
     }
     items_.push_back(std::move(d));
+}
+
+void Report::AddAt(Severity severity, const std::wstring &file, int line, int column, const std::wstring &message) {
+    items_.push_back(Diagnostic{severity, file, line, column, message});
 }
 
 void Report::Take(const std::wstring &file, const Report &inner) {
@@ -507,8 +511,12 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         utf8->assign(it->second.begin(), it->second.end());
         return true;
     };
-    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why, imports))
+    alc::ParseFailure failure;
+    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why, imports, nullptr, &failure)) {
+        if (failure.line > 0)
+            return r->AddAt(Severity::Error, failure.file.empty() ? L"component.alc" : failure.file, failure.line, failure.column, failure.message);
         return r->Error(L"component.alc", why);
+    }
     for (const auto &[name, bytes] : files)
         if (alc::IsImportName(FromUtf8(name)) && std::find(c->imports.begin(), c->imports.end(), FromUtf8(name)) == c->imports.end())
             r->Error(FromUtf8(name), FromUtf8(name) + L" is beside component.alc, which does not import it: the import refuses it");
@@ -855,6 +863,21 @@ void CheckPackedManifest(const Files &files, const alc::Component &c, Report *r)
 std::mutex &LottieLock() {
     static std::mutex lock;
     return lock;
+}
+
+Result CheckEdited(const fs::path &folder, const std::map<std::string, std::string> &edited) {
+    Result result;
+    result.path = folder.wstring();
+    result.kind = Kind::Component;
+    result.format = 2;
+    Files files;
+    if (!Format2Files(folder, &files, &result.report)) return result;
+    for (const auto &[name, text] : edited) {
+        const auto it = files.find(name);
+        if (it != files.end()) it->second.assign(text.begin(), text.end());
+    }
+    CheckFormat2Files(files, &result.report, &result.summary);
+    return result;
 }
 
 Result Check(const fs::path &path) {

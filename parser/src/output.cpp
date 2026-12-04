@@ -39,9 +39,10 @@ void WriteResult(json::Writer *w, const Result &r) {
         StringOrNull(w, L"file", d.file);
         if (d.line > 0) w->Member(L"line", d.line);
         else w->Key(L"line").Null();
-        // Reserved: the readers stop at their first error and know its line only. A column, and a
-        // stable id for each kind of refusal, come as fields with values here.
-        w->Key(L"column").Null();
+        // The column is known where component.alc does not read; the other readers know a line only.
+        // A stable id for each kind of refusal is reserved: it comes as a value of "code".
+        if (d.column > 0) w->Member(L"column", d.column);
+        else w->Key(L"column").Null();
         w->Member(L"message", d.message);
         w->Key(L"code").Null();
         w->EndObject();

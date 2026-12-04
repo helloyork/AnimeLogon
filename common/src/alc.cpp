@@ -1735,6 +1735,8 @@ public:
     };
 
     Reader(std::wstring text, Component *out) : text_(std::move(text)), out_(out) { Lines(); }
+    // Where Run failed, apart from the words.
+    const ParseFailure &failure() const { return failure_; }
 
     // The files imports read, and how many bytes component.alc holds.
     void Imported(const Imports *imports, size_t bytes) {
@@ -1958,9 +1960,19 @@ private:
             int line = 0;
             Origin(at, &file, &line);
             message_ = file.empty() ? Format(L"line %d: %s", line, message.c_str()) : Format(L"%s:%d: %s", file.c_str(), line, message.c_str());
+            failure_ = {file, line, ColumnAt(at), message};
         }
         return false;
     }
+
+    // The column of `at` on its line, from 1, in the UTF-16 code units the text is held in. An import
+    // puts whole lines in place, so the column is the same in the file the line came from.
+    int ColumnAt(size_t at) const {
+        if (at > text_.size()) return 0;
+        const int line = LineAt(at);
+        return line > 0 ? static_cast<int>(at - starts_[line - 1]) + 1 : 0;
+    }
+
 
     bool Failed(std::wstring *error) const {
         if (error) *error = message_.empty() ? L"the component could not be read" : message_;
@@ -4635,6 +4647,7 @@ private:
     size_t bytes_ = 0;  // of component.alc and the files imported into it, as UTF-8
     std::set<std::wstring> sections_;
     std::wstring message_;
+    ParseFailure failure_;
 };
 
 }  // namespace
@@ -4672,9 +4685,11 @@ Imports ImportsFrom(const std::wstring &dir, bool trusted) {
     };
 }
 
-bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded) {
+bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded,
+           ParseFailure *failure) {
     auto fail = [&](const std::wstring &what) {
         if (error) *error = what;
+        if (failure) *failure = {L"", 0, 0, what};
         return false;
     };
     if (utf8.size() > kMaxBytes) return fail(L"the component is too large");
@@ -4683,7 +4698,13 @@ bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imp
     Component component;
     Reader reader(std::move(text), &component);
     reader.Imported(&imports, utf8.size());
-    if (!reader.Run(error)) return false;
+    if (!reader.Run(error)) {
+        if (failure) {
+            *failure = reader.failure();
+            if (failure->message.empty() && error) failure->message = *error;
+        }
+        return false;
+    }
     if (expanded) *expanded = ToUtf8(reader.Text());
     *out = std::move(component);
     return true;
