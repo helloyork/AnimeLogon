@@ -800,6 +800,42 @@ private:
         }
         return false;
     }
+    // Text(), and the words each expression in it gave, into `values` (for Given).
+    bool Text(const Attribute &a, const expr::Scope &scope, std::wstring *out, std::vector<std::wstring> *values) {
+        if (a.kind != Attribute::Kind::Template) {
+            if (!Text(a, scope, out)) return false;
+            if (a.kind == Attribute::Kind::Expression) values->push_back(*out);
+            return true;
+        }
+        out->clear();
+        for (size_t i = 0; i < a.texts.size(); ++i) {
+            *out += a.texts[i];
+            if (i >= a.expressions.size()) continue;
+            values->push_back(expr::ToText(Eval(a.expressions[i], scope)));
+            *out += values->back();
+        }
+        return true;
+    }
+
+    // The pictures from data that the words `words` of one expression give a style: the words
+    // themselves when they are one (url({Media.cover})), and those the url() they write name. As an
+    // <img>'s src, which picture it is is read from the data, whatever the expression was made of;
+    // the evaluation carries its pixels while the data has them, and a url() may then name it
+    // (css::Sources::pictures). Only an expression's words count: a picture from data written out
+    // in the markup is never drawn.
+    void Given(const std::wstring &words) {
+        if (words.find(L'#') == std::wstring::npos) return;
+        auto give = [&](const std::wstring &value) {
+            std::wstring which;
+            if (!IsDataPicture(value, &which)) return;
+            if (tracker_) tracker_->Picture(which);
+            given_.insert(value);
+            if (const data::Picture *p = PictureFor(value, moment_)) out_.pictures[value] = *p;
+        };
+        give(words);
+        if (words.find(L'(') != std::wstring::npos)
+            for (const std::wstring &address : css::Urls(words)) give(address);
+    }
 
     static std::optional<skin::Motion> MotionOf(const expr::Motion &m, const std::wstring &attribute) {
         if (m.kind == expr::Motion::Kind::None) return std::nullopt;
@@ -1002,10 +1038,12 @@ private:
     // A style="..." attribute's declarations, its expressions filled in; none when it does not read.
     void Declarations(const Attribute &a, const Node &n, const expr::Scope &scope, std::vector<css::Declaration> *out) {
         std::wstring text;
+        std::vector<std::wstring> values;  // what each expression gave, for the pictures from data among them
         if (a.kind == Attribute::Kind::Literal) {
             text = a.literal;
         } else if (a.kind == Attribute::Kind::Expression) {
             if (!Text(a, scope, &text)) return;
+            values.push_back(text);
         } else {
             for (size_t i = 0; i < a.texts.size(); ++i) {
                 text += a.texts[i];
@@ -1015,11 +1053,15 @@ private:
                 const std::wstring words = expr::ToText(v);
                 if (!OneValue(words)) return;
                 text += words;
+                values.push_back(words);
             }
         }
+        // The pictures from data its expressions gave are known before it is read, so that its url()
+        // may name them.
+        for (const std::wstring &words : values) Given(words);
         std::vector<css::Declaration> read;
         css::Error error;
-        if (css::ParseDeclarations(text, n.line, &read, &error)) out->insert(out->end(), read.begin(), read.end());
+        if (css::ParseDeclarations(text, n.line, &read, &error, &given_)) out->insert(out->end(), read.begin(), read.end());
     }
 
     // The element `n` evaluated into `out`, and all it holds.
@@ -1062,7 +1104,11 @@ private:
                     out->classes.push_back(d.value.name);
             } else if (d.kind == Directive::Kind::Style) {
                 std::wstring v;
-                if (Text(d.value, scope, &v) && OneValue(v)) out->own.push_back(css::Declaration{d.value.name, v, n.line, false});
+                std::vector<std::wstring> values;
+                if (Text(d.value, scope, &v, &values) && OneValue(v)) {
+                    for (const std::wstring &words : values) Given(words);
+                    out->own.push_back(css::Declaration{d.value.name, v, n.line, false});
+                }
             }
         }
         Live(n, scope, motions, &out->live);
@@ -1212,7 +1258,7 @@ private:
                     f.style = style;
                     for (const css::Declaration &d : frame.declarations) {
                         if (!style_.Take(css::kDeclarationSteps)) break;
-                        if (css::Apply(&f.style, d, parent ? *parent : css::InitialStyle()) &&
+                        if (css::Apply(&f.style, d, parent ? *parent : css::InitialStyle(), nullptr, &given_) &&
                             std::find(made.properties.begin(), made.properties.end(), d.property) == made.properties.end())
                             made.properties.push_back(d.property);
                     }
@@ -1300,7 +1346,7 @@ private:
                         continue;
                     }
                     skin::SvgShape s;
-                    css::Sources sources{&c_.sheet, m.presentation, m.own, &style_};
+                    css::Sources sources{&c_.sheet, m.presentation, m.own, &style_, &given_};
                     s.style = css::Compute(e, css::Pseudo::None, sources, &inherited, false, 0);
                     for (const auto &[n, v] : m.attributes) {
                         if (n == L"transform") skin::ParseSvgTransform(v, s.transform);
@@ -1339,7 +1385,7 @@ private:
         css::Element e = ElementOf(m, parent, index, count);
         e.previous = previous;
         if (self) *self = e;
-        css::Sources sources{&c_.sheet, m.presentation, m.own, &style_};
+        css::Sources sources{&c_.sheet, m.presentation, m.own, &style_, &given_};
         out->kind = skin::Box::Kind::Element;
         out->tag = m.tag;
         out->style = css::Compute(e, css::Pseudo::None, sources, parentStyle, top, column);
@@ -1540,6 +1586,9 @@ private:
     bool pseudos_ = false;        // the sheet has ::before or ::after rules
     expr::Budget budget_;
     css::StyleBudget style_;  // what styling the elements may take (css::StyleBudget)
+    // The pictures from data the expressions of styles gave (Given): what a url() may name besides
+    // the assets (css::Sources::pictures).
+    std::set<std::wstring> given_;
     skin::Resolved out_;
 };
 

@@ -4025,6 +4025,14 @@ private:
             return Fail(e.line > 0 && (size_t)e.line <= starts_.size() ? starts_[e.line - 1] : at, e.message);
         for (const css::Keyframes &k : sheet.keyframes)
             if (out_->sheet.FindKeyframes(k.name)) return Fail(at, L"@keyframes " + k.name + L" is written twice");
+        auto lineOf = [&](int line) { return line > 0 && (size_t)line <= starts_.size() ? starts_[line - 1] : at; };
+        for (const css::Rule &r : sheet.rules)
+            for (const css::Declaration &d : r.declarations)
+                if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(lineOf(d.line), why);
+        for (const css::Keyframes &k : sheet.keyframes)
+            for (const css::Keyframe &f : k.frames)
+                for (const css::Declaration &d : f.declarations)
+                    if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(lineOf(d.line), why);
         for (css::Rule &r : sheet.rules) out_->sheet.rules.push_back(std::move(r));
         for (css::Keyframes &k : sheet.keyframes) out_->sheet.keyframes.push_back(std::move(k));
         if (out_->sheet.rules.size() > kMaxRules) return Fail(at, L"a component's sheets hold at most " + std::to_wstring(kMaxRules) + L" rules");
@@ -4032,6 +4040,24 @@ private:
         return true;
     }
     static constexpr size_t kMaxRules = 1024;
+
+    // Why the declaration `d` is refused for a url() that writes out a picture from data
+    // (media.cover#..., user.picture#..., picture#..., file#...); empty when it writes none. Only an
+    // expression gives one, url({Media.cover}): that is how a component draws only the pictures its
+    // expressions may read (<permissions>), and the custom properties a var() reads are no way round.
+    static std::wstring WrittenPicture(const css::Declaration &d) {
+        if (d.value.find(L'#') == std::wstring::npos) return {};
+        for (std::wstring address : css::Urls(d.value)) {
+            const size_t hash = address.find(L'#');
+            if (hash == std::wstring::npos) continue;
+            const std::wstring name = address.substr(0, hash);
+            if (name != L"media.cover" && name != L"user.picture" && name != L"picture" && name != L"file") continue;
+            for (size_t i = 0; (i = address.find(css::kPlaceholder, i)) != std::wstring::npos;) address.replace(i, 1, L"{...}");
+            return d.property + L": url(" + address + L") writes out a picture from data, which an expression gives: "
+                   L"style=\"background: url({Media.cover}) center / cover\"";
+        }
+        return {};
+    }
 
     // A style="..." attribute: its declarations read as CSS, an expression standing in a value
     // (read once evaluated). A panel's own style does not place it: the person does.
@@ -4047,6 +4073,8 @@ private:
         std::vector<css::Declaration> declarations;
         css::Error e;
         if (!css::ParseDeclarations(text, LineAt(at), &declarations, &e)) return Fail(at, L"style: " + e.message);
+        for (const css::Declaration &d : declarations)
+            if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(at, L"style: " + why);
         if (panel)
             for (const css::Declaration &d : declarations)
                 if (PlacesPanel(d.property, d.value))
@@ -4252,6 +4280,19 @@ private:
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))
                         return Fail(at, L"style:" + name + L": " + why);
+                    if (d.value.kind != Attribute::Kind::Expression) {
+                        // Its words as written, an expression standing in for each of a template's.
+                        std::wstring text = d.value.literal;
+                        if (d.value.kind == Attribute::Kind::Template) {
+                            text.clear();
+                            for (size_t i = 0; i < d.value.texts.size(); ++i) {
+                                text += d.value.texts[i];
+                                if (i < d.value.expressions.size()) text += css::kPlaceholder;
+                            }
+                        }
+                        if (const std::wstring w = WrittenPicture(css::Declaration{name, text, 0, false}); !w.empty())
+                            return Fail(at, L"style:" + w);
+                    }
                     break;
                 }
             }

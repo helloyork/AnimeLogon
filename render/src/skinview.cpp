@@ -1162,8 +1162,19 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     for (auto it = played_.begin(); it != played_.end();) it = plays.count(it->first) ? std::next(it) : played_.erase(it);
     // The pictures from data it shows, elements going out included, and only those: the bitmaps of
     // pictures it no longer shows are let go.
-    for (const auto &[value, picture] : skin.pictures) pictures_[value] = picture;
+    for (const auto &[value, picture] : skin.pictures) {
+        // Pixels that come for a picture looked for before they did (a store's picture read late):
+        // it is looked for again rather than remembered as missing.
+        if (!pictures_.count(value))
+            if (const auto it = images_.find(value); it != images_.end() && it->second.frames.empty()) images_.erase(it);
+        pictures_[value] = picture;
+    }
     std::set<std::wstring> shows;
+    // The pictures from data a style's background layers name (url({Media.cover})).
+    auto backgrounds = [&](const css::Style &s) {
+        for (const css::Image &i : s.backgroundImage)
+            if (i.kind == css::Image::Kind::Url && alc::IsDataPicture(i.url)) shows.insert(i.url);
+    };
     for (const skin::Panel &p : skin_.panels) {
         for (const skin::Line &l : p.lines)
             for (const skin::Text &t : l.texts)
@@ -1171,6 +1182,9 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
         if (!p.root) continue;
         auto picture = [&](const skin::Box &b) {
             if (b.tag == L"img" && b.item && alc::IsDataPicture(b.item->value)) shows.insert(b.item->value);
+            backgrounds(b.style);
+            for (const skin::BoxAnimation &a : b.animations)
+                for (const skin::BoxKeyframe &f : a.frames) backgrounds(f.style);
         };
         EachBox(*p.root, picture);
     }

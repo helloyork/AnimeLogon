@@ -215,9 +215,14 @@ bool IsElementName(const std::wstring &tag) {
     return false;
 }
 
+// Whether `value` is one `property` takes (IsValue), read at import when `pictures` is null and
+// once computed otherwise, where a url() may name the pictures from data among `pictures`.
+bool ValueIn(std::wstring_view property, std::wstring_view value, const std::set<std::wstring> *pictures, std::wstring *why);
+
 class Parser {
 public:
-    Parser(std::vector<Token> tokens, Error *error) : t_(std::move(tokens)), error_(error) {}
+    Parser(std::vector<Token> tokens, Error *error, const std::set<std::wstring> *pictures = nullptr)
+        : t_(std::move(tokens)), error_(error), pictures_(pictures) {}
 
     bool Fail(int line, const std::wstring &message) {
         if (error_ && error_->message.empty()) *error_ = Error{line, message};
@@ -323,7 +328,7 @@ public:
                 for (wchar_t &c : lower) c = (wchar_t)std::towlower(c);
                 d.property = lower;
             }
-            if (!d.hasPlaceholder && !IsValue(d.property, d.value, &why)) return Fail(d.line, d.property + L": " + why);
+            if (!d.hasPlaceholder && !ValueIn(d.property, d.value, pictures_, &why)) return Fail(d.line, d.property + L": " + why);
             out->push_back(std::move(d));
         }
     }
@@ -634,6 +639,7 @@ private:
     std::vector<Token> t_;
     size_t i_ = 0;
     Error *error_;
+    const std::set<std::wstring> *pictures_;  // ValueIn's
 };
 
 }  // namespace
@@ -653,10 +659,11 @@ bool ParseSheet(std::wstring_view text, int firstLine, Sheet *out, Error *error)
     return ok;
 }
 
-bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration> *out, Error *error) {
+bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration> *out, Error *error,
+                       const std::set<std::wstring> *pictures) {
     out->clear();
     Error e;
-    Parser p(detail::Tokenize(text, line), &e);
+    Parser p(detail::Tokenize(text, line), &e, pictures);
     const bool ok = p.Block(out, true);
     if (!ok && error) *error = e;
     return ok;
@@ -711,7 +718,9 @@ bool ApplyValue(Style &s, const detail::Property &p, std::wstring_view value, co
 
 }  // namespace
 
-bool IsValue(std::wstring_view property, std::wstring_view value, std::wstring *why) {
+namespace {
+
+bool ValueIn(std::wstring_view property, std::wstring_view value, const std::set<std::wstring> *pictures, std::wstring *why) {
     if (property.size() > 2 && property[0] == L'-' && property[1] == L'-') return true;
     const detail::Property *p = detail::FindProperty(property);
     if (!p) return IsProperty(property, why);
@@ -720,7 +729,25 @@ bool IsValue(std::wstring_view property, std::wstring_view value, std::wstring *
     Style scratch = InitialStyle();
     Context context;
     context.parent = &InitialStyle();
+    context.import = !pictures;
+    context.pictures = pictures;
     return ApplyValue(scratch, *p, value, context, why);
+}
+
+}  // namespace
+
+bool IsValue(std::wstring_view property, std::wstring_view value, std::wstring *why) { return ValueIn(property, value, nullptr, why); }
+
+std::vector<std::wstring> Urls(std::wstring_view value) {
+    std::vector<std::wstring> out;
+    const std::vector<Token> tokens = detail::Tokenize(value, 1);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].type != Type::Function || !Same(tokens[i].text, L"url")) continue;
+        size_t k = i + 1;
+        while (k < tokens.size() && tokens[k].type == Type::Whitespace) ++k;
+        if (k < tokens.size() && (tokens[k].type == Type::String || tokens[k].type == Type::Bad)) out.push_back(tokens[k].text);
+    }
+    return out;
 }
 
 bool IsAnimatable(std::wstring_view property) {
@@ -1010,6 +1037,7 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
     context.parentFontSize = parent ? parent->fontSize : Length::Rem(1);
     context.fontSize = context.parentFontSize;
     context.svg = IsSvgElement(element.tag);
+    context.pictures = sources.pictures;
 
     // A declaration's value with var() filled in; false when it does not fill in.
     auto valueOf = [&](const Declaration &d, std::wstring *out) {
@@ -1086,7 +1114,7 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
     return s;
 }
 
-bool Apply(Style *style, const Declaration &d, const Style &parent, std::wstring *why) {
+bool Apply(Style *style, const Declaration &d, const Style &parent, std::wstring *why, const std::set<std::wstring> *pictures) {
     const detail::Property *p = detail::FindProperty(d.property);
     if (!p) return why && (*why = d.property + L" is not a property", false), false;
     std::wstring value = d.value;
@@ -1105,6 +1133,7 @@ bool Apply(Style *style, const Declaration &d, const Style &parent, std::wstring
     context.parent = &parent;
     context.parentFontSize = parent.fontSize;
     context.fontSize = d.property == L"font-size" ? parent.fontSize : style->fontSize;
+    context.pictures = pictures;
     return ApplyValue(*style, *p, value, context, why);
 }
 
