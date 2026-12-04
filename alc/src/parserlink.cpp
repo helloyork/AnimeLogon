@@ -91,12 +91,13 @@ Link Connect(const std::wstring &given) {
     link.hello.arch = hello[L"arch"].Str();
     link.hello.programs = hello[L"programs"].Str();
     link.hello.build = (int)hello[L"build"].Num();
+    link.hello.plugins = hello[L"formats"][L"plugin"].IsArray() && !hello[L"formats"][L"plugin"].Items().empty();
     int version = 0;
     switch (protocol::Meet(protocol::kAlcOldest, protocol::kAlcNewest, link.hello.oldest, link.hello.newest, &version)) {
         case protocol::Meeting::Agreed: link.protocol = version; break;
         case protocol::Meeting::AlcTooOld:
             link.problem = L"This alc is too old for AnimeLogon " + link.hello.animelogon +
-                           L". Update it: alc self-update, or npm i -g @animelogon/alc@latest.";
+                           L". Update it: alc update.";
             break;
         case protocol::Meeting::ParserTooOld:
             link.problem = L"AnimeLogon " + link.hello.animelogon + L" is too old for this alc. Update AnimeLogon, or install an older alc.";

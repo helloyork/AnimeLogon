@@ -149,7 +149,7 @@ The full rules are in `format-2.md`; most refusals come from these.
 
 ## Checking and previewing
 
-With alc (`npm i -g @animelogon/alc`, or the install script in the README) and AnimeLogon 1.1 or
+With alc (`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex`) and AnimeLogon 1.1 or
 later on the computer, run in the component's folder:
 
 ```powershell

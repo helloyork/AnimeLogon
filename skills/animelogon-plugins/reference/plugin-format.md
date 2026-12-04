@@ -49,8 +49,8 @@ An `.alplugin` is a zip file of stored (uncompressed) entries:
   they are installed so that the signed-in user may run them too, for the settings app's preview;
   every other file is only read.
 
-Build the archive with `plugin_check --pack <folder> <out.alplugin>` (a developer tool in a build
-from source). Windows' `tar` also makes one: run
+Build the archive with `alc pack` in the plugin folder (or `parser pack <folder> <out.alplugin>`,
+the installed AnimeLogon's parser). Windows' `tar` also makes one: run
 `tar -c --format zip --options zip:compression=store -f out.alplugin plugin.xml engine assets ...`
 from the plugin folder, naming the files and folders at the top.
 
@@ -101,7 +101,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `<settings>` | Optional, once. What the theme page offers; below. |
 | `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
 | `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
-| `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `plugin_check --files <folder>` prints it. |
+| `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `alc files <folder>` prints it. |
 
 ## Settings
 
@@ -239,7 +239,7 @@ theme/components/date.xml
   carries for its engine. On install, AnimeLogon keeps that font in its library, where it stays as
   any imported font does.
 - If the theme does not read, the plugin is still installed, with the theme it would have had
-  without one (the clock), and the settings app's log says why. `plugin_check` stages the theme as
+  without one (the clock), and the settings app's log says why. `alc check` stages the theme as
   installing the plugin does, and refuses the plugin with the reason.
 
 ## Installing, updating and removing

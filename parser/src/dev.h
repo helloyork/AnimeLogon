@@ -18,8 +18,11 @@ struct DevArgs {
     std::map<std::wstring, std::wstring> values;  // settings, by id
     // parser shot: no window shown, no panel, no pipe; after `seconds` the picture is written to
     // `shot` and the session ends. `store`: a JSON file whose object is the store to start with.
+    // A component with <fetch>es is given up to `wait` seconds more for the first request of each
+    // to end, and a second after the last for what it brought to be drawn.
     std::wstring shot, store;
     double seconds = 3;
+    double wait = 15;
 };
 
 // Runs a session to its end; the exit code (alcprotocol.h). A second `parser dev` on a folder that

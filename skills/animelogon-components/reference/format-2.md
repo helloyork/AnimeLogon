@@ -3077,8 +3077,8 @@ The app's previews run no scripts and fetch nothing. To run a background script,
 alc is the command line for developing components and theme packages. It knows nothing of the formats itself: every check, package, picture and preview is the work of the parser of the AnimeLogon installed on the computer (`parser.exe`, installed from AnimeLogon 1.1 on), so what alc accepts is what that AnimeLogon accepts.
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it, or:
-npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it
+alc update                                                   # bring it up to the newest version
 alc doctor                                                   # the AnimeLogon, parser and WebView2 it found
 alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
 cd my-clock
@@ -3093,6 +3093,7 @@ alc app                                                      # packs it and open
 - While `alc dev` runs, another terminal reaches it with `alc feed get|set|remove|samples`, `alc secret <module> <value>`, `alc call <namespace> <action> [text|-]` and `alc listen <namespace> <event> [--once]`.
 - alc keeps its work in the project's `.alc\`, which can be deleted whole and is not to be committed; `alc new` puts it in `.gitignore`.
 - Every command takes `--json`. `alc help <command>` says how each is used.
+- Where GitHub is out of reach, use a mirror: an `https://` address under which the files of the release `alc-latest` are found by their own names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). Set `$env:ALC_MIRROR = '<mirror>'`, then run `irm "$env:ALC_MIRROR/install.ps1" | iex`; the install script keeps it as your `ALC_MIRROR` environment variable, and `alc update` downloads from it too (or `alc update --mirror <mirror>`). Given a mirror, only the mirror is used, and the files are checked against its own `SHA256SUMS.txt`.
 - With a build of AnimeLogon from source, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe` and alc uses that parser.
 
 <a id="tools-build"></a>
@@ -3176,7 +3177,7 @@ parser shot my-component out.png --seconds 5                # no window: runs 5 
 - The session keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in the component folder's `.alc\dev` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account. The `.alc` folder can be deleted whole; do not commit it.
 - A folder has one session at a time: running `parser dev` on it again brings the open window to the front.
 - The session has a control pipe, through which another terminal fills in the Feed, calls actions and listens to events; only the account that started the session can connect to it.
-- `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
+- `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. A component with `<fetch>`es is given up to `--wait` seconds more (15 by default), until the first request of each has ended and what it brought is drawn; any still unanswered by then are listed, and `--wait 0` does not wait. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
 - With `--json`, every line printed is a JSON object.
 
 `parser dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe` and `WebView2Loader.dll` beside it, as they are in AnimeLogon's install folder and in a build's `bin\Release` folder. Its panel needs the WebView2 runtime, which keeps the panel's browser data in `%LOCALAPPDATA%\AnimeLogon\dev\WebView2`.

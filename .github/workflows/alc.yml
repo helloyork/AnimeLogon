@@ -1,16 +1,20 @@
 name: alc
 
-# alc, the component developer's command line (alc/), is released apart from AnimeLogon. Pushing a
-# tag such as alc-v0.1.0, or alc-v0.2.0-beta.1 for a prerelease, on a commit whose alc/version.txt
-# says that version:
-#   - builds alc.exe for x64 and ARM64, with SHA256SUMS.txt and install.ps1;
+# alc, the component developer's command line (alc/), is released apart from AnimeLogon, and only
+# here: people install it with install.ps1 and it updates itself with alc update. Pushing a tag such
+# as alc-v0.1.0, or alc-v0.2.0-beta.1 for a prerelease, on a commit whose alc/version.txt says that
+# version:
+#   - builds alc.exe for x64 and ARM64, with install.ps1 and SHA256SUMS.txt;
+#   - for a stable version, packs the VS Code extension (editors/vscode) into one VSIX, which runs
+#     the alc that install.ps1 put on the computer, listed in SHA256SUMS.txt and attached to the
+#     releases below with the other files. A prerelease has none: a VSIX's version is three numbers.
+#     Nothing is published to the Visual Studio Marketplace or Open VSX, which take the publisher's
+#     own tokens;
 #   - makes the GitHub release alc-vX.Y.Z, never marked latest: the repository's latest release is
 #     AnimeLogon's, which releases/latest and the GitCode mirror go by;
 #   - for a stable version, moves the tag alc-latest to the commit and puts the same files on its
-#     release, from which install.ps1 and alc self-update download;
-#   - publishes @animelogon/alc-win32-x64, @animelogon/alc-win32-arm64 and then @animelogon/alc to
-#     npm, through npm's trusted publishing from the environment npm (no token), with provenance;
-#     a prerelease under its first identifier (0.2.0-beta.1 under beta), never latest.
+#     release, from which install.ps1 and alc update download. A mirror (ALC_MIRROR) holds the same
+#     files by the same names.
 # Run by hand (Actions > alc > Run workflow) it builds and packs everything and publishes nothing,
 # to rehearse a release.
 on:
@@ -32,29 +36,28 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
-      dist_tag: ${{ steps.version.outputs.dist_tag }}
     steps:
       - uses: actions/checkout@v7
 
-      # Configuring needs Node.js and npm (app/CMakeLists.txt); the npm packages are packed with it.
+      # Configuring needs Node.js and npm (app/CMakeLists.txt); the VS Code extension is built with it.
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: app/web/package-lock.json
+          cache-dependency-path: |
+            app/web/package-lock.json
+            editors/vscode/package-lock.json
 
       - name: Read the version
         id: version
         run: |
           $version = (Get-Content alc/version.txt -TotalCount 1).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+(-([0-9A-Za-z]+)[0-9A-Za-z.]*)?$') { throw "alc/version.txt holds no version: $version" }
-          $first = $Matches[2]
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "alc/version.txt holds no version: $version" }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "alc-v$version") {
             throw "Tag $env:GITHUB_REF_NAME does not match alc/version.txt ($version)"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
-          "prerelease=$(if ($first) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
-          "dist_tag=$(if ($first) { $first } else { 'latest' })" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version.Contains('-')) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
 
       # Only alc and what it links: no tests, tools or AnimeLogon programs.
       - name: Build
@@ -68,29 +71,39 @@ jobs:
 
       - name: Package
         run: |
-          New-Item -ItemType Directory dist, npm-dist | Out-Null
+          New-Item -ItemType Directory dist | Out-Null
           Copy-Item build/x64/bin/Release/alc.exe dist/alc-x64.exe -ErrorAction Stop
           Copy-Item build/arm64/bin/Release/alc.exe dist/alc-arm64.exe -ErrorAction Stop
           Copy-Item alc/install.ps1 dist/install.ps1 -ErrorAction Stop
-          $sums = foreach ($f in 'alc-x64.exe', 'alc-arm64.exe', 'install.ps1') {
-            '{0}  {1}' -f (Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLowerInvariant(), $f
+
+      # The VS Code extension at alc's version, its unit tests run first. It carries no alc.exe.
+      - name: Package the VS Code extension
+        if: steps.version.outputs.prerelease == 'false'
+        working-directory: editors/vscode
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm pkg set "version=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx vsce package --no-dependencies --out "../../dist/animelogon-components-$version.vsix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Every file of the release, by its name: install.ps1 and alc update look up their own lines.
+      - name: List the files
+        run: |
+          $sums = Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           }
           [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", ($sums -join "`n") + "`n")
           Get-Content dist/SHA256SUMS.txt
-          node alc/npm/stamp.mjs '${{ steps.version.outputs.version }}' dist/alc-x64.exe dist/alc-arm64.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($p in 'alc-win32-x64', 'alc-win32-arm64', 'alc') {
-            npm pack "./alc/npm/$p" --pack-destination npm-dist
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          Get-ChildItem npm-dist
 
       - uses: actions/upload-artifact@v7
         with:
           name: alc
-          path: |
-            dist/
-            npm-dist/
+          path: dist/
           retention-days: 7
           if-no-files-found: error
 
@@ -114,18 +127,24 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: alc
+          path: dist
 
       - name: Release alc-v${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          notes="alc $VERSION, the command line for developing AnimeLogon components and theme packages. It needs AnimeLogon 1.1 or later on the computer.
+          notes="alc $VERSION, the command line for developing AnimeLogon components, theme packages and plugins. It needs AnimeLogon 1.1 or later on the computer.
 
-          Install: \`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex\`, or \`npm i -g @animelogon/alc\`."
+          Install it in PowerShell: \`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex\`. Update it with \`alc update\`. Where GitHub is out of reach, set \`ALC_MIRROR\` to a mirror holding the files of the release alc-latest."
+          if [ "$PRERELEASE" != "true" ]; then
+            notes="$notes
+
+          The VS Code extension for writing components, which runs the alc installed above: \`animelogon-components-$VERSION.vsix\`, installed with \`code --install-extension <file>\` or Extensions > ... > Install from VSIX."
+          fi
           flags=(--title "alc $VERSION" --notes "$notes" --latest=false)
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
 
-      # install.ps1 and alc self-update download from releases/download/alc-latest/.
+      # install.ps1 and alc update download from releases/download/alc-latest/.
       - name: Move alc-latest
         if: needs.build.outputs.prerelease == 'false'
         run: |
@@ -133,46 +152,13 @@ jobs:
           git tag -f alc-latest "$GITHUB_SHA"
           git push -f origin refs/tags/alc-latest
           if gh release view alc-latest > /dev/null 2>&1; then
+            # A VSIX's name carries its version: the previous version's is taken away.
+            gh release view alc-latest --json assets --jq '.assets[].name' | grep '^animelogon-components-.*\.vsix$' | while read -r asset; do
+              [ -e "dist/$asset" ] || gh release delete-asset alc-latest "$asset" --yes
+            done || true
             gh release upload alc-latest dist/* --clobber
             gh release edit alc-latest --title "alc (latest: $VERSION)" --latest=false
           else
             gh release create alc-latest dist/* --title "alc (latest: $VERSION)" --latest=false \
-              --notes "The newest alc, for install.ps1 and alc self-update. Each version has its own release, alc-v<version>."
+              --notes "The newest alc, for install.ps1 and alc update. Each version has its own release, alc-v<version>."
           fi
-
-  npm:
-    if: github.ref_type == 'tag'
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # npm's trusted publisher for each of the three packages names this repository, this workflow
-    # and this environment; the environment deploys only from alc-v* tags.
-    environment: npm
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
-      DIST_TAG: ${{ needs.build.outputs.dist_tag }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: alc
-
-      # Trusted publishing needs npm 11.5.1 or later. The platform packages first: the main one
-      # requires them.
-      - name: Publish
-        run: |
-          set -euo pipefail
-          npm install -g npm@^11.5.1
-          for p in alc-win32-x64 alc-win32-arm64 alc; do
-            npm publish "npm-dist/animelogon-$p-$VERSION.tgz" --access public --provenance --tag "$DIST_TAG"
-          done

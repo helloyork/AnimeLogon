@@ -1000,7 +1000,7 @@ TEST(PluginComesWithItsTheme) {
     r = staging::PluginTheme(themed("none", "theme/notes.txt"), dir(), L"", &has);
     CHECK(has && !r.ok);
     // Refused: a component archive without the manifest.json that packing writes, as a theme
-    // package's would be. The plugin itself still checks: plugin_check stages the theme to say so.
+    // package's would be. The plugin itself still checks: the parser stages the theme to say so.
     const std::wstring unpacked = themed("none", "", Alcomp(false));
     {
         plugin::Checked c;

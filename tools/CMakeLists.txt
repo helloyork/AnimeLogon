@@ -52,14 +52,10 @@ add_test(NAME component_reference COMMAND parser reference --check ${component_s
 add_test(NAME component_css_reference COMMAND parser reference --css --check ${component_skill}/reference/css.md)
 add_test(NAME component_builtins COMMAND parser builtin --check)
 
-# Plugins checked by AnimeLogon's own reader, their file lists written and plugin folders packed
-# (skills/animelogon-plugins); the theme a plugin comes with is staged by the settings app's
-# importer, as installing the plugin stages it. The skill's example manifest is one AnimeLogon accepts.
-add_executable(plugin_check plugin_check.cpp ${staging_sources} ${tool_locales})
-target_include_directories(plugin_check PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
-target_link_libraries(plugin_check PRIVATE ${staging_libraries})
+# The plugin skill's example manifest is one AnimeLogon accepts (skills/animelogon-plugins), checked by
+# the parser, which checks, lists and packs plugins as it does components.
 set(plugin_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-plugins)
-add_test(NAME plugin_examples COMMAND plugin_check ${plugin_skill}/examples/plugin.xml)
+add_test(NAME plugin_examples COMMAND parser check ${plugin_skill}/examples/plugin.xml)
 
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
 # written (skills/animelogon-scenes).

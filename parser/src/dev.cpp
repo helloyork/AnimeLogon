@@ -463,6 +463,7 @@ private:
     void RunCheck();
     void Checked();
     bool SaveShot(const std::wstring &out, std::wstring *why);
+    bool ShotReady(std::vector<std::wstring> *unanswered);
     void ComeForward();
 
     // --- the control pipe ---
@@ -977,21 +978,46 @@ void App::Tick() {
     if (title != now) SetWindowTextW(hwnd_, title.c_str());
     SendUpdates(false);
     NotifyPipes();
-    if (!args_.shot.empty() && !closing_ && Seconds() - startedAt_ >= args_.seconds) {
+    std::vector<std::wstring> unanswered;
+    if (!args_.shot.empty() && !closing_ && ShotReady(&unanswered)) {
         std::wstring why;
         shotOk_ = SaveShot(args_.shot, &why);
+        std::wstring fetches;
+        for (const std::wstring &id : unanswered) fetches += (fetches.empty() ? L"" : L", ") + id;
         if (g_json) {
             json::Writer w;
             w.BeginObject().Member(L"type", L"shot").Member(L"ok", shotOk_).Member(L"out", args_.shot);
             if (!shotOk_) w.Member(L"error", why);
+            w.Key(L"unanswered").BeginArray();
+            for (const std::wstring &id : unanswered) w.String(id);
+            w.EndArray();
             w.EndObject();
             Emit(w);
         } else {
+            if (!fetches.empty())
+                Print(L"the first request of <fetch> " + fetches + Format(L" had not ended after %.0f s: the picture shows what was there", args_.seconds + args_.wait));
             Print(shotOk_ ? L"the picture is in " + args_.shot : L"the picture could not be written to " + args_.shot + L": " + why);
         }
         args_.shot.clear();  // once
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
     }
+}
+
+// A picture is taken once --seconds have passed and the first request of each <fetch> has ended, a
+// second after the last for what it brought to come through the store and be drawn; else a networked
+// component's picture shows its placeholders. After --wait seconds more it is taken all the same,
+// `unanswered` naming the <fetch>es still waited for.
+bool App::ShotReady(std::vector<std::wstring> *unanswered) {
+    const double elapsed = Seconds() - startedAt_;
+    if (elapsed < args_.seconds) return false;
+    if (elapsed >= args_.seconds + args_.wait) {
+        double since = 0;
+        host_->FirstFetchesDone(unanswered, &since);
+        return true;
+    }
+    std::vector<std::wstring> waiting;
+    double since = 0;
+    return host_->FirstFetchesDone(&waiting, &since) && since >= 1.0;
 }
 
 bool App::SaveShot(const std::wstring &out, std::wstring *why) {

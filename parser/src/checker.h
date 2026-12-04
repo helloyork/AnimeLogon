@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -45,32 +46,51 @@ private:
     std::vector<Diagnostic> items_;
 };
 
-enum class Kind { Unknown, Component, Theme };
+enum class Kind { Unknown, Component, Theme, Plugin };
 const wchar_t *KindName(Kind kind);
 
 struct Result {
     std::wstring path;  // as it was given
     Kind kind = Kind::Unknown;
-    int format = 0;  // a component's format, 1 or 2; a theme package's, 1
+    int format = 0;  // a component's format, 1 or 2; a theme package's, 1; a plugin's contract
     Report report;
     std::wstring summary;  // what it is, when it reads
     bool ok() const { return !report.Refused(); }
 };
 
 // Checks `path`: a format 1 component (an .xml whose root is <component>); a format 2 component, as
-// its folder, its component.alc or an .alcomp; or a theme package, as its folder, its theme.xml or an
-// .altheme. Each is read as the settings app's importer reads it, its images decoded (a theme's
-// wallpaper and music only when it is imported).
+// its folder, its component.alc or an .alcomp; a theme package, as its folder, its theme.xml or an
+// .altheme; or a plugin (IsPlugin). Each is read as the settings app's importer reads it, its images
+// decoded (a theme's wallpaper and music only when it is imported).
 //
 // A folder is the author's own: what begins with a dot in it (.alc\, where the developer's tools keep
 // their work, .git\, .vscode\, .gitignore) is passed over. In an archive it is refused, as the
 // importer refuses it.
 Result Check(const std::filesystem::path &path);
 
-// Checks a format 2 component's folder or a theme package's folder and, when it is accepted, packs
-// it into `out` (.alcomp or .altheme): a zip of stored entries in name order with fixed times, so the
-// same folder always gives the same bytes.
+// Checks a format 2 component's folder, a theme package's folder or a plugin's folder and, when it is
+// accepted, packs it into `out` (.alcomp, .altheme or .alplugin): a zip of stored entries in name
+// order with fixed times, so the same folder always gives the same bytes.
 Result Pack(const std::filesystem::path &folder, const std::filesystem::path &out);
+
+// Plugins (plugins.cpp): whether `path` is one, as an .alplugin, a plugin.xml, or a folder holding
+// plugin.xml and neither component.alc nor theme.xml. A plugin.xml alone is checked as a manifest
+// (its elements, settings, limits and contract); a folder as the archive packing it would make, every
+// file the size and SHA-256 plugin.xml lists and nothing else in it (what begins with a dot passed
+// over); an .alplugin as the settings app and its elevated helper check one before installing it.
+// The theme a plugin comes with (theme/) is staged as installing the plugin stages it.
+bool IsPlugin(const std::filesystem::path &path);
+Result CheckPlugin(const std::filesystem::path &path);
+Result PackPlugin(const std::filesystem::path &folder, const std::filesystem::path &out);
+// A plugin folder's files as plugin.xml's <files> lists them: every file but plugin.xml, plugin.sig
+// and what begins with a dot, in name order. FilesElement writes them as that element.
+struct PluginFile {
+    std::string path;  // as in the archive, '/' between folders
+    uint64_t bytes = 0;
+    std::wstring sha256;
+};
+bool PluginFiles(const std::filesystem::path &folder, std::vector<PluginFile> *out, std::wstring *why);
+std::wstring FilesElement(const std::vector<PluginFile> &files);
 
 // Each built-in component (BuiltInComponents) checked as a component.alc alone in a folder, and refused
 // when it would use the network, which built-in components may not yet. One is ok only with nothing to

@@ -60,7 +60,7 @@ jobs:
             TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           fi
           # Only AnimeLogon's own releases (v*) carry a setup program; alc's (alc-v*, alc-latest)
-          # are published here and on npm, and the GitCode repository holds installers only.
+          # are published here only, and the GitCode repository holds installers only.
           case "$TAG" in
             v*) ;;
             *)

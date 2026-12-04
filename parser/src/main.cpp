@@ -7,11 +7,15 @@
 //       and the folder its programs are in.
 //   parser check <path>...
 //       Checks each path as the settings app's importer reads it: a format 1 component (.xml), a
-//       format 2 component (its folder, its component.alc, or an .alcomp), or a theme package (its
-//       folder, its theme.xml, or an .altheme). In a folder, what begins with a dot is passed over.
-//   parser pack <folder> <out.alcomp | out.altheme>
-//       Checks a format 2 component's folder or a theme package's folder and packs it: the same
+//       format 2 component (its folder, its component.alc, or an .alcomp), a theme package (its
+//       folder, its theme.xml, or an .altheme), or a plugin (its folder, its plugin.xml, or an
+//       .alplugin). In a folder, what begins with a dot is passed over.
+//   parser pack <folder> <out.alcomp | out.altheme | out.alplugin>
+//       Checks a format 2 component's, a theme package's or a plugin's folder and packs it: the same
 //       folder always gives the same bytes.
+//   parser files <plugin folder>
+//       The <files> element of the folder's plugin.xml: every file but plugin.xml, each with its
+//       size and SHA-256, to paste in.
 //   parser builtin [<id> | --check]
 //       Lists the built-in components, prints one's component.alc to start from, or checks them all.
 //   parser schema
@@ -29,8 +33,10 @@
 //       (devpipe.h). It keeps its work in <folder>\.alc\dev unless --scratch says otherwise. A
 //       <picture> setting takes an image file, <setting>=<image>, decoded here as the settings app
 //       decodes a picture chosen (files.h).
-//   parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] [the options of dev]
-//       The same session unseen, for a few seconds, then a picture of it (in <folder>\.alc\shot).
+//   parser shot <folder> <out.png> [--seconds <n>] [--wait <n>] [--store <file.json>] [the options of dev]
+//       The same session unseen, for a few seconds, then a picture of it (in <folder>\.alc\shot). A
+//       component with <fetch>es is given up to --wait seconds more (15 by default) for the first
+//       request of each to end, so that the picture shows what they brought.
 //
 // Exit codes: 0 done and accepted; 1 something was refused or differs, and what is said; 2 the
 // command line is not one the parser takes; 4 the parser does not speak the protocol version asked.
@@ -49,6 +55,7 @@
 #include "animelogon/alcprotocol.h"
 #include "animelogon/components.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/text.h"
 #include "animelogon/version.h"
 #include "checker.h"
@@ -99,7 +106,8 @@ int Usage() {
     std::fwprintf(stderr,
                   L"usage: parser hello\n"
                   L"       parser check <path>...\n"
-                  L"       parser pack <folder> <out.alcomp | out.altheme>\n"
+                  L"       parser pack <folder> <out.alcomp | out.altheme | out.alplugin>\n"
+                  L"       parser files <plugin folder>\n"
                   L"       parser builtin [<id> | --check]\n"
                   L"       parser schema\n"
                   L"       parser reference [--css] [--check] <file>\n"
@@ -107,7 +115,7 @@ int Usage() {
                   L"       parser template <name> <folder>\n"
                   L"       parser dev <folder> [--scratch <dir>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>]\n"
                   L"                  [<setting>=<value>...]  (a <picture> setting takes an image file)\n"
-                  L"       parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] and the options of dev\n"
+                  L"       parser shot <folder> <out.png> [--seconds <n>] [--wait <n>] [--store <file.json>] and the options of dev\n"
                   L"Every command takes --json, and --protocol <n> for the version alc agreed.\n");
     return protocol::kExitUsage;
 }
@@ -138,6 +146,9 @@ int DevCommand(const Options &o, bool shot) {
             if (!(a.seconds >= 0 && a.seconds <= 3600)) return Usage();
         } else if (shot && arg == L"--store" && more) {
             a.store = o.args[++i];
+        } else if (shot && arg == L"--wait" && more) {
+            a.wait = std::wcstod(o.args[++i].c_str(), nullptr);
+            if (!(a.wait >= 0 && a.wait <= 600)) return Usage();
         } else if (!arg.empty() && arg[0] == L'-') {
             return Usage();
         } else if (arg.find(L'=') != std::wstring::npos && positional.size() >= (shot ? 2u : 1u)) {
@@ -175,6 +186,8 @@ int Hello(const Options &o) {
         w.Key(L"formats").BeginObject();
         w.Key(L"component").BeginArray().Int(1).Int(2).EndArray();
         w.Key(L"theme").BeginArray().Int(1).EndArray();
+        // The plugin contract this AnimeLogon speaks; a parser without this member reads no plugins.
+        w.Key(L"plugin").BeginArray().Int(plugin::kContract).EndArray();
         w.EndObject();
         w.Member(L"programs", programs);
         w.EndObject();
@@ -183,7 +196,7 @@ int Hello(const Options &o) {
     }
     Print(L"AnimeLogon " + version + Format(L" (build %d), %s", ANIMELOGON_BUILD, Arch()));
     Print(Format(L"alc protocol %d to %d", protocol::kParserOldest, protocol::kParserNewest));
-    Print(L"reads components of formats 1 and 2, and theme packages of format 1");
+    Print(Format(L"reads components of formats 1 and 2, theme packages of format 1 and plugins of contract %d", plugin::kContract));
     Print(L"programs in " + programs);
     return protocol::kExitOk;
 }
@@ -222,6 +235,30 @@ int PackCommand(const Options &o) {
         if (r.ok()) Print(out + L": packed, " + r.summary);
     }
     return r.ok() ? protocol::kExitOk : protocol::kExitRefused;
+}
+
+int FilesCommand(const Options &o) {
+    if (o.args.size() != 1) return Usage();
+    std::vector<PluginFile> files;
+    std::wstring why;
+    const bool ok = PluginFiles(o.args[0], &files, &why);
+    if (o.json) {
+        json::Writer w;
+        w.BeginObject().Member(L"ok", ok);
+        StringOrNull(&w, L"error", why);
+        w.Key(L"files").BeginArray();
+        for (const PluginFile &f : files)
+            w.BeginObject().Member(L"path", FromUtf8(f.path)).Key(L"bytes").Int((long long)f.bytes).Member(L"sha256", f.sha256).EndObject();
+        w.EndArray();
+        StringOrNull(&w, L"xml", ok ? FilesElement(files) : L"");
+        w.EndObject();
+        PrintJson(w);
+    } else if (ok) {
+        std::fwprintf(stdout, L"%s", FilesElement(files).c_str());
+    } else {
+        Print(why);
+    }
+    return ok ? protocol::kExitOk : protocol::kExitRefused;
 }
 
 int BuiltinCommand(const Options &o) {
@@ -402,6 +439,7 @@ int wmain(int argc, wchar_t **argv) {
     if (command == L"hello") return Hello(o);
     if (command == L"check") return CheckCommand(o);
     if (command == L"pack") return PackCommand(o);
+    if (command == L"files") return FilesCommand(o);
     if (command == L"builtin") return BuiltinCommand(o);
     if (command == L"schema") return SchemaCommand(o);
     if (command == L"reference") return ReferenceCommand(o);

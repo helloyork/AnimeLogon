@@ -160,6 +160,11 @@ public:
     // Which entry of each <fetch> that names a setting the placement reads (alc::SourceKeys):
     // (source id, key).
     std::vector<std::pair<std::wstring, std::wstring>> PlacementKeys() const;
+    // Whether the first request of every <fetch> this placement makes (its address comes to one with
+    // the settings, store and secrets it has) has ended; `waiting` receives the ids of those whose
+    // has not, `since` the seconds since the last of them ended (0 when none has yet; a large value
+    // when the placement makes none). What a picture of the component waits for.
+    bool FirstFetchesDone(std::vector<std::wstring> *waiting, double *since) const;
     // The keys the component takes now, with their virtual-key codes; whether this screen's one key
     // has gone to it.
     std::vector<std::pair<unsigned, std::wstring>> Keys() const;

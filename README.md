@@ -154,7 +154,7 @@ the formats itself and hands its work to the parser of the AnimeLogon installed 
 (`parser.exe`, installed from AnimeLogon 1.1 on), so what it accepts is what that AnimeLogon accepts:
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # or: npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # alc update keeps it current
 alc new my-clock --template clock
 cd my-clock
 alc dev      # the component on the desktop as the lock screen draws it, its scripts in the lock screen's sandboxes
@@ -166,8 +166,15 @@ alc pack     # .alc\build\my-clock.alcomp
 Component data page's modules, its namespace's actions and events, calls and requests, and what the
 scripts print; `alc feed`, `alc call` and `alc listen` reach it from another terminal. `alc shot`
 saves what the component shows without a window, and `alc app` opens the package in the app's
-sandbox. A build from source can use its own parser: set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
+sandbox. Where GitHub is out of reach, set `ALC_MIRROR` to a mirror of the release `alc-latest`
+([alc/README.md](alc/README.md#installing-and-updating)). A build from source can use its own parser:
+set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
 A build also includes `skin_preview`, which draws a component over a picture.
+
+A VS Code extension, [`editors/vscode`](editors/vscode), is attached to each stable alc release (one
+`.vsix`, which runs the alc installed above and offers to install it): highlighting and snippets for
+`component.alc`, `alc check`'s problems on every save, and Preview, Take Shot, Pack and Open in
+AnimeLogon as commands.
 
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.
@@ -176,8 +183,9 @@ To try components without changing what is installed, use `animelogon.exe --sand
 
 [`skills/animelogon-plugins`](skills/animelogon-plugins) describes the plug-in contract: the
 `.alplugin` archive, `plugin.xml`, and the program's command line, shared memory, frames and phases.
-It is an Agent Skill too. A build from source includes `plugin_check`, which checks plug-ins with
-AnimeLogon's own reader, lists a plug-in folder's files for `plugin.xml` and packs `.alplugin` files.
+It is an Agent Skill too. `alc check`, `alc files` and `alc pack` check plug-ins with AnimeLogon's
+own reader, list a plug-in folder's files for `plugin.xml` and pack `.alplugin` files (the parser of
+AnimeLogon 1.1.0 reads no plug-ins yet).
 
 ### Command line
 
@@ -223,11 +231,12 @@ version of the protocol alc agreed with `parser hello` ([alcprotocol.h](common/i
 
 | Command | Description |
 |---|---|
-| `hello` | The protocol versions it speaks, the AnimeLogon it belongs to, the formats it reads. |
-| `check <path>...` | Checks a component (`.xml`; a folder, `component.alc` or `.alcomp`) or a theme package (a folder, `theme.xml` or `.altheme`) as the import does. In a folder, what begins with a dot is passed over. Each diagnostic has a severity, a file and a line. |
-| `pack <folder> <out>` | Checks a component's or a theme package's folder and packs it into an `.alcomp` or `.altheme`; the same folder always gives the same bytes. |
+| `hello` | The protocol versions it speaks, the AnimeLogon it belongs to, the formats it reads (`formats.plugin`, the plug-in contract, only from a parser that reads plug-ins: 1.1.0's does not). |
+| `check <path>...` | Checks a component (`.xml`; a folder, `component.alc` or `.alcomp`), a theme package (a folder, `theme.xml` or `.altheme`) or a plug-in (a folder, `plugin.xml` or `.alplugin`) as the import does. In a folder, what begins with a dot is passed over. Each diagnostic has a severity, a file and a line. |
+| `pack <folder> <out>` | Checks a component's, a theme package's or a plug-in's folder and packs it into an `.alcomp`, `.altheme` or `.alplugin`; the same folder always gives the same bytes. |
+| `files <folder>` | The `<files>` element of a plug-in's `plugin.xml`: every file in its folder but `plugin.xml`, with its size and SHA-256. |
 | `dev <folder> [--scratch <dir>] ...` | A development session: a window with the component as the lock screen draws it and a panel, its scripts in the lock screen's sandboxes, its work kept in `<folder>\.alc\dev`. One session a folder; others reach it through the pipe `\\.\pipe\AnimeLogon.Dev.<first 16 hex digits of the SHA-256 of the folder's full path, lowercase>`, which only its user can open, with JSON-RPC 2.0 messages framed as the Language Server Protocol frames them. |
-| `shot <folder> <out.png> [--seconds <n>] ...` | The same session unseen for a few seconds, then a picture of it. |
+| `shot <folder> <out.png> [--seconds <n>] [--wait <n>] ...` | The same session unseen for a few seconds, then a picture of it; a component with `<fetch>`es is given up to `--wait` seconds more (15) for the first request of each to end. |
 | `builtin [<id> \| --check]`, `templates`, `template <name> <folder>`, `schema`, `reference [--css] [--check] <file>` | The built-in components' sources, the templates a new project starts from, what the formats take as JSON, and the component skill's generated references. |
 
 Exit codes: `0` done, `1` refused (and what is said), `2` arguments not recognized, `4` the protocol version is not one it speaks.

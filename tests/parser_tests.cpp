@@ -1,6 +1,7 @@
 // The parser program's knowledge (parser/src/checker.h): where the readers say a problem is, an
-// author's own files in a folder passed over, packing that gives the same bytes every time, the
-// built-in components and the templates as AnimeLogon reads them, the schema; and how alc and the
+// author's own files in a folder passed over, packing that gives the same bytes every time, plugins
+// listed, checked and packed, the built-in components and the templates as AnimeLogon reads them, the
+// schema; and how alc and the
 // parser agree on a protocol version (alcprotocol.h).
 #include "check.h"
 
@@ -14,6 +15,8 @@
 #include <string>
 
 #include "animelogon/alcprotocol.h"
+#include "animelogon/image.h"
+#include "animelogon/plugin.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "checker.h"
@@ -130,6 +133,93 @@ TEST(ParserPassesOverAnAuthorsOwnFilesInAFolder) {
     CHECK(!refused.ok());
     const Diagnostic *e = FirstError(refused);
     CHECK(e && e->message.find(L"notes\\ is not part of a theme package") != std::wstring::npos);
+}
+
+// A plugin's folder as its author keeps it: an engine for this architecture, its still and thumbnail,
+// the theme it comes with, and what alc and git keep beside them. plugin.xml is written by Manifest,
+// with <files> as the parser lists them.
+struct PluginFolder {
+    fs::path dir;
+    explicit PluginFolder(const fs::path &at) : dir(at) {
+        std::vector<uint8_t> bgra(8 * 4 * 4, 200), png;
+        std::wstring why;
+        CHECK(image::EncodePng(8, 4, bgra.data(), bgra.size(), &png, &why));
+        Write(dir / L"engine" / plugin::Architecture() / L"harbour.exe", "MZ not really a program");
+        Write(dir / L"still.png", std::string(png.begin(), png.end()));
+        Write(dir / L"thumb.png", "a thumbnail");
+        Theme("none");
+        Write(dir / L".alc" / L"build" / L"old.alplugin", "not an archive");
+        Write(dir / L".gitignore", ".alc/\n");
+    }
+    // The theme it comes with, which names `wallpaper`: a plugin's theme names "none", the plugin
+    // being its wallpaper.
+    void Theme(const std::string &wallpaper) {
+        Write(dir / L"theme" / L"theme.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<theme format=\"2\" name=\"Its own\">\n"
+                                             "  <wallpaper ref=\"" + wallpaper + "\" fit=\"fill\"/>\n"
+                                             "  <component id=\"plain\" ref=\"clock\"/>\n</theme>\n");
+    }
+    std::vector<PluginFile> Manifest() {
+        std::vector<PluginFile> files;
+        std::wstring why;
+        CHECK(PluginFiles(dir, &files, &why));
+        const std::string arch = ToUtf8(plugin::Architecture());
+        Write(dir / L"plugin.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"7f3a9c21d4e85b60\" version=\"1.0.0\" contract=\"" +
+                                       std::to_string(plugin::kContract) + "\">\n  <name lang=\"en\" text=\"Harbour\"/>\n"
+                                       "  <scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>\n"
+                                       "  <engine arch=\"" + arch + "\" exe=\"engine/" + arch + "/harbour.exe\"/>\n" +
+                                       ToUtf8(FilesElement(files)) + "</plugin>\n");
+        return files;
+    }
+};
+
+TEST(ParserChecksListsAndPacksAPlugin) {
+    Folder f;
+    PluginFolder p(f.path / L"harbour");
+    // Every file but plugin.xml and what begins with a dot, by its name in the archive.
+    const std::vector<PluginFile> files = p.Manifest();
+    CHECK(files.size() == 4 && files[0].path == "engine/" + ToUtf8(plugin::Architecture()) + "/harbour.exe" && files[2].path == "theme/theme.xml");
+    CHECK(files[0].bytes == 23 && files[0].sha256 == Sha256Of("MZ not really a program", 23));
+    CHECK(IsPlugin(p.dir) && IsPlugin(p.dir / L"plugin.xml") && IsPlugin(L"x.alplugin") && !IsPlugin(f.path));
+
+    // Checked as the archive packing it would make, the theme it comes with staged as installing the
+    // plugin stages it.
+    const Result r = Check(p.dir);
+    CHECK(r.ok() && r.kind == Kind::Plugin && r.format == plugin::kContract);
+    CHECK(r.summary.find(L"plugin \"Harbour\" 1.0.0") == 0);
+    bool staged = false;
+    for (const Diagnostic &d : r.report.items()) staged = staged || (d.file == L"theme/theme.xml" && d.severity == Severity::Note);
+    CHECK(staged);
+    CHECK(Check(p.dir / L"plugin.xml").ok());
+
+    // Packed into the same bytes every time, and the archive is one AnimeLogon installs.
+    CHECK(Pack(p.dir, f.path / L"a.alplugin").ok());
+    Sleep(1100);
+    CHECK(Pack(p.dir, f.path / L"b.alplugin").ok());
+    CHECK(HashOf(f.path / L"a.alplugin") == HashOf(f.path / L"b.alplugin"));
+    const Result archive = Check(f.path / L"a.alplugin");
+    CHECK(archive.ok() && archive.kind == Kind::Plugin && archive.summary == r.summary);
+    CHECK(!Pack(p.dir, f.path / L"wrong.alcomp").ok());
+
+    // A theme naming a wallpaper of its own would be left out on installing: refused, said of it.
+    p.Theme("default");
+    p.Manifest();
+    Result refused = Check(p.dir);
+    const Diagnostic *e = FirstError(refused);
+    CHECK(!refused.ok() && e && e->file == L"theme/theme.xml");
+    CHECK(Check(f.path / L"a.alplugin").ok());  // the archive packed before is as it was
+
+    // A file plugin.xml does not list, and one changed since it was listed: each refused by its name.
+    p.Theme("none");
+    p.Manifest();
+    Write(p.dir / L"notes.txt", "not listed");
+    refused = Check(p.dir);
+    e = FirstError(refused);
+    CHECK(!refused.ok() && e && e->file == L"notes.txt");
+    fs::remove(p.dir / L"notes.txt");
+    Write(p.dir / L"thumb.png", "another thumbnail");
+    refused = Check(p.dir);
+    e = FirstError(refused);
+    CHECK(!refused.ok() && e && e->file == L"thumb.png");
 }
 
 TEST(ParserPacksTheSameFolderIntoTheSameBytes) {
