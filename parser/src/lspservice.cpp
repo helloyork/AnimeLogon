@@ -26,7 +26,7 @@ enum ItemKind { kMethod = 2, kFunction = 3, kField = 5, kVariable = 6, kClass = 
                 kKeyword = 14, kFile = 17, kEnumMember = 20, kStruct = 22, kEvent = 23 };
 enum SymbolKind { kSymFile = 1, kSymModule = 2, kSymNamespace = 3, kSymClass = 5, kSymProperty = 7, kSymField = 8,
                   kSymFunction = 12, kSymVariable = 13, kSymObject = 19, kSymKey = 20, kSymStruct = 23, kSymEvent = 24 };
-constexpr int kInvalidParams = -32602, kMethodNotFound = -32601, kNotInitialized = -32002;
+constexpr int kInvalidParams = -32602, kMethodNotFound = -32601, kNotInitialized = -32002, kRequestFailed = -32803;
 
 std::wstring Quote(const std::wstring &s) {
     json::Writer w;
@@ -330,6 +330,12 @@ std::wstring UriOf(const fs::path &path) {
 
 Service::Service(Docs docs, std::wstring version) : docs_(std::move(docs)), version_(std::move(version)) {}
 
+std::wstring Service::UriFor(const fs::path &file) const {
+    for (const auto &[uri, d] : documents_)
+        if (Same(d.path, file)) return uri;
+    return UriOf(file);
+}
+
 std::wstring Service::TextOf(const fs::path &file) const {
     for (const auto &[uri, d] : documents_)
         if (Same(d.path, file)) return d.text;
@@ -400,14 +406,9 @@ std::vector<std::wstring> Service::Diagnose(const fs::path &root) {
     }
     std::vector<std::wstring> out;
     std::set<std::wstring> now;
-    auto uriFor = [this](const fs::path &file) {
-        for (const auto &[uri, d] : documents_)
-            if (Same(d.path, file)) return uri;
-        return UriOf(file);
-    };
     for (const auto &[file, items] : byFile) {
         const std::wstring text = TextOf(file);
-        const std::wstring uri = uriFor(file);
+        const std::wstring uri = UriFor(file);
         now.insert(uri);
         std::wstring list;
         for (const Placed &i : items) {
@@ -455,6 +456,9 @@ std::vector<std::wstring> Service::Handle(const json::Value &m, double now) {
         w.Key(L"codeActionProvider").BeginObject().Key(L"codeActionKinds").BeginArray();
         w.String(L"quickfix");
         w.EndArray().EndObject();
+        w.Member(L"referencesProvider", true);
+        w.Key(L"renameProvider").BeginObject().Member(L"prepareProvider", true).EndObject();
+        w.Member(L"documentFormattingProvider", true);
         w.EndObject();
         w.Key(L"serverInfo").BeginObject().Member(L"name", L"AnimeLogon parser").Member(L"version", version_).EndObject();
         w.EndObject();
@@ -490,6 +494,21 @@ std::vector<std::wstring> Service::Handle(const json::Value &m, double now) {
             Schedule(path, now);
         }
         return {};
+    }
+    const bool names = method == L"textDocument/references" || method == L"textDocument/rename" || method == L"textDocument/prepareRename";
+    if (names || method == L"textDocument/formatting") {
+        const auto it = documents_.find(params[L"textDocument"][L"uri"].Str());
+        if (it == documents_.end()) return {Error(id, kInvalidParams, L"the document is not open")};
+        const Document &d = it->second;
+        const bool markup = _wcsicmp(d.path.extension().c_str(), L".alc") == 0, lua = _wcsicmp(d.path.extension().c_str(), L".lua") == 0;
+        if (method == L"textDocument/formatting") return {Result(id, markup ? Formatting(d, params) : L"[]")};
+        // Names are found in component.alc, the .alc files beside it and the component's Lua files.
+        if (!markup && !lua) return {Result(id, L"null")};
+        if (method == L"textDocument/references") return {Result(id, References(d, params))};
+        if (method == L"textDocument/prepareRename") return {Result(id, PrepareRename(d, params))};
+        std::wstring edit, why;
+        if (!Rename(d, params, &edit, &why)) return {Error(id, kRequestFailed, why)};
+        return {Result(id, edit)};
     }
     const bool asks = method == L"textDocument/completion" || method == L"textDocument/hover" || method == L"textDocument/definition" ||
                       method == L"textDocument/documentSymbol" || method == L"textDocument/signatureHelp" || method == L"textDocument/codeAction";
@@ -864,6 +883,199 @@ std::wstring Service::Definition(const Document &d, const json::Value &params) c
     }
     const Attribute *id = v->element->Find(L"id");
     return id ? here(id->valueStart, id->valueEnd) : here(v->element->start, v->element->openEnd);
+}
+
+// --- names across the component's files ---------------------------------------------------------
+
+namespace {
+
+// A file of the component, as the editor holds it.
+struct Source {
+    fs::path path;
+    std::wstring text;
+    std::unique_ptr<Element> root;  // .alc files only
+};
+
+// The component's files and what they declare, through the imports.
+struct View {
+    std::vector<Source> files;
+    std::vector<Declared> declared;
+
+    const Source *Find(const fs::path &path) const {
+        for (const Source &s : files)
+            if (Same(s.path, path)) return &s;
+        return nullptr;
+    }
+    // The file an element was scanned from.
+    const Source *Holding(const Element *e) const {
+        while (e && e->parent) e = e->parent;
+        for (const Source &s : files)
+            if (s.root.get() == e) return &s;
+        return nullptr;
+    }
+    const Declared *Declaring(const std::wstring &path) const {
+        for (const Declared &x : declared)
+            if (x.path == path) return &x;
+        return nullptr;
+    }
+};
+
+// component.alc and the .alc files beside it, and the Lua files under lib\.
+View ViewOf(const fs::path &root, const std::function<std::wstring(const fs::path &)> &textOf) {
+    View v;
+    std::error_code ec;
+    std::vector<fs::path> paths;
+    for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+        if (it->is_regular_file(ec) && _wcsicmp(it->path().extension().c_str(), L".alc") == 0) paths.push_back(it->path());
+    const fs::path lib = root / L"lib";
+    if (fs::is_directory(lib, ec))
+        for (auto it = fs::recursive_directory_iterator(lib, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+            if (it->is_regular_file(ec) && _wcsicmp(it->path().extension().c_str(), L".lua") == 0) paths.push_back(it->path());
+    std::sort(paths.begin(), paths.end());
+    for (const fs::path &p : paths) {
+        Source s{p, textOf(p), nullptr};
+        if (_wcsicmp(p.extension().c_str(), L".alc") == 0) s.root = Scan(s.text);
+        v.files.push_back(std::move(s));
+    }
+    if (const Source *main = v.Find(root / L"component.alc"))
+        v.declared = Declarations(*main->root, [&v, &root](const std::wstring &file) -> const Element * {
+            const Source *s = file.empty() ? nullptr : v.Find(root / fs::path(file));
+            return s && s->root ? s->root.get() : nullptr;
+        });
+    return v;
+}
+
+// What is named at a place: a declaration's id, a panel's extend naming a ready-made group, or a path
+// an expression or a script reads (Settings.date.color, Feed.city, Store.items); and the name's extent.
+struct Target {
+    const Declared *declared = nullptr;
+    size_t start = 0, end = 0;
+};
+
+Target TargetAt(const View &v, const Source &here, size_t offset) {
+    if (here.root) {
+        const Element *e = ElementAt(*here.root, offset);
+        for (const Attribute &a : e->attributes) {
+            if (a.braced || offset < a.valueStart || offset > a.valueEnd) continue;
+            if (a.name == L"id") {
+                for (const Declared &x : v.declared)
+                    if (x.element == e) return {&x, a.valueStart, a.valueEnd};
+                return {};
+            }
+            if (a.name == L"extend" && e->name == L"div") {
+                size_t s = offset, end = offset;
+                while (s > a.valueStart && !iswspace(here.text[s - 1])) --s;
+                while (end < a.valueEnd && !iswspace(here.text[end])) ++end;
+                if (const Declared *x = v.Declaring(L"Settings." + here.text.substr(s, end - s))) return {x, s, end};
+            }
+            return {};
+        }
+        const Context c = ContextAt(here.text, *here.root, offset);
+        if (c.where != Where::Expression && c.where != Where::Script) return {};
+    }
+    const Word w = WordAt(here.text, offset);
+    if (w.text.empty() || w.chain.empty() || (w.chain[0] != L"Settings" && w.chain[0] != L"Feed" && w.chain[0] != L"Store")) return {};
+    if (const Declared *x = v.Declaring(Join(w.chain, L".") + L"." + w.text)) return {x, w.start, w.end};
+    return {};
+}
+
+struct Place {
+    const Source *file = nullptr;
+    size_t start = 0, end = 0;
+};
+
+// Every place that names `x`: its declaration's id (with `declaration`), and what reads it.
+std::vector<Place> PlacesOf(const View &v, const Declared &x, bool declaration) {
+    std::vector<Place> out;
+    if (declaration)
+        if (const Source *s = v.Holding(x.element))
+            if (const Attribute *id = x.element->Find(L"id")) out.push_back({s, id->valueStart, id->valueEnd});
+    for (const Source &s : v.files)
+        for (const Mention &m : s.root ? Mentions(s.text, *s.root, x.path, true) : LuaMentions(s.text, x.path)) out.push_back({&s, m.start, m.end});
+    return out;
+}
+
+}  // namespace
+
+std::wstring Service::References(const Document &d, const json::Value &params) const {
+    const ::alc::Project project = ::alc::FindProject(d.path);
+    if (project.kind != ::alc::ProjectKind::Component) return L"null";
+    const View v = ViewOf(project.root, [this](const fs::path &p) { return TextOf(p); });
+    const Source *here = v.Find(d.path);
+    if (!here) return L"null";
+    const size_t offset = OffsetOf(here->text, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
+    const Target target = TargetAt(v, *here, offset);
+    if (!target.declared) return L"null";
+    std::wstring list;
+    for (const Place &p : PlacesOf(v, *target.declared, params[L"context"][L"includeDeclaration"].Bool(true)))
+        list += (list.empty() ? L"" : L",") + std::wstring(L"{\"uri\":") + Quote(UriFor(p.file->path)) + L",\"range\":" +
+                RangeJson(p.file->text, p.start, p.end) + L"}";
+    return L"[" + list + L"]";
+}
+
+std::wstring Service::PrepareRename(const Document &d, const json::Value &params) const {
+    const ::alc::Project project = ::alc::FindProject(d.path);
+    if (project.kind != ::alc::ProjectKind::Component) return L"null";
+    const View v = ViewOf(project.root, [this](const fs::path &p) { return TextOf(p); });
+    const Source *here = v.Find(d.path);
+    if (!here) return L"null";
+    const size_t offset = OffsetOf(here->text, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
+    const Target target = TargetAt(v, *here, offset);
+    if (!target.declared) return L"null";
+    return L"{\"range\":" + RangeJson(here->text, target.start, target.end) + L",\"placeholder\":" + Quote(target.declared->id) + L"}";
+}
+
+bool Service::Rename(const Document &d, const json::Value &params, std::wstring *edit, std::wstring *why) const {
+    const ::alc::Project project = ::alc::FindProject(d.path);
+    if (project.kind != ::alc::ProjectKind::Component) return *why = L"only a component's names are renamed here", false;
+    const View v = ViewOf(project.root, [this](const fs::path &p) { return TextOf(p); });
+    const Source *here = v.Find(d.path);
+    if (!here) return *why = L"the file is not one of the component's", false;
+    const size_t offset = OffsetOf(here->text, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
+    const Target target = TargetAt(v, *here, offset);
+    if (!target.declared) return *why = L"only a setting's, a Feed module's or a Store key's id is renamed", false;
+    const std::wstring name = params[L"newName"].Str();
+    if (name == target.declared->id) return *edit = L"{\"changes\":{}}", true;
+    if (!alc::IsSettingId(name)) return *why = L"an id is a lowercase letter, then lowercase letters, digits and _, at most 32", false;
+    const std::wstring &path = target.declared->path;
+    const std::wstring renamed = path.substr(0, path.size() - target.declared->id.size()) + name;
+    if (v.Declaring(renamed)) return *why = renamed + L" is declared already", false;
+    std::map<const Source *, std::vector<Place>> byFile;
+    for (const Place &p : PlacesOf(v, *target.declared, true)) byFile[p.file].push_back(p);
+    json::Writer w;
+    w.BeginObject().Key(L"changes").BeginObject();
+    for (const auto &[file, places] : byFile) {
+        w.Key(UriFor(file->path)).BeginArray();
+        for (const Place &p : places) {
+            const Position a = PositionOf(file->text, p.start), b = PositionOf(file->text, p.end);
+            w.BeginObject().Key(L"range").BeginObject();
+            w.Key(L"start").BeginObject().Member(L"line", a.line).Member(L"character", a.character).EndObject();
+            w.Key(L"end").BeginObject().Member(L"line", b.line).Member(L"character", b.character).EndObject();
+            w.EndObject().Member(L"newText", name).EndObject();
+        }
+        w.EndArray();
+    }
+    w.EndObject().EndObject();
+    *edit = w.text();
+    return true;
+}
+
+// --- formatting ---------------------------------------------------------------------------------
+
+std::wstring Service::Formatting(const Document &d, const json::Value &params) const {
+    const json::Value &options = params[L"options"];
+    const auto root = Scan(d.text);
+    json::Writer w;
+    w.BeginArray();
+    for (const Indent &i : Indentation(d.text, *root, (int)options[L"tabSize"].Num(2), options[L"insertSpaces"].Bool(true))) {
+        const Position a = PositionOf(d.text, i.start), b = PositionOf(d.text, i.end);
+        w.BeginObject().Key(L"range").BeginObject();
+        w.Key(L"start").BeginObject().Member(L"line", a.line).Member(L"character", a.character).EndObject();
+        w.Key(L"end").BeginObject().Member(L"line", b.line).Member(L"character", b.character).EndObject();
+        w.EndObject().Member(L"newText", i.with).EndObject();
+    }
+    w.EndArray();
+    return w.text();
 }
 
 // --- signatures ---------------------------------------------------------------------------------

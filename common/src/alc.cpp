@@ -1885,6 +1885,8 @@ private:
             alone.metaSeen_ = alone.seenOther_ = true;
             if (!alone.Fragment(parent, inText, depth, plain)) {
                 message_ = alone.message_.empty() ? file + L" could not be read" : alone.message_;
+                // Where in the file imported, for an editor to mark there.
+                if (!alone.message_.empty()) failure_ = alone.failure_;
                 return false;
             }
         }

@@ -8,6 +8,7 @@
 // Offsets are into the text as UTF-16 code units, which are also what the protocol's characters count.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -53,6 +54,12 @@ std::unique_ptr<Element> Scan(const std::wstring &text);
 
 // The innermost element whose extent holds `offset`; the root when none does.
 const Element *ElementAt(const Element &root, size_t offset);
+
+// Where `e`'s content ends: at its end tag, or the end of the text for the root.
+size_t ContentEnd(const std::wstring &text, const Element &e);
+// The {...} written directly in `e`'s content, not in its children's nor in a comment, each as the
+// offsets of its two braces.
+std::vector<std::pair<size_t, size_t>> Groups(const std::wstring &text, const Element &e);
 
 // The declaration an element is in: "settings", "feed", "store", "var", "permissions", "properties",
 // "namespace", "strings", "meta", "fetch" or "signal"; "markup" in a panel; "" at the top level.
@@ -125,6 +132,34 @@ struct Declared {
     const Element *element = nullptr;
 };
 std::vector<Declared> Declarations(const Element &root);
+// The same through the files component.alc imports: `imported` gives the elements a file named by an
+// <import file> holds (its scanned root), or null when it is not there.
+using ImportedRoot = std::function<const Element *(const std::wstring &file)>;
+std::vector<Declared> Declarations(const Element &root, const ImportedRoot &imported);
+
+// Where a name the component declares is read: each place an expression or a script writes its path
+// ("Settings.date.color", "Feed.city", "Store.items", with anything after it), and, with `extend`, each
+// panel's extend="..." that names it (a ready-made group at the top of the settings). Each extent is the
+// part of the path the declaration names: "color" in Settings.date.color, "date" for the group date.
+// In an .alc file only the code is read: what is in {braces} in the markup and in attributes, and the
+// scripts; Lua's strings and comments are passed over.
+struct Mention {
+    size_t start = 0, end = 0;
+};
+std::vector<Mention> Mentions(const std::wstring &text, const Element &root, const std::wstring &path, bool extend);
+// The same in a Lua file of the component (lib/util.lua): all of it is code.
+std::vector<Mention> LuaMentions(const std::wstring &text, const std::wstring &path);
+
+// The indentation an .alc file is formatted with: each element's start and end tags one step in from
+// the element holding them (and one more inside each block, {#if}...{/if}), and its text one step in
+// from them. Only the white space at the start of a line changes, and not on lines that start inside a
+// script, the style sheet, a comment, an attribute's value or an expression. Nothing changes in a file
+// with an element left open, or where white space is kept as written (white-space: pre and the like).
+struct Indent {
+    size_t start = 0, end = 0;  // the white space at the start of a line
+    std::wstring with;
+};
+std::vector<Indent> Indentation(const std::wstring &text, const Element &root, int tabSize, bool spaces);
 
 // The class names the style sheet's rules name (".clock" gives "clock"), each with where it is.
 std::vector<std::pair<std::wstring, size_t>> StyleClasses(const std::wstring &text, const Element &root);

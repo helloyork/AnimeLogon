@@ -62,6 +62,16 @@ private:
     std::wstring Signature(const Document &d, const json::Value &params) const;
     // The quick fixes for the diagnostics the editor sends back (each carries its code and data).
     std::wstring Actions(const Document &d, const json::Value &params) const;
+    // Where a setting, a Feed module or a Store key is declared and read, across the component's files
+    // (component.alc, the .alc files beside it, lib/*.lua); renaming one changes them all.
+    std::wstring References(const Document &d, const json::Value &params) const;
+    std::wstring PrepareRename(const Document &d, const json::Value &params) const;
+    // The workspace edit, or false with `why` when what is at the place cannot be renamed to that.
+    bool Rename(const Document &d, const json::Value &params, std::wstring *edit, std::wstring *why) const;
+    // The edits that indent an .alc file (lspsource.h Indentation).
+    std::wstring Formatting(const Document &d, const json::Value &params) const;
+    // The URI the editor knows a file by: an open document's own, else one made from the path.
+    std::wstring UriFor(const std::filesystem::path &file) const;
 
     Docs docs_;
     std::wstring version_;

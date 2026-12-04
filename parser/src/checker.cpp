@@ -33,6 +33,7 @@
 #include "animelogon/xml.h"
 
 #include "fonts.h"
+#include "recovery.h"
 
 namespace animelogon::checker {
 namespace fs = std::filesystem;
@@ -495,14 +496,33 @@ bool Format2Files(const fs::path &path, Files *files, Report *r) {
     return true;
 }
 
+void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component> &c, Report *r, std::wstring *summary);
+
+// A file of a format 2 component as text, without the byte order mark the reader passes over, so that
+// its columns are the reader's.
+std::wstring TextOfFile(const std::vector<uint8_t> &bytes) {
+    std::string utf8(bytes.begin(), bytes.end());
+    if (utf8.compare(0, 3, "\xEF\xBB\xBF") == 0) utf8.erase(0, 3);
+    return FromUtf8(utf8);
+}
+
 // Checks a format 2 component's files (by their names in an .alcomp) as the importer would, and
 // says what it is; `out` (optional) receives it when it reads.
+//
+// What the reader refuses is set aside and the rest read again (recovery.h), up to kMostRefusals
+// refusals, so an author sees each mistake at once. Once the rest reads, the checks that follow
+// still run on what was read, and only the errors they find are kept: their notes would describe a
+// component with parts missing.
 void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std::shared_ptr<alc::Component> *out) {
+    constexpr int kMostRefusals = 20, kMostReadings = 64;
     const auto alcFile = files.find("component.alc");
     if (alcFile == files.end()) return r->Error(L"component.alc", L"there is no component.alc");
-    auto c = std::make_shared<alc::Component>();
-    std::wstring why;
-    const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
+    std::map<std::wstring, std::wstring> setAside;  // the .alc files with parts set aside, by name
+    const alc::Imports imports = [&files, &setAside](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        if (const auto mended = setAside.find(name); mended != setAside.end()) {
+            *utf8 = ToUtf8(mended->second);
+            return true;
+        }
         const auto it = files.find(ToUtf8(name));
         if (it == files.end()) {
             if (said) *said = L"there is no such file beside component.alc";
@@ -511,12 +531,70 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         utf8->assign(it->second.begin(), it->second.end());
         return true;
     };
-    alc::ParseFailure failure;
-    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why, imports, nullptr, &failure)) {
-        if (failure.line > 0)
-            return r->AddAt(Severity::Error, failure.file.empty() ? L"component.alc" : failure.file, failure.line, failure.column, failure.message);
-        return r->Error(L"component.alc", why);
+    Recovery recovery;
+    std::shared_ptr<alc::Component> c;
+    std::vector<Diagnostic> refused;
+    int refusals = 0;
+    for (int reading = 0;; ++reading) {
+        auto read = std::make_shared<alc::Component>();
+        std::wstring why;
+        alc::ParseFailure failure;
+        const auto main = setAside.find(L"component.alc");
+        const std::string text = main != setAside.end() ? ToUtf8(main->second) : std::string(alcFile->second.begin(), alcFile->second.end());
+        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure)) {
+            c = std::move(read);
+            break;
+        }
+        const std::wstring file = failure.file.empty() ? L"component.alc" : failure.file;
+        const auto bytes = files.find(ToUtf8(file));
+        if (bytes == files.end() || failure.line <= 0) {
+            // Said of no place that can be set aside: the last thing said.
+            if (failure.line > 0) {
+                refused.push_back({Severity::Error, file, failure.line, failure.column, failure.message});
+            } else if (!recovery.Echoes(file, L"", 0, 0, why)) {
+                Report one;  // which takes a place written into the words out of them
+                one.Error(L"component.alc", why);
+                refused.insert(refused.end(), one.items().begin(), one.items().end());
+            }
+            break;
+        }
+        if (!setAside.count(file)) setAside[file] = TextOfFile(bytes->second);
+        std::wstring &written = setAside[file];
+        const bool again = std::any_of(refused.begin(), refused.end(), [&](const Diagnostic &d) {
+            return d.file == file && d.line == failure.line && d.column == failure.column && d.message == failure.message;
+        });
+        if (!again && !recovery.Echoes(file, written, failure.line, failure.column, failure.message)) {
+            refused.push_back({Severity::Error, file, failure.line, failure.column, failure.message});
+            ++refusals;
+        }
+        if (refusals >= kMostRefusals || reading + 1 >= kMostReadings) break;
+        if (!recovery.SetAside(file, &written, failure.line, failure.column, failure.message)) break;
     }
+    // In the order of the files and their lines, whatever order the reader came to them in.
+    std::stable_sort(refused.begin(), refused.end(), [](const Diagnostic &x, const Diagnostic &y) {
+        if (x.file != y.file) return x.file == L"component.alc" || (y.file != L"component.alc" && x.file < y.file);
+        return x.line != y.line ? x.line < y.line : x.column < y.column;
+    });
+    for (const Diagnostic &d : refused) r->AddAt(d.severity, d.file, d.line, d.column, d.message);
+    if (!c) return;
+    if (!recovery.any()) {
+        CheckReadComponent(files, c, r, summary);
+        if (out) *out = c;
+        return;
+    }
+    Report rest;
+    std::wstring unused;
+    CheckReadComponent(files, c, &rest, &unused);
+    for (const Diagnostic &d : rest.items())
+        // A file beside component.alc may be one an <import> set aside named.
+        if (d.severity == Severity::Error && d.message.find(L"which does not import it") == std::wstring::npos)
+            r->AddAt(d.severity, d.file, d.line, d.column, d.message);
+}
+
+// The checks of a component that reads, beyond its reading: its files, its scripts, its addresses, and
+// what it is, in `summary`.
+void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component> &c, Report *r, std::wstring *summary) {
+    std::wstring why;
     for (const auto &[name, bytes] : files)
         if (alc::IsImportName(FromUtf8(name)) && std::find(c->imports.begin(), c->imports.end(), FromUtf8(name)) == c->imports.end())
             r->Error(FromUtf8(name), FromUtf8(name) + L" is beside component.alc, which does not import it: the import refuses it");
@@ -835,7 +913,6 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         r->Note(L"component.alc", L"it takes the key(s) " + keys +
                                       L" on the lock screen: one key press in all each time the screen comes up goes to a component");
     }
-    if (out) *out = c;
 }
 
 bool HasFile(const fs::path &folder, const wchar_t *name) {

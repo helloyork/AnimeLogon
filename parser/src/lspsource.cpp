@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <iterator>
 
 namespace animelogon::lsp {
 
@@ -479,36 +480,65 @@ Word WordAt(const std::wstring &t, size_t offset) {
 
 namespace {
 
-void Settings(const Element &e, const std::wstring &prefix, std::vector<Declared> *out) {
+// Imports nest at most this deep, as the reader allows (alc.h kMaxImportDepth).
+constexpr int kImportDepth = 8;
+
+// The elements an <import file> stands for, or null.
+const Element *Imported(const Element &e, const ImportedRoot &imported, int depth) {
+    return e.name == L"import" && imported && depth < kImportDepth ? imported(e.Get(L"file")) : nullptr;
+}
+
+void Settings(const Element &e, const std::wstring &prefix, std::vector<Declared> *out, const ImportedRoot &imported, int depth) {
     for (const auto &child : e.children) {
+        if (const Element *file = Imported(*child, imported, depth)) {
+            Settings(*file, prefix, out, imported, depth + 1);
+            continue;
+        }
         const std::wstring id = child->Get(L"id");
         if (child->name == L"group") {
             if (id.empty()) continue;
             out->push_back({L"group", id, child->Get(L"label"), L"Settings." + prefix + id, child.get()});
-            Settings(*child, prefix + id + L".", out);
+            Settings(*child, prefix + id + L".", out, imported, depth);
             continue;
         }
         if (!id.empty()) out->push_back({child->name, id, child->Get(L"label"), L"Settings." + prefix + id, child.get()});
         // A toggle's and an option's settings are shown under it, and read at its own level.
-        Settings(*child, prefix, out);
+        Settings(*child, prefix, out, imported, depth);
+    }
+}
+
+void Entries(const Element &e, const std::wstring &root, std::vector<Declared> *out, const ImportedRoot &imported, int depth) {
+    for (const auto &child : e.children) {
+        if (const Element *file = Imported(*child, imported, depth)) {
+            Entries(*file, root, out, imported, depth + 1);
+            continue;
+        }
+        const std::wstring id = child->Get(L"id");
+        if (!id.empty()) out->push_back({child->name, id, child->Get(L"label"), root.empty() ? id : root + L"." + id, child.get()});
+    }
+}
+
+void TopLevel(const Element &level, std::vector<Declared> *out, const ImportedRoot &imported, int depth) {
+    for (const auto &top : level.children) {
+        if (const Element *file = Imported(*top, imported, depth)) {
+            TopLevel(*file, out, imported, depth + 1);
+            continue;
+        }
+        // <properties>, inside <settings>, is walked as any other element holding settings.
+        if (top->name == L"settings") Settings(*top, L"", out, imported, depth);
+        else if (top->name == L"feed") Entries(*top, L"Feed", out, imported, depth);
+        else if (top->name == L"store") Entries(*top, L"Store", out, imported, depth);
+        else if (top->name == L"var") Entries(*top, L"", out, imported, depth);
     }
 }
 
 }  // namespace
 
-std::vector<Declared> Declarations(const Element &root) {
+std::vector<Declared> Declarations(const Element &root) { return Declarations(root, {}); }
+
+std::vector<Declared> Declarations(const Element &root, const ImportedRoot &imported) {
     std::vector<Declared> out;
-    for (const auto &top : root.children) {
-        if (top->name == L"settings") Settings(*top, L"", &out);
-        const bool feed = top->name == L"feed", store = top->name == L"store", var = top->name == L"var";
-        if (!feed && !store && !var) continue;
-        for (const auto &child : top->children) {
-            const std::wstring id = child->Get(L"id");
-            if (id.empty()) continue;
-            const std::wstring path = feed ? L"Feed." + id : store ? L"Store." + id : id;
-            out.push_back({child->name, id, child->Get(L"label"), path, child.get()});
-        }
-    }
+    TopLevel(root, &out, imported, 0);
     return out;
 }
 
@@ -666,6 +696,290 @@ std::vector<ScriptFunction> ScriptFunctions(const std::wstring &t, const Element
         }
         if (std::none_of(out.begin(), out.end(), [&](const ScriptFunction &f) { return f.name == name; }))
             out.push_back({name, name + L"(" + params + L")", base + nameStart});
+    }
+    return out;
+}
+
+size_t ContentEnd(const std::wstring &t, const Element &e) {
+    if (!e.parent) return std::min(e.end, t.size());
+    if (e.ended && !e.selfClosed && e.end > e.openEnd) {
+        const size_t close = t.rfind(L"</", e.end - 1);
+        if (close != std::wstring::npos && close >= e.openEnd) return close;
+    }
+    return std::max(e.end, e.openEnd);
+}
+
+namespace {
+
+size_t Extent(const Element &e) { return std::max(e.end, e.openEnd); }
+
+// Walks `e`'s own content: each {...} group, each comment, each child, in the order written.
+template <typename Group, typename Comment, typename Child>
+void Content(const std::wstring &t, const Element &e, Group group, Comment comment, Child child) {
+    const size_t end = ContentEnd(t, e);
+    size_t next = 0;
+    for (size_t i = e.openEnd; i < end;) {
+        while (next < e.children.size() && Extent(*e.children[next]) <= i && e.children[next]->start < i) ++next;
+        if (next < e.children.size() && e.children[next]->start <= i) {
+            child(*e.children[next]);
+            i = std::max(Extent(*e.children[next]), i + 1);
+            ++next;
+            continue;
+        }
+        if (t.compare(i, 4, L"<!--") == 0) {
+            const size_t close = t.find(L"-->", i + 4);
+            const size_t past = close == std::wstring::npos ? end : std::min(end, close + 3);
+            comment(i, past);
+            i = past;
+            continue;
+        }
+        if (t[i] == L'{') {
+            const size_t close = MatchBrace(t, i, end);
+            if (close == std::wstring::npos) break;
+            // A brace that Scan read tags after is a typo in progress, not an expression.
+            if (next < e.children.size() && e.children[next]->start < close) {
+                ++i;
+                continue;
+            }
+            group(i, close);
+            i = close + 1;
+            continue;
+        }
+        ++i;
+    }
+}
+
+bool IdentStart(wchar_t c) { return NameStart(c) || c == L'_'; }
+
+std::vector<std::wstring> Parts(const std::wstring &path) {
+    std::vector<std::wstring> out(1);
+    for (wchar_t c : path) {
+        if (c == L'.') out.emplace_back();
+        else out.back() += c;
+    }
+    return out;
+}
+
+// In the code in [from, to), each name written with `parts` at its start (Settings.date.color.r for
+// Settings.date), as the extent of its last part; strings passed over, and with `lua` Lua's comments
+// and long brackets.
+void Chains(const std::wstring &t, size_t from, size_t to, const std::vector<std::wstring> &parts, bool lua, std::vector<Mention> *out) {
+    to = std::min(to, t.size());
+    for (size_t i = from; i < to;) {
+        const wchar_t c = t[i];
+        if (c == L'"' || c == L'\'') {
+            i = SkipString(t, i, to);
+            continue;
+        }
+        if (lua && c == L'-' && i + 1 < to && t[i + 1] == L'-') {
+            const size_t past = SkipLongBracket(t, i + 2, to);
+            if (past != i + 2) {
+                i = past;
+            } else {
+                const size_t eol = t.find(L'\n', i);
+                i = eol == std::wstring::npos || eol > to ? to : eol;
+            }
+            continue;
+        }
+        if (lua && c == L'[') {
+            const size_t past = SkipLongBracket(t, i, to);
+            if (past != i) {
+                i = past;
+                continue;
+            }
+        }
+        if (!IdentStart(c) || (i > from && (IdentChar(t[i - 1]) || t[i - 1] == L'.'))) {
+            ++i;
+            continue;
+        }
+        size_t at = i, part = 0;
+        Mention last;
+        bool same = true;
+        for (;;) {
+            const size_t s = at;
+            while (at < to && IdentChar(t[at])) ++at;
+            if (part < parts.size()) {
+                same = t.compare(s, at - s, parts[part]) == 0;
+                if (same && part + 1 == parts.size()) last = {s, at};
+            }
+            ++part;
+            if (!same || part >= parts.size() || at + 1 >= to || t[at] != L'.' || !IdentStart(t[at + 1])) break;
+            ++at;
+        }
+        if (same && part >= parts.size()) out->push_back(last);
+        i = std::max(at, i + 1);
+    }
+}
+
+void MentionsIn(const std::wstring &t, const Element &e, const std::vector<std::wstring> &parts, bool extend, std::vector<Mention> *out) {
+    for (const Attribute &a : e.attributes) {
+        if (a.braced) {
+            Chains(t, a.valueStart, a.valueEnd, parts, false, out);
+            continue;
+        }
+        if (extend && a.name == L"extend" && e.name == L"div") {
+            // The ready-made groups a panel draws with, by their ids.
+            for (size_t i = a.valueStart; i < a.valueEnd;) {
+                while (i < a.valueEnd && Space(t[i])) ++i;
+                const size_t s = i;
+                while (i < a.valueEnd && !Space(t[i])) ++i;
+                if (i > s && t.compare(s, i - s, parts.back()) == 0) out->push_back({s, i});
+            }
+            continue;
+        }
+        // {expressions} in a value written in quotes.
+        for (size_t i = a.valueStart; i < a.valueEnd; ++i) {
+            if (t[i] != L'{') continue;
+            const size_t close = MatchBrace(t, i, a.valueEnd);
+            if (close == std::wstring::npos) break;
+            Chains(t, i + 1, close, parts, false, out);
+            i = close;
+        }
+    }
+    if (e.name == L"script") return Chains(t, e.openEnd, ContentEnd(t, e), parts, true, out);
+    if (e.name == L"style") return;
+    Content(
+        t, e, [&](size_t open, size_t close) { Chains(t, open + 1, close, parts, false, out); }, [](size_t, size_t) {},
+        [&](const Element &child) { MentionsIn(t, child, parts, extend, out); });
+}
+
+}  // namespace
+
+std::vector<std::pair<size_t, size_t>> Groups(const std::wstring &t, const Element &e) {
+    std::vector<std::pair<size_t, size_t>> out;
+    Content(t, e, [&](size_t open, size_t close) { out.emplace_back(open, close); }, [](size_t, size_t) {}, [](const Element &) {});
+    return out;
+}
+
+std::vector<Mention> Mentions(const std::wstring &t, const Element &root, const std::wstring &path, bool extend) {
+    std::vector<Mention> out;
+    const std::vector<std::wstring> parts = Parts(path);
+    // extend names only what is straight in the settings: Settings.<id>.
+    MentionsIn(t, root, parts, extend && parts.size() == 2 && parts[0] == L"Settings", &out);
+    return out;
+}
+
+std::vector<Mention> LuaMentions(const std::wstring &t, const std::wstring &path) {
+    std::vector<Mention> out;
+    Chains(t, 0, t.size(), Parts(path), true, &out);
+    return out;
+}
+
+namespace {
+
+// Whether the text keeps some of its white space as written, as white-space: pre and its kin do (and
+// white-space-collapse: preserve): re-indenting would then move what is drawn.
+bool KeepsWhiteSpace(const std::wstring &t) {
+    for (size_t at = t.find(L"white-space"); at != std::wstring::npos; at = t.find(L"white-space", at + 11)) {
+        size_t end = at + 11;
+        while (end < t.size() && t[end] != L';' && t[end] != L'}' && t[end] != L'"' && t[end] != L'\'' && t[end] != L'\n') ++end;
+        const std::wstring value = t.substr(at + 11, end - at - 11);
+        if (value.find(L"pre") != std::wstring::npos || value.find(L"break-spaces") != std::wstring::npos ||
+            value.find(L"preserve") != std::wstring::npos || value.find(L'{') != std::wstring::npos)
+            return true;
+    }
+    return false;
+}
+
+bool AllEnded(const Element &e) {
+    if (!e.ended) return false;
+    return std::all_of(e.children.begin(), e.children.end(), [](const auto &c) { return AllEnded(*c); });
+}
+
+// The block a group of the content opens (+1), goes on with ({:else}, 0 with `inside` set) or closes (-1).
+int BlockStep(const std::wstring &t, size_t open, bool *middle) {
+    size_t i = open + 1;
+    while (i < t.size() && Space(t[i])) ++i;
+    *middle = i < t.size() && t[i] == L':';
+    if (i < t.size() && t[i] == L'#') return 1;
+    if (i < t.size() && t[i] == L'/') return -1;
+    return 0;
+}
+
+struct Layout {
+    std::map<size_t, int> levels;                     // where a line may start -> its level
+    std::vector<std::pair<size_t, size_t>> kept;      // (from, to]: a line starting inside is left as written
+    std::vector<std::pair<size_t, int>> textLevels;   // [from: the level of text from there on, in order]
+};
+
+void Lay(const std::wstring &t, const Element &e, int level, Layout *l) {
+    // `level` is e's own: its tags'. Its text and children are one step in, and one more in each block.
+    if (e.parent) {
+        l->levels[e.start] = level;
+        for (const Attribute &a : e.attributes)
+            if (a.valueEnd > a.valueStart) l->kept.emplace_back(a.valueStart - 1, a.valueEnd);
+        // A start tag over several lines: the lines of its attributes one step in.
+        if (e.openEnd > e.start) l->textLevels.emplace_back(e.start + 1, level + 1);
+    }
+    const size_t contentStart = e.openEnd, contentEnd = ContentEnd(t, e);
+    // An element that holds nothing (<img/>, <br>) has no content to lay out.
+    if (e.selfClosed || !e.tagComplete || e.end <= e.openEnd) return;
+    if (e.name == L"script" || e.name == L"style") {
+        if (contentEnd > contentStart) l->kept.emplace_back(contentStart - 1, contentEnd - 1);
+    } else {
+        int blocks = 0;
+        l->textLevels.emplace_back(contentStart, level + 1);
+        Content(
+            t, e,
+            [&](size_t open, size_t close) {
+                bool middle = false;
+                const int step = BlockStep(t, open, &middle);
+                if (step < 0) blocks = std::max(0, blocks - 1);
+                l->levels[open] = level + 1 + blocks - (middle ? 1 : 0);
+                if (step > 0) ++blocks;
+                l->kept.emplace_back(open, close);
+                l->textLevels.emplace_back(close + 1, level + 1 + blocks);
+            },
+            [&](size_t from, size_t past) {
+                l->levels[from] = level + 1 + blocks;
+                if (past > from + 1) l->kept.emplace_back(from, past - 1);
+            },
+            [&](const Element &child) {
+                Lay(t, child, level + 1 + blocks, l);
+                l->textLevels.emplace_back(Extent(child), level + 1 + blocks);
+            });
+    }
+    if (e.parent && e.ended && !e.selfClosed && contentEnd < e.end) {
+        l->levels[contentEnd] = level;
+        l->textLevels.emplace_back(e.end, level);
+    }
+}
+
+}  // namespace
+
+std::vector<Indent> Indentation(const std::wstring &t, const Element &root, int tabSize, bool spaces) {
+    std::vector<Indent> out;
+    if (!AllEnded(root) || KeepsWhiteSpace(t)) return out;
+    Layout l;
+    for (const auto &top : root.children) {
+        Lay(t, *top, 0, &l);
+        l.textLevels.emplace_back(Extent(*top), 0);
+    }
+    // Of two set at one place, the one set later (the deeper) holds.
+    std::stable_sort(l.textLevels.begin(), l.textLevels.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    const std::wstring step = spaces ? std::wstring((size_t)std::clamp(tabSize, 1, 16), L' ') : L"\t";
+    for (size_t lineStart = 0; lineStart < t.size();) {
+        size_t lineEnd = t.find(L'\n', lineStart);
+        if (lineEnd == std::wstring::npos) lineEnd = t.size();
+        size_t first = lineStart;
+        while (first < lineEnd && (t[first] == L' ' || t[first] == L'\t')) ++first;
+        const bool blank = first >= lineEnd || t[first] == L'\r';
+        const bool kept = std::any_of(l.kept.begin(), l.kept.end(), [&](const auto &k) { return first > k.first && first <= k.second; });
+        if (!blank && !kept) {
+            int level = 0;
+            if (const auto it = l.levels.find(first); it != l.levels.end()) {
+                level = it->second;
+            } else {
+                // Text, or an attribute on a line of its own: the level the last place before it set.
+                const auto after = std::upper_bound(l.textLevels.begin(), l.textLevels.end(), first,
+                                                    [](size_t at, const auto &x) { return at < x.first; });
+                if (after != l.textLevels.begin()) level = std::prev(after)->second;
+            }
+            std::wstring with;
+            for (int k = 0; k < level; ++k) with += step;
+            if (t.compare(lineStart, first - lineStart, with) != 0) out.push_back({lineStart, first, with});
+        }
+        lineStart = lineEnd + 1;
     }
     return out;
 }

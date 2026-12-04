@@ -24,6 +24,7 @@
 #include "animelogon/frontwire.h"
 #include "animelogon/luaenv.h"
 #include "animelogon/text.h"
+#include "checker.h"
 #include "json.h"
 #include "lauxlib.h"
 #include "lua.h"
@@ -441,13 +442,15 @@ struct Editor {
     }
     size_t at = 0;
 
-    json::Value Ask(const wchar_t *method, const std::wstring &extra = L"") {
+    json::Value Ask(const wchar_t *method, const std::wstring &extra = L"") { return Answer(method, extra)[L"result"]; }
+    // The whole response, its error when there is one.
+    json::Value Answer(const wchar_t *method, const std::wstring &extra = L"") {
         const Position p = PositionOf(text, at);
         const std::wstring body = L"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"" + std::wstring(method) + L"\",\"params\":{\"textDocument\":{\"uri\":" +
                                   JsonString(uri) + L"},\"position\":{\"line\":" + std::to_wstring(p.line) + L",\"character\":" +
                                   std::to_wstring(p.character) + L"}" + extra + L"}}";
         const std::vector<std::wstring> out = service.Handle(Parsed(body), 1);
-        return out.empty() ? json::Value() : Parsed(out[0])[L"result"];
+        return out.empty() ? json::Value() : Parsed(out[0]);
     }
     static std::wstring JsonString(const std::wstring &s) {
         json::Writer w;
@@ -646,4 +649,275 @@ TEST(LspQuickFixesMendWhatTheReadersSay) {
     // No <meta>, or no format in it.
     CHECK(Reads(Mended(L"<div>x</div>\n", L"no-meta")));
     CHECK(Reads(Mended(L"<meta name=\"T\"/>\n<div>x</div>\n", L"meta-format")));
+}
+
+// --- every mistake at once, names across files, formatting ---------------------------------------
+
+namespace {
+
+// The errors a check of `folder` finds, each as "file:line: message".
+std::vector<std::wstring> Errors(const fs::path &folder, checker::Result *result = nullptr) {
+    const checker::Result r = checker::Check(folder);
+    std::vector<std::wstring> out;
+    for (const checker::Diagnostic &d : r.report.items())
+        if (d.severity == checker::Severity::Error) out.push_back(d.file + L":" + std::to_wstring(d.line) + L": " + d.message);
+    if (result) *result = r;
+    return out;
+}
+
+// Whether `found` is `expected`, saying what was found when it is not.
+bool SaysJust(const std::vector<std::wstring> &found, const std::vector<std::wstring> &expected) {
+    if (found == expected) return true;
+    for (const std::wstring &e : found) std::printf("  said: %s\n", ToUtf8(e).c_str());
+    return false;
+}
+
+// `text` with a list of text edits made.
+std::wstring Edited(std::wstring text, const json::Value &edits) {
+    std::vector<std::pair<std::pair<size_t, size_t>, std::wstring>> list;
+    for (const json::Value &e : edits.Items()) {
+        const json::Value &r = e[L"range"];
+        list.push_back({{OffsetOf(text, {(int)r[L"start"][L"line"].Num(), (int)r[L"start"][L"character"].Num()}),
+                         OffsetOf(text, {(int)r[L"end"][L"line"].Num(), (int)r[L"end"][L"character"].Num()})},
+                        e[L"newText"].Str()});
+    }
+    std::sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.first.first > b.first.first; });
+    for (const auto &[range, with] : list) text.replace(range.first, range.second - range.first, with);
+    return text;
+}
+
+// The files a workspace edit changes, by name, with its edits made; component.alc as the editor holds it.
+std::map<std::wstring, std::wstring> Renamed(const Editor &e, const json::Value &edit) {
+    std::map<std::wstring, std::wstring> out;
+    for (const auto &[uri, list] : edit[L"changes"].Members()) {
+        const fs::path path = PathOf(uri);
+        const std::wstring name = path.lexically_relative(e.folder.root).generic_wstring();
+        out[name] = Edited(name == L"component.alc" ? e.text : FromUtf8(ReadBytes(path)), list);
+    }
+    return out;
+}
+
+size_t Count(const std::wstring &text, const std::wstring &part) {
+    size_t n = 0;
+    for (size_t at = text.find(part); at != std::wstring::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+}
+
+}  // namespace
+
+TEST(LspChecksSayEveryMistakeAtOnce) {
+    {
+        // Each where it is, in the order of the lines, whatever order the reader came to them in.
+        Folder f;
+        f.File(L"component.alc", ToUtf8(kTop + L"<settings>\n"
+                                               L"  <color id=\"ink\" label=\"Ink\" default=\"#FFFFFF\" colour=\"x\"/>\n"
+                                               L"  <toggle id=\"seconds\" label=\"Seconds\" default=\"false\"/>\n"
+                                               L"</settings>\n"
+                                               L"<div anchor=\"top-left\" style:color={Settings.ink}>\n"
+                                               L"  <p colr=\"red\">{Time.text}</p>\n"
+                                               L"  {#if Settings.secondz}\n"
+                                               L"    <p>{Time.second} & more</p>\n"
+                                               L"  {/if}\n"
+                                               L"  <p>{Time.dat(}</p>\n"
+                                               L"  <img src=logo.png/>\n"
+                                               L"</div>\n"
+                                               L"<style>\n"
+                                               L"  .a { align-items: baselin; }\n"
+                                               L"  .b { opacity: 1; }\n"
+                                               L"</style>\n"));
+        CHECK(SaysJust(Errors(f.root), {L"component.alc:3: <color> has no attribute colour", L"component.alc:7: <p> has no attribute colr",
+                                        L"component.alc:8: there is no setting secondz", L"component.alc:9: a bare '&' (write &amp;)",
+                                        L"component.alc:11: {Time.dat(}: at character 10: an expression is missing",
+                                        L"component.alc:12: an attribute value is quoted or in {braces}",
+                                        L"component.alc:15: align-items: this alignment is not one CSS gives here"}));
+    }
+    {
+        // What only echoes a mistake set aside is not said again: a setting whose id is refused is not
+        // also missing where it is read, nor a permission refused also undeclared where it is used. A
+        // file imported is read on too, in its own lines.
+        Folder f;
+        f.File(L"component.alc", ToUtf8(kTop + L"<settings>\n  <toggle id=\"Seconds\" label=\"Seconds\" default=\"false\"/>\n</settings>\n"
+                                               L"<permissions>\n  <media allow=\"cover\"/>\n</permissions>\n<import file=\"more.alc\"/>\n"
+                                               L"<div anchor=\"top-left\">\n  {#if Settings.Seconds}\n    <p>{Time.second}</p>\n  {/if}\n"
+                                               L"  <img src={Media.cover}/>\n  <p>{Feed.city}</p>\n</div>\n"));
+        f.File(L"more.alc", "<feed>\n  <text id=\"city\" label=\"City\" placeholder=\"x\" colour=\"y\"/>\n</feed>\n");
+        CHECK(SaysJust(Errors(f.root), {L"component.alc:3: a setting needs an id of lowercase letters, digits and _",
+                                        L"component.alc:6: <media> needs a description of at most 200 characters saying what it is for",
+                                        L"more.alc:2: <text> has no attribute placeholder", L"more.alc:2: <text> has no attribute colour"}));
+    }
+    {
+        // Once the rest reads, what the checks after the reading find is said as well.
+        Folder f;
+        f.File(L"component.alc", "<meta format=\"2\" name=\"T\" preview=\"assets/none.png\"/>\n<div anchor=\"top-left\">\n  <p fade=\"1\">x</p>\n</div>\n");
+        CHECK(SaysJust(Errors(f.root), {L"component.alc:3: <p> has no attribute fade",
+                                        L"component.alc:0: <meta preview=\"assets/none.png\"> names an image that is not there"}));
+    }
+    {
+        // Twenty at most.
+        std::wstring many = kTop + L"<div anchor=\"top-left\">\n";
+        for (int i = 0; i < 25; ++i) many += L"  <p fade=\"1\">x</p>\n";
+        Folder f;
+        f.File(L"component.alc", ToUtf8(many + L"</div>\n"));
+        CHECK(Errors(f.root).size() == 20);
+    }
+    {
+        // A component that reads is checked as before: nothing set aside, what it is said.
+        Folder f;
+        f.File(L"component.alc", ToUtf8(kTop + L"<div anchor=\"top-left\">\n  <p>{Time.text}</p>\n</div>\n"));
+        checker::Result r;
+        CHECK(Errors(f.root, &r).empty() && r.summary.find(L"format 2 component") == 0);
+    }
+}
+
+TEST(LspFindsAndRenamesWhatAComponentDeclares) {
+    const std::wstring component = kTop + L"<settings>\n"
+                                          L"  <group id=\"date\" label=\"Date\">\n"
+                                          L"    <color id=\"color\" label=\"Colour\" default=\"#FFFFFF\"/>\n"
+                                          L"  </group>\n"
+                                          L"  <group id=\"time\" label=\"Time\">\n"
+                                          L"    <color id=\"color\" label=\"Colour\" default=\"#FFFFFF\"/>\n"
+                                          L"  </group>\n"
+                                          L"  <properties>\n"
+                                          L"    <shadow id=\"near\" label=\"Near\" blur=\"0.04\" opacity=\"0.5\"/>\n"
+                                          L"  </properties>\n"
+                                          L"</settings>\n"
+                                          L"<import file=\"feed.alc\"/>\n"
+                                          L"<store>\n  <number id=\"left\" default=\"0\"/>\n</store>\n"
+                                          L"<div anchor=\"top-left\" extend=\"near\" style:color={Settings.date.color}>\n"
+                                          L"  <p style=\"color: {Settings.date.color}\">{Settings.time.color} {Feed.city} Settings.date.color</p>\n"
+                                          L"  <p>{Store.left}</p>\n"
+                                          L"</div>\n"
+                                          L"<script lang=\"lua\">\n"
+                                          L"-- Settings.date.color, in a comment\n"
+                                          L"function shade() return Settings.date.color, \"Settings.date.color\" end\n"
+                                          L"</script>\n"
+                                          L"<script lang=\"lua\" context=\"service\">\n"
+                                          L"Store.left = 1\n"
+                                          L"</script>\n";
+    Editor e(component);
+    e.folder.File(L"feed.alc", "<feed>\n  <text id=\"city\" label=\"City\"/>\n</feed>\n");
+    std::error_code ec;
+    fs::create_directories(e.folder.root / L"lib", ec);
+    e.folder.File(L"lib\\util.lua", "return { left = function() return Store.left end }\n");
+    const std::wstring withDeclaration = L",\"context\":{\"includeDeclaration\":true}";
+    auto places = [&](size_t at) {
+        e.at = at;
+        const json::Value found = e.Ask(L"textDocument/references", withDeclaration);
+        std::vector<std::wstring> out;
+        for (const json::Value &l : found.Items())
+            out.push_back(PathOf(l[L"uri"].Str()).filename().wstring() + L":" + std::to_wstring((int)l[L"range"][L"start"][L"line"].Num()));
+        return out;
+    };
+    auto rename = [&](size_t at, const std::wstring &to) {
+        e.at = at;
+        return e.Answer(L"textDocument/rename", L",\"newName\":" + Editor::JsonString(to));
+    };
+    // A setting: its declaration and where expressions and the interface script read it; not another
+    // group's setting of the same id, nor text, a comment or a string.
+    const size_t color = e.text.find(L"{Settings.date.color}") + 15;
+    CHECK(SaysJust(places(color), {L"component.alc:3", L"component.alc:16", L"component.alc:17", L"component.alc:22"}));
+    const json::Value prepared = e.Ask(L"textDocument/prepareRename");
+    CHECK(prepared[L"placeholder"].Str() == L"color" && prepared[L"range"][L"start"][L"line"].Num() == 16);
+    auto files = Renamed(e, rename(color, L"ink")[L"result"]);
+    const std::wstring &inked = files[L"component.alc"];
+    CHECK(files.size() == 1 && Count(inked, L"Settings.date.ink") == 3 && Count(inked, L"id=\"ink\"") == 1 && Count(inked, L"id=\"color\"") == 1);
+    CHECK(Count(inked, L"{Settings.time.color}") == 1 && Count(inked, L"Settings.date.color") == 3);
+    // A group: its id, and the part of every path that names it.
+    files = Renamed(e, rename(e.text.find(L"Settings.date.color}") + 10, L"day")[L"result"]);
+    CHECK(Count(files[L"component.alc"], L"Settings.day.color") == 3 && Count(files[L"component.alc"], L"<group id=\"day\"") == 1);
+    // A ready-made group, which a panel's extend names.
+    const size_t shadow = e.text.find(L"extend=\"near\"") + 9;
+    CHECK(SaysJust(places(shadow), {L"component.alc:9", L"component.alc:16"}));
+    files = Renamed(e, rename(shadow, L"close")[L"result"]);
+    CHECK(Count(files[L"component.alc"], L"near") == 0 && Count(files[L"component.alc"], L"close") == 2);
+    // A Feed module declared in a file imported, and a Store key the scripts and lib\ read.
+    const size_t city = e.text.find(L"{Feed.city}") + 7;
+    CHECK(SaysJust(places(city), {L"feed.alc:1", L"component.alc:17"}));
+    files = Renamed(e, rename(city, L"town")[L"result"]);
+    CHECK(files.size() == 2 && Count(files[L"feed.alc"], L"id=\"town\"") == 1 && Count(files[L"component.alc"], L"{Feed.town}") == 1);
+    const size_t left = e.text.find(L"{Store.left}") + 8;
+    CHECK(SaysJust(places(left), {L"component.alc:14", L"component.alc:18", L"component.alc:25", L"util.lua:0"}));
+    // From the declaration itself too.
+    CHECK(places(e.text.find(L"id=\"left\"") + 5).size() == 4);
+    // Not to an id that is not one, nor to one declared beside it; and nothing else is renamed.
+    CHECK(rename(color, L"Ink")[L"error"][L"message"].Str().find(L"lowercase") != std::wstring::npos);
+    CHECK(rename(e.text.find(L"Settings.date.color}") + 10, L"time")[L"error"][L"message"].Str() == L"Settings.time is declared already");
+    e.at = e.text.find(L"top-left") + 2;
+    CHECK(e.Ask(L"textDocument/prepareRename").IsNull() && e.Ask(L"textDocument/references", withDeclaration).IsNull());
+}
+
+TEST(LspFormatsTheMarkupAndLeavesTheRestAsWritten) {
+    const std::wstring messy = L"<meta format=\"2\" name=\"T\"/>\n"
+                               L"<settings>\n"
+                               L"<toggle id=\"seconds\" label=\"Seconds\" default=\"false\"/>\n"
+                               L"    <color id=\"ink\" label=\"Ink\"\n"
+                               L"  default=\"#FFFFFF\"/>\n"
+                               L"</settings>\n"
+                               L"<div anchor=\"top-left\" class=\"t\">\n"
+                               L"<p>\n"
+                               L"{#if Settings.seconds}\n"
+                               L"<span>{Time.second}</span>\n"
+                               L"{:else}\n"
+                               L"<span>no</span>\n"
+                               L"{/if}\n"
+                               L"</p>\n"
+                               L"      <!-- a comment\n"
+                               L"   kept as written -->\n"
+                               L"<p class=\"t\n"
+                               L"   u\">x</p>\n"
+                               L"        text\n"
+                               L"</div>\n"
+                               L"<script lang=\"lua\">\n"
+                               L"local s = [[\n"
+                               L"  keep\n"
+                               L"]]\n"
+                               L"    function f() end\n"
+                               L"</script>\n"
+                               L"<style>\n"
+                               L"    .t { opacity: 1; }\n"
+                               L"</style>\n";
+    const std::wstring tidy = L"<meta format=\"2\" name=\"T\"/>\n"
+                              L"<settings>\n"
+                              L"  <toggle id=\"seconds\" label=\"Seconds\" default=\"false\"/>\n"
+                              L"  <color id=\"ink\" label=\"Ink\"\n"
+                              L"    default=\"#FFFFFF\"/>\n"
+                              L"</settings>\n"
+                              L"<div anchor=\"top-left\" class=\"t\">\n"
+                              L"  <p>\n"
+                              L"    {#if Settings.seconds}\n"
+                              L"      <span>{Time.second}</span>\n"
+                              L"    {:else}\n"
+                              L"      <span>no</span>\n"
+                              L"    {/if}\n"
+                              L"  </p>\n"
+                              L"  <!-- a comment\n"
+                              L"   kept as written -->\n"
+                              L"  <p class=\"t\n"
+                              L"   u\">x</p>\n"
+                              L"  text\n"
+                              L"</div>\n"
+                              L"<script lang=\"lua\">\n"
+                              L"local s = [[\n"
+                              L"  keep\n"
+                              L"]]\n"
+                              L"    function f() end\n"
+                              L"</script>\n"
+                              L"<style>\n"
+                              L"    .t { opacity: 1; }\n"
+                              L"</style>\n";
+    const std::wstring spaces = L",\"options\":{\"tabSize\":2,\"insertSpaces\":true}";
+    Editor e(messy);
+    const std::wstring formatted = Edited(e.text, e.Ask(L"textDocument/formatting", spaces));
+    if (formatted != tidy) std::printf("  formatted:\n%s\n", ToUtf8(formatted).c_str());
+    CHECK(formatted == tidy);
+    // Formatted again, nothing changes; with tabs, each step is one.
+    Editor again(tidy);
+    CHECK(again.Ask(L"textDocument/formatting", spaces).Items().empty());
+    const std::wstring tabbed = Edited(again.text, again.Ask(L"textDocument/formatting", L",\"options\":{\"tabSize\":4,\"insertSpaces\":false}"));
+    CHECK(tabbed.find(L"\n\t<p>\n\t\t{#if Settings.seconds}\n\t\t\t<span>") != std::wstring::npos);
+    // Nothing where white space is kept as written, or an element is left open.
+    Editor pre(messy + L"<style>\n  .u { white-space: pre-line; }\n</style>\n");
+    CHECK(pre.Ask(L"textDocument/formatting", spaces).Items().empty());
+    Editor open(L"<meta format=\"2\" name=\"T\"/>\n<div anchor=\"top-left\">\n<p>\n</div>\n");
+    CHECK(open.Ask(L"textDocument/formatting", spaces).Items().empty());
 }
