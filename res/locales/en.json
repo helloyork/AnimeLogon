@@ -590,6 +590,8 @@
   "inspector.music.source.detail": "Loops on the lock screen. With multiple displays, only the theme on the main display plays its background music.",
   "inspector.music.own": "Theme music",
   "inspector.music.video": "Wallpaper video audio",
+  "inspector.music.page": "Web wallpaper's own sound",
+  "inspector.music.page.listen": "A web wallpaper's page plays its own sound. Turn on sound in the lock screen preview to hear it.",
   "inspector.music.none": "None",
   "inspector.music.volume": "Volume",
   "inspector.music.crossfade": "Crossfade",

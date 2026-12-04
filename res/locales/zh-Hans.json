@@ -590,6 +590,8 @@
   "inspector.music.source.detail": "在锁屏界面循环播放。连接多台显示器时，仅播放主显示器所用主题的背景音乐。",
   "inspector.music.own": "主题内置音乐",
   "inspector.music.video": "壁纸视频音轨",
+  "inspector.music.page": "网页壁纸自带的声音",
+  "inspector.music.page.listen": "网页壁纸的声音由页面自己播放。在锁屏预览中打开声音即可试听。",
   "inspector.music.none": "无",
   "inspector.music.volume": "音量",
   "inspector.music.crossfade": "交叉淡化",

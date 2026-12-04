@@ -216,14 +216,21 @@ chosen.
 
 ### What the page can use
 
-- `wallpaperPropertyListener.applyUserProperties(properties)`; `applyGeneralProperties({ fps })`,
-  the frame rate the lock screen asks for; `setPaused(paused)`, while the display is dark or the
-  person's performance settings hold the wallpaper still.
+- `wallpaperPropertyListener.applyUserProperties(properties)`; `applyGeneralProperties({ fps,
+  language })`, the frame rate the lock screen asks for (at most 60) and the language AnimeLogon is
+  shown in, as Wallpaper Engine names it (`en-us`, `zh-chs`, `zh-cht` or `ja-jp`); `setPaused(paused)`,
+  while the display is dark, the person's performance settings hold the wallpaper still, or nobody
+  looks at the settings app's preview.
 - `window.wallpaperRegisterAudioListener(callback)`: 128 levels from 0 to 1, the first 64 the left
   channel, of what the lock screen plays, about thirty times a second; in the settings app's previews,
   of what the computer plays. As in Wallpaper Engine the callback keeps coming while nothing plays,
-  with zeros; so it does while the wallpaper's still is drawn, which hears nothing. Wallpaper
-  Engine's media listeners and `wallpaperRequestRandomFileForProperty` do nothing.
+  with zeros; so it does while the wallpaper's still is drawn, which hears nothing.
+- Wallpaper Engine's media listeners: `wallpaperRegisterMediaStatusListener` is told once
+  `{ enabled: false }`, and the others are never called; `window.wallpaperMediaIntegration` has the
+  `PLAYBACK_STOPPED`, `PLAYBACK_PLAYING` and `PLAYBACK_PAUSED` constants. Folder settings and
+  `wallpaperRequestRandomFileForProperty` do nothing.
+- The pointer: moves while the lock screen's content takes input, and the left button, held down
+  through a drag (`buttons` is 1), while the theme is interactive. No keyboard.
 - `window.animelogon.setClickableRegions([{ x, y, width, height }, …])`, AnimeLogon's own: up to 32
   rectangles, in CSS pixels, where the page takes clicks while its theme is interactive. Without
   them, the whole page takes clicks; anywhere else a click wakes the lock screen. A key always wakes

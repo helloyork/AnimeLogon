@@ -593,6 +593,11 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         spectra_.Idle();
+        // A web wallpaper's preview nobody has asked a frame of for a second -- the window hidden, the
+        // page elsewhere, a still preview drawn -- is paused, as the logon screen pauses a page on a
+        // dark display; the next frame asked for goes on with it (WebFrame).
+        for (auto &[key, entry] : scenePreviews_)
+            if (entry.web && GetTickCount64() - entry.used > 1000) entry.web->SetPaused(true);
         // The lock-screen preview's live components, once nothing has asked for them in a while.
         if (lock_ && GetTickCount64() - lockUsed_ > 30000) {
             lock_.reset();
@@ -1601,8 +1606,10 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         entry->wallpaper = w;
         entry->given = given;
         entry->web = std::make_unique<WebPreview>();
-        // Laid out as on the main display, at the preview's size.
-        const float scale = (float)PreviewDpi(monitors_, height) / 96.0f;
+        // Laid out as on the main display, at the preview's size; a small preview of a large display,
+        // which would be laid out below half a pixel to a CSS pixel and could not start (web::Host::Start),
+        // as on a display of half the preview's size in CSS pixels.
+        const float scale = std::max(0.5f, (float)PreviewDpi(monitors_, height) / 96.0f);
         if (!library_.LoadWeb(id, &entry->webDocument)) {
             why = L"its settings.xml cannot be read";
             entry->failed = true;
@@ -1634,17 +1641,21 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         entry->failed = true;
         ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
     }
+    // Looked at again: a page paused while nobody looked (WM_TIMER) goes on.
+    if (!entry->failed) entry->web->SetPaused(false);
     // A page that listens to what plays hears what this computer plays, as the spectra in the
     // previews do and as the logon screen gives it what it hears.
     if (!entry->failed && entry->web->Listens()) entry->web->Listen(spectra_.Heard());
     // Its sound, when the theme's music is the wallpaper's own: at the theme's music volume under the
     // settings' volumes, whether or not the logon screen's sound is on, which the preview's own switch
-    // stands in for.
+    // stands in for. Once the lock-screen preview has been woken (`woke`) it stops, as the logon
+    // screen's fades out over the wake and the page ends.
     if (audio) {
         const music::Music m = library_.Music(id);
         AudioSettings heard = library_.settings().audio;
         heard.enabled = true;
-        const float gain = !entry->failed && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        const bool woke = Param(query, L"woke") == L"1";
+        const float gain = !entry->failed && !woke && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
         if (!entry->web->Hear(gain, &why) && !entry->unheard) {
             entry->unheard = true;
             ALOG(L"preview: web wallpaper %s cannot be heard (%s)", w.id.c_str(), why.c_str());
@@ -1660,29 +1671,40 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     }
     // Until the page has drawn, and between its frames, the page asks again shortly; the still shows.
     bool fresh = false;
-    if (!entry->web->Frame(bytes, &fresh, &why) || !fresh) {
+    plugin::Layers frame;
+    if (!entry->web->Pixels(&frame.back, &frame.width, &frame.height, &fresh, &why) || !fresh) {
         bytes->clear();
         *headers = kSameFrame;
         return true;
     }
-    *pictureBytes = bytes->size();
     // Where the page takes clicks, for the lock-screen preview to give it those there and wake elsewhere.
+    std::wstring regionsHeader;
     const std::vector<float> regions = entry->web->Regions();
     if (!regions.empty()) {
         std::wstring list;
         for (size_t i = 0; i + 3 < regions.size(); i += 4)
             list += (list.empty() ? L"" : L",") + Format(L"[%.5f,%.5f,%.5f,%.5f]", regions[i], regions[i + 1], regions[i + 2], regions[i + 3]);
-        *headers = L"X-Web-Regions: [" + list + L"]";
+        regionsHeader = L"X-Web-Regions: [" + list + L"]";
     }
+    // Through memory shared with the page, as a plugin's frames go (SharedFrame says why): a frame of a
+    // large window's lock-screen preview is some fifteen megabytes, which a resource response and a
+    // bitmap's decoding would take several frames' time over.
+    if (SharedFrame(id, query, frame, false, entry, bytes, headers)) {
+        if (!regionsHeader.empty()) *headers += L"\r\n" + regionsHeader;
+        return true;
+    }
+    *bytes = bitmap::Build(frame.width, frame.height, frame.back.data(), frame.back.size());
+    *pictureBytes = bytes->size();
+    *headers = regionsHeader;
     return true;
 }
 
 // Tens of megabytes a second do not go well through a resource response, whose stream WebView2
 // reads at a fraction of that rate (a 2560 x 1440 frame and its front took about 70 ms), and a
-// bitmap is then decoded again on the page's side. So a plugin's frames go through memory the page
-// shares, made once for the entry and handed to the page with a token; the response only says
-// where in it the frame is, and the page puts the pixels on a canvas as they are. It holds the
-// frame's pixels and after them its front's. The page reads it while it handles the response and
+// bitmap is then decoded again on the page's side. So a plugin's frames, and a web wallpaper's, go
+// through memory the page shares, made once for the entry and handed to the page with a token; the
+// response only says where in it the frame is, and the page puts the pixels on a canvas as they
+// are. It holds the frame's pixels and after them its front's (a plugin's characters). The page reads it while it handles the response and
 // asks for the next frame only after, and this writes into it only while answering one.
 bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
                        std::vector<uint8_t> *bytes, std::wstring *headers) {
@@ -1700,7 +1722,7 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
             FAILED(buffer->get_Buffer(&at)) || !at ||
             FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
             entry->unshared = true;
-            ALOG(L"preview: memory cannot be shared with the page -- a plugin's frames go as bitmaps");
+            ALOG(L"preview: memory cannot be shared with the page -- frames go as bitmaps");
             return false;
         }
         entry->shared = buffer;
@@ -1931,7 +1953,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                               shaped ? Wall((UINT)frameW, (UINT)frameH) : std::vector<Screen>());
             }
         }
-        type = sceneHeaders == kSharedFrame ? L"application/json" : L"image/bmp";
+        type = sceneHeaders.rfind(kSharedFrame, 0) == 0 ? L"application/json" : L"image/bmp";
     } else if (path == L"places" || path == L"places/near") {
         // A <place> control's search as the person types, and the place typed coordinates are at
         // (placesearch.h), named in the interface language.

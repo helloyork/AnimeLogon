@@ -49,8 +49,9 @@ public:
     // Which frame rate cap applies for this lock, read as it starts (settings.h FrameRateNow): with
     // the still picture there is no run at all.
     void Power(bool onBattery, bool saver);
-    // Starts each run, drawing on `device`, in `locale` (webhost.h kEnglish or kChinese).
-    void Begin(ID3D11Device *device, const std::string &locale);
+    // Starts each run, drawing on `device`, in `locale` (webhost.h kEnglish or kChinese), the page told
+    // it is shown in `language` (webhost.h PageLanguage).
+    void Begin(ID3D11Device *device, const std::string &locale, const std::string &language = "en-us");
     // Takes each run's newest frame, fades the page in once it shows something, and watches for
     // failure. `draw`: the screen is lit and drawn; `fps`: the wallpaper's cap now (kFpsStill holds
     // the page where it is). True when a picture on the screen changed.

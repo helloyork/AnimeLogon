@@ -89,7 +89,7 @@ void WebWalls::Power(bool onBattery, bool saver) {
     if (stillThisLock_ && !runs_.empty()) ALOG(L"web: the still picture for this lock, as the frame rate setting for this power state asks");
 }
 
-void WebWalls::Begin(ID3D11Device *device, const std::string &locale) {
+void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std::string &language) {
     live_ = true;
     if (runs_.empty()) return;
     const std::wstring scratch = Scratch();
@@ -130,6 +130,7 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale) {
         o.height = r.height;
         o.scale = r.scale;
         o.locale = locale;
+        o.language = language;
         auto host = std::make_unique<web::Host>();
         if (!host->Start(device, o, &why)) {
             Fail(r.id, L"web.exe could not start: " + why);

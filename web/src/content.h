@@ -37,7 +37,8 @@ CefRefPtr<CefSchemeHandlerFactory> Content(HANDLE pak, const std::string &page, 
                                            const std::vector<PageFile> &files);
 // What serves `files` at file:///animelogon-files/<name>, and nothing else at file:.
 CefRefPtr<CefSchemeHandlerFactory> LocalFiles(const std::vector<PageFile> &files);
-// shim.js with its values: the wallpaper's properties (a JSON object), the run's token, the frame rate.
-std::string Shim(const std::string &properties, const std::string &token, int fps);
+// shim.js with its values: the wallpaper's properties (a JSON object), the run's token, the frame rate,
+// the page's language (protocol.h Block::language).
+std::string Shim(const std::string &properties, const std::string &token, int fps, const std::string &language);
 
 }  // namespace animelogon::web

@@ -383,6 +383,7 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     options.scale = scale;
     const i18n::Lang lang = i18n::Current();
     options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
+    options.language = web::PageLanguage(lang);
     web::Host host;
     std::vector<uint8_t> latest;
     bool settled = false, stopped = true;

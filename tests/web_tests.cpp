@@ -449,3 +449,59 @@ wallpaperRegisterAudioListener(function (levels) {
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }
+
+// What Wallpaper Engine's pages are told besides their properties: the language they are shown in
+// (applyGeneralProperties), that media sessions are not given and the constants their events use, and
+// the button held down while the pointer moves, which a drag looks at. A page that takes console.debug
+// over before it listens is heard all the same. The page is red until it has been told all of the
+// first, green then, and blue once dragged.
+TEST(WebPageIsToldWhatWallpaperEngineTellsIt) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webtold"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
+<body><script>
+var got = {};
+function paint() {
+  var told = got.language === 'zh-chs' && got.status && got.constants && got.heard;
+  document.body.style.background = !told ? '#f00' : got.dragged ? '#00f' : '#0f0';
+}
+window.wallpaperPropertyListener = { applyGeneralProperties: function (p) { if (p.language) got.language = p.language; paint(); } };
+console.debug = function () {};
+wallpaperRegisterMediaStatusListener(function (s) { got.status = !!s && s.enabled === false; paint(); });
+got.constants = !!window.wallpaperMediaIntegration && wallpaperMediaIntegration.PLAYBACK_PLAYING === 1 &&
+  wallpaperMediaIntegration.PLAYBACK_PAUSED === 2 && wallpaperMediaIntegration.PLAYBACK_STOPPED === 0;
+wallpaperRegisterAudioListener(function () { if (!got.heard) { got.heard = true; paint(); } });
+addEventListener('mousemove', function (e) { if (e.buttons === 1 && !got.dragged) { got.dragged = true; paint(); } });
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.language = web::PageLanguage(i18n::Lang::ZhHans);
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    CHECK(Shows(host, 0, 255, 0, 30));
+    // A move with the button up is no drag; one with it down is.
+    host.Pointer(web::kPointerMove, 10, 10);
+    host.Pointer(web::kPointerDown, 10, 10);
+    host.Pointer(web::kPointerMove, 40, 30);
+    CHECK(Shows(host, 255, 0, 0, 10));
+    host.Pointer(web::kPointerUp, 40, 30);
+    CHECK(host.Failed(&why) == web::Failure::None);
+    host.Stop();
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// The names pages read their language by, for AnimeLogon's own.
+TEST(WebPagesAreToldTheLanguageAsWallpaperEngineNamesIt) {
+    CHECK(std::string(web::PageLanguage(i18n::Lang::ZhHans)) == "zh-chs");
+    CHECK(std::string(web::PageLanguage(i18n::Lang::ZhHant)) == "zh-cht");
+    CHECK(std::string(web::PageLanguage(i18n::Lang::Ja)) == "ja-jp");
+    CHECK(std::string(web::PageLanguage(i18n::Lang::En)) == "en-us");
+}

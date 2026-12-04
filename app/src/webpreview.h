@@ -46,6 +46,9 @@ public:
     // The newest frame web.exe has drawn, as a canonical bitmap (bitmap.h), when one has come since the
     // last this gave; `fresh` says whether it did. False before the first, or when it cannot be read.
     bool Frame(std::vector<uint8_t> *bitmap, bool *fresh, std::wstring *why);
+    // The same frame as its pixels alone, `width` x `height`, B G R A rows top to bottom: what the
+    // settings window hands the page through memory they share, without a bitmap's copy.
+    bool Pixels(std::vector<uint8_t> *bgra, int *width, int *height, bool *fresh, std::wstring *why);
     // Whether web.exe has stopped, failed or not drawn anything in time; `why` says how.
     bool Failed(std::wstring *why);
     // The areas the page takes clicks in, in fractions of the frame: left, top, right, bottom. None
@@ -59,6 +62,10 @@ public:
     // second, as the logon screen gives it what it hears. While it is given nothing it hears silence.
     bool Listens() const;
     void Listen(const animelogon::spectrum::Frame &frame);
+    // Paused while nobody looks at the preview, as the logon screen pauses a page on a dark display:
+    // the page is told (Wallpaper Engine's setPaused), Chromium stops drawing it, and its sound stops.
+    void SetPaused(bool paused);
+    bool paused() const { return paused_; }
     bool open() const { return host_ != nullptr; }
 
 private:
@@ -82,6 +89,7 @@ private:
     bool down_ = false;    // the button, as the page last said
     bool inside_ = false;  // the pointer is over the frame
     bool failed_ = false;
+    bool paused_ = false;
     std::wstring why_;
 };
 

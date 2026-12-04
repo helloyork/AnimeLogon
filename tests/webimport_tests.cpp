@@ -7,12 +7,15 @@
 #include "containers.h"
 
 #include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -620,5 +623,165 @@ TEST(WallpaperEnginesWebWallpapersImportAndReadBack) {
     FindClose(find);
     std::printf("  %d web wallpaper(s) imported, %d drawn\n", imported, drawn);
     CHECK(imported > 0);
+    secure::RemoveTree(root);
+}
+
+namespace {
+
+// `bgra` (width x height, rows top to bottom) shrunk to `outWidth` x `outHeight`, each pixel the one
+// nearest its middle, into `sheet` (`sheetWidth` wide) from column `x`.
+void PutShrunk(const uint8_t *bgra, int width, int height, int outWidth, int outHeight, std::vector<uint8_t> *sheet, int sheetWidth, int x) {
+    for (int y = 0; y < outHeight; ++y)
+        for (int i = 0; i < outWidth; ++i) {
+            const int sx = std::min(width - 1, (2 * i + 1) * width / (2 * outWidth)), sy = std::min(height - 1, (2 * y + 1) * height / (2 * outHeight));
+            memcpy(sheet->data() + ((size_t)y * sheetWidth + x + i) * 4, bgra + ((size_t)sy * width + sx) * 4, 4);
+        }
+}
+
+// The share of pixels of two frames of one size where a colour moved by more than 24 of 255.
+double Differs(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+    if (a.size() != b.size() || a.empty()) return 1.0;
+    size_t moved = 0;
+    for (size_t i = 0; i + 3 < a.size(); i += 4)
+        moved += std::abs(a[i] - b[i]) > 24 || std::abs(a[i + 1] - b[i + 1]) > 24 || std::abs(a[i + 2] - b[i + 2]) > 24;
+    return (double)moved / (a.size() / 4);
+}
+
+}  // namespace
+
+// With Wallpaper Engine's own wallpapers (ANIMELOGON_WEB_IMPORT_FROM, as above), each page as the
+// logon screen and the previews run it, for what a person sees: the still drawn at import, the page
+// with nothing playing, and the page hearing music. Each must show something; the numbers say
+// whether it moves on its own and how much more it moves with music, which a page that follows the
+// sound does. With ANIMELOGON_WEB_IMPORT_STILLS set, one picture per wallpaper goes there to look at:
+// the still, the page in silence and the page hearing music, side by side.
+TEST(WallpaperEnginesWebWallpapersShowMoveAndHear) {
+    wchar_t from[MAX_PATH]{}, base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_FROM", from, MAX_PATH)) {
+        std::printf("  skipped: ANIMELOGON_WEB_IMPORT_FROM names no folder of Wallpaper Engine's wallpapers\n");
+        return;
+    }
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_SCRATCH", base, MAX_PATH)) GetTempPathW(MAX_PATH, base);
+    wchar_t keep[MAX_PATH]{};
+    const bool keeping = GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_STILLS", keep, MAX_PATH) && paths::CreateDirectories(keep);
+    const std::wstring program = web::Program();
+    LetContainersRead(program.substr(0, program.find_last_of(L'\\')));
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+        std::printf("  skipped: no hardware adapter\n");
+        return;
+    }
+    const std::wstring root = ScratchIn(base);
+    constexpr int kW = 1280, kH = 720;
+    int run = 0, shown = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((std::wstring(from) + L"\\*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        const std::wstring folder = std::wstring(from) + L"\\" + fd.cFileName;
+        std::vector<uint8_t> project;
+        staging::WebProject p;
+        std::wstring type, why;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !secure::ReadFileBytes(folder + L"\\project.json", &project, 1 << 20) ||
+            !staging::ReadWebProject(std::string_view((const char *)project.data(), project.size()), &p, &type, &why))
+            continue;
+        const std::wstring dir = ImportDir(root);
+        std::atomic<bool> cancel{false};
+        const staging::Result r = staging::WebForTests(folder, true, dir, cancel, nullptr);
+        CHECK(r.ok);
+        if (!r.ok) continue;
+        WallpaperInfo info;
+        ws::Document d;
+        CHECK(ParseWallpaperInfo(FromUtf8(Text(Get(dir + L"\\wallpaper\\wallpaper.ini"))), &info, &why) &&
+              ws::Parse(Text(Get(dir + L"\\wallpaper\\settings.xml")), &d, &why));
+        // As the logon screen starts it: the properties' defaults, nothing playing.
+        web::Options o;
+        o.pak = dir + L"\\wallpaper\\web.pak";
+        o.page = ToUtf8(info.webEntry);
+        o.properties = ws::Properties(d, {});
+        o.scratch = root;
+        o.width = kW;
+        o.height = kH;
+        o.fps = 30;
+        web::Host host;
+        CHECK(host.Start(device.Get(), o, &why));
+        ++run;
+        auto frameAt = [&](ULONGLONG until, const std::function<void(ULONGLONG)> &meanwhile, std::vector<uint8_t> *pixels) {
+            while (GetTickCount64() < until) {
+                host.Poll();
+                if (meanwhile) meanwhile(GetTickCount64());
+                Sleep(10);
+            }
+            return host.Frames() > 0 && host.Pixels(pixels, &why);
+        };
+        // The first frame, then four seconds of silence: two frames half a second apart.
+        const ULONGLONG start = GetTickCount64();
+        while (GetTickCount64() - start < 20000 && host.Frames() <= 0 && host.Failed(&why, 5000) == web::Failure::None) {
+            host.Poll();
+            Sleep(10);
+        }
+        // Then three stretches of four seconds: silence, music, silence again. The music is a loud beat
+        // of 120 ms every half second, heard as the logon screen hears it. In each stretch, after its
+        // first second, a frame every quarter of a second, half of them in a beat: how much one differs
+        // from the one before, on average, is how much the page moves. A page that follows the sound
+        // moves more in the music than in either silence (the first may still be its opening).
+        web::Hearing hearing;
+        spectrum::Frame silence = spectrum::Sample();
+        std::fill(silence.power.begin(), silence.power.end(), 0.0f);
+        silence.sound = false;
+        const ULONGLONG first = GetTickCount64();
+        auto play = [&](ULONGLONG now) {
+            spectrum::Frame f = (now - first) % 500 < 120 ? spectrum::Sample() : silence;
+            f.seconds = now / 1000.0;
+            float levels[web::kSpectrumBands];
+            if (hearing.Hear(f, now, levels)) host.Spectrum(levels);
+        };
+        std::vector<uint8_t> quiet, loud;
+        double loudest = -1.0;
+        auto stretch = [&](ULONGLONG from, bool music) {
+            std::vector<uint8_t> last, now;
+            double sum = 0.0;
+            int n = 0;
+            for (ULONGLONG at = from + 1060; at < from + 4000; at += 250) {
+                if (!frameAt(at, music ? std::function<void(ULONGLONG)>(play) : nullptr, &now)) continue;
+                if (!last.empty()) sum += Differs(now, last), ++n;
+                if (!music) quiet = now;
+                else if (!quiet.empty() && Differs(now, quiet) > loudest) loudest = Differs(now, quiet), loud = now;
+                last.swap(now);
+            }
+            return n ? sum / n : 0.0;
+        };
+        const double before = stretch(first, false), heard = stretch(first + 4000, true), after = stretch(first + 8000, false);
+        const double moving = std::max(before, after);
+        const std::vector<uint8_t> &quiet2 = quiet;
+        const web::Failure failed = host.Failed(&why, 5000);
+        CHECK(failed == web::Failure::None);
+        const bool content = host.Frames() > 0 && web::HasContent(bitmap::Build(kW, kH, quiet2.data(), quiet2.size()), kW, kH);
+        CHECK(content);
+        shown += content;
+        std::printf("  %-12ls %s, moves %4.1f%% / %4.1f%% / %4.1f%% (silence, music, silence) %-13s %s%s\n", fd.cFileName,
+                    content ? "shows something" : "SHOWS NOTHING", before * 100, heard * 100, after * 100,
+                    heard > moving * 1.5 + 0.01 ? "follows music" : "", ToUtf8(info.name).c_str(),
+                    failed == web::Failure::None ? "" : ToUtf8(L" -- stopped: " + why).c_str());
+        host.Stop();
+        if (keeping && quiet2.size() == (size_t)kW * kH * 4) {
+            constexpr int kCell = kW / 2, kCellH = kH / 2;
+            std::vector<uint8_t> sheet((size_t)kCell * 3 * kCellH * 4, 0);
+            const std::vector<uint8_t> still = Get(dir + L"\\wallpaper\\still.bmp");
+            int sw = 0, sh = 0;
+            if (bitmap::ReadSize(still.data(), still.size(), still.size(), &sw, &sh))
+                PutShrunk(still.data() + bitmap::kHeaderBytes, sw, sh, kCell, kCellH, &sheet, kCell * 3, 0);
+            PutShrunk(quiet2.data(), kW, kH, kCell, kCellH, &sheet, kCell * 3, kCell);
+            if (loud.size() == quiet2.size()) PutShrunk(loud.data(), kW, kH, kCell, kCellH, &sheet, kCell * 3, kCell * 2);
+            CHECK(Put(std::wstring(keep) + L"\\" + fd.cFileName + L"-sheet.bmp", bitmap::Build(kCell * 3, kCellH, sheet.data(), sheet.size())));
+        }
+        secure::RemoveTree(dir);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    std::printf("  %d web wallpaper(s) run, %d showing something\n", run, shown);
+    CHECK(run > 0);
+    // Ending a run takes Chromium a moment, aside: then its directory goes with the rest.
+    Sleep(3000);
     secure::RemoveTree(root);
 }

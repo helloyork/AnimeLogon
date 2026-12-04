@@ -590,6 +590,8 @@
   "inspector.music.source.detail": "在鎖定畫面循環播放。連接多台顯示器時，僅播放主顯示器所用主題的背景音樂。",
   "inspector.music.own": "主題內建音樂",
   "inspector.music.video": "桌布影片音軌",
+  "inspector.music.page": "網頁桌布自帶的聲音",
+  "inspector.music.page.listen": "網頁桌布的聲音由頁面自行播放。在鎖定畫面預覽中開啟聲音即可試聽。",
   "inspector.music.none": "無",
   "inspector.music.volume": "音量",
   "inspector.music.crossfade": "交叉淡化",

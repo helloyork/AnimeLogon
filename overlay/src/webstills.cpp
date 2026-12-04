@@ -74,6 +74,7 @@ bool WebStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     o.scale = std::clamp((float)(std::max(1u, GetDpiForSystem()) / 96.0 * fit), 0.5f, 4.0f);
     const i18n::Lang lang = i18n::Preferred();
     o.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
+    o.language = web::PageLanguage(lang);
     auto host = std::make_unique<web::Host>();
     if (!host->Start(device, o, &why)) {
         Fail(L"web.exe could not start: " + why);

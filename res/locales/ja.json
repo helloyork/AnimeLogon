@@ -590,6 +590,8 @@
   "inspector.music.source.detail": "ロック画面でループ再生します。複数のディスプレイを接続している場合は、メイン ディスプレイのテーマの BGM のみを再生します。",
   "inspector.music.own": "テーマの BGM",
   "inspector.music.video": "壁紙の動画の音声",
+  "inspector.music.page": "Web 壁紙自身のサウンド",
+  "inspector.music.page.listen": "Web 壁紙のサウンドはページ自体が再生します。ロック画面のプレビューでサウンドをオンにすると試聴できます。",
   "inspector.music.none": "なし",
   "inspector.music.volume": "音量",
   "inspector.music.crossfade": "クロスフェード",

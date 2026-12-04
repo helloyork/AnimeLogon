@@ -1372,9 +1372,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // machine's AnimeLogon speaks.
     {
         const animelogon::i18n::Lang lang = animelogon::i18n::Preferred();
-        webs.Begin(presenter.device(), lang == animelogon::i18n::Lang::ZhHans || lang == animelogon::i18n::Lang::ZhHant
-                                           ? animelogon::web::kChinese
-                                           : animelogon::web::kEnglish);
+        webs.Begin(presenter.device(),
+                   lang == animelogon::i18n::Lang::ZhHans || lang == animelogon::i18n::Lang::ZhHant ? animelogon::web::kChinese
+                                                                                                    : animelogon::web::kEnglish,
+                   animelogon::web::PageLanguage(lang));
         Beat();
     }
     // A plugin's engine starts once the screen is covered: its first frame can be a while coming, and
@@ -2574,7 +2575,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     capture.Stop();
     // The music plays on after a wake, through the sign-in screen, until the desktop is reached
     // (TendMusic), and while the screen is laid out again; otherwise it fades out with the screen.
-    if (!opt.windowed && audio.Sounding() && (wokeAway || end == LiveEnd::Rebuild)) {
+    // Not music the frame rate's still picture held silent through the wake: the sign-in screen,
+    // which resumes what it carries, would sound it there for the first time.
+    const bool carried = wokeAway ? capNow != animelogon::kFpsStill : end == LiveEnd::Rebuild;
+    if (!opt.windowed && audio.Sounding() && carried) {
         if (wokeAway) {
             g_musicToDesktop = true;
             ALOG(L"audio: the music plays on until the desktop is reached");

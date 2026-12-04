@@ -24,7 +24,7 @@
 namespace animelogon::web::ipc {
 
 // web.exe and its parents are installed together; web.exe refuses a block of another version.
-constexpr uint32_t kVersion = 3;
+constexpr uint32_t kVersion = 4;
 constexpr uint32_t kTextures = 2;
 constexpr uint32_t kRingFrames = 48000 * 2;  // two seconds of sound at 48 kHz
 constexpr uint32_t kRingChannels = 2;
@@ -73,6 +73,7 @@ struct Block {
     uint32_t flags = 0;
     char entry[kMaxEntryBytes]{};    // the page: a path in the pack, UTF-8
     char locale[16]{};               // "en-US" or "zh-CN"
+    char language[16]{};             // the page's, as Wallpaper Engine names it: "en-us", "zh-chs", "zh-cht" or "ja-jp"
     uint32_t fileCount = 0;
     File files[kMaxFiles];
 

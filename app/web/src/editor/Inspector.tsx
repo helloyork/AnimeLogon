@@ -348,7 +348,7 @@ function GreetingView({ g }: { g: Greeting }) {
 
 // The one sound the lock screen loops while it shows this theme: the user's own audio, the theme's own
 // music, or its wallpaper's audio, and how loud.
-function MusicView({ m }: { m: Music }) {
+function MusicView({ m, web }: { m: Music; web: boolean }) {
   const s = useStore();
   const a = s.lib!.settings.audio;
   const [playing, setPlaying] = useState(false);
@@ -380,12 +380,15 @@ function MusicView({ m }: { m: Music }) {
   const ownFile = m.own !== 'video' && m.own !== 'none' && m.ownLabel !== '';
   const options = [
     ...(ownFile ? [{ value: m.own, label: tr('inspector.music.own') }] : []),
-    ...(m.videoHasSound ? [{ value: 'video', label: tr('inspector.music.video') }] : []),
+    ...(m.videoHasSound ? [{ value: 'video', label: tr(web ? 'inspector.music.page' : 'inspector.music.video') }] : []),
     ...(m.source === 'file' && m.file !== m.own ? [{ value: m.file, label: m.label }] : []),
     { value: 'none', label: tr('inspector.music.none') },
   ];
   const value = m.source === 'file' ? m.file : m.source;
-  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr('inspector.music.video');
+  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr(web ? 'inspector.music.page' : 'inspector.music.video');
+  // A web wallpaper's sound is its page's own, which only the page plays: it is heard in the lock-screen
+  // preview with its sound on, not here.
+  const pageSound = web && m.source === 'video';
   const off = m.source === 'none' ? null : !a.enabled ? 'sound' : !a.video ? 'video-sound' : null;
   return (
     <>
@@ -394,12 +397,13 @@ function MusicView({ m }: { m: Music }) {
         <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
           onReset={() => edit('music', { ref: m.own })} summary={options.find(o => o.value === value)?.label}>
           <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
-          {m.source !== 'none' && (
+          {m.source !== 'none' && !pageSound && (
             <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
               icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
           )}
         </Prop>
         {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { time: duration(m.seconds) })}</div>}
+        {pageSound && <div className="pmore inote">{tr('inspector.music.page.listen')}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
             modified={m.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
@@ -550,7 +554,7 @@ function Overview() {
         </div>
       </Section>
       <Section value="music" title={tr('inspector.music')} sections={sections}>
-        <MusicView m={t.music} />
+        <MusicView m={t.music} web={!!scene?.web} />
       </Section>
       <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
         <GreetingView g={t.greeting} />

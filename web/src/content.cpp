@@ -226,7 +226,7 @@ CefRefPtr<CefSchemeHandlerFactory> LocalFiles(const std::vector<PageFile> &files
     return new Local();
 }
 
-std::string Shim(const std::string &properties, const std::string &token, int fps) {
+std::string Shim(const std::string &properties, const std::string &token, int fps, const std::string &language) {
     // The properties as JSON again, so that what goes into the page is only ever a JSON object;
     // "</" written as "<\/" so that no value can end the script element.
     CefRefPtr<CefValue> v = CefParseJSON(properties, JSON_PARSER_RFC);
@@ -238,6 +238,9 @@ std::string Shim(const std::string &properties, const std::string &token, int fp
     Replace(&script, "@PROPERTIES@", json);
     Replace(&script, "@TOKEN@", CefWriteJSON(t, JSON_WRITER_DEFAULT).ToString());
     Replace(&script, "@FPS@", std::to_string(fps));
+    CefRefPtr<CefValue> l = CefValue::Create();
+    l->SetString(language);
+    Replace(&script, "@LANGUAGE@", CefWriteJSON(l, JSON_WRITER_DEFAULT).ToString());
     return script;
 }
 

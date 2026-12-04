@@ -9,6 +9,7 @@
 #include <atomic>
 #include <thread>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -83,6 +84,9 @@ bool WebPreview::Hear(float volume, std::wstring *why) {
         FAILED(sound->voice->Start()))
         return *why = L"no sound output", false;
     sound->volume = volume;
+    // From now on: what the page played while nobody listened, up to its ring's length, would keep
+    // its sound that much behind its picture.
+    host_->Discard();
     web::Host *host = host_.get();
     Sound *s = sound.get();
     sound->thread = std::thread([host, s] {
@@ -117,6 +121,13 @@ bool WebPreview::Hear(float volume, std::wstring *why) {
 void WebPreview::Quiet() { sound_.reset(); }
 
 bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
+
+void WebPreview::SetPaused(bool paused) {
+    if (!host_ || paused == paused_) return;
+    paused_ = paused;
+    host_->SetPaused(paused);
+    if (paused) Quiet();
+}
 
 void WebPreview::Listen(const spectrum::Frame &frame) {
     float levels[web::kSpectrumBands];
@@ -161,6 +172,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     options.fps = kFps;
     const i18n::Lang lang = i18n::Current();
     options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
+    options.language = web::PageLanguage(lang);
     host_ = std::make_unique<web::Host>();
     if (!host_->Start(device_.Get(), options, why)) {
         Close();
@@ -181,6 +193,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
 void WebPreview::Close() {
     Quiet();
     hearing_ = web::Hearing();  // a page opened next hears from silence up
+    paused_ = false;
     if (!host_ && scratch_.empty()) return;
     // Ending web.exe waits for its processes; the window does not.
     std::thread([host = std::move(host_), device = std::move(device_), scratch = std::move(scratch_)]() mutable {
@@ -222,15 +235,23 @@ void WebPreview::Point(float x, float y, bool down) {
 }
 
 bool WebPreview::Frame(std::vector<uint8_t> *bitmap, bool *fresh, std::wstring *why) {
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+    if (!Pixels(&pixels, &width, &height, fresh, why)) return false;
+    if (*fresh) *bitmap = bitmap::Build(width, height, pixels.data(), pixels.size());
+    return !*fresh || !bitmap->empty();
+}
+
+bool WebPreview::Pixels(std::vector<uint8_t> *bgra, int *width, int *height, bool *fresh, std::wstring *why) {
     *fresh = false;
     if (!host_ || failed_) return false;
     host_->Poll();
     const LONG frames = host_->Frames();
     if (frames <= 0) return false;
     if (frames == sent_) return true;
-    std::vector<uint8_t> bmp = host_->Bitmap(why);
-    if (bmp.empty()) return false;
-    *bitmap = std::move(bmp);
+    if (!host_->Pixels(bgra, why)) return false;
+    *width = host_->width();
+    *height = host_->height();
     sent_ = frames;
     *fresh = true;
     return true;

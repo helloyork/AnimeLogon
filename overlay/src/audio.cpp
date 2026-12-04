@@ -36,6 +36,8 @@ constexpr int kBuffers = 3;
 constexpr size_t kStreamFrames = kRate / 10;
 constexpr int kStreamBuffers = 16;
 constexpr size_t kStreamCushion = kRate / 20;
+// The most of it queued and waiting at once: how far its sound may fall behind the page.
+constexpr size_t kStreamLatency = kRate * 3 / 10;
 constexpr size_t kStreamHistory = 16384;  // what Recent can look back on
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
@@ -298,10 +300,22 @@ struct AudioSystem::Track {
     bool FeedStream() {
         float in[2048 * 2];
         for (size_t n; (n = stream(in, 2048)) > 0;) waiting.insert(waiting.end(), in, in + n * 2);
-        // A screen that stopped ticking for a while does not play it all back late: a second at most.
-        if (waiting.size() > (size_t)kRate * 2) waiting.erase(waiting.begin(), waiting.end() - (size_t)kRate * 2);
+        // Paused -- the display dark, the frame rate's still picture -- what comes is let go: played
+        // once it goes on, it would keep the sound behind the page from then on.
+        if (paused) {
+            waiting.clear();
+            return true;
+        }
         XAUDIO2_VOICE_STATE st{};
         voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        // What is queued and what waits are held to kStreamLatency together, the oldest let go: a
+        // screen that stopped ticking a while, or an output that opened late, does not leave the
+        // sound that much behind the page for good.
+        size_t queued = 0;
+        for (UINT32 i = 1; i <= st.BuffersQueued && i <= (UINT32)kStreamBuffers; ++i)
+            queued += streamBuffers[(nextStream + kStreamBuffers - i) % kStreamBuffers].size() / kFrameBytes;
+        const size_t room = queued < kStreamLatency ? kStreamLatency - queued : 0;
+        if (waiting.size() > room * 2) waiting.erase(waiting.begin(), waiting.end() - room * 2);
         if (st.BuffersQueued == 0 && waiting.size() < kStreamCushion * 2) return true;
         while (!waiting.empty() && st.BuffersQueued < (UINT32)kStreamBuffers) {
             const size_t frames = std::min(waiting.size() / 2, kStreamFrames);

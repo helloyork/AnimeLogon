@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/i18n.h"
 #include "animelogon/spectrum.h"
 #include "animelogon/websettings.h"
 
@@ -43,6 +44,7 @@ struct Options {
     float scale = 1;                // device pixels per CSS pixel
     int fps = 60;                   // the frame rate cap, 1..60
     std::string locale = kEnglish;
+    std::string language = "en-us";  // PageLanguage
     bool ignoreGpuBlocklist = false;  // use the graphics card even where Chromium refuses it
     int processes = 10;
     unsigned long long memory = 3ull << 30;
@@ -54,6 +56,10 @@ struct Options {
     // animelogon-files/<name> beside its page or at file:///animelogon-files/<name> (PageFileUrl).
     Files files;
 };
+
+// The language a page is told it is shown in, as Wallpaper Engine names it (applyGeneralProperties'
+// `language`, which pages pick their own words by): "zh-chs", "zh-cht", "ja-jp" or "en-us".
+const char *PageLanguage(i18n::Lang lang);
 
 // The library's files the values give a page's file properties (websettings.h): each one the library
 // keeps for a page (files.h LoadForPage), once.
@@ -88,6 +94,9 @@ public:
     ID3D11Texture2D *Texture() const;
     // The last frame as a canonical bitmap (bitmap.h); empty before the first.
     std::vector<uint8_t> Bitmap(std::wstring *why) const;
+    // The last frame's pixels alone, width() x height(), B G R A with A 255, rows top to bottom, into
+    // `bgra`; false before the first.
+    bool Pixels(std::vector<uint8_t> *bgra, std::wstring *why) const;
     LONG Frames() const;          // frames taken
     bool Drawing() const;         // web.exe has handed over a frame
     bool SoftwareFrames() const;  // Chromium is drawing without the graphics card

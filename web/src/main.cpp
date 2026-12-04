@@ -343,11 +343,14 @@ private:
 };
 
 CefRefPtr<Client> g_client;
+// The frame rate the shim starts the page with: one the parent asks for before the first Tend is told.
+LONG g_shimFps = 0;
 
 // The parent's requests, every 8 ms on the main thread; the heartbeat about four times a second.
 void Tend() {
     static ULONGLONG beat = 0;
     static LONG pointerSeen = 0, spectrumSeen = 0, paused = 0, fps = 0;
+    static bool pressed = false;  // the left button, as the parent's pointer events have it
     static ULONGLONG spectrumAt = 0, givenAt = 0;
     // How long the parent may give no levels before the page hears silence instead: well over its
     // thirty times a second, so that silence never comes between two levels it gives.
@@ -374,7 +377,7 @@ void Tend() {
         }
         const LONG cap = std::clamp<LONG>((LONG)g_block->fps, 1, ipc::kMaxFps);
         if (cap != fps) {
-            if (fps) frame->ExecuteJavaScript("window.__animelogon_fps&&__animelogon_fps(" + std::to_string(cap) + ")", "", 0);
+            if (cap != (fps ? fps : g_shimFps)) frame->ExecuteJavaScript("window.__animelogon_fps&&__animelogon_fps(" + std::to_string(cap) + ")", "", 0);
             fps = cap;
             host->SetWindowlessFrameRate(cap);
         }
@@ -386,6 +389,11 @@ void Tend() {
             CefMouseEvent e;
             e.x = (int)std::lround(p.x);
             e.y = (int)std::lround(p.y);
+            // The button held down goes with each event while it is, as a window's own mouse gives it:
+            // Chromium has the page's `buttons` from it, which a drag looks at.
+            if (p.kind == ipc::kDown) pressed = true;
+            if (p.kind == ipc::kUp || p.kind == ipc::kLeave) pressed = false;
+            e.modifiers = pressed ? EVENTFLAG_LEFT_MOUSE_BUTTON : 0;
             switch (p.kind) {
             case ipc::kMove: host->SendMouseMoveEvent(e, false); break;
             case ipc::kLeave: host->SendMouseMoveEvent(e, true); break;
@@ -408,7 +416,7 @@ void Tend() {
             if (ReadLocked(&g_block->spectrumSequence, &spectrumSeen,
                            [&] { std::copy(g_block->spectrum, g_block->spectrum + ipc::kSpectrumBands, levels); })) {
                 givenAt = now;
-                give = true;
+                give = !paused;  // a paused page hears nothing, as Wallpaper Engine's
             } else if (g_block->listens && !paused && now - givenAt >= kSilenceAfterMs) {
                 std::fill(levels, levels + ipc::kSpectrumBands, 0.f);
                 give = true;
@@ -605,7 +613,11 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
         }
         g_pak = (HANDLE)pak;
         token = Token();
-        script = animelogon::web::Shim(StartingProperties(), token, std::clamp<int>(g_block->fps, 1, ipc::kMaxFps));
+        // The language as the parent wrote it, if it is one of Wallpaper Engine's names that it writes.
+        std::string language(g_block->language, strnlen(g_block->language, sizeof(g_block->language)));
+        if (language != "zh-chs" && language != "zh-cht" && language != "ja-jp") language = "en-us";
+        g_shimFps = std::clamp<int>(g_block->fps, 1, ipc::kMaxFps);
+        script = animelogon::web::Shim(StartingProperties(), token, g_shimFps, language);
     }
     CefRefPtr<App> app(new App(page, token, script));
     const int code = CefExecuteProcess(args, app, nullptr);

@@ -36,6 +36,15 @@ std::wstring Hex(DWORD code) { return Format(L"0x%08X", code); }
 
 }  // namespace
 
+const char *PageLanguage(i18n::Lang lang) {
+    switch (lang) {
+    case i18n::Lang::ZhHans: return "zh-chs";
+    case i18n::Lang::ZhHant: return "zh-cht";
+    case i18n::Lang::Ja: return "ja-jp";
+    default: return "en-us";
+    }
+}
+
 std::wstring Program() { return paths::ModuleDir() + L"web\\web.exe"; }
 
 Files PageFiles(const websettings::Document &document, const websettings::Values &values) {
@@ -67,6 +76,7 @@ struct Host::State {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> texture[ipc::kTextures], copy;
+    ComPtr<ID3D11Texture2D> staging;  // where Pixels reads a frame back, made once for the run's size
     ComPtr<IDXGIKeyedMutex> mutex[ipc::kTextures];
     ComPtr<ID3D11ShaderResourceView> view;
     LONG64 taken = 0;  // the sequence of the last frame taken
@@ -187,6 +197,10 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     b.fps = std::clamp(o.fps, 1, ipc::kMaxFps);
     strncpy_s(b.entry, o.page.c_str(), _TRUNCATE);
     strncpy_s(b.locale, o.locale == kChinese ? kChinese : kEnglish, _TRUNCATE);
+    const char *language = "en-us";
+    for (const char *known : {"zh-chs", "zh-cht", "ja-jp"})
+        if (o.language == known) language = known;
+    strncpy_s(b.language, language, _TRUNCATE);
     b.fileCount = (uint32_t)s->files.size();
     for (size_t i = 0; i < s->files.size(); ++i) {
         b.files[i].handle = (uint64_t)(uintptr_t)s->files[i];
@@ -256,27 +270,34 @@ bool Host::SoftwareFrames() const { return s_ && s_->block->softwareFrames > 0; 
 int Host::width() const { return s_ ? s_->width : 0; }
 int Host::height() const { return s_ ? s_->height : 0; }
 
-std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
-    if (!s_ || !s_->frames) {
-        Fail(why, L"no web wallpaper frame");
-        return {};
+bool Host::Pixels(std::vector<uint8_t> *bgra, std::wstring *why) const {
+    if (!s_ || !s_->frames) return Fail(why, L"no web wallpaper frame");
+    // One texture to read frames back through for the whole run: a frame the size of a large display
+    // is some fifteen megabytes, too much to allocate again for each one a preview shows.
+    if (!s_->staging) {
+        D3D11_TEXTURE2D_DESC d{};
+        s_->copy->GetDesc(&d);
+        d.BindFlags = 0;
+        d.MiscFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(s_->device->CreateTexture2D(&d, nullptr, &s_->staging))) return Fail(why, L"no texture to read the frame back");
     }
-    D3D11_TEXTURE2D_DESC d{};
-    s_->copy->GetDesc(&d);
-    d.BindFlags = 0;
-    d.Usage = D3D11_USAGE_STAGING;
-    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> t;
-    if (FAILED(s_->device->CreateTexture2D(&d, nullptr, &t))) return {};
-    s_->context->CopyResource(t.Get(), s_->copy.Get());
+    s_->context->CopyResource(s_->staging.Get(), s_->copy.Get());
     D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(s_->context->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
-    std::vector<uint8_t> pixels((size_t)s_->width * s_->height * 4);
-    for (int y = 0; y < s_->height; ++y)
-        memcpy(pixels.data() + (size_t)y * s_->width * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)s_->width * 4);
-    s_->context->Unmap(t.Get(), 0);
+    if (FAILED(s_->context->Map(s_->staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return Fail(why, L"the frame cannot be read back");
+    const size_t row = (size_t)s_->width * 4;
+    bgra->resize(row * s_->height);
+    for (int y = 0; y < s_->height; ++y) memcpy(bgra->data() + (size_t)y * row, (uint8_t *)m.pData + (size_t)y * m.RowPitch, row);
+    s_->context->Unmap(s_->staging.Get(), 0);
     // The page is opaque: what Chromium leaves in the alpha channel is not the picture's.
-    for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+    for (size_t i = 3; i < bgra->size(); i += 4) (*bgra)[i] = 255;
+    return true;
+}
+
+std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
+    std::vector<uint8_t> pixels;
+    if (!Pixels(&pixels, why)) return {};
     return bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
 }
 

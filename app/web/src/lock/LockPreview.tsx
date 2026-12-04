@@ -429,6 +429,9 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     const p = pointer.current.shift();
     return p ? `&point=${p}` : '';
   };
+  // What a web wallpaper's frames ask with: the pointer, while the page has it, and once woken that it
+  // is, for its sound to stop as the logon screen's fades out over the wake.
+  const webQuery = () => (live ? point() : '') + (state.current.woke ? '&woke=1' : '');
   const forPage = (e: ReactPointerEvent) => {
     if (!takesClicks || e.button !== 0 || !e.isPrimary) return false;
     const r = frame.current?.getBoundingClientRect();
@@ -595,7 +598,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
               style={fade(started, 0)} lock={plugin} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
-              query={live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
+              query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
               other components as its panels do. */}
