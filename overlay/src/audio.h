@@ -30,7 +30,8 @@ public:
     // USB device at boot. An output that goes away while it plays -- a display's speakers as the
     // display sleeps, a Bluetooth headset that drops, a USB device pulled out -- is opened afresh,
     // whatever plays starting again on what is the output then (Tick); so it is again as the display
-    // lights, if the one it was meant for is back. `engineSounds`: a plugin's engine plays its own
+    // lights, if the one it was meant for is back, and every so often while there is none and
+    // something waits to play (a USB device plugged back in). `engineSounds`: a plugin's engine plays its own
     // sound on the screen, which gives way to other programs' as the music does (EngineLevel), so
     // they are watched for even with the music off.
     void Open(const animelogon::AudioSettings &settings, bool engineSounds = false);
@@ -142,6 +143,9 @@ private:
     // opened on, empty for the system's default.
     std::shared_ptr<Lost> lost_;
     std::wstring openedOn_;
+    // With no output while something waits to play, it is tried again after retryMs_, doubling up to
+    // a minute; back to the start once one opens.
+    ULONGLONG reopenedAt_ = 0, retryMs_ = 0;
     HMODULE dll_ = nullptr;
     IXAudio2 *engine_ = nullptr;
     IXAudio2MasteringVoice *master_ = nullptr;

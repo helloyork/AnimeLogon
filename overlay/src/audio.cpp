@@ -50,6 +50,8 @@ constexpr DWORD kOthersPollMs = 200;
 constexpr float kYieldSeconds = 0.5f, kReturnSeconds = 1.5f;
 // How what played fades in again on an output opened afresh after the one before went away.
 constexpr float kReopenFadeSeconds = 0.5f;
+// With no output while something waits to play, how soon it is tried again, doubling up to the most.
+constexpr ULONGLONG kRetryFirstMs = 3000, kRetryMostMs = 60000;
 
 std::wstring RememberedPath() { return animelogon::paths::DataDir() + L"\\audio-device"; }
 
@@ -596,6 +598,7 @@ void AudioSystem::Close() {
 
 void AudioSystem::Reopen(const wchar_t *why) {
     ALOG(L"audio: %s -- the output is opened afresh", why);
+    reopenedAt_ = GetTickCount64();
     // What plays, or waits to, to start again once the output is open (Opened): the video's sound
     // track from where the picture is then, a music file from its start, a web wallpaper's sound as
     // it comes.
@@ -933,6 +936,16 @@ void AudioSystem::Tick(double pictureClock) {
         pending_.reset();
         if (master_) Opened(pictureClock);
         if (engine_ && dark_) engine_->StopEngine();
+        if (engine_) retryMs_ = 0;
+    }
+    // No output, and something waits to play: tried again every so often, as a device may come back.
+    if (!engine_ && !pending_ && wantPlay_ && settings_.enabled && !dark_) {
+        if (!retryMs_) retryMs_ = kRetryFirstMs, reopenedAt_ = now;
+        if (now - reopenedAt_ >= retryMs_) {
+            retryMs_ = std::min(retryMs_ * 2, kRetryMostMs);
+            Reopen(L"there is no output and something waits to play");
+            return;
+        }
     }
     if (engine_ && lost_ && FAILED(lost_->error.load())) {
         ALOG(L"audio: the output went away (0x%08X)", (unsigned)lost_->error.load());
