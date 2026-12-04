@@ -1,4 +1,4 @@
-// What an author's shader is given and must keep to (D51). A layer shader draws from nothing but
+// What an author's shader is given and must keep to. A layer shader draws from nothing but
 // the Scene constants; an effect shader also reads `source`, the node's picture so far within its
 // box (premultiplied), and `mask`, the effect's mask over the box (white everywhere when the effect
 // has none). Shaders are ps_5_0, return one float4 SV_Target and take at most a float2 TEXCOORD0

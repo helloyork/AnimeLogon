@@ -210,7 +210,7 @@ TEST(AutocolorGivesANewThemesClockItsLook) {
 }
 
 // A built-in component's card -- a plate that blurs what is under it -- is part of its look: over a
-// light, calm picture it stays on (D242). Without its blur the plate is a shade under the words and is
+// light, calm picture it stays on. Without its blur the plate is a shade under the words and is
 // taken away there, as is the same component's when it is not built in.
 TEST(AutocolorLeavesABuiltInComponentsCard) {
     skin::Skin battery;

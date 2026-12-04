@@ -1049,7 +1049,7 @@ void Host::SendEnvironment() {
     }
     // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
-    // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
+    // Whether this build takes scenes (the released app keeps them out for now): the settings
     // that only scenes use are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
     // Whether this build takes web wallpapers: Wallpaper Engine's are offered with its videos when it does.
