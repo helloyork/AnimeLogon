@@ -26,6 +26,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "previewyield.h"
 #include "locksession.h"
 #include "pictures.h"
 #include "feeddata.h"
@@ -418,6 +419,10 @@ private:
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};
+    // The previews' sound giving way to other programs' (settings.ini video_audio_yield): the
+    // lock-screen preview's music, playing while `lockMusic_`, is told as it changes (`told`).
+    PreviewYield previewYield_;
+    bool lockMusic_ = false, lockMusicYields_ = false;
     std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
     std::vector<std::wstring> previewSpectra_;
     std::vector<animelogon::MonitorInfo> monitors_;

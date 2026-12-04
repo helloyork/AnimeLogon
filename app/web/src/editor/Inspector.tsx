@@ -154,6 +154,7 @@ export function Inspector() {
   let view: ReactNode;
   if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
   else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
+  else if (inst && inst.id === 'wallpaper' && sel.part?.startsWith('m:')) view = <SceneMenuView first={sel.part.slice(2)} />;
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else view = <Overview />;
@@ -173,10 +174,10 @@ const describe = (i: Instance) =>
 // The list names each component; it says more only of one whose file is missing.
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
-// A scene's settings under the headings of its own groups, leaving out those another setting hides.
-// A web wallpaper's notes are words among them, with nothing to set.
-// Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
-// as pictures are chosen elsewhere (dialogs.css .pick).
+// A scene's settings under the headings of its own groups, leaving out those another setting hides
+// and those of a group that is a page of its own (sceneMenus). A web wallpaper's notes are words
+// among them, with nothing to set. Switches with a picture (a plugin's rooms) next to each other are
+// one grid of tiles, ticked while on, as pictures are chosen elsewhere (dialogs.css .pick).
 function sceneFields(settings: Setting[]) {
   const out: ReactNode[] = [];
   let group = '';
@@ -187,7 +188,7 @@ function sceneFields(settings: Setting[]) {
     tiles = [];
   };
   for (const st of settings) {
-    if (st.shown === false) continue;
+    if (st.shown === false || st.menu) continue;
     if ((st.group ?? '') !== group) {
       flush();
       group = st.group ?? '';
@@ -206,6 +207,56 @@ function sceneFields(settings: Setting[]) {
   }
   flush();
   return out;
+}
+
+// A plugin's groups that are pages of their own (plugin.h <group menu="yes">): each a row that opens
+// it, named by its first setting, while any setting in it is offered.
+function sceneMenus(settings: Setting[]) {
+  const out: { first: string; label: string; settings: Setting[] }[] = [];
+  for (const st of settings) {
+    if (!st.menu) continue;
+    const last = out[out.length - 1];
+    if (last && last.label === (st.group ?? '')) last.settings.push(st);
+    else out.push({ first: st.id, label: st.group ?? '', settings: [st] });
+  }
+  return out.filter(m => m.settings.some(st => st.shown !== false));
+}
+
+function SceneMenus({ settings }: { settings: Setting[] }) {
+  const menus = sceneMenus(settings);
+  if (!menus.length) return null;
+  return (
+    <div className="list">
+      {menus.map(m => <OpenRow key={m.first} title={m.label} onOpen={() => select('wallpaper', 'm:' + m.first)} />)}
+    </div>
+  );
+}
+
+/* --- a plugin's group that is a page of its own, opened from its row --- */
+function SceneMenuView({ first }: { first: string }) {
+  const sections = useSections('scene-menu', ['look']);
+  const settings = getState().open?.wallpaper.scene?.settings ?? [];
+  const menu = sceneMenus(settings).find(m => m.first === first);
+  if (!menu) return null;
+  const keys = menu.settings.map(st => st.id);
+  const crumbs = [{ label: tr('inspector.wallpaper'), go: () => select(null) }, { label: menu.label }];
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
+      </div>
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">
+          {menu.settings.filter(st => st.shown !== false).map(st => (
+            <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />
+          ))}
+        </div>
+      </Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!menu.settings.some(st => st.modified)} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: menu.label })}</Button>
+      </div>
+    </>
+  );
 }
 
 function SettingTiles({ settings, label }: { settings: Setting[]; label: string }) {
@@ -520,6 +571,7 @@ function Overview() {
             {scene && sceneFields(scene.settings)}
           </div>
         )}
+        {scene && <SceneMenus settings={scene.settings} />}
         {scene && scene.static && <p className="inote">{tr('inspector.scene_static')}</p>}
         {scene && scene.parts.some(p => !p.page) && (
           <div className="list">

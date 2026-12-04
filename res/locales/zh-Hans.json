@@ -1476,7 +1476,7 @@
   "settings.sound.video.detail": "在锁屏界面播放主题的背景音乐，来源为自定义音频、主题内置音乐或壁纸视频音轨。各主题的背景音乐在主题页中设置。",
   "settings.sound.video_volume": "背景音乐音量",
   "settings.sound.video_yield": "其他声音播放时静音",
-  "settings.sound.video_yield.detail": "其他应用播放声音时，背景音乐保持静音；其他应用停止播放后恢复。",
+  "settings.sound.video_yield.detail": "其他应用播放声音时，背景音乐和插件自己的声音保持静音；其他应用停止播放后恢复。",
   "settings.sound.volume": "总音量",
   "settings.system": "系统",
   "settings.title": "设置",

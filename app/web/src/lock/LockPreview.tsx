@@ -27,10 +27,14 @@ interface Answer { wake: boolean; took: boolean; theme: string }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
+  if (m.type === 'yield') yielding.forEach(f => f(m.on));
   if (m.type !== 'lockInput') return;
   answers.get(m.seq)?.(m);
   answers.delete(m.seq);
 });
+// Whoever plays the preview's music, told when it gives way to another program's sound and when it
+// comes back (host.cpp, previewyield.h), as the logon screen's music does.
+const yielding = new Set<(on: boolean) => void>();
 function lockInput(args: Record<string, unknown>): Promise<Answer> {
   const seq = ++asked;
   return new Promise(ok => {
@@ -412,13 +416,30 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   // while the preview's sound is on. It goes on over the sign-in screen, as the logon screen's does.
   const music = motion() && t?.music ? musicUrl(id, t.music) : '';
   const gain = Math.min(1, Math.max(0, t?.musicGain ?? 0));
+  // While another program makes sound it is silent, as the logon screen's is with the setting on:
+  // down over half a second, back over a second and a half.
   useEffect(() => {
     if (!music || !sound || !gain) return;
     const el = new Audio(music);
     el.loop = true;
     el.volume = gain;
+    let level = 1, target = 1, timer = 0;
+    const step = () => {
+      level = target < level ? Math.max(target, level - 0.05 / 0.5) : Math.min(target, level + 0.05 / 1.5);
+      el.volume = gain * level;
+      timer = level === target ? 0 : window.setTimeout(step, 50);
+    };
+    const yieldTo = (on: boolean) => {
+      target = on ? 0 : 1;
+      if (!timer) step();
+    };
+    yielding.add(yieldTo);
+    send('previewMusic', { on: true });
     void el.play().catch(() => {});
     return () => {
+      yielding.delete(yieldTo);
+      if (timer) clearTimeout(timer);
+      send('previewMusic', { on: false });
       el.pause();
       el.removeAttribute('src');
     };

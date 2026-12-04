@@ -58,6 +58,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_steam.cpp
         src/library.cpp
         src/livespectrum.cpp
+        src/previewyield.cpp
         src/lockscreen.cpp
         src/locksession.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp

@@ -594,6 +594,19 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         spectra_.Idle();
+        // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
+        // does; told to the page as it changes.
+        if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
+        {
+            const bool yields = lockMusic_ && previewYield_.Yielding();
+            if (yields != lockMusicYields_) {
+                lockMusicYields_ = yields;
+                json::Writer w;
+                w.BeginObject().Member(L"type", L"yield").Member(L"on", yields).EndObject();
+                Send(w);
+            }
+        }
+        previewYield_.Idle();
         // A web wallpaper's preview nobody has asked a frame of for a second -- the window hidden, the
         // page elsewhere, a still preview drawn -- is paused, as the logon screen pauses a page on a
         // dark display; the next frame asked for goes on with it (WebFrame).
@@ -1508,6 +1521,12 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         const bool in = v[0] >= 0 && v[1] >= 0;
         entry->plugin->Point(in ? Part(v[0], width) : -1, in ? Part(v[1], height) : -1, v[2] != 0);
     }
+    // Its voice and music, when heard, fall silent while another program makes sound, as on the logon
+    // screen (previewyield.h, pluginipc.h Command::soundLevel).
+    if (!entry->failed && audio && library_.settings().audio.musicYields) {
+        previewYield_.Want();
+        entry->plugin->SetSoundLevel(previewYield_.Level());
+    }
     if (!entry->failed && entry->plugin->Failed(&why)) {
         entry->failed = true;
         ALOG(L"preview: plugin %s stopped (%s)", w.id.c_str(), why.c_str());
@@ -1671,7 +1690,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         AudioSettings heard = library_.settings().audio;
         heard.enabled = true;
         const bool woke = Param(query, L"woke") == L"1";
-        const float gain = !entry->failed && !woke && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        float gain = !entry->failed && !woke && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        // Silent while another program makes sound, as the logon screen's is (previewyield.h).
+        if (gain > 0.0f && heard.musicYields) {
+            previewYield_.Want();
+            gain *= previewYield_.Level();
+        }
         if (!entry->web->Hear(gain, &why) && !entry->unheard) {
             entry->unheard = true;
             ALOG(L"preview: web wallpaper %s cannot be heard (%s)", w.id.c_str(), why.c_str());
@@ -2355,6 +2379,13 @@ void Host::OnMessage(const json::Value &m) {
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
+    if (op == L"previewMusic") {
+        // The lock-screen preview's music started or stopped (lock/LockPreview.tsx).
+        lockMusic_ = m[L"on"].Bool();
+        if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
+        if (!lockMusic_) lockMusicYields_ = false;
+        return;
+    }
     if (op == L"lockEnd") {
         // The lock-screen preview closed: its live components go. Its reading of the machine stops
         // once nothing has asked for it in a while (WM_TIMER): a preview opened next may already

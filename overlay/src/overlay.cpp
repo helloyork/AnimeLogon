@@ -1685,7 +1685,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     std::wstring &track = g_musicTrack;  // the wallpaper whose sound track plays as the music, if any
     const bool musicOn = audio.Playing();
     if (!musicOn) {
-        audio.Open(settings.audio);
+        // A plugin's engine plays its own sound, which gives way to other programs' as the music does.
+        bool engineSounds = false;
+        for (const auto &target : targets) engineSounds = engineSounds || target.wallpaper.source == plan::Source::Plugin;
+        audio.Open(settings.audio, engineSounds);
         track.clear();
     }
     g_musicToDesktop = false;
@@ -1709,9 +1712,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     animelogon::spectrum::Analyzer analyzer;
     animelogon::spectrum::Frame heard;
     animelogon::spectrum::Sound sceneSound;
-    std::vector<float> samples, ownSound;
+    std::vector<float> samples, ownSound, ownLeft, ownRight;
     std::vector<float> heardLeft, heardRight;  // what a web wallpaper's page hears, the channels apart
-    bool readingTrack = false;  // said once in the log
+    bool readingTrack = false;  // the spectrum has read the wallpaper's own sound: said once in the log
     // The output device chosen in the settings while it is there, else the signed-in person's.
     const auto listenTo = [chosen = settings.audio.device] { return AudioSystem::ListeningDevice(chosen); };
     if (listening) capture.Start(listenTo);
@@ -2242,20 +2245,19 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (listening && draw && !emergency) {
             float rate = 0.0f, ownRate = 0.0f;
             const bool device = capture.Latest(&samples, &rate);
-            // Before anybody has signed in since the machine started, Windows lets the logon screen's
-            // own sound track through to the speakers but hands a listener only silence. When the
-            // device gives much less than the track plays, the spectrum reads the track itself.
-            auto loudness = [](const std::vector<float> &v) {
-                double sum = 0.0;
-                for (float x : v) sum += (double)x * x;
-                return v.empty() ? 0.0 : sum / (double)v.size();
-            };
-            const bool own = audio.Recent(&ownSound, animelogon::spectrum::Analyzer::SizeFor(48000.0f), &ownRate) &&
-                             (!device || loudness(samples) < 0.25 * loudness(ownSound));
+            // While the wallpaper's sound plays and is what is heard, the spectrum follows it as the
+            // track has it, however loud it is turned -- its volumes, 0 among them, and Windows' play
+            // no part. While it gives way to another program's sound, that sound is what is heard and
+            // what the spectrum follows, from the device. (Before anybody has signed in since the
+            // machine started Windows hands a listener only silence anyway.)
+            const size_t ownCount = std::max(animelogon::spectrum::Analyzer::SizeFor(48000.0f), animelogon::web::kHearingSamples);
+            const bool own = audio.Recent(ownCount, &ownSound, webs.Listens() ? &ownLeft : nullptr,
+                                          webs.Listens() ? &ownRight : nullptr, &ownRate);
             if (own) {
-                if (!readingTrack) ALOG(L"spectrum: the device gives a listener less than the sound track plays -- reading the track itself");
+                if (!readingTrack) ALOG(L"spectrum: the wallpaper's sound plays -- the spectrum follows it as it is, however loud it is turned");
                 readingTrack = true;
-                analyzer.Run(ownSound.data(), ownSound.size(), ownRate, now / 1000.0, &heard);
+                const size_t take = std::min(ownSound.size(), animelogon::spectrum::Analyzer::SizeFor(ownRate));
+                analyzer.Run(ownSound.data() + (ownSound.size() - take), take, ownRate, now / 1000.0, &heard);
             } else if (device) {
                 analyzer.Run(samples.data(), samples.size(), rate, now / 1000.0, &heard);
             } else {
@@ -2264,14 +2266,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // Only the instances with a spectrum now take it (ComponentLayer::SetAudio).
             if (withComponents) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
-            // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing); the
-            // sound track read in place of the device is one channel, heard on both sides.
+            // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing), the
+            // wallpaper's own sound as the spectra do.
             if (webs.Listens()) {
                 float channelsRate = 0.0f;
                 if (own) {
-                    const size_t take = std::min(ownSound.size(), animelogon::web::kHearingSamples);
-                    heardLeft.assign(ownSound.end() - take, ownSound.end());
-                    heardRight = heardLeft;
+                    const size_t take = std::min(ownLeft.size(), animelogon::web::kHearingSamples);
+                    heardLeft.assign(ownLeft.end() - take, ownLeft.end());
+                    heardRight.assign(ownRight.end() - take, ownRight.end());
                     channelsRate = ownRate;
                 } else if (!device || !capture.Channels(animelogon::web::kHearingSamples, &heardLeft, &heardRight, &channelsRate)) {
                     heardLeft.clear();
@@ -2373,6 +2375,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (scenesListen) sceneInputs.data.audio = sceneSound.Levels();
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
+            // A plugin's engine plays its own sound as loud as AnimeLogon's sound settings and other
+            // programs' sound leave it; its own sound is AnimeLogon's, never another program's.
+            audio.SetOwnProcess(plugins.EnginePid());
+            plugins.SetSoundLevel(audio.EngineLevel());
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }
