@@ -99,6 +99,9 @@ public:
     // last sign-in; empty for the system's default. What a spectrum listens to (animelogon/audiocapture.h).
     // Needs COM.
     static std::wstring ListeningDevice();
+    // The same, but the output device chosen in the settings (`audio_device`) while it is there:
+    // where the lock screen's own music plays, so that what is heard is what plays.
+    static std::wstring ListeningDevice(const std::wstring &chosen);
 
 private:
     struct Track;

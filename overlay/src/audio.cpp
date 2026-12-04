@@ -812,6 +812,14 @@ std::wstring AudioSystem::ListeningDevice() {
     return id.empty() ? ReadRemembered() : id;
 }
 
+std::wstring AudioSystem::ListeningDevice(const std::wstring &chosen) {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (!chosen.empty() && SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) &&
+        DeviceActive(en.Get(), chosen))
+        return chosen;
+    return ListeningDevice();
+}
+
 void AudioSystem::RememberConsoleDefault() {
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return;

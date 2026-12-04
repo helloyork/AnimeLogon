@@ -1697,7 +1697,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     ULONGLONG powerReadAt = 0;
 
     // A spectrum listens to the output device while the screen is up, and is drawn every frame
-    // while its bands move (animelogon/audiocapture.h). It listens to the signed-in person's output.
+    // while its bands move (animelogon/audiocapture.h). It listens where the music plays: the output
+    // chosen in the settings while it is there, else the signed-in person's.
     // A scene that follows the sound (audio.*) hears the same, as four smoothed measures.
     const bool componentsListen = withComponents && layer.Listens(), scenesListen = scenes.Listens();
     // A web wallpaper's page asks to hear what plays once it has loaded (below).
@@ -1709,7 +1710,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     animelogon::spectrum::Sound sceneSound;
     std::vector<float> samples, ownSound;
     bool readingTrack = false;  // said once in the log
-    if (listening) capture.Start(AudioSystem::ListeningDevice);
+    // The output device chosen in the settings while it is there, else the signed-in person's.
+    const auto listenTo = [chosen = settings.audio.device] { return AudioSystem::ListeningDevice(chosen); };
+    if (listening) capture.Start(listenTo);
     const double refresh = RefreshSeconds();
     Beat();
     if (!opt.windowed && !done) AudioSystem::RememberConsoleDefault();
@@ -2218,7 +2221,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
         if (!listening && !emergency && webs.Listens()) {
             listening = true;
-            capture.Start(AudioSystem::ListeningDevice);
+            capture.Start(listenTo);
             ALOG(L"web: a page follows the sound, so the output device is listened to");
         }
         // The spectra take the latest sound while the screen is lit, each no more often than its

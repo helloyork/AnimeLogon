@@ -2,7 +2,8 @@
 // on the logon screen, and in the settings app's previews.
 //
 // It takes WASAPI's loopback of a device: the one `device` names when given (the logon screen asks
-// for the signed-in person's own output, AudioSystem::ListeningDevice), otherwise the default
+// for the output its music plays on: the one chosen in the settings while it is there, else the
+// signed-in person's own, AudioSystem::ListeningDevice), otherwise the default
 // output of whoever runs it. A thread keeps the latest second of samples, mixed to one channel, in
 // memory only; nothing is recorded or written. While the device plays nothing Windows hands over
 // no samples at all, and the thread counts that time as silence.
