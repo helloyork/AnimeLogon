@@ -53,6 +53,13 @@ bool ParseNumber(const std::wstring &text, double *out) {
     return true;
 }
 
+// #RRGGBB, or #RRGGBBAA with the opacity last: what the theme page's colour field writes.
+bool IsColour(const std::wstring &text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != L'#') return false;
+    return std::all_of(text.begin() + 1, text.end(),
+                       [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'); });
+}
+
 bool ParsePositive(const std::wstring &text, long long limit, long long *out) {
     long long n = 0;
     if (!ParseInt(text, &n) || n < 0 || n > limit) return false;
@@ -277,7 +284,8 @@ private:
     }
 
     // A setting of the plugin's, or with `part` one of that part's own (each instance has it apart):
-    // a toggle, number or choice there, without `when` or a picture, and a choice may be `unique`.
+    // a toggle, number or choice there, without `when` or a picture, and a choice may be `unique`. A
+    // colour is a setting of the plugin's only.
     bool Setting(const xml::Element &e, const std::wstring &group, const std::map<std::wstring, std::wstring> &groupTexts,
                  plugin::Part *part = nullptr) {
         plugin::Setting s;
@@ -287,9 +295,10 @@ private:
         if (e.name == L"toggle") b.kind = skin::SettingKind::Toggle;
         else if (e.name == L"number") b.kind = skin::SettingKind::Number;
         else if (e.name == L"choice") b.kind = skin::SettingKind::Choice;
+        else if (e.name == L"color") b.kind = skin::SettingKind::Color;
         else if (e.name == L"file") b.kind = skin::SettingKind::Text;
         else return Fail(e, L"unknown setting <" + e.name + L">");
-        if (part && e.name == L"file") return Fail(e, L"part " + part->id + L" holds toggles, numbers and choices");
+        if (part && (e.name == L"file" || e.name == L"color")) return Fail(e, L"part " + part->id + L" holds toggles, numbers and choices");
         const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr, *image = nullptr;
         for (const auto &[name, value] : e.attributes) {
             if (name == L"id") b.id = value;
@@ -344,6 +353,8 @@ private:
             if (b.options.empty()) return Fail(e, L"a choice needs options");
             if (!def || std::none_of(b.options.begin(), b.options.end(), [&](const skin::Option &o) { return o.value == *def; }))
                 return Fail(e, L"a choice's default is one of its options");
+        } else if (e.name == L"color") {
+            if (!def || !IsColour(*def)) return Fail(e, L"a color's default is #RRGGBB or #RRGGBBAA");
         } else {
             if (!kind || (*kind != L"audio" && *kind != L"font")) return Fail(e, L"a file's kind is audio or font");
             s.file = *kind;
@@ -822,6 +833,8 @@ bool Accepts(const Setting &s, const std::wstring &value) {
         double v = 0;
         return ParseNumber(value, &v) && v >= s.base.min && v <= s.base.max;
     }
+    case skin::SettingKind::Color:
+        return IsColour(value);
     default:
         return false;
     }
