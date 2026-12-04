@@ -168,11 +168,17 @@ jobs:
           name: alc
 
       # Trusted publishing needs npm 11.5.1 or later. The platform packages first: the main one
-      # requires them.
+      # requires them. A version already on the registry is left as it is: the job run again after
+      # a publish that stopped halfway, or a package's first version, which is published by hand
+      # (from this run's artifact) because npm sets a trusted publisher only on a package that exists.
       - name: Publish
         run: |
           set -euo pipefail
           npm install -g npm@^11.5.1
           for p in alc-win32-x64 alc-win32-arm64 alc; do
+            if npm view "@animelogon/$p@$VERSION" version > /dev/null 2>&1; then
+              echo "@animelogon/$p@$VERSION is on npm already"
+              continue
+            fi
             npm publish "npm-dist/animelogon-$p-$VERSION.tgz" --access public --provenance --tag "$DIST_TAG"
           done

@@ -176,8 +176,9 @@ To try components without changing what is installed, use `animelogon.exe --sand
 
 [`skills/animelogon-plugins`](skills/animelogon-plugins) describes the plug-in contract: the
 `.alplugin` archive, `plugin.xml`, and the program's command line, shared memory, frames and phases.
-It is an Agent Skill too. A build from source includes `plugin_check`, which checks plug-ins with
-AnimeLogon's own reader, lists a plug-in folder's files for `plugin.xml` and packs `.alplugin` files.
+It is an Agent Skill too. `alc check`, `alc files` and `alc pack` check plug-ins with AnimeLogon's
+own reader, list a plug-in folder's files for `plugin.xml` and pack `.alplugin` files (the parser of
+AnimeLogon 1.1.0 reads no plug-ins yet).
 
 ### Command line
 

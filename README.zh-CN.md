@@ -108,7 +108,7 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 ### 编写插件
 
-[`skills/animelogon-plugins`](skills/animelogon-plugins) 说明插件契约：`.alplugin` 归档、`plugin.xml`，以及插件程序的命令行、共享内存、画面交接和各阶段。它同时也是一个技能（Agent Skill）。从源码构建时会生成 `plugin_check`，它使用 AnimeLogon 自身的读取器检查插件，为 `plugin.xml` 列出插件文件夹中的文件，并打包 `.alplugin`。
+[`skills/animelogon-plugins`](skills/animelogon-plugins) 说明插件契约：`.alplugin` 归档、`plugin.xml`，以及插件程序的命令行、共享内存、画面交接和各阶段。它同时也是一个技能（Agent Skill）。`alc check`、`alc files`、`alc pack` 使用 AnimeLogon 自身的读取器检查插件，为 `plugin.xml` 列出插件文件夹中的文件，并打包 `.alplugin`（AnimeLogon 1.1.0 的解析器还不能读插件）。
 
 ### 命令行
 

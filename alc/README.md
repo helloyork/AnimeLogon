@@ -1,6 +1,6 @@
 # alc
 
-The command line for developing AnimeLogon components and theme packages. It has no knowledge of
+The command line for developing AnimeLogon components, theme packages and plugins. It has no knowledge of
 the formats: every check, package, picture and preview is the work of the parser of the AnimeLogon
 installed on the computer (`parser.exe`, from [`parser/`](../parser)), so what alc accepts is what
 that AnimeLogon accepts. alc finds the parser, agrees on a protocol version with it
@@ -31,6 +31,18 @@ To work on alc against a build of AnimeLogon, set `ALC_PARSER` to `build\x64\bin
 
 npm publishing uses trusted publishing: no token is stored. Each of `@animelogon/alc`,
 `@animelogon/alc-win32-x64` and `@animelogon/alc-win32-arm64` has a trusted publisher on
-npmjs.com (GitHub Actions, `helloyork/AnimeLogon`, workflow `alc.yml`, environment `npm`), and the
-repository's environment `npm` deploys only from `alc-v*` tags. A package must exist before its
-trusted publisher can be set, so the first version of each may need publishing by hand once.
+npmjs.com (GitHub Actions, `helloyork/AnimeLogon`, workflow `alc.yml`, environment `npm`, with
+**Allow npm publish** ticked: a new one only stages a version otherwise), and the repository's
+environment `npm` deploys only from `alc-v*` tags. The npm job skips a version already on npm.
+
+npm sets a trusted publisher only on a package that exists, so each package's first version is
+published by hand, from the artifact of the tagged run:
+
+1. Push the tag. The GitHub release is made; the npm job fails, as the packages do not exist yet.
+2. Download the run's `alc` artifact and, from its `npm-dist`, publish the platform packages first:
+   `npm publish animelogon-alc-win32-x64-<v>.tgz --access public`, the same for `-win32-arm64`,
+   then `animelogon-alc-<v>.tgz` (an account with two-factor authentication).
+3. Set the three trusted publishers just before the **next** alc release, on each package's
+   Settings page or with `npm trust github <package> --file alc.yml --repo helloyork/AnimeLogon
+   --env npm --allow-publish` (npm 11.15 or later): a trusted publisher not used to publish within
+   two days expires and has to be made again.

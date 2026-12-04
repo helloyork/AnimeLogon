@@ -36,32 +36,38 @@ Read these as you need them:
    assets.
 2. **Write `plugin.xml`.** Start from the example. Pick the `id` at random once and keep it in every
    version. Raise `version` with each release: only a newer version updates an installed plugin.
-3. **List the files.** `plugin_check --files <folder>` prints the `<files>` element; paste it in.
-   Do this again whenever a file changes.
+3. **List the files.** `alc files` (in the folder, or `alc files <folder>`) prints the `<files>`
+   element; paste it in. Do this again whenever a file changes.
 4. **Write the engine.** Follow engine.md: open the inherited mappings and textures, give frames
    with the keyed mutexes, keep the heartbeat moving, take the screen over when woken, and leave
    with the right exit code. Draw the room prepare mode picked first.
-5. **Check and pack.** `plugin_check <folder>` checks the manifest and every file, and stages the
-   theme the plugin comes with (`theme/`) as installing the plugin stages it;
-   `plugin_check --pack <folder> <out.alplugin>` writes the archive and checks it as AnimeLogon's
-   installer does.
+5. **Check and pack.** `alc check` checks the manifest and every file, and stages the theme the
+   plugin comes with (`theme/`) as installing the plugin stages it; `alc pack` writes the archive
+   (`.alc\build\<folder>.alplugin`, or `-o <out.alplugin>`) and checks it as AnimeLogon's installer
+   does. `alc check --json` gives the same as JSON.
 6. **Try it.** In a test machine or virtual machine, never on a computer you depend on: install the
    `.alplugin` from **Settings › Plug-ins**, lock, wake, sign in. The plugin's log is under
    **View log**; AnimeLogon's own is `%ProgramData%\AnimeLogon\logs\overlay.log`. The settings app's
    preview runs the engine in preview mode as the signed-in user, which is a quick first check.
 
-`plugin_check` is a developer tool in a build of AnimeLogon from source (`build\x64\bin\Release`).
-It uses AnimeLogon's own reader, so what it accepts is what AnimeLogon accepts.
+`alc` is AnimeLogon's command line for authors (`npm i -g @animelogon/alc`, or the install script in
+the alc releases). It hands the work to the parser of the AnimeLogon installed on the computer
+(`parser.exe` in its folder), which uses AnimeLogon's own reader, so what it accepts is what that
+AnimeLogon accepts. The parser of AnimeLogon 1.1.0 reads no plugins: alc says so, and a newer
+AnimeLogon is needed. Without alc, the parser takes the same work directly:
+`parser check <folder | plugin.xml | file.alplugin>`, `parser files <folder>`,
+`parser pack <folder> <out.alplugin>`. In the folder, what begins with a dot (`.alc\`, `.git\`,
+`.gitignore`) is passed over and never packed.
 
 ## Common refusals
 
 | Message | Fix |
 |---|---|
-| `<file> is not listed in plugin.xml` / `is not the size plugin.xml says` / `does not hash to what plugin.xml says` | Run `plugin_check --files` again and replace `<files>`. |
+| `<file> is not listed in plugin.xml's <files>` / `is not the size and SHA-256 plugin.xml lists` / `is listed in <files>, but is not in the folder` | Run `alc files` again and replace `<files>`. |
 | `is made for x64, and this AnimeLogon runs as arm64` | Add an `<engine arch="arm64">`, or install on the architecture you built. |
 | `is made for contract N` | Build for contract 1. |
 | `version ... is older than the installed ...` | Raise `version`. The same version is left as it is. |
 | `it lists a file named still.bmp` | `still.bmp` and `wallpaper.ini` at the top are AnimeLogon's; rename yours. |
-| An archive error (compression, folder entries, names) | Repack with `plugin_check --pack`, which writes stored entries only. |
-| `theme/: installing the plugin would leave out the theme it comes with` | The reason follows. A component package without `manifest.json` was not packed by `alc pack`: pack the component's folder with it. Otherwise mend `theme/theme.xml` or the component it names. The plugin would install, but with a theme of the clock alone. |
+| An archive error (compression, folder entries, names) | Repack with `alc pack`, which writes stored entries only. |
+| `theme/theme.xml: installing the plugin would leave out the theme it comes with` | The reason follows. A component package without `manifest.json` was not packed by `alc pack`: pack the component's folder with it. Otherwise mend `theme/theme.xml` or the component it names. The plugin would install, but with a theme of the clock alone. |
 | The still shows, but frames never come | See the plugin's lines in `overlay.log`: the engine failed, gave no first frame in 60 s, stopped giving frames for 2 s, or its files changed after installation (`is not the one that was installed`). |
