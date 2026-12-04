@@ -154,8 +154,9 @@ bool IsOwnProgram(DWORD pid, const std::wstring &ownDir) {
 // Every audio session on `device` but this process's own and Windows' system sounds -- a
 // notification -- and whether each is making sound: active, its meter peaking above silence.
 // `own` remembers, by session, which belong to AnimeLogon's own programs, so that each process is
-// asked once; sessions no longer there are dropped from it.
-std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::wstring &ownDir,
+// asked once; sessions no longer there are dropped from it. `ownProcess`, when not 0, is a plugin's
+// engine, whose own sound is AnimeLogon's too.
+std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::wstring &ownDir, DWORD ownProcess,
                                                 std::map<std::wstring, bool> *own) {
     std::vector<soundyield::Session> look;
     // A manager made afresh each time: one kept would not hear of sessions begun after it.
@@ -182,7 +183,7 @@ std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::ws
         CoTaskMemFree(id);
         auto known = own->find(s.id);
         if (known == own->end()) known = own->emplace(s.id, s.pid && IsOwnProgram(s.pid, ownDir)).first;
-        s.own = known->second;
+        s.own = known->second || (ownProcess && s.pid == ownProcess);
         AudioSessionState state = AudioSessionStateInactive;
         ComPtr<IAudioMeterInformation> meter;
         float peak = 0.0f;
@@ -257,6 +258,7 @@ struct AudioSystem::Watch {
     std::mutex lock;
     std::vector<soundyield::Session> look;  // under lock
     uint64_t looks = 0;                     // under lock: how many looks there have been
+    DWORD ownProcess = 0;                   // under lock: a plugin's engine (SetOwnProcess)
 };
 
 struct AudioSystem::Track {
@@ -394,14 +396,18 @@ AudioSystem::~AudioSystem() { Close(); }
 
 bool AudioSystem::TrackStopping() const { return track_ && track_->stopping; }
 
-void AudioSystem::Open(const animelogon::AudioSettings &settings) {
+void AudioSystem::Open(const animelogon::AudioSettings &settings, bool engineSounds) {
     Close();
     settings_ = settings;
+    engineSounds_ = engineSounds;
     if (!settings_.enabled) return;
     auto pending = std::make_shared<Pending>();
     pending_ = pending;
     std::shared_ptr<Watch> watch;
-    if (settings_.music.enabled && settings_.musicYields) watch_ = watch = std::make_shared<Watch>();
+    if ((settings_.music.enabled || engineSounds_) && settings_.musicYields) {
+        watch_ = watch = std::make_shared<Watch>();
+        watch->ownProcess = ownProcess_;
+    }
     auto lost = std::make_shared<Lost>();
     lost_ = lost;
     const std::wstring configured = settings_.device;
@@ -451,7 +457,12 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
         const std::wstring ownDir = animelogon::paths::ModuleDir();
         std::map<std::wstring, bool> own;
         auto look = [&] {
-            std::vector<soundyield::Session> seen = LookAtSessions(watched.Get(), ownDir, &own);
+            DWORD engine = 0;
+            {
+                std::lock_guard<std::mutex> l(watch->lock);
+                engine = watch->ownProcess;
+            }
+            std::vector<soundyield::Session> seen = LookAtSessions(watched.Get(), ownDir, engine, &own);
             std::lock_guard<std::mutex> l(watch->lock);
             watch->look = std::move(seen);
             ++watch->looks;
@@ -566,6 +577,8 @@ void AudioSystem::Close() {
     watch_.reset();
     yield_ = soundyield::Rule{};
     looksTaken_ = 0;
+    engineDuck_ = engineDuckFrom_ = engineDuckTo_ = 1.0f;
+    engineDuckMs_ = 0;
     track_.reset();
     if (master_) master_->DestroyVoice();
     master_ = nullptr;
@@ -609,7 +622,7 @@ void AudioSystem::Reopen(const wchar_t *why) {
         volume = wantVolume_;
     }
     const bool paused = paused_;
-    Open(settings_);  // closes what there was first
+    Open(settings_, engineSounds_);  // closes what there was first
     paused_ = paused;
     if (!play || !pending_) return;
     wantTrack_ = path;
@@ -783,6 +796,20 @@ void AudioSystem::SetDark(bool dark) {
 
 void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
 
+float AudioSystem::EngineLevel() const {
+    if (!settings_.enabled) return 0.0f;
+    return std::clamp((float)settings_.volume / 100.0f, 0.0f, 1.0f) * engineDuck_;
+}
+
+void AudioSystem::SetOwnProcess(DWORD pid) {
+    if (pid == ownProcess_) return;
+    ownProcess_ = pid;
+    if (watch_) {
+        std::lock_guard<std::mutex> l(watch_->lock);
+        watch_->ownProcess = pid;
+    }
+}
+
 void AudioSystem::Resume() {
     paused_ = false;
     if (track_ && track_->paused) {
@@ -883,6 +910,10 @@ void AudioSystem::Tick(double pictureClock) {
             else
                 ALOG(L"audio: the other sound has stopped -- the sound track comes back");
             if (track_) track_->Duck(yield ? 0.0f : 1.0f, yield ? kYieldSeconds : kReturnSeconds);
+            engineDuckFrom_ = engineDuck_;
+            engineDuckTo_ = yield ? 0.0f : 1.0f;
+            engineDuckAt_ = now;
+            engineDuckMs_ = (ULONGLONG)((yield ? kYieldSeconds : kReturnSeconds) * 1000.0f);
         }
     }
     if (pending_ && pending_->done.load()) {
@@ -907,6 +938,10 @@ void AudioSystem::Tick(double pictureClock) {
         ALOG(L"audio: the output went away (0x%08X)", (unsigned)lost_->error.load());
         Reopen(L"the output went away");
         return;
+    }
+    {
+        const float k = engineDuckMs_ ? std::min(1.0f, (float)(now - engineDuckAt_) / (float)engineDuckMs_) : 1.0f;
+        engineDuck_ = engineDuckFrom_ + (engineDuckTo_ - engineDuckFrom_) * k;
     }
     // The components' sounds that have finished let their voices go.
     effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),

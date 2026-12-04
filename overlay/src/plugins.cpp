@@ -289,6 +289,12 @@ Presenter::Picture Plugins::Picture(const plan::Wallpaper &w) const {
 
 bool Plugins::HasComponents() const { return tookOver_ && engine_.HasFurniture(); }
 
+DWORD Plugins::EnginePid() const { return engine_.Started() ? engine_.pid() : 0; }
+
+void Plugins::SetSoundLevel(float level) {
+    if (engine_.Started()) engine_.SetSoundLevel(level);
+}
+
 bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Started() && !fade_; }
 
 bool Plugins::Drawing() const { return live_ && !failed_ && chosen_ && chosen_->primary && fade_ && engine_.Started(); }

@@ -1465,7 +1465,7 @@
   "settings.sound.video.detail": "在鎖定畫面播放主題的背景音樂，來源為自訂音訊、主題內建音樂或桌布影片音軌。各主題的背景音樂在主題頁面中設定。",
   "settings.sound.video_volume": "背景音樂音量",
   "settings.sound.video_yield": "其他聲音播放時靜音",
-  "settings.sound.video_yield.detail": "其他應用程式播放聲音時，背景音樂保持靜音；其他應用程式停止播放後恢復。",
+  "settings.sound.video_yield.detail": "其他應用程式播放聲音時，背景音樂和外掛程式自己的聲音保持靜音；其他應用程式停止播放後恢復。",
   "settings.sound.volume": "總音量",
   "settings.system": "系統",
   "settings.title": "設定",

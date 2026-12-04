@@ -30,8 +30,10 @@ public:
     // USB device at boot. An output that goes away while it plays -- a display's speakers as the
     // display sleeps, a Bluetooth headset that drops, a USB device pulled out -- is opened afresh,
     // whatever plays starting again on what is the output then (Tick); so it is again as the display
-    // lights, if the one it was meant for is back.
-    void Open(const animelogon::AudioSettings &settings);
+    // lights, if the one it was meant for is back. `engineSounds`: a plugin's engine plays its own
+    // sound on the screen, which gives way to other programs' as the music does (EngineLevel), so
+    // they are watched for even with the music off.
+    void Open(const animelogon::AudioSettings &settings, bool engineSounds = false);
     void Close();
     bool ready() const { return engine_ != nullptr; }
     // Whether a track is playing or fading out, or waiting for the output to open.
@@ -78,6 +80,14 @@ public:
     // give it (a component's wallpaper.volume): whatever plays now or starts later. 1 until set.
     void SetLevel(float level);
     float level() const { return level_; }
+
+    // How loud a plugin's engine may play its own sound, 0..1 of what its own settings make it
+    // (pluginipc.h Command::soundLevel): 0 with the sound switched off in the settings, its volume
+    // otherwise, faded to 0 while other programs make sound and back once they have stopped, as the
+    // music is (video_audio_yield).
+    float EngineLevel() const;
+    // The engine's process: its own sound never counts as another program's.
+    void SetOwnProcess(DWORD pid);
 
     // A component's short sound (alc::SoundFile: a 48 kHz 16-bit stereo WAV of at most
     // alc::kMaxSoundSeconds), played once over whatever music plays, at `volume` (0..1) under the
@@ -156,4 +166,9 @@ private:
     std::shared_ptr<Watch> watch_;
     soundyield::Rule yield_;
     uint64_t looksTaken_ = 0;  // the watch's looks seen so far
+    // The engine's sound giving way to other programs' (EngineLevel), faded as the track is.
+    float engineDuck_ = 1.0f, engineDuckFrom_ = 1.0f, engineDuckTo_ = 1.0f;
+    ULONGLONG engineDuckAt_ = 0, engineDuckMs_ = 0;
+    DWORD ownProcess_ = 0;
+    bool engineSounds_ = false;  // Open's
 };

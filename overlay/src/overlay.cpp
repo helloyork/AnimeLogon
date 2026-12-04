@@ -1685,7 +1685,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     std::wstring &track = g_musicTrack;  // the wallpaper whose sound track plays as the music, if any
     const bool musicOn = audio.Playing();
     if (!musicOn) {
-        audio.Open(settings.audio);
+        // A plugin's engine plays its own sound, which gives way to other programs' as the music does.
+        bool engineSounds = false;
+        for (const auto &target : targets) engineSounds = engineSounds || target.wallpaper.source == plan::Source::Plugin;
+        audio.Open(settings.audio, engineSounds);
         track.clear();
     }
     g_musicToDesktop = false;
@@ -2372,6 +2375,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (scenesListen) sceneInputs.data.audio = sceneSound.Levels();
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
+            // A plugin's engine plays its own sound as loud as AnimeLogon's sound settings and other
+            // programs' sound leave it; its own sound is AnimeLogon's, never another program's.
+            audio.SetOwnProcess(plugins.EnginePid());
+            plugins.SetSoundLevel(audio.EngineLevel());
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }

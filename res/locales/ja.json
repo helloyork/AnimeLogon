@@ -1465,7 +1465,7 @@
   "settings.sound.video.detail": "ロック画面でテーマの BGM を再生します。ソースは、カスタム オーディオ、テーマの BGM、または壁紙の動画の音声です。BGM はテーマごとにテーマのページで設定します。",
   "settings.sound.video_volume": "BGM の音量",
   "settings.sound.video_yield": "他のサウンドの再生中はミュート",
-  "settings.sound.video_yield.detail": "他のアプリがサウンドを再生している間は BGM をミュートし、再生が停止すると再開します。",
+  "settings.sound.video_yield.detail": "他のアプリがサウンドを再生している間は BGM とプラグイン自身のサウンドをミュートし、再生が停止すると再開します。",
   "settings.sound.volume": "全体の音量",
   "settings.system": "システム",
   "settings.title": "設定",
