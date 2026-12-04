@@ -1465,7 +1465,7 @@
   "settings.sound.video.detail": "Plays the theme's background music on the lock screen: a custom audio file, the theme's own music, or the wallpaper video's audio. Each theme sets its background music on its theme page.",
   "settings.sound.video_volume": "Music volume",
   "settings.sound.video_yield": "Mute while other audio plays",
-  "settings.sound.video_yield.detail": "Keeps the background music muted while other apps play audio, and resumes it after they stop.",
+  "settings.sound.video_yield.detail": "Keeps the background music, and a plugin's own sound, muted while other apps play audio, and resumes them after they stop.",
   "settings.sound.volume": "Volume",
   "settings.system": "System",
   "settings.title": "Settings",

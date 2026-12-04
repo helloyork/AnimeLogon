@@ -1,9 +1,10 @@
 // When the wallpaper's sound track gives way to other programs' sound (video_audio_yield), and how a
 // program that only repeats the track is told from one making sound of its own.
 //
-// The overlay looks at the output device's audio sessions five times a second (audio.cpp). Another
-// program's session peaking above silence mutes the track at once; the track comes back once every
-// such session has been quiet for kQuietMs, longer than the pause between two songs.
+// The logon screen (overlay/src/audio.cpp) and the settings app's previews (app/src/previewyield.h)
+// look at the output device's audio sessions five times a second. Another program's session peaking
+// above silence mutes the track at once; the track comes back once every such session has been quiet
+// for kQuietMs, longer than the pause between two songs.
 //
 // A program that listens to the output -- a WASAPI loopback: a spectrum visualiser, a screen
 // recorder, a desktop widget -- has a session on the device as well, and its meter reads what the
@@ -14,9 +15,12 @@
 // Such a session is known by both of its edges following the track's own: it fell quiet within
 // kFellMs of the track being muted while it was heard, stayed quiet, and was heard again within
 // kEchoMs of the track coming back. One edge alone is not enough -- a song that ends, or a chime,
-// just as the track gives way to it, also falls quiet then; to pass both by chance a sound has to
-// stop just after the track gave way to it and start again just after the track came back, three
-// seconds or more later. Once found, the session never counts again for as long as it exists.
+// just as the track gives way to it, also falls quiet then. Both edges can still meet by chance once
+// -- a chat program's chime that stops just after the track gave way to it and chimes again just
+// after the track came back -- so a session has to follow the track through kEchoRuns mutes in a
+// row: a listener costs one mute more before it is left out, and a program that happened to match
+// once is not ignored for good (its calls and messages would never mute the track again). Once
+// found, the session never counts again for as long as it exists.
 //
 // AnimeLogon's own programs (the settings app's previews listen to the output) never count.
 #pragma once
@@ -47,6 +51,8 @@ public:
     static constexpr ULONGLONG kFellMs = 1500;
     // ... and is heard again this long at most after the track came back (0.1-0.3 s seen).
     static constexpr ULONGLONG kEchoMs = 1000;
+    // How many mutes in a row a session must follow the track through to be taken for a listener.
+    static constexpr int kEchoRuns = 2;
 
     // What one step changed, for the log.
     struct Step {
@@ -95,6 +101,7 @@ private:
         bool echo = false;         // found to repeat the track: never counts again
         bool heardAtMute = false;  // heard when the track was last muted
         bool fell = false;         // fell quiet soon after that, and has stayed quiet
+        int runs = 0;              // mutes in a row it has followed the track through
     };
 
     void See(ULONGLONG now, const std::vector<Session> &look, Step *out) {
@@ -121,17 +128,26 @@ private:
             }
             if (s.echo) continue;
             if (yielding_) {
-                if (seen.audible) s.fell = false;  // heard while the track is silent: a sound of its own
-                else if (was && s.heardAtMute && mutedSounding_ && now - mutedAt_ <= kFellMs) s.fell = true;
+                if (seen.audible) {
+                    // Heard while the track is silent -- again after falling quiet, or past the fade a
+                    // listener would still hear -- a sound of its own: any run it was on is over.
+                    if (s.fell || now - mutedAt_ > kFellMs) s.runs = 0;
+                    s.fell = false;
+                } else if (was && s.heardAtMute && mutedSounding_ && now - mutedAt_ <= kFellMs) s.fell = true;
             } else if (s.fell) {
                 const bool inTime = returnedSounding_ && now - returnedAt_ <= kEchoMs;
                 if (seen.audible && inTime) {
-                    s.echo = true;
                     s.fell = false;
-                    out->echoes.push_back(seen);
-                    continue;
+                    if (++s.runs >= kEchoRuns) {
+                        s.echo = true;
+                        out->echoes.push_back(seen);
+                        continue;
+                    }
+                    // One run so far: heard, it mutes the track again, and the next run tells.
+                } else if (seen.audible || !inTime) {
+                    s.fell = false;
+                    s.runs = 0;
                 }
-                if (seen.audible || !inTime) s.fell = false;
             }
             if (seen.audible && !loud_) {
                 loud_ = true;

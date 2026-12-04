@@ -18,12 +18,21 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace animelogon {
+
+// How much each of a device's channels counts in the one channel a spectrum reads, in the device's
+// own order: half of each channel but the low-frequency one, so that stereo sound reads as loud on a
+// 5.1 or 7.1 device, whose other channels Windows leaves silent for it, as on a stereo one; a mono
+// device's one channel counts whole. `mask` is the format's channel mask (WAVEFORMATEXTENSIBLE
+// dwChannelMask), 0 when it gives none -- then a sixth channel or more is taken to follow Windows' own
+// order, the low-frequency one fourth.
+std::vector<float> MonoWeights(unsigned channels, uint32_t mask);
 
 class AudioCapture {
 public:

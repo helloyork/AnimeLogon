@@ -39,7 +39,9 @@
 // the plugin is installed as the wallpaper of that id (wallpaper.h, WallpaperKind::Plugin).
 //
 // <settings> lists what the theme page offers, in the component settings' kinds:
-//   <group label> ... </group>                     a heading over the settings in it; groups do not nest
+//   <group label [menu]> ... </group>              a heading over the settings in it; groups do not nest.
+//                                                    menu="yes": a row of its own that opens a page of just
+//                                                    them, as a component's backdrop does
 //   <toggle id label [detail] default="on|off" [when] [image]/>   `image` a listed PNG or JPEG file: the
 //                                                    theme page shows the toggle as a tile with that picture, and
 //                                                    toggles with pictures next to each other as one grid
@@ -48,8 +50,8 @@
 //   <color id label [detail] default [when]/>        "#RRGGBB", or "#RRGGBBAA" with the opacity last
 //   <file id kind="audio|font" label [detail] [when]/>   a file the person chooses (files.h); empty
 //                                                    leaves the plugin's own
-// `when` is "$id", "!$id" or "$id=value" for a toggle or choice: the setting is shown only while
-// that holds. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
+// `when` is "$id", "!$id", "$id=value" or "!$id=value" for a toggle or choice: the setting is shown
+// only while that holds and the setting it names is shown itself. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
 // language (i18n.h); without one the label as written is shown. Setting ids are a-z, 0-9 and '-'.
 //
 // <part id page label aspect [max]> names something the engine draws -- a character, say -- that the
@@ -98,7 +100,7 @@ namespace animelogon::plugin {
 // The contract this build speaks: the manifest above, and the plugin program's command line and
 // shared memory.
 constexpr int kContract = 1;
-constexpr size_t kMaxSettings = 32;
+constexpr size_t kMaxSettings = 64;
 constexpr size_t kMaxLabel = 48, kMaxDetail = 120;  // characters
 constexpr size_t kMaxName = 64;                     // characters of a name
 
@@ -121,6 +123,7 @@ struct Setting {
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
     std::string image;  // a toggle's picture, an archive path; empty for none
     bool unique = false;  // a part's choice: no two instances of the part hold the same value
+    bool menu = false;    // its group is a page of its own (<group menu="yes">)
 };
 
 // A theme's pages, as the wire names them: the lock screen, and the sign-in screen after a wake.
@@ -220,8 +223,8 @@ bool Accepts(const Setting &setting, const std::wstring &value);
 std::map<std::wstring, std::wstring> Migrated(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
 // A setting's value in effect: the theme's where the setting takes it, its default otherwise.
 std::wstring ValueOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &settingId);
-// Whether a setting is offered with these values: its `when` holds ("$id": that toggle is on), or
-// it has none.
+// Whether a setting is offered with these values: it has no `when`, or its `when` holds ("$id":
+// that toggle is on) and the setting it names is offered itself.
 bool Shown(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Setting &setting);
 // A setting's label and detail, its group's label and an option's label in `language` (an i18n.h
 // tag), from their <tr>, else as written.

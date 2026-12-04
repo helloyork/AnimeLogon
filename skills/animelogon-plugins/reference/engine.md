@@ -70,6 +70,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
 | `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 | `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
+| `soundLevel` | How loud your own sound -- music and voice alike -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops (AnimeLogon's **Mute while other audio plays**). Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -109,7 +110,8 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
    in over the still. The theme's components come in with the first frame, as they would with any
    wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
    two seconds without a new one while the display is on is a failure. AnimeLogon's background music
-   does not play with a plugin's theme: the plugin's sound is its own.
+   does not play with a plugin's theme: the plugin's sound is its own, as loud as `soundLevel` lets
+   it be.
 2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
    `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
    `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the

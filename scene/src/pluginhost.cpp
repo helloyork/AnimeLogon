@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <new>
 #include <vector>
@@ -311,6 +312,12 @@ void Engine::Wake(Furniture furniture, void *context) {
 }
 
 LONG Engine::furniture() const { return s_ ? s_->status->furniture : -1; }
+
+void Engine::SetSoundLevel(float level) {
+    if (!s_ || !s_->command) return;
+    const LONG thousandths = (LONG)std::lround(std::clamp(level, 0.0f, 1.0f) * 1000.0f);
+    if (s_->command->soundLevel != thousandths) InterlockedExchange(&s_->command->soundLevel, thousandths);
+}
 
 void Engine::SetValues(const std::string &values) {
     if (!s_ || values.size() > pluginipc::kValuesMax) return;

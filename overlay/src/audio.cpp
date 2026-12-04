@@ -38,7 +38,7 @@ constexpr int kStreamBuffers = 16;
 constexpr size_t kStreamCushion = kRate / 20;
 // The most of it queued and waiting at once: how far its sound may fall behind the page.
 constexpr size_t kStreamLatency = kRate * 3 / 10;
-constexpr size_t kStreamHistory = 16384;  // what Recent can look back on
+constexpr size_t kStreamHistory = 16384;  // what Recent can look back on, in frames
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
 // What counts as another program making sound: one of its sessions on the device peaking above
@@ -48,6 +48,10 @@ constexpr float kAudiblePeak = 0.001f;
 // When the sound comes back, and which sessions never count, is soundyield.h's.
 constexpr DWORD kOthersPollMs = 200;
 constexpr float kYieldSeconds = 0.5f, kReturnSeconds = 1.5f;
+// How what played fades in again on an output opened afresh after the one before went away.
+constexpr float kReopenFadeSeconds = 0.5f;
+// With no output while something waits to play, how soon it is tried again, doubling up to the most.
+constexpr ULONGLONG kRetryFirstMs = 3000, kRetryMostMs = 60000;
 
 std::wstring RememberedPath() { return animelogon::paths::DataDir() + L"\\audio-device"; }
 
@@ -103,6 +107,22 @@ bool NobodySignedIn() {
     return GetLastError() == ERROR_NO_TOKEN;
 }
 
+// The output the settings and the signed-in user ask for: the one chosen in the settings, else the
+// signed-in user's default, else the one remembered from the last sign-in; empty for the system's
+// default. `how` says which. Needs COM.
+std::wstring WantedOutput(const std::wstring &configured, const wchar_t **how) {
+    *how = L"chosen in the settings";
+    if (!configured.empty()) return configured;
+    std::wstring id = ConsoleUserDefault();
+    *how = L"the signed-in user's default";
+    if (id.empty()) {
+        id = ReadRemembered();
+        *how = L"remembered from the last sign-in";
+    }
+    if (id.empty()) *how = L"the system default";
+    return id;
+}
+
 // The full path of process `pid`'s program; empty when it cannot be asked.
 std::wstring ImageOf(DWORD pid) {
     HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
@@ -136,8 +156,9 @@ bool IsOwnProgram(DWORD pid, const std::wstring &ownDir) {
 // Every audio session on `device` but this process's own and Windows' system sounds -- a
 // notification -- and whether each is making sound: active, its meter peaking above silence.
 // `own` remembers, by session, which belong to AnimeLogon's own programs, so that each process is
-// asked once; sessions no longer there are dropped from it.
-std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::wstring &ownDir,
+// asked once; sessions no longer there are dropped from it. `ownProcess`, when not 0, is a plugin's
+// engine, whose own sound is AnimeLogon's too.
+std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::wstring &ownDir, DWORD ownProcess,
                                                 std::map<std::wstring, bool> *own) {
     std::vector<soundyield::Session> look;
     // A manager made afresh each time: one kept would not hear of sessions begun after it.
@@ -164,7 +185,7 @@ std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::ws
         CoTaskMemFree(id);
         auto known = own->find(s.id);
         if (known == own->end()) known = own->emplace(s.id, s.pid && IsOwnProgram(s.pid, ownDir)).first;
-        s.own = known->second;
+        s.own = known->second || (ownProcess && s.pid == ownProcess);
         AudioSessionState state = AudioSessionStateInactive;
         ComPtr<IAudioMeterInformation> meter;
         float peak = 0.0f;
@@ -221,6 +242,16 @@ struct AudioSystem::Pending {
     HMODULE dll = nullptr;
     IXAudio2 *engine = nullptr;
     IXAudio2MasteringVoice *master = nullptr;
+    std::wstring id;  // the device it opened, empty for the system's default
+};
+
+// XAudio2's word that the output went away: the device was removed, or its format changed under it.
+// Nothing plays on that engine any more; the next Tick opens the output afresh.
+struct AudioSystem::Lost : IXAudio2EngineCallback {
+    std::atomic<HRESULT> error{S_OK};
+    void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+    void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnCriticalError(HRESULT e) override { error.store(FAILED(e) ? e : E_FAIL); }
 };
 
 // What the opening thread, staying on to watch the device, last saw of the other programs' sessions.
@@ -229,9 +260,11 @@ struct AudioSystem::Watch {
     std::mutex lock;
     std::vector<soundyield::Session> look;  // under lock
     uint64_t looks = 0;                     // under lock: how many looks there have been
+    DWORD ownProcess = 0;                   // under lock: a plugin's engine (SetOwnProcess)
 };
 
 struct AudioSystem::Track {
+    std::wstring path;  // its file, for a track read from one
     HANDLE file = INVALID_HANDLE_VALUE;
     uint64_t dataOffset = 0, dataBytes = 0;
     // Its loop (looping.h): the video's length (soundloop.h) or the file's, and its crossfade. Past
@@ -244,13 +277,14 @@ struct AudioSystem::Track {
     // Whether the picture follows its clock: the video's sound track does, a music file does not.
     bool follows = true;
     // A web wallpaper's sound, taken as it comes (PlayStream) instead of read from a file: what has
-    // come and is not queued yet, the buffers it is queued in, and the latest of it, mixed to one
-    // channel, for Recent.
+    // come and is not queued yet, the buffers it is queued in, and the latest of it, interleaved
+    // stereo, for Recent.
     AudioSystem::Pull stream;
     std::vector<float> waiting;
     std::vector<uint8_t> streamBuffers[kStreamBuffers];
     int nextStream = 0;
     std::vector<float> history;
+    uint64_t submitted = 0;  // frames of it queued since it started
     float volume = 1.0f;  // the theme's own for its music
     IXAudio2SourceVoice *voice = nullptr;
     std::vector<uint8_t> buffers[kBuffers];
@@ -324,13 +358,14 @@ struct AudioSystem::Track {
             int16_t *out = reinterpret_cast<int16_t *>(buf.data());
             for (size_t i = 0; i < frames * 2; ++i)
                 out[i] = (int16_t)std::lround(std::clamp(waiting[i], -1.0f, 1.0f) * 32767.0f);
-            for (size_t i = 0; i < frames; ++i) history.push_back((waiting[i * 2] + waiting[i * 2 + 1]) * 0.5f);
-            if (history.size() > kStreamHistory) history.erase(history.begin(), history.end() - kStreamHistory);
+            history.insert(history.end(), waiting.begin(), waiting.begin() + frames * 2);
+            if (history.size() > kStreamHistory * 2) history.erase(history.begin(), history.end() - kStreamHistory * 2);
             waiting.erase(waiting.begin(), waiting.begin() + frames * 2);
             XAUDIO2_BUFFER b{};
             b.AudioBytes = (UINT32)buf.size();
             b.pAudioData = buf.data();
             if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
+            submitted += frames;
             nextStream = (nextStream + 1) % kStreamBuffers;
             ++st.BuffersQueued;
         }
@@ -363,29 +398,27 @@ AudioSystem::~AudioSystem() { Close(); }
 
 bool AudioSystem::TrackStopping() const { return track_ && track_->stopping; }
 
-void AudioSystem::Open(const animelogon::AudioSettings &settings) {
+void AudioSystem::Open(const animelogon::AudioSettings &settings, bool engineSounds) {
     Close();
     settings_ = settings;
+    engineSounds_ = engineSounds;
     if (!settings_.enabled) return;
     auto pending = std::make_shared<Pending>();
     pending_ = pending;
     std::shared_ptr<Watch> watch;
-    if (settings_.music.enabled && settings_.musicYields) watch_ = watch = std::make_shared<Watch>();
+    if ((settings_.music.enabled || engineSounds_) && settings_.musicYields) {
+        watch_ = watch = std::make_shared<Watch>();
+        watch->ownProcess = ownProcess_;
+    }
+    auto lost = std::make_shared<Lost>();
+    lost_ = lost;
     const std::wstring configured = settings_.device;
-    std::thread([pending, watch, configured] {
+    std::thread([pending, watch, lost, configured] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         ComPtr<IMMDeviceEnumerator> en;
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en));
-        std::wstring id = configured;
         const wchar_t *how = L"chosen in the settings";
-        if (id.empty() && en) {
-            id = ConsoleUserDefault();
-            how = L"the signed-in user's default";
-            if (id.empty()) {
-                id = ReadRemembered();
-                how = L"remembered from the last sign-in";
-            }
-        }
+        std::wstring id = en ? WantedOutput(configured, &how) : configured;
         if (!id.empty() && en && !DeviceActive(en.Get(), id) && NobodySignedIn()) {
             const ULONGLONG until = GetTickCount64() + kDeviceWaitMs;
             while (!pending->abandoned && GetTickCount64() < until && !DeviceActive(en.Get(), id)) Sleep(100);
@@ -412,6 +445,7 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
                 engine = nullptr;
                 master = nullptr;
             } else {
+                engine->RegisterForCallbacks(lost.get());
                 ALOG(L"audio: output opened (%s)", how);
             }
         }
@@ -425,7 +459,12 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
         const std::wstring ownDir = animelogon::paths::ModuleDir();
         std::map<std::wstring, bool> own;
         auto look = [&] {
-            std::vector<soundyield::Session> seen = LookAtSessions(watched.Get(), ownDir, &own);
+            DWORD engine = 0;
+            {
+                std::lock_guard<std::mutex> l(watch->lock);
+                engine = watch->ownProcess;
+            }
+            std::vector<soundyield::Session> seen = LookAtSessions(watched.Get(), ownDir, engine, &own);
             std::lock_guard<std::mutex> l(watch->lock);
             watch->look = std::move(seen);
             ++watch->looks;
@@ -441,6 +480,7 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
                 pending->dll = dll;
                 pending->engine = engine;
                 pending->master = master;
+                pending->id = id;
             }
             pending->done = true;
         }
@@ -539,15 +579,63 @@ void AudioSystem::Close() {
     watch_.reset();
     yield_ = soundyield::Rule{};
     looksTaken_ = 0;
+    engineDuck_ = engineDuckFrom_ = engineDuckTo_ = 1.0f;
+    engineDuckMs_ = 0;
     track_.reset();
     if (master_) master_->DestroyVoice();
     master_ = nullptr;
+    if (engine_ && lost_) engine_->UnregisterForCallbacks(lost_.get());
     if (engine_) engine_->Release();
     engine_ = nullptr;
     if (dll_) FreeLibrary(dll_);
     dll_ = nullptr;
+    lost_.reset();
+    openedOn_.clear();
     wantPlay_ = false;
+    wantStream_ = nullptr;
     paused_ = false;
+}
+
+void AudioSystem::Reopen(const wchar_t *why) {
+    ALOG(L"audio: %s -- the output is opened afresh", why);
+    reopenedAt_ = GetTickCount64();
+    // What plays, or waits to, to start again once the output is open (Opened): the video's sound
+    // track from where the picture is then, a music file from its start, a web wallpaper's sound as
+    // it comes.
+    bool play = false, follows = true;
+    std::wstring path;
+    Pull stream;
+    double loop = 0.0, crossfade = 0.0;
+    float volume = 1.0f;
+    if (track_ && !track_->stopping) {
+        play = true;
+        path = track_->path;
+        follows = track_->follows;
+        stream = std::move(track_->stream);
+        loop = (double)track_->loop.loop / kRate;
+        crossfade = (double)track_->loop.fade / kRate;
+        volume = track_->volume;
+    } else if (wantPlay_) {
+        play = true;
+        path = wantTrack_;
+        follows = wantFollows_;
+        stream = std::move(wantStream_);
+        loop = wantLoop_;
+        crossfade = wantCrossfade_;
+        volume = wantVolume_;
+    }
+    const bool paused = paused_;
+    Open(settings_, engineSounds_);  // closes what there was first
+    paused_ = paused;
+    if (!play || !pending_) return;
+    wantTrack_ = path;
+    wantFollows_ = follows;
+    wantStream_ = std::move(stream);
+    wantLoop_ = loop;
+    wantCrossfade_ = crossfade;
+    wantVolume_ = volume;
+    wantFade_ = kReopenFadeSeconds;
+    wantPlay_ = true;
 }
 
 void AudioSystem::Opened(double pictureClock) {
@@ -564,7 +652,7 @@ void AudioSystem::Opened(double pictureClock) {
 }
 
 bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
-    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f || !pull) return false;
+    if (!settings_.enabled || !settings_.music.enabled || !pull) return false;
     if (!engine_) {
         wantStream_ = std::move(pull);
         wantFade_ = fadeInSeconds;
@@ -616,7 +704,7 @@ bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, do
 
 bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
                                  double crossfadeSeconds, float volume) {
-    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f) return false;
+    if (!settings_.enabled || !settings_.music.enabled) return false;
     if (!engine_) {
         wantTrack_ = wavPath;
         wantLoop_ = loopSeconds;
@@ -628,6 +716,7 @@ bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, f
         return false;
     }
     auto t = std::make_unique<Track>();
+    t->path = wavPath;
     if (!OpenWav(wavPath, &t->file, &t->dataOffset, &t->dataBytes)) return false;
     auto failed = [](const wchar_t *what, HRESULT hr) {
         ALOG(L"audio: the sound track could not start: %s (0x%08X)", what, hr);
@@ -688,6 +777,20 @@ void AudioSystem::Pause() {
 void AudioSystem::SetDark(bool dark) {
     if (dark == dark_) return;
     dark_ = dark;
+    // Lit again: the output meant for may be back -- a display's own speakers went away as it slept --
+    // or there may be one now where there was none.
+    if (!dark && settings_.enabled && !pending_) {
+        const wchar_t *how = nullptr;
+        const std::wstring wanted = WantedOutput(settings_.device, &how);
+        ComPtr<IMMDeviceEnumerator> en;
+        const bool there = wanted.empty() ||
+                           (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) &&
+                            DeviceActive(en.Get(), wanted));
+        if (!engine_ || (there && wanted != openedOn_)) {
+            Reopen(engine_ ? L"the display is lit and the output meant for is back" : L"the display is lit and there was no output");
+            return;
+        }
+    }
     if (!engine_) return;  // as it opens, Tick stops it if it is still dark
     if (dark) engine_->StopEngine();
     else engine_->StartEngine();
@@ -695,6 +798,20 @@ void AudioSystem::SetDark(bool dark) {
 }
 
 void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
+
+float AudioSystem::EngineLevel() const {
+    if (!settings_.enabled) return 0.0f;
+    return std::clamp((float)settings_.volume / 100.0f, 0.0f, 1.0f) * engineDuck_;
+}
+
+void AudioSystem::SetOwnProcess(DWORD pid) {
+    if (pid == ownProcess_) return;
+    ownProcess_ = pid;
+    if (watch_) {
+        std::lock_guard<std::mutex> l(watch_->lock);
+        watch_->ownProcess = pid;
+    }
+}
 
 void AudioSystem::Resume() {
     paused_ = false;
@@ -704,37 +821,55 @@ void AudioSystem::Resume() {
     }
 }
 
-bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
+bool AudioSystem::Recent(size_t count, std::vector<float> *mono, std::vector<float> *left, std::vector<float> *right,
+                         float *rate) {
     if (!track_ || track_->stopping || track_->paused || !master_ || !count) return false;
+    // Muted for other programs' sound: that sound is what is heard, and what a spectrum follows.
+    if (yield_.yielding()) return false;
     Track &t = *track_;
-    // As loud as it reaches the device: its fade, its volume and the output's.
-    const float loudness =
-        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f;
-    if (t.stream) {
-        // A web wallpaper's: the latest it was handed, a moment ahead of what plays.
-        if (t.history.empty()) return false;
-        count = std::min(count, t.history.size());
-        mono->assign(t.history.end() - count, t.history.end());
-        for (float &x : *mono) x *= loudness;
-        *rate = (float)kRate;
-        return true;
-    }
     XAUDIO2_VOICE_STATE st{};
     t.voice->GetState(&st, 0);
-    const uint64_t period = t.loop.period();
-    if (!st.SamplesPlayed || !period) return false;
-    count = (size_t)std::min<uint64_t>(count, period);
-    // The count frames up to the one playing now, as they were mixed, across a seam if need be;
-    // silence before the loop's clock began.
-    const uint64_t now = t.startFrame + st.SamplesPlayed;
-    const uint64_t before = now < count ? count - now : 0;
-    std::vector<int16_t> pcm(count * 2);
-    if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
-    // As loud as it reaches the device: its fade, its volume and the output's.
-    const float scale =
-        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
-    mono->resize(count);
-    for (size_t i = 0; i < count; ++i) (*mono)[i] = ((float)pcm[i * 2] + (float)pcm[i * 2 + 1]) * scale;
+    // As the track has it, faded in or out, and under none of the volumes: a spectrum follows the
+    // music however loud it is turned.
+    std::vector<float> l(count), r(count);
+    if (t.stream) {
+        // A web wallpaper's: what is playing now, as far behind the latest it was handed as what is
+        // queued and not played yet.
+        const size_t have = t.history.size() / 2;
+        const uint64_t queued = t.submitted > st.SamplesPlayed ? t.submitted - st.SamplesPlayed : 0;
+        if (have == 0) return false;
+        const size_t end = have - (size_t)std::min<uint64_t>(queued, have - 1);
+        count = std::min(count, end);
+        l.resize(count);
+        r.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            l[i] = t.history[(end - count + i) * 2] * t.gain;
+            r[i] = t.history[(end - count + i) * 2 + 1] * t.gain;
+        }
+    } else {
+        const uint64_t period = t.loop.period();
+        if (!st.SamplesPlayed || !period) return false;
+        count = (size_t)std::min<uint64_t>(count, period);
+        l.resize(count);
+        r.resize(count);
+        // The count frames up to the one playing now, as they were mixed, across a seam if need be;
+        // silence before the loop's clock began.
+        const uint64_t now = t.startFrame + st.SamplesPlayed;
+        const uint64_t before = now < count ? count - now : 0;
+        std::vector<int16_t> pcm(count * 2);
+        if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
+        const float scale = t.gain / 32768.0f;
+        for (size_t i = 0; i < count; ++i) {
+            l[i] = (float)pcm[i * 2] * scale;
+            r[i] = (float)pcm[i * 2 + 1] * scale;
+        }
+    }
+    if (mono) {
+        mono->resize(count);
+        for (size_t i = 0; i < count; ++i) (*mono)[i] = (l[i] + r[i]) * 0.5f;
+    }
+    if (left) *left = std::move(l);
+    if (right) *right = std::move(r);
     *rate = (float)kRate;
     return true;
 }
@@ -778,6 +913,10 @@ void AudioSystem::Tick(double pictureClock) {
             else
                 ALOG(L"audio: the other sound has stopped -- the sound track comes back");
             if (track_) track_->Duck(yield ? 0.0f : 1.0f, yield ? kYieldSeconds : kReturnSeconds);
+            engineDuckFrom_ = engineDuck_;
+            engineDuckTo_ = yield ? 0.0f : 1.0f;
+            engineDuckAt_ = now;
+            engineDuckMs_ = (ULONGLONG)((yield ? kYieldSeconds : kReturnSeconds) * 1000.0f);
         }
     }
     if (pending_ && pending_->done.load()) {
@@ -789,6 +928,7 @@ void AudioSystem::Tick(double pictureClock) {
             dll_ = p->dll;
             engine_ = p->engine;
             master_ = p->master;
+            openedOn_ = p->id;
             p->dll = nullptr;
             p->engine = nullptr;
             p->master = nullptr;
@@ -796,6 +936,25 @@ void AudioSystem::Tick(double pictureClock) {
         pending_.reset();
         if (master_) Opened(pictureClock);
         if (engine_ && dark_) engine_->StopEngine();
+        if (engine_) retryMs_ = 0;
+    }
+    // No output, and something waits to play: tried again every so often, as a device may come back.
+    if (!engine_ && !pending_ && wantPlay_ && settings_.enabled && !dark_) {
+        if (!retryMs_) retryMs_ = kRetryFirstMs, reopenedAt_ = now;
+        if (now - reopenedAt_ >= retryMs_) {
+            retryMs_ = std::min(retryMs_ * 2, kRetryMostMs);
+            Reopen(L"there is no output and something waits to play");
+            return;
+        }
+    }
+    if (engine_ && lost_ && FAILED(lost_->error.load())) {
+        ALOG(L"audio: the output went away (0x%08X)", (unsigned)lost_->error.load());
+        Reopen(L"the output went away");
+        return;
+    }
+    {
+        const float k = engineDuckMs_ ? std::min(1.0f, (float)(now - engineDuckAt_) / (float)engineDuckMs_) : 1.0f;
+        engineDuck_ = engineDuckFrom_ + (engineDuckTo_ - engineDuckFrom_) * k;
     }
     // The components' sounds that have finished let their voices go.
     effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),

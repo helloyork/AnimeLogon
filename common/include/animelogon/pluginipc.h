@@ -133,8 +133,18 @@ struct Command {
     uint32_t partCount = 0;
     uint32_t partsReserved = 0;
     Part parts[kPartSlots]{};
+    // How loud the engine's own sound -- its music and its voice alike -- may be, in thousandths of what
+    // its own settings make it. Host: as AnimeLogon's sound settings have it, 0 with its sound switched
+    // off and its volume otherwise. Host and preview (a preview started with `audio`): falling to 0
+    // while another program makes sound on the output and coming back once that has stopped
+    // (settings.ini `video_audio_yield`). It moves over fractions of a second, as a fade, and the engine
+    // applies it as it reads it, every frame. Written by itself. Added at the end, so `size` tells an
+    // engine whether it is there; 1000 until AnimeLogon first writes it, and in prepare mode.
+    volatile LONG soundLevel = 1000;
+    uint32_t soundReserved = 0;
 };
-static_assert(sizeof(Command) == 17144 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632,
+static_assert(sizeof(Command) == 17152 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+                  offsetof(Command, soundLevel) == 17144,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.
