@@ -20,6 +20,10 @@ in and the `.alc` work folder there, and passes the work on.
 To work on alc against a build of AnimeLogon, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`
 (the AnimeLogon on this computer need not be a development build).
 
+A VS Code extension, [`editors/vscode`](../editors/vscode), runs alc for its problems and commands;
+a VSIX for each architecture, carrying that architecture's `alc.exe`, is attached to each stable alc
+release (not published to the Visual Studio Marketplace or Open VSX by the workflow).
+
 ## Releasing
 
 1. Set `version.txt`, merge to `master` through a pull request from `develop`.

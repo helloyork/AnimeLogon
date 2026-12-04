@@ -169,6 +169,10 @@ saves what the component shows without a window, and `alc app` opens the package
 sandbox. A build from source can use its own parser: set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
 A build also includes `skin_preview`, which draws a component over a picture.
 
+A VS Code extension, [`editors/vscode`](editors/vscode), is attached to each stable alc release (a `.vsix`
+for x64 and one for ARM64, alc included): highlighting and snippets for `component.alc`, `alc check`'s
+problems on every save, and Preview, Take Shot, Pack and Open in AnimeLogon as commands.
+
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.
 

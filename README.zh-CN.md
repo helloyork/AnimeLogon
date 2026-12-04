@@ -104,6 +104,8 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 `alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；`alc feed`、`alc call`、`alc listen` 可在另一个终端中操作它。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
 
+每个正式的 alc 版本都附带一个 VS Code 扩展 [`editors/vscode`](editors/vscode)（x64 和 ARM64 各一个 `.vsix`，内含 alc）：为 `component.alc` 提供语法高亮和代码片段，每次保存时显示 `alc check` 报告的问题，并提供“预览”“截图”“打包”“在 AnimeLogon 中打开”等命令。
+
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 
 ### 编写插件
