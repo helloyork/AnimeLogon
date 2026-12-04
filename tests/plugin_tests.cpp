@@ -689,6 +689,53 @@ TEST(PluginEngineValues) {
     CHECK(plugin::EngineValues(m, {{L"old-volume", L"80"}, {L"volume", L"20"}}).find("volume=20\n") != std::string::npos);
 }
 
+// A colour setting: "#RRGGBB" or "#RRGGBBAA", the theme page's colour field; given to the program as
+// the theme holds it, or its default.
+TEST(PluginManifestTakesAColour) {
+    const auto with = [](std::string x, const std::string &from, const std::string &to) {
+        const size_t at = x.find(from);
+        if (at != std::string::npos) x.replace(at, from.size(), to);
+        return x;
+    };
+    const std::string colour = "    <color id=\"ink\" label=\"Ink\" detail=\"Of the caption\" default=\"#0000008C\" when=\"$voice\">"
+                               "<tr lang=\"ja\" label=\"Iro\"/></color>\n";
+    const std::string x = with(FakePlugin().Manifest(), "    <file id=\"music\"", colour + "    <file id=\"music\"");
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(x, &m, &why));
+    const plugin::Setting *ink = m.FindSetting(L"ink");
+    CHECK(ink && ink->base.kind == skin::SettingKind::Color && ink->base.fallback == L"#0000008C" && ink->file.empty());
+    if (!ink) return;
+    CHECK(ink->when == L"$voice" && plugin::TextOf(*ink, L"ja").label == L"Iro" && plugin::TextOf(*ink, L"en").detail == L"Of the caption");
+    CHECK(!plugin::Shown(m, {}, *ink) && plugin::Shown(m, {{L"voice", L"on"}}, *ink));
+    CHECK(plugin::Accepts(*ink, L"#BEDDEE") && plugin::Accepts(*ink, L"#dceef7cc") && plugin::Accepts(*ink, L"#00000000"));
+    CHECK(!plugin::Accepts(*ink, L"BEDDEE") && !plugin::Accepts(*ink, L"#BED") && !plugin::Accepts(*ink, L"#BEDDEEC") &&
+          !plugin::Accepts(*ink, L"#BEDDEG") && !plugin::Accepts(*ink, L"") && !plugin::Accepts(*ink, L"#BEDDEE "));
+    // To the program: its default, the theme's colour, and the default again for one it does not take.
+    std::vector<std::wstring> dropped;
+    CHECK(plugin::EngineValues(m, {}, &dropped).find("ink=#0000008C\n") != std::string::npos && dropped.empty());
+    CHECK(plugin::EngineValues(m, {{L"ink", L"#102030FF"}}, &dropped).find("ink=#102030FF\n") != std::string::npos && dropped.empty());
+    CHECK(plugin::EngineValues(m, {{L"ink", L"blue"}}, &dropped).find("ink=#0000008C\n") != std::string::npos);
+    CHECK((dropped == std::vector<std::wstring>{L"ink"}));
+    CHECK(plugin::ValueOf(m, {{L"ink", L"#FFFFFF"}}, L"ink") == L"#FFFFFF" && plugin::ValueOf(m, {{L"ink", L"#FFF"}}, L"ink") == L"#0000008C");
+
+    const auto refused = [](const std::string &y) {
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(y, &r, &w) && !w.empty();
+    };
+    // A default it would take, always.
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"#000\"")));
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"black\"")));
+    CHECK(refused(with(x, " default=\"#0000008C\"", "")));
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"#0000008C\" min=\"0\"")));
+    // Not something `when` can name, and not a part's own setting.
+    CHECK(refused(with(x, "when=\"!$voice\"", "when=\"$ink\"")));
+    FakePlugin p;
+    p.parts = "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\">" + colour + "</part>\n";
+    CHECK(refused(p.Manifest()));
+}
+
 TEST(PluginSettingsAsTheThemePageShowsThem) {
     plugin::Manifest m;
     std::wstring why;

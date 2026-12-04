@@ -225,7 +225,8 @@ in its order, whether or not its `when` holds: the theme's value where the setti
 default otherwise. Then a line for each of each part instance's own settings, as
 `<instance>.<setting id>=<value>` (`character-2.who=owl`), in the order of the slots. A value saved under a renamed id (`<migrate>`) counts for the new one. A file
 setting is the full path of the file the person chose, as AnimeLogon keeps it; it is left out when
-nothing is chosen or the file is gone, and the plugin uses its own. In host and prepare modes the
+nothing is chosen or the file is gone, and the plugin uses its own. A colour setting is `#RRGGBB`
+or `#RRGGBBAA`, its hexadecimal digits in either case. In host and prepare modes the
 values are fixed for the run.
 
 ```
