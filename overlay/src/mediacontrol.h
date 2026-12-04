@@ -37,9 +37,21 @@ public:
     // How long a place dragged to rests before it is sent.
     static constexpr ULONGLONG kRestMs = 250;
 
+    // Whether the service took an action just written whole to `pipe`: 0 when it did, else why not.
+    // FlushFileBuffers waits until the service has read it; but the service lets go of the pipe as
+    // soon as it has read an action, and when that comes first the flush finds the pipe no longer
+    // connected -- taken all the same. (The service lets go of an action unread only when it refuses
+    // it, which it logs itself.)
+    static DWORD Taken(HANDLE pipe) {
+        if (FlushFileBuffers(pipe)) return ERROR_SUCCESS;
+        const DWORD error = GetLastError();
+        return error == ERROR_PIPE_NOT_CONNECTED ? ERROR_SUCCESS : error;
+    }
+
 private:
     void Run();
-    static bool Send(const std::string &action);
+    // Sends `action`: 0 when the service took it, else why not.
+    static DWORD Send(const std::string &action);
 
     std::mutex lock_;
     std::condition_variable wake_;

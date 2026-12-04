@@ -70,25 +70,28 @@ void MediaControl::Run() {
             action = std::move(queue_.front());
             queue_.pop_front();
         }
-        if (!Send(action)) ALOG(L"media: the service's pipe could not take %S", action.c_str());
+        if (const DWORD error = Send(action)) ALOG(L"media: the service's pipe could not take %S (error %lu)", action.c_str(), error);
     }
 }
 
-bool MediaControl::Send(const std::string &action) {
+DWORD MediaControl::Send(const std::string &action) {
     for (int attempt = 0; attempt < 5; ++attempt) {
         HANDLE pipe = CreateFileW(al::live::kControlPipeName, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (pipe == INVALID_HANDLE_VALUE) {
             // Busy with another action, or another overlay's: in a moment.
-            if (GetLastError() != ERROR_PIPE_BUSY) return false;
+            const DWORD error = GetLastError();
+            if (error != ERROR_PIPE_BUSY) return error;
             WaitNamedPipeW(al::live::kControlPipeName, 200);
             continue;
         }
         DWORD wrote = 0;
-        bool ok = WriteFile(pipe, action.data(), (DWORD)action.size(), &wrote, nullptr) && wrote == action.size();
+        DWORD error = ERROR_SUCCESS;
+        if (!WriteFile(pipe, action.data(), (DWORD)action.size(), &wrote, nullptr)) error = GetLastError();
+        else if (wrote != action.size()) error = ERROR_WRITE_FAULT;
         // Until the service has read it, so closing the pipe cannot lose it.
-        ok = ok && FlushFileBuffers(pipe);
+        else error = Taken(pipe);
         CloseHandle(pipe);
-        return ok;
+        return error;
     }
-    return false;
+    return ERROR_PIPE_BUSY;
 }
