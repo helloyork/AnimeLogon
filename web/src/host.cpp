@@ -15,6 +15,7 @@
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/webpak.h"
 #include "protocol.h"
@@ -46,6 +47,66 @@ const char *PageLanguage(i18n::Lang lang) {
 }
 
 std::wstring Program() { return paths::ModuleDir() + L"web\\web.exe"; }
+
+PageStorage::PageStorage(std::wstring path, bool machine) : path_(std::move(path)), machine_(machine) {}
+PageStorage::~PageStorage() { Flush(); }
+
+std::string PageStorage::Load() const {
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    // The overlay's own file is read only as an administrator left it.
+    if (path_.empty() || (machine_ && GetFileAttributesW(path_.c_str()) != INVALID_FILE_ATTRIBUTES && !secure::IsTrusted(path_, &why)) ||
+        !secure::ReadFileBytes(path_, &bytes, kMaxStorage)) {
+        if (!why.empty()) ALOG(L"web: %s is not used (%s)", path_.c_str(), why.c_str());
+        return "{}";
+    }
+    return bytes.empty() ? "{}" : std::string(bytes.begin(), bytes.end());
+}
+
+void PageStorage::Tend(Host &host, unsigned long long now) {
+    std::string json;
+    if (host.Stored(&json)) {
+        pending_ = std::move(json);
+        dirty_ = true;
+    }
+    // Written at most every two seconds, however often the page stores: a page that stores what it
+    // shows every frame writes to the disk no more for it.
+    if (dirty_ && (!writtenAt_ || now - writtenAt_ >= 2000)) {
+        writtenAt_ = now ? now : 1;
+        Flush();
+    }
+}
+
+void PageStorage::Flush() {
+    if (!dirty_ || path_.empty()) return;
+    dirty_ = false;
+    const std::wstring dir = path_.substr(0, path_.find_last_of(L'\\'));
+    DWORD e = ERROR_SUCCESS;
+    std::wstring why;
+    if (machine_) {
+        e = secure::IsTrustedDirectory(dir, &why) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
+        if (e == ERROR_SUCCESS) e = secure::WriteBytes(path_, pending_.data(), pending_.size());
+    } else {
+        // The account's own: through a file beside it, renamed over it, so that what is read is
+        // always one whole write.
+        std::error_code ignored;
+        std::filesystem::create_directories(dir, ignored);
+        const std::wstring temporary = path_ + L".new";
+        const HANDLE h = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            e = GetLastError();
+        } else {
+            DWORD wrote = 0;
+            if (!WriteFile(h, pending_.data(), (DWORD)pending_.size(), &wrote, nullptr) || wrote != pending_.size())
+                e = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
+            CloseHandle(h);
+            if (e == ERROR_SUCCESS && !MoveFileExW(temporary.c_str(), path_.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                e = GetLastError();
+            if (e != ERROR_SUCCESS) DeleteFileW(temporary.c_str());
+        }
+    }
+    if (e != ERROR_SUCCESS) ALOG(L"web: what the page stores could not be written to %s (%lu)", path_.c_str(), e);
+}
 
 Files PageFiles(const websettings::Document &document, const websettings::Values &values) {
     Files out;
@@ -84,6 +145,7 @@ struct Host::State {
     LONG beat = 0;
     ULONGLONG beatAt = 0;
     unsigned long long audioRead = 0;  // sound frames taken from the ring
+    LONG storageTaken = 0;  // storageSequence when the page's localStorage was last taken
 
     ~State() {
         if (block) InterlockedExchange(&block->stop, 1);
@@ -110,7 +172,14 @@ struct Host::State {
 Host::Host() = default;
 Host::~Host() = default;
 
-void Host::Stop() { s_.reset(); }
+void Host::Stop() {
+    if (!s_) return;
+    // The page is closed first, and what it stores as it closes (shim.js sends it on pagehide) kept.
+    InterlockedExchange(&s_->block->stop, 1);
+    s_->child.End(2000);
+    closingStored_ = Stored(&closingStorage_);
+    s_.reset();
+}
 
 bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     Stop();
@@ -121,6 +190,9 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     if (o.properties.size() > ipc::kMaxProperties) return Fail(why, L"the web wallpaper's properties are too long");
     if (o.scratch.empty()) return Fail(why, L"no directory for the web wallpaper to write in");
     if (o.files.size() > ipc::kMaxFiles) return Fail(why, L"the web wallpaper is given too many files");
+    static_assert(ipc::kMaxStorage == kMaxStorage, "webhost.h and protocol.h agree on the storage's size");
+    // Too much to give back is given as nothing: the page starts with an empty localStorage.
+    const std::string &storage = o.storage.size() <= ipc::kMaxStorage ? o.storage : std::string("{}");
     auto s = std::make_unique<State>();
     s->device = device;
     device->GetImmediateContext(&s->context);
@@ -187,8 +259,9 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     LocalFree(sd);
     if (!ok) return Fail(why, L"cannot create what web.exe shares");
 
-    // Made in place: the block is about a megabyte, too large to build on the stack and copy.
-    ipc::Block &b = *new (s->block) ipc::Block();
+    // Made in place, too large to build on the stack and copy; default-initialised, so that the
+    // storage area, which the mapping gives zeroed, is touched only as far as it is written.
+    ipc::Block &b = *new (s->block) ipc::Block;
     b.width = (uint32_t)o.width;
     b.height = (uint32_t)o.height;
     b.scale = o.scale;
@@ -210,6 +283,8 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     b.propertiesBytes = (uint32_t)o.properties.size();
     memcpy(b.properties, o.properties.data(), o.properties.size());
     b.propertiesSequence = 2;
+    b.storageBytes = (uint32_t)storage.size();
+    memcpy(b.storage, storage.data(), storage.size());
 
     // The run's own directory, the only place the container may write.
     s->run = o.scratch + Format(L"\\web-%lu-%llu", GetCurrentProcessId(), GetTickCount64());
@@ -383,6 +458,31 @@ void Host::SetProperties(const std::string &json) {
         s_->block->propertiesBytes = (uint32_t)json.size();
         memcpy(s_->block->properties, json.data(), json.size());
     });
+}
+
+bool Host::Stored(std::string *json) {
+    if (!s_) {
+        if (!closingStored_) return false;
+        closingStored_ = false;
+        *json = std::move(closingStorage_);
+        return true;
+    }
+    const ipc::Block &b = *s_->block;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const LONG before = b.storageSequence;
+        // Nothing new since the last call (or what web.exe wrote before it started: the parent's own).
+        if (before == s_->storageTaken || before == 0) return false;
+        if (before & 1) continue;
+        MemoryBarrier();
+        const uint32_t n = std::min<uint32_t>(b.storageBytes, ipc::kMaxStorage);
+        json->assign(b.storage, n);
+        MemoryBarrier();
+        if (b.storageSequence == before) {
+            s_->storageTaken = before;
+            return true;
+        }
+    }
+    return false;
 }
 
 size_t TakeSound(const float *ring, size_t ringFrames, long long written, unsigned long long *read, float *out, size_t frames) {

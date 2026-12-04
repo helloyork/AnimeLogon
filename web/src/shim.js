@@ -1,5 +1,5 @@
 // Put at the top of a web wallpaper's page by web.exe: the part of Wallpaper Engine's JavaScript
-// interface AnimeLogon gives, and AnimeLogon's own. web.exe fills in the four @...@ values and
+// interface AnimeLogon gives, and AnimeLogon's own. web.exe fills in the five @...@ values and
 // calls the window.__animelogon_* functions from outside the page.
 (function () {
   'use strict';
@@ -7,11 +7,117 @@
   var token = @TOKEN@;
   var fps = @FPS@;
   var language = @LANGUAGE@;
+  var stored = @STORAGE@;
   var audioListeners = [];
   // How the page tells web.exe things, taken before the page can replace console.debug: one that did
   // would otherwise get no levels and take no clicks.
   var say = console.debug.bind(console);
   var loaded = false;
+
+  // The page's localStorage, which AnimeLogon keeps between runs where Chromium keeps nothing: what
+  // was stored last time is given back, and the whole of it is sent to web.exe a moment after each
+  // change, at most once a second, for the parent to keep (protocol.h). The lock and logon screens
+  // keep one for each wallpaper, the settings app's previews another. 5 MB, counted as browsers
+  // count it, two bytes a character.
+  (function () {
+    var data = new Map(), keys = null, used = 0, timer = 0, sentAt = 0;
+    var later = window.setTimeout.bind(window), cancel = window.clearTimeout.bind(window);
+    var stringify = JSON.stringify, now = Date.now;
+    var quota = 5 * 1024 * 1024 / 2;
+    Object.keys(stored).forEach(function (k) {
+      if (typeof stored[k] !== 'string') return;
+      data.set(k, stored[k]);
+      used += k.length + stored[k].length;
+    });
+    // A lone surrogate, which JSON would write as an escape web.exe cannot read, is kept as U+FFFD.
+    function whole(s) { return typeof s.toWellFormed === 'function' ? s.toWellFormed() : s; }
+    function send() {
+      if (timer) cancel(timer);
+      timer = 0;
+      sentAt = now();
+      var o = {};
+      data.forEach(function (v, k) { o[whole(k)] = whole(v); });
+      say(token + 'storage ' + stringify(o));
+    }
+    function changed() {
+      keys = null;
+      if (!timer) timer = later(send, Math.max(200, sentAt + 1000 - now()));
+    }
+    // What is still to be sent goes as the page closes.
+    window.addEventListener('pagehide', function () { if (timer) send(); });
+    var methods = {
+      getItem: function (k) { k = String(k); return data.has(k) ? data.get(k) : null; },
+      setItem: function (k, v) {
+        k = String(k);
+        v = String(v);
+        var had = data.get(k);
+        if (had === v) return;
+        var next = used - (had === undefined ? 0 : k.length + had.length) + k.length + v.length;
+        if (next > quota) throw new DOMException("Setting the value of '" + k + "' exceeded the quota.", 'QuotaExceededError');
+        data.set(k, v);
+        used = next;
+        changed();
+      },
+      removeItem: function (k) {
+        k = String(k);
+        if (!data.has(k)) return;
+        used -= k.length + data.get(k).length;
+        data.delete(k);
+        changed();
+      },
+      clear: function () {
+        if (!data.size) return;
+        data.clear();
+        used = 0;
+        changed();
+      },
+      key: function (i) {
+        var n = Number(i) >>> 0;
+        if (n >= data.size) return null;
+        if (!keys) keys = Array.from(data.keys());
+        return keys[n];
+      }
+    };
+    // As a Storage behaves: its methods and length first, then the keys stored as its own properties,
+    // so that localStorage.name, localStorage[name] = value, delete, Object.keys and JSON.stringify
+    // all work as they do in a browser.
+    var target = Object.create(window.Storage ? Storage.prototype : Object.prototype);
+    function shadowed(p) { return p === 'length' || Object.prototype.hasOwnProperty.call(methods, p) || p in target; }
+    var storage = new Proxy(target, {
+      get: function (t, p) {
+        if (typeof p === 'symbol') return Reflect.get(t, p);
+        if (p === 'length') return data.size;
+        if (Object.prototype.hasOwnProperty.call(methods, p)) return methods[p];
+        if (!(p in t) && data.has(p)) return data.get(p);
+        return Reflect.get(t, p);
+      },
+      set: function (t, p, v) {
+        if (typeof p === 'symbol') return Reflect.set(t, p, v);
+        methods.setItem(p, v);
+        return true;
+      },
+      deleteProperty: function (t, p) {
+        if (typeof p !== 'symbol' && !shadowed(p)) methods.removeItem(p);
+        return true;
+      },
+      has: function (t, p) { return (typeof p === 'string' && data.has(p)) || p in t; },
+      ownKeys: function () { return Array.from(data.keys()); },
+      getOwnPropertyDescriptor: function (t, p) {
+        if (typeof p !== 'string' || !data.has(p) || shadowed(p)) return undefined;
+        return { value: data.get(p), writable: true, enumerable: true, configurable: true };
+      },
+      defineProperty: function (t, p, d) {
+        if (typeof p === 'symbol' || !('value' in d)) return false;
+        methods.setItem(p, d.value);
+        return true;
+      }
+    });
+    try {
+      Object.defineProperty(window, 'localStorage', { configurable: true, enumerable: true, get: function () { return storage; } });
+    } catch (e) {
+      console.error(e);
+    }
+  })();
 
   function listener() { return window.wallpaperPropertyListener; }
   function call(name, value) {

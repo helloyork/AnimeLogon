@@ -31,6 +31,10 @@ public:
     WebPreview(const WebPreview &) = delete;
     WebPreview &operator=(const WebPreview &) = delete;
 
+    // Deletes what pages stored in this account's previews (wallpaper.h UserPageStoragePath) for
+    // wallpapers the library no longer has.
+    static void ForgetRemoved();
+
     // Starts web.exe on the web wallpaper `wallpaper`, whose settings are `document`, at `width` x
     // `height` device pixels, `scale` of them to a CSS pixel, with `values` given to its properties.
     // False, saying why, when it cannot be started.
@@ -76,6 +80,7 @@ private:
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::unique_ptr<animelogon::web::Host> host_;
+    std::unique_ptr<animelogon::web::PageStorage> storage_;  // the page's localStorage, this account's previews'
     std::unique_ptr<Sound> sound_;  // while the page's sound plays; ends before host_ does
     animelogon::web::Hearing hearing_;
     std::wstring scratch_;

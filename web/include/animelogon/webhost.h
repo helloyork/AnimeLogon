@@ -26,6 +26,8 @@ namespace animelogon::web {
 enum : uint32_t { kPointerMove = 0, kPointerDown = 1, kPointerUp = 2, kPointerLeave = 3, kPointerWheel = 4 };
 constexpr int kMaxFps = 60;               // Chromium's own limit for windowless frames
 constexpr size_t kSpectrumBands = 128;    // Host::Spectrum's levels: 64 for the left channel, then 64 for the right
+// The most a page's localStorage takes, as the JSON object Options::storage and Host::Stored hold.
+constexpr size_t kMaxStorage = 16 * 1024 * 1024;
 
 // Locale codes web.exe knows; anything else is taken as English.
 constexpr const char *kEnglish = "en-US";
@@ -55,6 +57,9 @@ struct Options {
     // What the page's file properties name (PageFiles), at most 16, which it reads at
     // animelogon-files/<name> beside its page or at file:///animelogon-files/<name> (PageFileUrl).
     Files files;
+    // What the page's localStorage holds as it starts: a JSON object of strings, as Host::Stored gave
+    // it last time (PageStorage). Anything else starts it empty.
+    std::string storage = "{}";
 };
 
 // The language a page is told it is shown in, as Wallpaper Engine names it (applyGeneralProperties'
@@ -84,7 +89,8 @@ public:
     Host &operator=(const Host &) = delete;
 
     bool Start(ID3D11Device *device, const Options &options, std::wstring *why);
-    // Ends web.exe and its processes and removes the run's directory.
+    // Ends web.exe and its processes and removes the run's directory. What the page stored as it
+    // closed is still there for Stored.
     void Stop();
 
     // Takes the newest frame, if web.exe has drawn one since; non-blocking.
@@ -118,6 +124,10 @@ public:
     bool Listens() const;
     // Properties that changed: a JSON object.
     void SetProperties(const std::string &json);
+    // What the page's localStorage holds, whole, if the page has changed it since the last call: a
+    // JSON object of strings as web.exe wrote it, at most kMaxStorage. web.exe's word, which a page
+    // that has taken it over may make anything: it is kept, and checked when given back.
+    bool Stored(std::string *json);
     // Sound written since the last call, interleaved stereo float at Rate(); at most `frames`.
     size_t Audio(float *out, size_t frames);
     // Drops the sound written so far, unread.
@@ -130,6 +140,8 @@ public:
 private:
     struct State;
     std::unique_ptr<State> s_;
+    std::string closingStorage_;  // what the page stored as it closed, not yet taken by Stored
+    bool closingStored_ = false;
 };
 
 // What a page's audio listener is given of a sound heard (Host::Spectrum): one channel's bands,
@@ -154,6 +166,36 @@ private:
 // taken as where reading goes on from, one more than a ring ahead loses what the ring no longer
 // holds, and nothing is read outside the ring or written outside `out` whatever it says.
 size_t TakeSound(const float *ring, size_t ringFrames, long long written, unsigned long long *read, float *out, size_t frames);
+
+// A page's localStorage between runs (Options::storage, Host::Stored), in one file: each wallpaper
+// keeps one for the lock and logon screens, written by the overlay, and one in each account for the
+// settings app's previews (wallpaper.h PageStoragePath, UserPageStoragePath). Written at most every
+// two seconds while the page changes it, and when the page ends.
+class PageStorage {
+public:
+    // `machine`: the file is the overlay's, written through an administrators-only file
+    // (secure::WriteBytes) into a directory made administrators-only; otherwise it is an account's
+    // own, written with the permissions its directory gives.
+    PageStorage(std::wstring path, bool machine);
+    ~PageStorage();  // writes what is still to be written
+    PageStorage(const PageStorage &) = delete;
+    PageStorage &operator=(const PageStorage &) = delete;
+
+    // What the file holds, for Options::storage: "{}" when there is none, it cannot be read or it is
+    // longer than kMaxStorage.
+    std::string Load() const;
+    // Takes what the page stores now from `host`, and writes it when it is due.
+    void Tend(Host &host, unsigned long long now);
+    // Writes what is still to be written.
+    void Flush();
+
+private:
+    std::wstring path_;
+    bool machine_;
+    std::string pending_;
+    bool dirty_ = false;
+    unsigned long long writtenAt_ = 0;
+};
 
 // Where web.exe is installed beside a program: <its folder>\web\web.exe.
 std::wstring Program();

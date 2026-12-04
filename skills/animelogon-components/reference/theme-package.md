@@ -237,6 +237,10 @@ chosen.
   it, and so does a swipe up from the bottom of a touch screen.
 - Sound, which is the wallpaper's own audio: it plays while the theme's music is `video`, the
   default, as a video wallpaper's does, and not while other music or none is chosen.
+- `localStorage`, kept from one run to the next: one for the lock and logon screens, shared by every
+  account on the computer, and one for each account's previews in the settings app, so what is
+  stored in a preview does not reach the lock screen. Up to 5 MB, counted as browsers count it;
+  removing the wallpaper removes them too. `sessionStorage`, IndexedDB and cookies start empty every run.
 - The page runs in a sandbox with no network: it can load only its own files, `data:` and `blob:`
   URLs, and the files its file settings name. Its video and sound cannot be H.264, HEVC or AAC;
   WebM plays. All its processes together may use 3 GB of memory and half the processor; one that

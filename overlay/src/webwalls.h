@@ -97,6 +97,7 @@ private:
         int canvasW = 0, canvasH = 0;  // the largest canvas showing it
         float scale = 1.0f;          // the page's pixels per CSS pixel
         std::unique_ptr<animelogon::web::Host> host;
+        std::unique_ptr<animelogon::web::PageStorage> storage;  // the page's localStorage, the lock screen's
         animelogon::web::Sight sight;
         ULONGLONG started = 0, fade = 0;
         bool active = false, failed = false, blocked = false;

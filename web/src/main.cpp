@@ -62,6 +62,8 @@ void Error(const std::wstring &what) {
     wcsncpy_s(const_cast<wchar_t *>(g_block->error), std::size(g_block->error), what.c_str(), _TRUNCATE);
 }
 
+void Store(const std::string &json);
+
 // The parent's textures, opened on a device on the parent's graphics card (a shared texture opens
 // only there), and the copying of Chromium's frames into them.
 struct Handoff {
@@ -254,6 +256,11 @@ public:
         const std::string m = message.ToString();
         if (m == token_ + "listens") {
             InterlockedExchange(&g_block->listens, 1);
+            return true;
+        }
+        const std::string stores = token_ + "storage ";
+        if (m.compare(0, stores.size(), stores) == 0) {
+            Store(m.substr(stores.size()));
             return true;
         }
         const std::string prefix = token_ + "regions ";
@@ -570,6 +577,28 @@ std::string StartingProperties() {
     return json;
 }
 
+// What the parent kept of the page's localStorage last time (Shim takes only what is a JSON object of
+// strings from it).
+std::string StartingStorage() {
+    if (g_block->storageSequence != 0) return "{}";
+    return std::string(g_block->storage, std::min<uint32_t>(g_block->storageBytes, ipc::kMaxStorage));
+}
+
+// The page's localStorage, whole, as shim.js sends it each time the page has changed it, for the
+// parent to keep: only a JSON object that fits.
+void Store(const std::string &json) {
+    if (json.size() > ipc::kMaxStorage) {
+        Error(L"the page stores more than it may; what it stores now is not kept");
+        return;
+    }
+    CefRefPtr<CefValue> v = CefParseJSON(json, JSON_PARSER_RFC);
+    if (!v || v->GetType() != VTYPE_DICTIONARY) return;
+    InterlockedIncrement(&g_block->storageSequence);
+    g_block->storageBytes = (uint32_t)json.size();
+    memcpy(g_block->storage, json.data(), json.size());
+    InterlockedIncrement(&g_block->storageSequence);
+}
+
 }  // namespace
 
 int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
@@ -617,7 +646,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
         std::string language(g_block->language, strnlen(g_block->language, sizeof(g_block->language)));
         if (language != "zh-chs" && language != "zh-cht" && language != "ja-jp") language = "en-us";
         g_shimFps = std::clamp<int>(g_block->fps, 1, ipc::kMaxFps);
-        script = animelogon::web::Shim(StartingProperties(), token, g_shimFps, language);
+        script = animelogon::web::Shim(StartingProperties(), token, g_shimFps, language, StartingStorage());
     }
     CefRefPtr<App> app(new App(page, token, script));
     const int code = CefExecuteProcess(args, app, nullptr);

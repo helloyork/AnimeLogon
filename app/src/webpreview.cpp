@@ -58,6 +58,26 @@ struct WebPreview::Sound {
 WebPreview::WebPreview() = default;
 WebPreview::~WebPreview() { Close(); }
 
+void WebPreview::ForgetRemoved() {
+    // Nothing is taken for removed while the library cannot be seen at all.
+    if (GetFileAttributesW(WallpapersDir().c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    const std::wstring dir = UserPageStorageDir();
+    WIN32_FIND_DATAW f{};
+    const HANDLE h = FindFirstFileW((dir + L"\\*.json").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> gone;
+    do {
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const std::wstring name = f.cFileName;
+        const std::wstring id = name.size() > 5 ? name.substr(0, name.size() - 5) : std::wstring();
+        if (!IsWallpaperId(id) || GetFileAttributesW(WallpaperDir(id).c_str()) == INVALID_FILE_ATTRIBUTES)
+            gone.push_back(dir + L"\\" + name);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    for (const std::wstring &path : gone) DeleteFileW(path.c_str());
+    if (!gone.empty()) ALOG(L"web: forgot what %zu removed wallpaper(s) stored in previews", gone.size());
+}
+
 bool WebPreview::Hear(float volume, std::wstring *why) {
     if (volume <= 0 || !host_ || failed_) {
         Quiet();
@@ -173,6 +193,9 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     const i18n::Lang lang = i18n::Current();
     options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
     options.language = web::PageLanguage(lang);
+    // What the page stored in this account's previews before: the lock screen keeps its own.
+    storage_ = std::make_unique<web::PageStorage>(UserPageStoragePath(wallpaper.id), false);
+    options.storage = storage_->Load();
     host_ = std::make_unique<web::Host>();
     if (!host_->Start(device_.Get(), options, why)) {
         Close();
@@ -195,14 +218,19 @@ void WebPreview::Close() {
     hearing_ = web::Hearing();  // a page opened next hears from silence up
     paused_ = false;
     if (!host_ && scratch_.empty()) return;
-    // Ending web.exe waits for its processes; the window does not.
-    std::thread([host = std::move(host_), device = std::move(device_), scratch = std::move(scratch_)]() mutable {
+    // Ending web.exe waits for its processes; the window does not. What the page stored as it closed
+    // is kept.
+    std::thread([host = std::move(host_), storage = std::move(storage_), device = std::move(device_),
+                 scratch = std::move(scratch_)]() mutable {
         if (host) host->Stop();
+        if (host && storage) storage->Tend(*host, GetTickCount64());
+        storage.reset();
         host.reset();
         device.Reset();
         if (!scratch.empty()) secure::RemoveTree(scratch);
     }).detach();
     host_.reset();
+    storage_.reset();
     device_.Reset();
     scratch_.clear();
 }
@@ -246,6 +274,7 @@ bool WebPreview::Pixels(std::vector<uint8_t> *bgra, int *width, int *height, boo
     *fresh = false;
     if (!host_ || failed_) return false;
     host_->Poll();
+    if (storage_) storage_->Tend(*host_, GetTickCount64());
     const LONG frames = host_->Frames();
     if (frames <= 0) return false;
     if (frames == sent_) return true;

@@ -175,6 +175,14 @@ std::wstring WallpaperWebSettingsPath(const std::wstring &id) { return Wallpaper
 
 std::wstring StillsDir() { return library::Dir() + L"\\stills"; }
 
+std::wstring PageStoragePath(const std::wstring &wallpaperId) {
+    return IsWallpaperId(wallpaperId) ? library::Dir() + L"\\storage\\" + wallpaperId + L".json" : std::wstring();
+}
+std::wstring UserPageStorageDir() { return paths::UserDataDir() + L"\\storage"; }
+std::wstring UserPageStoragePath(const std::wstring &wallpaperId) {
+    return IsWallpaperId(wallpaperId) ? UserPageStorageDir() + L"\\" + wallpaperId + L".json" : std::wstring();
+}
+
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                             const std::map<std::wstring, std::wstring> &values) {
     if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};

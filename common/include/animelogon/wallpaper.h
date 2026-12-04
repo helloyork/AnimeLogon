@@ -127,6 +127,15 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
 std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                           const std::map<std::wstring, std::wstring> &values);
 
+// What a web wallpaper's page keeps in its localStorage (webhost.h PageStorage), a JSON object of
+// strings. The lock and logon screens' is the library's storage\<id>.json, which the overlay writes,
+// administrators-only, and the store removes with the wallpaper; the settings app's previews keep
+// one in each account, %LOCALAPPDATA%\AnimeLogon\storage\<id>.json, which the settings app removes
+// once the wallpaper has left the library. Empty when the id is not one.
+std::wstring PageStoragePath(const std::wstring &wallpaperId);
+std::wstring UserPageStorageDir();
+std::wstring UserPageStoragePath(const std::wstring &wallpaperId);
+
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
 // are required, and for a video also `frame_rate` and `duration_ms`; for a web wallpaper `web_entry`,
 // `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's.

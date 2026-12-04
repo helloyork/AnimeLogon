@@ -28,6 +28,7 @@
 #include "themepreview.h"
 #include "tray.h"
 #include "transcode.h"
+#include "webpreview.h"
 
 using namespace animelogon;
 
@@ -138,6 +139,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     // The window's own log, beside its import directories.
     if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\app.log");
     staging::ConvertVideosApart();
+    app::WebPreview::ForgetRemoved();
 
     int code = 1;
     {

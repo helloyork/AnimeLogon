@@ -192,9 +192,45 @@ private:
     IMPLEMENT_REFCOUNTING(Local);
 };
 
-void Replace(std::string *s, const std::string &what, const std::string &with) {
-    const size_t at = s->find(what);
-    if (at != std::string::npos) s->replace(at, what.size(), with);
+// `text` with each @NAME@ in it (capital letters) that `values` names replaced, in one pass: what a
+// value says is never looked at again, so a value that holds "@TOKEN@" stays as it is.
+std::string Fill(const std::string &text, const std::vector<std::pair<std::string, std::string>> &values) {
+    std::string out;
+    size_t at = 0;
+    for (;;) {
+        const size_t open = text.find('@', at);
+        const size_t close = open == std::string::npos ? std::string::npos : text.find('@', open + 1);
+        if (close == std::string::npos) break;
+        const std::string name = text.substr(open + 1, close - open - 1);
+        const auto known = std::find_if(values.begin(), values.end(), [&](const auto &v) { return v.first == name; });
+        if (known == values.end()) {
+            out.append(text, at, open + 1 - at);
+            at = open + 1;
+            continue;
+        }
+        out.append(text, at, open - at);
+        out += known->second;
+        at = close + 1;
+    }
+    out.append(text, at, std::string::npos);
+    return out;
+}
+
+// What a page stored as the JSON object of strings it is given back as, whatever `stored` holds:
+// anything but a string is left out, and anything else than an object is an empty one.
+std::string StoredObject(const std::string &stored) {
+    CefRefPtr<CefDictionaryValue> kept = CefDictionaryValue::Create();
+    CefRefPtr<CefValue> v = CefParseJSON(stored, JSON_PARSER_RFC);
+    if (v && v->GetType() == VTYPE_DICTIONARY) {
+        CefRefPtr<CefDictionaryValue> d = v->GetDictionary();
+        CefDictionaryValue::KeyList keys;
+        d->GetKeys(keys);
+        for (const CefString &key : keys)
+            if (d->GetType(key) == VTYPE_STRING) kept->SetString(key, d->GetString(key));
+    }
+    CefRefPtr<CefValue> out = CefValue::Create();
+    out->SetDictionary(kept);
+    return CefWriteJSON(out, JSON_WRITER_DEFAULT).ToString();
 }
 
 }  // namespace
@@ -226,22 +262,26 @@ CefRefPtr<CefSchemeHandlerFactory> LocalFiles(const std::vector<PageFile> &files
     return new Local();
 }
 
-std::string Shim(const std::string &properties, const std::string &token, int fps, const std::string &language) {
+std::string Shim(const std::string &properties, const std::string &token, int fps, const std::string &language,
+                 const std::string &storage) {
     // The properties as JSON again, so that what goes into the page is only ever a JSON object;
     // "</" written as "<\/" so that no value can end the script element.
     CefRefPtr<CefValue> v = CefParseJSON(properties, JSON_PARSER_RFC);
     std::string json = v && v->GetType() == VTYPE_DICTIONARY ? CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() : "{}";
     for (size_t at = 0; (at = json.find("</", at)) != std::string::npos; at += 3) json.replace(at, 2, "<\\/");
+    // What the page stored, which the page wrote and so may be anything: every "<" in it written as
+    // "<", which JSON reads the same and leaves the script element no tag to find.
+    std::string stored = StoredObject(storage);
+    for (size_t at = 0; (at = stored.find('<', at)) != std::string::npos; at += 6) stored.replace(at, 1, "\\u003c");
     CefRefPtr<CefValue> t = CefValue::Create();
     t->SetString(token);
-    std::string script = kShim;
-    Replace(&script, "@PROPERTIES@", json);
-    Replace(&script, "@TOKEN@", CefWriteJSON(t, JSON_WRITER_DEFAULT).ToString());
-    Replace(&script, "@FPS@", std::to_string(fps));
     CefRefPtr<CefValue> l = CefValue::Create();
     l->SetString(language);
-    Replace(&script, "@LANGUAGE@", CefWriteJSON(l, JSON_WRITER_DEFAULT).ToString());
-    return script;
+    return Fill(kShim, {{"PROPERTIES", json},
+                        {"TOKEN", CefWriteJSON(t, JSON_WRITER_DEFAULT).ToString()},
+                        {"FPS", std::to_string(fps)},
+                        {"LANGUAGE", CefWriteJSON(l, JSON_WRITER_DEFAULT).ToString()},
+                        {"STORAGE", stored}});
 }
 
 }  // namespace animelogon::web

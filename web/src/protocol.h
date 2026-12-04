@@ -9,6 +9,10 @@
 // Their handle values are on web.exe's command line: --al-block=<h> --al-textures=<h>,<h> --al-pak=<h>,
 // with --al-cache=<directory> where Chromium may keep what it writes while it runs.
 //
+// The page's localStorage is kept by the parent, not by Chromium, which keeps nothing between runs
+// here: the parent writes what was stored last time into `storage` before web.exe starts, and web.exe
+// writes it there again, whole, each time the page has changed it (shim.js), for the parent to keep.
+//
 // Frames: web.exe acquires a texture's keyed mutex with key 0, copies the frame in, writes the
 // frame's sequence number into textureSequence, releases with key 1 and bumps `frames`. The parent
 // acquires whatever textures it can with key 1, keeps the one with the higher sequence and releases
@@ -24,7 +28,7 @@
 namespace animelogon::web::ipc {
 
 // web.exe and its parents are installed together; web.exe refuses a block of another version.
-constexpr uint32_t kVersion = 4;
+constexpr uint32_t kVersion = 5;
 constexpr uint32_t kTextures = 2;
 constexpr uint32_t kRingFrames = 48000 * 2;  // two seconds of sound at 48 kHz
 constexpr uint32_t kRingChannels = 2;
@@ -36,6 +40,9 @@ constexpr uint32_t kMaxEntryBytes = 512;
 constexpr int kMaxFps = 60;  // Chromium's own limit for windowless frames
 constexpr uint32_t kMaxFiles = 16;
 constexpr uint32_t kMaxFileName = 80;
+// The most a page's localStorage takes as JSON. The page may store 5 MB counted as browsers count it
+// (two bytes a character, shim.js); written out as JSON that is at most three times as long.
+constexpr uint32_t kMaxStorage = 16 * 1024 * 1024;
 
 // Block::flags.
 constexpr uint32_t kIgnoreGpuBlocklist = 1;  // use the graphics card even where Chromium refuses it
@@ -88,6 +95,14 @@ struct Block {
     volatile LONG propertiesSequence = 0;  // properties written between two increments
     uint32_t propertiesBytes = 0;
     char properties[kMaxProperties]{};  // a JSON object for wallpaperPropertyListener.applyUserProperties
+
+    // The page's localStorage, a JSON object of strings: the parent's before web.exe starts, then
+    // web.exe's, written between two increments of storageSequence each time the page changes it.
+    volatile LONG storageSequence = 0;
+    uint32_t storageBytes = 0;
+    // Left uninitialised (host.cpp builds the block by default-initialisation): the mapping comes
+    // zeroed, and only the pages written are ever touched.
+    char storage[kMaxStorage];
 
     // Written by web.exe.
     volatile LONG state = kStarting;

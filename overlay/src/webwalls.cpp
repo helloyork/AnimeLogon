@@ -8,6 +8,7 @@
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "animelogon/wallpaper.h"
 #include "animelogon/websettings.h"
 #include "layout.h"
 
@@ -35,16 +36,25 @@ float QualityScale(RenderQuality q) {
 // is installed on, each run in a directory of its own that ends with it.
 std::wstring Scratch() { return library::Dir() + L"\\web-runs"; }
 
+// Ends a run, and keeps what its page stored as it closed.
+void EndRun(web::Host &host, web::PageStorage *storage) {
+    host.Stop();
+    if (!storage) return;
+    storage->Tend(host, GetTickCount64());
+    storage->Flush();
+}
+
 // Ending a run gives Chromium up to two seconds to close the page; the screen does not wait for it.
-void EndAside(std::unique_ptr<web::Host> host) {
+void EndAside(std::unique_ptr<web::Host> host, std::unique_ptr<web::PageStorage> storage) {
     if (!host) return;
-    std::thread([h = std::move(host)]() mutable { h.reset(); }).detach();
+    std::thread([h = std::move(host), s = std::move(storage)]() mutable { EndRun(*h, s.get()); }).detach();
 }
 
 }  // namespace
 
 WebWalls::~WebWalls() {
-    for (Run &r : runs_) r.host.reset();
+    for (Run &r : runs_)
+        if (r.host) EndRun(*r.host, r.storage.get());
 }
 
 void WebWalls::Prepare(const plan::Plan &plan) {
@@ -131,6 +141,9 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
         o.scale = r.scale;
         o.locale = locale;
         o.language = language;
+        // What the page stored on the lock and logon screens before, kept in the library.
+        r.storage = std::make_unique<web::PageStorage>(PageStoragePath(r.id), true);
+        o.storage = r.storage->Load();
         auto host = std::make_unique<web::Host>();
         if (!host->Start(device, o, &why)) {
             Fail(r.id, L"web.exe could not start: " + why);
@@ -163,6 +176,7 @@ bool WebWalls::Tick(bool draw, int fps) {
             ++r.frames;
             if (r.fade) changed = true;
         }
+        if (r.storage) r.storage->Tend(*r.host, now);
         if (!r.fade) {
             r.sight.Look(*r.host, now);
             if (r.sight.Shows(now)) {
@@ -220,7 +234,7 @@ void WebWalls::Fail(const std::wstring &id, const std::wstring &why) {
         r.blocked = true;
         r.failures = failures;
         if (held_ == (int)i) held_ = -1;
-        EndAside(std::move(r.host));
+        EndAside(std::move(r.host), std::move(r.storage));
     }
     ALOG(L"web: %s stopped (%s); its still for this lock, consecutive failures %d", id.c_str(), why.c_str(), failures);
     if (failures >= WallpaperHealth::kMaxFailures)
@@ -251,7 +265,7 @@ void WebWalls::End() {
             ALOG(L"web: %s ended before its page showed anything", r.id.c_str());
         }
         r.active = false;
-        EndAside(std::move(r.host));
+        EndAside(std::move(r.host), std::move(r.storage));
     }
     live_ = false;
     held_ = -1;

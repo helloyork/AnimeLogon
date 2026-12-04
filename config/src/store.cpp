@@ -1329,6 +1329,10 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     if (id == kBundledWallpaper) return commit::kOk;
     // A plugin's program holds its files open while it runs; nothing else ever runs from here.
     plugin::EndProcessesIn(In(t, WallpaperDir(id)));
+    // What a web wallpaper's page stored on the lock screen goes with it (wallpaper.h PageStoragePath).
+    const std::wstring stored = In(t, PageStoragePath(id));
+    if (!DeleteFileW(stored.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND)
+        ALOG(L"remove: what the page of %s stored could not be deleted (%lu)", id.c_str(), GetLastError());
     return t.RemoveTree(In(t, WallpaperDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
 }
 

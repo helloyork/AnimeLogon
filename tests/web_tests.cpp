@@ -498,6 +498,84 @@ addEventListener('mousemove', function (e) { if (e.buttons === 1 && !got.dragged
     std::filesystem::remove_all(dir, ignored);
 }
 
+// A page's localStorage is kept between runs: what it was given is there as a browser's would hold it,
+// what it changes comes back whole (and is written to a file by PageStorage), a change made just as
+// it closes too, and the next run is given it. What was given that is not a string is left out, a
+// value that looks like the shim's own placeholders or would end its script element stays as it was,
+// a lone surrogate comes back as U+FFFD, and more than 5 MB is refused as a browser refuses it.
+TEST(WebPageKeepsItsLocalStorageBetweenRuns) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webstorage"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
+<body><script>
+var ok = false;
+try {
+  var s = localStorage;
+  if (s.getItem('round') === null) {
+    // The first run: what it was given.
+    var given = s.getItem('count') === '1' && s.count === '1' && s['at'] === '@TOKEN@' && s.getItem('n') === null &&
+      s.odd === '<' + '/script><!' + '--<' + 'script>' && s.length === 3 && 'count' in s && !('n' in s) && s instanceof Storage &&
+      Object.keys(s).sort().join() === 'at,count,odd' && JSON.parse(JSON.stringify(s)).count === '1' &&
+      s.key(0) !== null && s.key(3) === null && typeof s.getItem === 'function';
+    s.count = '2';
+    delete s.odd;
+    s.setItem('lone', '\ud800');
+    var refused = false;
+    try { s.setItem('big', new Array(3000001).join('x')); } catch (e) { refused = e.name === 'QuotaExceededError'; }
+    s.setItem('round', 'one');
+    ok = given && refused && s.getItem('big') === null && s.length === 4;
+  } else {
+    // The second: what the first left.
+    ok = s.getItem('round') === 'one' && s.count === '2' && s.odd === undefined && s.lone === '�' && s.at === '@TOKEN@';
+    if (ok) s.setItem('late', 'yes');
+  }
+} catch (e) { console.error(e); }
+document.body.style.background = ok ? '#0f0' : '#f00';
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.storage = R"({"count":"1","n":1,"at":"@TOKEN@","odd":"</script><!--<script>"})";
+    const std::wstring file = dir + L"\\kept\\page.json";
+    std::string first;
+    {
+        web::PageStorage storage(file, false);
+        web::Host host;
+        CHECK(host.Start(device.Get(), options, &why));
+        CHECK(Shows(host, 0, 255, 0, 30));
+        // Sent a moment after the change, and written by PageStorage.
+        const ULONGLONG until = GetTickCount64() + 5000;
+        while (GetTickCount64() < until && GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            storage.Tend(host, GetTickCount64());
+            Sleep(20);
+        }
+        host.Stop();
+        first = storage.Load();
+    }
+    CHECK(first.find(R"("round":"one")") != std::string::npos);
+    CHECK(first.find(R"("count":"2")") != std::string::npos);
+    CHECK(first.find("odd") == std::string::npos);
+    CHECK(first.find("big") == std::string::npos);
+    // The second run is given what the first stored, and what it stores as it closes is kept.
+    options.storage = first;
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    CHECK(Shows(host, 0, 255, 0, 30));
+    host.Stop();
+    std::string last;
+    CHECK(host.Stored(&last));
+    CHECK(last.find(R"("late":"yes")") != std::string::npos);
+    CHECK(!host.Stored(&last));
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 // The names pages read their language by, for AnimeLogon's own.
 TEST(WebPagesAreToldTheLanguageAsWallpaperEngineNamesIt) {
     CHECK(std::string(web::PageLanguage(i18n::Lang::ZhHans)) == "zh-chs");
