@@ -1,5 +1,5 @@
-// alc: the command line for developing AnimeLogon components and theme packages. It knows nothing of
-// the formats itself: every check, pack, picture and preview is the work of the parser of the
+// alc: the command line for developing AnimeLogon components, theme packages and plugins. It knows
+// nothing of the formats itself: every check, pack, picture and preview is the work of the parser of the
 // AnimeLogon installed on the machine (parser.exe), so that what alc accepts is what that AnimeLogon
 // accepts. alc finds it, agrees on a protocol version with it (animelogon/alcprotocol.h), works out
 // the project and its .alc work folder, and passes the work on.
@@ -113,8 +113,12 @@ const Help kHelp[] = {
      L"Makes the folder <name> from a template (alc templates lists them; minimal by default) and a .gitignore that leaves out .alc/."},
     {L"templates", L"alc templates", L"Lists the templates the installed AnimeLogon offers."},
     {L"check", L"alc check [<path>...] [--json]",
-     L"Checks the project (the folder with component.alc or theme.xml, here or above), or each path, as AnimeLogon's import does."},
-    {L"pack", L"alc pack [<path>] [-o <out>]", L"Checks and packs the project into .alc\\build\\<name>.alcomp or .altheme, or <out>."},
+     L"Checks the project (the folder with component.alc, theme.xml or plugin.xml, here or above), or each path, as AnimeLogon's import "
+     L"does."},
+    {L"pack", L"alc pack [<path>] [-o <out>]",
+     L"Checks and packs the project into .alc\\build\\<name>.alcomp, .altheme or .alplugin, or <out>."},
+    {L"files", L"alc files [<path>] [--json]",
+     L"Prints the <files> element of a plugin's plugin.xml: every file in its folder with its size and SHA-256, to paste in."},
     {L"dev", L"alc dev [<path>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>] [<setting>=<value>...]",
      L"Runs the component on the desktop as the lock screen does, with its scripts, and loads it again on every save. Ctrl+C ends it."},
     {L"shot", L"alc shot [<path>] [-o <out.png>] [--seconds <n>] [--store <file.json>] and the options of dev",
@@ -143,7 +147,7 @@ int ShowHelp(const std::wstring &command) {
         Complain(L"alc has no command \"" + command + L"\"; alc help lists them.");
         return kUsage;
     }
-    Print(L"alc " ALC_VERSION L": develop AnimeLogon components and theme packages.");
+    Print(L"alc " ALC_VERSION L": develop AnimeLogon components, theme packages and plugins.");
     Print(L"");
     for (const Help &h : kHelp) Print(Format(L"  %-12s %s", h.command, h.about));
     Print(L"");
@@ -181,7 +185,37 @@ Project ProjectOf(std::vector<std::wstring> *rest) {
 
 bool NeedProject(const Project &p) {
     if (p.kind != ProjectKind::None) return true;
-    Complain(p.root.wstring() + L" holds neither component.alc nor theme.xml, nor does any folder above it (alc new makes one).");
+    Complain(p.root.wstring() + L" holds none of component.alc, theme.xml and plugin.xml, nor does any folder above it (alc new makes a "
+                                L"component or a theme package).");
+    return false;
+}
+
+// What a project is packed into.
+const wchar_t *PackageExtension(ProjectKind kind) {
+    switch (kind) {
+        case ProjectKind::Component: return L".alcomp";
+        case ProjectKind::Plugin: return L".alplugin";
+        default: return L".altheme";
+    }
+}
+
+// Whether `path`, as given to alc check, is a plugin: an .alplugin, a plugin.xml, or a plugin's folder.
+bool IsPluginPath(const fs::path &path) {
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) {
+        const Project p = FindProject(path);
+        return p.kind == ProjectKind::Plugin && fs::equivalent(p.root, path, ec);
+    }
+    const std::wstring name = path.filename().wstring();
+    return _wcsicmp(name.c_str(), L"plugin.xml") == 0 || _wcsicmp(path.extension().c_str(), L".alplugin") == 0;
+}
+
+// Parsers of AnimeLogon 1.1.0 read no plugins: said in words, rather than as their refusal of a folder
+// that holds neither component.alc nor theme.xml.
+bool NeedPlugins(const Link &link, int *code) {
+    if (link.hello.plugins) return true;
+    Complain(L"The parser of AnimeLogon " + link.hello.animelogon + L" reads no plugins: update AnimeLogon to check and pack them.");
+    *code = kNoParser;
     return false;
 }
 
@@ -221,6 +255,8 @@ int CheckCommand(Args a) {
         if (!NeedProject(p)) return kRefused;
         paths.push_back(p.root.wstring());
     }
+    for (const std::wstring &path : paths)
+        if (IsPluginPath(path) && !NeedPlugins(link, &code)) return code;
     if (a.json) paths.push_back(L"--json");
     return Pass(link, L"check", paths);
 }
@@ -233,12 +269,28 @@ int PackCommand(Args a) {
     Link link;
     int code = kOk;
     if (!Linked(a, &link, &code)) return code;
-    const fs::path to = out.empty() ? WorkFolder(p.root, L"build") / (p.root.filename().wstring() +
-                                                                       (p.kind == ProjectKind::Component ? L".alcomp" : L".altheme"))
-                                    : fs::absolute(out);
+    if (p.kind == ProjectKind::Plugin && !NeedPlugins(link, &code)) return code;
+    const fs::path to = out.empty() ? WorkFolder(p.root, L"build") / (p.root.filename().wstring() + PackageExtension(p.kind)) : fs::absolute(out);
     std::vector<std::wstring> args = {p.root.wstring(), to.wstring()};
     if (a.json) args.push_back(L"--json");
     return Pass(link, L"pack", args);
+}
+
+int FilesCommand(Args a) {
+    const Project p = ProjectOf(&a.rest);
+    if (!a.rest.empty()) return ShowHelp(L"files"), kUsage;
+    if (!NeedProject(p)) return kRefused;
+    if (p.kind != ProjectKind::Plugin) {
+        Complain(L"alc files lists a plugin's files (a folder with plugin.xml); " + p.root.wstring() + L" is not one.");
+        return kRefused;
+    }
+    Link link;
+    int code = kOk;
+    if (!Linked(a, &link, &code)) return code;
+    if (!NeedPlugins(link, &code)) return code;
+    std::vector<std::wstring> args = {p.root.wstring()};
+    if (a.json) args.push_back(L"--json");
+    return Pass(link, L"files", args);
 }
 
 int DevCommand(Args a, bool shot) {
@@ -265,6 +317,11 @@ int AppCommand(Args a) {
     const Project p = ProjectOf(&a.rest);
     if (!a.rest.empty()) return ShowHelp(L"app"), kUsage;
     if (!NeedProject(p)) return kRefused;
+    if (p.kind == ProjectKind::Plugin) {
+        Complain(L"alc app opens components and theme packages. A plugin runs as SYSTEM and is installed only from the AnimeLogon app's "
+                 L"Import > Plugin, with an administrator's approval: pack it with alc pack and import the .alplugin there.");
+        return kRefused;
+    }
     const Found app = FindApp(a.app);
     if (app.path.empty()) {
         Complain(L"AnimeLogon is not installed: alc app opens the package in its app. Set ALC_APP to an animelogon.exe to use another.");
@@ -273,7 +330,7 @@ int AppCommand(Args a) {
     Link link;
     int code = kOk;
     if (!Linked(a, &link, &code)) return code;
-    const fs::path package = WorkFolder(p.root, L"build") / (p.root.filename().wstring() + (p.kind == ProjectKind::Component ? L".alcomp" : L".altheme"));
+    const fs::path package = WorkFolder(p.root, L"build") / (p.root.filename().wstring() + PackageExtension(p.kind));
     code = Pass(link, L"pack", {p.root.wstring(), package.wstring()});
     if (code != kOk) return code;
     // The app's sandbox: its own themes, components and settings, imports without administrator
@@ -478,7 +535,10 @@ int Doctor(const Args &a) {
     const std::wstring dir = InstallDir();
     const std::wstring webview = WebView2Version();
     const Project p = FindProject(fs::current_path());
-    const wchar_t *kind = p.kind == ProjectKind::Component ? L"component" : p.kind == ProjectKind::Theme ? L"theme" : L"none";
+    const wchar_t *kind = p.kind == ProjectKind::Component ? L"component"
+                          : p.kind == ProjectKind::Theme   ? L"theme"
+                          : p.kind == ProjectKind::Plugin  ? L"plugin"
+                                                           : L"none";
     if (a.json) {
         json::Writer w;
         w.BeginObject().Member(L"alc", ALC_VERSION).Member(L"arch", Arch());
@@ -534,6 +594,7 @@ int wmain(int argc, wchar_t **argv) {
     if (c == L"new") return NewCommand(a);
     if (c == L"check") return CheckCommand(a);
     if (c == L"pack") return PackCommand(a);
+    if (c == L"files") return FilesCommand(a);
     if (c == L"dev") return DevCommand(a, false);
     if (c == L"shot") return DevCommand(a, true);
     if (c == L"app") return AppCommand(a);

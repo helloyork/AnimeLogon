@@ -22,7 +22,11 @@ Project FindProject(const fs::path &start) {
     if (!fs::is_directory(from, ec)) from = from.parent_path();
     for (fs::path dir = from;;) {
         if (Has(dir, L"component.alc")) return {dir, ProjectKind::Component};
-        if (Has(dir, L"theme.xml")) return {dir, ProjectKind::Theme};
+        if (Has(dir, L"theme.xml")) {
+            if (dir.filename() == L"theme" && Has(dir.parent_path(), L"plugin.xml")) return {dir.parent_path(), ProjectKind::Plugin};
+            return {dir, ProjectKind::Theme};
+        }
+        if (Has(dir, L"plugin.xml")) return {dir, ProjectKind::Plugin};
         // A repository's root holds many projects, or none: the search goes no higher.
         if (Has(dir, L".git") || dir == dir.root_path() || !dir.has_parent_path() || dir.parent_path() == dir) break;
         dir = dir.parent_path();

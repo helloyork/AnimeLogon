@@ -57,6 +57,14 @@ TEST(AlcFindsTheProjectFromAnyFolderInIt) {
     CHECK(fromFile.kind == alc::ProjectKind::Component && fromFile.root == t.root / L"repo/clock");
     const alc::Project theme = alc::FindProject(t.root / L"repo/evening/components");
     CHECK(theme.kind == alc::ProjectKind::Theme && theme.root == t.root / L"repo/evening");
+    // A plugin, and the theme it comes with, which is the plugin's and not a theme package of its own.
+    t.File(L"repo/harbour/plugin.xml", "<plugin/>");
+    t.File(L"repo/harbour/engine/x64/harbour.exe", "MZ");
+    t.File(L"repo/harbour/theme/theme.xml", "<theme/>");
+    const alc::Project plugin = alc::FindProject(t.root / L"repo/harbour/engine/x64");
+    CHECK(plugin.kind == alc::ProjectKind::Plugin && plugin.root == t.root / L"repo/harbour");
+    const alc::Project itsTheme = alc::FindProject(t.root / L"repo/harbour/theme");
+    CHECK(itsTheme.kind == alc::ProjectKind::Plugin && itsTheme.root == t.root / L"repo/harbour");
     // Nothing up to the repository's root: the folder it was run in, and no higher.
     t.File(L"component.alc", "<meta/>");  // above the repository, not found through it
     const alc::Project none = alc::FindProject(t.root / L"repo/notes");

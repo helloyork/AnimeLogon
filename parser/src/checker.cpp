@@ -51,6 +51,7 @@ const wchar_t *KindName(Kind kind) {
     switch (kind) {
         case Kind::Component: return L"component";
         case Kind::Theme: return L"theme";
+        case Kind::Plugin: return L"plugin";
         default: return L"unknown";
     }
 }
@@ -867,6 +868,7 @@ Result Check(const fs::path &path) {
         r->Error(L"", L"there is no such file or folder");
         return result;
     }
+    if (IsPlugin(path)) return CheckPlugin(path);
     if (_wcsicmp(ext.c_str(), L".alc") == 0 || _wcsicmp(ext.c_str(), L".alcomp") == 0 || (folder && HasFile(path, L"component.alc"))) {
         result.kind = Kind::Component;
         result.format = 2;
@@ -878,7 +880,7 @@ Result Check(const fs::path &path) {
         // A theme.xml is checked with the folder it is in, as the package it belongs to.
         const fs::path dir = folder ? path : fs::absolute(path, ec).parent_path();
         if (folder && !HasFile(dir, L"theme.xml")) {
-            r->Error(L"", L"the folder holds neither component.alc nor theme.xml");
+            r->Error(L"", L"the folder holds none of component.alc, theme.xml and plugin.xml");
             return result;
         }
         result.kind = Kind::Theme;
@@ -916,9 +918,11 @@ Result Pack(const fs::path &folder, const fs::path &out) {
     const std::wstring ext = out.extension().wstring();
     std::vector<package::Item> items;
     if (!fs::is_directory(folder, ec)) {
-        r->Error(L"", L"only a folder is packed: a format 2 component's (with component.alc) or a theme package's (with theme.xml)");
+        r->Error(L"", L"only a folder is packed: a format 2 component's (with component.alc), a theme package's (with theme.xml) or a "
+                      L"plugin's (with plugin.xml)");
         return result;
     }
+    if (IsPlugin(folder)) return PackPlugin(folder, out);
     if (HasFile(folder, L"component.alc")) {
         result.kind = Kind::Component;
         result.format = 2;
@@ -947,7 +951,7 @@ Result Pack(const fs::path &folder, const fs::path &out) {
         if (r->Refused()) return result;
         for (const auto &[name, path] : c.files) items.push_back({name, path.wstring(), {}});
     } else {
-        r->Error(L"", L"the folder holds neither component.alc nor theme.xml");
+        r->Error(L"", L"the folder holds none of component.alc, theme.xml and plugin.xml");
         return result;
     }
     fs::create_directories(fs::absolute(out, ec).parent_path(), ec);
