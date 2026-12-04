@@ -94,6 +94,10 @@ namespace {
 const wchar_t *const kFrame = LR"(<settings><picture id="photo" label="Photo"/></settings>
 <div anchor="center" size="20">{#if Settings.photo}<img src={Settings.photo} style="width: 2em; height: 2em; object-fit: cover"/>{/if}</div>)";
 
+// The same photo as a CSS background filling the same square.
+const wchar_t *const kBackground = LR"(<settings><picture id="photo" label="Photo"/></settings>
+<div anchor="center" size="20"><p style="width: 2em; height: 2em; background: url({Settings.photo}) center / cover"></p></div>)";
+
 // A photo `w` x `h` as the library gives it: its left half red, its right half blue.
 data::Picture HalvedPhoto(int w, int h) {
     auto pixels = std::make_shared<std::vector<uint8_t>>((size_t)w * h * 4);
@@ -155,7 +159,7 @@ struct PhotoLayer {
     ComponentLayer layer;
     std::vector<size_t> placed;
 
-    bool Open(ComponentLayer::ChosenLoader loader, const std::wstring &id, int frames) {
+    bool Open(ComponentLayer::ChosenLoader loader, const std::wstring &id, int frames, const wchar_t *markup = kFrame) {
         for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
             if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
                                             device.ReleaseAndGetAddressOf(), nullptr, context.ReleaseAndGetAddressOf())))
@@ -163,7 +167,7 @@ struct PhotoLayer {
         if (!device || !layer.Init(device.Get())) return false;
         layer.LimitWork();
         layer.SetChosenLoader(std::move(loader));
-        const auto component = Compile(L"<meta format=\"2\" name=\"Frame\"/>" + std::wstring(kFrame));
+        const auto component = Compile(L"<meta format=\"2\" name=\"Frame\"/>" + std::wstring(markup));
         if (!component) return false;
         for (int i = 0; i < frames; ++i) {
             size_t index = 0;
@@ -275,4 +279,28 @@ TEST(APhotoThatCannotBeReadAgainIsDrawnFromTheBitmapItHas) {
     l.layer.Tick();
     int red = 0, blue = 0;
     CHECK(l.Draw(0, 640, 360, &red, &blue) && red == 0 && blue == 0 && l.layer.Pictures()->Count() == 0);
+}
+
+// A photo drawn as a CSS background on the logon screen is made only as large as it is drawn too, and
+// still fills its box as the layer says: its halves 72 pixels wide each in the 144-pixel square.
+TEST(APhotoAsABackgroundOnTheLogonScreenIsMadeAsLargeAsItIsDrawn) {
+    const std::wstring id(64, L'c');
+    auto loader = [&](const std::wstring &, data::Picture *out, std::wstring *) {
+        *out = HalvedPhoto(1600, 1200);
+        return true;
+    };
+    PhotoLayer l;
+    CHECK(l.Open(loader, id, 2, kBackground));
+    if (l.placed.size() != 2) return;
+    l.layer.Tick();
+    int red = 0, blue = 0;
+    CHECK(l.Draw(0, 640, 360, &red, &blue));
+    const float half = 72.0f * 144.0f;
+    CHECK(std::abs(red - half) < 400.0f && std::abs(blue - half) < 400.0f);
+    const SharedPictures *shared = l.layer.Pictures();
+    const size_t drawn = (size_t)192 * 144 * 4;
+    CHECK(shared->Count() == 1 && shared->BitmapBytes() >= drawn && shared->BitmapBytes() <= drawn * 3);
+    l.layer.Tick();
+    CHECK(shared->KeptBytes() == 0);
+    CHECK(l.Draw(0, 640, 360, &red, &blue) && std::abs(red - half) < 400.0f && std::abs(blue - half) < 400.0f);
 }
