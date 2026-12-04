@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "animelogon/image.h"
+#include "animelogon/theme.h"
 
 // animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
 namespace animelogon {
@@ -31,6 +32,17 @@ struct Result {
 };
 
 using Progress = std::function<void(double)>;
+
+// Who made what is brought in and where it comes from, when that is known: for a Wallpaper Engine
+// wallpaper from the Steam Workshop, its author's name there, its title and its item id. The theme
+// staged takes them as its `author` and <credit> (theme.h), made to fit: each on one line, cut to its
+// length, and an id that is not one left out. Empty parts are left out.
+struct Origin {
+    std::wstring author;
+    animelogon::theme::Credit credit;
+};
+// `origin`, made to fit, given to `theme`.
+void Credit(const Origin &origin, animelogon::theme::Theme *theme);
 
 // Whether the importer takes scene wallpapers: .alscene files, and theme packages whose wallpaper
 // is a scene. While this is false both are turned away with a message, and the settings app's
@@ -70,10 +82,10 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 // into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp), and a theme.xml
 // that places it and the clock, named `name` (cut to a theme name's length) or, without one,
 // after the file. The clock starts with colours, a shadow and a shade chosen for what of the
-// wallpaper lies under it on the primary display (autocolor.h). Videos need COM on the calling
-// thread.
+// wallpaper lies under it on the primary display (autocolor.h). `origin` gives the theme its author
+// and credit. Videos need COM on the calling thread.
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
-             const Progress &progress, const std::wstring &name = L"");
+             const Progress &progress, const std::wstring &name = L"", const Origin &origin = {});
 
 // A video or a picture as a wallpaper alone, staged for --commit-wallpaper: normalised as Media
 // does, into dir itself, and named as Media names it.

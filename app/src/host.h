@@ -26,6 +26,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "previewyield.h"
 #include "locksession.h"
 #include "pictures.h"
 #include "feeddata.h"
@@ -123,6 +124,9 @@ private:
         // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
         // `interactive` when the theme it comes as takes clicks on the logon screen.
         bool web = false, wallpaperEngine = false, interactive = false;
+        // A Wallpaper Engine wallpaper's title and Workshop item, for the theme's credit; its author's
+        // name is asked of Steam (steam_authors.h) as the import starts.
+        staging::Origin origin;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
@@ -239,6 +243,10 @@ private:
     Rechosen Rechoose(const std::wstring &ref);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
+    // The theme's author and credit (theme.h), as the person gives them: empty ones are left out.
+    void CreditTheme(const std::wstring &id, const std::wstring &author, const animelogon::theme::Credit &credit);
+    // Theme `id` written again as `t`, under a new id that takes over its place, and `done` said.
+    void Rewrite(const std::wstring &id, const animelogon::theme::Theme &t, const std::wstring &done);
     void RemoveTheme(const std::wstring &id);
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
     // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
@@ -411,6 +419,10 @@ private:
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};
+    // The previews' sound giving way to other programs' (settings.ini video_audio_yield): the
+    // lock-screen preview's music, playing while `lockMusic_`, is told as it changes (`told`).
+    PreviewYield previewYield_;
+    bool lockMusic_ = false, lockMusicYields_ = false;
     std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
     std::vector<std::wstring> previewSpectra_;
     std::vector<animelogon::MonitorInfo> monitors_;
@@ -508,6 +520,8 @@ private:
     std::atomic<bool> importing_{false};
     std::atomic<int> importPermille_{0};
     std::atomic<int> importIndex_{0};
+    // While the import asks Steam who made the Wallpaper Engine wallpapers it brings in.
+    std::atomic<bool> importAsking_{false};
     std::vector<ImportJob> importJobs_;
     // Plugins staged and checked, waiting for the person to confirm the warning (InstallPlugins).
     struct PendingPlugin {

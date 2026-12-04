@@ -32,6 +32,7 @@ import {
   removeFromList,
   removeFromRotation,
   renameFlow,
+  creditFlow,
   resetFlow,
   screenTheme,
   setFavorite,
@@ -207,6 +208,19 @@ function Current() {
               <dd className="ellipsis">{t.author}</dd>
             </>
           )}
+          {(t.credit.name || t.credit.workshop) && !t.builtIn && (
+            <>
+              <dt>{tr('library.fact.credit')}</dt>
+              <dd>
+                {t.credit.name && <div className="ellipsis" title={t.credit.name}>{t.credit.name}</div>}
+                {t.credit.workshop && (
+                  <button type="button" className="link t-cap num" onClick={() => send('link', { to: 'workshop', item: t.credit.workshop })}>
+                    {tr('library.credit.workshop', { id: t.credit.workshop })}
+                  </button>
+                )}
+              </dd>
+            </>
+          )}
         </dl>
         <div className="acts">
           <Button variant="primary" icon={<Edit16Regular />} onClick={() => openTheme(t.id)}>{tr('theme.customize')}</Button>
@@ -276,6 +290,7 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {/* A plugin's theme is the plugin's only one: not copied, and a package cannot carry a plugin. */}
       {!theme.plugin && <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => renameFlow(theme.id)}>{tr('theme.rename')}</MenuItem>}
+      {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => creditFlow(theme.id)}>{tr('theme.credit')}</MenuItem>}
       {!theme.plugin && <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>}
       <MenuItem disabled={!!busy || !!noPreview} secondaryContent={noPreview || undefined}
         onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>

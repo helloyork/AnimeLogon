@@ -90,6 +90,8 @@ public:
     bool TookOver() const { return state() == pluginipc::kTookOver; }
     // Replaces the values it draws with.
     void SetValues(const std::string &values);
+    // Host mode: how loud its own sound may be, 0..1 (pluginipc.h Command::soundLevel).
+    void SetSoundLevel(float level);
     // Preview mode: what it shows (the lock screen, or the sign-in screen with stand-in controls at
     // `mock`, pluginipc.h kMock* slots, in texture pixels), and the pointer over the preview.
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);

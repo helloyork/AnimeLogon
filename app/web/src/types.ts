@@ -131,6 +131,9 @@ export interface ThemeEntry {
   id: string;
   name: string;
   author: string;
+  // Where its wallpaper comes from (common theme.h <credit>): what the work is called there and its
+  // Steam Workshop item, each empty when the theme does not say it. The person may change them.
+  credit: { name: string; workshop: string };
   builtIn: boolean;
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
@@ -272,6 +275,7 @@ export interface Setting {
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
+  menu?: boolean;     // a plugin's: its group is a page of its own, opened from a row
   // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
   // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
   // shows under while the option `whileOption` is chosen, and the setting whose value it takes until
@@ -548,7 +552,9 @@ export type FromNative =
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
   // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
   // component's theme.next or theme.previous shows (empty for none).
-  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string };
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string }
+  // The previews' sound gives way to another program's (`on`), or comes back (app/src/previewyield.h).
+  | { type: 'yield'; on: boolean };
 
 // Where a component's log lines come from: its background script on a lock screen (this person's
 // own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).

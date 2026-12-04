@@ -294,6 +294,29 @@ TEST(SpectrumListensToTheOutputDevice) {
     CHECK(!capture.Latest(&samples, &rate));
 }
 
+// What the device plays, read as one channel: stereo sound -- left and right, every other channel
+// silent -- reads as loud on a stereo device, a 5.1 one and a 7.1 one; the low-frequency channel never
+// counts; a mono device's channel counts whole.
+TEST(SpectrumReadsStereoAsLoudOnASurroundDevice) {
+    constexpr uint32_t kStereo = 0x3, kFive = 0x3F, kSeven = 0x63F;  // KSAUDIO_SPEAKER_STEREO, _5POINT1, _7POINT1_SURROUND
+    auto mono = [](const std::vector<float> &w, const std::vector<float> &frame) {
+        float sum = 0.0f;
+        for (size_t c = 0; c < frame.size(); ++c) sum += w[c] * frame[c];
+        return sum;
+    };
+    const float stereo = mono(MonoWeights(2, kStereo), {0.4f, 0.2f});
+    CHECK(std::fabs(stereo - 0.3f) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(6, kFive), {0.4f, 0.2f, 0, 0, 0, 0}) - stereo) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(8, kSeven), {0.4f, 0.2f, 0, 0, 0, 0, 0, 0}) - stereo) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(2, 0), {0.4f, 0.2f}) - stereo) < 1e-6f);
+    // The low-frequency channel is the fourth in 5.1 and 7.1, with a mask or without one.
+    CHECK(MonoWeights(6, kFive)[3] == 0.0f && MonoWeights(8, kSeven)[3] == 0.0f && MonoWeights(6, 0)[3] == 0.0f);
+    CHECK(MonoWeights(6, kFive)[2] == 0.5f);  // the centre counts
+    // A mask without one leaves every channel in.
+    for (float w : MonoWeights(4, 0x33)) CHECK(w == 0.5f);
+    CHECK(MonoWeights(1, 0x4) == std::vector<float>{1.0f});
+}
+
 // A spectrum's colours: one to eight, each at its place along the gradient.
 TEST(SpectrumColoursAreStopsAlongAGradient) {
     std::vector<skin::Stop> stops;

@@ -98,6 +98,11 @@ public:
     // the session is in use again.
     void Tend(bool used);
     bool Watching() const { return watching_; }
+    // The engine's process while it runs, else 0.
+    DWORD EnginePid() const;
+    // How loud the engine may play its own sound, 0..1 (pluginipc.h Command::soundLevel): what
+    // AnimeLogon's sound settings and other programs' sound leave it (AudioSystem::EngineLevel).
+    void SetSoundLevel(float level);
     // The engine watched went back to its idle picture with nobody at the password screen: the screen
     // is to be covered again.
     bool Idle() const { return watching_ && idle_; }

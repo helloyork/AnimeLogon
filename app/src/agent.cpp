@@ -14,6 +14,7 @@
 #pragma warning(push)
 #pragma warning(disable : 4265 4946 5205)
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
 #pragma warning(pop)
@@ -27,6 +28,7 @@
 #include "animelogon/live.h"
 #include "animelogon/livepicture.h"
 #include "animelogon/log.h"
+#include "animelogon/mediasessions.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
@@ -150,12 +152,42 @@ uint64_t FileTimeOf(const winrt::Windows::Foundation::DateTime &t) {
     return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
 }
 
-// What is playing now, as the media controls report it; with `metadata`, `found` (optional) gets
-// the properties it was read from, which hold its cover.
-data::Media Read(const GlobalSystemMediaTransportControlsSessionManager &manager, bool metadata = true,
+// The session what plays is read from and the lock screen's presses go to (mediasessions.h Choose):
+// the one playing, not merely the one Windows calls current, kept while another plays as well.
+class Picker {
+public:
+    GlobalSystemMediaTransportControlsSession Pick(const GlobalSystemMediaTransportControlsSessionManager &manager) {
+        const GlobalSystemMediaTransportControlsSession current = manager.GetCurrentSession();
+        const std::wstring currentApp = current ? std::wstring(current.SourceAppUserModelId()) : std::wstring();
+        std::vector<GlobalSystemMediaTransportControlsSession> sessions;
+        std::vector<mediasessions::Seen> seen;
+        for (const GlobalSystemMediaTransportControlsSession &session : manager.GetSessions()) {
+            mediasessions::Seen s;
+            s.app = std::wstring(session.SourceAppUserModelId());
+            switch (session.GetPlaybackInfo().PlaybackStatus()) {
+            case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing: s.state = data::MediaState::Playing; break;
+            case GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused: s.state = data::MediaState::Paused; break;
+            default: break;
+            }
+            s.current = current && s.app == currentApp;
+            sessions.push_back(session);
+            seen.push_back(std::move(s));
+        }
+        const int chosen = mediasessions::Choose(seen, last_);
+        if (chosen < 0) return current;  // none plays or is paused: what Windows has, which says so
+        last_ = seen[chosen].app;
+        return sessions[chosen];
+    }
+
+private:
+    std::wstring last_;  // the app of the session picked last
+};
+
+// What `session` is playing now, as the media controls report it; with `metadata`, `found` (optional)
+// gets the properties it was read from, which hold its cover.
+data::Media Read(const GlobalSystemMediaTransportControlsSession &session, bool metadata = true,
                  GlobalSystemMediaTransportControlsSessionMediaProperties *found = nullptr) {
     data::Media m;
-    const GlobalSystemMediaTransportControlsSession session = manager.GetCurrentSession();
     if (!session) return m;
     const auto playback = session.GetPlaybackInfo();
     switch (playback.PlaybackStatus()) {
@@ -255,10 +287,9 @@ private:
     HANDLE h_ = INVALID_HANDLE_VALUE;
 };
 
-// Carries out what the lock screen asked of what plays, with Windows' media controls: true when
-// the app playing took it.
-bool Carry(const GlobalSystemMediaTransportControlsSessionManager &manager, const alc::MediaAction &a) {
-    const GlobalSystemMediaTransportControlsSession session = manager.GetCurrentSession();
+// Carries out what the lock screen asked of what plays, with Windows' media controls, on the session
+// it shows (Picker): true when the app took it.
+bool Carry(const GlobalSystemMediaTransportControlsSession &session, const alc::MediaAction &a) {
     if (!session) return false;
     using What = alc::MediaAction::What;
     switch (a.what) {
@@ -270,7 +301,7 @@ bool Carry(const GlobalSystemMediaTransportControlsSessionManager &manager, cons
     default: break;
     }
     // A position on the track's own timeline, which may not start at 0.
-    const data::Media now = Read(manager, false);
+    const data::Media now = Read(session, false);
     const double to = alc::SeekTo(a, PositionAt(now, NowTicks()), now.duration);
     if (now.state == data::MediaState::None || to < 0.0) return false;
     const int64_t start = session.GetTimelineProperties().StartTime().count();
@@ -292,6 +323,8 @@ struct PreviewMedia::State {
         worker=std::thread([this] {
             const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
+            Picker picker;
+            mediasessions::Hold hold;
             // The cover as the agent keeps it (RunAgent): which track it is of, when it was looked at,
             // a hash of the thumbnail's bytes, so that one that has not changed is not decoded again.
             std::wstring coverTrack;
@@ -307,10 +340,15 @@ struct PreviewMedia::State {
                 try {
                     if (active) {
                         if (!manager) manager=GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                        next=Read(manager,true,covers ? &properties : nullptr);
+                        next=Read(picker.Pick(manager),true,covers ? &properties : nullptr);
                     } else manager=nullptr;
                 } catch (...) { manager=nullptr; next={}; properties=nullptr; }
-                if (!covers || next.state == data::MediaState::None || !properties) {
+                // Between two tracks the last one is held, its cover with it (mediasessions.h Hold).
+                bool held=false;
+                next=hold.Next(next,tick,&held);
+                if (held) {
+                    // the cover stays as it is
+                } else if (!covers || next.state == data::MediaState::None || !properties) {
                     coverTrack.clear();
                     coverRaw=0;
                     read={};
@@ -370,6 +408,8 @@ int RunAgent() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
 
     GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
+    Picker picker;  // which session is shown, and steered from the lock screen
+    mediasessions::Hold hold;
     lockscreen::Keeper keeper;
     // A scene's greeting once the person reaches the desktop, on a thread of its own (greeting.h).
     Greeter greeter;
@@ -424,15 +464,21 @@ int RunAgent() {
         if (showing.media) {
             try {
                 if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                next.media = Read(manager, true, showing.cover ? &properties : nullptr);
+                next.media = Read(picker.Pick(manager), true, showing.cover ? &properties : nullptr);
             } catch (const winrt::hresult_error &e) {
                 ALOG(L"agent: the media controls could not be read (0x%08X)", (unsigned)e.code());
                 manager = nullptr;
             }
         }
+        // Between two tracks the last one is held, its cover with it (mediasessions.h Hold).
+        bool held = false;
+        if (showing.media) next.media = hold.Next(next.media, tick, &held);
+        else hold = {};
         // The cover, read and decoded here, as this person: looked at again as the track changes and
         // every so often, decoded only when its bytes have changed.
-        if (!showing.cover || next.media.state == data::MediaState::None || !properties) {
+        if (held) {
+            // the cover stays as it is
+        } else if (!showing.cover || next.media.state == data::MediaState::None || !properties) {
             coverTrack.clear();
             coverRaw = 0;
             cover = {};
@@ -547,7 +593,7 @@ int RunAgent() {
                 bool done = false;
                 try {
                     if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                    done = Carry(manager, actions[i]);
+                    done = Carry(picker.Pick(manager), actions[i]);
                 } catch (const winrt::hresult_error &e) {
                     ALOG(L"agent: %s could not be carried out (0x%08X)", words[i].c_str(), (unsigned)e.code());
                     manager = nullptr;

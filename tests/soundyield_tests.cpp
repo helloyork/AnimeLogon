@@ -1,5 +1,5 @@
 // The wallpaper's sound track giving way to other programs' sound (soundyield.h): a program that only
-// repeats the track -- one listening to the output -- is found within one mute and left out, while
+// repeats the track -- one listening to the output -- is found within two mutes and left out, while
 // real sound, however it starts and stops, still mutes the track.
 #include "check.h"
 
@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "soundyield.h"
+#include "animelogon/soundyield.h"
 
 using soundyield::Session;
 using soundyield::Rule;
@@ -137,23 +137,26 @@ Program Listens(const wchar_t *id, DWORD pid) {
 
 }  // namespace
 
-// A program listening to the output mutes the track once, falls quiet with it, and is heard again
-// the moment the track comes back: found then, it never mutes the track again.
-TEST(YieldFindsAProgramThatRepeatsTheTrackOnItsSecondMute) {
+// A program listening to the output mutes the track, falls quiet with it, and is heard again the
+// moment the track comes back -- twice in a row: found then, it never mutes the track again.
+TEST(YieldFindsAProgramThatRepeatsTheTrackWithinTwoMutes) {
     Sim sim;
     sim.programs = {Listens(L"loopback", 7)};
     sim.Run(60000);
     CHECK(sim.echoes.size() == 1 && sim.echoes[0].second == L"loopback");
-    CHECK(sim.Mutes() == 1);
-    CHECK(sim.changes.size() == 2 && sim.changes[0].pid == 7);
-    // One mute: the quiet hold after the program fell silent with the track, and no more.
-    if (sim.changes.size() == 2) {
-        const ULONGLONG muted = sim.changes[1].at - sim.changes[0].at;
-        CHECK(muted >= Rule::kQuietMs && muted <= Rule::kQuietMs + Rule::kFellMs);
-        CHECK(sim.echoes[0].first > sim.changes[1].at && sim.echoes[0].first - sim.changes[1].at <= Rule::kEchoMs);
+    CHECK(sim.Mutes() == Rule::kEchoRuns);
+    CHECK(sim.changes.size() == 2 * (size_t)Rule::kEchoRuns && sim.changes[0].pid == 7);
+    // Each mute: the quiet hold after the program fell silent with the track, and no more.
+    if (sim.changes.size() == 2 * (size_t)Rule::kEchoRuns) {
+        for (size_t i = 0; i + 1 < sim.changes.size(); i += 2) {
+            const ULONGLONG muted = sim.changes[i + 1].at - sim.changes[i].at;
+            CHECK(muted >= Rule::kQuietMs && muted <= Rule::kQuietMs + Rule::kFellMs);
+        }
+        const ULONGLONG back = sim.changes.back().at;
+        CHECK(sim.echoes[0].first > back && sim.echoes[0].first - back <= Rule::kEchoMs);
     }
     CHECK(!sim.yield.yielding());
-    CHECK(sim.MutedMs(10000, 60000) == 0);
+    CHECK(sim.MutedMs(15000, 60000) == 0);
 }
 
 // A song that plays for ten seconds and stops: the track is muted while it plays and comes back
@@ -248,7 +251,7 @@ TEST(YieldFindsAListenerBesideARealProgram) {
     bool mutedForMusic = false;
     for (const Sim::Change &c : sim.changes) mutedForMusic = mutedForMusic || (c.yielding && c.at >= 30000 && c.pid == 11);
     CHECK(mutedForMusic);
-    CHECK(sim.MutedMs(20000, 30000) == 0);
+    CHECK(sim.MutedMs(22000, 30000) == 0);
 }
 
 // AnimeLogon's own programs never mute the track, whatever they play; each is reported once.
@@ -280,8 +283,7 @@ TEST(YieldForgetsAListenerWhenItsSessionEnds) {
 }
 
 // With the track silent -- paused with the screen -- a sound falling quiet after the mute and heard
-// again after the return says nothing about the track, and is not taken for an echo. Playing, the
-// same chance timing would be: the price of telling an echo within one mute.
+// again after the return says nothing about the track, and is not taken for an echo.
 TEST(YieldTellsNoEchoWhileTheTrackIsSilent) {
     Sim silent;
     silent.sounding = false;
@@ -289,9 +291,24 @@ TEST(YieldTellsNoEchoWhileTheTrackIsSilent) {
     silent.Run(15000);
     CHECK(silent.echoes.empty());
     CHECK(silent.Mutes() == 2);
+}
 
-    Sim playing;
-    playing.programs = {Plays(L"chat", 21, {{1000, 1300}, {4400, 5000}})};
-    playing.Run(15000);
-    CHECK(playing.echoes.size() == 1);
+// A chat program's chime that stops just after the track gave way to it and chimes again just after
+// the track came back meets both edges by chance. Once is not enough to leave it out for good: its
+// next message still mutes the track. Only the same chance twice in a row is taken for an echo -- the
+// price of finding a listener within two mutes.
+TEST(YieldDoesNotIgnoreAProgramForOneChanceMatch) {
+    Sim once;
+    once.programs = {Plays(L"chat", 21, {{1000, 1300}, {4400, 5000}, {20000, 20300}})};
+    once.Run(30000);
+    CHECK(once.echoes.empty());
+    CHECK(once.Mutes() == 3);
+    bool mutedLater = false;
+    for (const Sim::Change &c : once.changes) mutedLater = mutedLater || (c.yielding && c.at >= 20000 && c.pid == 21);
+    CHECK(mutedLater);
+
+    Sim twice;
+    twice.programs = {Plays(L"chat", 21, {{1000, 1300}, {4400, 5000}, {8000, 8400}})};
+    twice.Run(20000);
+    CHECK(twice.echoes.size() == 1);
 }

@@ -159,6 +159,10 @@ void Preview::Point(int x, int y, bool down) {
     if (s_) s_->engine.Point(x, y, down);
 }
 
+void Preview::SetSoundLevel(float level) {
+    if (s_) s_->engine.SetSoundLevel(level);
+}
+
 void Preview::SetParts(const std::vector<pluginipc::Part> &parts) {
     if (!s_) return;
     const bool same = parts.size() == s_->parts.size() &&
