@@ -182,10 +182,12 @@ A component with a background script, `<fetch>` sources, an interface script, Fe
 namespace or network addresses is developed with `alc dev` (or `parser dev`): it runs the scripts
 and the sources in AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen
 does, loads it again on every save, and has a panel for the store, the Feed modules, the namespace,
-every call, request and source, and the start-up screen. While it runs, `alc feed`, `alc call` and
-`alc listen` reach it from another terminal; run in a terminal of its own, it also takes them there
-typed without `alc`. Run in the background, as an agent runs it, it takes no commands: use the
-other terminal's. See Developing and debugging in
+every call, request and source, and the start-up screen. While it runs, another terminal gives it
+the session's commands: `alc dev feed`, `alc dev secret`, `alc dev call`, `alc dev listen`,
+`alc dev reload`, `alc dev shot` and `alc dev quit`; run in a terminal of its own, it also takes
+them there typed without `alc dev`. Run in the background, as an agent runs it, it takes no commands
+on its own terminal: use the other terminal's, and end it with `alc dev quit`. See Developing and
+debugging in
 [reference/format-2.md](reference/format-2.md).
 
 AnimeLogon itself checks the component when it is added and shows the reader's message, with its

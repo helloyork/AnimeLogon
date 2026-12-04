@@ -34,7 +34,7 @@ const std::map<std::wstring, std::wstring> kWritten = {
 };
 
 const wchar_t *kHelp =
-    L"Commands for this session, as alc has them for it, without \"alc\":\n"
+    L"Commands for this session, as alc dev takes them from another terminal, without \"alc dev\":\n"
     L"  feed get [<key>] | set <key> <json> | remove <key> | samples\n"
     L"                       Reads or fills in the component's Feed, as the Component data page does.\n"
     L"  secret <module> <value> | <module> --clear\n"
@@ -263,9 +263,9 @@ void Run::Do(const std::wstring &line, bool *quit) {
         json::Value r;
         if (Connected() && session_.Ask(L"shot", L"{\"out\":" + JsonString(out.wstring()) + L"}", &r) == kOk)
             console_->Print(L"The picture is in " + r[L"out"].Str() + L".");
-    } else if (command == L"alc") {
-        // alc's own command line typed here: the same command.
-        Do(line.substr(line.find(L"alc") + 3), quit);
+    } else if (command == L"alc" || (command == L"dev" && !args.empty())) {
+        // alc's own command line typed here (alc dev feed ...): the same command.
+        Do(line.substr(line.find(command) + command.size()), quit);
     } else {
         console_->Complain(L"There is no command \"" + command + L"\" here; help lists them.");
     }

@@ -1,6 +1,6 @@
 // The session alc dev runs for a project, reached through its pipe (parser/src/devpipe.h), and the
-// commands that work on it: alc feed, alc secret and alc call from another terminal, and the same
-// typed into alc dev's console (devconsole.h).
+// commands that work on it: alc dev feed, alc dev secret and alc dev call from another terminal, and
+// the same typed into alc dev's console (devconsole.h).
 #pragma once
 
 #include <windows.h>
@@ -55,16 +55,16 @@ private:
     int next_ = 0;
 };
 
-// alc feed, alc secret and alc call, given the arguments after the command's name: the exit code,
+// alc dev feed, secret and call, given the arguments after the command's name: the exit code,
 // what they print said through `out`. kUsage, having said nothing, when the arguments are not the
 // command's. `console`: typed into alc dev's console, where nothing is read from stdin ("-").
 int Feed(Session &s, const std::vector<std::wstring> &args, const Out &out, bool console);
 int Secret(Session &s, const std::vector<std::wstring> &args, const Out &out, bool console);
 int Call(Session &s, const std::vector<std::wstring> &args, const Out &out, bool console);
 
-// The request alc listen sends, for `listen <namespace> <event>`.
+// The request alc dev listen sends, for `listen <namespace> <event>`.
 std::wstring ListenParams(const std::wstring &space, const std::wstring &event);
-// What alc listen prints for one message from the session: the event's text, or with `json` all of
+// What alc dev listen prints for one message from the session: the event's text, or with `json` all of
 // it; and the event's name, when `event` is given. False for a message that is not an event.
 bool EventLine(const std::string &body, bool json, std::wstring *line, std::wstring *event = nullptr);
 

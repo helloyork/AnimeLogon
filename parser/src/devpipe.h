@@ -1,4 +1,4 @@
-// The development session's control pipe, by which alc (alc feed, alc call, alc listen, ...) reaches
+// The development session's control pipe, by which alc (alc dev feed, call, listen, ...) reaches
 // a session another terminal started: \\.\pipe\AnimeLogon.Dev.<the first 16 hexadecimal digits of the
 // SHA-256 of the folder's full path, in lowercase>. One session has a folder's name: a second
 // `parser dev` on the same folder finds it taken, asks the first to come to the front and ends.

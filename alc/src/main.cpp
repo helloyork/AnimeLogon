@@ -107,18 +107,23 @@ const Help kHelp[] = {
      L"Prints the <files> element of a plugin's plugin.xml: every file in its folder with its size and SHA-256, to paste in."},
     {L"dev", L"alc dev [<path>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>] [<setting>=<value>...]",
      L"Runs the component on the desktop as the lock screen does, with its scripts, and loads it again on every save. In a terminal it "
-     L"then takes feed, secret, call, listen, reload and shot typed without \"alc\" (help lists them there); quit or Ctrl+C ends it."},
+     L"then takes the session's commands (help lists them there); quit or Ctrl+C ends it. From another terminal, alc dev <command> "
+     L"gives one to the session running for the project there: feed, secret, call, listen, reload, shot or quit."},
+    // The session's commands, as alc dev takes them from another terminal: alc help dev lists them
+    // under alc dev, and they are not commands of their own.
+    {L"dev feed", L"alc dev feed get [<key>] | set <key> <json|-> | remove <key> | samples",
+     L"Reads or fills in the component's Feed, as the Component data page does."},
+    {L"dev secret", L"alc dev secret <module> <value|-> | --clear", L"Fills in a token for one of its modules, kept in .alc\\dev."},
+    {L"dev call", L"alc dev call <namespace> <action> [<text>|-]", L"Calls one of its actions and prints the answer."},
+    {L"dev listen", L"alc dev listen <namespace> <event> [--once]", L"Prints each such event it sends, until Ctrl+C (or the first, --once)."},
+    {L"dev reload", L"alc dev reload", L"Loads it again, as saving a file does."},
+    {L"dev shot", L"alc dev shot [<out.png>]", L"Saves what its window shows (.alc\\build\\shot.png by default)."},
+    {L"dev quit", L"alc dev quit", L"Ends the session, as closing its window does: its scripts get their on_stop."},
     {L"shot", L"alc shot [<path>] [-o <out.png>] [--seconds <n>] [--wait <n>] [--store <file.json>] and the options of dev",
      L"Runs the component unseen for a few seconds (3, or --seconds), and up to --wait more (15) until each <fetch>'s first request has "
      L"ended, then saves what it shows (.alc\\build\\shot.png by default)."},
     {L"app", L"alc app [<path>] [--app <animelogon.exe>]",
      L"Packs the project and opens it in the AnimeLogon app's sandbox (.alc\\app), as a person would import it."},
-    {L"feed", L"alc feed get [<key>] | set <key> <json|-> | remove <key> | samples",
-     L"Reads or fills in the Feed of the component alc dev is running, as the Component data page does (from another terminal; alc dev "
-     L"takes the same typed without \"alc\")."},
-    {L"secret", L"alc secret <module> <value|-> | --clear", L"Fills in a token for the component alc dev is running, kept in .alc\\dev."},
-    {L"call", L"alc call <namespace> <action> [<text>|-]", L"Calls an action of the component alc dev is running and prints its answer."},
-    {L"listen", L"alc listen <namespace> <event> [--once]", L"Prints each event the component alc dev is running sends."},
     {L"builtin", L"alc builtin [<id>]", L"Lists the built-in components, or prints one's component.alc to start from."},
     {L"schema", L"alc schema", L"Prints, as JSON, what the installed AnimeLogon's formats take, for editors."},
     {L"lsp", L"alc lsp",
@@ -130,12 +135,22 @@ const Help kHelp[] = {
      L"or the ALC_MIRROR environment variable)."},
 };
 
+// A command under another (alc dev feed): listed only in its own command's help.
+bool Under(const Help &h) { return wcschr(h.command, L' ') != nullptr; }
+
 int ShowHelp(const std::wstring &command) {
     for (const Help &h : kHelp)
         if (command == h.command) {
             Print(L"usage: " + std::wstring(h.usage));
             Print(L"");
             Print(h.about);
+            bool first = true;
+            for (const Help &sub : kHelp)
+                if (Under(sub) && std::wstring(sub.command).rfind(command + L" ", 0) == 0) {
+                    if (first) Print(L"");
+                    first = false;
+                    Print(Format(L"  %s\n      %s", sub.usage, sub.about));
+                }
             return kOk;
         }
     if (!command.empty()) {
@@ -144,7 +159,8 @@ int ShowHelp(const std::wstring &command) {
     }
     Print(L"alc " ALC_VERSION L": develop AnimeLogon components, theme packages and plugins.");
     Print(L"");
-    for (const Help &h : kHelp) Print(Format(L"  %-12s %s", h.command, h.about));
+    for (const Help &h : kHelp)
+        if (!Under(h)) Print(Format(L"  %-12s %s", h.command, h.about));
     Print(L"");
     Print(L"alc help <command> says more. Every command can be given --parser <parser.exe>; alc uses the installed AnimeLogon's otherwise.");
     Print(L"First steps: alc info, then alc new my-component.");
@@ -288,7 +304,11 @@ int FilesCommand(Args a) {
     return Pass(link, L"files", args);
 }
 
+int DevSessionCommand(const Args &a);
+bool IsSessionCommand(const Args &a);
+
 int DevCommand(Args a, bool shot) {
+    if (!shot && IsSessionCommand(a)) return DevSessionCommand(a);
     const std::wstring out = shot ? Take(&a.rest, L"-o") : L"";
     const Project p = ProjectOf(&a.rest);
     if (!NeedProject(p)) return kRefused;
@@ -351,22 +371,20 @@ int AppCommand(Args a) {
 
 const Out kOut = {Print, Complain};
 
-// alc feed, secret and call from another terminal: the session alc dev runs for the project here.
-int SessionCommand(const Args &a, const wchar_t *command, int (*run)(Session &, const std::vector<std::wstring> &, const Out &, bool)) {
-    if (a.rest.empty()) return ShowHelp(command), kUsage;
-    Session s;
-    if (!s.Open(FindProject(fs::current_path()).root, kOut)) return kRefused;
-    const int code = run(s, a.rest, kOut, false);
-    if (code == kUsage) ShowHelp(command);
-    return code;
+// Whether alc dev's first argument names one of the session's commands rather than a project's path
+// (a folder called so is given as .\feed).
+bool IsSessionCommand(const Args &a) {
+    static const wchar_t *const kNames[] = {L"feed", L"secret", L"call", L"listen", L"reload", L"shot", L"quit"};
+    if (a.rest.empty()) return false;
+    for (const wchar_t *name : kNames)
+        if (a.rest[0] == name) return true;
+    return false;
 }
 
-int ListenCommand(Args a) {
-    const bool once = TakeFlag(&a.rest, L"--once");
-    if (a.rest.size() != 2) return ShowHelp(L"listen"), kUsage;
-    Session s;
-    if (!s.Open(FindProject(fs::current_path()).root, kOut)) return kRefused;
-    if (int code = s.Ask(L"listen", ListenParams(a.rest[0], a.rest[1])); code != kOk) return code;
+int Listen(Session &s, std::vector<std::wstring> args, bool json) {
+    const bool once = TakeFlag(&args, L"--once");
+    if (args.size() != 2) return kUsage;
+    if (int code = s.Ask(L"listen", ListenParams(args[0], args[1])); code != kOk) return code;
     for (;;) {
         std::string body;
         if (!s.client().Receive(&body, INFINITE)) {
@@ -374,11 +392,47 @@ int ListenCommand(Args a) {
             return kOk;
         }
         std::wstring line;
-        if (!EventLine(body, a.json, &line)) continue;
+        if (!EventLine(body, json, &line)) continue;
         Print(line);
         std::fflush(stdout);
         if (once) return kOk;
     }
+}
+
+// alc dev <command> from another terminal: the session's commands, as its console takes them, given
+// to the session alc dev runs for the project here.
+int DevSessionCommand(const Args &a) {
+    const std::wstring command = a.rest[0];
+    const std::vector<std::wstring> args(a.rest.begin() + 1, a.rest.end());
+    const std::wstring help = L"dev " + command;
+    const bool bare = command == L"reload" || command == L"quit";
+    if ((bare && !args.empty()) || (command == L"shot" && args.size() > 1) || (!bare && command != L"shot" && args.empty()))
+        return ShowHelp(help), kUsage;
+    const fs::path root = FindProject(fs::current_path()).root;
+    Session s;
+    if (!s.Open(root, kOut)) return kRefused;
+    int code = kOk;
+    if (command == L"feed") {
+        code = Feed(s, args, kOut, false);
+    } else if (command == L"secret") {
+        code = Secret(s, args, kOut, false);
+    } else if (command == L"call") {
+        code = Call(s, args, kOut, false);
+    } else if (command == L"listen") {
+        code = Listen(s, args, a.json);
+    } else if (command == L"reload") {
+        code = s.Ask(L"reload", L"{}");
+    } else if (command == L"shot") {
+        const fs::path out = args.empty() ? WorkFolder(root, L"build") / L"shot.png" : fs::absolute(args[0]);
+        json::Value r;
+        code = s.Ask(L"shot", L"{\"out\":" + JsonString(out.wstring()) + L"}", &r);
+        if (code == kOk) Print(L"The picture is in " + r[L"out"].Str() + L".");
+    } else {
+        json::Value ignored;
+        code = s.Ask(L"close", L"{}", &ignored);
+    }
+    if (code == kUsage) ShowHelp(help);
+    return code;
 }
 
 // --- info and version ---------------------------------------------------------------------------
@@ -459,7 +513,11 @@ int wmain(int argc, wchar_t **argv) {
     a.command = all[0];
     a.rest.assign(all.begin() + 1, all.end());
     const std::wstring &c = a.command;
-    if (c == L"help" || c == L"--help" || c == L"-h") return ShowHelp(a.rest.empty() ? L"" : a.rest[0]);
+    if (c == L"help" || c == L"--help" || c == L"-h") {
+        std::wstring command;  // alc help dev feed: the command under alc dev
+        for (const std::wstring &word : a.rest) command += (command.empty() ? L"" : L" ") + word;
+        return ShowHelp(command);
+    }
     if (c == L"--version" || c == L"version") return Version(a);
     if (c == L"info") return Info(a);
     if (c == L"new") return NewCommand(a);
@@ -469,10 +527,6 @@ int wmain(int argc, wchar_t **argv) {
     if (c == L"dev") return DevCommand(a, false);
     if (c == L"shot") return DevCommand(a, true);
     if (c == L"app") return AppCommand(a);
-    if (c == L"feed") return SessionCommand(a, L"feed", Feed);
-    if (c == L"secret") return SessionCommand(a, L"secret", Secret);
-    if (c == L"call") return SessionCommand(a, L"call", Call);
-    if (c == L"listen") return ListenCommand(a);
     if (c == L"update") {
         const std::wstring mirror = Take(&a.rest, L"--mirror");
         if (!a.rest.empty()) return ShowHelp(L"update"), kUsage;

@@ -102,7 +102,7 @@ alc check    # 按导入的规则检查
 alc pack     # 生成 .alc\build\my-clock.alcomp
 ```
 
-`alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；它所在的终端可以直接输入会话命令（`feed`、`secret`、`call`、`listen`、`reload`、`shot`，`help` 列出全部），另一个终端也可以用 `alc feed`、`alc call`、`alc listen` 操作它。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
+`alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；它所在的终端可以直接输入会话命令（`feed`、`secret`、`call`、`listen`、`reload`、`shot`、`quit`，`help` 列出全部），另一个终端用 `alc dev feed`、`alc dev call` 等形式给它同样的命令。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
 
 连不上 GitHub 时，把 `ALC_MIRROR` 设为 `alc-latest` 这个 release 的镜像地址（见 [alc/README.md](alc/README.md#installing-and-updating)）。
 
