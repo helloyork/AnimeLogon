@@ -1,0 +1,11 @@
+# What a VSIX leaves out: the sources, the tests and the tools that build it. It holds package.json,
+# the README, LICENSE, icon.png, out/ (without its tests), the grammar, the snippets, the language
+# configuration and, in a release's VSIX, bin/alc.exe.
+src/**
+out/test/**
+scripts/**
+node_modules/**
+tsconfig.json
+.gitignore
+.vscodeignore
+*.vsix

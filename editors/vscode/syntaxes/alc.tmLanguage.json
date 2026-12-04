@@ -1,0 +1,309 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "AnimeLogon Component",
+  "scopeName": "source.alc",
+  "comment": "component.alc and the .alc files it imports: HTML-like elements, {expressions} and {#if}/{#each}/{#key} blocks written in Lua's expression syntax, directives such as style:color={...} and on:click={...}, CSS in <style> and Lua in <script>.",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#script" },
+    { "include": "#style" },
+    { "include": "#block" },
+    { "include": "#expression" },
+    { "include": "#tag-end" },
+    { "include": "#tag-start" },
+    { "include": "#entity" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.block.alc",
+      "begin": "<!--",
+      "end": "-->",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.alc" } },
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.end.alc" } }
+    },
+    "entity": {
+      "patterns": [
+        {
+          "name": "constant.character.entity.alc",
+          "match": "(&)(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+)(;)",
+          "captures": {
+            "1": { "name": "punctuation.definition.entity.alc" },
+            "2": { "name": "punctuation.definition.entity.alc" }
+          }
+        }
+      ]
+    },
+    "script": {
+      "comment": "<script lang=\"lua\"> and <script lang=\"lua\" context=\"service\">: Lua up to </script>.",
+      "begin": "(<)(script)(?=[\\s>/]|$)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "name": "entity.name.tag.alc" }
+      },
+      "end": "(</)(script)\\s*(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "name": "entity.name.tag.alc" },
+        "3": { "name": "punctuation.definition.tag.end.alc" }
+      },
+      "name": "meta.element.script.alc",
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": { "1": { "name": "punctuation.definition.tag.end.alc" } },
+          "end": "(?=</script\\s*>)",
+          "contentName": "meta.embedded.block.lua source.lua",
+          "patterns": [{ "include": "source.lua" }]
+        },
+        { "include": "#attributes" }
+      ]
+    },
+    "style": {
+      "comment": "<style>: CSS up to </style>.",
+      "begin": "(<)(style)(?=[\\s>/]|$)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "name": "entity.name.tag.alc" }
+      },
+      "end": "(</)(style)\\s*(>)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "name": "entity.name.tag.alc" },
+        "3": { "name": "punctuation.definition.tag.end.alc" }
+      },
+      "name": "meta.element.style.alc",
+      "patterns": [
+        {
+          "begin": "(>)",
+          "beginCaptures": { "1": { "name": "punctuation.definition.tag.end.alc" } },
+          "end": "(?=</style\\s*>)",
+          "contentName": "meta.embedded.block.css source.css",
+          "patterns": [{ "include": "source.css" }]
+        },
+        { "include": "#attributes" }
+      ]
+    },
+    "tag-start": {
+      "begin": "(<)([A-Za-z][A-Za-z0-9_.-]*)(?=[\\s>/]|$)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "patterns": [{ "include": "#tag-name" }] }
+      },
+      "end": "(/?>)",
+      "endCaptures": { "1": { "name": "punctuation.definition.tag.end.alc" } },
+      "name": "meta.tag.start.alc",
+      "patterns": [{ "include": "#attributes" }]
+    },
+    "tag-end": {
+      "match": "(</)([A-Za-z][A-Za-z0-9_.-]*)\\s*(>)",
+      "captures": {
+        "1": { "name": "punctuation.definition.tag.begin.alc" },
+        "2": { "patterns": [{ "include": "#tag-name" }] },
+        "3": { "name": "punctuation.definition.tag.end.alc" }
+      },
+      "name": "meta.tag.end.alc"
+    },
+    "tag-name": {
+      "patterns": [
+        {
+          "comment": "The declarations a component makes at the top of the file.",
+          "match": "(?<![\\w.-])(?:meta|settings|feed|store|var|permissions|fetch|namespace|signal|import|strings|properties)(?![\\w.-])",
+          "name": "entity.name.tag.declaration.alc"
+        },
+        { "match": "[A-Za-z][A-Za-z0-9_.-]*", "name": "entity.name.tag.alc" }
+      ]
+    },
+    "attributes": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#directive" },
+        { "include": "#attribute" },
+        { "include": "#attribute-value" }
+      ]
+    },
+    "directive": {
+      "comment": "on:click={...}, style:color={...}, class:done={...}, bind:value={...}, in:rise={...}, out:zoom, transition:fade.",
+      "match": "(?<![\\w:-])(on|style|class|bind|in|out|transition|animate|use)(:)([A-Za-z_][A-Za-z0-9_-]*)",
+      "captures": {
+        "1": { "name": "keyword.control.directive.alc" },
+        "2": { "name": "punctuation.separator.directive.alc" },
+        "3": { "name": "entity.other.attribute-name.alc" }
+      }
+    },
+    "attribute": {
+      "match": "(?<![\\w:-])[A-Za-z_][A-Za-z0-9_.:-]*",
+      "name": "entity.other.attribute-name.alc"
+    },
+    "attribute-value": {
+      "patterns": [
+        { "match": "=", "name": "punctuation.separator.key-value.alc" },
+        {
+          "name": "string.quoted.double.alc",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.alc" } },
+          "patterns": [{ "include": "#expression" }, { "include": "#entity" }]
+        },
+        {
+          "name": "string.quoted.single.alc",
+          "begin": "'",
+          "end": "'",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.alc" } },
+          "patterns": [{ "include": "#expression" }, { "include": "#entity" }]
+        },
+        { "include": "#expression" }
+      ]
+    },
+    "block": {
+      "patterns": [
+        {
+          "comment": "{#if ...}, {#each list as item, i}, {#key ...}",
+          "begin": "(\\{)\\s*(#)(if|each|key)\\b",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.embedded.begin.alc" },
+            "2": { "name": "keyword.control.block.alc" },
+            "3": { "name": "keyword.control.block.alc" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.alc" } },
+          "name": "meta.block.start.alc",
+          "patterns": [
+            { "match": "\\bas\\b", "name": "keyword.control.as.alc" },
+            { "include": "#expression-content" }
+          ]
+        },
+        {
+          "comment": "{:else} and {:else if ...}",
+          "begin": "(\\{)\\s*(:)(else)(?:\\s+(if)\\b)?",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.embedded.begin.alc" },
+            "2": { "name": "keyword.control.block.alc" },
+            "3": { "name": "keyword.control.block.alc" },
+            "4": { "name": "keyword.control.block.alc" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.alc" } },
+          "name": "meta.block.continue.alc",
+          "patterns": [{ "include": "#expression-content" }]
+        },
+        {
+          "comment": "{/if}, {/each}, {/key}",
+          "match": "(\\{)\\s*(/)(if|each|key)\\s*(\\})",
+          "captures": {
+            "1": { "name": "punctuation.section.embedded.begin.alc" },
+            "2": { "name": "keyword.control.block.alc" },
+            "3": { "name": "keyword.control.block.alc" },
+            "4": { "name": "punctuation.section.embedded.end.alc" }
+          },
+          "name": "meta.block.end.alc"
+        },
+        {
+          "comment": "{@const name = expression}",
+          "begin": "(\\{)\\s*(@)(const)\\b\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.embedded.begin.alc" },
+            "2": { "name": "keyword.control.block.alc" },
+            "3": { "name": "storage.type.const.alc" },
+            "4": { "name": "variable.other.constant.alc" }
+          },
+          "end": "\\}",
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.alc" } },
+          "name": "meta.block.const.alc",
+          "patterns": [{ "include": "#expression-content" }]
+        }
+      ]
+    },
+    "expression": {
+      "comment": "{...}: an expression in Lua's syntax, worked out each time the component is drawn.",
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.alc" } },
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.alc" } },
+      "name": "meta.embedded.expression.alc",
+      "patterns": [{ "include": "#expression-content" }]
+    },
+    "expression-content": {
+      "patterns": [
+        { "include": "#lua-string" },
+        {
+          "comment": "A table constructor, {1, 2, x = 3}: braces nest.",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.table.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.section.table.end.alc" } },
+          "patterns": [{ "include": "#expression-content" }]
+        },
+        {
+          "match": "\\b(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\\.[0-9]*)?(?:[eE][+-]?[0-9]+)?|\\.[0-9]+(?:[eE][+-]?[0-9]+)?)\\b",
+          "name": "constant.numeric.alc"
+        },
+        { "match": "\\b(?:true|false|nil)\\b", "name": "constant.language.alc" },
+        { "match": "\\b(?:and|or|not)\\b", "name": "keyword.operator.logical.alc" },
+        {
+          "comment": "The built-in objects a format 2 component reads.",
+          "match": "\\b(?:Time|Battery|Power|Media|Session|User|Settings|Component|System|Network|Keyboard|Wallpaper|Panel|Screen|Theme|Store|Feed|Private|Service|Notifications|Calendar|Focus|Fetch|Secret|Signals|Events|Instances|Pointer|Locale)\\b",
+          "name": "support.class.builtin.alc"
+        },
+        {
+          "comment": "The functions an expression may call.",
+          "match": "(?<![\\w.])(?:math\\.(?:floor|ceil|abs|min|max|sqrt|sin|cos|atan)|string\\.format|round|clamp|lerp|upper|lower|sub|len|tostring|tonumber|days|t|tween|spring)\\b(?=\\s*\\()|(?<![\\w.])math\\.(?:pi|huge)\\b",
+          "name": "support.function.builtin.alc"
+        },
+        {
+          "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": { "1": { "name": "entity.name.function.alc" } }
+        },
+        {
+          "match": "(\\.|:)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "punctuation.accessor.alc" },
+            "2": { "name": "entity.name.function.member.alc" }
+          }
+        },
+        {
+          "match": "(\\.)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "punctuation.accessor.alc" },
+            "2": { "name": "variable.other.property.alc" }
+          }
+        },
+        { "match": "\\.\\.|==|~=|<=|>=|//|[-+*/%^#<>]", "name": "keyword.operator.alc" },
+        { "match": "=", "name": "keyword.operator.assignment.alc" },
+        { "match": "[A-Za-z_][A-Za-z0-9_]*", "name": "variable.other.alc" }
+      ]
+    },
+    "lua-string": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.alc",
+          "begin": "\"",
+          "end": "\"|$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.alc" } },
+          "patterns": [{ "include": "#lua-escape" }]
+        },
+        {
+          "name": "string.quoted.single.alc",
+          "begin": "'",
+          "end": "'|$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.alc" } },
+          "patterns": [{ "include": "#lua-escape" }]
+        },
+        {
+          "name": "string.quoted.other.multiline.alc",
+          "begin": "\\[(=*)\\[",
+          "end": "\\]\\1\\]",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.alc" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.alc" } }
+        }
+      ]
+    },
+    "lua-escape": {
+      "match": "\\\\(?:u\\{[0-9A-Fa-f]+\\}|x[0-9A-Fa-f]{2}|[0-9]{1,3}|z|.)",
+      "name": "constant.character.escape.alc"
+    }
+  }
+}

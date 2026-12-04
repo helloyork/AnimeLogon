@@ -1,0 +1,187 @@
+{
+  "Component": {
+    "prefix": ["component", "new"],
+    "description": "A whole component: meta, a setting, a panel and its style",
+    "body": [
+      "<meta format=\"2\" name=\"${1:My component}\" author=\"${2:Your name}\" category=\"${3|text,time,weather,media,tasks,system,picture,control|}\"/>",
+      "",
+      "<settings>",
+      "  <color id=\"ink\" label=\"Colour\" default=\"#FFFFFF\"/>",
+      "</settings>",
+      "",
+      "<div anchor=\"${4|top-left,top,top-right,left,center,right,bottom-left,bottom,bottom-right|}\" size=\"${5:5}\" class=\"${6:panel}\" style:color={Settings.ink}>",
+      "  <p>${0:Hello}</p>",
+      "</div>",
+      "",
+      "<style>",
+      "  .${6:panel} { font-weight: 600; }",
+      "</style>"
+    ]
+  },
+  "meta": {
+    "prefix": "meta",
+    "description": "<meta>: the format, the component's name, author and category; always first",
+    "body": "<meta format=\"2\" name=\"${1:My component}\" author=\"${2:Your name}\" category=\"${3|text,time,weather,media,tasks,system,picture,control|}\"/>$0"
+  },
+  "settings": {
+    "prefix": "settings",
+    "description": "<settings>: what each placement can adjust in the theme editor",
+    "body": ["<settings>", "  $0", "</settings>"]
+  },
+  "toggle setting": {
+    "prefix": "toggle",
+    "description": "A switch: true or false",
+    "body": "<toggle id=\"${1:id}\" label=\"${2:Label}\" default=\"${3|true,false|}\"/>$0"
+  },
+  "number setting": {
+    "prefix": "number",
+    "description": "A number between min and max",
+    "body": "<number id=\"${1:id}\" label=\"${2:Label}\" default=\"${3:1}\" min=\"${4:0}\" max=\"${5:10}\" step=\"${6:1}\"/>$0"
+  },
+  "color setting": {
+    "prefix": "color",
+    "description": "A colour: \"#RRGGBB\" or \"#RRGGBBAA\"",
+    "body": "<color id=\"${1:ink}\" label=\"${2:Colour}\" default=\"${3:#FFFFFF}\"/>$0"
+  },
+  "text setting": {
+    "prefix": "text",
+    "description": "Words of at most max characters",
+    "body": "<text id=\"${1:words}\" label=\"${2:Words}\" default=\"${3:Hello}\" max=\"${4:60}\"/>$0"
+  },
+  "choice setting": {
+    "prefix": "choice",
+    "description": "One option of several",
+    "body": [
+      "<choice id=\"${1:look}\" label=\"${2:Style}\" default=\"${3:one}\">",
+      "  <option value=\"${3:one}\" label=\"${4:One}\"/>",
+      "  <option value=\"${5:two}\" label=\"${6:Two}\"/>",
+      "</choice>$0"
+    ]
+  },
+  "font setting": {
+    "prefix": "font",
+    "description": "A font family, \"\" for the default",
+    "body": "<font id=\"${1:font}\" label=\"${2:Font}\"/>$0"
+  },
+  "place setting": {
+    "prefix": "place",
+    "description": "A place: {lat, lon, id, name, names, tz}",
+    "body": "<place id=\"${1:where}\" label=\"${2:Place}\" default=\"${3:31.23,121.47}\"/>$0"
+  },
+  "date setting": {
+    "prefix": "date",
+    "description": "A date, \"YYYY-MM-DD\"",
+    "body": "<date id=\"${1:day}\" label=\"${2:Date}\" default=\"${3:2027-01-01}\"/>$0"
+  },
+  "group of settings": {
+    "prefix": "group",
+    "description": "A card of settings, read as Settings.<group>.<id>",
+    "body": ["<group id=\"${1:content}\" label=\"${2:Content}\">", "  $0", "</group>"]
+  },
+  "feed": {
+    "prefix": "feed",
+    "description": "<feed>: data the person fills in on the Component data page",
+    "body": [
+      "<feed>",
+      "  <list id=\"${1:tasks}\" label=\"${2:Tasks}\" max=\"${3:100}\">",
+      "    <text id=\"${4:title}\" label=\"${5:Task}\" max=\"200\" required=\"true\"/>",
+      "    <toggle id=\"${6:done}\" label=\"${7:Done}\"/>",
+      "  </list>",
+      "</feed>$0"
+    ]
+  },
+  "store": {
+    "prefix": "store",
+    "description": "<store>: data the component keeps for itself",
+    "body": ["<store>", "  <number id=\"${1:count}\" default=\"${2:0}\"/>$0", "</store>"]
+  },
+  "var": {
+    "prefix": "var",
+    "description": "<var>: each placement's variables",
+    "body": ["<var>", "  $0", "</var>"]
+  },
+  "permissions": {
+    "prefix": ["permissions", "http"],
+    "description": "<permissions>: an address the component may reach",
+    "body": [
+      "<permissions>",
+      "  <http url=\"${1:https://api.example.com/v1/*}\" description=\"${2:What the component reads there}\"/>",
+      "</permissions>$0"
+    ]
+  },
+  "fetch": {
+    "prefix": "fetch",
+    "description": "<fetch>: data fetched from the network on a schedule, without a script",
+    "body": "<fetch id=\"${1:wx}\" type=\"${2|json,text,xml,rss,ics,image|}\" every=\"${3:30m}\" url=\"${4:https://}\"/>$0"
+  },
+  "import": {
+    "prefix": "import",
+    "description": "<import>: another .alc file of the component's folder, read in its place",
+    "body": "<import file=\"${1:part}.alc\"/>$0"
+  },
+  "panel": {
+    "prefix": ["div", "panel"],
+    "description": "A panel: a <div> at the top of the markup",
+    "body": [
+      "<div anchor=\"${1|top-left,top,top-right,left,center,right,bottom-left,bottom,bottom-right|}\" size=\"${2:5}\" class=\"${3:panel}\">",
+      "  $0",
+      "</div>"
+    ]
+  },
+  "if": {
+    "prefix": ["if", "#if"],
+    "description": "{#if}: shown while the condition holds",
+    "body": ["{#if ${1:condition}}", "  $0", "{/if}"]
+  },
+  "if else": {
+    "prefix": ["ifelse", "#ifelse"],
+    "description": "{#if} with {:else}",
+    "body": ["{#if ${1:condition}}", "  $2", "{:else}", "  $0", "{/if}"]
+  },
+  "else if": {
+    "prefix": [":elseif", "elseif"],
+    "description": "{:else if}: another branch of an {#if}",
+    "body": "{:else if ${1:condition}}$0"
+  },
+  "each": {
+    "prefix": ["each", "#each"],
+    "description": "{#each}: repeated for each item of a list, positions from 1",
+    "body": ["{#each ${1:Feed.tasks} as ${2:item}, ${3:i}}", "  $0", "{:else}", "  <p>${4:Nothing yet}</p>", "{/each}"]
+  },
+  "key": {
+    "prefix": ["key", "#key"],
+    "description": "{#key}: what it holds counts as new each time the value changes",
+    "body": ["{#key ${1:Time.minute}}", "  $0", "{/key}"]
+  },
+  "const": {
+    "prefix": ["const", "@const"],
+    "description": "{@const}: names a value for what follows in the same block",
+    "body": "{@const ${1:name} = ${2:expression}}$0"
+  },
+  "button": {
+    "prefix": "button",
+    "description": "A button that calls an action when pressed",
+    "body": ["<button class=\"${1:button}\" on:click={${2:Service.press()}}>", "  $0", "</button>"]
+  },
+  "style": {
+    "prefix": "style",
+    "description": "<style>: the component's CSS",
+    "body": ["<style>", "  $0", "</style>"]
+  },
+  "interface script": {
+    "prefix": ["script", "script-lua"],
+    "description": "<script lang=\"lua\">: the interface script, run with the markup on the lock screen",
+    "body": ["<script lang=\"lua\">", "  $0", "</script>"]
+  },
+  "background script": {
+    "prefix": ["service", "script-service"],
+    "description": "<script lang=\"lua\" context=\"service\">: the background script",
+    "body": [
+      "<script lang=\"lua\" context=\"service\">",
+      "  function Service.${1:press}()",
+      "    $0",
+      "  end",
+      "</script>"
+    ]
+  }
+}
