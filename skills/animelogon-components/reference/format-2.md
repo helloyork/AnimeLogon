@@ -3095,6 +3095,7 @@ alc is the command line for developing components and theme packages. It knows n
 irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it
 alc update                                                   # bring it up to the newest version
 alc info                                                     # the AnimeLogon, parser and WebView2 it found
+alc lsp                                                      # the language server, for an editor (AnimeLogon 1.2 on)
 alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
 cd my-clock
 alc dev                                                      # see parser dev below; type help in it for its commands

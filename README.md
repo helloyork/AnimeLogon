@@ -233,12 +233,13 @@ version of the protocol alc agreed with `parser hello` ([alcprotocol.h](common/i
 
 | Command | Description |
 |---|---|
-| `hello` | The protocol versions it speaks, the AnimeLogon it belongs to, the formats it reads (`formats.plugin`, the plug-in contract, only from a parser that reads plug-ins: 1.1.0's does not). |
-| `check <path>...` | Checks a component (`.xml`; a folder, `component.alc` or `.alcomp`), a theme package (a folder, `theme.xml` or `.altheme`) or a plug-in (a folder, `plugin.xml` or `.alplugin`) as the import does. In a folder, what begins with a dot is passed over. Each diagnostic has a severity, a file and a line. |
+| `hello` | The protocol versions it speaks, the AnimeLogon it belongs to, the formats it reads (`formats.plugin`, the plug-in contract, only from a parser that reads plug-ins: 1.1.0's does not), and `"lsp": true` from a parser with a language server. |
+| `check <path>...` | Checks a component (`.xml`; a folder, `component.alc` or `.alcomp`), a theme package (a folder, `theme.xml` or `.altheme`) or a plug-in (a folder, `plugin.xml` or `.alplugin`) as the import does. In a folder, what begins with a dot is passed over. Each diagnostic has a severity, a file and a line; where `component.alc` does not read, a column too. |
 | `pack <folder> <out>` | Checks a component's, a theme package's or a plug-in's folder and packs it into an `.alcomp`, `.altheme` or `.alplugin`; the same folder always gives the same bytes. |
 | `files <folder>` | The `<files>` element of a plug-in's `plugin.xml`: every file in its folder but `plugin.xml`, with its size and SHA-256. |
 | `dev <folder> [--scratch <dir>] ...` | A development session: a window with the component as the lock screen draws it and a panel, its scripts in the lock screen's sandboxes, its work kept in `<folder>\.alc\dev`. One session a folder; others reach it through the pipe `\\.\pipe\AnimeLogon.Dev.<first 16 hex digits of the SHA-256 of the folder's full path, lowercase>`, which only its user can open, with JSON-RPC 2.0 messages framed as the Language Server Protocol frames them. |
 | `shot <folder> <out.png> [--seconds <n>] [--wait <n>] ...` | The same session unseen for a few seconds, then a picture of it; a component with `<fetch>`es is given up to `--wait` seconds more (15) for the first request of each to end. |
+| `lsp` | A language server on stdin and stdout (the Language Server Protocol): problems in a component as it is typed, completion, hover descriptions from the component reference, definitions and an outline. `alc lsp` starts it for an editor. |
 | `builtin [<id> \| --check]`, `templates`, `template <name> <folder>`, `schema`, `reference [--css] [--check] <file>` | The built-in components' sources, the templates a new project starts from, what the formats take as JSON, and the component skill's generated references. |
 
 Exit codes: `0` done, `1` refused (and what is said), `2` arguments not recognized, `4` the protocol version is not one it speaks.
