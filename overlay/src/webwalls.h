@@ -110,6 +110,7 @@ private:
         unsigned frames = 0;
         int fps = -1;
         bool paused = false;
+        bool frozen = false;  // its processes are suspended (web::Host::Tend), as last logged
         bool inside = false;  // the pointer was last over it
     };
     // Where a display's picture of a run is.

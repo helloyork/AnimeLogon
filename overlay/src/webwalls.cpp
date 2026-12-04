@@ -117,6 +117,7 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale, const std:
         r.frames = 0;
         r.fps = -1;
         r.paused = false;
+        r.frozen = false;
         r.inside = false;
         r.sight = web::Sight();
         const ULONGLONG began = GetTickCount64();
@@ -172,6 +173,10 @@ bool WebWalls::Tick(bool draw, int fps) {
             r.paused = hold;
         }
         r.host->Tend(now);
+        if (r.host->Frozen() != r.frozen) {
+            r.frozen = !r.frozen;
+            ALOG(r.frozen ? L"web: %s is frozen while it is held" : L"web: %s goes on", r.id.c_str());
+        }
         if (!hold && cap != r.fps) {
             r.host->SetFps(cap);
             r.fps = cap;
