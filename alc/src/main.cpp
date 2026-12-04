@@ -121,8 +121,9 @@ const Help kHelp[] = {
      L"Prints the <files> element of a plugin's plugin.xml: every file in its folder with its size and SHA-256, to paste in."},
     {L"dev", L"alc dev [<path>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>] [<setting>=<value>...]",
      L"Runs the component on the desktop as the lock screen does, with its scripts, and loads it again on every save. Ctrl+C ends it."},
-    {L"shot", L"alc shot [<path>] [-o <out.png>] [--seconds <n>] [--store <file.json>] and the options of dev",
-     L"Runs the component unseen for a few seconds and saves what it shows (.alc\\build\\shot.png by default)."},
+    {L"shot", L"alc shot [<path>] [-o <out.png>] [--seconds <n>] [--wait <n>] [--store <file.json>] and the options of dev",
+     L"Runs the component unseen for a few seconds (3, or --seconds), and up to --wait more (15) until each <fetch>'s first request has "
+     L"ended, then saves what it shows (.alc\\build\\shot.png by default)."},
     {L"app", L"alc app [<path>]", L"Packs the project and opens it in the AnimeLogon app's sandbox (.alc\\app), as a person would import it."},
     {L"feed", L"alc feed get [<key>] | set <key> <json|-> | remove <key> | samples",
      L"Reads or fills in the Feed of the component alc dev is running, as the Component data page does."},

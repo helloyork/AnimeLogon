@@ -550,6 +550,10 @@ TEST(DevSessionRunsItsFetchesAndDrawsTheirPictures) {
         const expr::Value kept = entry(L"wx");
         CHECK(kept.table() && kept.table()->Field(L"updated").number() > 0 && kept.table()->Field(L"checked").number() > 0);
         CHECK(b.host->PlacementKeys().size() == 1);
+        // What a picture of it waits for: the first request of each <fetch>, both ended now.
+        std::vector<std::wstring> waiting;
+        double since = -1;
+        CHECK(b.host->FirstFetchesDone(&waiting, &since) && waiting.empty() && since >= 0 && since < 60);
         // The picture, kept in the tool's folder with the service's reader, and drawn from there.
         size_t count = 0;
         uint64_t pixels = 0;
@@ -579,7 +583,10 @@ TEST(DevSessionRunsItsFetchesAndDrawsTheirPictures) {
         // Another value of the setting: its own entry, which this placement now shows.
         std::wstring why;
         CHECK(b.host->SetValue(L"city", L"b", &why));
+        // Its address names the setting: the first request at the new address is waited for again.
+        CHECK(!b.host->FirstFetchesDone(&waiting, &since) && waiting == std::vector<std::wstring>{L"wx"});
         CHECK(b.Until([&] { return temp() == 22; }));
+        CHECK(b.Until([&] { return b.host->FirstFetchesDone(&waiting, &since); }));
         const expr::Value both = b.Store(L"wx");
         CHECK(both.table() && both.table()->fields.size() == 2);
         drawn = drawnWith(shown);
