@@ -370,7 +370,7 @@ private:
     int gesture_ = 0;
 };
 
-// The pictures for <picture> settings this window took out of the library (D249: one that no theme or
+// The pictures for <picture> settings this window took out of the library (one that no theme or
 // settings.ini names any more after an edit goes at once), as the library kept them, so that undoing
 // the edit can put them back. At most kMaxKept, the oldest let go first.
 class PictureBin {
@@ -395,7 +395,7 @@ private:
 };
 
 // What an edit that took the library's names from `before` to `after` (Library::NamedFiles) asks of
-// it (D249): `remove`, the files no longer named that the library keeps as pictures for <picture>
+// it: `remove`, the files no longer named that the library keeps as pictures for <picture>
 // settings (`picture`); `restore`, those named again that it no longer keeps but `bin` does.
 struct PictureMoves {
     std::vector<std::wstring> remove, restore;

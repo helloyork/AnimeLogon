@@ -220,7 +220,7 @@ private:
     // A picture the library keeps, as a PNG at most kThumbnailSide on its longer side, for the page's
     // row of a <picture> setting (photo/<id>.png); empty when it cannot be read.
     const std::vector<uint8_t> &PictureThumbnail(const std::wstring &id);
-    // After an edit is saved (D249): a picture for a <picture> setting that the library's names
+    // After an edit is saved: a picture for a <picture> setting that the library's names
     // (Library::NamedFiles) held before it and no longer do is kept in bin_ and removed from the
     // library by the elevated helper (`--remove-file`), and one they hold again that bin_ kept is put
     // back (`--commit-file ... picture`), as undoing or redoing the edit asks. A prompt declined

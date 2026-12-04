@@ -140,7 +140,7 @@ int wmain(int argc, wchar_t **argv) {
         context->Flush();
         return videoMutex->ReleaseSync(0);
     };
-    // The automatic quality adapts as D54 says: the trial picks where it starts, and running over
+    // The automatic quality adapts: the trial picks where it starts, and running over
     // budget lowers the frame rate, then the resolution, then gives up for the still picture. The
     // fixed qualities never change; the highest keeps everything at full resolution and drops frames.
     const RenderQuality quality = command->quality <= (uint32_t)RenderQuality::Low ? (RenderQuality)command->quality : RenderQuality::Auto;

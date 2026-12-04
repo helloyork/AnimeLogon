@@ -360,7 +360,7 @@ TEST(PhotoAThumbnailIsSmallAndAveraged) {
     CHECK(!app::Thumbnail(data::Picture{}, 256, &thumb));
 }
 
-// Which library files the themes and settings.ini name, as an edit is compared around (D249): a theme's
+// Which library files the themes and settings.ini name, as an edit is compared around: a theme's
 // own values and the person's, a hidden instance's, what settings.ini holds for a wallpaper, greeting
 // sounds and music; the value an edit empties is no longer among them.
 TEST(PhotoTheLibraryKnowsEveryFileAThemeOrSettingsNames) {
@@ -384,7 +384,7 @@ TEST(PhotoTheLibraryKnowsEveryFileAThemeOrSettingsNames) {
 }
 
 // An edit after which nothing names a picture the library keeps for a <picture> setting lets go of it
-// (D249), and only of such a one: not one another instance still shows, not a file of another kind.
+// and only of such a one: not one another instance still shows, not a file of another kind.
 // The bin keeps it as the library did, and once undoing names it again stages it as the elevated
 // helper takes it, which puts it back under the same id with the same name and size.
 TEST(PhotoAPictureNothingNamesGoesAndUndoingBringsItBack) {

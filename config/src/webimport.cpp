@@ -370,7 +370,7 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
         (description.VendorId == 0x1414 && description.DeviceId == 0x8c))
         return *why = L"only the Basic Render Driver", false;
-    // The run's own directory, on the install drive where there is room for it there (D211).
+    // The run's own directory, on the install drive, where there is room for it.
     *missed = Missed::Stopped;
     const std::wstring scratch = NewImportDir(true);
     if (scratch.empty()) return *why = L"no directory to run in", false;
