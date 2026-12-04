@@ -1,8 +1,12 @@
 // The lock screen asking things of what plays: the actions, where a seek lands
-// (animelogon/alc.h), and what the components show before what plays answers
-// (overlay/src/mediaexpect.h).
+// (animelogon/alc.h), what the components show before what plays answers
+// (overlay/src/mediaexpect.h), and whether the service took an action sent to it
+// (overlay/src/mediacontrol.h).
 #include "check.h"
 
+#include <string>
+
+#include "mediacontrol.h"
 #include "mediaexpect.h"
 
 namespace {
@@ -134,4 +138,31 @@ TEST(MediaPressedQuicklyEndsWhereTheLastPressLeftIt) {
     CHECK(alc::MediaActionsToCarry(asked) == (std::vector<size_t>{2, 3, 4, 5}));
     CHECK(alc::MediaActionsToCarry({Parsed(L"media.play")}) == std::vector<size_t>{0});
     CHECK(alc::MediaActionsToCarry({}).empty());
+}
+
+// The service lets go of its pipe as soon as it has read an action. When that comes before the lock
+// screen's flush, the flush finds the pipe no longer connected: the action was taken all the same,
+// and is not logged as lost.
+TEST(MediaActionsTheServiceReadAreTaken) {
+    const std::wstring name = L"\\\\.\\pipe\\AnimeLogon.Tests.Control." + std::to_wstring(GetCurrentProcessId());
+    const char action[] = "media.play";
+    const DWORD size = sizeof(action) - 1;
+    char buffer[64];
+    DWORD done = 0;
+    for (const bool letGo : {true, false}) {
+        HANDLE service = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND, PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, 0,
+                                          256, 0, nullptr);
+        CHECK(service != INVALID_HANDLE_VALUE);
+        HANDLE lock = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        CHECK(ConnectNamedPipe(service, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED);
+        CHECK(WriteFile(lock, action, size, &done, nullptr) && done == size);
+        CHECK(ReadFile(service, buffer, sizeof(buffer), &done, nullptr) && done == size);
+        if (letGo) CHECK(DisconnectNamedPipe(service));
+        CHECK(MediaControl::Taken(lock) == ERROR_SUCCESS);
+        CloseHandle(lock);
+        CloseHandle(service);
+    }
+    // Anything else is a failure, with its reason.
+    CHECK(MediaControl::Taken(nullptr) == ERROR_INVALID_HANDLE);
 }
