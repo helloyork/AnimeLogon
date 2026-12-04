@@ -27,7 +27,10 @@ public:
     AudioSystem &operator=(const AudioSystem &) = delete;
 
     // Starts opening the output device in the background; it may wait a few seconds for a
-    // USB device at boot.
+    // USB device at boot. An output that goes away while it plays -- a display's speakers as the
+    // display sleeps, a Bluetooth headset that drops, a USB device pulled out -- is opened afresh,
+    // whatever plays starting again on what is the output then (Tick); so it is again as the display
+    // lights, if the one it was meant for is back.
     void Open(const animelogon::AudioSettings &settings);
     void Close();
     bool ready() const { return engine_ != nullptr; }
@@ -110,12 +113,20 @@ public:
 private:
     struct Track;
     struct Watch;
+    struct Lost;
     void Opened(double pictureClock);
     bool TrackStopping() const;
+    // Opens the output afresh, whatever plays starting again once it is (Opened), from where the
+    // picture is for the video's sound track.
+    void Reopen(const wchar_t *why);
 
     animelogon::AudioSettings settings_;
     struct Pending;
     std::shared_ptr<Pending> pending_;
+    // Set by XAudio2 when the output went away (OnCriticalError); and the device the output was
+    // opened on, empty for the system's default.
+    std::shared_ptr<Lost> lost_;
+    std::wstring openedOn_;
     HMODULE dll_ = nullptr;
     IXAudio2 *engine_ = nullptr;
     IXAudio2MasteringVoice *master_ = nullptr;
