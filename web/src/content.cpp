@@ -55,11 +55,13 @@ public:
         const std::string spec = range.substr(6);
         const size_t dash = spec.find('-');
         long long a = -1, b = -1;
+        bool suffix = false;
         if (dash != std::string::npos && spec.find(',') == std::string::npos) {
             const std::string first = spec.substr(0, dash), second = spec.substr(dash + 1);
             if (first.empty() && !second.empty()) {
                 a = std::max(0LL, size_ - atoll(second.c_str()));
                 b = size_ - 1;
+                suffix = true;
             } else if (!first.empty()) {
                 a = atoll(first.c_str());
                 b = second.empty() ? size_ - 1 : std::min(atoll(second.c_str()), size_ - 1);
@@ -70,8 +72,14 @@ public:
             return true;
         }
         status_ = 206;
-        position_ = a;
+        first_ = a;
         end_ = b;
+        // CEF itself skips to the start of a range that says where it starts, through Skip, before
+        // it reads a byte (CefResourceHandler::Skip); reading starts at `a` here only for the last n
+        // bytes, whose start only the size says. Starting there for the others too would put each
+        // twice as far in, and fail any that starts past the middle of the file -- which is where a
+        // media element reads an Ogg file's length before it plays a note of it.
+        if (suffix) position_ = a;
         return true;
     }
 
@@ -81,14 +89,14 @@ public:
         h.insert({"Access-Control-Allow-Origin", "*"});
         h.insert({"Accept-Ranges", "bytes"});
         if (status_ == 206)
-            h.insert({"Content-Range", "bytes " + std::to_string(position_) + "-" + std::to_string(end_) + "/" + std::to_string(size_)});
+            h.insert({"Content-Range", "bytes " + std::to_string(first_) + "-" + std::to_string(end_) + "/" + std::to_string(size_)});
         if (status_ == 416) h.insert({"Content-Range", "bytes */" + std::to_string(size_)});
         response->SetStatus(status_);
         response->SetStatusText(status_ == 200 ? "OK" : status_ == 206 ? "Partial Content" : status_ == 416 ? "Range Not Satisfiable"
                                                                                                          : "Not Found");
         response->SetHeaderMap(h);
         response->SetMimeType(mime_);
-        length = status_ == 200 || status_ == 206 ? end_ - position_ + 1 : 0;
+        length = status_ == 200 || status_ == 206 ? end_ - first_ + 1 : 0;
     }
 
     bool Read(void *out, int want, int &got, CefRefPtr<CefResourceReadCallback>) override {
@@ -109,10 +117,16 @@ public:
         return true;
     }
 
+    // CEF's skip to the start of the range asked for (Open). Nothing is read of a part that is not
+    // there, so CEF is told it has skipped what it asked for, and goes on to the 416 that says so.
     bool Skip(int64_t skip, int64_t &skipped, CefRefPtr<CefResourceSkipCallback>) override {
-        skipped = std::min<long long>(skip, end_ - position_ + 1);
+        if (status_ != 200 && status_ != 206) {
+            skipped = std::max<int64_t>(skip, 0);
+            return true;
+        }
+        skipped = std::clamp<long long>(skip, 0, end_ - position_ + 1);
         position_ += skipped;
-        return skipped > 0;
+        return true;
     }
 
     void Cancel() override {}
@@ -123,7 +137,8 @@ private:
     std::string bytes_;
     int status_;
     std::string mime_;
-    long long size_ = 0, position_ = 0, end_ = -1;
+    // The size of the whole; the first and the last byte of the part answered; the next byte to read.
+    long long size_ = 0, first_ = 0, end_ = -1, position_ = 0;
     IMPLEMENT_REFCOUNTING(Response);
 };
 

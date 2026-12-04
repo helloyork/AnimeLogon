@@ -524,6 +524,78 @@ addEventListener('mousemove', function (e) { if (e.buttons === 1 && !got.dragged
     std::filesystem::remove_all(dir, ignored);
 }
 
+// A page reads any part of its files, and of a file handed over to it, as a server that takes ranges
+// gives it -- which is how a media element reads them: an Ogg file's length from its end before it
+// plays a note, a video wherever it is sought. Each part's status, Content-Range and length are what
+// was asked, and its bytes are the file's from where it starts, past the middle of the file as well.
+// The page is green when every part is right, red otherwise, and says what it got in localStorage.
+TEST(WebPageReadsAnyPartOfItsFiles) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webranges"), folder = dir + L"\\wallpaper";
+    // 300000 bytes, each (i * 7 + 3) % 251, so that a byte read from the wrong place shows.
+    std::string data(300000, '\0');
+    for (size_t i = 0; i < data.size(); ++i) data[i] = (char)((i * 7 + 3) % 251);
+    Put(folder + L"\\assets\\data.bin", data);
+    const std::string handed = std::string(64, 'a') + ".bin";
+    Put(dir + L"\\handed.bin", data);
+    std::string page = R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#00f}</style></head>
+<body><script>
+var N = 300000, got = [];
+function part(url, range, status, first, last) {
+  return fetch(url, range ? { headers: { Range: range } } : {}).then(function (r) {
+    return r.arrayBuffer().then(function (buffer) {
+      var b = new Uint8Array(buffer), ok = r.status === status;
+      if (status === 206) ok = ok && r.headers.get('Content-Range') === 'bytes ' + first + '-' + last + '/' + N;
+      if (status === 416) ok = ok && r.headers.get('Content-Range') === 'bytes */' + N && b.length === 0;
+      if (status !== 416) {
+        ok = ok && b.length === last - first + 1;
+        for (var i = 0; ok && i < b.length; ++i) ok = b[i] === ((first + i) * 7 + 3) % 251;
+      }
+      got.push(url + ' ' + range + ': ' + r.status + ' ' + r.headers.get('Content-Range') + ' ' + b.length + (ok ? '' : ' WRONG'));
+      return ok;
+    });
+  }, function (e) { got.push(url + ' ' + range + ': ' + e.message); return false; });
+}
+var own = 'assets/data.bin', handed = 'animelogon-files/@HANDED@';
+Promise.all([
+  part(own, '', 200, 0, N - 1),
+  part(own, 'bytes=0-', 206, 0, N - 1),
+  part(own, 'bytes=100-199', 206, 100, 199),
+  part(own, 'bytes=200000-', 206, 200000, N - 1),
+  part(own, 'bytes=250000-999999', 206, 250000, N - 1),
+  part(own, 'bytes=299999-299999', 206, 299999, 299999),
+  part(own, 'bytes=-100', 206, N - 100, N - 1),
+  part(own, 'bytes=300000-', 416),
+  part(handed, 'bytes=150001-150100', 206, 150001, 150100),
+  part(handed, 'bytes=-10', 206, N - 10, N - 1)
+]).then(function (all) {
+  localStorage.setItem('got', got.join(' | '));
+  document.body.style.background = all.every(Boolean) ? '#0f0' : '#f00';
+});
+</script></body></html>)";
+    page.replace(page.find("@HANDED@"), 8, handed);
+    Put(folder + L"\\index.html", page);
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.files.emplace_back(handed, dir + L"\\handed.bin");
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    const bool right = Shows(host, 0, 255, 0, 30);
+    host.Stop();
+    std::string stored;
+    if (!right && host.Stored(&stored)) std::printf("  %s\n", stored.c_str());
+    CHECK(right);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 // A page's localStorage is kept between runs: what it was given is there as a browser's would hold it,
 // what it changes comes back whole (and is written to a file by PageStorage), a change made just as
 // it closes too, and the next run is given it. What was given that is not a string is left out, a
