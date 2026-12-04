@@ -113,7 +113,13 @@ public:
     // could not take, say, for a run that shows nothing. Empty when it said nothing.
     std::wstring Said() const;
 
+    // Tells the page it is paused, and web.exe to draw nothing; Tend then freezes it.
     void SetPaused(bool paused);
+    // Called regularly: once the page has been paused for half a second, web.exe's processes are
+    // suspended, so that nothing in it runs -- not its timers, not its sound or video, which go on
+    // from where they were when it is unpaused -- until SetPaused(false) resumes them.
+    void Tend(unsigned long long now);
+    bool Frozen() const;
     void SetFps(int fps);
     // Pointer input in CSS pixels, a kPointer* kind; `delta` for a wheel, in notches (positive: away
     // from the person).

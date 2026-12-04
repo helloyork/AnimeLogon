@@ -104,6 +104,9 @@ public:
     DWORD ExitCode() const;
     // What the job has reported so far (non-blocking).
     JobEvents Events();
+    // Suspends every process the job holds -- the child and those it started -- or resumes them:
+    // nothing in them runs, not a timer, until they are resumed. False when one could not be.
+    bool Suspend(bool suspend);
 
 private:
     HANDLE process_ = nullptr, job_ = nullptr, port_ = nullptr;

@@ -163,11 +163,14 @@ bool WebWalls::Tick(bool draw, int fps) {
     const int cap = fps == kFpsDisplay ? web::kMaxFps : std::clamp(fps, 1, web::kMaxFps);
     for (Run &r : runs_) {
         if (!r.host || !r.active || r.failed) continue;
-        // A dark display, or the cap held still: the page is told it is paused, and draws nothing.
+        // A dark display, or the cap held still: the page is told it is paused, and draws nothing;
+        // half a second on, its processes are frozen, so that it does nothing at all -- no timers,
+        // no sound or video going on unheard -- until it is shown again, from where it stopped.
         if (hold != r.paused) {
             r.host->SetPaused(hold);
             r.paused = hold;
         }
+        r.host->Tend(now);
         if (!hold && cap != r.fps) {
             r.host->SetFps(cap);
             r.fps = cap;

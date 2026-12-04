@@ -68,6 +68,8 @@ public:
     void Listen(const animelogon::spectrum::Frame &frame);
     // Paused while nobody looks at the preview, as the logon screen pauses a page on a dark display:
     // the page is told (Wallpaper Engine's setPaused), Chromium stops drawing it, and its sound stops.
+    // Asked again while paused (the window's timer does), the page is frozen once it has been paused
+    // for half a second (web::Host::Tend).
     void SetPaused(bool paused);
     bool paused() const { return paused_; }
     bool open() const { return host_ != nullptr; }

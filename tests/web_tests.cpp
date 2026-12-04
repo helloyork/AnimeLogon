@@ -576,6 +576,79 @@ document.body.style.background = ok ? '#0f0' : '#f00';
     std::filesystem::remove_all(dir, ignored);
 }
 
+// A paused page is frozen half a second on: nothing in it runs -- its timers stop, where a page only
+// told it is paused still runs them, throttled -- for longer than Chromium's own watchdogs wait, and
+// it goes on, drawing again, from where it stopped once it is unpaused. The page counts a timer every
+// 20 ms and stores the count (which is how the test reads it); it is green while it draws.
+TEST(WebPageIsFrozenWhilePausedAndGoesOnFromWhereItStopped) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webfreeze"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#0f0}</style></head>
+<body><script>
+var ticks = 0;
+setInterval(function () { ++ticks; }, 20);
+setInterval(function () { localStorage.ticks = String(ticks); }, 100);
+(function frame(t) { document.body.style.background = Math.floor(t / 500) % 2 ? '#0f0' : '#00ff01'; requestAnimationFrame(frame); })(0);
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    CHECK(Shows(host, 0, 255, 0, 30));
+    auto ticks = [&](long *last) {
+        std::string json;
+        while (host.Stored(&json)) {
+            const size_t at = json.find("\"ticks\":\"");
+            if (at != std::string::npos) *last = std::atol(json.c_str() + at + 9);
+        }
+    };
+    long before = 0;
+    for (int i = 0; i < 20; ++i, Sleep(50)) ticks(&before);
+    host.SetPaused(true);
+    const ULONGLONG paused = GetTickCount64();
+    while (GetTickCount64() - paused < 1000) {
+        host.Tend(GetTickCount64());
+        ticks(&before);
+        Sleep(20);
+    }
+    CHECK(host.Frozen());
+    // Nothing comes from it while it is frozen: not even the stores a page told it is paused still makes.
+    std::string json;
+    while (host.Stored(&json)) {}
+    const ULONGLONG frozen = GetTickCount64();
+    bool silent = true;
+    while (GetTickCount64() - frozen < 16000) {
+        host.Tend(GetTickCount64());
+        if (host.Stored(&json)) silent = false;
+        CHECK(host.Failed(&why) == web::Failure::None);
+        Sleep(100);
+    }
+    CHECK(silent);
+    host.SetPaused(false);
+    CHECK(!host.Frozen());
+    CHECK(Shows(host, 0, 255, 0, 10));
+    long after = before;
+    const ULONGLONG resumed = GetTickCount64();
+    while (GetTickCount64() - resumed < 1500) {
+        ticks(&after);
+        Sleep(20);
+    }
+    // Sixteen seconds frozen add nothing: what it counted after is about the second and a half since.
+    std::printf("  counted %ld before, %ld a second and a half after it was unpaused\n", before, after);
+    CHECK(after > before && after - before < 150);
+    CHECK(host.Failed(&why, 2000) == web::Failure::None);
+    host.Stop();
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 // The names pages read their language by, for AnimeLogon's own.
 TEST(WebPagesAreToldTheLanguageAsWallpaperEngineNamesIt) {
     CHECK(std::string(web::PageLanguage(i18n::Lang::ZhHans)) == "zh-chs");

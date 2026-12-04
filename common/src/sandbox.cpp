@@ -238,6 +238,31 @@ DWORD Process::ExitCode() const {
     return code;
 }
 
+bool Process::Suspend(bool suspend) {
+    if (!job_) return false;
+    // Windows' own calls for a whole process, all its threads at once.
+    using Call = LONG(NTAPI *)(HANDLE);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto call = ntdll ? reinterpret_cast<Call>(GetProcAddress(ntdll, suspend ? "NtSuspendProcess" : "NtResumeProcess")) : nullptr;
+    if (!call) return false;
+    // The ids the job holds, with room for more than it may hold.
+    struct {
+        JOBOBJECT_BASIC_PROCESS_ID_LIST list;
+        ULONG_PTR more[255];
+    } ids{};
+    ids.list.NumberOfAssignedProcesses = 256;
+    if (!QueryInformationJobObject(job_, JobObjectBasicProcessIdList, &ids, sizeof(ids), nullptr)) return false;
+    bool all = true;
+    for (DWORD i = 0; i < ids.list.NumberOfProcessIdsInList && i < 256; ++i) {
+        const HANDLE p = OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)ids.list.ProcessIdList[i]);
+        // Still the job's: an id may have gone to another process since it was listed.
+        BOOL inJob = FALSE;
+        if (!p || !IsProcessInJob(p, job_, &inJob) || !inJob || call(p) < 0) all = false;
+        if (p) CloseHandle(p);
+    }
+    return all;
+}
+
 JobEvents Process::Events() {
     DWORD message = 0;
     ULONG_PTR key = 0;

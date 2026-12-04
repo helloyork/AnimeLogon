@@ -146,8 +146,21 @@ struct Host::State {
     ULONGLONG beatAt = 0;
     unsigned long long audioRead = 0;  // sound frames taken from the ring
     LONG storageTaken = 0;  // storageSequence when the page's localStorage was last taken
+    ULONGLONG pausedAt = 0;  // when the page was paused; 0 while it is not
+    bool frozen = false;     // web.exe's processes are suspended (Tend)
+    bool unfreezable = false;  // suspending them failed once: the run is left as it is
+
+    // Resumes web.exe's processes, and starts the heartbeat's watch afresh.
+    void Thaw() {
+        if (!frozen) return;
+        frozen = false;
+        child.Suspend(false);
+        beat = block->heartbeat;
+        beatAt = GetTickCount64();
+    }
 
     ~State() {
+        Thaw();
         if (block) InterlockedExchange(&block->stop, 1);
         // Time to close the page and shut Chromium down; then the job ends whatever is left.
         child.End(2000);
@@ -175,6 +188,7 @@ Host::~Host() = default;
 void Host::Stop() {
     if (!s_) return;
     // The page is closed first, and what it stores as it closes (shim.js sends it on pagehide) kept.
+    s_->Thaw();
     InterlockedExchange(&s_->block->stop, 1);
     s_->child.End(2000);
     closingStored_ = Stored(&closingStorage_);
@@ -418,6 +432,8 @@ Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
         return Failure::Unresponsive;
     }
     const ULONGLONG now = GetTickCount64();
+    // Frozen, it cannot beat; the watch starts afresh as it is resumed.
+    if (s_->frozen) return Failure::None;
     if (b.heartbeat != s_->beat) {
         s_->beat = b.heartbeat;
         s_->beatAt = now;
@@ -429,8 +445,27 @@ Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
 }
 
 void Host::SetPaused(bool paused) {
-    if (s_) InterlockedExchange(&s_->block->paused, paused ? 1 : 0);
+    if (!s_) return;
+    if (!paused) s_->Thaw();
+    InterlockedExchange(&s_->block->paused, paused ? 1 : 0);
+    s_->pausedAt = paused ? std::max<ULONGLONG>(GetTickCount64(), 1) : 0;
 }
+
+void Host::Tend(unsigned long long now) {
+    // Half a second for web.exe to tell the page it is paused and stop drawing before it stops.
+    constexpr ULONGLONG kFreezeAfterMs = 500;
+    if (!s_ || !s_->pausedAt || s_->frozen || s_->unfreezable || now - s_->pausedAt < kFreezeAfterMs) return;
+    if (s_->child.Suspend(true)) {
+        s_->frozen = true;
+        return;
+    }
+    // Some of its processes could not be: those that were go on again, and it is not tried again.
+    s_->child.Suspend(false);
+    s_->unfreezable = true;
+    ALOG(L"web: the paused page's processes could not be suspended; it is left paused");
+}
+
+bool Host::Frozen() const { return s_ && s_->frozen; }
 
 void Host::SetFps(int fps) {
     if (s_) InterlockedExchange(&s_->block->fps, std::clamp(fps, 1, ipc::kMaxFps));

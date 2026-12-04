@@ -143,7 +143,10 @@ void WebPreview::Quiet() { sound_.reset(); }
 bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
 
 void WebPreview::SetPaused(bool paused) {
-    if (!host_ || paused == paused_) return;
+    if (!host_) return;
+    // Asked again while paused, it lets the page be frozen once it has been for long enough.
+    if (paused && paused_) host_->Tend(GetTickCount64());
+    if (paused == paused_) return;
     paused_ = paused;
     host_->SetPaused(paused);
     if (paused) Quiet();
