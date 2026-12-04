@@ -3077,8 +3077,8 @@ The app's previews run no scripts and fetch nothing. To run a background script,
 alc is the command line for developing components and theme packages. It knows nothing of the formats itself: every check, package, picture and preview is the work of the parser of the AnimeLogon installed on the computer (`parser.exe`, installed from AnimeLogon 1.1 on), so what alc accepts is what that AnimeLogon accepts.
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it, or:
-npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it
+alc update                                                   # bring it up to the newest version
 alc doctor                                                   # the AnimeLogon, parser and WebView2 it found
 alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
 cd my-clock
@@ -3093,6 +3093,7 @@ alc app                                                      # packs it and open
 - While `alc dev` runs, another terminal reaches it with `alc feed get|set|remove|samples`, `alc secret <module> <value>`, `alc call <namespace> <action> [text|-]` and `alc listen <namespace> <event> [--once]`.
 - alc keeps its work in the project's `.alc\`, which can be deleted whole and is not to be committed; `alc new` puts it in `.gitignore`.
 - Every command takes `--json`. `alc help <command>` says how each is used.
+- Where GitHub is out of reach, use a mirror: an `https://` address under which the files of the release `alc-latest` are found by their own names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). Set `$env:ALC_MIRROR = '<mirror>'`, then run `irm "$env:ALC_MIRROR/install.ps1" | iex`; the install script keeps it as your `ALC_MIRROR` environment variable, and `alc update` downloads from it too (or `alc update --mirror <mirror>`). Given a mirror, only the mirror is used, and the files are checked against its own `SHA256SUMS.txt`.
 - With a build of AnimeLogon from source, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe` and alc uses that parser.
 
 <a id="tools-build"></a>
