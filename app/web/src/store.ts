@@ -22,6 +22,7 @@ export type Dialog = { id: number } & (
   | { kind: 'problem'; text: string }
   | { kind: 'monitor'; theme: string }
   | { kind: 'name'; title: string; value: string; action: string; run: (name: string) => void }
+  | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
@@ -491,6 +492,9 @@ export function copyFlow(id: string) {
 export function renameFlow(id: string) {
   const th = themeOf(id);
   if (th) openDialog({ kind: 'name', title: t('dialog.rename.title'), value: th.name, action: t('dialog.rename.action'), run: name => send('rename', { theme: id, name }) });
+}
+export function creditFlow(id: string) {
+  if (themeOf(id)) openDialog({ kind: 'credit', theme: id });
 }
 export function resetFlow(id: string) {
   const th = themeOf(id);

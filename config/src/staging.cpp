@@ -94,16 +94,22 @@ std::wstring FileStem(const std::wstring &path) {
     return dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
 }
 
+// `text` on one line, its ends trimmed, at most `most` characters, never cut inside a pair.
+std::wstring Fitted(const std::wstring &text, size_t most) {
+    std::wstring line;
+    for (wchar_t c : text) line += (c < 0x20 || c == 0x7F) ? L' ' : c;
+    line = std::wstring(Trim(line));
+    if (line.size() > most) {
+        size_t cut = most;
+        if (IS_HIGH_SURROGATE(line[cut - 1])) --cut;
+        line = std::wstring(Trim(line.substr(0, cut)));
+    }
+    return line;
+}
+
 // A theme name from a file name: one line, at most 40 characters, never cut inside a pair.
 std::wstring ThemeName(const std::wstring &stem) {
-    std::wstring name;
-    for (wchar_t c : stem) name += (c < 0x20 || c == 0x7F) ? L' ' : c;
-    name = std::wstring(Trim(name));
-    if (name.size() > kMaxNameChars) {
-        size_t cut = kMaxNameChars;
-        if (IS_HIGH_SURROGATE(name[cut - 1])) --cut;
-        name = std::wstring(Trim(name.substr(0, cut)));
-    }
+    const std::wstring name = Fitted(stem, kMaxNameChars);
     return name.empty() ? animelogon::i18n::Tr("theme.untitled") : name;
 }
 
@@ -378,12 +384,18 @@ std::wstring NewImportDir(bool onInstallDrive) {
     return L"";
 }
 
+void Credit(const Origin &origin, theme::Theme *theme) {
+    theme->author = Fitted(origin.author, theme::kMaxLabel);
+    theme->credit.name = Fitted(origin.credit.name, theme::kMaxCreditName);
+    theme->credit.workshop = theme::IsWorkshopId(origin.credit.workshop) ? origin.credit.workshop : L"";
+}
+
 bool LooksLikePicture(const std::wstring &path) {
     return OneOf(Extension(path), kPictureExtensions, ARRAYSIZE(kPictureExtensions));
 }
 
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
-             const Progress &progress, const std::wstring &named) {
+             const Progress &progress, const std::wstring &named, const Origin &origin) {
     const std::wstring name = ThemeName(named.empty() ? FileStem(source) : named);
     bool picture = false;
     Result r = StageWallpaper(source, dir + L"\\wallpaper", name, cancel, progress, &picture);
@@ -391,6 +403,7 @@ Result Media(const std::wstring &source, const std::wstring &dir, const std::ato
 
     theme::Theme t;
     t.name = name;
+    Credit(origin, &t);
     t.wallpaper = PackageWallpaperName(source, picture);
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});

@@ -61,6 +61,8 @@ function One({ d }: { d: DialogState }) {
       );
     case 'name':
       return <NameDialog d={d} />;
+    case 'credit':
+      return <CreditDialog d={d} />;
     case 'monitor':
       return <MonitorDialog d={d} />;
     case 'newTheme':
@@ -181,6 +183,43 @@ function NameDialog({ d }: { d: Extract<DialogState, { kind: 'name' }> }) {
       <Labelled label={tr('dialog.name')} htmlFor="dlg-name">
         <TextInput id="dlg-name" value={d.value} maxLength={40} autoFocus live={setValue} onEnter={done} />
       </Labelled>
+    </Frame>
+  );
+}
+
+// Who made a theme's wallpaper and where it comes from: its author, what the work is called there and
+// its Steam Workshop item. Filled in for a Wallpaper Engine wallpaper as it comes in; the person may
+// change any of them, or clear them all to credit no one.
+function CreditDialog({ d }: { d: Extract<DialogState, { kind: 'credit' }> }) {
+  const th = themeOf(d.theme);
+  const [author, setAuthor] = useState(th?.author ?? '');
+  const [name, setName] = useState(th?.credit.name ?? '');
+  const [workshop, setWorkshop] = useState(th?.credit.workshop ?? '');
+  // An item id is a whole number from 1 (theme.h IsWorkshopId); the native side checks it again.
+  const id = workshop.trim();
+  const ok = id === '' || (/^[1-9][0-9]{0,19}$/.test(id) && (id.length < 20 || id <= '18446744073709551615'));
+  const done = () => {
+    if (!ok || !th) return;
+    closeDialog(d.id);
+    send('credit', { theme: d.theme, author: author.trim(), name: name.trim(), workshop: id });
+  };
+  return (
+    <Frame d={d} title={tr('dialog.credit.title', { name: th?.name ?? '' })} actions={<>
+      <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
+      <Button variant="primary" shield disabled={!ok} onClick={done}>{tr('dialog.credit.action')}</Button>
+    </>}>
+      <div className="dlg-stack">
+        <Labelled label={tr('dialog.credit.author')} htmlFor="dlg-credit-author">
+          <TextInput id="dlg-credit-author" value={author} maxLength={40} autoFocus live={setAuthor} onEnter={done} />
+        </Labelled>
+        <Labelled label={tr('dialog.credit.name')} htmlFor="dlg-credit-name">
+          <TextInput id="dlg-credit-name" value={name} maxLength={128} live={setName} onEnter={done} />
+        </Labelled>
+        <Labelled label={tr('dialog.credit.workshop')} htmlFor="dlg-credit-workshop" hint={ok ? undefined : tr('dialog.credit.workshop_bad')}>
+          <TextInput id="dlg-credit-workshop" value={workshop} maxLength={20} mono live={setWorkshop} onEnter={done} />
+        </Labelled>
+        <p className="t-cap">{tr('dialog.credit.detail')}</p>
+      </div>
     </Frame>
   );
 }

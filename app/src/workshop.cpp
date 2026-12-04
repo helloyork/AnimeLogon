@@ -6,6 +6,7 @@
 #include <cwctype>
 
 #include "animelogon/secure.h"
+#include "animelogon/theme.h"
 #include "animelogon/text.h"
 
 #include "json.h"
@@ -91,6 +92,21 @@ std::vector<Folder> FoldersUnder(const std::vector<std::wstring> &libraries) {
     return folders;
 }
 
+namespace {
+
+// The Steam Workshop item a project.json names: `workshopid`, which Wallpaper Engine writes as a
+// string and has written as a number. Empty when it names none, or not a whole positive id.
+std::wstring WorkshopIdOf(const json::Value &v) {
+    const json::Value &id = v[L"workshopid"];
+    std::wstring text = id.Str();
+    // A number up to 2^53 is exact in a double; Workshop ids are far below that.
+    if (id.IsNumber() && id.Num() >= 1 && id.Num() < 9007199254740992.0 && id.Num() == (double)(uint64_t)id.Num())
+        text = std::to_wstring((uint64_t)id.Num());
+    return animelogon::theme::IsWorkshopId(text) ? text : L"";
+}
+
+}  // namespace
+
 bool ReadProject(std::string_view text, const std::wstring &dir, Item *item, bool *project) {
     *project = false;
     if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
@@ -108,6 +124,7 @@ bool ReadProject(std::string_view text, const std::wstring &dir, Item *item, boo
     item->preview = PlainName(preview) && HasExtension(preview, kPictureExtensions) ? preview : L"";
     item->title = OneLine(v[L"title"].Str());
     if (item->title.empty()) item->title = dir;
+    item->workshop = WorkshopIdOf(v);
     return true;
 }
 
@@ -135,6 +152,7 @@ bool ReadWebProject(std::string_view text, const std::wstring &dir, Item *item) 
     item->preview = PlainName(preview) && HasExtension(preview, kPictureExtensions) ? preview : L"";
     item->title = OneLine(v[L"title"].Str());
     if (item->title.empty()) item->title = dir;
+    item->workshop = WorkshopIdOf(v);
     return true;
 }
 
@@ -150,6 +168,8 @@ Found Scan(const std::vector<Folder> &folders) {
             const std::wstring dir = fd.cFileName;
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || dir == L"." || dir == L"..") continue;
             const std::wstring at = folders[f].path + L"\\" + dir;
+            // A download is in a directory named by its Workshop item; a project of one's own is not.
+            const std::wstring named = folders[f].source == Source::Workshop && animelogon::theme::IsWorkshopId(dir) ? dir : L"";
             std::vector<uint8_t> bytes;
             if (!secure::ReadFileBytes(at + L"\\project.json", &bytes, kMaxProjectBytes)) continue;
             Item item;
@@ -165,6 +185,7 @@ Found Scan(const std::vector<Folder> &folders) {
                     const bool there = FileSize(at + L"\\" + page, &ignored);
                     if (!web.preview.empty() && !FileSize(at + L"\\" + web.preview, &ignored)) web.preview.clear();
                     if (there) {
+                        if (!named.empty()) web.workshop = named;
                         web.folder = f;
                         web.id = std::to_wstring(f) + L"/" + dir;
                         found.webs.push_back(std::move(web));
@@ -178,6 +199,7 @@ Found Scan(const std::vector<Folder> &folders) {
             if (!FileSize(at + L"\\" + item.video, &item.bytes) || item.bytes == 0) continue;
             uint64_t ignored = 0;
             if (!item.preview.empty() && !FileSize(at + L"\\" + item.preview, &ignored)) item.preview.clear();
+            if (!named.empty()) item.workshop = named;
             item.folder = f;
             item.id = std::to_wstring(f) + L"/" + dir;
             found.videos.push_back(std::move(item));

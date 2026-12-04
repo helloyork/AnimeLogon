@@ -494,7 +494,8 @@ window.wallpaperPropertyListener = { applyUserProperties: function (p) {
     CHECK(Put(folder + L"\\preview.png", red));
     std::atomic<bool> cancel{false};
     const ULONGLONG start = GetTickCount64();
-    const staging::Result r = staging::WebForTests(folder, false, dir, cancel, nullptr);
+    const staging::Origin origin{L"清梦", {L"Tinted, on the Workshop", L"3847536123"}};
+    const staging::Result r = staging::WebForTests(folder, false, dir, cancel, nullptr, L"", origin);
     std::printf("  staged in %llu ms%s%ls\n", GetTickCount64() - start, r.warning.empty() ? "" : ": ", r.warning.c_str());
     CHECK(r.ok && r.name == L"Tinted");
     if (!r.ok) {
@@ -525,6 +526,10 @@ window.wallpaperPropertyListener = { applyUserProperties: function (p) {
     scratch::PlainTarget t(root + L"\\store");
     store::PackageResult installed;
     CHECK(store::CommitPackage(t, dir, &installed) == commit::kOk && !installed.wallpaperId.empty());
+    // Who made it and where it comes from are the theme's, installed.
+    theme::Theme th;
+    CHECK(theme::Parse(Text(Get(store::In(t, ThemeFilePath(installed.themeId)))), theme::Form::Installed, &th, nullptr) &&
+          th.name == L"Tinted" && th.author == L"清梦" && th.credit.name == L"Tinted, on the Workshop" && th.credit.workshop == L"3847536123");
     secure::RemoveTree(root);
 }
 

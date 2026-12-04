@@ -222,6 +222,8 @@ target_sources(animelogon_tests PRIVATE updates_tests.cpp ${PROJECT_SOURCE_DIR}/
 target_sources(animelogon_tests PRIVATE webpreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/webpreview.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)
+# Reading who made Workshop items from Steam's answers; with ANIMELOGON_NETWORK_TESTS=1, asking Steam.
+target_sources(animelogon_tests PRIVATE steam_authors_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_authors.cpp)
 # The diagnostics' handling of text, and the zip they are written in.
 target_sources(animelogon_tests PRIVATE diagnostics_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/diagnostics_text.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
