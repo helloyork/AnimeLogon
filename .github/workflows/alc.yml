@@ -4,6 +4,11 @@ name: alc
 # tag such as alc-v0.1.0, or alc-v0.2.0-beta.1 for a prerelease, on a commit whose alc/version.txt
 # says that version:
 #   - builds alc.exe for x64 and ARM64, with SHA256SUMS.txt and install.ps1;
+#   - for a stable version, packs the VS Code extension (editors/vscode) into a VSIX for each
+#     architecture, that architecture's alc.exe in it, listed in SHA256SUMS.txt and attached to the
+#     releases below with the other files. A prerelease has none: a VSIX's version is three numbers.
+#     Nothing is published to the Visual Studio Marketplace or Open VSX, which take the publisher's
+#     own tokens;
 #   - makes the GitHub release alc-vX.Y.Z, never marked latest: the repository's latest release is
 #     AnimeLogon's, which releases/latest and the GitCode mirror go by;
 #   - for a stable version, moves the tag alc-latest to the commit and puts the same files on its
@@ -85,6 +90,36 @@ jobs:
           }
           Get-ChildItem npm-dist
 
+      # The VS Code extension, one VSIX for each architecture with that alc.exe as bin\alc.exe and
+      # alc's version. Its unit tests run first. install.ps1 and alc self-update read only their own
+      # lines of SHA256SUMS.txt, so the VSIX files are added to it.
+      - name: Package the VS Code extension
+        if: steps.version.outputs.prerelease == 'false'
+        working-directory: editors/vscode
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm pkg set "version=$version"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force bin | Out-Null
+          $names = @()
+          foreach ($arch in 'x64', 'arm64') {
+            Copy-Item "../../dist/alc-$arch.exe" bin/alc.exe -Force -ErrorAction Stop
+            $name = "animelogon-components-win32-$arch-$version.vsix"
+            npx vsce package --no-dependencies --target "win32-$arch" --out "../../dist/$name"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $names += $name
+          }
+          $sums = foreach ($f in $names) {
+            '{0}  {1}' -f (Get-FileHash "../../dist/$f" -Algorithm SHA256).Hash.ToLowerInvariant(), $f
+          }
+          $list = (Resolve-Path ../../dist/SHA256SUMS.txt).Path
+          [IO.File]::AppendAllText($list, ($sums -join "`n") + "`n")
+          Get-Content $list
+
       - uses: actions/upload-artifact@v7
         with:
           name: alc
@@ -121,6 +156,11 @@ jobs:
           notes="alc $VERSION, the command line for developing AnimeLogon components and theme packages. It needs AnimeLogon 1.1 or later on the computer.
 
           Install: \`irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex\`, or \`npm i -g @animelogon/alc\`."
+          if [ "$PRERELEASE" != "true" ]; then
+            notes="$notes
+
+          The VS Code extension for writing components, with this alc in it: \`animelogon-components-win32-x64-$VERSION.vsix\` or \`animelogon-components-win32-arm64-$VERSION.vsix\`, installed with \`code --install-extension <file>\` or Extensions > ... > Install from VSIX."
+          fi
           flags=(--title "alc $VERSION" --notes "$notes" --latest=false)
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
@@ -133,6 +173,10 @@ jobs:
           git tag -f alc-latest "$GITHUB_SHA"
           git push -f origin refs/tags/alc-latest
           if gh release view alc-latest > /dev/null 2>&1; then
+            # The VSIX files' names carry their version: the previous version's are taken away.
+            gh release view alc-latest --json assets --jq '.assets[].name' | grep '^animelogon-components-.*\.vsix$' | while read -r asset; do
+              [ -e "dist/$asset" ] || gh release delete-asset alc-latest "$asset" --yes
+            done || true
             gh release upload alc-latest dist/* --clobber
             gh release edit alc-latest --title "alc (latest: $VERSION)" --latest=false
           else

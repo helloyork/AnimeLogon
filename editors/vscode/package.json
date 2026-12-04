@@ -1,0 +1,193 @@
+{
+  "name": "animelogon-components",
+  "displayName": "AnimeLogon Components",
+  "description": "Write AnimeLogon lock screen components: highlighting and snippets for component.alc, problems from the installed AnimeLogon's checker on every save, preview, screenshots and packing through alc.",
+  "version": "0.1.0",
+  "publisher": "animelogon",
+  "license": "MPL-2.0",
+  "icon": "icon.png",
+  "homepage": "https://github.com/helloyork/AnimeLogon/tree/master/editors/vscode",
+  "bugs": {
+    "url": "https://github.com/helloyork/AnimeLogon/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/helloyork/AnimeLogon.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "animelogon",
+    "alc",
+    "lock screen",
+    "component",
+    "windows"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In a workspace you have not trusted, the extension never runs an alc from the workspace's node_modules."
+    }
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/component.alc",
+    "workspaceContains:**/theme.xml",
+    "onLanguage:xml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "animelogon-component",
+        "aliases": [
+          "AnimeLogon Component",
+          "alc"
+        ],
+        "filenames": [
+          "component.alc"
+        ],
+        "extensions": [
+          ".alc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "animelogon-component",
+        "scopeName": "source.alc",
+        "path": "./syntaxes/alc.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.block.css": "css"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "animelogon-component",
+        "path": "./snippets/alc.code-snippets"
+      }
+    ],
+    "commands": [
+      {
+        "command": "animelogon.check",
+        "title": "Check",
+        "category": "AnimeLogon",
+        "icon": "$(check)"
+      },
+      {
+        "command": "animelogon.preview",
+        "title": "Preview",
+        "category": "AnimeLogon",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "animelogon.shot",
+        "title": "Take Shot",
+        "category": "AnimeLogon",
+        "icon": "$(device-camera)"
+      },
+      {
+        "command": "animelogon.pack",
+        "title": "Pack",
+        "category": "AnimeLogon",
+        "icon": "$(package)"
+      },
+      {
+        "command": "animelogon.app",
+        "title": "Open in AnimeLogon",
+        "category": "AnimeLogon",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "animelogon.doctor",
+        "title": "Doctor",
+        "category": "AnimeLogon"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "animelogon.preview",
+          "when": "resourceFilename == component.alc",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "animelogon.shot",
+          "when": "resourceFilename == component.alc",
+          "group": "animelogon@1"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "resourceFilename == component.alc || resourceFilename == theme.xml",
+          "group": "animelogon@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "animelogon.preview",
+          "when": "resourceFilename == component.alc",
+          "group": "animelogon@1"
+        },
+        {
+          "command": "animelogon.shot",
+          "when": "resourceFilename == component.alc",
+          "group": "animelogon@2"
+        },
+        {
+          "command": "animelogon.check",
+          "when": "resourceFilename == component.alc || resourceFilename == theme.xml",
+          "group": "animelogon@3"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "resourceFilename == component.alc || resourceFilename == theme.xml",
+          "group": "animelogon@4"
+        },
+        {
+          "command": "animelogon.app",
+          "when": "resourceFilename == component.alc || resourceFilename == theme.xml",
+          "group": "animelogon@5"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AnimeLogon Components",
+      "properties": {
+        "animelogon.alcPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The absolute path of the `alc` to use (`alc.exe`, or an npm `alc.cmd`). When empty, the extension uses the project's `node_modules\\.bin\\alc.cmd`, then the `alc.exe` that came with the extension, then `alc` on the `PATH`."
+        },
+        "animelogon.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `alc check` on a component or theme package when one of its files is opened or saved, and show what it reports in the Problems panel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "test": "tsc -p . && node --test \"out/test/unit/*.test.js\"",
+    "vscode:prepublish": "node scripts/prepare-package.mjs && tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}

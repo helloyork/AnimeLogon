@@ -33,10 +33,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Configuring needs Node.js and npm (app/CMakeLists.txt), though nothing here runs them.
+      # Configuring needs Node.js and npm (app/CMakeLists.txt); the VS Code extension is checked
+      # with them.
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
 
       - name: Configure
         run: cmake --preset x64
@@ -46,6 +49,15 @@ jobs:
 
       - name: Check the component, scene and plugin formats' examples and references
         run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_"
+
+      # The VS Code extension for component authors (editors/vscode), which runs alc: its TypeScript
+      # compiles and its unit tests pass (node --test, no VS Code needed).
+      - name: Check the VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm test
 
   # ARM64 is cross-built on an x64 runner, so its tests are built but not run. Its programs and its
   # web wallpaper runtime go to the x64 job, whose install.exe carries them as a release's does.
