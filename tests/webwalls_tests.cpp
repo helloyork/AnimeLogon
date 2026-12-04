@@ -96,6 +96,13 @@ public:
         return ::animelogon::LoadComponent(id, component, why);
     }
     bool HasPicture(const std::wstring &path) const override { return pictures.count(path) != 0; }
+    std::map<std::wstring, std::wstring> stills;  // library file id -> path
+    bool LoadStill(const std::wstring &id, std::wstring *path) const override {
+        const auto it = stills.find(id);
+        if (it == stills.end()) return false;
+        *path = it->second;
+        return true;
+    }
 };
 
 // A store with one theme showing web wallpaper kWeb, whose files are in `dir`.
@@ -184,6 +191,38 @@ TEST(PlanShowsAWebWallpaperByItsStillThenItsPage) {
     CHECK(plan::Build(s, OneMonitor(), store).displays[0].wallpaper.path == own);
     s = ParseSettings(L"theme = " + kTheme + L"\ntheme." + kTheme + L".wallpaper.glow = false\n");
     CHECK(plan::Build(s, OneMonitor(), store).displays[0].wallpaper.ownStill.empty());
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// theme.<id>.still: a still chosen from the preview, read and written back; where the library keeps it
+// as a still, the plan shows it in place of the page's own and of the one drawn with the theme's values,
+// and none is drawn; otherwise it is reported and the page's own stands.
+TEST(WebWallpaperShowsTheStillItsThemeChose) {
+    const std::wstring chosen(64, L'c');
+    std::vector<std::wstring> problems;
+    Settings s = ParseSettings(L"theme = " + kTheme + L"\ntheme." + kTheme + L".still = " + chosen + L"\ntheme." + kTheme +
+                                   L".wallpaper.glow = true\ntheme.bbbbbbbbbbbbbbbb.still = picture.bmp\n",
+                               &problems);
+    CHECK(s.OverridesFor(kTheme).still == chosen && !s.OverridesFor(L"bbbbbbbbbbbbbbbb").still);
+    CHECK(std::count_if(problems.begin(), problems.end(), [](const std::wstring &p) { return p.find(L".still") != std::wstring::npos; }) == 1);
+    CHECK(SerializeSettings(s).find(L"theme." + kTheme + L".still = " + chosen + L"\r\n") != std::wstring::npos);
+
+    const std::wstring dir = TempDir(L"webchosen");
+    Store store = WebStore(dir);
+    problems.clear();
+    CHECK(ResolveTheme(s, L"", store, &problems).still.empty());
+    CHECK(std::count_if(problems.begin(), problems.end(), [](const std::wstring &p) { return p.find(L".still") != std::wstring::npos; }) == 1);
+    const std::wstring file = dir + L"\\" + chosen + L".bmp";
+    store.stills[chosen] = file;
+    CHECK(ResolveTheme(s, L"", store).still == file);
+    store.pictures.insert(file);
+    store.pictures.insert(WebStillPath(kTheme, kWeb, {{L"glow", L"true"}}));
+    const plan::Wallpaper w = plan::Build(s, OneMonitor(), store).displays[0].wallpaper;
+    CHECK(w.path == file && w.ownStill == file);
+    // Gone back to the first frame: the one drawn with the values again.
+    s.themeOverrides[kTheme].still.reset();
+    CHECK(plan::Build(s, OneMonitor(), store).displays[0].wallpaper.path == WebStillPath(kTheme, kWeb, {{L"glow", L"true"}}));
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }

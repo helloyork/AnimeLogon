@@ -36,9 +36,8 @@ namespace {
 
 constexpr size_t kMaxProjectBytes = 1024 * 1024;
 constexpr size_t kMaxNameChars = 40;  // a theme's name (theme.h)
-// How long the trial waits for the page to draw, and how long it lets it settle once it has.
+// How long the trial waits for the page to draw.
 constexpr ULONGLONG kTrialMs = 15000;
-constexpr ULONGLONG kSettleMs = 3000;
 // The largest still drawn: a 4K screen. A larger display (a wall of them) gets it scaled up.
 constexpr int kMaxTrialWidth = 3840, kMaxTrialHeight = 2160;
 
@@ -341,9 +340,11 @@ void TrialSize(int *width, int *height, float *scale) {
     *scale = (float)(std::max(1u, GetDpiForSystem()) / 96.0 * fit);
 }
 
-// The page drawn by web.exe in the sandbox, as the logon screen would show it: the first frame with
-// something on it, given kSettleMs to settle; a page that shows one colour all over, once it has kept
-// it for web::Sight::kSteadyMs; or, when neither comes before kTrialMs, the last frame it drew.
+// The page drawn by web.exe in the sandbox, as the logon screen starts it: its first frame with
+// something on it once it has loaded (web::Sight), as a video wallpaper's still is its first frame, so
+// that the lock screen fading from the still into the page shows no jump; a page that shows one colour
+// all over, once it has kept it for web::Sight::kSteadyMs; or, when neither comes before kTrialMs, the
+// last frame it drew.
 // `drawn` (and the result) say whether it drew a frame at all, and `missed` why not, for the person
 // importing it.
 enum class Missed { Nothing, Runtime, Device, Stopped };
@@ -402,10 +403,10 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
             host.Poll();
             // A frame with something on it is kept; one of a single colour only until one has come.
             std::vector<uint8_t> bmp;
-            const web::Sight::Saw saw = sight.Look(host, now, &bmp);
+            const web::Sight::Saw saw = sight.Look(host, now, &bmp, web::Sight::kStillLookMs);
             if (saw == web::Sight::Saw::Content || (saw == web::Sight::Saw::OneColour && !sight.content()))
                 latest = std::move(bmp);
-            if ((sight.content() && now - sight.content() >= kSettleMs) || sight.Steady(now)) {
+            if (sight.content() || sight.Steady(now)) {
                 settled = true;
                 break;
             }

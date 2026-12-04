@@ -56,6 +56,8 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         // another picture, drawn at the desktop (webstills.h).
         w.ownStill = animelogon::WebStillPath(theme.themeId, info.id, w.values);
         if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
+        // A still the person chose from the preview stands for both, and none is drawn.
+        if (!theme.still.empty() && store.HasPicture(theme.still)) w.path = w.ownStill = theme.still;
     } else if (info.kind == animelogon::WallpaperKind::Plugin) {
         // The still is what shows until the engine draws, and wherever it does not: the sign-in
         // background, the other displays after a wake, a lock whose engine failed.

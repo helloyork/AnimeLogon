@@ -110,6 +110,8 @@ struct Block {
     volatile LONG frames = 0;
     volatile LONG64 textureSequence[kTextures]{};  // written while holding that texture
     volatile LONG64 dropped = 0;
+    // The sequence the first frame drawn after the page loaded (or failed to) has; 0 until it has.
+    volatile LONG64 loadedSequence = 0;
     volatile LONG softwareFrames = 0;  // frames Chromium drew without the graphics card
     volatile LONG unresponsive = 0;    // times the page's process stopped answering
     volatile LONG gone = 0;            // times the page's process ended

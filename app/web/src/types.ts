@@ -376,6 +376,7 @@ export interface SceneControls {
   // screen (theme.<id>.wallpaper_interactive).
   web?: boolean;
   interactive?: boolean;
+  chosenStill?: boolean;  // its still is a frame chosen from the preview (theme.<id>.still), not its first
   // The plugin's parts there is room to add another instance of, by page (Inspector.tsx SignInList).
   addable?: { part: string; label: string; page: ThemePage }[];
 }

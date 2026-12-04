@@ -11,6 +11,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/gpu.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -194,6 +195,11 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
             at = comma + 1;
         }
         s->themeOverrides[themeId].greetingSounds = std::move(sounds);
+        return true;
+    }
+    if (what == L"still") {
+        if (!files::IsFileId(value)) return false;
+        s->themeOverrides[themeId].still = std::wstring(value);
         return true;
     }
     if (what == L"music") {
@@ -745,6 +751,7 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         if (o.crossfade) *out += prefix + L"crossfade = " + Format(L"%g", *o.crossfade) + L"\r\n";
         if (o.wallpaperInteractive)
             *out += prefix + L"wallpaper_interactive = " + (*o.wallpaperInteractive ? L"true" : L"false") + L"\r\n";
+        if (o.still) *out += prefix + L"still = " + *o.still + L"\r\n";
         if (o.greeting) *out += prefix + L"greeting = " + (*o.greeting ? L"true" : L"false") + L"\r\n";
         if (o.greetingVolume) *out += prefix + L"greeting-volume = " + Format(L"%g", *o.greetingVolume) + L"\r\n";
         if (o.greetingSounds) {

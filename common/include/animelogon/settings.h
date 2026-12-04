@@ -302,6 +302,9 @@ struct ThemeOverrides {
     // -- in the regions it declares, or anywhere on it when it declares none -- instead of being woken
     // by them. Off unless set; `component_input` off turns it off for every theme.
     std::optional<bool> wallpaperInteractive;
+    // theme.<theme id>.still: a library file id (files.h), the still the person chose for the theme's
+    // web wallpaper from its preview, a canonical bitmap (bitmap.h), in place of the page's first frame.
+    std::optional<std::wstring> still;
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };

@@ -2,6 +2,7 @@
 
 #include <map>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/plugin.h"
 #include "animelogon/scenegraph.h"
@@ -34,6 +35,23 @@ public:
     }
     bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const override {
         return files::LoadPicture(id, picture, why);
+    }
+    bool LoadStill(const std::wstring &id, std::wstring *path) const override {
+        files::File f;
+        std::wstring why;
+        if (!files::LoadMedia(id, &f, &why) || f.kind != files::Kind::Image || f.format != L"bmp") return false;
+        // Only its header is read: whether it is laid out as every still is.
+        const HANDLE h = secure::OpenPlainFile(f.path, &why);
+        if (!h || h == INVALID_HANDLE_VALUE) return false;
+        uint8_t head[bitmap::kHeaderBytes]{};
+        DWORD read = 0;
+        LARGE_INTEGER size{};
+        int width = 0, height = 0;
+        const bool ok = ReadFile(h, head, sizeof(head), &read, nullptr) && read == sizeof(head) && GetFileSizeEx(h, &size) &&
+                        bitmap::ReadSize(head, sizeof(head), (uint64_t)size.QuadPart, &width, &height);
+        CloseHandle(h);
+        if (ok) *path = f.path;
+        return ok;
     }
     bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
         plugin::Room room;
@@ -108,6 +126,8 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         }
     }
     if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Web) {
+        if (overrides.still && !store.LoadStill(*overrides.still, &r.still))
+            Report(problems, L"theme." + id + L".still: not a still the library keeps -- the page's own first frame instead");
         std::vector<uint8_t> bytes;
         websettings::Document doc;
         if (secure::ReadFileBytes(r.wallpaper->webSettingsPath, &bytes, websettings::kMaxBytes) &&

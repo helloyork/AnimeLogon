@@ -467,6 +467,12 @@ void Host::Tend(unsigned long long now) {
 
 bool Host::Frozen() const { return s_ && s_->frozen; }
 
+bool Host::Loaded() const {
+    if (!s_) return false;
+    const LONG64 loaded = s_->block->loadedSequence;
+    return loaded > 0 && s_->taken >= loaded;
+}
+
 void Host::SetFps(int fps) {
     if (s_) InterlockedExchange(&s_->block->fps, std::clamp(fps, 1, ipc::kMaxFps));
 }
@@ -584,9 +590,14 @@ bool HasContent(const std::vector<uint8_t> &bmp, int width, int height) {
     return false;
 }
 
-Sight::Saw Sight::Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap) {
-    if (host.Frames() <= 0 || now - looked_ < kLookMs) return Saw::Nothing;
+Sight::Saw Sight::Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap, unsigned long long everyMs) {
+    const long frames = host.Frames();
+    if (frames <= 0) return Saw::Nothing;
+    if (!first_) first_ = now;
+    if (!host.Loaded() && now - first_ < kLoadMs) return Saw::Nothing;
+    if (frames == lookedFrames_ || now - looked_ < everyMs) return Saw::Nothing;
     looked_ = now;
+    lookedFrames_ = frames;
     std::wstring ignored;
     std::vector<uint8_t> bmp = host.Bitmap(&ignored);
     if (bmp.empty()) return Saw::Nothing;

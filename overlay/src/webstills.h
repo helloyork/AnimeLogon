@@ -22,7 +22,6 @@
 
 class WebStills {
 public:
-    static constexpr ULONGLONG kSettleMs = 3000;   // after the first frame with something on it
     static constexpr ULONGLONG kGiveUpMs = 15000;  // then the last frame it drew, or still.bmp
 
     WebStills();

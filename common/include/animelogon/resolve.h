@@ -53,6 +53,9 @@ struct ResolvedTheme {
     // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
     // `component_input`.
     bool wallpaperInteractive = false;
+    // A web wallpaper's still the person chose (ThemeOverrides::still): the library file's path, a
+    // canonical bitmap; empty when there is none, it is not a web wallpaper or the file is not one.
+    std::wstring still;
     // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
     music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order
@@ -94,6 +97,12 @@ public:
     // LoadPicture).
     virtual bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
         (void)id, (void)picture, (void)why;
+        return false;
+    }
+    // Where a still the library keeps is (ThemeOverrides::still): an image (files.h LoadMedia) that is a
+    // canonical bitmap. False for anything else.
+    virtual bool LoadStill(const std::wstring &id, std::wstring *path) const {
+        (void)id, (void)path;
         return false;
     }
 };

@@ -193,6 +193,7 @@ class Client : public CefClient,
                public CefAudioHandler,
                public CefDisplayHandler,
                public CefLifeSpanHandler,
+               public CefLoadHandler,
                public CefRequestHandler,
                public CefResourceRequestHandler,
                public CefJSDialogHandler,
@@ -204,6 +205,17 @@ public:
     CefRefPtr<CefAudioHandler> GetAudioHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+    // The page has loaded, its files and all: the frames from the next one on show it as it starts,
+    // which is what its still is taken from (webhost.h Sight). A page that could not load counts too.
+    void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int) override {
+        if (frame->IsMain()) Loaded();
+    }
+    void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode, const CefString &, const CefString &) override {
+        if (frame->IsMain()) Loaded();
+    }
+    static void Loaded() { InterlockedCompareExchange64(&g_block->loadedSequence, g_handoff.sequence + 1, 0); }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
     CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
     CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }

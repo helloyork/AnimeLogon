@@ -104,6 +104,8 @@ public:
     // `bgra`; false before the first.
     bool Pixels(std::vector<uint8_t> *bgra, std::wstring *why) const;
     LONG Frames() const;          // frames taken
+    // The last frame taken was drawn after the page had loaded, its files and all.
+    bool Loaded() const;
     bool Drawing() const;         // web.exe has handed over a frame
     bool SoftwareFrames() const;  // Chromium is drawing without the graphics card
     // Whether the run has failed, and how; `why` says what web.exe or the job reported.
@@ -210,19 +212,24 @@ std::wstring Program();
 // points across it are not all one colour.
 bool HasContent(const std::vector<uint8_t> &bmp, int width, int height);
 
-// When a run's page shows what it is going to show, from its frames: the first one with something on
-// it (HasContent), or -- a page that is one colour all over, still loading or what it shows -- once
-// it has kept that colour for kSteadyMs. A page shows nothing until it has drawn a frame.
+// When a run's page shows what it is going to show, from its frames drawn once it has loaded (frames
+// of a page still loading are not looked at, unless it has not loaded kLoadMs after its first frame):
+// the first one with something on it (HasContent) -- the page's first frame, which its still is --
+// or, a page that is one colour all over, once it has kept that colour for kSteadyMs. A page shows
+// nothing until it has drawn a frame.
 class Sight {
 public:
     static constexpr unsigned long long kLookMs = 250;
+    static constexpr unsigned long long kStillLookMs = 50;  // how often a still being taken looks
     static constexpr unsigned long long kSteadyMs = 8000;
+    static constexpr unsigned long long kLoadMs = 10000;
     enum class Saw { Nothing, Content, OneColour };
 
-    // Looks at the host's last frame, at most once every kLookMs: what it showed, and in `bitmap` that
-    // frame (left alone when it did not look). Each look copies the frame off the graphics card, so a
-    // caller stops looking once it has what it waits for.
-    Saw Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap = nullptr);
+    // Looks at the host's last frame, if it is a new one, at most once every `everyMs`: what it
+    // showed, and in `bitmap` that frame (left alone when it did not look). Each look copies the frame
+    // off the graphics card, so a caller stops looking once it has what it waits for.
+    Saw Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap = nullptr,
+             unsigned long long everyMs = kLookMs);
     // When a frame first showed something; 0 while none has.
     unsigned long long content() const { return content_; }
     // Before any frame showed something: the page has been one colour all over for kSteadyMs.
@@ -230,7 +237,8 @@ public:
     bool Shows(unsigned long long now) const { return content_ || Steady(now); }
 
 private:
-    unsigned long long looked_ = 0, content_ = 0, steady_ = 0;
+    unsigned long long looked_ = 0, content_ = 0, steady_ = 0, first_ = 0;
+    long lookedFrames_ = 0;
     uint32_t colour_ = 0;
     bool seen_ = false;
 };

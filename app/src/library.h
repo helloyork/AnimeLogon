@@ -280,6 +280,9 @@ public:
     // Whether the open theme's web wallpaper takes clicks on the logon screen
     // (theme.<id>.wallpaper_interactive): kept only while on, off being what every theme starts with.
     bool SetInteractive(bool on);
+    // The still the open theme's web wallpaper shows where it does not run (theme.<id>.still): a
+    // library file the person chose from the preview, or, empty, the page's own first frame again.
+    bool SetStill(const std::wstring &fileId);
     // The same for theme `id`, open or not, as one more edit of whatever step is being made: a web
     // wallpaper imported with clicks allowed.
     void MakeInteractive(const std::wstring &id);

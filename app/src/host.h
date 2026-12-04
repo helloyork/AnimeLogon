@@ -205,6 +205,9 @@ private:
     // A picture, a video or a sound the person picks for the open theme's web wallpaper's file setting
     // `key` (websettings.h), as it takes: kept in the library (files.h) and made the setting's value.
     void ImportPageFile(const std::wstring &key);
+    // The open theme's web wallpaper's preview, as it shows now, becomes the theme's still
+    // (theme.<id>.still), kept by the library as a picture is (`--commit-file ... image`).
+    void ChooseStill();
     // A font file the user picks, into the library's files\ and as the value of `key` of the open
     // theme's `instance`, a font setting or adjustment; with no `instance`, only into the library
     // (the settings page's list of fonts).

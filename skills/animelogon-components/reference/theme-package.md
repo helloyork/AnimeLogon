@@ -143,7 +143,11 @@ In a theme package, a web wallpaper is `wallpaper.alweb`: an archive of the same
 | `settings.xml` | its settings (below), at most 1 MB. When AnimeLogon exports a theme, each setting's `default` is the value the theme gives it. |
 
 AnimeLogon writes `wallpaper.alweb` when it exports a theme with a web wallpaper; the theme package
-is then at most 1 GB, as any is. Importing the package draws the page again for its still picture.
+is then at most 1 GB, as any is. Importing the package draws the page again for its still picture:
+its first frame with something on it once it has loaded, as a video wallpaper's still is its first
+frame, so that the lock screen fading from the still into the page shows no jump. The person may
+choose another frame for a theme from its preview in the settings app; that choice stays on their
+computer.
 What a theme does not carry: the files the person chose for the page's file settings (each keeps its
 default, none), and whether the wallpaper takes clicks, which the person turns on for each theme
 (**Interactive** on the theme page, while **Settings › Interactive lock screen content** is on).
@@ -220,7 +224,8 @@ chosen.
   language })`, the frame rate the lock screen asks for (at most 60) and the language AnimeLogon is
   shown in, as Wallpaper Engine names it (`en-us`, `zh-chs`, `zh-cht` or `ja-jp`); `setPaused(paused)`,
   while the display is dark, the person's performance settings hold the wallpaper still, or nobody
-  looks at the settings app's preview.
+  looks at the settings app's preview. Half a second later the page is frozen: nothing in it runs,
+  not its timers, sound or video, until it is shown again and goes on from where it stopped.
 - `window.wallpaperRegisterAudioListener(callback)`: 128 levels from 0 to 1, the first 64 the left
   channel, of what the lock screen plays, about thirty times a second; in the settings app's previews,
   of what the computer plays. As in Wallpaper Engine the callback keeps coming while nothing plays,

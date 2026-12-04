@@ -86,7 +86,7 @@ bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values
 bool Empty(const ThemeOverrides &o) {
     return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
            !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
-           !o.order && !o.wallpaperInteractive && o.wallpaperValues.empty() && o.instances.empty();
+           !o.order && !o.wallpaperInteractive && !o.still && o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -348,7 +348,8 @@ int Library::Modifications(const std::wstring &id) const {
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
             (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
             (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
-            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (o.wallpaperInteractive ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (o.wallpaperInteractive ? 1 : 0) + (o.still ? 1 : 0) +
+            (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -419,7 +420,7 @@ bool Library::Save() {
 }
 
 bool Library::CarrySettingsOnly(const ThemeOverrides &from, const std::wstring &to) {
-    if (!from.greeting && !from.greetingVolume && !from.greetingSounds && !from.wallpaperInteractive &&
+    if (!from.greeting && !from.greetingVolume && !from.greetingSounds && !from.wallpaperInteractive && !from.still &&
         from.wallpaperValues.empty())
         return false;
     ThemeOverrides &o = set_.themeOverrides[to];
@@ -427,6 +428,7 @@ bool Library::CarrySettingsOnly(const ThemeOverrides &from, const std::wstring &
     o.greetingVolume = from.greetingVolume;
     o.greetingSounds = from.greetingSounds;
     o.wallpaperInteractive = from.wallpaperInteractive;
+    o.still = from.still;
     o.wallpaperValues = from.wallpaperValues;
     Touched(to);
     return true;
@@ -709,6 +711,7 @@ std::set<std::wstring> Library::NamedFiles() const {
         if (o.greetingSounds)
             for (const std::wstring &sound : *o.greetingSounds) add(sound);
         if (o.music) add(*o.music);
+        if (o.still) add(*o.still);
     }
     return named;
 }
@@ -1354,6 +1357,15 @@ bool Library::SetCrossfade(float seconds, int gesture) {
     seconds = std::round(seconds * 10.0f) / 10.0f;
     if (std::fabs(seconds - Own(open_).crossfade) < 0.001f) Overrides().crossfade.reset();
     else Overrides().crossfade = seconds;
+    Tidy();
+    return true;
+}
+
+bool Library::SetStill(const std::wstring &fileId) {
+    if (open_.empty() || (!fileId.empty() && !files::IsFileId(fileId))) return false;
+    Step(0);
+    if (fileId.empty()) Overrides().still.reset();
+    else Overrides().still = fileId;
     Tidy();
     return true;
 }
@@ -2222,6 +2234,8 @@ void Library::WriteOpen(json::Writer &w) const {
         w.Key(L"scene").BeginObject().Member(L"id", L"wallpaper").Member(L"label", i18n::Tr("inspector.wallpaper"));
         w.Member(L"static", false).Member(L"panels", 0).Member(L"web", true);
         w.Member(L"interactive", o.wallpaperInteractive.value_or(false));
+        // Whether its still is one the person chose from the preview, not the page's first frame.
+        w.Member(L"chosenStill", o.still.has_value());
         w.Key(L"settings").BeginArray();
         for (size_t k = 0; k < d.settings.size(); ++k) {
             const ws::Setting &s = d.settings[k];

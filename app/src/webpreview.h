@@ -71,6 +71,8 @@ public:
     // Asked again while paused (the window's timer does), the page is frozen once it has been paused
     // for half a second (web::Host::Tend).
     void SetPaused(bool paused);
+    // The last frame the page drew, as a canonical bitmap (bitmap.h): what the preview shows now.
+    bool Still(std::vector<uint8_t> *bitmap, std::wstring *why) const;
     bool paused() const { return paused_; }
     bool open() const { return host_ != nullptr; }
 

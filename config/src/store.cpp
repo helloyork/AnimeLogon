@@ -1146,6 +1146,7 @@ std::set<std::wstring> FilesNamedBy(const Settings &settings) {
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
         if (o.music && files::IsFileId(*o.music)) named.insert(*o.music);
+        if (o.still && files::IsFileId(*o.still)) named.insert(*o.still);
     }
     return named;
 }

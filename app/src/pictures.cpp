@@ -489,7 +489,15 @@ const Picture *Pictures::OwnStill(const std::wstring &themeId, const std::wstrin
     std::wstring path;
     plugin::Manifest m;
     WallpaperInfo info;
-    if (library_.LoadPlugin(themeId, &m, &info)) {
+    const std::optional<std::wstring> &chosen = library_.settings().OverridesFor(themeId).still;
+    files::File file;
+    bool web = false;
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.id == ref) web = w.kind == WallpaperKind::Web;
+    if (chosen && web && files::LoadMedia(*chosen, &file) && file.kind == files::Kind::Image && file.format == L"bmp") {
+        // A web wallpaper's still the person chose from the preview (theme.<id>.still).
+        path = file.path;
+    } else if (library_.LoadPlugin(themeId, &m, &info)) {
         // A plugin's: the room its program has queued for the theme's next screen, drawn with the
         // theme's values, which the lock screen draws while somebody is at the desktop
         // (overlay/src/pluginstills.h) and names as below. Until it has, the plugin's own still.

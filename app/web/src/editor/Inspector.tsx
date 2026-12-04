@@ -438,6 +438,18 @@ function InteractiveField({ on }: { on: boolean }) {
   );
 }
 
+// What the theme's web wallpaper shows where its page does not run -- before the lock screen starts it,
+// behind the sign-in box, on the theme's card: the page's first frame once it has loaded, or a frame of
+// the preview the person chose (theme.<id>.still), which the window keeps as a library picture.
+function StillField({ chosen }: { chosen: boolean }) {
+  return (
+    <Prop label={tr('web.still')} detail={tr(chosen ? 'web.still.chosen' : 'web.still.first')} modified={chosen}
+      onReset={() => edit('stillReset')}>
+      <Button size="sm" variant="ghost" icon={<Image16Regular />} onClick={() => send('stillTake')}>{tr('web.still.take')}</Button>
+    </Prop>
+  );
+}
+
 // A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
 // lock or three in a row, when and why; once it shows only its still picture, a way to have the next
 // lock try it again (the administrator's prompt, --retry-wallpaper).
@@ -504,6 +516,7 @@ function Overview() {
                 onReset={() => edit('crossfade', { value: t.ownCrossfade })} />
             )}
             {scene?.web && <InteractiveField on={!!scene.interactive} />}
+            {scene?.web && <StillField chosen={!!scene.chosenStill} />}
             {scene && sceneFields(scene.settings)}
           </div>
         )}

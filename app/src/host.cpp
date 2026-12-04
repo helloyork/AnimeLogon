@@ -2462,6 +2462,10 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetCrossfade((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"interactive") {
         Edited(library_.SetInteractive(m[L"on"].Bool()), false, seq);
+    } else if (op == L"stillTake") {
+        ChooseStill();
+    } else if (op == L"stillReset") {
+        Edited(library_.SetStill(L""), false, seq);
     } else if (op == L"greeting") {
         Edited(library_.SetGreeting(m[L"on"].Bool()), false, seq);
     } else if (op == L"greetingVolume") {
@@ -3577,6 +3581,58 @@ void Host::ImportSound(bool music, const std::wstring &setting) {
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
     else Problem(i18n::Tr("msg.import_write.sound"));
+    SendState();
+}
+
+void Host::ChooseStill() {
+    if (RefuseWhileBusy() || library_.open().empty()) return;
+    // The preview of the open theme's web wallpaper looked at last: the theme page's, or the lock
+    // screen preview's, at whatever size it is drawn.
+    const std::wstring prefix = library_.open() + L"/web/";
+    SceneEntry *seen = nullptr;
+    for (auto &[key, entry] : scenePreviews_)
+        if (key.compare(0, prefix.size(), prefix) == 0 && entry.web && !entry.failed && (!seen || entry.used > seen->used)) seen = &entry;
+    std::vector<uint8_t> still;
+    std::wstring why;
+    if (!seen || !seen->web->Still(&still, &why)) {
+        Problem(i18n::Tr("msg.still_none"));
+        return;
+    }
+    // Staged as a picture for a page is (staging.h PageFile), from a file of its own beside it.
+    const std::wstring source = staging::NewImportDir(), dir = staging::NewImportDir();
+    if (source.empty() || dir.empty()) {
+        if (!source.empty()) secure::RemoveTree(source);
+        if (!dir.empty()) secure::RemoveTree(dir);
+        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+        return;
+    }
+    std::wstring id, kind;
+    staging::Result r;
+    const std::wstring file = source + L"\\still.bmp";
+    const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    DWORD wrote = 0;
+    const bool written = h != INVALID_HANDLE_VALUE && WriteFile(h, still.data(), (DWORD)still.size(), &wrote, nullptr) && wrote == still.size();
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    if (written) r = staging::PageFile(file, dir, true, false, &id, &kind);
+    else r.error = i18n::Tr("error.temp_file");
+    secure::RemoveTree(source);
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        Problem(r.error);
+        return;
+    }
+    files::File known;
+    const int code = library_.stores().LoadMedia(id, &known) ? commit::kOk
+                                                             : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" image");
+    secure::RemoveTree(dir);
+    if (code == commit::kOk) {
+        ALOG(L"web wallpaper: the preview's frame is %s's still", library_.open().c_str());
+        Toast(i18n::Tr("msg.still_set"));
+        Edited(library_.SetStill(id), false, 0);
+        return;
+    }
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+    else Problem(i18n::Tr("msg.import_write.still"));
     SendState();
 }
 

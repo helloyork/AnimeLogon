@@ -102,9 +102,10 @@ bool WebStills::Tick(bool allowed) {
     host_->Poll();
     // A frame with something on it is kept; one of a single colour only until one has come.
     std::vector<uint8_t> bmp;
-    const web::Sight::Saw saw = sight_.Look(*host_, now, &bmp);
+    const web::Sight::Saw saw = sight_.Look(*host_, now, &bmp, web::Sight::kStillLookMs);
     if (saw == web::Sight::Saw::Content || (saw == web::Sight::Saw::OneColour && !sight_.content())) latest_ = std::move(bmp);
-    const bool settled = (sight_.content() && now - sight_.content() >= kSettleMs) || sight_.Steady(now);
+    // Its first frame with something on it once it has loaded, as the import's still is.
+    const bool settled = sight_.content() || sight_.Steady(now);
     if (!settled && now - started_ < kGiveUpMs) return false;
     if (latest_.empty()) {
         const std::wstring said = host_->Said();

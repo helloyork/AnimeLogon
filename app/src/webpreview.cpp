@@ -142,6 +142,12 @@ void WebPreview::Quiet() { sound_.reset(); }
 
 bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
 
+bool WebPreview::Still(std::vector<uint8_t> *bitmap, std::wstring *why) const {
+    if (!host_ || failed_ || host_->Frames() <= 0) return false;
+    *bitmap = host_->Bitmap(why);
+    return !bitmap->empty();
+}
+
 void WebPreview::SetPaused(bool paused) {
     if (!host_) return;
     // Asked again while paused, it lets the page be frozen once it has been for long enough.
