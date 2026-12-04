@@ -287,7 +287,7 @@
         "animelogon.languageServer": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run the installed AnimeLogon's language server (`alc lsp`) for problems as you type and quick fixes, completion of elements, attributes and scripts, descriptions on hover, how functions are called, going to definitions and an outline of `.alc` files. AnimeLogon 1.1 has none; then problems come from `alc check` when a file is saved."
+          "markdownDescription": "Run the installed AnimeLogon's language server (`alc lsp`) for problems as you type and quick fixes, completion of elements, attributes and scripts, descriptions on hover, how functions are called, going to definitions, finding and renaming settings, Feed modules and Store keys, formatting and an outline of `.alc` files. AnimeLogon 1.1 has none; then problems come from `alc check` when a file is saved."
         },
         "animelogon.checkOnSave": {
           "type": "boolean",

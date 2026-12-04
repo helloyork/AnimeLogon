@@ -42,8 +42,10 @@ Eclipse's, Cordova's) is not taken for AnimeLogon's.
   element and block. Every `.alc` file is this language.
 - **The language server** of the installed AnimeLogon (`alc lsp`, from AnimeLogon 1.2 on), while
   `.alc` files are edited:
-  - problems as you type, without saving, on the word or tag they are about (the readers stop at
-    the first error: one at a time);
+  - problems as you type, without saving, on the word or tag they are about: every one the check
+    finds, in `component.alc` and the files it imports, not only the first (what a mistake leads to
+    elsewhere, such as a setting whose id is refused then missing where it is read, is not shown
+    twice);
   - completion of element names for where they are written (the markup, `<settings>`, `<feed>`,
     `<store>`, `<permissions>`...), every element's attributes and the values they take (the cursor
     lands between the quotes, and the values are offered next), class names from the style sheet,
@@ -65,6 +67,15 @@ Eclipse's, Cordova's) is not taken for AnimeLogon's.
   - Go to Definition from `Settings.<id>` (and Feed modules, the store, variables) to its declaration,
     from a function a script writes (`Service.save`) to where it is written, from a class to its rule,
     and from `src`, `preview` and `<import file>` to the file;
+  - Find All References and Rename Symbol for a setting, a group, a Feed module or a Store key:
+    from its id or from any place that reads it, across `component.alc`, the files it imports and
+    the Lua files under `lib\`; a ready-made group is renamed in each panel's `extend` too, and a new
+    id that is not one or is taken already is refused;
+  - Format Document: each element's tags one step in from the element holding them, one more inside
+    `{#if}`/`{#each}` blocks, its text one step in from its tags. Only the indentation at the start
+    of a line changes, never inside a script, the style sheet, a comment, an attribute's value or an
+    expression; a file with an element left open, or with `white-space: pre` and the like, is left
+    as it is;
   - an outline: the settings tree, the declarations, the panels and the style sheet's classes.
 
   A theme package's and a plugin's files are checked as they are saved. While the language server
@@ -73,8 +84,9 @@ Eclipse's, Cordova's) is not taken for AnimeLogon's.
 - **Problems on save.** Each time a file of a project is opened or saved, the extension runs
   `alc check` on the project and shows what it reports in the Problems panel, on the file and line
   it names. The check is the one AnimeLogon's own import makes, so what it accepts is what that
-  AnimeLogon accepts. The readers stop at the first error and know its line, not its column: a whole
-  line is marked, and one error at a time. When alc cannot check (no parser, or a parser that reads
+  AnimeLogon accepts. AnimeLogon 1.1's readers stop at the first error and know its line, not its
+  column: a whole line is marked, and one error at a time. From 1.2 on the check says every error it
+  finds (each still marked on its whole line). When alc cannot check (no parser, or a parser that reads
   no plugins), the problems stay as they were and one notification in the session says why.
 - **The Projects view** (**AnimeLogon Projects** in the Explorer) lists every project in the
   workspace's folders, by folder when the workspace has several, with its kind and the result of

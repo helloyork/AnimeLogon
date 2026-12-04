@@ -1,8 +1,9 @@
 // The client of the language server: `alc lsp`, which hands its stdin and stdout to the language
 // server of the AnimeLogon installed on the machine (parser lsp). The documents of AnimeLogon projects
-// are told to it as they are opened, typed into and closed; it answers with problems as you type,
-// completion, descriptions on hover, how a function is called, quick fixes, definitions and an
-// outline, which become VS Code's own.
+// are told to it as they are opened, typed into and closed; it answers with problems as you type
+// (every one it finds, not only the first), completion, descriptions on hover, how a function is
+// called, quick fixes, definitions, references and renaming of what a component declares across its
+// files, formatting and an outline, which become VS Code's own.
 //
 // A parser without a language server (AnimeLogon 1.1.0's) makes `alc lsp` say so and end with 3:
 // start() then says why, and the extension checks on save with `alc check` as before.
@@ -100,6 +101,9 @@ export class LanguageClient implements vscode.Disposable {
           signatureHelp: {},
           codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix'] } } },
           definition: {},
+          references: {},
+          rename: { prepareSupport: true },
+          formatting: {},
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
         },
       },
@@ -236,6 +240,51 @@ export class LanguageClient implements vscode.Disposable {
         },
       }),
     );
+    // A setting's, a Feed module's or a Store key's id is found and renamed in the component's .alc
+    // files and its Lua files alike.
+    const named: vscode.DocumentSelector = [...(selector as vscode.DocumentFilter[]), { scheme: 'file', pattern: '**/lib/*.lua' }];
+    if (capabilities.referencesProvider)
+      this.registrations.push(
+        vscode.languages.registerReferenceProvider(named, {
+          provideReferences: async (doc, at, context) => {
+            const r = await this.request('textDocument/references', {
+              ...position(doc, at),
+              context: { includeDeclaration: context.includeDeclaration },
+            }).catch(() => null);
+            return (Array.isArray(r) ? r : []).map((l: any) => new vscode.Location(vscode.Uri.parse(l.uri), rangeOf(l.range)));
+          },
+        }),
+      );
+    if (capabilities.renameProvider)
+      this.registrations.push(
+        vscode.languages.registerRenameProvider(named, {
+          prepareRename: async (doc, at) => {
+            const r = await this.request('textDocument/prepareRename', position(doc, at)).catch(() => null);
+            if (!r) throw new Error("Only the id of a setting, a Feed module or a Store key is renamed here.");
+            return r.range ? { range: rangeOf(r.range), placeholder: r.placeholder ?? doc.getText(rangeOf(r.range)) } : rangeOf(r);
+          },
+          provideRenameEdits: async (doc, at, newName) => {
+            // A name that cannot be taken is refused with the server's own words.
+            const r = await this.request('textDocument/rename', { ...position(doc, at), newName });
+            const edit = new vscode.WorkspaceEdit();
+            for (const [uri, edits] of Object.entries(r?.changes ?? {}))
+              for (const e of edits as any[]) edit.replace(vscode.Uri.parse(uri), rangeOf(e.range), e.newText);
+            return edit;
+          },
+        }),
+      );
+    if (capabilities.documentFormattingProvider)
+      this.registrations.push(
+        vscode.languages.registerDocumentFormattingEditProvider(selector, {
+          provideDocumentFormattingEdits: async (doc, options) => {
+            const r = await this.request('textDocument/formatting', {
+              textDocument: { uri: doc.uri.toString() },
+              options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
+            }).catch(() => null);
+            return (Array.isArray(r) ? r : []).map((e: any) => vscode.TextEdit.replace(rangeOf(e.range), e.newText));
+          },
+        }),
+      );
   }
 
   private opened(doc: vscode.TextDocument): void {
