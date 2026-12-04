@@ -1195,21 +1195,173 @@ void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const Re
     Tick();
 }
 
-ComPtr<ID2D1Bitmap1> SharedPictures::Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture) {
-    if (!dc || !picture.has() || picture.bgra->size() != (size_t)picture.width * picture.height * 4) return nullptr;
-    // Those whose pixels nothing holds any more go first, so that an address taken again by other
-    // pixels never finds the bitmap of the old ones.
-    for (auto it = entries_.begin(); it != entries_.end();) it = it->second.pixels.expired() ? entries_.erase(it) : std::next(it);
-    const auto found = entries_.find(picture.bgra.get());
-    if (found != entries_.end()) return found->second.bitmap;
-    ComPtr<ID2D1Bitmap1> bitmap;
-    const D2D1_BITMAP_PROPERTIES1 props =
-        D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (FAILED(dc->CreateBitmap(D2D1::SizeU((UINT32)picture.width, (UINT32)picture.height), picture.bgra->data(), (UINT32)picture.width * 4,
-                                &props, &bitmap)))
-        return nullptr;
-    entries_[picture.bgra.get()] = Entry{picture.bgra, bitmap};
-    return bitmap;
+namespace {
+
+// `bgra`, premultiplied pixels `width` by `height`, made `ow` by `oh` (no larger), each pixel of it the
+// average of the part of the picture it covers (a box filter), which keeps a photo's detail rather
+// than skipping pixels and keeps each colour within its alpha. A row of it at a time, so that nothing
+// but the result is as large as the picture. May throw std::bad_alloc.
+std::vector<uint8_t> Shrunk(const uint8_t *bgra, int width, int height, int ow, int oh) {
+    // Where each pixel of a row of the result begins in a row of the picture, and how much of each
+    // pixel from there it covers.
+    struct Span {
+        int first = 0;
+        std::vector<float> weights;
+    };
+    auto spans = [](int from, int to) {
+        std::vector<Span> out((size_t)to);
+        const double step = (double)from / to;
+        for (int i = 0; i < to; ++i) {
+            const double a = i * step, b = std::min((double)from, (i + 1) * step);
+            Span &s = out[(size_t)i];
+            s.first = std::min(from - 1, (int)std::floor(a));
+            for (int j = s.first; j < from && j < b; ++j) s.weights.push_back((float)(std::min(b, j + 1.0) - std::max(a, (double)j)));
+        }
+        return out;
+    };
+    const std::vector<Span> across = spans(width, ow), down = spans(height, oh);
+    const float each = (float)((double)width / ow * height / oh);  // how much of the picture one pixel covers
+    std::vector<uint8_t> out((size_t)ow * oh * 4);
+    std::vector<float> row((size_t)ow * 4), sum((size_t)ow * 4);
+    for (int y = 0; y < oh; ++y) {
+        std::fill(sum.begin(), sum.end(), 0.0f);
+        const Span &dy = down[(size_t)y];
+        for (size_t k = 0; k < dy.weights.size(); ++k) {
+            const uint8_t *from = bgra + (size_t)(dy.first + (int)k) * width * 4;
+            for (int x = 0; x < ow; ++x) {
+                const Span &dx = across[(size_t)x];
+                float c[4] = {0, 0, 0, 0};
+                const uint8_t *p = from + (size_t)dx.first * 4;
+                for (float w : dx.weights) {
+                    for (int i = 0; i < 4; ++i) c[i] += w * p[i];
+                    p += 4;
+                }
+                for (int i = 0; i < 4; ++i) row[(size_t)x * 4 + i] = c[i];
+            }
+            const float w = dy.weights[k];
+            for (size_t i = 0; i < sum.size(); ++i) sum[i] += w * row[i];
+        }
+        uint8_t *to = out.data() + (size_t)y * ow * 4;
+        for (size_t i = 0; i < sum.size(); ++i) to[i] = (uint8_t)std::clamp(std::lround(sum[i] / each), 0L, 255L);
+    }
+    return out;
+}
+
+// The picture from data `asset` names among `pictures`, if there is one no larger than its kind may
+// be: a picture the person chose (files.h), one a backend made (alc.h), or one from their session
+// (data.h). Null for an asset, or one the data no longer has.
+const data::Picture *Usable(const std::map<std::wstring, data::Picture> &pictures, const std::wstring &asset) {
+    const auto found = pictures.find(asset);
+    if (found == pictures.end()) return nullptr;
+    std::wstring kind;
+    alc::IsDataPicture(asset, &kind);
+    const int most = kind == L"file" ? files::kMaxPictureSide : kind == L"picture" ? alc::kMaxPictureSide : data::kMaxPictureSide;
+    const data::Picture &p = found->second;
+    return p.has() && p.width <= most && p.height <= most ? &p : nullptr;
+}
+
+}  // namespace
+
+data::Picture SharedPictures::Keep(data::Picture picture, Reread reread) {
+    data::Picture given = picture;
+    given.bgra = std::make_shared<const std::vector<uint8_t>>();
+    if (!picture.has()) return given;
+    LetGoOfTheUnheld();
+    Entry &e = entries_[given.bgra.get()];
+    e.buffer = given.bgra;
+    e.width = picture.width;
+    e.height = picture.height;
+    e.kept = std::move(picture.bgra);
+    e.reread = std::move(reread);
+    return given;
+}
+
+void SharedPictures::LetGoOfTheUnheld() {
+    // Those whose buffer nothing holds any more go first, so that an address taken again by another
+    // buffer never finds the bitmap of the old one.
+    for (auto it = entries_.begin(); it != entries_.end();) it = it->second.buffer.expired() ? entries_.erase(it) : std::next(it);
+}
+
+void SharedPictures::Settle() {
+    LetGoOfTheUnheld();
+    for (auto &[buffer, e] : entries_)
+        if (e.bitmap) e.kept.reset();
+}
+
+size_t SharedPictures::Count() const {
+    size_t n = 0;
+    for (const auto &[buffer, e] : entries_) n += e.bitmap != nullptr;
+    return n;
+}
+
+size_t SharedPictures::BitmapBytes() const {
+    size_t n = 0;
+    for (const auto &[buffer, e] : entries_)
+        if (e.bitmap) n += (size_t)e.bitmap->GetPixelSize().width * e.bitmap->GetPixelSize().height * 4;
+    return n;
+}
+
+size_t SharedPictures::KeptBytes() const {
+    size_t n = 0;
+    for (const auto &[buffer, e] : entries_) n += e.kept ? e.kept->size() : 0;
+    return n;
+}
+
+ComPtr<ID2D1Bitmap1> SharedPictures::Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture, float scale) {
+    if (!dc || !picture.has()) return nullptr;
+    LetGoOfTheUnheld();
+    auto found = entries_.find(picture.bgra.get());
+    if (found == entries_.end()) {
+        // A picture Keep did not take in is made from the pixels it carries.
+        if (picture.bgra->size() != (size_t)picture.width * picture.height * 4) return nullptr;
+        found = entries_.emplace(picture.bgra.get(), Entry{picture.bgra, picture.width, picture.height}).first;
+    }
+    Entry &e = found->second;
+    const int width = e.width, height = e.height;
+    // Pixels enough for `scale` across and down, by whole pixels; and a bitmap with fewer is made again.
+    const float s = std::clamp(scale, 0.0f, 1.0f);
+    auto enough = [&](float k, int side) { return std::clamp((int)std::ceil(side * k - 0.01f), 1, side); };
+    if (e.bitmap) {
+        const D2D1_SIZE_U has = e.bitmap->GetPixelSize();
+        if ((int)has.width >= enough(s, width) && (int)has.height >= enough(s, height)) return e.bitmap;
+    }
+    const float k = std::min(1.0f, s * kRoom);
+    const int ow = enough(k, width), oh = enough(k, height);
+    // The pixels: Keep's while it has them, the picture's own, or read again.
+    std::shared_ptr<const std::vector<uint8_t>> pixels = e.kept;
+    if (!pixels && picture.bgra->size() == (size_t)width * height * 4) pixels = picture.bgra;
+    LARGE_INTEGER from{};
+    QueryPerformanceCounter(&from);
+    try {
+        if (!pixels && e.reread) {
+            data::Picture again;
+            if (!e.reread(&again) || !again.has() || again.width != width || again.height != height ||
+                again.bgra->size() != (size_t)width * height * 4)
+                return e.bitmap;
+            pixels = again.bgra;
+        }
+        if (!pixels) return e.bitmap;
+        std::vector<uint8_t> smaller;
+        if (ow < width || oh < height) smaller = Shrunk(pixels->data(), width, height, ow, oh);
+        const uint8_t *source = smaller.empty() ? pixels->data() : smaller.data();
+        ComPtr<ID2D1Bitmap1> bitmap;
+        const D2D1_BITMAP_PROPERTIES1 props =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU((UINT32)ow, (UINT32)oh), source, (UINT32)ow * 4, &props, &bitmap))) return e.bitmap;
+        e.bitmap = bitmap;
+        // A photo's (Keep's), for the log: how large, and how long it took; not the album covers and
+        // the like that come and go with what plays.
+        if (e.reread) {
+            LARGE_INTEGER to{}, frequency{};
+            QueryPerformanceCounter(&to);
+            QueryPerformanceFrequency(&frequency);
+            ALOG(L"pictures: a %dx%d photo is drawn from a %dx%d bitmap, made in %.0f ms", width, height, ow, oh,
+                 (double)(to.QuadPart - from.QuadPart) * 1000.0 / (double)frequency.QuadPart);
+        }
+    } catch (const std::bad_alloc &) {
+        // Without the memory for a larger one, the picture is drawn from what it has, if anything.
+    }
+    return e.bitmap;
 }
 
 const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
@@ -1229,32 +1381,26 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
         const std::vector<uint8_t> *bgra = &read;
         const data::Picture *given = nullptr;
         if (picture != pictures_.end()) {
-            const data::Picture &p = picture->second;
-            // As large as its kind may be: a picture the person chose (files.h), one a backend made
-            // (alc.h), or one from their session (data.h).
-            std::wstring kind;
-            alc::IsDataPicture(asset, &kind);
-            const int most = kind == L"file" ? files::kMaxPictureSide : kind == L"picture" ? alc::kMaxPictureSide : data::kMaxPictureSide;
-            if (index == 0 && p.has() && p.width <= most && p.height <= most) {
-                w = p.width;
-                h = p.height;
-                bgra = p.bgra.get();
-                given = &p;
+            if (index == 0) given = Usable(pictures_, asset);
+            if (given) {
+                w = given->width;
+                h = given->height;
+                bgra = given->bgra.get();
             }
         } else if (alc::IsDataPicture(asset)) {
             // One the data no longer has.
         } else if (source && dc_) {
             source->LoadFrame(asset, index, &w, &h, &read);
         }
-        if (dc_ && w > 0 && h > 0 && bgra->size() == (size_t)w * h * 4) {
-            if (given && shared_) {
-                bitmap = shared_->Bitmap(dc_.Get(), *given);
-            } else {
-                const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-                    D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-                if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra->data(), (UINT32)w * 4, &props, &bitmap)))
-                    bitmap.Reset();
-            }
+        // One shared is made by SharedPictures, from pixels this view may not have (Keep's): all of
+        // them, as format 1 and whatever else asks here draws it at its bitmap's own size.
+        if (given && shared_) {
+            if (dc_) bitmap = shared_->Bitmap(dc_.Get(), *given);
+        } else if (dc_ && w > 0 && h > 0 && bgra->size() == (size_t)w * h * 4) {
+            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra->data(), (UINT32)w * 4, &props, &bitmap)))
+                bitmap.Reset();
             if (bitmap && posters_) {
                 uint64_t sum = 0;
                 for (size_t at = 3; at < bgra->size(); at += 4) sum += (*bgra)[at];
@@ -1289,6 +1435,37 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
 ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
     const Frameset *set = Frames(asset);
     return set && !set->frames.empty() ? set->frames.front() : nullptr;
+}
+
+ID2D1Bitmap1 *SkinView::Drawn(const std::wstring &asset, float scale) {
+    const data::Picture *picture = shared_ ? Usable(pictures_, asset) : nullptr;
+    if (!picture) {
+        const Frameset *set = Frames(asset);
+        return set && !set->frames.empty() ? set->frames.front().Get() : nullptr;
+    }
+    // Kept with the view's images while it shows the picture, as large as it was last asked for.
+    Frameset &set = images_[asset];
+    if (dc_) {
+        const ComPtr<ID2D1Bitmap1> bitmap = shared_->Bitmap(dc_.Get(), *picture, scale);
+        set.frames.assign(1, bitmap);
+        if (!bitmap) set.frames.clear();
+    }
+    return set.frames.empty() ? nullptr : set.frames.front().Get();
+}
+
+// A picture shared is known by its size; any other image by the bitmap Frames makes of it, all of its
+// pixels at 96 DPI, so the same size.
+D2D1_SIZE_F SkinView::NaturalSize(const std::wstring &asset) {
+    if (const data::Picture *picture = shared_ ? Usable(pictures_, asset) : nullptr)
+        return D2D1::SizeF((float)picture->width, (float)picture->height);
+    const Frameset *set = Frames(asset);
+    return set && !set->frames.empty() ? set->frames.front()->GetSize() : D2D1::SizeF(0, 0);
+}
+
+size_t SkinView::FrameCount(const std::wstring &asset) {
+    if (shared_ && Usable(pictures_, asset)) return 1;
+    const Frameset *set = Frames(asset);
+    return set ? set->frames.size() : 0;
 }
 
 std::pair<size_t, size_t> SkinView::SegmentOf(const Frameset &set, const std::wstring &segment) {
