@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { parseDoctor, Status, statusOf } from './doctor';
+import { parseInfo, Status, statusOf } from './info';
 import { foldingRanges } from './folding';
 import { AlcProgram, commandLine, installCommand, locateAlc, Mirror, powerShellArguments, readMirror } from './locate';
 import { findProject, Project, ProjectFs } from './project';
@@ -232,11 +232,11 @@ async function couldNotCheck(project: Project, result: RunResult, noAlc = false)
     result.code === Exit.NoParser
       ? `alc cannot check AnimeLogon components here: ${whyNot(result)}`
       : `alc could not check ${path.basename(project.root)}: ${whyNot(result)}`;
-  const actions = notInstalled ? ['Get AnimeLogon', 'Doctor'] : ['Doctor'];
+  const actions = notInstalled ? ['Get AnimeLogon', 'Info'] : ['Info'];
   // Not waited for: the notification stays until it is closed, and the next check must not wait.
   void vscode.window.showWarningMessage(words, ...actions).then((picked) => {
     if (picked === 'Get AnimeLogon') void vscode.env.openExternal(vscode.Uri.parse(RELEASES));
-    else if (picked === 'Doctor') void vscode.commands.executeCommand('animelogon.doctor');
+    else if (picked === 'Info') void vscode.commands.executeCommand('animelogon.info');
   });
 }
 
@@ -269,12 +269,12 @@ async function refreshStatus(project?: Project): Promise<void> {
   if (!program) {
     status = statusOf(undefined, NO_ALC);
   } else {
-    const result = await runAlc(program, ['doctor', '--json'], cwd, 30_000, alcEnvironment());
-    status = statusOf(parseDoctor(result.stdout), result.failure ?? firstLine(result.stderr));
+    const result = await runAlc(program, ['info', '--json'], cwd, 30_000, alcEnvironment());
+    status = statusOf(parseInfo(result.stdout), result.failure ?? firstLine(result.stderr));
   }
   statusItem.text = `$(${status.state === 'ok' ? 'check' : 'warning'}) ${status.text}`;
   statusItem.tooltip = status.tooltip;
-  statusItem.command = status.state === 'no-alc' ? 'animelogon.installAlc' : 'animelogon.doctor';
+  statusItem.command = status.state === 'no-alc' ? 'animelogon.installAlc' : 'animelogon.info';
   updateStatusVisibility();
 }
 
@@ -415,7 +415,7 @@ async function appCommand(arg: unknown): Promise<void> {
   void vscode.window.showInformationMessage(firstLine(result.stdout) || `Opened ${path.basename(project.root)} in the AnimeLogon app's sandbox.`);
 }
 
-async function doctorCommand(arg: unknown): Promise<void> {
+async function infoCommand(arg: unknown): Promise<void> {
   const project = projectOf(arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document.uri);
   const program = findAlc();
   output.show(true);
@@ -428,7 +428,7 @@ async function doctorCommand(arg: unknown): Promise<void> {
     if (m.url) output.appendLine(`mirror: ${m.url} (animelogon.alcMirror, given to alc as ALC_MIRROR)`);
     if (m.problem) output.appendLine(`mirror: none used: ${m.problem}`);
     const cwd = project?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionDir;
-    const result = await run(program, ['doctor'], cwd, 30_000);
+    const result = await run(program, ['info'], cwd, 30_000);
     if (result.stdout.trim()) output.appendLine(result.stdout.trimEnd());
     if (result.stderr.trim()) output.appendLine(result.stderr.trimEnd());
   }
@@ -448,7 +448,7 @@ export function activate(context: vscode.ExtensionContext): Api {
   problems = vscode.languages.createDiagnosticCollection('alc');
   statusItem = vscode.window.createStatusBarItem('animelogon.status', vscode.StatusBarAlignment.Left, 0);
   statusItem.name = 'AnimeLogon';
-  statusItem.command = 'animelogon.doctor';
+  statusItem.command = 'animelogon.info';
   scheduler = new Scheduler(check);
 
   const command = (id: string, f: (arg: unknown) => Promise<void>) =>
@@ -469,7 +469,7 @@ export function activate(context: vscode.ExtensionContext): Api {
     command('animelogon.shot', shotCommand),
     command('animelogon.pack', packCommand),
     command('animelogon.app', appCommand),
-    command('animelogon.doctor', doctorCommand),
+    command('animelogon.info', infoCommand),
     command('animelogon.installAlc', installCommandRun),
     command('animelogon.updateAlc', updateCommandRun),
     vscode.languages.registerFoldingRangeProvider(LANGUAGE, {

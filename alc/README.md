@@ -32,7 +32,7 @@ alc update --mirror https://mirror.example/alc-latest
 ```
 
 The install script keeps the mirror it installed from as the person's `ALC_MIRROR` environment
-variable, which `alc update` reads; `alc doctor` says where updates come from. The files are checked
+variable, which `alc update` reads; `alc info` says where updates come from. The files are checked
 against the mirror's own `SHA256SUMS.txt`, so a mirror is trusted as much as the person choosing it.
 
 To work on alc against a build of AnimeLogon, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`

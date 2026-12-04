@@ -183,7 +183,9 @@ namespace or network addresses is developed with `alc dev` (or `parser dev`): it
 and the sources in AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen
 does, loads it again on every save, and has a panel for the store, the Feed modules, the namespace,
 every call, request and source, and the start-up screen. While it runs, `alc feed`, `alc call` and
-`alc listen` reach it from another terminal. See Developing and debugging in
+`alc listen` reach it from another terminal; run in a terminal of its own, it also takes them there
+typed without `alc`. Run in the background, as an agent runs it, it takes no commands: use the
+other terminal's. See Developing and debugging in
 [reference/format-2.md](reference/format-2.md).
 
 AnimeLogon itself checks the component when it is added and shows the reader's message, with its

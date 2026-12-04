@@ -3079,10 +3079,10 @@ alc is the command line for developing components and theme packages. It knows n
 ```powershell
 irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it
 alc update                                                   # bring it up to the newest version
-alc doctor                                                   # the AnimeLogon, parser and WebView2 it found
+alc info                                                     # the AnimeLogon, parser and WebView2 it found
 alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
 cd my-clock
-alc dev                                                      # see parser dev below
+alc dev                                                      # see parser dev below; type help in it for its commands
 alc check                                                    # as an import checks it
 alc shot -o out.png                                          # no window: saves what it shows
 alc pack                                                     # into .alc\build\my-clock.alcomp
@@ -3090,7 +3090,7 @@ alc app                                                      # packs it and open
 ```
 
 - alc works on the project the folder is in: the nearest folder upwards with `component.alc` or `theme.xml`, stopping at one with `.git`. Run in `assets\` it works on the same project.
-- While `alc dev` runs, another terminal reaches it with `alc feed get|set|remove|samples`, `alc secret <module> <value>`, `alc call <namespace> <action> [text|-]` and `alc listen <namespace> <event> [--once]`.
+- While `alc dev` runs, its terminal takes the session's commands typed without `alc`: `feed get|set|remove|samples`, `secret <module> <value>`, `call <namespace> <action> [text]`, `listen <namespace> <event> [--once]` (until `unlisten`), `reload`, `shot [file]` and `quit`; `help` lists them. After `feed set <key>`, `call <namespace> <action>` and `secret <module>` the rest of the line is taken as typed, so JSON needs no quotes. Up and Down bring back earlier lines, and Tab completes a command. Another terminal reaches the session with `alc feed`, `alc secret`, `alc call <namespace> <action> [text|-]` and `alc listen`; so does `alc dev` run with its input or output redirected, as by a script or an agent, which then takes no commands.
 - alc keeps its work in the project's `.alc\`, which can be deleted whole and is not to be committed; `alc new` puts it in `.gitignore`.
 - Every command takes `--json`. `alc help <command>` says how each is used.
 - Where GitHub is out of reach, use a mirror: an `https://` address under which the files of the release `alc-latest` are found by their own names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). Set `$env:ALC_MIRROR = '<mirror>'`, then run `irm "$env:ALC_MIRROR/install.ps1" | iex`; the install script keeps it as your `ALC_MIRROR` environment variable, and `alc update` downloads from it too (or `alc update --mirror <mirror>`). Given a mirror, only the mirror is used, and the files are checked against its own `SHA256SUMS.txt`.

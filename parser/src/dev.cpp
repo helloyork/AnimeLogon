@@ -1385,6 +1385,13 @@ std::wstring App::StateJson() const {
 // store.get, store.edit {block, key, json}, store.empty, feed.get, feed.set {key, json}, feed.samples,
 // secret.set {module, value}, call {namespace, action, text}, listen {namespace, event}, subscribe
 // {topics}, backdrop {kind, image}, shot {out}, focus, close, state. A refusal is error -32000 with why.
+// Why a call or a listen for another namespace is refused: the one this session's component has, or
+// that it has none, and so no actions to call and no events to listen to.
+std::wstring OtherSpace(const alc::Component &c) {
+    if (c.space.name.empty()) return L"this session's component has no namespace: it has no actions to call and no events to listen to";
+    return L"this session's component has the namespace \"" + c.space.name + L"\"";
+}
+
 void App::OnPipe(uint64_t client, const std::string &body) {
     constexpr int kParse = -32700, kInvalid = -32600, kNoMethod = -32601, kParams = -32602, kRefused = -32000;
     json::Value m;
@@ -1471,8 +1478,7 @@ void App::OnPipe(uint64_t client, const std::string &body) {
     if (method == L"call") {
         const alc::Component *c = host_->component();
         if (!c) return Refuse(client, id, kRefused, L"the component has not loaded");
-        if (p[L"namespace"].IsString() && p[L"namespace"].Str() != c->space.name)
-            return Refuse(client, id, kRefused, L"this session's component has the namespace \"" + c->space.name + L"\"");
+        if (p[L"namespace"].IsString() && p[L"namespace"].Str() != c->space.name) return Refuse(client, id, kRefused, OtherSpace(*c));
         const size_t before = host_->calls().empty() ? 0 : (size_t)host_->calls().back().seq;
         if (!host_->CallAction(p[L"action"].Str(), p[L"text"].Str(), &why)) return Refuse(client, id, kRefused, why);
         // Answered once the backend answers (Tick), as animelogon.exe call prints what it answers.
@@ -1485,8 +1491,7 @@ void App::OnPipe(uint64_t client, const std::string &body) {
     }
     if (method == L"listen") {
         const alc::Component *c = host_->component();
-        if (c && p[L"namespace"].IsString() && p[L"namespace"].Str() != c->space.name)
-            return Refuse(client, id, kRefused, L"this session's component has the namespace \"" + c->space.name + L"\"");
+        if (c && p[L"namespace"].IsString() && p[L"namespace"].Str() != c->space.name) return Refuse(client, id, kRefused, OtherSpace(*c));
         Listener &l = listeners_[client];
         l.events = true;
         l.event = p[L"event"].Str();
