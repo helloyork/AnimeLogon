@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -113,8 +114,9 @@ struct Gradient {
     std::vector<ColorStop> stops;
 };
 
-// What an image value names: nothing, a gradient, or a picture of the component's assets
-// (url(assets/...)).
+// What an image value names: nothing, a gradient, or a picture: one of the component's assets
+// (url(assets/...)), or a picture from data an expression of the markup gave (url({Media.cover}),
+// whose url is then the data picture's value; Sources::pictures).
 struct Image {
     enum class Kind : uint8_t { None, Gradient, Url };
     Kind kind = Kind::None;
@@ -428,13 +430,20 @@ struct Sheet {
 // Reads a sheet: rules and @keyframes. `firstLine` is the line of the file the text starts on, so
 // errors name the file's lines. False, with `error`, for anything not supported or not CSS.
 bool ParseSheet(std::wstring_view text, int firstLine, Sheet *out, Error *error);
-// Reads a declaration list (a style="..." attribute, kPlaceholder for each expression in it).
-bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration> *out, Error *error);
+// Reads a declaration list (a style="..." attribute, kPlaceholder for each expression in it). With
+// `pictures` it is read once its expressions are filled in: a url() may name the pictures from data
+// among them (Sources::pictures), and never an expression left unfilled.
+bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration> *out, Error *error,
+                       const std::set<std::wstring> *pictures = nullptr);
 // Whether `name` is a property this module takes (longhand, shorthand or --custom), and why not.
 bool IsProperty(std::wstring_view name, std::wstring *why = nullptr);
 // Whether `value` is one `property` takes (a value holding var() is taken: it is read once
-// computed). `why` says what is wrong.
+// computed). `why` says what is wrong. Read as the markup is read at import, so a url() whose
+// address is one expression of a style="..." template, url(kPlaceholder), is taken: what it names
+// is known once the expression is evaluated.
 bool IsValue(std::wstring_view property, std::wstring_view value, std::wstring *why = nullptr);
+// The addresses the url() functions of `value` name, in order, as written (quoted or not).
+std::vector<std::wstring> Urls(std::wstring_view value);
 // Whether the property's value can move smoothly from one value to another (transition, keyframes).
 bool IsAnimatable(std::wstring_view property);
 // Every property this module takes, longhands and shorthands, for the format's reference.
@@ -513,6 +522,12 @@ struct Sources {
     std::vector<Declaration> presentation;
     std::vector<Declaration> inlineStyle;
     StyleBudget *budget = nullptr;  // the evaluation's, which styling the element takes from; none: no limit
+    // The pictures from data (alc::IsDataPicture values) that expressions of the evaluation's
+    // style="..." attributes and style: directives gave: the only addresses besides the component's
+    // assets that a url() may name once computed, wherever the value came to it from (a var() among
+    // them). One written out in the sheet is never among them, so a component draws only the
+    // pictures from data its expressions read; none: no picture from data.
+    const std::set<std::wstring> *pictures = nullptr;
 };
 
 // The most characters a value may hold once its var() are filled in, and the most var() filling one
@@ -548,6 +563,8 @@ bool IsInherited(std::wstring_view property);
 // What `transition-property: all` transitions: every animatable longhand, physical names only.
 const std::vector<std::wstring> &AnimatableLonghands();
 // Applies one declaration to `style` as the cascade would, over `parent`'s values (keyframes).
-bool Apply(Style *style, const Declaration &declaration, const Style &parent, std::wstring *why = nullptr);
+// `pictures` are the pictures from data its url() may name, as Sources::pictures.
+bool Apply(Style *style, const Declaration &declaration, const Style &parent, std::wstring *why = nullptr,
+           const std::set<std::wstring> *pictures = nullptr);
 
 }  // namespace animelogon::css

@@ -1255,9 +1255,16 @@ bool Values::ImageValue(Image *out) {
         Values in(t_, pos_ + 1, close, c_);
         std::wstring address;
         if (!in.String(&address) || !in.AtEnd()) return Fail(L"url() holds an address: url(assets/stripes.png)");
-        if (address.rfind(L"assets/", 0) != 0 || address.find(L"..") != std::wstring::npos || address.find(L'\\') != std::wstring::npos)
-            return Fail(L"url() names a picture of the component's assets: url(assets/stripes.png); a picture from data "
-                        L"(Media.cover, User.picture, the Store) goes in an <img>'s src");
+        // A picture of the component's assets; at import, one expression whose value names the picture
+        // (an asset, or a picture from data); computed, a picture from data that an expression of the
+        // markup gave (Sources::pictures), never one the sheet writes out.
+        const bool asset = address.rfind(L"assets/", 0) == 0 && address.find(L"..") == std::wstring::npos &&
+                           address.find(L'\\') == std::wstring::npos;
+        const bool expression = c_.import && address.size() == 1 && address[0] == kPlaceholder;
+        const bool given = c_.pictures && c_.pictures->count(address);
+        if (!asset && !expression && !given)
+            return Fail(L"url() names a picture of the component's assets, url(assets/stripes.png), or holds one expression that "
+                        L"gives a picture from data, url({Media.cover}); a picture from data is never written out");
         out->kind = Image::Kind::Url;
         out->url = address;
         pos_ = close + 1;
