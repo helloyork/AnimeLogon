@@ -54,10 +54,16 @@ Encoding EncodingOf(const WAVEFORMATEX *format) {
     }
 }
 
-// One channel, the average of all of a frame's; and the first two apart, left and right (a mono
-// device's one channel is both).
-void Mix(const BYTE *data, UINT32 frames, const WAVEFORMATEX *format, Encoding encoding, std::vector<float> *out,
-         std::vector<float> *left, std::vector<float> *right) {
+// The format's channel mask, 0 when it gives none.
+uint32_t MaskOf(const WAVEFORMATEX *format) {
+    if (format->wFormatTag != WAVE_FORMAT_EXTENSIBLE || format->cbSize < 22) return 0;
+    return reinterpret_cast<const WAVEFORMATEXTENSIBLE *>(format)->dwChannelMask;
+}
+
+// One channel, a frame's channels weighed by MonoWeights; and the first two apart, left and right (a
+// mono device's one channel is both).
+void Mix(const BYTE *data, UINT32 frames, const WAVEFORMATEX *format, Encoding encoding, const std::vector<float> &weights,
+         std::vector<float> *out, std::vector<float> *left, std::vector<float> *right) {
     const UINT channels = std::max<UINT>(1, format->nChannels), bytes = format->wBitsPerSample / 8;
     out->resize(frames);
     left->resize(frames);
@@ -79,15 +85,32 @@ void Mix(const BYTE *data, UINT32 frames, const WAVEFORMATEX *format, Encoding e
             }
             default: break;
             }
-            sum += v;
+            sum += v * weights[c];
             if (c == 0) (*left)[f] = (*right)[f] = v;
             if (c == 1) (*right)[f] = v;
         }
-        (*out)[f] = sum / (float)channels;
+        (*out)[f] = sum;
     }
 }
 
 }  // namespace
+
+std::vector<float> MonoWeights(unsigned channels, uint32_t mask) {
+    channels = std::max(1u, channels);
+    if (channels == 1) return {1.0f};
+    std::vector<float> weights(channels, 0.5f);
+    // Where the low-frequency channel is: as many channels before it as the mask has speakers below it.
+    int lfe = -1;
+    if (mask & SPEAKER_LOW_FREQUENCY) {
+        uint32_t below = mask & (SPEAKER_LOW_FREQUENCY - 1);
+        lfe = 0;
+        for (; below; below &= below - 1) ++lfe;
+    } else if (!mask && channels >= 6) {
+        lfe = 3;
+    }
+    if (lfe >= 0 && (unsigned)lfe < channels) weights[lfe] = 0.0f;
+    return weights;
+}
 
 struct AudioCapture::Shared {
     std::atomic<bool> stop{false};
@@ -153,6 +176,7 @@ void AudioCapture::Shared::Listen() {
         if (SUCCEEDED(hr)) hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(client.GetAddressOf()));
         if (SUCCEEDED(hr)) hr = client->GetMixFormat(&format);
         const Encoding encoding = format ? EncodingOf(format) : Encoding::Unknown;
+        const std::vector<float> weights = format ? MonoWeights(format->nChannels, MaskOf(format)) : std::vector<float>{};
         if (SUCCEEDED(hr) && encoding == Encoding::Unknown) hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
         if (SUCCEEDED(hr)) hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, kBuffer, 0, format, nullptr);
         if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
@@ -199,7 +223,7 @@ void AudioCapture::Shared::Listen() {
                     ++silent;
                     Push(nullptr, nullptr, nullptr, frames);
                 } else {
-                    Mix(data, frames, format, encoding, &mono, &heardLeft, &heardRight);
+                    Mix(data, frames, format, encoding, weights, &mono, &heardLeft, &heardRight);
                     for (float v : mono) loudest = std::max(loudest, std::fabs(v));
                     Push(mono.data(), heardLeft.data(), heardRight.data(), mono.size());
                 }
