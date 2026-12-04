@@ -1,14 +1,15 @@
 # AnimeLogon Components
 
-Write components for [AnimeLogon](https://github.com/helloyork/AnimeLogon), the Windows lock screen
-with video wallpapers and components, in Visual Studio Code.
+Write components, theme packages and plugins for [AnimeLogon](https://github.com/helloyork/AnimeLogon),
+the Windows lock screen with video wallpapers and components, in Visual Studio Code.
 
 ## First, install alc
 
 The extension runs **alc**, AnimeLogon's command line for component authors, and alc hands every
 check, picture and package to the parser of the AnimeLogon installed on the computer. You need:
 
-- Windows, and **AnimeLogon 1.1 or later** installed.
+- Windows, and **AnimeLogon 1.1 or later** installed; for plugins, **1.2 or later** (1.1's parser
+  reads no plugins, and alc says so).
 - **alc**, installed for your account (no administrator approval) by running this in PowerShell:
 
   ```powershell
@@ -21,36 +22,63 @@ check, picture and package to the parser of the AnimeLogon installed on the comp
 
 The extension starts using alc as soon as it is installed: no reload is needed.
 
+## Projects
+
+A project is a folder, found as alc finds it: from a file's folder upwards, the first folder holding
+
+- `component.alc`: a **component**;
+- `theme.xml` with a `<theme>` element: a **theme package**;
+- `plugin.xml` with a `<plugin contract="...">` element: a **plugin**. The theme a plugin comes with,
+  its `theme\` folder, is part of the plugin.
+
+The search stops at a folder holding `.git`. A `theme.xml` or `plugin.xml` of another kind (Android's,
+Eclipse's, Cordova's) is not taken for AnimeLogon's.
+
 ## What it does
 
 - **The language of `component.alc`.** Highlighting for the markup, `{expressions}` and
   `{#if}`/`{#each}`/`{#key}` blocks, directives such as `style:color={…}` and `on:click={…}`, the
   CSS in `<style>` and the Lua in `<script>`; snippets for the declarations and blocks; folding by
   element and block. Every `.alc` file is this language.
-- **Problems on save.** Each time a file of a component (a folder with `component.alc`) or of a
-  theme package (a folder with `theme.xml`) is opened or saved, the extension runs `alc check` and
-  shows what it reports in the Problems panel, on the file and line it names. The check is the one
-  AnimeLogon's own import makes, so what it accepts is what that AnimeLogon accepts. The readers
-  stop at the first error and know its line, not its column: a whole line is marked, and one error
-  at a time.
-- **The status bar** shows the AnimeLogon alc works with, or what is missing. Select it for Info,
-  or, when alc is missing, to install it.
+- **Problems on save.** Each time a file of a project is opened or saved, the extension runs
+  `alc check` on the project and shows what it reports in the Problems panel, on the file and line
+  it names. The check is the one AnimeLogon's own import makes, so what it accepts is what that
+  AnimeLogon accepts. The readers stop at the first error and know its line, not its column: a whole
+  line is marked, and one error at a time. When alc cannot check (no parser, or a parser that reads
+  no plugins), the problems stay as they were and one notification in the session says why.
+- **The Projects view** (**AnimeLogon Projects** in the Explorer) lists every project in the
+  workspace's folders, by folder when the workspace has several, with its kind and the result of
+  its last check ("accepted", or its problems). Selecting one opens its `component.alc`,
+  `theme.xml` or `plugin.xml`; its buttons and menu run the commands below on it. It follows
+  projects made, moved and deleted. When the workspace has none left, it offers **New Project…**.
+- **Menus on folders.** Right-clicking a project's folder, or its own file, in the Explorer offers
+  that kind's commands.
+- **The status bar** shows the project of the file in front, by its kind's icon and its name, beside
+  the AnimeLogon alc works with (`clock · AnimeLogon 1.1.0`), or what is missing. Select it for
+  Info, or, when alc is missing, to install it.
 
 ## Commands
 
-In the Command Palette under `AnimeLogon:`, and in the editor's title and the Explorer's menu for
-`component.alc`:
+In the Command Palette under `AnimeLogon:`, the Projects view, the Explorer's menu for a project's
+folder or file, and the editor's title for `component.alc`:
 
-| Command | What it does |
-|---|---|
-| Preview | Runs `alc dev` in a terminal: the component on the desktop as the lock screen draws it, with its scripts, loaded again on every save. The terminal takes the session's commands (`feed`, `secret`, `call`, `listen`, `reload`, `shot`; `help` lists them); `quit` or Ctrl+C ends it. |
-| Take Shot | Runs `alc shot` and opens the picture (`.alc\build\shot.png`). |
-| Pack | Runs `alc pack` and says where the `.alcomp` or `.altheme` is (`.alc\build\`). |
-| Open in AnimeLogon | Runs `alc app`: the package opened in the AnimeLogon app's sandbox, as a person would import it, without touching the themes in use. |
-| Check | Checks the project now. |
-| Info | Shows what `alc info` finds: alc, AnimeLogon, its parser, the project. |
-| Install alc | Runs alc's install script in a PowerShell terminal (from the mirror, when one is set). |
-| Update alc | Runs `alc update` in a terminal (from the mirror, when one is set). |
+| Command | Works on | What it does |
+|---|---|---|
+| Preview | components | Runs `alc dev` in a terminal: the component on the desktop as the lock screen draws it, with its scripts, loaded again on every save. The terminal takes the session's commands (`feed`, `secret`, `call`, `listen`, `reload`, `shot`; `help` lists them); `quit` or Ctrl+C ends it. |
+| Take Shot | components | Runs `alc shot` and opens the picture (`.alc\build\shot.png`). |
+| Check | all | Checks the project now. |
+| Pack | all | Runs `alc pack` and says where the `.alcomp`, `.altheme` or `.alplugin` is (`.alc\build\`). |
+| Open in AnimeLogon | components, theme packages | Runs `alc app`: the package opened in the AnimeLogon app's sandbox, as a person would import it, without touching the themes in use. |
+| Update Files List | plugins | Runs `alc files` and writes the `<files>` element of `plugin.xml`: every file of the plugin with its size and SHA-256, in the file's own line endings and indentation. It replaces the element that is there or adds one as the last child of `<plugin>`; the change is left unsaved, and Undo takes it back. |
+| New Project… | | Makes a component or theme package with `alc new`: pick a template (`alc templates` lists the installed AnimeLogon's), the folder it goes in and its name, then open it. Also on a folder's menu in the Explorer, and in the Explorer when no folder is open. |
+| Refresh Projects | | Searches the workspace for projects again. |
+| Info | | Shows what `alc info` finds: alc, AnimeLogon, its parser, the project. |
+| Install alc | | Runs alc's install script in a PowerShell terminal (from the mirror, when one is set). |
+| Update alc | | Runs `alc update` in a terminal (from the mirror, when one is set). |
+
+Run from the Command Palette, a command acts on the project of the file in front; failing that, on
+the workspace's only project of a kind it works on; failing that, it asks which, listing those
+projects by name, kind and place.
 
 ## Settings
 
@@ -67,11 +95,12 @@ To check against a build of AnimeLogon instead of the installed one, set the env
 
 ## Where to start
 
-`alc new my-component` in a terminal makes a component to start from; open its folder. The format
-is described in the AnimeLogon repository's component skill:
+**AnimeLogon: New Project…** (or `alc new my-component` in a terminal) makes a component or a theme
+package to start from. The formats are described in the AnimeLogon repository's skills:
 [format 2](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/format-2.md),
-[CSS](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/css.md)
-and [theme packages](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/theme-package.md).
+[CSS](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/css.md),
+[theme packages](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-components/reference/theme-package.md)
+and [plugins](https://github.com/helloyork/AnimeLogon/blob/master/skills/animelogon-plugins/reference/plugin-format.md).
 
 ## Developing the extension
 
@@ -82,6 +111,11 @@ npm ci
 npm test                          compiles, then runs the unit tests with node --test
 npx vsce package --no-dependencies
 ```
+
+`src/extension.ts` only wires the parts together; the comment at its top says which file does
+what. What can be tested without VS Code (finding and choosing projects, the `<files>` element,
+folder names, what alc prints) is in files that do not import `vscode`, with their tests in
+`src/test/unit`.
 
 `vsce package` first runs `scripts/prepare-package.mjs`, which copies the repository's `LICENSE`
 and takes `icon.png` from `res/animelogon.ico`, then compiles. `src/test/integration` is a smoke

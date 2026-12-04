@@ -14,6 +14,14 @@
 //   ALC_IT_SETUP      when set, alc is made to be missing (a LOCALAPPDATA and a PATH of the test's
 //                     own) and Install alc and Update alc are run against a mirror nothing answers
 //                     on, so that nothing is downloaded or installed;
+//   ALC_IT_PLUGIN     a plugin folder whose plugin.xml has no <files> yet, beside the component in
+//                     the folder VS Code opens: the workspace's projects, the context keys, problems
+//                     on plugin.xml, Update Files List and its undo, New Project and a project's
+//                     folder deleted are checked (optional);
+//   ALC_IT_OLD_PARSER with ALC_IT_PLUGIN, a parser that reads no plugins: a plugin's check by it
+//                     puts no problem and the status bar says so (optional);
+//   ALC_IT_LINGER     seconds to stay open at the end, the Projects view shown and the plugin's
+//                     plugin.xml in front, after the step "lingering": time for a screenshot (optional);
 //   ALC_PARSER        as alc reads it, when the parser is not the installed AnimeLogon's.
 //
 // Run it with the installed VS Code, a profile of its own and no other extensions:
@@ -201,6 +209,101 @@ async function theme(folder: string): Promise<void> {
   step("theme package: the problem went");
 }
 
+interface Api {
+  status(): { state: string; text: string } | undefined;
+  statusBar(): { text: string; tooltip: string; visible: boolean } | undefined;
+  projects(): Promise<ReadonlyArray<{ root: string; kind: string }>>;
+  contextPaths(): Readonly<Record<string, readonly string[]>>;
+  result(root: string): { ok: boolean; summary: string } | undefined;
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// The workspace's projects (ALC_IT_PLUGIN, a plugin beside the component in the folder VS Code opened).
+async function folders(component: string, plugin: string, api: Api): Promise<void> {
+  const all = await api.projects();
+  const kindOf = (root: string) => all.find((p) => same(p.root, root))?.kind;
+  check(kindOf(component) === 'component', `the component is listed as ${kindOf(component)}: ${JSON.stringify(all)}`);
+  check(kindOf(plugin) === 'plugin', `the plugin is listed as ${kindOf(plugin)}: ${JSON.stringify(all)}`);
+  step(`Projects: ${all.map((p) => `${path.basename(p.root)} (${p.kind})`).join(', ')}`);
+  const paths = api.contextPaths();
+  // As the Explorer's resourcePath has a folder: the drive letter as VS Code writes it.
+  const explorer = (p: string) => vscode.Uri.file(p).fsPath;
+  check(paths.plugin.includes(explorer(plugin)), `animelogon.pluginPaths: ${JSON.stringify(paths.plugin)}`);
+  check(paths.plugin.includes(explorer(path.join(plugin, 'plugin.xml'))), `animelogon.pluginPaths has no plugin.xml: ${JSON.stringify(paths.plugin)}`);
+  check(paths.component.includes(explorer(component)), `animelogon.componentPaths: ${JSON.stringify(paths.component)}`);
+  check(!paths.component.includes(explorer(plugin)), 'the plugin is in animelogon.componentPaths');
+  step(`context keys: ${paths.all.length} paths, the plugin's folder in pluginPaths (${explorer(plugin)})`);
+
+  // A plugin's file opened: alc checks the plugin, and the status bar names it.
+  const xml = vscode.Uri.file(path.join(plugin, 'plugin.xml'));
+  const doc = await vscode.workspace.openTextDocument(xml);
+  await vscode.window.showTextDocument(doc);
+  const problem = await until('a problem on plugin.xml', () => alcProblems(xml)[0], 60);
+  check(/<files>/.test(problem.message), `the plugin's problem says ${problem.message}`);
+  step(`plugin: problem on plugin.xml line ${problem.range.start.line}: ${problem.message}`);
+  const bar = await until('the status bar to name the plugin', () => (api.statusBar()?.text.includes(path.basename(plugin)) ? api.statusBar() : undefined), 30);
+  check(bar.visible && bar.text.startsWith('$(plug) '), `the status bar says ${JSON.stringify(bar)}`);
+  step(`status bar: "${bar.text}"`);
+  await until("the plugin's result", () => api.result(plugin), 30);
+  step(`Projects view result: ${api.result(plugin)!.summary}`);
+
+  // Update Files List: plugin.xml edited in its own line endings, unsaved, and Undo takes it back.
+  const before = doc.getText();
+  const listed = await vscode.commands.executeCommand<boolean>('animelogon.pluginFiles', vscode.Uri.file(plugin));
+  check(listed === true, `Update Files List returned ${listed}`);
+  const after = doc.getText();
+  check(doc.isDirty, 'plugin.xml was saved by Update Files List');
+  check(/\n {2}<files>\r?\n {4}<file path="engine\/x64\/harbour\.exe" bytes="\d+" sha256="[0-9a-f]{64}"\/>/.test(after), `plugin.xml became:\n${after}`);
+  check(before.includes('\r\n') && after.includes('\r\n') && !/[^\r]\n/.test(after), "plugin.xml's CRLF line endings changed");
+  await vscode.commands.executeCommand('undo');
+  check(doc.getText() === before, `Undo left plugin.xml as:\n${doc.getText()}`);
+  step(`Update Files List wrote <files> (${after.split('<file ').length - 1} files) unsaved; Undo took it back`);
+  check((await vscode.commands.executeCommand<boolean>('animelogon.pluginFiles', vscode.Uri.file(plugin))) === true, 'Update Files List failed the second time');
+  check(await doc.save(), 'plugin.xml was not saved');
+  await until("the plugin's problem to go", () => alcProblems(xml).length === 0, 60);
+  await until('the plugin accepted', () => api.result(plugin)?.summary === 'accepted', 30);
+  step('saved with its <files>: no problem, and the Projects view says accepted');
+  check((await vscode.commands.executeCommand<boolean>('animelogon.pluginFiles', xml)) === true && !doc.isDirty, 'a list already right was written again');
+  step('Update Files List again: nothing to change');
+
+  // New Project in the workspace, found by the file watcher; its folder deleted, gone again.
+  const workspace = vscode.workspace.workspaceFolders![0].uri.fsPath;
+  const made = await vscode.commands.executeCommand<string | undefined>('animelogon.newProject', { template: 'minimal', parent: workspace, name: 'it-new' });
+  check(made && fs.existsSync(path.join(made, 'component.alc')), `New Project made ${made}`);
+  await until('the new project in animelogon.componentPaths', () => api.contextPaths().component.some((p) => same(p, made!)), 30);
+  step(`New Project made ${path.basename(made!)} from minimal; it is listed`);
+  fs.rmSync(made!, { recursive: true, force: true });
+  await until('the deleted project to go', () => !api.contextPaths().all.some((p) => same(p, made!)), 30);
+  step('its folder deleted: no longer listed');
+
+  // A parser that reads no plugins: a broken plugin.xml saved puts no problem, and the status bar says why.
+  const old = process.env.ALC_IT_OLD_PARSER;
+  if (old) {
+    const parser = process.env.ALC_PARSER;
+    process.env.ALC_PARSER = old;
+    try {
+      const text = doc.getText();
+      const at = text.indexOf('<scene');
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(xml, doc.positionAt(at), '<bogus/>');
+      check(await vscode.workspace.applyEdit(edit), 'the edit was not applied');
+      check(await doc.save(), 'plugin.xml was not saved');
+      const told = await until('the status bar to say the parser reads no plugins', () => (/reads no plugins/.test(api.statusBar()?.text ?? '') ? api.statusBar() : undefined), 60);
+      await pause(3000);
+      check(alcProblems(xml).length === 0, `a parser that reads no plugins put problems: ${JSON.stringify(alcProblems(xml))}`);
+      step(`a parser that reads no plugins: no problem; status bar "${told.text}"`);
+    } finally {
+      if (parser === undefined) delete process.env.ALC_PARSER;
+      else process.env.ALC_PARSER = parser;
+    }
+    await vscode.commands.executeCommand('undo');
+    check(await doc.save(), 'plugin.xml was not saved');
+    await until('the status bar to name the plugin again', () => (/reads no plugins/.test(api.statusBar()?.text ?? '') ? undefined : true), 60);
+    step(`the parser back: status bar "${api.statusBar()?.text}"`);
+  }
+}
+
 // The scopes the grammar gives a component with markup, blocks, directives, CSS and Lua, through the
 // command VS Code's own colorization tests use. ALC_IT_SAMPLE names the component.alc; the tokens
 // go to ALC_IT_TOKENS when it is set.
@@ -306,10 +409,18 @@ export async function run(): Promise<void> {
     await vscode.commands.executeCommand('animelogon.info', uri);
     step('the Info command ran');
 
+    if (process.env.ALC_IT_PLUGIN) await folders(folder!, process.env.ALC_IT_PLUGIN, extension!.exports as Api);
     if (process.env.ALC_IT_COMMANDS) await commands(folder!, uri);
     if (process.env.ALC_IT_THEME) await theme(process.env.ALC_IT_THEME);
     if (process.env.ALC_IT_SAMPLE) await grammar(process.env.ALC_IT_SAMPLE);
     if (process.env.ALC_IT_SETUP) await setup(folder!, uri, doc, extension!.exports);
+    const linger = Number(process.env.ALC_IT_LINGER ?? 0);
+    if (linger > 0) {
+      await vscode.commands.executeCommand('animelogon.projects.focus');
+      if (process.env.ALC_IT_PLUGIN) await vscode.window.showTextDocument(vscode.Uri.file(path.join(process.env.ALC_IT_PLUGIN, 'plugin.xml')));
+      step('lingering');
+      await pause(linger * 1000);
+    }
     result.ok = true;
   } catch (e) {
     result.error = e instanceof Error ? (e.stack ?? e.message) : String(e);

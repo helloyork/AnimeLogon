@@ -1,7 +1,7 @@
 // What alc check --json and alc pack --json print, turned into problems on files.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countProblems, packReport, parseCheck, parsePack, problemsByFile } from '../../report';
+import { countProblems, packReport, parseCheck, parsePack, problemsByFile, resultSummary } from '../../report';
 
 const root = 'D:\\work\\clock';
 const files = new Set(['D:\\work\\clock\\component.alc', 'D:\\work\\clock\\lib\\time.lua', 'D:\\work\\clock\\feed.alc']);
@@ -133,4 +133,33 @@ test("alc pack's output gives the package and the problems", () => {
   assert.equal(refused.out, null);
   assert.equal(problemsByFile(packReport(refused), { root, mainFile: 'component.alc', isFile }).get('D:\\work\\clock\\component.alc')![0].line, 0);
   assert.equal(parsePack(check([])), undefined);
+});
+
+test("a check's result for the Projects view: accepted, with warnings, or what it refused for", () => {
+  assert.equal(resultSummary({ ok: true, items: [{ kind: 'component', diagnostics: [] }] }), 'accepted');
+  assert.equal(resultSummary({ ok: true, items: [{ kind: 'component', diagnostics: [{ severity: 'warning', message: 'w' }] }] }), 'accepted, 1 warning');
+  assert.equal(
+    resultSummary({ ok: false, items: [{ kind: 'plugin', diagnostics: [{ severity: 'error', message: 'a' }, { severity: 'error', message: 'b' }] }] }),
+    '2 errors',
+  );
+  assert.equal(resultSummary({ ok: false, items: [] }), 'refused');
+});
+
+test("a plugin's problem without a file goes on plugin.xml, and one on its theme's file on that file", () => {
+  const report = {
+    ok: false,
+    items: [
+      {
+        path: '.',
+        kind: 'plugin',
+        diagnostics: [
+          { severity: 'error', file: null, line: null, message: 'no files' },
+          { severity: 'error', file: 'theme/theme.xml', line: null, message: 'installing the plugin would leave out the theme' },
+        ],
+      },
+    ],
+  };
+  const files = new Set(['D:\\w\\harbour\\theme\\theme.xml']);
+  const byFile = problemsByFile(report, { root: 'D:\\w\\harbour', mainFile: 'plugin.xml', isFile: (p) => files.has(p) });
+  assert.deepEqual([...byFile.keys()], ['D:\\w\\harbour\\plugin.xml', 'D:\\w\\harbour\\theme\\theme.xml']);
 });

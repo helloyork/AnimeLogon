@@ -48,24 +48,59 @@ void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstr
 
 // The bitmaps of pictures from data that the views made on one Direct2D device share, so that
 // placements showing the same pixels -- many photo frames of one photo, say, of the 64 a theme may
-// hold -- keep one bitmap between them rather than one each. A bitmap is found by the pixels it was
-// made from (data::Picture::bgra, which the views showing one picture share) and kept while anything
-// still holds those pixels. It belongs to one device and is used on that device's thread only: whoever
-// makes the device gives one of these to each view it makes on it (SkinView::SharePictures), and a new
-// one with a new device.
+// hold -- keep one bitmap between them rather than one each. A bitmap is found by the pixel buffer of
+// the picture it shows (data::Picture::bgra, which the views showing one picture share) and kept while
+// anything still holds that buffer. It belongs to one device and is used on that device's thread only:
+// whoever makes the device gives one of these to each view it makes on it (SkinView::SharePictures),
+// and a new one with a new device.
+//
+// A bitmap has only as many pixels as the picture is drawn with, not all of them: a 2048-pixel photo
+// in a frame 300 pixels wide is kept at about 450 (kRoom), and made again larger should a view draw it
+// larger later. And a picture given to Keep keeps no pixels at all once its bitmap is made: the views
+// are given it without its pixels, and a larger bitmap reads them again. So a photo on the screen costs
+// about the bitmap it is drawn from, rather than its pixels twice over at full size (16 MB each, for
+// up to 16 photos).
 class SharedPictures {
 public:
-    // The bitmap of `picture`'s pixels, made on `dc` the first time; null when it can't be made.
-    Microsoft::WRL::ComPtr<ID2D1Bitmap1> Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture);
-    // How many bitmaps it keeps.
-    size_t Count() const { return entries_.size(); }
+    // How much larger than it is drawn a bitmap is made, so that it is drawn smaller rather than
+    // pixel for pixel (where it would blur at a fraction of a pixel off), and so that it is not made
+    // again for a slightly larger drawing.
+    static constexpr float kRoom = 1.5f;
+    // Reads a picture given to Keep again, for a bitmap larger than any made of it: false when it
+    // can't be (it may also throw std::bad_alloc).
+    using Reread = std::function<bool(data::Picture *out)>;
+    // Takes `picture`'s pixels in, for the bitmaps the views make of it: what it returns is `picture`
+    // with its size and id but an empty pixel buffer of its own, which is what the views are to be
+    // given (its bitmaps are found by that buffer, and made from the pixels this keeps). The pixels
+    // are let go once a bitmap is made of them (Settle); `reread` reads them again should a larger one
+    // be wanted later.
+    data::Picture Keep(data::Picture picture, Reread reread);
+    // The bitmap of `picture`, made on `dc`, with at least `scale` of its pixels across and down (1
+    // all of them: a frame drawing a photo at a fifth of its size needs a fifth). Its size in pixels
+    // is that of the bitmap, which may be smaller than the picture's own (see above). Null when it
+    // can't be made: also when there is no memory for it, or for reading the pixels again, where a
+    // smaller bitmap already made is given rather than none.
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture, float scale = 1.0f);
+    // Lets go of the pixels Keep took in for each picture a bitmap has been made of since, and of the
+    // bitmaps whose pictures nothing holds any more: once a frame, after every display has drawn, so
+    // that a picture shown on several displays is made for all of them from the pixels in hand.
+    void Settle();
+    // How many bitmaps it keeps, how many bytes of pixels they have, and how many bytes of pixels Keep
+    // took in it still holds (tests, measurements).
+    size_t Count() const;
+    size_t BitmapBytes() const;
+    size_t KeptBytes() const;
 
 private:
     struct Entry {
-        std::weak_ptr<const std::vector<uint8_t>> pixels;
+        std::weak_ptr<const std::vector<uint8_t>> buffer;  // the picture's, which finds it
+        int width = 0, height = 0;                          // the picture's own size
+        std::shared_ptr<const std::vector<uint8_t>> kept;   // Keep's pixels, until let go
+        Reread reread;                                      // Keep's
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
     };
     std::map<const std::vector<uint8_t> *, Entry> entries_;
+    void LetGoOfTheUnheld();
 };
 
 class SkinView {
@@ -106,7 +141,9 @@ public:
     // alc::kSamplePicture (alc::Moment::samples). For the next Tick: it is evaluated again.
     void SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples = false);
     // The bitmaps of pictures from data come from `shared`, made on the same device as this view,
-    // rather than being made for this view alone. Before it first draws.
+    // rather than being made for this view alone, each with as many pixels as this view draws it with
+    // (format 2's <img>); the pictures given may then be those SharedPictures::Keep gave, without
+    // pixels of their own. Before it first draws.
     void SharePictures(std::shared_ptr<SharedPictures> shared) { shared_ = std::move(shared); }
     // The ids of the component's secrets filled in (alc::Moment::secrets), for the next Tick.
     void SetSecrets(const std::vector<std::wstring> &secrets);
@@ -454,6 +491,16 @@ private:
         std::vector<uint64_t> cover;  // the sum of each frame's alpha, only while showing posters
     };
     const Frameset *Frames(const std::wstring &asset);
+    // A format 2 element's image as it is drawn: `scale` is how large, against its own size, a
+    // picture from data is drawn (the bitmap from SharedPictures then has as many pixels as that
+    // needs, perhaps fewer than its own: draw it to a rectangle of its own size times what it is drawn
+    // at, never at its pixel size); an asset's is all of its first frame. Null when there is none.
+    ID2D1Bitmap1 *Drawn(const std::wstring &asset, float scale);
+    // An image's own size, as layout counts it, without making its bitmap: a picture from data's in
+    // pixels, an asset's as its first frame's; zero when there is none.
+    D2D1_SIZE_F NaturalSize(const std::wstring &asset);
+    // How many frames an image has, without making the bitmap of a picture from data (it has one).
+    size_t FrameCount(const std::wstring &asset);
     // The frames an <image>'s segment (skin::ParseSegment) covers, first and last; all of them for
     // none, for a name the image does not have, or for a value that does not read.
     static std::pair<size_t, size_t> SegmentOf(const Frameset &frames, const std::wstring &segment);

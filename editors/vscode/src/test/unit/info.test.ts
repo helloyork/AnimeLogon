@@ -1,7 +1,7 @@
 // The status bar's words from alc info --json.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseInfo, statusOf } from '../../info';
+import { parseInfo, readsNoPlugins, statusDisplay, statusOf } from '../../info';
 
 function info(installed: boolean, parser: object, ok: boolean): string {
   return JSON.stringify({
@@ -56,4 +56,39 @@ test('no alc at all', () => {
   assert.equal(s.text, 'alc not installed');
   assert.equal(s.tooltip, 'D:\\x\\alc.exe is not there\nSelect to install alc.');
   assert.equal(parseInfo('not json'), undefined);
+});
+
+const ok = statusOf(parseInfo(info(true, { path: 'C:\\Program Files\\AnimeLogon\\parser.exe', from: 'AnimeLogon', animelogon: '1.1.0', protocol: 1 }, true)));
+
+test('the status bar names the active project by its kind icon and its name, beside AnimeLogon', () => {
+  const s = statusDisplay(ok, { kind: 'component', name: 'clock', root: 'D:\\w\\clock' });
+  assert.equal(s.text, '$(layout) clock · AnimeLogon 1.1.0');
+  assert.match(s.tooltip, /^Component clock: D:\\w\\clock\n/);
+  assert.equal(statusDisplay(ok, { kind: 'theme', name: 'evening', root: 'D:\\w\\evening' }).text, '$(symbol-color) evening · AnimeLogon 1.1.0');
+  assert.equal(statusDisplay(ok, { kind: 'plugin', name: 'harbour', root: 'D:\\w\\harbour' }).text, '$(plug) harbour · AnimeLogon 1.1.0');
+});
+
+test('without a project (another .alc file), AnimeLogon alone, as before', () => {
+  assert.equal(statusDisplay(ok).text, '$(check) AnimeLogon 1.1.0');
+  assert.equal(statusDisplay(statusOf(undefined, 'no alc')).text, '$(warning) alc not installed');
+});
+
+test('a warning takes the kind icon when alc cannot work', () => {
+  const s = statusDisplay(statusOf(undefined, 'no alc'), { kind: 'component', name: 'clock', root: 'D:\\w\\clock' });
+  assert.equal(s.text, '$(warning) clock · alc not installed');
+});
+
+test('a plugin, when the parser reads no plugins: said there, and only for plugins', () => {
+  const words = 'The parser of AnimeLogon 1.1.0 reads no plugins: update AnimeLogon to check and pack them.';
+  const s = statusDisplay(ok, { kind: 'plugin', name: 'harbour', root: 'D:\\w\\harbour' }, words);
+  assert.equal(s.text, '$(warning) harbour · AnimeLogon 1.1.0 reads no plugins');
+  assert.ok(s.tooltip.includes(words));
+  assert.equal(statusDisplay(ok, { kind: 'component', name: 'clock', root: 'D:\\w\\clock' }, words).text, '$(layout) clock · AnimeLogon 1.1.0');
+});
+
+test("alc's refusal of a plugin by a parser that reads none: exit 3 and its words", () => {
+  const words = 'The parser of AnimeLogon 1.1.0 reads no plugins: update AnimeLogon to check and pack them.\r\n';
+  assert.equal(readsNoPlugins(3, words), true);
+  assert.equal(readsNoPlugins(1, words), false);
+  assert.equal(readsNoPlugins(3, 'AnimeLogon is not installed'), false);
 });

@@ -1598,8 +1598,10 @@ ComPtr<ID2D1Image> parts::Filters(ID2D1DeviceContext *dc, ID2D1Image *input, con
 class BoxPaint {
 public:
     BoxPaint(ID2D1DeviceContext *dc, ID2D1Factory *factory, Layout &layout, const D2D1_MATRIX_3X2_F &base,
-             std::function<ID2D1Bitmap1 *(const std::wstring &)> image, std::function<size_t(const std::wstring &)> frames)
-        : dc_(dc), factory_(factory), layout_(layout), u_(layout.units()), base_(base), image_(std::move(image)), frames_(std::move(frames)) {
+             std::function<ID2D1Bitmap1 *(const std::wstring &, float)> image, std::function<D2D1_SIZE_F(const std::wstring &)> natural,
+             std::function<size_t(const std::wstring &)> frames)
+        : dc_(dc), factory_(factory), layout_(layout), u_(layout.units()), base_(base), image_(std::move(image)),
+          natural_(std::move(natural)), frames_(std::move(frames)) {
         painter_ = new Painter(dc, factory);
         factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
                                                                D2D1_LINE_JOIN_ROUND),
@@ -2222,9 +2224,8 @@ private:
                 continue;
             }
             // A picture of the component's: sized, placed and repeated as the layer says.
-            ID2D1Bitmap1 *bitmap = image_(l.image.url);
-            if (!bitmap) continue;
-            const D2D1_SIZE_F natural = bitmap->GetSize();
+            const D2D1_SIZE_F natural = natural_(l.image.url);
+            if (natural.width <= 0 || natural.height <= 0) continue;
             const float ow = origin.right - origin.left, oh = origin.bottom - origin.top;
             // A picture's own size counts its pixels as CSS px, a sixteenth of the panel's em.
             float iw = u_.em * natural.width / 16.0f, ih = u_.em * natural.height / 16.0f;
@@ -2241,13 +2242,17 @@ private:
             }
             if (iw <= 0 || ih <= 0) continue;
             const float x = origin.left + u_.Px(l.x, ow - iw), y = origin.top + u_.Px(l.y, oh - ih);
+            // The bitmap with the pixels it is drawn with, laid over iw by ih whatever their number.
+            ID2D1Bitmap1 *bitmap = image_(l.image.url, DrawnAt(iw, ih, natural));
+            if (!bitmap) continue;
+            const D2D1_SIZE_F made = bitmap->GetSize();
             ComPtr<ID2D1BitmapBrush1> brush;
             const D2D1_BITMAP_BRUSH_PROPERTIES1 props = D2D1::BitmapBrushProperties1(
                 l.repeatX ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP, l.repeatY ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP,
                 D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             if (FAILED(dc_->CreateBitmapBrush(bitmap, &props, nullptr, &brush))) continue;
             brush->SetOpacity(opacity);
-            brush->SetTransform(D2D1::Matrix3x2F::Scale(iw / natural.width, ih / natural.height) * D2D1::Matrix3x2F::Translation(x, y));
+            brush->SetTransform(D2D1::Matrix3x2F::Scale(iw / made.width, ih / made.height) * D2D1::Matrix3x2F::Translation(x, y));
             // Not repeated: only where the picture is.
             if (!l.repeatX || !l.repeatY) {
                 const D2D1_RECT_F once = D2D1::RectF(l.repeatX ? clip.left : x, l.repeatY ? clip.top : y, l.repeatX ? clip.right : x + iw, l.repeatY ? clip.bottom : y + ih);
@@ -2343,9 +2348,7 @@ private:
         for (int i = 0; i < 4; ++i) edges[i] = item.border[i] + item.padding[i];
         Inset(radii, edges, inner);
         if (b.tag == L"img" && b.item) {
-            ID2D1Bitmap1 *bitmap = image_(b.item->value);
-            if (!bitmap) return;
-            const D2D1_SIZE_F n = bitmap->GetSize();
+            const D2D1_SIZE_F n = natural_(b.item->value);
             if (n.width <= 0 || n.height <= 0) return;
             // object-fit and object-position, as CSS sizes and places a replaced element's picture.
             float iw = w, ih = h;
@@ -2375,6 +2378,9 @@ private:
                 found.movies.push_back({box, t, world * base_});
                 return;
             }
+            // The bitmap with the pixels it is drawn with here (a photo's may have fewer than its own).
+            ID2D1Bitmap1 *bitmap = image_(b.item->value, DrawnAt(iw, ih, n));
+            if (!bitmap) return;
             const ComPtr<ID2D1Geometry> shape = Rounded(factory_, box, inner);
             if (shape) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f), nullptr);
             dc_->DrawBitmap(bitmap, D2D1::RectF(x, y, x + iw, y + ih), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
@@ -2701,8 +2707,19 @@ private:
     Layout &layout_;
     const Units &u_;
     D2D1_MATRIX_3X2_F base_;
-    std::function<ID2D1Bitmap1 *(const std::wstring &)> image_;
-    std::function<size_t(const std::wstring &)> frames_;  // how many frames an image has
+    // An image to draw, given how large it is drawn against its own size (SkinView::Drawn): drawn to a
+    // rectangle its own size (natural_) times that, which may be more than its bitmap's pixels.
+    std::function<ID2D1Bitmap1 *(const std::wstring &, float)> image_;
+    std::function<D2D1_SIZE_F(const std::wstring &)> natural_;  // an image's own size (SkinView::NaturalSize)
+    std::function<size_t(const std::wstring &)> frames_;        // how many frames an image has
+    // How large something `w` by `h` pixels here, of an image `natural` large, comes out on the target:
+    // against its own size, along the side it is the larger, through the transform it is drawn with.
+    float DrawnAt(float w, float h, D2D1_SIZE_F natural) const {
+        D2D1_MATRIX_3X2_F m;
+        dc_->GetTransform(&m);
+        const float sx = std::hypot(m._11, m._12), sy = std::hypot(m._21, m._22);
+        return std::max(w * sx / std::max(1.0f, natural.width), h * sy / std::max(1.0f, natural.height));
+    }
     const skin::Box *top_ = nullptr;  // the panel's top-level box, painted first
     int pass_ = 0;                    // Pass
     int open_ = 0;                    // groups and clips pushed around what is being painted
@@ -2807,10 +2824,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     u.height = h;
     u.em = h * panel.size / 100.0f;
     auto natural = [&](const skin::Box &b) -> D2D1_SIZE_F {
-        if (b.tag == L"img" && b.item) {
-            if (const Frameset *f = Frames(b.item->value); f && !f->frames.empty()) return f->frames[0]->GetSize();
-            return D2D1::SizeF(0, 0);
-        }
+        if (b.tag == L"img" && b.item) return NaturalSize(b.item->value);
         if (b.tag == L"svg" && b.svg && b.svg->viewBox[2] > 0) return D2D1::SizeF(b.svg->viewBox[2], b.svg->viewBox[3]);
         return D2D1::SizeF(0, 0);
     };
@@ -2921,15 +2935,10 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     if (size.width == 0 || size.height == 0 || FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.text))) return false;
     const D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(offsetX, offsetY);
-    auto image = [this](const std::wstring &asset) -> ID2D1Bitmap1 * {
-        const Frameset *f = Frames(asset);
-        return f && !f->frames.empty() ? f->frames[0].Get() : nullptr;
-    };
-    auto frames = [this](const std::wstring &asset) -> size_t {
-        const Frameset *f = Frames(asset);
-        return f ? f->frames.size() : 0;
-    };
-    BoxPaint paint(dc_.Get(), factory_.Get(), *layout, base, image, frames);
+    auto image = [this](const std::wstring &asset, float scale) { return Drawn(asset, scale); };
+    auto own = [this](const std::wstring &asset) { return NaturalSize(asset); };
+    auto frames = [this](const std::wstring &asset) { return FrameCount(asset); };
+    BoxPaint paint(dc_.Get(), factory_.Get(), *layout, base, image, own, frames);
     for (const Item *c : cuts) {
         BoxPaint::Cut cut;
         cut.box = c->box;
