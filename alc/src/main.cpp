@@ -121,6 +121,9 @@ const Help kHelp[] = {
     {L"listen", L"alc listen <namespace> <event> [--once]", L"Prints each event the component alc dev is running sends."},
     {L"builtin", L"alc builtin [<id>]", L"Lists the built-in components, or prints one's component.alc to start from."},
     {L"schema", L"alc schema", L"Prints, as JSON, what the installed AnimeLogon's formats take, for editors."},
+    {L"lsp", L"alc lsp",
+     L"Runs the installed AnimeLogon's language server on stdin and stdout, for an editor: problems as you type, completion, "
+     L"descriptions, going to definitions, an outline."},
     {L"info", L"alc info [--json]", L"Says what alc found: AnimeLogon, its parser, the protocol, WebView2, the project, where updates come from."},
     {L"update", L"alc update [--mirror <https://...>]",
      L"Replaces alc with the newest release, from GitHub, or only from a mirror of the release alc-latest when one is given (--mirror, "
@@ -474,6 +477,18 @@ int wmain(int argc, wchar_t **argv) {
         const std::wstring mirror = Take(&a.rest, L"--mirror");
         if (!a.rest.empty()) return ShowHelp(L"update"), kUsage;
         return Update(mirror);
+    }
+    if (c == L"lsp") {
+        if (!a.rest.empty()) return ShowHelp(L"lsp"), kUsage;
+        Link link;
+        int code = kOk;
+        if (!Linked(a, &link, &code)) return code;
+        if (!link.hello.lsp) {
+            Complain(L"The parser of AnimeLogon " + link.hello.animelogon + L" has no language server: update AnimeLogon to use it.");
+            return kNoParser;
+        }
+        // The editor's pipes are the parser's: alc says nothing on stdout, and waits for it.
+        return Pass(link, L"lsp", {});
     }
     if (c == L"templates" || c == L"builtin" || c == L"schema") {
         Link link;

@@ -295,6 +295,9 @@ target_sources(animelogon_tests PRIVATE builtin_feed_tests.cpp)
 # The parser program's checks, packing, templates and schema, and the protocol alc speaks with it;
 # and alc's own reading of an author's folders.
 target_sources(animelogon_tests PRIVATE parser_tests.cpp alccli_tests.cpp)
+# The language server (parser lsp): what it reads of the skill's reference, of a component being typed, and its answers.
+target_sources(animelogon_tests PRIVATE lsp_tests.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_REFERENCE_DIR=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-components/reference\"")
 # The manifest.json packing writes into an .alcomp, which an import checks.
 target_sources(animelogon_tests PRIVATE manifest_tests.cpp)
 # The place list as it is committed (res/places), searched and asked for the place nearest a point, and

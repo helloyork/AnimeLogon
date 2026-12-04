@@ -45,10 +45,12 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new "${templ
 configure_file(${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new
                ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc COPYONLY)
 
-add_library(animelogon_checker STATIC src/checker.cpp src/plugins.cpp src/reference.cpp src/schema.cpp src/templates.cpp src/output.cpp)
+add_library(animelogon_checker STATIC src/checker.cpp src/plugins.cpp src/reference.cpp src/schema.cpp src/templates.cpp src/output.cpp
+    src/lspsource.cpp src/lspdocs.cpp src/lspservice.cpp)
 target_include_directories(animelogon_checker PUBLIC src ${PROJECT_SOURCE_DIR}/config/src ${PROJECT_SOURCE_DIR}/app/src
                            PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
-target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_render animelogon_lottie animelogon_lua)
+# The language server finds a file's project as alc does (alc/src/project.cpp).
+target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_render animelogon_lottie animelogon_lua alc_project)
 
 # The development session (parser dev, parser shot): the overlay's own component layer draws the
 # component, its scripts and requests run in the product's sandboxes from beside the program
@@ -56,6 +58,12 @@ target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_ren
 set(PARSER_PANEL ${CMAKE_CURRENT_SOURCE_DIR}/res/panel.html)
 configure_file(res/panel.rc.in ${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc @ONLY)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc PROPERTIES OBJECT_DEPENDS ${PARSER_PANEL})
+
+# The language server's words (parser lsp): the component skill's reference, built in as it is.
+set(PARSER_REFERENCE ${PROJECT_SOURCE_DIR}/skills/animelogon-components/reference/format-2.md)
+set(PARSER_CSS_REFERENCE ${PROJECT_SOURCE_DIR}/skills/animelogon-components/reference/css.md)
+configure_file(res/docs.rc.in ${CMAKE_CURRENT_BINARY_DIR}/parser_docs.rc @ONLY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/parser_docs.rc PROPERTIES OBJECT_DEPENDS "${PARSER_REFERENCE};${PARSER_CSS_REFERENCE}")
 
 # The settings app's importer and what it stages with: the theme a plugin comes with is staged as
 # installing the plugin stages it (src/plugins.cpp).
@@ -71,7 +79,8 @@ set(parser_staging_sources
 # A console program, which alc reads and a person at a terminal too, with the windows of a windowed
 # one (per-monitor DPI, common controls 6) for the session's.
 animelogon_add_executable(parser WIN32 LOCALES
-    SOURCES src/main.cpp src/dev.cpp src/devhost.cpp src/devpipe.cpp ${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc
+    SOURCES src/main.cpp src/dev.cpp src/devhost.cpp src/devpipe.cpp src/lsp.cpp ${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc
+        ${CMAKE_CURRENT_BINARY_DIR}/parser_docs.rc
         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp ${parser_staging_sources}
     DESCRIPTION "AnimeLogon Parser"

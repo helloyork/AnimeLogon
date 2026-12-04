@@ -1,0 +1,4 @@
+// The component skill's reference, built into the parser for the language server (main.cpp
+// kReferenceResource, kCssReferenceResource).
+102 RCDATA "@PARSER_REFERENCE@"
+103 RCDATA "@PARSER_CSS_REFERENCE@"

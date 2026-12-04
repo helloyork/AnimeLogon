@@ -92,6 +92,7 @@ Link Connect(const std::wstring &given) {
     link.hello.programs = hello[L"programs"].Str();
     link.hello.build = (int)hello[L"build"].Num();
     link.hello.plugins = hello[L"formats"][L"plugin"].IsArray() && !hello[L"formats"][L"plugin"].Items().empty();
+    link.hello.lsp = hello[L"lsp"].Bool();
     int version = 0;
     switch (protocol::Meet(protocol::kAlcOldest, protocol::kAlcNewest, link.hello.oldest, link.hello.newest, &version)) {
         case protocol::Meeting::Agreed: link.protocol = version; break;

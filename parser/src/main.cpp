@@ -33,6 +33,8 @@
 //       (devpipe.h). It keeps its work in <folder>\.alc\dev unless --scratch says otherwise. A
 //       <picture> setting takes an image file, <setting>=<image>, decoded here as the settings app
 //       decodes a picture chosen (files.h).
+//   parser lsp
+//       The language server for an editor, on stdin and stdout (lsp.h); alc lsp starts it.
 //   parser shot <folder> <out.png> [--seconds <n>] [--wait <n>] [--store <file.json>] [the options of dev]
 //       The same session unseen, for a few seconds, then a picture of it (in <folder>\.alc\shot). A
 //       component with <fetch>es is given up to --wait seconds more (15 by default) for the first
@@ -61,6 +63,7 @@
 #include "checker.h"
 #include "dev.h"
 #include "json.h"
+#include "lsp.h"
 #include "output.h"
 
 using namespace animelogon;
@@ -69,6 +72,9 @@ namespace fs = std::filesystem;
 namespace protocol = animelogon::alcprotocol;
 
 namespace {
+
+// The resources docs.rc.in builds in.
+constexpr int kReferenceResource = 102, kCssReferenceResource = 103;
 
 void Print(const std::wstring &line) { std::fwprintf(stdout, L"%s\n", line.c_str()); }
 
@@ -116,6 +122,7 @@ int Usage() {
                   L"       parser dev <folder> [--scratch <dir>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>]\n"
                   L"                  [<setting>=<value>...]  (a <picture> setting takes an image file)\n"
                   L"       parser shot <folder> <out.png> [--seconds <n>] [--wait <n>] [--store <file.json>] and the options of dev\n"
+                  L"       parser lsp\n"
                   L"Every command takes --json, and --protocol <n> for the version alc agreed.\n");
     return protocol::kExitUsage;
 }
@@ -189,6 +196,8 @@ int Hello(const Options &o) {
         // The plugin contract this AnimeLogon speaks; a parser without this member reads no plugins.
         w.Key(L"plugin").BeginArray().Int(plugin::kContract).EndArray();
         w.EndObject();
+        // A parser without this member has no language server (parser lsp).
+        w.Member(L"lsp", true);
         w.Member(L"programs", programs);
         w.EndObject();
         PrintJson(w);
@@ -404,6 +413,22 @@ int TemplateCommand(const Options &o) {
     return ok ? protocol::kExitOk : protocol::kExitRefused;
 }
 
+// The component skill's reference, which the parser carries for the language server's words
+// (docs.rc.in): format-2.md and css.md.
+std::string Resource(int id) {
+    const HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+    const HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+    const void *bytes = loaded ? LockResource(loaded) : nullptr;
+    return bytes ? std::string(static_cast<const char *>(bytes), SizeofResource(nullptr, found)) : std::string();
+}
+
+int LspCommand(const Options &o) {
+    if (!o.args.empty()) return Usage();
+    // Messages go out as bytes, not through the console's text mode.
+    _setmode(_fileno(stdout), _O_BINARY);
+    return lsp::Run(lsp::ReadDocs(Resource(kReferenceResource), Resource(kCssReferenceResource)), FromUtf8(ANIMELOGON_VERSION));
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -447,5 +472,6 @@ int wmain(int argc, wchar_t **argv) {
     if (command == L"template") return TemplateCommand(o);
     if (command == L"dev") return DevCommand(o, false);
     if (command == L"shot") return DevCommand(o, true);
+    if (command == L"lsp") return LspCommand(o);
     return Usage();
 }
