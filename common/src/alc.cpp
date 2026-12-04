@@ -4216,6 +4216,9 @@ private:
             else if (tag == L"svg" && (n == L"width" || n == L"height")) ok = number(v, &d) && d >= 0;
             else if (n == L"preserveAspectRatio") ok = v == L"xMidYMid meet" || v == L"xMidYMid" || (why = L"only the default preserveAspectRatio, xMidYMid meet, is supported", false);
             else if (n == L"xmlns") ok = true;
+            // A spectrum's and a chart's own attributes before SVG's: a spectrum's stroke is the
+            // line's width, not a colour.
+            else if (tag == L"spectrum" || tag == L"chart") ok = skin::IsAttributeValue(tag, n, v);
             else if (OneOf(n, kPresentation)) ok = css::IsValue(n, v, &why);
             else if (n == L"transform") ok = [&] { float m[6]; return skin::ParseSvgTransform(v, m); }();
             else if (n == L"d") {
@@ -4227,7 +4230,6 @@ private:
             else if (n == L"offset") ok = number(v.size() > 1 && v.back() == L'%' ? v.substr(0, v.size() - 1) : v, nullptr);
             else if (n == L"stop-color") ok = css::IsValue(L"color", v, &why);
             else if (n == L"stop-opacity") ok = css::IsValue(L"opacity", v, &why);
-            else if (tag == L"spectrum" || tag == L"chart") ok = skin::IsAttributeValue(tag, n, v);
             else if (n == L"segment") ok = skin::ParseSegment(v, nullptr);
             else if (tag == L"sound" || n == L"alt" || n == L"sound") ok = true;
             else if (shape || tag == L"linearGradient" || tag == L"radialGradient")
