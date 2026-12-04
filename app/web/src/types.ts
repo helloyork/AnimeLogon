@@ -548,7 +548,9 @@ export type FromNative =
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
   // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
   // component's theme.next or theme.previous shows (empty for none).
-  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string };
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string }
+  // The previews' sound gives way to another program's (`on`), or comes back (app/src/previewyield.h).
+  | { type: 'yield'; on: boolean };
 
 // Where a component's log lines come from: its background script on a lock screen (this person's
 // own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).

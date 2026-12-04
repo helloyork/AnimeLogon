@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "animelogon/settings.h"
-#include "soundyield.h"
+#include "animelogon/soundyield.h"
 
 class AudioSystem {
 public:

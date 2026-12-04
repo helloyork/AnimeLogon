@@ -1,9 +1,10 @@
 // When the wallpaper's sound track gives way to other programs' sound (video_audio_yield), and how a
 // program that only repeats the track is told from one making sound of its own.
 //
-// The overlay looks at the output device's audio sessions five times a second (audio.cpp). Another
-// program's session peaking above silence mutes the track at once; the track comes back once every
-// such session has been quiet for kQuietMs, longer than the pause between two songs.
+// The logon screen (overlay/src/audio.cpp) and the settings app's previews (app/src/previewyield.h)
+// look at the output device's audio sessions five times a second. Another program's session peaking
+// above silence mutes the track at once; the track comes back once every such session has been quiet
+// for kQuietMs, longer than the pause between two songs.
 //
 // A program that listens to the output -- a WASAPI loopback: a spectrum visualiser, a screen
 // recorder, a desktop widget -- has a session on the device as well, and its meter reads what the
