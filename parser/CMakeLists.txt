@@ -46,7 +46,7 @@ configure_file(${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new
                ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc COPYONLY)
 
 add_library(animelogon_checker STATIC src/checker.cpp src/plugins.cpp src/reference.cpp src/schema.cpp src/templates.cpp src/output.cpp
-    src/lspsource.cpp src/lspdocs.cpp src/lspservice.cpp)
+    src/lspsource.cpp src/lspdocs.cpp src/lspservice.cpp src/vocabulary.cpp)
 target_include_directories(animelogon_checker PUBLIC src ${PROJECT_SOURCE_DIR}/config/src ${PROJECT_SOURCE_DIR}/app/src
                            PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 # The language server finds a file's project as alc does (alc/src/project.cpp).

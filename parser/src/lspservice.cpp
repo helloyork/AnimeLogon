@@ -7,12 +7,13 @@
 #include <iterator>
 
 #include "animelogon/alc.h"
-#include "animelogon/components.h"
 #include "animelogon/css.h"
+#include "animelogon/luascan.h"
 #include "animelogon/text.h"
 #include "checker.h"
 #include "lspsource.h"
 #include "project.h"
+#include "vocabulary.h"
 
 namespace fs = std::filesystem;
 
@@ -107,7 +108,9 @@ struct Item {
     std::wstring label;
     int kind = kKeyword;
     std::wstring detail, documentation, insert;
-    std::wstring sort;  // sorts before those without
+    std::wstring sort;       // sorts before those without
+    bool snippet = false;    // `insert` is a snippet: $1 is where the cursor goes
+    bool retrigger = false;  // completion is asked again once it is in (an attribute's value next)
 };
 
 std::wstring Items(const std::wstring &text, size_t from, size_t to, const std::vector<Item> &items) {
@@ -125,6 +128,8 @@ std::wstring Items(const std::wstring &text, size_t from, size_t to, const std::
         w.Key(L"start").BeginObject().Member(L"line", a.line).Member(L"character", a.character).EndObject();
         w.Key(L"end").BeginObject().Member(L"line", b.line).Member(L"character", b.character).EndObject();
         w.EndObject().Member(L"newText", i.insert.empty() ? i.label : i.insert).EndObject();
+        if (i.snippet) w.Member(L"insertTextFormat", 2);
+        if (i.retrigger) w.Key(L"command").BeginObject().Member(L"title", L"").Member(L"command", L"editor.action.triggerSuggest").EndObject();
         w.EndObject();
     }
     w.EndArray().EndObject();
@@ -194,6 +199,98 @@ std::wstring DeclaredMarkdown(const Declared &d) {
     const std::wstring def = d.element ? d.element->Get(L"default") : L"";
     if (!def.empty()) md += L"\n\ndefault: `" + def + L"`";
     return md;
+}
+
+// An attribute as written with `value`: name="value", or name={...} for a reference.
+std::wstring WrittenAs(const AttributeWord &a, const std::wstring &value) {
+    return a.name + (value.size() > 1 && value[0] == L'{' ? L"=" + value : L"=\"" + value + L"\"");
+}
+
+std::wstring AttributeMarkdown(const ElementWord &e, const AttributeWord &a) {
+    std::wstring md = L"`" + a.name + L"` of `<" + e.name + L">`" + (a.required ? L" · required" : L"") + L"\n\n" + a.about;
+    if (!a.values.empty()) {
+        std::vector<std::wstring> v;
+        for (const std::wstring &x : a.values) v.push_back(L"`" + x + L"`");
+        md += std::wstring(a.several ? L"\n\nAny of, apart by spaces: " : L"\n\nOne of: ") + Join(v, L" ");
+    }
+    return md + L"\n\nFor example: `" + WrittenAs(a, a.example) + L"`";
+}
+
+// A completion item's detail for an attribute: the first of its values, or that it is required.
+std::wstring ValuesDetail(const AttributeWord &a) {
+    if (a.values.empty()) return a.required ? L"required" : L"";
+    std::vector<std::wstring> first(a.values.begin(), a.values.begin() + std::min<size_t>(a.values.size(), 6));
+    return Join(first, L" | ") + (a.values.size() > first.size() ? L" | …" : L"");
+}
+
+std::wstring ElementWordMarkdown(const ElementWord &e) { return L"`<" + e.name + L">`\n\n" + e.about; }
+
+std::wstring LuaMarkdown(const LuaWord &w) {
+    return L"`" + (w.signature.empty() ? w.name : w.signature) + L"`" + (w.lua ? L" · Lua" : L"") + L"\n\n" + w.about;
+}
+
+std::wstring FunctionMarkdown(const FunctionWord &f) { return L"`" + f.signature + L"`\n\n" + f.about; }
+
+// What kind of item a Lua name is: a function, a table of them, or a value.
+int LuaKind(const LuaWord &w) {
+    if (!w.signature.empty()) return w.name.find(L'.') == std::wstring::npos ? kFunction : kMethod;
+    return w.name.find(L'.') == std::wstring::npos ? kModule : kValue;
+}
+
+// How far apart two words are: the fewest characters put in, taken out or changed to make one the other.
+size_t Distance(const std::wstring &a, const std::wstring &b) {
+    std::vector<size_t> row(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
+    for (size_t i = 1; i <= a.size(); ++i) {
+        size_t diagonal = row[0];
+        row[0] = i;
+        for (size_t j = 1; j <= b.size(); ++j) {
+            const size_t above = row[j];
+            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
+            diagonal = above;
+        }
+    }
+    return row[b.size()];
+}
+
+// A diagnostic's code, and what its quick fix needs, read from the readers' own words (alc.cpp,
+// checker.cpp); the tests hold each of these to what the readers say.
+struct Code {
+    std::wstring code;
+    std::vector<std::wstring> data;
+};
+
+Code Classify(const std::wstring &m) {
+    constexpr size_t npos = std::wstring::npos;
+    size_t at = 0;
+    // "Media.cover is not declared: add cover to <media allow>"
+    if ((at = m.find(L" is not declared: add ")) != npos) {
+        const size_t word = at + 22, to = m.find(L" to <", word), end = to == npos ? npos : m.find(L" allow>", to);
+        if (end != npos) return {L"permission", {m.substr(word, to - word), m.substr(to + 5, end - to - 5)}};
+    }
+    // "<span> has no attribute fade", "<shadow> has no attribute blurr: it takes id, label, ..."
+    if (m.rfind(L"<", 0) == 0 && (at = m.find(L"> has no attribute ")) != npos) {
+        const size_t name = at + 19;
+        size_t end = name;
+        while (end < m.size() && m[end] != L':' && m[end] != L' ') ++end;
+        return {L"unknown-attribute", {m.substr(1, at - 1), m.substr(name, end - name)}};
+    }
+    // "<p> takes size in CSS now: style=\"font-size: ...\""
+    if (m.rfind(L"<", 0) == 0 && (at = m.find(L"> takes ")) != npos) {
+        const size_t name = at + 8, end = m.find(L" in CSS", name);
+        if (end != npos) return {L"unknown-attribute", {m.substr(1, at - 1), m.substr(name, end - name)}};
+    }
+    if (m.find(L"a bare '&' (write &amp;)") != npos) return {L"bare-ampersand", {}};
+    // The declarations' reader says the first, the markup's the second.
+    if (m == L"an attribute value must be quoted" || m == L"an attribute value is quoted or in {braces}") return {L"unquoted", {}};
+    if (m == L"<meta> needs format=\"2\"") return {L"meta-format", {}};
+    if (m.rfind(L"the file must start with <meta format=\"2\"", 0) == 0) return {L"no-meta", {}};
+    // "on:press is written on:click now"
+    if ((at = m.find(L" is written ")) != npos && m.size() > at + 16 && m.compare(m.size() - 4, 4, L" now") == 0) {
+        const std::wstring from = m.substr(0, at), to = m.substr(at + 12, m.size() - 4 - at - 12);
+        if (from.find(L' ') == npos && to.find(L' ') == npos) return {L"renamed", {from, to}};
+    }
+    return {};
 }
 
 }  // namespace
@@ -316,7 +413,15 @@ std::vector<std::wstring> Service::Diagnose(const fs::path &root) {
         for (const Placed &i : items) {
             if (!list.empty()) list += L",";
             list += L"{\"range\":" + DiagnosticRange(text, i.line, i.column) + L",\"severity\":" + std::to_wstring(SeverityNumber(i.severity)) +
-                    L",\"source\":\"AnimeLogon\",\"message\":" + Quote(i.message) + L"}";
+                    L",\"source\":\"AnimeLogon\",\"message\":" + Quote(i.message);
+            // A code where a quick fix can mend it, and what the fix needs.
+            const Code code = Classify(i.message);
+            if (!code.code.empty()) {
+                std::wstring data;
+                for (const std::wstring &x : code.data) data += (data.empty() ? L"" : L",") + Quote(x);
+                list += L",\"code\":" + Quote(code.code) + L",\"data\":[" + data + L"]";
+            }
+            list += L"}";
         }
         out.push_back(L"{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + Quote(uri) +
                       L",\"diagnostics\":[" + list + L"]}}");
@@ -344,6 +449,12 @@ std::vector<std::wstring> Service::Handle(const json::Value &m, double now) {
         for (const wchar_t *c : {L"<", L".", L"{", L" ", L":", L"\"", L"/"}) w.String(c);
         w.EndArray().EndObject();
         w.Member(L"hoverProvider", true).Member(L"definitionProvider", true).Member(L"documentSymbolProvider", true);
+        w.Key(L"signatureHelpProvider").BeginObject().Key(L"triggerCharacters").BeginArray();
+        for (const wchar_t *c : {L"(", L","}) w.String(c);
+        w.EndArray().EndObject();
+        w.Key(L"codeActionProvider").BeginObject().Key(L"codeActionKinds").BeginArray();
+        w.String(L"quickfix");
+        w.EndArray().EndObject();
         w.EndObject();
         w.Key(L"serverInfo").BeginObject().Member(L"name", L"AnimeLogon parser").Member(L"version", version_).EndObject();
         w.EndObject();
@@ -381,16 +492,19 @@ std::vector<std::wstring> Service::Handle(const json::Value &m, double now) {
         return {};
     }
     const bool asks = method == L"textDocument/completion" || method == L"textDocument/hover" || method == L"textDocument/definition" ||
-                      method == L"textDocument/documentSymbol";
+                      method == L"textDocument/documentSymbol" || method == L"textDocument/signatureHelp" || method == L"textDocument/codeAction";
     if (asks) {
         const auto it = documents_.find(params[L"textDocument"][L"uri"].Str());
         if (it == documents_.end()) return {Error(id, kInvalidParams, L"the document is not open")};
         const Document &d = it->second;
         // Only component.alc and the .alc files it imports are read here; other files get nothing.
-        if (_wcsicmp(d.path.extension().c_str(), L".alc") != 0) return {Result(id, method == L"textDocument/completion" ? L"[]" : L"null")};
+        const bool list = method == L"textDocument/completion" || method == L"textDocument/codeAction";
+        if (_wcsicmp(d.path.extension().c_str(), L".alc") != 0) return {Result(id, list ? L"[]" : L"null")};
         if (method == L"textDocument/completion") return {Result(id, Complete(d, params))};
         if (method == L"textDocument/hover") return {Result(id, Hover(d, params))};
         if (method == L"textDocument/definition") return {Result(id, Definition(d, params))};
+        if (method == L"textDocument/signatureHelp") return {Result(id, Signature(d, params))};
+        if (method == L"textDocument/codeAction") return {Result(id, Actions(d, params))};
         return {Result(id, Symbols(d))};
     }
     if (request) return {Error(id, kMethodNotFound, L"no method " + method)};
@@ -443,6 +557,28 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
         case Where::AttributeName: {
             const Element *e = c.element;
             const std::wstring section = e && e->parent ? Section(e->parent) : L"";
+            if (const ElementWord *word = FindWord(section, c.tag)) {
+                // The attribute whose name is being typed, when it is one written already: a name
+                // with a value after it is changed alone.
+                const Attribute *typing = nullptr;
+                for (const Attribute &a : e->attributes)
+                    if (a.nameStart == c.wordStart) typing = &a;
+                const bool valued = typing && typing->valueStart > typing->nameStart + typing->name.size();
+                for (const AttributeWord &a : word->attributes) {
+                    const Attribute *there = e->Find(a.name);
+                    if (there && there != typing) continue;
+                    Item i{a.name, a.name.rfind(L"on:", 0) == 0 ? kEvent : kProperty, ValuesDetail(a), AttributeMarkdown(*word, a)};
+                    if (!valued) {
+                        const bool reference = a.name.find(L':') != std::wstring::npos || (a.example.size() > 1 && a.example[0] == L'{');
+                        i.insert = reference ? a.name + L"={$1}" : a.name + L"=\"$1\"";
+                        i.snippet = true;
+                        i.retrigger = !a.values.empty();
+                    }
+                    i.sort = a.required ? L"0" : L"1";
+                    items.push_back(i);
+                }
+                break;
+            }
             const std::wstring table = TableOf(section);
             if (section == L"settings" || section == L"feed" || section == L"store" || section == L"var") {
                 for (const wchar_t *a : {L"id", L"label", L"default"}) items.push_back({a, kProperty});
@@ -462,15 +598,26 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
             break;
         }
         case Where::AttributeValue: {
-            if (c.attribute == L"class") {
+            const Element *e = c.element;
+            const ElementWord *word = FindWord(e && e->parent ? Section(e->parent) : L"", c.tag);
+            const AttributeWord *a = word ? FindAttribute(*word, c.attribute) : nullptr;
+            if (a && !a->values.empty()) {
+                // The words it takes; where it takes several, those not written yet.
+                std::set<std::wstring> written;
+                if (a->several)
+                    if (const Attribute *there = e->Find(c.attribute))
+                        for (size_t i = 0; i < there->value.size();) {
+                            const size_t space = there->value.find(L' ', i);
+                            const size_t end = space == std::wstring::npos ? there->value.size() : space;
+                            if (end > i) written.insert(there->value.substr(i, end - i));
+                            i = end + 1;
+                        }
+                for (const std::wstring &v : a->values)
+                    if (!written.count(v) || v == c.word) items.push_back({v, kEnumMember, L"", AttributeMarkdown(*word, *a)});
+            } else if (c.attribute == L"class") {
                 for (const auto &[name, at] : StyleClasses(t, *root)) items.push_back({name, kClass});
-            } else if (c.attribute == L"category" && c.tag == L"meta") {
-                for (const wchar_t *k : kComponentCategories) items.push_back({k, kEnumMember});
-            } else if (c.attribute == L"context" && c.tag == L"script") {
-                items.push_back({L"service", kEnumMember, L"the background script"});
-            } else if (c.attribute == L"lang" && c.tag == L"script") {
-                items.push_back({L"lua", kEnumMember});
-            } else if ((c.attribute == L"src" || c.attribute == L"preview" || c.attribute == L"file") && project.kind == ::alc::ProjectKind::Component) {
+            } else if ((c.attribute == L"src" || c.attribute == L"preview" || c.attribute == L"file" || c.attribute == L"sound") &&
+                       project.kind == ::alc::ProjectKind::Component) {
                 std::error_code ec;
                 const bool imports = c.attribute == L"file";
                 const fs::path base = imports ? project.root : project.root / L"assets";
@@ -487,23 +634,82 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
         }
         case Where::Expression:
         case Where::Script: {
+            const bool script = c.where == Where::Script;
+            // The background script has AnimeLogon's data only as Session and Time's two.
+            const bool background = script && c.service;
+            const unsigned which = background ? kBackground : kInterface;
             const std::vector<Declared> declared = Declarations(*root);
+            // What the markup and the interface script read of the interface script, and what a script has of its own.
+            const std::wstring own = ScriptText(t, *root, background);
+            const std::vector<ScriptFunction> functions = ScriptFunctions(t, *root, background);
             if (c.chain.empty()) {
-                const auto &roots = c.where == Where::Script ? alc::ReservedNames() : alc::DataRoots();
-                for (const std::wstring &r : roots) {
-                    const auto o = docs_.objects.find(r);
-                    items.push_back({r, iswupper(r[0]) ? kModule : kFunction, L"", o != docs_.objects.end() ? Plain(o->second) : L""});
+                if (script) {
+                    for (const LuaWord &w : LuaWords())
+                        if ((w.scripts & which) && w.name.find(L'.') == std::wstring::npos)
+                            items.push_back({w.name, LuaKind(w), w.signature, LuaMarkdown(w), L"", w.lua ? L"2" : L"1"});
+                } else {
+                    for (const std::wstring &r : alc::DataRoots()) {
+                        const auto o = docs_.objects.find(r);
+                        items.push_back({r, kModule, L"", o != docs_.objects.end() ? Plain(o->second) : L""});
+                    }
+                    for (const FunctionWord &f : MarkupFunctions())
+                        if (f.name.find(L'.') == std::wstring::npos) items.push_back({f.name, kFunction, f.signature, FunctionMarkdown(f)});
+                    for (const wchar_t *r : {L"math", L"string"}) items.push_back({r, kModule});
+                    // A panel's own box and the pointer over it, read only inside a panel.
+                    if (Section(c.element) == L"markup")
+                        for (const wchar_t *r : {L"Panel", L"Pointer"}) items.push_back({r, kModule});
                 }
-                if (c.where == Where::Expression) items.push_back({L"t", kFunction, L"t(\"text\"): the component's own words, translated"});
-                // A panel's own box and the pointer over it, read only inside a panel.
-                if (c.where == Where::Expression && Section(c.element) == L"markup")
-                    for (const wchar_t *r : {L"Panel", L"Pointer"}) items.push_back({r, kModule});
-                for (const Declared &v : declared)
-                    if (v.path == v.id) items.push_back({v.id, kVariable, L"<var> " + v.kind});
+                // The script's own functions and globals: the markup reads the interface script's.
+                for (const ScriptFunction &f : functions)
+                    if (f.name.find_first_of(L".:") == std::wstring::npos) items.push_back({f.name, kFunction, f.signature, L"", L"", L"0"});
+                for (const std::wstring &g : luascan::Globals(own)) items.push_back({g, kVariable, L"", L"", L"", L"0"});
+                if (!background)
+                    for (const Declared &v : declared)
+                        if (v.path == v.id) items.push_back({v.id, kVariable, L"<var> " + v.kind, L"", L"", L"0"});
                 break;
             }
             const std::wstring prefix = Join(c.chain, L".") + L".";
-            if (c.chain[0] == L"Settings" || c.chain[0] == L"Feed" || c.chain[0] == L"Store") {
+            const std::wstring &object = c.chain[0];
+            if (c.chain.size() == 1 && object == L"Service") {
+                // Calls of the background script: the functions it writes as Service.<name>.
+                for (const ScriptFunction &f : ScriptFunctions(t, *root, true))
+                    if (f.name.rfind(L"Service.", 0) == 0) items.push_back({f.name.substr(8), kFunction, f.signature});
+                if (!background) items.push_back({L"ready", kField, L"true while the background script runs"});
+                break;
+            }
+            if (c.chain.size() == 1 && (object == L"Signals" || object == L"Events" || object == L"Fetch" || object == L"Secret")) {
+                // What the component declares under these names.
+                std::function<void(const Element &)> walk = [&](const Element &e) {
+                    for (const auto &child : e.children) {
+                        const std::wstring &n = child->name, &parent = e.name;
+                        if (object == L"Signals" && n == L"signal" && parent.empty())
+                            items.push_back({child->Get(L"name"), kEvent, L"Signals." + child->Get(L"name") + L"(value, instance)"});
+                        else if (object == L"Events" && n == L"event" && parent == L"namespace")
+                            items.push_back({child->Get(L"name"), kEvent, L"Events." + child->Get(L"name") + L"(text)", child->Get(L"description")});
+                        else if (object == L"Fetch" && n == L"fetch")
+                            items.push_back({child->Get(L"id"), kField, L"<fetch type=\"" + child->Get(L"type") + L"\">"});
+                        else if (object == L"Secret" && n == L"secret" && parent == L"feed")
+                            items.push_back({child->Get(L"id"), kField, child->Get(L"label")});
+                        walk(*child);
+                    }
+                };
+                walk(*root);
+                items.erase(std::remove_if(items.begin(), items.end(), [](const Item &i) { return i.label.empty(); }), items.end());
+                break;
+            }
+            if (c.chain.size() == 1) {
+                if (script) {
+                    for (const LuaWord &w : LuaWords())
+                        if ((w.scripts & which) && w.name.rfind(prefix, 0) == 0 && w.name.find(L'.', prefix.size()) == std::wstring::npos)
+                            items.push_back({w.name.substr(prefix.size()), LuaKind(w), w.signature, LuaMarkdown(w)});
+                } else {
+                    for (const FunctionWord &f : MarkupFunctions())
+                        if (f.name.rfind(prefix, 0) == 0) items.push_back({f.name.substr(prefix.size()), kFunction, f.signature, FunctionMarkdown(f)});
+                }
+            }
+            // A script's Time is Time.at and Time.offset alone.
+            if ((background && object != L"Session" && object != L"Store" && object != L"Feed") || (script && object == L"Time")) break;
+            if (object == L"Settings" || object == L"Feed" || object == L"Store") {
                 for (const Declared &v : declared) {
                     if (v.path.rfind(prefix, 0) != 0) continue;
                     const std::wstring rest = v.path.substr(prefix.size());
@@ -549,16 +755,40 @@ std::wstring Service::Hover(const Document &d, const json::Value &params) const 
     const auto root = Scan(t);
     const Element *e = ElementAt(*root, offset);
     // A tag's name: the element, as the section it is in has it.
+    const std::wstring section = e->parent ? Section(e->parent) : L"";
     if (e->parent && offset > e->start && offset <= e->nameEnd) {
-        const std::wstring section = Section(e->parent);
         const ElementDoc *doc = FindElement(docs_, TableOf(section), e->name);
         if (!doc && (section.empty() || section == L"markup")) doc = FindElement(docs_, L"markup-elements", e->name);
         if (!doc) doc = FindElement(docs_, L"index-parts", e->name);
-        return doc ? HoverJson(t, e->start + 1, e->nameEnd, ElementMarkdown(*doc)) : L"null";
+        if (doc) return HoverJson(t, e->start + 1, e->nameEnd, ElementMarkdown(*doc));
+        const ElementWord *word = FindWord(section, e->name);
+        return word ? HoverJson(t, e->start + 1, e->nameEnd, ElementWordMarkdown(*word)) : L"null";
     }
+    // An attribute's name: what it is, and the values it takes.
+    if (e->parent && offset > e->nameEnd && offset < e->openEnd + 1)
+        for (const Attribute &a : e->attributes)
+            if (offset >= a.nameStart && offset <= a.nameStart + a.name.size()) {
+                const ElementWord *word = FindWord(section, e->name);
+                const AttributeWord *about = word ? FindAttribute(*word, a.name) : nullptr;
+                return about ? HoverJson(t, a.nameStart, a.nameStart + a.name.size(), AttributeMarkdown(*word, *about)) : L"null";
+            }
     const Word w = WordAt(t, offset);
     if (w.text.empty()) return L"null";
     const Context c = ContextAt(t, *root, w.end);
+    // A script's names, and the markup's functions, before the data the markup reads under the same names.
+    const std::wstring path = w.chain.empty() ? w.text : Join(w.chain, L".") + L"." + w.text;
+    if (c.where == Where::Script)
+        if (const LuaWord *lua = FindLua(path, c.service ? kBackground : kInterface)) return HoverJson(t, w.start, w.end, LuaMarkdown(*lua));
+    if (c.where == Where::Expression)
+        if (const FunctionWord *f = FindFunction(path)) return HoverJson(t, w.start, w.end, FunctionMarkdown(*f));
+    if (c.where == Where::Script || c.where == Where::Expression) {
+        // A function a script writes: Service.<name> of the background script, or one of the script's own.
+        for (const ScriptFunction &f : ScriptFunctions(t, *root, true))
+            if (f.name == path) return HoverJson(t, w.start, w.end, L"`" + f.signature + L"`\n\nA function of the background script.");
+        if (!(c.where == Where::Script && c.service))
+            for (const ScriptFunction &f : ScriptFunctions(t, *root, false))
+                if (f.name == path) return HoverJson(t, w.start, w.end, L"`" + f.signature + L"`\n\nA function of the interface script.");
+    }
     if (c.where == Where::Style || c.where == Where::StyleValue) {
         const auto doc = docs_.css.find(w.text);
         return doc != docs_.css.end() ? HoverJson(t, w.start, w.end, CssMarkdown(w.text, doc->second)) : L"null";
@@ -582,7 +812,6 @@ std::wstring Service::Hover(const Document &d, const json::Value &params) const 
             if (v.path == w.text) return HoverJson(t, w.start, w.end, DeclaredMarkdown(v));
         return L"null";
     }
-    const std::wstring path = Join(w.chain, L".") + L"." + w.text;
     const std::vector<Declared> declared = Declarations(*root);
     if (const Declared *v = FindDeclared(declared, path)) return HoverJson(t, w.start, w.end, DeclaredMarkdown(*v));
     const auto methods = alc::MethodNames();
@@ -626,9 +855,220 @@ std::wstring Service::Definition(const Document &d, const json::Value &params) c
     const std::wstring path = w.chain.empty() ? w.text : Join(w.chain, L".") + L"." + w.text;
     const std::vector<Declared> declared = Declarations(*root);
     const Declared *v = FindDeclared(declared, path);
-    if (!v || !v->element) return L"null";
+    if (!v || !v->element) {
+        // A function a script writes, where it writes it.
+        for (const bool service : {true, false})
+            for (const ScriptFunction &f : ScriptFunctions(t, *root, service))
+                if (f.name == path) return here(f.at, f.at + f.name.size());
+        return L"null";
+    }
     const Attribute *id = v->element->Find(L"id");
     return id ? here(id->valueStart, id->valueEnd) : here(v->element->start, v->element->openEnd);
+}
+
+// --- signatures ---------------------------------------------------------------------------------
+
+std::wstring Service::Signature(const Document &d, const json::Value &params) const {
+    const std::wstring &t = d.text;
+    const size_t offset = OffsetOf(t, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
+    const auto root = Scan(t);
+    const Context c = ContextAt(t, *root, offset);
+    if (c.where != Where::Expression && c.where != Where::Script) return L"null";
+    const bool script = c.where == Where::Script, background = script && c.service;
+    const Call call = CallAt(t, c.start, offset, script);
+    if (call.callee.empty()) return L"null";
+    // How it is called: a name the script has, a function of the markup, a built-in method, a
+    // function a script writes, or a signal or an event the component declares.
+    std::wstring signature, about;
+    if (script) {
+        if (const LuaWord *w = FindLua(call.callee, background ? kBackground : kInterface); w && !w->signature.empty())
+            signature = w->signature, about = w->about;
+    } else if (const FunctionWord *f = FindFunction(call.callee)) {
+        signature = f->signature, about = f->about;
+    }
+    const auto methods = alc::MethodNames();
+    if (signature.empty() && !background && std::find(methods.begin(), methods.end(), call.callee) != methods.end()) {
+        signature = call.callee + (alc::MethodArgs(call.callee) ? L"(value)" : L"()");
+        // What it needs declared, where it needs anything.
+        const std::wstring md = MethodMarkdown(call.callee);
+        const size_t gap = md.find(L"\n\n");
+        about = gap == std::wstring::npos ? L"A built-in method." : md.substr(gap + 2);
+    }
+    if (signature.empty()) {
+        for (const ScriptFunction &f : ScriptFunctions(t, *root, true))
+            if (f.name == call.callee) signature = f.signature, about = L"A function of the background script.";
+        if (signature.empty() && !background)
+            for (const ScriptFunction &f : ScriptFunctions(t, *root, false))
+                if (f.name == call.callee) signature = f.signature, about = L"A function of the interface script.";
+    }
+    if (signature.empty() && background && call.callee.rfind(L"Signals.", 0) == 0) signature = call.callee + L"(value, instance)", about = L"Sends the signal to every placement, or to one.";
+    if (signature.empty() && background && call.callee.rfind(L"Events.", 0) == 0) signature = call.callee + L"(text)", about = L"Sends the event to other programs.";
+    if (signature.empty()) return L"null";
+    const std::vector<std::wstring> parameters = Parameters(signature);
+    int active = call.argument;
+    if (!parameters.empty() && parameters.back() == L"..." && active >= (int)parameters.size()) active = (int)parameters.size() - 1;
+    json::Writer w;
+    w.BeginObject().Key(L"signatures").BeginArray().BeginObject().Member(L"label", signature);
+    if (!about.empty()) w.Key(L"documentation").BeginObject().Member(L"kind", L"markdown").Member(L"value", Plain(about)).EndObject();
+    w.Key(L"parameters").BeginArray();
+    for (const std::wstring &p : parameters) w.BeginObject().Member(L"label", p).EndObject();
+    w.EndArray().EndObject().EndArray().Member(L"activeSignature", 0).Member(L"activeParameter", active).EndObject();
+    return w.text();
+}
+
+// --- quick fixes --------------------------------------------------------------------------------
+
+namespace {
+
+struct Edit {
+    size_t from = 0, to = 0;
+    std::wstring text;
+};
+
+// A value as JSON again: a diagnostic the editor sent, sent back with its fix.
+void WriteValue(json::Writer *w, const json::Value &v) {
+    if (v.IsString()) w->String(v.Str());
+    else if (v.IsNumber()) w->Number(v.Num());
+    else if (v.IsBool()) w->Bool(v.Bool());
+    else if (v.IsArray()) {
+        w->BeginArray();
+        for (const json::Value &item : v.Items()) WriteValue(w, item);
+        w->EndArray();
+    } else if (v.IsObject()) {
+        w->BeginObject();
+        for (const auto &[key, member] : v.Members()) {
+            w->Key(key);
+            WriteValue(w, member);
+        }
+        w->EndObject();
+    } else {
+        w->Null();
+    }
+}
+
+// Words for the install confirmation, for a permission a quick fix declares: the author's to change.
+std::wstring DescriptionFor(const std::wstring &kind, const std::wstring &word) {
+    if (word == L"volume") return L"Changes the volume";
+    if (word == L"brightness") return L"Changes the brightness";
+    if (kind == L"media") return word == L"read" ? L"Shows what plays" : word == L"cover" ? L"Shows the cover of what plays" : L"Controls what plays";
+    if (kind == L"user") return L"Shows your account picture";
+    if (kind == L"focus") return L"Shows whether focus is on";
+    return L"Shows your " + kind;
+}
+
+std::wstring EditJson(const std::wstring &text, const Edit &e) {
+    return L"{\"range\":" + RangeJson(text, e.from, e.to) + L",\"newText\":" + Quote(e.text) + L"}";
+}
+
+// One quick fix: `title`, with `edits` to the file at `uri` whose text is `text`, for `diagnostic`.
+std::wstring ActionJson(const std::wstring &title, const std::wstring &uri, const std::wstring &text, const std::vector<Edit> &edits,
+                        const json::Value &diagnostic, bool preferred) {
+    std::wstring list;
+    for (const Edit &e : edits) list += (list.empty() ? L"" : L",") + EditJson(text, e);
+    json::Writer d;
+    WriteValue(&d, diagnostic);
+    return L"{\"title\":" + Quote(title) + L",\"kind\":\"quickfix\",\"diagnostics\":[" + d.text() + L"]," +
+           (preferred ? L"\"isPreferred\":true," : L"") + L"\"edit\":{\"changes\":{" + Quote(uri) + L":[" + list + L"]}}}";
+}
+
+// The whole of an attribute as written, from the space before its name to past its closing quote or brace.
+Edit Removal(const std::wstring &t, const Attribute &a) {
+    size_t from = a.nameStart;
+    while (from > 0 && (t[from - 1] == L' ' || t[from - 1] == L'\t')) --from;
+    size_t to = std::max(a.valueEnd, a.nameStart + a.name.size());
+    if (to < t.size() && a.valueEnd > a.nameStart + a.name.size() && (t[to] == L'"' || t[to] == L'\'' || t[to] == L'}')) ++to;
+    return {from, to, L""};
+}
+
+}  // namespace
+
+std::wstring Service::Actions(const Document &d, const json::Value &params) const {
+    const std::wstring &t = d.text;
+    const std::wstring uri = params[L"textDocument"][L"uri"].Str();
+    const auto root = Scan(t);
+    const ::alc::Project project = ::alc::FindProject(d.path);
+    std::vector<std::wstring> actions;
+    for (const json::Value &diagnostic : params[L"context"][L"diagnostics"].Items()) {
+        if (diagnostic[L"source"].Str() != L"AnimeLogon") continue;
+        const std::wstring code = diagnostic[L"code"].Str();
+        std::vector<std::wstring> data;
+        for (const json::Value &x : diagnostic[L"data"].Items()) data.push_back(x.Str());
+        const json::Value &start = diagnostic[L"range"][L"start"];
+        const size_t at = OffsetOf(t, {(int)start[L"line"].Num(), (int)start[L"character"].Num()});
+        const Element *e = ElementAt(*root, std::min(at + 1, t.size()));
+        // Some readers say where the line starts rather than the element: the element is the first
+        // that starts on the line, when the one there has not got what the fix needs.
+        if ((code == L"unknown-attribute" || code == L"renamed") && data.size() == 2 && !(code == L"unknown-attribute" && e->Find(data[1]))) {
+            const size_t lt = t.find(L'<', at), eol = t.find(L'\n', at);
+            if (lt != std::wstring::npos && (eol == std::wstring::npos || lt < eol)) e = ElementAt(*root, lt + 1);
+        }
+        if (code == L"permission" && data.size() == 2 && project.kind == ::alc::ProjectKind::Component) {
+            // Declared in component.alc: added to the <permissions> entry there is, or a new one.
+            const fs::path main = project.root / L"component.alc";
+            const std::wstring text = TextOf(main);
+            const auto top = Scan(text);
+            const std::wstring &word = data[0], &kind = data[1];
+            std::vector<Edit> edits;
+            const Element *permissions = nullptr;
+            for (const auto &p : top->children) {
+                if (p->name != L"permissions") continue;
+                if (!permissions) permissions = p.get();
+                for (const auto &entry : p->children)
+                    if (entry->name == kind && edits.empty()) {
+                        const Attribute *allow = entry->Find(L"allow");
+                        edits.push_back(allow ? Edit{allow->valueEnd, allow->valueEnd, (allow->value.empty() ? L"" : L" ") + word}
+                                              : Edit{entry->nameEnd, entry->nameEnd, L" allow=\"" + word + L"\""});
+                    }
+            }
+            const std::wstring entry = L"<" + kind + L" allow=\"" + word + L"\" description=\"" + DescriptionFor(kind, word) + L"\"/>";
+            if (edits.empty() && permissions) edits.push_back({permissions->openEnd, permissions->openEnd, L"\n  " + entry});
+            if (edits.empty()) {
+                // After <meta>, the first line of the file.
+                size_t after = 0;
+                for (const auto &p : top->children)
+                    if (p->name == L"meta") after = std::max(p->end, p->openEnd);
+                const size_t eol = text.find(L'\n', after);
+                after = eol == std::wstring::npos ? text.size() : eol + 1;
+                edits.push_back({after, after, L"\n<permissions>\n  " + entry + L"\n</permissions>\n"});
+            }
+            actions.push_back(ActionJson(L"Add " + word + L" to <" + kind + L" allow>", UriOf(main), text, edits, diagnostic, true));
+        } else if (code == L"unknown-attribute" && data.size() == 2 && e->parent) {
+            const Attribute *a = e->Find(data[1]);
+            if (!a) continue;
+            // Another name the element takes, a letter or two off, as the one meant.
+            if (const ElementWord *word = FindWord(Section(e->parent), e->name)) {
+                std::vector<std::pair<size_t, std::wstring>> likely;
+                for (const AttributeWord &w : word->attributes)
+                    if (!e->Find(w.name) && Distance(w.name, a->name) <= 2) likely.emplace_back(Distance(w.name, a->name), w.name);
+                std::sort(likely.begin(), likely.end());
+                for (size_t i = 0; i < likely.size() && i < 3; ++i)
+                    actions.push_back(ActionJson(L"Change to " + likely[i].second, uri, t, {{a->nameStart, a->nameStart + a->name.size(), likely[i].second}}, diagnostic, i == 0));
+            }
+            actions.push_back(ActionJson(L"Remove " + a->name, uri, t, {Removal(t, *a)}, diagnostic, false));
+        } else if (code == L"bare-ampersand" && at < t.size() && t[at] == L'&') {
+            actions.push_back(ActionJson(L"Write &amp;", uri, t, {{at, at + 1, L"&amp;"}}, diagnostic, true));
+        } else if (code == L"unquoted") {
+            for (const Attribute &a : e->attributes)
+                if (a.valueStart == at && !a.braced && a.valueEnd > a.valueStart)
+                    actions.push_back(ActionJson(L"Put the value in quotes", uri, t, {{a.valueStart, a.valueStart, L"\""}, {a.valueEnd, a.valueEnd, L"\""}}, diagnostic, true));
+        } else if (code == L"renamed" && data.size() == 2) {
+            const size_t found = t.find(data[0], at);
+            if (found != std::wstring::npos && found < std::max(e->openEnd, at + 1))
+                actions.push_back(ActionJson(L"Change to " + data[1], uri, t, {{found, found + data[0].size(), data[1]}}, diagnostic, true));
+        } else if (code == L"meta-format") {
+            for (const auto &p : root->children) {
+                if (p->name != L"meta") continue;
+                const Attribute *format = p->Find(L"format");
+                actions.push_back(ActionJson(L"Write format=\"2\"", uri, t,
+                                             {format ? Edit{format->valueStart, format->valueEnd, L"2"} : Edit{p->nameEnd, p->nameEnd, L" format=\"2\""}}, diagnostic, true));
+                break;
+            }
+        } else if (code == L"no-meta") {
+            const std::wstring name = project.root.empty() ? L"Component" : project.root.filename().wstring();
+            actions.push_back(ActionJson(L"Start the file with <meta>", uri, t, {{0, 0, L"<meta format=\"2\" name=\"" + name + L"\"/>\n"}}, diagnostic, true));
+        }
+    }
+    return L"[" + Join(actions, L",") + L"]";
 }
 
 // --- outline ------------------------------------------------------------------------------------

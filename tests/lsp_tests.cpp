@@ -10,16 +10,27 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "animelogon/alc.h"
+#include "animelogon/backendruntime.h"
+#include "animelogon/backendwire.h"
+#include "animelogon/components.h"
 #include "animelogon/css.h"
+#include "animelogon/expr.h"
+#include "animelogon/frontruntime.h"
+#include "animelogon/frontwire.h"
+#include "animelogon/luaenv.h"
 #include "animelogon/text.h"
 #include "json.h"
+#include "lauxlib.h"
+#include "lua.h"
 #include "lspdocs.h"
 #include "lspservice.h"
 #include "lspsource.h"
+#include "vocabulary.h"
 
 using namespace animelogon;
 using namespace animelogon::lsp;
@@ -210,4 +221,429 @@ TEST(LspChecksWhatIsTypedAndAnswers) {
     s.Handle(Parsed(L"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"shutdown\"}"), 40);
     s.Handle(Parsed(L"{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}"), 40);
     CHECK(s.exited() && s.exitCode() == 0);
+}
+
+// --- the vocabulary -------------------------------------------------------------------------------
+
+namespace {
+
+// `sample` with `attributes` where its '@' is, read by the readers: whether it is taken, saying why
+// not when it is not. An <import> reads a small Feed.
+bool Takes(const std::wstring &sample, const std::wstring &attributes, const std::wstring &what) {
+    std::wstring text = sample;
+    const size_t at = text.find(L'@');
+    if (at == std::wstring::npos) {
+        std::printf("  %s: its sample has no @\n", ToUtf8(what).c_str());
+        return false;
+    }
+    text.replace(at, 1, attributes);
+    const alc::Imports imports = [](const std::wstring &, std::string *utf8, std::wstring *) {
+        *utf8 = "<feed>\n<text id=\"city\" label=\"City\"/>\n</feed>\n";
+        return true;
+    };
+    alc::Component c;
+    std::wstring why;
+    if (alc::Parse(ToUtf8(text), &c, &why, imports)) return true;
+    std::printf("  %s refused: %s\n", ToUtf8(what).c_str(), ToUtf8(why).c_str());
+    return false;
+}
+
+std::wstring Written(const std::wstring &name, const std::wstring &value) {
+    return L" " + name + (value.size() > 1 && value[0] == L'{' ? L"=" + value : L"=\"" + value + L"\"");
+}
+
+}  // namespace
+
+TEST(LspVocabularyNamesOnlyWhatTheReadersTake) {
+    size_t tried = 0;
+    for (const ElementWord &e : Elements()) {
+        const std::wstring where = (e.section.empty() ? L"top" : e.section) + L" <" + e.name + L">";
+        CHECK(!e.about.empty());
+        // The element with what it needs, but what its sample's tag already writes.
+        auto needed = [&](const std::wstring &sample, const std::wstring &but) {
+            const size_t at = sample.find(L'@');
+            const size_t lt = sample.rfind(L'<', at);
+            const std::wstring tag = at == std::wstring::npos || lt == std::wstring::npos ? L"" : sample.substr(lt, at - lt);
+            std::wstring out;
+            for (const AttributeWord &b : e.attributes)
+                if (b.required && b.name != but && tag.find(L" " + b.name + L"=") == std::wstring::npos) out += Written(b.name, b.example);
+            return out;
+        };
+        CHECK(Takes(e.sample, needed(e.sample, L""), where));
+        // Each attribute, with its example and with each value it lists.
+        for (const AttributeWord &a : e.attributes) {
+            CHECK(!a.about.empty() && !a.example.empty());
+            const std::wstring &sample = a.sample.empty() ? e.sample : a.sample;
+            const std::wstring others = needed(sample, a.name);
+            std::vector<std::wstring> values = {a.example};
+            for (const std::wstring &v : a.values)
+                if (v != a.example) values.push_back(v);
+            for (const std::wstring &v : values) {
+                CHECK(Takes(sample, others + Written(a.name, v), where + L" " + a.name + L"=" + v));
+                ++tried;
+            }
+        }
+    }
+    CHECK(tried > 300);
+    CHECK(FindWord(L"properties", L"number") == FindWord(L"settings", L"number") && FindWord(L"", L"div") != FindWord(L"markup", L"div"));
+    CHECK(Parameters(L"every(seconds, fn)") == std::vector<std::wstring>({L"seconds", L"fn"}) && Parameters(L"os.clock()").empty());
+}
+
+TEST(LspVocabularyHasAllTheReadersList) {
+    // Every element markup may hold, every panel attribute, every category.
+    for (const std::wstring &e : alc::MarkupElements()) {
+        if (!FindWord(L"markup", e)) std::printf("  no word for <%s>\n", ToUtf8(e).c_str());
+        CHECK(FindWord(L"markup", e) != nullptr);
+    }
+    const ElementWord *panel = FindWord(L"", L"div");
+    for (const std::wstring &a : alc::PanelAttributes()) CHECK(FindAttribute(*panel, a) != nullptr);
+    const ElementWord *meta = FindWord(L"", L"meta");
+    for (const wchar_t *c : kComponentCategories) CHECK(Has(FindAttribute(*meta, L"category")->values, c));
+    for (const std::wstring &e : alc::PointerElements())
+        for (const std::wstring &ev : alc::PointerEvents()) CHECK(FindAttribute(*FindWord(L"markup", e), L"on:" + ev) != nullptr);
+    // The markup's functions: those expressions call, both ways, each signature taking as many as it may.
+    const std::vector<expr::FunctionInfo> functions = expr::Functions();
+    CHECK(functions.size() == MarkupFunctions().size());
+    for (const expr::FunctionInfo &f : functions) {
+        const FunctionWord *w = FindFunction(f.name);
+        if (!w) std::printf("  no word for the function %s\n", ToUtf8(f.name).c_str());
+        CHECK(w != nullptr);
+        if (!w) continue;
+        const std::vector<std::wstring> p = Parameters(w->signature);
+        const bool any = !p.empty() && p.back() == L"...";
+        CHECK(any ? f.max == -1 : (int)p.size() == f.max);
+    }
+}
+
+namespace {
+
+// What each of `names` is in the script `state` runs, by name: "nil", "table", "function"...
+std::map<std::wstring, std::string> TypesIn(luaenv::State *state, const std::vector<std::wstring> &names) {
+    std::map<std::wstring, std::string> out;
+    if (!state) return out;
+    std::string list;
+    for (const std::wstring &n : names) list += "'" + ToUtf8(n) + "',";
+    const std::string probe = "local out = {}\nfor _, name in ipairs({" + list + "}) do\n  local v = _G\n"
+                              "  for part in name:gmatch('[^.]+') do\n    if type(v) == 'table' then v = rawget(v, part) or v[part] else v = nil end\n  end\n"
+                              "  out[#out + 1] = name .. '=' .. type(v)\nend\nreturn table.concat(out, '\\n')";
+    std::string error;
+    if (!state->Load(probe, "probe", 1, &error)) {
+        std::printf("  the probe does not compile: %s\n", error.c_str());
+        return out;
+    }
+    state->Arm(2'000'000);
+    lua_State *L = state->L();
+    const int status = lua_pcall(L, 0, 1, 0);
+    state->Disarm();
+    const std::string text = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    if (status != LUA_OK) {
+        std::printf("  the probe failed: %s\n", text.c_str());
+        return out;
+    }
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t eol = text.find('\n', at);
+        if (eol == std::string::npos) eol = text.size();
+        const std::string line = text.substr(at, eol - at);
+        const size_t eq = line.rfind('=');
+        out[FromUtf8(line.substr(0, eq))] = line.substr(eq + 1);
+        at = eol + 1;
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(LspLuaWordsAreThereInTheirScripts) {
+    std::vector<std::wstring> names;
+    for (const LuaWord &w : LuaWords()) names.push_back(w.name);
+    for (const std::wstring &r : alc::ReservedNames()) names.push_back(r);
+    // The background script, as backend.exe starts it.
+    backend::Runtime background([](const backend::Message &) {}, [] { return 100.0; });
+    backend::Message start;
+    start.kind = backend::Kind::Start;
+    start.component = L"c1";
+    start.source = "x = 1";
+    start.line = 1;
+    start.instructions = 2'000'000;
+    start.memory = 32ull * 1024 * 1024;
+    start.locked = true;
+    start.user = L"alt";
+    CHECK(background.Start(start));
+    const auto back = TypesIn(background.state(), names);
+    // The interface script, as frontend.exe starts it for a placement.
+    front::Runtime interface(7, [](const front::Message &) {}, [] { return 100.0; });
+    front::Message open;
+    open.kind = front::Kind::Start;
+    open.component = L"c1";
+    open.source = "x = 1";
+    open.line = 1;
+    auto block = std::make_shared<expr::Table>();
+    block->fields[L"Feed"] = expr::Value::Of(std::make_shared<expr::Table>());
+    block->fields[L"Store"] = expr::Value::Of(std::make_shared<expr::Table>());
+    open.store = expr::Value::Of(block);
+    open.instructions = 2'000'000;
+    open.memory = 16ull * 1024 * 1024;
+    open.locked = true;
+    open.user = L"alt";
+    front::PlacementScript placement;
+    placement.instance = 7;
+    CHECK(interface.Start(open, placement));
+    const auto front = TypesIn(interface.state(), names);
+    CHECK(!back.empty() && !front.empty());
+    auto is = [](const std::map<std::wstring, std::string> &types, const std::wstring &name) {
+        const auto it = types.find(name);
+        return it != types.end() && it->second != "nil";
+    };
+    // Every word is there in each script it is said to be in; the background script has Fetch only
+    // once the component declares a <fetch>, which this one does not.
+    for (const LuaWord &w : LuaWords()) {
+        CHECK(!w.about.empty());
+        const bool declared = w.name == L"Fetch";
+        if ((w.scripts & kBackground) && !declared && !is(back, w.name)) std::printf("  not in the background script: %s\n", ToUtf8(w.name).c_str());
+        if ((w.scripts & kInterface) && !is(front, w.name)) std::printf("  not in the interface script: %s\n", ToUtf8(w.name).c_str());
+        CHECK(!(w.scripts & kBackground) || declared || is(back, w.name));
+        CHECK(!(w.scripts & kInterface) || is(front, w.name));
+        // A signature is the name called.
+        CHECK(w.signature.empty() || w.signature.rfind(w.name + L"(", 0) == 0);
+    }
+    // And every name AnimeLogon reserves that a script has, it has a word for.
+    for (const std::wstring &r : alc::ReservedNames()) {
+        if (is(back, r) && !FindLua(r, kBackground)) std::printf("  no word for %s in the background script\n", ToUtf8(r).c_str());
+        if (is(front, r) && !FindLua(r, kInterface)) std::printf("  no word for %s in the interface script\n", ToUtf8(r).c_str());
+        CHECK(!is(back, r) || FindLua(r, kBackground));
+        CHECK(!is(front, r) || FindLua(r, kInterface));
+    }
+}
+
+// --- completion, signatures and quick fixes ---------------------------------------------------------
+
+namespace {
+
+// An editor with one component open: what it asks and what comes back.
+struct Editor {
+    Folder folder;
+    Service service{TheDocs(), L"1.2.0"};
+    std::wstring uri, text;
+
+    // Opens `marked` as component.alc; the place of its '|', taken out, is `at`.
+    explicit Editor(const std::wstring &marked) {
+        at = marked.find(L'|');
+        text = at == std::wstring::npos ? marked : marked.substr(0, at) + marked.substr(at + 1);
+        folder.File(L"component.alc", ToUtf8(text));
+        uri = UriOf(folder.root / L"component.alc");
+        json::Writer open;
+        open.BeginObject().Member(L"jsonrpc", L"2.0").Member(L"method", L"textDocument/didOpen").Key(L"params").BeginObject();
+        open.Key(L"textDocument").BeginObject().Member(L"uri", uri).Member(L"languageId", L"alc").Member(L"version", 1).Member(L"text", text);
+        open.EndObject().EndObject().EndObject();
+        service.Handle(Parsed(open.text()), 0);
+    }
+    size_t at = 0;
+
+    json::Value Ask(const wchar_t *method, const std::wstring &extra = L"") {
+        const Position p = PositionOf(text, at);
+        const std::wstring body = L"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"" + std::wstring(method) + L"\",\"params\":{\"textDocument\":{\"uri\":" +
+                                  JsonString(uri) + L"},\"position\":{\"line\":" + std::to_wstring(p.line) + L",\"character\":" +
+                                  std::to_wstring(p.character) + L"}" + extra + L"}}";
+        const std::vector<std::wstring> out = service.Handle(Parsed(body), 1);
+        return out.empty() ? json::Value() : Parsed(out[0])[L"result"];
+    }
+    static std::wstring JsonString(const std::wstring &s) {
+        json::Writer w;
+        w.String(s);
+        return w.text();
+    }
+    // (The answer is kept while its items are read: a loop over a temporary's insides would read freed memory.)
+    std::vector<std::wstring> Labels() {
+        std::vector<std::wstring> out;
+        const json::Value answer = Ask(L"textDocument/completion");
+        for (const json::Value &i : answer[L"items"].Items()) out.push_back(i[L"label"].Str());
+        return out;
+    }
+    json::Value Item(const std::wstring &label) {
+        const json::Value answer = Ask(L"textDocument/completion");
+        for (const json::Value &i : answer[L"items"].Items())
+            if (i[L"label"].Str() == label) return i;
+        return {};
+    }
+    // The diagnostics the check publishes for component.alc, as JSON texts.
+    std::vector<std::wstring> Diagnostics() {
+        std::vector<std::wstring> out;
+        for (const std::wstring &m : service.RunDue(100)) {
+            const json::Value note = Parsed(m);
+            if (note[L"params"][L"uri"].Str() != uri) continue;
+            for (const json::Value &d : note[L"params"][L"diagnostics"].Items()) {
+                // Only what the editor sends back: the range, message, source, code and data.
+                json::Writer w;
+                w.BeginObject().Key(L"range").BeginObject();
+                for (const wchar_t *end : {L"start", L"end"})
+                    w.Key(end).BeginObject().Member(L"line", (int)d[L"range"][end][L"line"].Num()).Member(L"character", (int)d[L"range"][end][L"character"].Num()).EndObject();
+                w.EndObject().Member(L"message", d[L"message"].Str()).Member(L"source", d[L"source"].Str());
+                if (d[L"code"].IsString()) {
+                    w.Member(L"code", d[L"code"].Str()).Key(L"data").BeginArray();
+                    for (const json::Value &x : d[L"data"].Items()) w.String(x.Str());
+                    w.EndArray();
+                }
+                w.EndObject();
+                out.push_back(w.text());
+            }
+        }
+        return out;
+    }
+    // The quick fixes for `diagnostic`.
+    json::Value Fixes(const std::wstring &diagnostic) {
+        const std::wstring body = L"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/codeAction\",\"params\":{\"textDocument\":{\"uri\":" +
+                                  JsonString(uri) + L"},\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}," +
+                                  L"\"context\":{\"diagnostics\":[" + diagnostic + L"]}}}";
+        const std::vector<std::wstring> out = service.Handle(Parsed(body), 1);
+        return out.empty() ? json::Value() : Parsed(out[0])[L"result"];
+    }
+    // The text with a fix's edits to it made.
+    std::wstring Applied(const json::Value &fix) const {
+        std::vector<std::pair<std::pair<size_t, size_t>, std::wstring>> edits;
+        for (const auto &[file, list] : fix[L"edit"][L"changes"].Members())
+            for (const json::Value &e : list.Items()) {
+                const json::Value &r = e[L"range"];
+                edits.push_back({{OffsetOf(text, {(int)r[L"start"][L"line"].Num(), (int)r[L"start"][L"character"].Num()}),
+                                  OffsetOf(text, {(int)r[L"end"][L"line"].Num(), (int)r[L"end"][L"character"].Num()})},
+                                 e[L"newText"].Str()});
+            }
+        std::sort(edits.begin(), edits.end(), [](const auto &a, const auto &b) { return a.first.first > b.first.first; });
+        std::wstring out = text;
+        for (const auto &[range, with] : edits) out.replace(range.first, range.second - range.first, with);
+        return out;
+    }
+};
+
+// The first quick fix for the one problem in `text`, its code `code`: what the text becomes, empty
+// when there is no such problem or fix.
+std::wstring Mended(const std::wstring &text, const wchar_t *code, std::wstring *title = nullptr) {
+    Editor e(text);
+    const std::vector<std::wstring> found = e.Diagnostics();
+    for (const std::wstring &d : found) {
+        if (Parsed(d)[L"code"].Str() != code) continue;
+        const json::Value fixes = e.Fixes(d);
+        if (fixes.Items().empty()) return L"";
+        if (title) *title = fixes[size_t(0)][L"title"].Str();
+        return e.Applied(fixes[size_t(0)]);
+    }
+    for (const std::wstring &d : found) std::printf("  found instead: %s\n", ToUtf8(d).c_str());
+    return L"";
+}
+
+bool Reads(const std::wstring &text) {
+    alc::Component c;
+    std::wstring why;
+    if (alc::Parse(ToUtf8(text), &c, &why)) return true;
+    std::printf("  still refused: %s\n", ToUtf8(why).c_str());
+    return false;
+}
+
+const std::wstring kTop = L"<meta format=\"2\" name=\"T\"/>\n";
+
+}  // namespace
+
+TEST(LspCompletesAttributesAndTheirValues) {
+    {
+        Editor e(kTop + L"<div anc|></div>\n");
+        const json::Value anchor = e.Item(L"anchor");
+        CHECK(anchor[L"textEdit"][L"newText"].Str() == L"anchor=\"$1\"" && anchor[L"insertTextFormat"].Num() == 2);
+        CHECK(anchor[L"command"][L"command"].Str() == L"editor.action.triggerSuggest");
+        CHECK(Has(e.Labels(), L"extend") && Has(e.Labels(), L"on:pointerdown"));
+    }
+    {
+        // What is written already is not offered again; a reference is written in braces.
+        Editor e(kTop + L"<div anchor=\"top\" |></div>\n");
+        CHECK(!Has(e.Labels(), L"anchor") && Has(e.Labels(), L"size"));
+        Editor b(kTop + L"<script lang=\"lua\">function f() end</script>\n<div>\n  <button |>x</button>\n</div>\n");
+        CHECK(b.Item(L"on:click")[L"textEdit"][L"newText"].Str() == L"on:click={$1}");
+    }
+    {
+        Editor e(kTop + L"<div anchor=\"|\"></div>\n");
+        CHECK(Has(e.Labels(), L"bottom-left") && Has(e.Labels(), L"center"));
+        Editor s(kTop + L"<settings>\n<shadow/>\n<backdrop/>\n</settings>\n<div extend=\"shadow |\"></div>\n");
+        CHECK(Has(s.Labels(), L"backdrop") && !Has(s.Labels(), L"shadow"));
+    }
+    {
+        // A setting's attributes, and their values.
+        Editor e(kTop + L"<settings>\n  <number id=\"n\" label=\"N\" default=\"1\" u|/>\n</settings>\n");
+        CHECK(Has(e.Labels(), L"unit") && Has(e.Labels(), L"while") && !Has(e.Labels(), L"default"));
+        Editor v(kTop + L"<settings>\n  <number id=\"n\" label=\"N\" default=\"1\" unit=\"|\"/>\n</settings>\n");
+        CHECK(Has(v.Labels(), L"percent") && Has(v.Labels(), L"weight"));
+        Editor p(kTop + L"<permissions>\n  <media allow=\"read |\"/>\n</permissions>\n");
+        CHECK(Has(p.Labels(), L"cover") && !Has(p.Labels(), L"read"));
+    }
+    {
+        // Described: an attribute, and the element where the reference has no row for it.
+        Editor e(kTop + L"<div anch|or=\"top\"></div>\n");
+        CHECK(e.Ask(L"textDocument/hover")[L"contents"][L"value"].Str().find(L"Where on the screen") != std::wstring::npos);
+        Editor f(kTop + L"<feed>\n  <ti|me id=\"t\" label=\"T\"/>\n</feed>\n");
+        CHECK(f.Ask(L"textDocument/hover")[L"contents"][L"value"].Str().find(L"HH:MM") != std::wstring::npos);
+    }
+}
+
+TEST(LspCompletesScriptsAndShowsSignatures) {
+    const std::wstring scripts = kTop + L"<script lang=\"lua\" context=\"service\">\nfunction Service.setTasks(text, caller) end\n</script>\n";
+    {
+        Editor e(scripts + L"<script lang=\"lua\">\nlocal t = json.|\n</script>\n");
+        CHECK(Has(e.Labels(), L"decode") && Has(e.Labels(), L"encode"));
+        Editor b(kTop + L"<script lang=\"lua\" context=\"service\">\non|\n</script>\n");
+        CHECK(Has(b.Labels(), L"onStop") && Has(b.Labels(), L"onInstances") && Has(b.Labels(), L"onChange") && !Has(b.Labels(), L"Battery"));
+        Editor i(kTop + L"<script lang=\"lua\">\non|\n</script>\n");
+        CHECK(Has(i.Labels(), L"onChange") && !Has(i.Labels(), L"onStop") && Has(i.Labels(), L"Battery") && Has(i.Labels(), L"string"));
+        // A script's Time is at and offset alone.
+        Editor t(kTop + L"<script lang=\"lua\">\nlocal x = Time.|\n</script>\n");
+        CHECK(Has(t.Labels(), L"at") && Has(t.Labels(), L"offset") && !Has(t.Labels(), L"hour"));
+    }
+    {
+        // The background script's functions, where the markup and the interface script call them.
+        Editor e(scripts + L"<div>\n  <p>{Service.|}</p>\n</div>\n");
+        CHECK(Has(e.Labels(), L"setTasks") && Has(e.Labels(), L"ready"));
+        Editor f(kTop + L"<div>\n  <p>{cl|}</p>\n</div>\n");
+        CHECK(f.Item(L"clamp")[L"detail"].Str() == L"clamp(x, lo, hi)");
+    }
+    {
+        Editor e(kTop + L"<div>\n  <p>{clamp(Battery.percent, |)}</p>\n</div>\n");
+        const json::Value help = e.Ask(L"textDocument/signatureHelp");
+        CHECK(help[L"signatures"][size_t(0)][L"label"].Str() == L"clamp(x, lo, hi)" && help[L"activeParameter"].Num() == 1);
+        Editor s(kTop + L"<script lang=\"lua\" context=\"service\">\nevery(5, function() print(\"a, b\", |) end)\n</script>\n");
+        const json::Value inner = s.Ask(L"textDocument/signatureHelp");
+        CHECK(inner[L"signatures"][size_t(0)][L"label"].Str() == L"print(...)" && inner[L"activeParameter"].Num() == 0);
+        Editor c(scripts + L"<script lang=\"lua\">\nService.setTasks(\"[]\", |)\n</script>\n");
+        CHECK(c.Ask(L"textDocument/signatureHelp")[L"signatures"][size_t(0)][L"label"].Str() == L"Service.setTasks(text, caller)");
+        Editor m(kTop + L"<div>\n  <p>{Media.seek(|)}</p>\n</div>\n");
+        CHECK(m.Ask(L"textDocument/signatureHelp")[L"signatures"][size_t(0)][L"label"].Str() == L"Media.seek(value)");
+        // Writing a function calls nothing.
+        Editor w(kTop + L"<script lang=\"lua\">\nfunction turn(a, |\n</script>\n");
+        CHECK(w.Ask(L"textDocument/signatureHelp").IsNull());
+        // And a function a script writes is where definition goes.
+        Editor d(scripts + L"<div>\n  <button on:click={Service.set|Tasks(\"x\")}>x</button>\n</div>\n");
+        CHECK(d.Ask(L"textDocument/definition")[L"range"][L"start"][L"line"].Num() == 2);
+    }
+}
+
+TEST(LspQuickFixesMendWhatTheReadersSay) {
+    std::wstring title;
+    // A permission not declared: added to <permissions>, made if there is none.
+    std::wstring fixed = Mended(kTop + L"<div>\n  <img src={Media.cover}/>\n</div>\n", L"permission", &title);
+    CHECK(title == L"Add cover to <media allow>" && Reads(fixed));
+    fixed = Mended(kTop + L"<permissions>\n  <media allow=\"read\" description=\"Shows what plays\"/>\n</permissions>\n<div>\n  <img src={Media.cover}/>\n</div>\n",
+                   L"permission");
+    CHECK(fixed.find(L"allow=\"read cover\"") != std::wstring::npos && Reads(fixed));
+    // An attribute the element does not take: the one meant, a letter off, or taken out.
+    fixed = Mended(kTop + L"<div anchr=\"top\">x</div>\n", L"unknown-attribute", &title);
+    CHECK(title == L"Change to anchor" && fixed.find(L"anchor=\"top\"") != std::wstring::npos && Reads(fixed));
+    fixed = Mended(kTop + L"<div>\n  <p fade=\"1\">x</p>\n</div>\n", L"unknown-attribute", &title);
+    CHECK(title == L"Remove fade" && fixed.find(L"<p>x</p>") != std::wstring::npos && Reads(fixed));
+    fixed = Mended(kTop + L"<settings>\n  <shadow blurr=\"0.1\"/>\n</settings>\n<div extend=\"shadow\">x</div>\n", L"unknown-attribute", &title);
+    CHECK(title == L"Change to blur" && Reads(fixed));
+    // A bare &, a value not in quotes, a name written otherwise now.
+    CHECK(Reads(Mended(kTop + L"<div>\n  <p>salt & pepper</p>\n</div>\n", L"bare-ampersand")));
+    CHECK(Reads(Mended(kTop + L"<div anchor=top>x</div>\n", L"unquoted")));
+    fixed = Mended(kTop + L"<script lang=\"lua\">function f() end</script>\n<div>\n  <button on:press={f()}>x</button>\n</div>\n", L"renamed", &title);
+    CHECK(title == L"Change to on:click" && Reads(fixed));
+    // No <meta>, or no format in it.
+    CHECK(Reads(Mended(L"<div>x</div>\n", L"no-meta")));
+    CHECK(Reads(Mended(L"<meta name=\"T\"/>\n<div>x</div>\n", L"meta-format")));
 }

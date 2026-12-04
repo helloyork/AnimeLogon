@@ -1,6 +1,7 @@
 #include "lspsource.h"
 
 #include <algorithm>
+#include <cwctype>
 
 namespace animelogon::lsp {
 
@@ -265,6 +266,7 @@ namespace {
 
 // The identifier being typed before `offset`, and the dotted (or, in Lua, ':' joined) names before it.
 void Chain(const std::wstring &t, size_t from, size_t offset, Context *c, bool lua) {
+    c->start = from;
     size_t s = offset;
     while (s > from && IdentChar(t[s - 1])) --s;
     c->word = t.substr(s, offset - s);
@@ -531,6 +533,139 @@ std::vector<std::pair<std::wstring, size_t>> StyleClasses(const std::wstring &t,
                 i = j - 1;
             }
         }
+    }
+    return out;
+}
+
+namespace {
+
+// Past a Lua long bracket ([[ ]], [==[ ]==]) opening at `at`, or `at` itself when none opens there.
+size_t SkipLongBracket(const std::wstring &t, size_t at, size_t end) {
+    if (at >= end || t[at] != L'[') return at;
+    size_t i = at + 1;
+    while (i < end && t[i] == L'=') ++i;
+    if (i >= end || t[i] != L'[') return at;
+    const std::wstring close = L"]" + std::wstring(i - at - 1, L'=') + L"]";
+    const size_t found = t.find(close, i + 1);
+    return found == std::wstring::npos || found + close.size() > end ? end : found + close.size();
+}
+
+bool CallsNothing(const std::wstring &word) {
+    static const wchar_t *const kKeywords[] = {L"if", L"while", L"until", L"and", L"or", L"not", L"return", L"elseif", L"in", L"then", L"do", L"local"};
+    return std::any_of(std::begin(kKeywords), std::end(kKeywords), [&](const wchar_t *k) { return word == k; });
+}
+
+}  // namespace
+
+Call CallAt(const std::wstring &t, size_t from, size_t offset, bool lua) {
+    struct Open {
+        std::wstring callee;  // empty for a bracket or brace that calls nothing
+        int commas = 0;
+    };
+    std::vector<Open> open;
+    offset = std::min(offset, t.size());
+    for (size_t i = from; i < offset;) {
+        const wchar_t c = t[i];
+        if (c == L'"' || c == L'\'') {
+            i = SkipString(t, i, offset);
+            continue;
+        }
+        if (lua && c == L'-' && i + 1 < offset && t[i + 1] == L'-') {
+            const size_t past = SkipLongBracket(t, i + 2, offset);
+            if (past != i + 2) {
+                i = past;
+            } else {
+                const size_t eol = t.find(L'\n', i);
+                i = eol == std::wstring::npos || eol > offset ? offset : eol;
+            }
+            continue;
+        }
+        if (lua && c == L'[') {
+            const size_t past = SkipLongBracket(t, i, offset);
+            if (past != i) {
+                i = past;
+                continue;
+            }
+        }
+        if (c == L'(') {
+            // The name before it, as written: letters, digits, '_', and '.' or ':' between them.
+            size_t e = i;
+            while (e > from && Space(t[e - 1])) --e;
+            size_t s = e;
+            while (s > from && (IdentChar(t[s - 1]) || t[s - 1] == L'.' || t[s - 1] == L':')) --s;
+            std::wstring callee = t.substr(s, e - s);
+            if (!callee.empty() && (callee[0] == L'.' || callee[0] == L':' || iswdigit(callee[0]) || CallsNothing(callee))) callee.clear();
+            // function name(...) writes a function; it calls nothing.
+            size_t b = s;
+            while (b > from && Space(t[b - 1])) --b;
+            if (b >= from + 8 && t.compare(b - 8, 8, L"function") == 0 && (b == from + 8 || !IdentChar(t[b - 9]))) callee.clear();
+            open.push_back({callee});
+        } else if (c == L'[' || c == L'{') {
+            open.push_back({});
+        } else if ((c == L')' || c == L']' || c == L'}') && !open.empty()) {
+            open.pop_back();
+        } else if (c == L',' && !open.empty()) {
+            ++open.back().commas;
+        }
+        ++i;
+    }
+    for (auto it = open.rbegin(); it != open.rend(); ++it)
+        if (!it->callee.empty()) return {it->callee, it->commas};
+    return {};
+}
+
+namespace {
+
+// Where the text of the script of that kind starts in `t`, and its text; npos when there is none.
+size_t ScriptAt(const std::wstring &t, const Element &root, bool service, std::wstring *text) {
+    for (const auto &top : root.children) {
+        if (top->name != L"script" || (top->Get(L"context") == L"service") != service || !top->tagComplete) continue;
+        size_t end = std::min(top->end, t.size());
+        const size_t close = t.rfind(L"</script", end);
+        if (close != std::wstring::npos && close >= top->openEnd) end = close;
+        *text = t.substr(top->openEnd, end - top->openEnd);
+        return top->openEnd;
+    }
+    text->clear();
+    return std::wstring::npos;
+}
+
+}  // namespace
+
+std::wstring ScriptText(const std::wstring &t, const Element &root, bool service) {
+    std::wstring s;
+    ScriptAt(t, root, service, &s);
+    return s;
+}
+
+std::vector<ScriptFunction> ScriptFunctions(const std::wstring &t, const Element &root, bool service) {
+    std::vector<ScriptFunction> out;
+    std::wstring s;
+    const size_t base = ScriptAt(t, root, service, &s);
+    for (size_t at = s.find(L"function"); at != std::wstring::npos; at = s.find(L"function", at + 8)) {
+        if ((at > 0 && IdentChar(s[at - 1])) || (at + 8 < s.size() && IdentChar(s[at + 8]))) continue;
+        // Not a local one: what the markup and other scripts call is a global, or a field of one.
+        size_t b = at;
+        while (b > 0 && Space(s[b - 1])) --b;
+        if (b >= 5 && s.compare(b - 5, 5, L"local") == 0) continue;
+        size_t i = at + 8;
+        while (i < s.size() && Space(s[i])) ++i;
+        const size_t nameStart = i;
+        while (i < s.size() && (IdentChar(s[i]) || s[i] == L'.' || s[i] == L':')) ++i;
+        const std::wstring name = s.substr(nameStart, i - nameStart);
+        while (i < s.size() && Space(s[i])) ++i;
+        if (name.empty() || i >= s.size() || s[i] != L'(') continue;
+        const size_t close = s.find(L')', i);
+        if (close == std::wstring::npos) continue;
+        // Its parameters with the spaces taken out, then one after each comma.
+        std::wstring params;
+        for (size_t k = i + 1; k < close; ++k) {
+            if (Space(s[k])) continue;
+            params += s[k];
+            if (s[k] == L',') params += L' ';
+        }
+        if (std::none_of(out.begin(), out.end(), [&](const ScriptFunction &f) { return f.name == name; }))
+            out.push_back({name, name + L"(" + params + L")", base + nameStart});
     }
     return out;
 }

@@ -4,7 +4,9 @@
 //
 // What is accepted is the readers' to say: a component is checked by CheckEdited with the text as the
 // editor holds it, a theme package and a plugin by Check as they are saved. Completion and hover take
-// their names from the readers (alc.h, css.h) and their words from the skill's reference (lspdocs.h).
+// their names from the readers (alc.h, css.h), their words from the skill's reference (lspdocs.h),
+// and what each element takes and what the scripts have from the vocabulary (vocabulary.h), which
+// the tests hold to the readers. Diagnostics carry a code where a quick fix can mend them.
 #pragma once
 
 #include <filesystem>
@@ -57,6 +59,9 @@ private:
     std::wstring Hover(const Document &d, const json::Value &params) const;
     std::wstring Definition(const Document &d, const json::Value &params) const;
     std::wstring Symbols(const Document &d) const;
+    std::wstring Signature(const Document &d, const json::Value &params) const;
+    // The quick fixes for the diagnostics the editor sends back (each carries its code and data).
+    std::wstring Actions(const Document &d, const json::Value &params) const;
 
     Docs docs_;
     std::wstring version_;

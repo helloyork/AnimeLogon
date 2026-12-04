@@ -81,9 +81,31 @@ struct Context {
     std::vector<std::wstring> chain;   // Expression and Script: the names before the word ("Settings", "date")
     std::wstring property;             // StyleValue: the property
     bool service = false;              // Script: the background script (context="service")
+    size_t start = 0;                  // Expression and Script: where its text starts (past the '{')
 };
 
 Context ContextAt(const std::wstring &text, const Element &root, size_t offset);
+
+// The call whose arguments `offset` is in, reading from `from` (Context::start): the name called as
+// written ("clamp", "json.decode", "Secret.token:read") and the argument the place is at, from 0.
+// Strings, and in Lua comments and long brackets, are passed over; a function being written
+// (function name(...) in Lua) is not a call. Empty `callee` when it is in none.
+struct Call {
+    std::wstring callee;
+    int argument = 0;
+};
+Call CallAt(const std::wstring &text, size_t from, size_t offset, bool lua);
+
+// The functions a script of the component writes out (function name(a, b)), with their parameters
+// as written: those of the background script (`service`) or of the interface script.
+struct ScriptFunction {
+    std::wstring name;        // "Service.setTasks", "onRefresh"
+    std::wstring signature;   // "Service.setTasks(text, caller)"
+    size_t at = 0;            // where its name is in the whole text
+};
+std::vector<ScriptFunction> ScriptFunctions(const std::wstring &text, const Element &root, bool service);
+// The text of the script of that kind, empty when there is none.
+std::wstring ScriptText(const std::wstring &text, const Element &root, bool service);
 
 // The word (letters, digits, '_', '-') round `offset`, and the dotted names before it: for hover and
 // definition. `start` and `end` bound the word.
