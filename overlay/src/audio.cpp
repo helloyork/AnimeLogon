@@ -38,7 +38,7 @@ constexpr int kStreamBuffers = 16;
 constexpr size_t kStreamCushion = kRate / 20;
 // The most of it queued and waiting at once: how far its sound may fall behind the page.
 constexpr size_t kStreamLatency = kRate * 3 / 10;
-constexpr size_t kStreamHistory = 16384;  // what Recent can look back on
+constexpr size_t kStreamHistory = 16384;  // what Recent can look back on, in frames
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
 // What counts as another program making sound: one of its sessions on the device peaking above
@@ -273,13 +273,14 @@ struct AudioSystem::Track {
     // Whether the picture follows its clock: the video's sound track does, a music file does not.
     bool follows = true;
     // A web wallpaper's sound, taken as it comes (PlayStream) instead of read from a file: what has
-    // come and is not queued yet, the buffers it is queued in, and the latest of it, mixed to one
-    // channel, for Recent.
+    // come and is not queued yet, the buffers it is queued in, and the latest of it, interleaved
+    // stereo, for Recent.
     AudioSystem::Pull stream;
     std::vector<float> waiting;
     std::vector<uint8_t> streamBuffers[kStreamBuffers];
     int nextStream = 0;
     std::vector<float> history;
+    uint64_t submitted = 0;  // frames of it queued since it started
     float volume = 1.0f;  // the theme's own for its music
     IXAudio2SourceVoice *voice = nullptr;
     std::vector<uint8_t> buffers[kBuffers];
@@ -353,13 +354,14 @@ struct AudioSystem::Track {
             int16_t *out = reinterpret_cast<int16_t *>(buf.data());
             for (size_t i = 0; i < frames * 2; ++i)
                 out[i] = (int16_t)std::lround(std::clamp(waiting[i], -1.0f, 1.0f) * 32767.0f);
-            for (size_t i = 0; i < frames; ++i) history.push_back((waiting[i * 2] + waiting[i * 2 + 1]) * 0.5f);
-            if (history.size() > kStreamHistory) history.erase(history.begin(), history.end() - kStreamHistory);
+            history.insert(history.end(), waiting.begin(), waiting.begin() + frames * 2);
+            if (history.size() > kStreamHistory * 2) history.erase(history.begin(), history.end() - kStreamHistory * 2);
             waiting.erase(waiting.begin(), waiting.begin() + frames * 2);
             XAUDIO2_BUFFER b{};
             b.AudioBytes = (UINT32)buf.size();
             b.pAudioData = buf.data();
             if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
+            submitted += frames;
             nextStream = (nextStream + 1) % kStreamBuffers;
             ++st.BuffersQueued;
         }
@@ -634,7 +636,7 @@ void AudioSystem::Opened(double pictureClock) {
 }
 
 bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
-    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f || !pull) return false;
+    if (!settings_.enabled || !settings_.music.enabled || !pull) return false;
     if (!engine_) {
         wantStream_ = std::move(pull);
         wantFade_ = fadeInSeconds;
@@ -686,7 +688,7 @@ bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, do
 
 bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
                                  double crossfadeSeconds, float volume) {
-    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f) return false;
+    if (!settings_.enabled || !settings_.music.enabled) return false;
     if (!engine_) {
         wantTrack_ = wavPath;
         wantLoop_ = loopSeconds;
@@ -789,37 +791,55 @@ void AudioSystem::Resume() {
     }
 }
 
-bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
+bool AudioSystem::Recent(size_t count, std::vector<float> *mono, std::vector<float> *left, std::vector<float> *right,
+                         float *rate) {
     if (!track_ || track_->stopping || track_->paused || !master_ || !count) return false;
+    // Muted for other programs' sound: that sound is what is heard, and what a spectrum follows.
+    if (yield_.yielding()) return false;
     Track &t = *track_;
-    // As loud as it reaches the device: its fade, its volume and the output's.
-    const float loudness =
-        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f;
-    if (t.stream) {
-        // A web wallpaper's: the latest it was handed, a moment ahead of what plays.
-        if (t.history.empty()) return false;
-        count = std::min(count, t.history.size());
-        mono->assign(t.history.end() - count, t.history.end());
-        for (float &x : *mono) x *= loudness;
-        *rate = (float)kRate;
-        return true;
-    }
     XAUDIO2_VOICE_STATE st{};
     t.voice->GetState(&st, 0);
-    const uint64_t period = t.loop.period();
-    if (!st.SamplesPlayed || !period) return false;
-    count = (size_t)std::min<uint64_t>(count, period);
-    // The count frames up to the one playing now, as they were mixed, across a seam if need be;
-    // silence before the loop's clock began.
-    const uint64_t now = t.startFrame + st.SamplesPlayed;
-    const uint64_t before = now < count ? count - now : 0;
-    std::vector<int16_t> pcm(count * 2);
-    if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
-    // As loud as it reaches the device: its fade, its volume and the output's.
-    const float scale =
-        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
-    mono->resize(count);
-    for (size_t i = 0; i < count; ++i) (*mono)[i] = ((float)pcm[i * 2] + (float)pcm[i * 2 + 1]) * scale;
+    // As the track has it, faded in or out, and under none of the volumes: a spectrum follows the
+    // music however loud it is turned.
+    std::vector<float> l(count), r(count);
+    if (t.stream) {
+        // A web wallpaper's: what is playing now, as far behind the latest it was handed as what is
+        // queued and not played yet.
+        const size_t have = t.history.size() / 2;
+        const uint64_t queued = t.submitted > st.SamplesPlayed ? t.submitted - st.SamplesPlayed : 0;
+        if (have == 0) return false;
+        const size_t end = have - (size_t)std::min<uint64_t>(queued, have - 1);
+        count = std::min(count, end);
+        l.resize(count);
+        r.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            l[i] = t.history[(end - count + i) * 2] * t.gain;
+            r[i] = t.history[(end - count + i) * 2 + 1] * t.gain;
+        }
+    } else {
+        const uint64_t period = t.loop.period();
+        if (!st.SamplesPlayed || !period) return false;
+        count = (size_t)std::min<uint64_t>(count, period);
+        l.resize(count);
+        r.resize(count);
+        // The count frames up to the one playing now, as they were mixed, across a seam if need be;
+        // silence before the loop's clock began.
+        const uint64_t now = t.startFrame + st.SamplesPlayed;
+        const uint64_t before = now < count ? count - now : 0;
+        std::vector<int16_t> pcm(count * 2);
+        if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
+        const float scale = t.gain / 32768.0f;
+        for (size_t i = 0; i < count; ++i) {
+            l[i] = (float)pcm[i * 2] * scale;
+            r[i] = (float)pcm[i * 2 + 1] * scale;
+        }
+    }
+    if (mono) {
+        mono->resize(count);
+        for (size_t i = 0; i < count; ++i) (*mono)[i] = (l[i] + r[i]) * 0.5f;
+    }
+    if (left) *left = std::move(l);
+    if (right) *right = std::move(r);
     *rate = (float)kRate;
     return true;
 }

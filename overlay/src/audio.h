@@ -39,6 +39,9 @@ public:
     // The same, short of fading out.
     bool Playing() const { return wantPlay_ || (track_ && !TrackStopping()); }
 
+    // The music plays -- and is followed by the spectrum -- whatever its volumes, 0 among them, while
+    // the settings have the sound and the music on.
+    //
     // Loops the video's sound track, a 48 kHz, 16-bit stereo WAV file, from `position` seconds,
     // fading in, every `loopSeconds` -- the video's own length, so the two stay together
     // (soundloop.h); 0 for the file's own length. With `crossfadeSeconds` the start of each time
@@ -90,11 +93,13 @@ public:
     // Seconds of the video's sound track played since it started (its own clock), if it plays. A
     // music file has no clock the picture follows.
     bool TrackClock(double *seconds) const;
-    // What the music is playing now: its last count samples, mixed to one channel and as loud as
-    // they reach the device, and their rate. False when no track is playing. Before anybody
-    // has signed in, Windows lets this sound through to the speakers but hands a loopback only
-    // silence, so the spectrum reads it from here (overlay.cpp).
-    bool Recent(std::vector<float> *mono, size_t count, float *rate);
+    // What the music is playing now while it is what is heard: its last `count` samples as the track
+    // has them -- faded in and out, but under none of the volumes, the theme's, the settings', a
+    // component's or Windows' -- mixed to one channel and, optionally, the left and the right apart,
+    // and their rate. False when no track plays, it is paused or fading out, or it gives way to other
+    // programs' sound. While it plays the spectrum follows it, however loud it is turned (overlay.cpp);
+    // and before anybody has signed in Windows hands a loopback only silence anyway.
+    bool Recent(size_t count, std::vector<float> *mono, std::vector<float> *left, std::vector<float> *right, float *rate);
 
     // Called every frame: finishes opening, feeds buffers, applies fades. `pictureClock` is the
     // video's own clock, in seconds: where a remembered track starts once the output is open.

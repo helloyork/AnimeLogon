@@ -117,6 +117,8 @@ target_sources(animelogon_tests PRIVATE hanforms_tests.cpp)
 target_sources(animelogon_tests PRIVATE package_font_tests.cpp)
 # What the logon screen sets for components: the volume, mute and brightness, read back without
 # changing anything (overlay/src/systemcontrol.cpp, with the output device the sound would use).
+# The logon screen's music as a spectrum reads it, however loud it is turned (audio.cpp, below).
+target_sources(animelogon_tests PRIVATE audio_tests.cpp)
 target_sources(animelogon_tests PRIVATE systemcontrol_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/systemcontrol.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/audio.cpp)
 target_link_libraries(animelogon_tests PRIVATE mmdevapi)
