@@ -13,17 +13,16 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <iostream>
-#include <iterator>
 #include <string>
 #include <vector>
 
 #include "animelogon/alcprotocol.h"
 #include "animelogon/text.h"
-#include "devpipe.h"
+#include "devconsole.h"
 #include "json.h"
 #include "parserlink.h"
 #include "project.h"
+#include "session.h"
 #include "update.h"
 
 using namespace alc;
@@ -34,8 +33,6 @@ using animelogon::FromUtf8;
 using animelogon::ToUtf8;
 
 namespace {
-
-constexpr int kOk = 0, kRefused = 1, kUsage = 2, kNoParser = 3;
 
 void Print(const std::wstring &line) { std::fwprintf(stdout, L"%s\n", line.c_str()); }
 void Complain(const std::wstring &line) { std::fwprintf(stderr, L"%s\n", line.c_str()); }
@@ -53,7 +50,7 @@ const wchar_t *Arch() {
 struct Args {
     std::wstring command;
     std::vector<std::wstring> rest;  // after the command, without alc's own options
-    std::wstring parser, app;        // --parser, --app
+    std::wstring parser;             // --parser
     bool json = false;
 };
 
@@ -92,17 +89,6 @@ std::wstring TakePath(std::vector<std::wstring> *rest) {
     return L"";
 }
 
-// What is piped in. Windows PowerShell puts a byte-order mark before what it pipes to a program, and
-// may send UTF-16: both are read as the text they carry.
-std::wstring Stdin() {
-    _setmode(_fileno(stdin), _O_BINARY);
-    std::string bytes((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
-    if (bytes.size() >= 2 && (uint8_t)bytes[0] == 0xFF && (uint8_t)bytes[1] == 0xFE)
-        return std::wstring(reinterpret_cast<const wchar_t *>(bytes.data() + 2), (bytes.size() - 2) / 2);
-    if (bytes.size() >= 3 && (uint8_t)bytes[0] == 0xEF && (uint8_t)bytes[1] == 0xBB && (uint8_t)bytes[2] == 0xBF) bytes.erase(0, 3);
-    return FromUtf8(bytes);
-}
-
 // --- help ---------------------------------------------------------------------------------------
 
 struct Help {
@@ -115,24 +101,27 @@ const Help kHelp[] = {
     {L"check", L"alc check [<path>...] [--json]",
      L"Checks the project (the folder with component.alc, theme.xml or plugin.xml, here or above), or each path, as AnimeLogon's import "
      L"does."},
-    {L"pack", L"alc pack [<path>] [-o <out>]",
+    {L"pack", L"alc pack [<path>] [-o <out>] [--json]",
      L"Checks and packs the project into .alc\\build\\<name>.alcomp, .altheme or .alplugin, or <out>."},
     {L"files", L"alc files [<path>] [--json]",
      L"Prints the <files> element of a plugin's plugin.xml: every file in its folder with its size and SHA-256, to paste in."},
     {L"dev", L"alc dev [<path>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>] [<setting>=<value>...]",
-     L"Runs the component on the desktop as the lock screen does, with its scripts, and loads it again on every save. Ctrl+C ends it."},
+     L"Runs the component on the desktop as the lock screen does, with its scripts, and loads it again on every save. In a terminal it "
+     L"then takes feed, secret, call, listen, reload and shot typed without \"alc\" (help lists them there); quit or Ctrl+C ends it."},
     {L"shot", L"alc shot [<path>] [-o <out.png>] [--seconds <n>] [--wait <n>] [--store <file.json>] and the options of dev",
      L"Runs the component unseen for a few seconds (3, or --seconds), and up to --wait more (15) until each <fetch>'s first request has "
      L"ended, then saves what it shows (.alc\\build\\shot.png by default)."},
-    {L"app", L"alc app [<path>]", L"Packs the project and opens it in the AnimeLogon app's sandbox (.alc\\app), as a person would import it."},
+    {L"app", L"alc app [<path>] [--app <animelogon.exe>]",
+     L"Packs the project and opens it in the AnimeLogon app's sandbox (.alc\\app), as a person would import it."},
     {L"feed", L"alc feed get [<key>] | set <key> <json|-> | remove <key> | samples",
-     L"Reads or fills in the Feed of the component alc dev is running, as the Component data page does."},
+     L"Reads or fills in the Feed of the component alc dev is running, as the Component data page does (from another terminal; alc dev "
+     L"takes the same typed without \"alc\")."},
     {L"secret", L"alc secret <module> <value|-> | --clear", L"Fills in a token for the component alc dev is running, kept in .alc\\dev."},
     {L"call", L"alc call <namespace> <action> [<text>|-]", L"Calls an action of the component alc dev is running and prints its answer."},
     {L"listen", L"alc listen <namespace> <event> [--once]", L"Prints each event the component alc dev is running sends."},
     {L"builtin", L"alc builtin [<id>]", L"Lists the built-in components, or prints one's component.alc to start from."},
     {L"schema", L"alc schema", L"Prints, as JSON, what the installed AnimeLogon's formats take, for editors."},
-    {L"doctor", L"alc doctor [--json]", L"Says what alc found: AnimeLogon, its parser, the protocol, WebView2, the project."},
+    {L"info", L"alc info [--json]", L"Says what alc found: AnimeLogon, its parser, the protocol, WebView2, the project, where updates come from."},
     {L"update", L"alc update [--mirror <https://...>]",
      L"Replaces alc with the newest release, from GitHub, or only from a mirror of the release alc-latest when one is given (--mirror, "
      L"or the ALC_MIRROR environment variable)."},
@@ -155,7 +144,7 @@ int ShowHelp(const std::wstring &command) {
     for (const Help &h : kHelp) Print(Format(L"  %-12s %s", h.command, h.about));
     Print(L"");
     Print(L"alc help <command> says more. Every command can be given --parser <parser.exe>; alc uses the installed AnimeLogon's otherwise.");
-    Print(L"First steps: alc doctor, then alc new my-component.");
+    Print(L"First steps: alc info, then alc new my-component.");
     return kOk;
 }
 
@@ -313,10 +302,17 @@ int DevCommand(Args a, bool shot) {
     args.push_back(WorkFolder(p.root, shot ? L"shot" : L"dev").wstring());
     args.insert(args.end(), a.rest.begin(), a.rest.end());
     if (a.json) args.push_back(L"--json");
+    // In a terminal, alc dev keeps it for the session's commands. With its output or its input
+    // elsewhere (an editor's task, a script, an agent), it runs the session as it is, Ctrl+C ending it.
+    if (!shot && !a.json) {
+        const int ran = DevConsole(link.parser.path, Command(link, L"dev", args), p.root);
+        if (ran >= 0) return ran;
+    }
     return Pass(link, shot ? L"shot" : L"dev", args);
 }
 
 int AppCommand(Args a) {
+    const std::wstring given = Take(&a.rest, L"--app");
     const Project p = ProjectOf(&a.rest);
     if (!a.rest.empty()) return ShowHelp(L"app"), kUsage;
     if (!NeedProject(p)) return kRefused;
@@ -325,7 +321,7 @@ int AppCommand(Args a) {
                  L"Import > Plugin, with an administrator's approval: pack it with alc pack and import the .alplugin there.");
         return kRefused;
     }
-    const Found app = FindApp(a.app);
+    const Found app = FindApp(given);
     if (app.path.empty()) {
         Complain(L"AnimeLogon is not installed: alc app opens the package in its app. Set ALC_APP to an animelogon.exe to use another.");
         return kNoParser;
@@ -348,177 +344,41 @@ int AppCommand(Args a) {
     return kOk;
 }
 
-// --- the session's pipe -------------------------------------------------------------------------
+// --- the running session (alc dev) ---------------------------------------------------------------
 
-// One request to the session alc dev runs for the project, and its answer.
-struct Session {
-    animelogon::devtool::PipeClient client;
-    fs::path root;
-    int next = 0;
+const Out kOut = {Print, Complain};
 
-    bool Open(const Project &p) {
-        root = p.root;
-        bool foreign = false;
-        if (client.Connect(animelogon::devtool::PipeName(p.root.wstring()), 3000, &foreign)) return true;
-        if (foreign)
-            Complain(L"The alc dev pipe for " + p.root.wstring() +
-                     L" is held by a program of another account; nothing was sent to it. Close that program, then run alc dev again.");
-        else
-            Complain(L"No alc dev session is running for " + p.root.wstring() + L": run alc dev first.");
-        return false;
-    }
-    int Send(const std::wstring &method, const std::wstring &params) {
-        const int id = ++next;
-        json::Writer head;
-        head.String(method);
-        client.Send(ToUtf8(Format(L"{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":", id) + head.text() + L",\"params\":" + params + L"}"));
-        return id;
-    }
-    // The answer to request `id`; false with the session's words when it refused.
-    bool Answer(int id, json::Value *result, std::wstring *why) {
-        for (;;) {
-            std::string body;
-            json::Value m;
-            if (!client.Receive(&body, INFINITE) || !json::Parse(FromUtf8(body), &m)) {
-                *why = L"the session ended";
-                return false;
-            }
-            if (m[L"id"].Num(-1) != id) continue;
-            if (m[L"error"].IsObject()) {
-                *why = m[L"error"][L"message"].Str();
-                return false;
-            }
-            *result = m[L"result"];
-            return true;
-        }
-    }
-    int Ask(const std::wstring &method, const std::wstring &params, json::Value *result = nullptr) {
-        json::Value r;
-        std::wstring why;
-        if (Answer(Send(method, params), &r, &why)) {
-            if (result) *result = r;
-            return kOk;
-        }
-        Complain(why);
-        return kRefused;
-    }
-};
-
-std::wstring JsonString(const std::wstring &s) {
-    json::Writer w;
-    w.String(s);
-    return w.text();
-}
-
-// A value written in JSON, from the command line or from stdin ("-").
-bool JsonArgument(const std::wstring &given, std::wstring *json) {
-    *json = given == L"-" ? Stdin() : given;
-    json::Value v;
-    if (json::Parse(*json, &v)) return true;
-    Complain(L"not JSON: " + *json);
-    return false;
-}
-
-std::wstring Dump(const json::Value &v);
-std::wstring DumpInto(const json::Value &v, json::Writer *w) {
-    switch (v.type()) {
-        case json::Value::Type::Null: w->Null(); break;
-        case json::Value::Type::Bool: w->Bool(v.Bool()); break;
-        case json::Value::Type::Number: w->Number(v.Num()); break;
-        case json::Value::Type::String: w->String(v.Str()); break;
-        case json::Value::Type::Array:
-            w->BeginArray();
-            for (const json::Value &i : v.Items()) DumpInto(i, w);
-            w->EndArray();
-            break;
-        case json::Value::Type::Object:
-            w->BeginObject();
-            for (const auto &[k, m] : v.Members()) {
-                w->Key(k);
-                DumpInto(m, w);
-            }
-            w->EndObject();
-            break;
-    }
-    return w->text();
-}
-std::wstring Dump(const json::Value &v) {
-    json::Writer w;
-    return DumpInto(v, &w);
-}
-
-int FeedCommand(Args a) {
-    if (a.rest.empty()) return ShowHelp(L"feed"), kUsage;
-    const std::wstring verb = a.rest[0];
-    a.rest.erase(a.rest.begin());
+// alc feed, secret and call from another terminal: the session alc dev runs for the project here.
+int SessionCommand(const Args &a, const wchar_t *command, int (*run)(Session &, const std::vector<std::wstring> &, const Out &, bool)) {
+    if (a.rest.empty()) return ShowHelp(command), kUsage;
     Session s;
-    if (!s.Open(FindProject(fs::current_path()))) return kRefused;
-    if (verb == L"get" && a.rest.size() <= 1) {
-        json::Value r;
-        if (int code = s.Ask(L"feed.get", L"{}", &r); code != kOk) return code;
-        Print(Dump(a.rest.empty() ? r[L"feed"] : r[L"feed"][a.rest[0]]));
-        return kOk;
-    }
-    if (verb == L"set" && a.rest.size() == 2) {
-        std::wstring value;
-        if (!JsonArgument(a.rest[1], &value)) return kUsage;
-        return s.Ask(L"feed.set", L"{\"key\":" + JsonString(a.rest[0]) + L",\"json\":" + value + L"}");
-    }
-    if (verb == L"remove" && a.rest.size() == 1) return s.Ask(L"feed.set", L"{\"key\":" + JsonString(a.rest[0]) + L",\"json\":null}");
-    if (verb == L"samples" && a.rest.empty()) return s.Ask(L"feed.samples", L"{}");
-    return ShowHelp(L"feed"), kUsage;
-}
-
-int SecretCommand(Args a) {
-    const bool clear = TakeFlag(&a.rest, L"--clear");
-    if (a.rest.size() != (clear ? 1u : 2u)) return ShowHelp(L"secret"), kUsage;
-    std::wstring value = clear ? L"" : a.rest[1] == L"-" ? Stdin() : a.rest[1];
-    while (!value.empty() && (value.back() == L'\n' || value.back() == L'\r')) value.pop_back();
-    Session s;
-    if (!s.Open(FindProject(fs::current_path()))) return kRefused;
-    return s.Ask(L"secret.set", L"{\"module\":" + JsonString(a.rest[0]) + L",\"value\":" + JsonString(value) + L"}");
-}
-
-int CallCommand(Args a) {
-    if (a.rest.size() < 2 || a.rest.size() > 3) return ShowHelp(L"call"), kUsage;
-    const std::wstring text = a.rest.size() == 3 ? (a.rest[2] == L"-" ? Stdin() : a.rest[2]) : L"";
-    Session s;
-    if (!s.Open(FindProject(fs::current_path()))) return kRefused;
-    json::Value r;
-    const int code = s.Ask(L"call", L"{\"namespace\":" + JsonString(a.rest[0]) + L",\"action\":" + JsonString(a.rest[1]) +
-                                        L",\"text\":" + JsonString(text) + L"}",
-                           &r);
-    if (code != kOk) return code;
-    // What the backend answered, as animelogon.exe call prints it: its text, or its JSON.
-    json::Value answer;
-    const std::wstring said = r[L"answer"].Str();
-    Print(json::Parse(said, &answer) && answer.IsString() ? answer.Str() : said);
-    return kOk;
+    if (!s.Open(FindProject(fs::current_path()).root, kOut)) return kRefused;
+    const int code = run(s, a.rest, kOut, false);
+    if (code == kUsage) ShowHelp(command);
+    return code;
 }
 
 int ListenCommand(Args a) {
     const bool once = TakeFlag(&a.rest, L"--once");
     if (a.rest.size() != 2) return ShowHelp(L"listen"), kUsage;
     Session s;
-    if (!s.Open(FindProject(fs::current_path()))) return kRefused;
-    if (int code = s.Ask(L"listen", L"{\"namespace\":" + JsonString(a.rest[0]) + L",\"event\":" + JsonString(a.rest[1]) + L"}");
-        code != kOk)
-        return code;
+    if (!s.Open(FindProject(fs::current_path()).root, kOut)) return kRefused;
+    if (int code = s.Ask(L"listen", ListenParams(a.rest[0], a.rest[1])); code != kOk) return code;
     for (;;) {
         std::string body;
-        json::Value m;
-        if (!s.client.Receive(&body, INFINITE) || !json::Parse(FromUtf8(body), &m)) {
+        if (!s.client().Receive(&body, INFINITE)) {
             Complain(L"the session ended");
             return kOk;
         }
-        if (m[L"method"].Str() != L"event") continue;
-        Print(a.json ? Dump(m[L"params"]) : m[L"params"][L"text"].Str());
+        std::wstring line;
+        if (!EventLine(body, a.json, &line)) continue;
+        Print(line);
         std::fflush(stdout);
         if (once) return kOk;
     }
 }
 
-// --- doctor and version -------------------------------------------------------------------------
+// --- info and version ---------------------------------------------------------------------------
 
 std::wstring WebView2Version() {
     const wchar_t *const keys[] = {L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
@@ -533,7 +393,7 @@ std::wstring WebView2Version() {
     return L"";
 }
 
-int Doctor(const Args &a) {
+int Info(const Args &a) {
     const Link link = Connect(a.parser);
     const std::wstring dir = InstallDir();
     const std::wstring webview = WebView2Version();
@@ -590,7 +450,6 @@ int wmain(int argc, wchar_t **argv) {
     Args a;
     std::vector<std::wstring> all(argv + 1, argv + argc);
     a.parser = Take(&all, L"--parser");
-    a.app = Take(&all, L"--app");
     a.json = TakeFlag(&all, L"--json");
     CleanUpAfterUpdate();
     if (all.empty()) return ShowHelp(L"");
@@ -599,7 +458,7 @@ int wmain(int argc, wchar_t **argv) {
     const std::wstring &c = a.command;
     if (c == L"help" || c == L"--help" || c == L"-h") return ShowHelp(a.rest.empty() ? L"" : a.rest[0]);
     if (c == L"--version" || c == L"version") return Version(a);
-    if (c == L"doctor") return Doctor(a);
+    if (c == L"info") return Info(a);
     if (c == L"new") return NewCommand(a);
     if (c == L"check") return CheckCommand(a);
     if (c == L"pack") return PackCommand(a);
@@ -607,9 +466,9 @@ int wmain(int argc, wchar_t **argv) {
     if (c == L"dev") return DevCommand(a, false);
     if (c == L"shot") return DevCommand(a, true);
     if (c == L"app") return AppCommand(a);
-    if (c == L"feed") return FeedCommand(a);
-    if (c == L"secret") return SecretCommand(a);
-    if (c == L"call") return CallCommand(a);
+    if (c == L"feed") return SessionCommand(a, L"feed", Feed);
+    if (c == L"secret") return SessionCommand(a, L"secret", Secret);
+    if (c == L"call") return SessionCommand(a, L"call", Call);
     if (c == L"listen") return ListenCommand(a);
     if (c == L"update") {
         const std::wstring mirror = Take(&a.rest, L"--mirror");

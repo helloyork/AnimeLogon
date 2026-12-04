@@ -164,7 +164,9 @@ alc pack     # .alc\build\my-clock.alcomp
 
 `alc dev` loads the component again when a file is saved, and has a panel for the store, the
 Component data page's modules, its namespace's actions and events, calls and requests, and what the
-scripts print; `alc feed`, `alc call` and `alc listen` reach it from another terminal. `alc shot`
+scripts print. Its terminal takes the session's commands typed without `alc` (`feed`, `secret`, `call`,
+`listen`, `reload`, `shot`; `help` lists them), and `alc feed`, `alc call` and `alc listen` reach it
+from another terminal. `alc shot`
 saves what the component shows without a window, and `alc app` opens the package in the app's
 sandbox. Where GitHub is out of reach, set `ALC_MIRROR` to a mirror of the release `alc-latest`
 ([alc/README.md](alc/README.md#installing-and-updating)). A build from source can use its own parser:

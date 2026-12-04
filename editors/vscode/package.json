@@ -107,8 +107,8 @@
         "icon": "$(link-external)"
       },
       {
-        "command": "animelogon.doctor",
-        "title": "Doctor",
+        "command": "animelogon.info",
+        "title": "Info",
         "category": "AnimeLogon"
       },
       {

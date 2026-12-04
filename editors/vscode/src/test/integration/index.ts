@@ -303,8 +303,8 @@ export async function run(): Promise<void> {
     await until('the problem to go once alc can check again', () => alcProblems(uri).length === 0, 60);
     step('the Check command checked again');
 
-    await vscode.commands.executeCommand('animelogon.doctor', uri);
-    step('the Doctor command ran');
+    await vscode.commands.executeCommand('animelogon.info', uri);
+    step('the Info command ran');
 
     if (process.env.ALC_IT_COMMANDS) await commands(folder!, uri);
     if (process.env.ALC_IT_THEME) await theme(process.env.ALC_IT_THEME);

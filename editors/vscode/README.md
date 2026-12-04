@@ -33,7 +33,7 @@ The extension starts using alc as soon as it is installed: no reload is needed.
   AnimeLogon's own import makes, so what it accepts is what that AnimeLogon accepts. The readers
   stop at the first error and know its line, not its column: a whole line is marked, and one error
   at a time.
-- **The status bar** shows the AnimeLogon alc works with, or what is missing. Select it for Doctor,
+- **The status bar** shows the AnimeLogon alc works with, or what is missing. Select it for Info,
   or, when alc is missing, to install it.
 
 ## Commands
@@ -43,12 +43,12 @@ In the Command Palette under `AnimeLogon:`, and in the editor's title and the Ex
 
 | Command | What it does |
 |---|---|
-| Preview | Runs `alc dev` in a terminal: the component on the desktop as the lock screen draws it, with its scripts, loaded again on every save. Ctrl+C in the terminal ends it. |
+| Preview | Runs `alc dev` in a terminal: the component on the desktop as the lock screen draws it, with its scripts, loaded again on every save. The terminal takes the session's commands (`feed`, `secret`, `call`, `listen`, `reload`, `shot`; `help` lists them); `quit` or Ctrl+C ends it. |
 | Take Shot | Runs `alc shot` and opens the picture (`.alc\build\shot.png`). |
 | Pack | Runs `alc pack` and says where the `.alcomp` or `.altheme` is (`.alc\build\`). |
 | Open in AnimeLogon | Runs `alc app`: the package opened in the AnimeLogon app's sandbox, as a person would import it, without touching the themes in use. |
 | Check | Checks the project now. |
-| Doctor | Shows what `alc doctor` finds: alc, AnimeLogon, its parser, the project. |
+| Info | Shows what `alc info` finds: alc, AnimeLogon, its parser, the project. |
 | Install alc | Runs alc's install script in a PowerShell terminal (from the mirror, when one is set). |
 | Update alc | Runs `alc update` in a terminal (from the mirror, when one is set). |
 

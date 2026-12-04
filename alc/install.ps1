@@ -86,5 +86,5 @@ param([switch]$Uninstall, [string]$Mirror)
     }
 
     Write-Host "alc is installed in $dir."
-    Write-Host 'Next: alc help, then alc doctor to see the AnimeLogon it works with. alc update keeps alc current.'
+    Write-Host 'Next: alc help, then alc info to see the AnimeLogon it works with. alc update keeps alc current.'
 }

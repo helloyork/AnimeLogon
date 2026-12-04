@@ -1,11 +1,11 @@
-// What `alc doctor --json` printed, turned into the status bar's words. alc prints one line:
+// What `alc info --json` printed, turned into the status bar's words. alc prints one line:
 //   {"alc","arch","protocol":{"oldest","newest"},
 //    "animelogon":{"installed","folder","version"},
 //    "parser":{"path","from","animelogon","oldest","newest","protocol","problem"},
 //    "webview2":{"version"},"project":{"root","kind"},"ok"}
 // Plain Node: the unit tests run it.
 
-export interface Doctor {
+export interface Info {
   alc?: string;
   arch?: string;
   animelogon?: { installed?: boolean; folder?: string; version?: string };
@@ -14,15 +14,15 @@ export interface Doctor {
   ok?: boolean;
 }
 
-export function parseDoctor(stdout: string): Doctor | undefined {
+export function parseInfo(stdout: string): Info | undefined {
   for (const line of stdout.split(/\r?\n/)) {
     const text = line.trim();
     if (!text.startsWith('{')) continue;
     try {
       const v: unknown = JSON.parse(text);
-      if (v && typeof v === 'object' && 'parser' in v && 'ok' in v) return v as Doctor;
+      if (v && typeof v === 'object' && 'parser' in v && 'ok' in v) return v as Info;
     } catch {
-      // Not the doctor's line.
+      // Not the line alc info prints.
     }
   }
   return undefined;
@@ -39,34 +39,34 @@ export interface Status {
 }
 
 /**
- * The status for what `alc doctor --json` printed, or for alc not running at all (`doctor`
+ * The status for what `alc info --json` printed, or for alc not running at all (`info`
  * undefined, `why` saying what went wrong).
  */
-export function statusOf(doctor: Doctor | undefined, why = ''): Status {
-  if (!doctor)
+export function statusOf(info: Info | undefined, why = ''): Status {
+  if (!info)
     return {
       state: 'no-alc',
       text: 'alc not installed',
       tooltip: `${why || 'The extension found no alc to run.'}\nSelect to install alc.`,
     };
-  const parser = doctor.parser ?? {};
-  const installed = doctor.animelogon ?? {};
-  const alc = doctor.alc ? `alc ${doctor.alc}` : 'alc';
-  if (doctor.ok) {
+  const parser = info.parser ?? {};
+  const installed = info.animelogon ?? {};
+  const alc = info.alc ? `alc ${info.alc}` : 'alc';
+  if (info.ok) {
     const version = parser.animelogon || installed.version || '';
     const from = parser.from && parser.from !== 'AnimeLogon' ? ` (from ${parser.from})` : '';
     return {
       state: 'ok',
       text: version ? `AnimeLogon ${version}` : 'AnimeLogon',
-      tooltip: `${alc} checks with ${parser.path ?? 'the parser'}${from}. Select for alc doctor.`,
+      tooltip: `${alc} checks with ${parser.path ?? 'the parser'}${from}. Select for alc info.`,
     };
   }
   const problem = parser.problem || 'alc found no parser it can work with.';
   if (!installed.installed && !parser.from)
-    return { state: 'not-installed', text: 'AnimeLogon not installed', tooltip: `${problem}\nSelect for alc doctor.` };
+    return { state: 'not-installed', text: 'AnimeLogon not installed', tooltip: `${problem}\nSelect for alc info.` };
   let text = 'AnimeLogon: no parser';
   if (/alc is too old/i.test(problem)) text = 'alc too old';
   else if (/is too old for this alc/i.test(problem)) text = `AnimeLogon ${parser.animelogon || installed.version || ''} too old`.replace('  ', ' ');
   else if (/has no parser/i.test(problem)) text = `AnimeLogon ${installed.version || ''} has no parser`.replace('  ', ' ');
-  return { state: 'unusable', text, tooltip: `${problem}\nSelect for alc doctor.` };
+  return { state: 'unusable', text, tooltip: `${problem}\nSelect for alc info.` };
 }

@@ -89,6 +89,8 @@ public:
     // The next message's body, waiting up to `waitMs` (INFINITE: for as long as it takes); false when
     // the session is gone or the time ran out.
     bool Receive(std::string *body, DWORD waitMs);
+    // Lets the pipe go; Connect may open it again.
+    void Close();
     HANDLE handle() const { return pipe_; }
 
 private:

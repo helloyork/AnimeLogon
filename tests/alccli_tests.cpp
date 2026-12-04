@@ -1,5 +1,6 @@
 // alc's own knowledge of an author's folders (alc/src/project.h): which folder is the project, its .alc
-// work folder, the .gitignore line for it, and command lines that come back as they were given.
+// work folder, the .gitignore line for it, and command lines that come back as they were given; and the
+// line typed into alc dev's console (alc/src/lineedit.h).
 #include "check.h"
 
 #include <windows.h>
@@ -11,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "lineedit.h"
 #include "project.h"
 
 namespace fs = std::filesystem;
@@ -105,4 +107,96 @@ TEST(AlcWritesCommandLinesThatComeBackAsGiven) {
     }
     LocalFree(read);
     CHECK(alc::Quote(L"plain") == L"plain");
+}
+
+TEST(AlcConsoleTakesWordsAndTheRestOfTheLineAsTyped) {
+    using V = std::vector<std::wstring>;
+    auto split = [](const std::wstring &line) { return alc::SplitLine(line, alc::WordsBeforeRest(line)); };
+    CHECK(split(L"  feed   get  ") == V({L"feed", L"get"}));
+    CHECK(split(L"feed get weather") == V({L"feed", L"get", L"weather"}));
+    // JSON and text need no quoting: past the command's words, the rest is one argument.
+    CHECK(split(L"feed set weather {\"temp\": 3, \"sky\": \"clear\"}  ") == V({L"feed", L"set", L"weather", L"{\"temp\": 3, \"sky\": \"clear\"}"}));
+    CHECK(split(L"call clock say  hello there ") == V({L"call", L"clock", L"say", L"hello there"}));
+    CHECK(split(L"secret weather abc def") == V({L"secret", L"weather", L"abc def"}));
+    CHECK(split(L"secret weather --clear") == V({L"secret", L"weather", L"--clear"}));
+    CHECK(split(L"call clock refresh") == V({L"call", L"clock", L"refresh"}));
+    // Quotes keep a word's spaces where every argument is a word.
+    CHECK(split(L"listen \"my space\" tick --once") == V({L"listen", L"my space", L"tick", L"--once"}));
+    CHECK(split(L"   ").empty());
+    CHECK(alc::WordsBeforeRest(L"feed get x") == SIZE_MAX && alc::WordsBeforeRest(L"feed set x {}") == 3);
+    CHECK(alc::WordsBeforeRest(L"secret m v") == 2 && alc::WordsBeforeRest(L"call a b c") == 3 && alc::WordsBeforeRest(L"shot") == SIZE_MAX);
+}
+
+TEST(AlcConsoleEditsTheLineAsTheKeysSay) {
+    alc::LineEdit e;
+    e.Insert(L"fed");
+    e.Left();
+    e.Insert(L"e");
+    CHECK(e.text() == L"feed" && e.cursor() == 3);
+    e.Home();
+    e.Delete();
+    e.End();
+    e.Backspace();
+    CHECK(e.text() == L"ee" && e.cursor() == 2);
+    e.Clear();
+    e.Insert(L"feed set weather");
+    e.WordLeft();
+    CHECK(e.cursor() == 9);
+    e.WordLeft();
+    e.WordRight();
+    CHECK(e.cursor() == 8);
+    e.End();
+    e.DeleteWordLeft();
+    CHECK(e.text() == L"feed set ");
+    // A character outside the Basic Multilingual Plane is one step, and two columns.
+    e.Clear();
+    e.Insert(L"a\U0001F600b");
+    e.Left();
+    e.Left();
+    CHECK(e.cursor() == 1);
+    e.Delete();
+    CHECK(e.text() == L"ab");
+    CHECK(alc::Columns(L"ab\x4E2D\x6587\U0001F600") == 8 && alc::Columns(L"\xFF21") == 2);
+    e.Clear();
+    // The lines typed before, and what was being typed coming back past the newest.
+    e.Insert(L"one");
+    CHECK(e.Take() == L"one");
+    e.Insert(L"two");
+    e.Take();
+    e.Insert(L"two");
+    e.Take();  // the same again: kept once
+    e.Insert(L"   ");
+    e.Take();  // nothing: not kept
+    e.Insert(L"th");
+    e.Older();
+    CHECK(e.text() == L"two");
+    e.Older();
+    CHECK(e.text() == L"one");
+    e.Older();
+    CHECK(e.text() == L"one");
+    e.Newer();
+    e.Newer();
+    CHECK(e.text() == L"th" && e.cursor() == 2);
+}
+
+TEST(AlcConsoleCompletesTheCommand) {
+    const std::vector<std::wstring> commands = {L"feed", L"secret", L"call", L"listen", L"unlisten", L"reload", L"shot"};
+    alc::LineEdit e;
+    e.Insert(L"fe");
+    CHECK(e.Complete(commands) && e.text() == L"feed " && e.cursor() == 5);
+    e.Clear();
+    e.Insert(L"s");
+    CHECK(!e.Complete(commands) && e.text() == L"s");  // secret and shot share no more than that
+    e.Insert(L"h");
+    CHECK(e.Complete(commands) && e.text() == L"shot ");
+    // Only the first word.
+    e.Clear();
+    e.Insert(L"feed g");
+    CHECK(!e.Complete(commands) && e.text() == L"feed g");
+    // In the middle of a line that goes on, no second space.
+    e.Clear();
+    e.Insert(L"ca clock tick");
+    e.Home();
+    e.WordRight();
+    CHECK(e.Complete(commands) && e.text() == L"call clock tick" && e.cursor() == 4);
 }
