@@ -73,7 +73,9 @@ public:
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
     // What the output device plays, for every instance's spectra, once a frame; whether any
-    // instance has one, and whether one is still moving.
+    // instance has one now. That is known only once an instance is evaluated -- under LimitWork, by a
+    // Tick, not by Add -- and can change at any Tick, as a spectrum its markup shows by what it reads
+    // comes and goes.
     void SetAudio(const animelogon::spectrum::Frame &frame);
     bool Listens() const;
 

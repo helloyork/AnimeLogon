@@ -1700,9 +1700,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // while its bands move (animelogon/audiocapture.h). It listens where the music plays: the output
     // chosen in the settings while it is there, else the signed-in person's.
     // A scene that follows the sound (audio.*) hears the same, as four smoothed measures.
-    const bool componentsListen = withComponents && layer.Listens(), scenesListen = scenes.Listens();
-    // A web wallpaper's page asks to hear what plays once it has loaded (below).
-    bool listening = componentsListen || scenesListen;
+    const bool scenesListen = scenes.Listens();
+    // The components' spectra and a web wallpaper's page ask to hear what plays later, in the frame
+    // loop (below).
+    bool listening = scenesListen;
     if (scenesListen) ALOG(L"scene: a scene follows the sound, so the output device is listened to");
     animelogon::AudioCapture capture;
     animelogon::spectrum::Analyzer analyzer;
@@ -2222,6 +2223,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
                 if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
+        // Whether an instance has a spectrum is known only once a Tick has evaluated it -- under the
+        // budget, no instance is evaluated before the first Tick -- and a spectrum its markup shows by
+        // what it reads appears only once that comes. The output device is listened to from the first
+        // Tick after which one has a spectrum, until the screen goes.
+        if (!listening && !emergency && withComponents && layer.Listens()) {
+            listening = true;
+            capture.Start(listenTo);
+            ALOG(L"components: a spectrum is shown, so the output device is listened to");
+        }
         if (!listening && !emergency && webs.Listens()) {
             listening = true;
             capture.Start(listenTo);
@@ -2251,7 +2261,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             } else {
                 heard = {{}, 0.0f, false, now / 1000.0};
             }
-            if (componentsListen) layer.SetAudio(heard);
+            // Only the instances with a spectrum now take it (ComponentLayer::SetAudio).
+            if (withComponents) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
             // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing); the
             // sound track read in place of the device is one channel, heard on both sides.
