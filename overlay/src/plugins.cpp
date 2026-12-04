@@ -1,0 +1,407 @@
+#include "plugins.h"
+
+#include <shellscalingapi.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/plugin.h"
+#include "animelogon/secure.h"
+#include "animelogon/settings.h"
+#include "animelogon/text.h"
+
+using namespace animelogon;
+
+namespace {
+
+// plugin-health.ini: the chosen plugin's failed locks in a row, as `<id>=<version>,<count>`.
+std::wstring HealthPath() { return paths::DataDir() + L"\\plugin-health.ini"; }
+
+unsigned PrimaryDpi() {
+    UINT x = 96, y = 96;
+    const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (FAILED(GetDpiForMonitor(primary, MDT_EFFECTIVE_DPI, &x, &y))) return 96;
+    return x;
+}
+
+}  // namespace
+
+Plugins::~Plugins() { engine_.Stop(500); }
+
+void Plugins::Load() {
+    healthRead_ = true;
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    if (!secure::IsTrusted(HealthPath(), &why) || !secure::ReadFileBytes(HealthPath(), &bytes, 1024)) return;
+    const std::wstring text = FromUtf8(std::string_view((const char *)bytes.data(), bytes.size()));
+    const size_t eq = text.find(L'='), comma = text.find(L',', eq == std::wstring::npos ? 0 : eq);
+    long long n = 0;
+    if (eq == std::wstring::npos || comma == std::wstring::npos) return;
+    const std::wstring id = text.substr(0, eq), version = text.substr(eq + 1, comma - eq - 1);
+    std::wstring count = text.substr(comma + 1);
+    while (!count.empty() && (count.back() == L'\n' || count.back() == L'\r')) count.pop_back();
+    if (!IsWallpaperId(id) || !plugin::IsVersion(version) || !ParseInt(count, &n) || n < 0 || n > 3) return;
+    healthId_ = id;
+    healthVersion_ = version;
+    failures_ = (int)n;
+}
+
+void Plugins::Save() {
+    if (!chosen_) return;
+    const std::string text = ToUtf8(chosen_->id + L"=" + chosen_->version + L"," + std::to_wstring(failures_) + L"\n");
+    std::wstring why;
+    // A development overlay is not elevated and cannot change the real store.
+    if (secure::IsTrustedDirectory(paths::DataDir(), &why)) secure::WriteBytes(HealthPath(), text.data(), text.size());
+    healthId_ = chosen_->id;
+    healthVersion_ = chosen_->version;
+}
+
+void Plugins::Prepare(const plan::Plan &plan) {
+    if (!healthRead_) Load();
+    chosen_.reset();
+    const plan::Display *at = nullptr;
+    for (const plan::Display &d : plan.displays)
+        if (d.wallpaper.source == plan::Source::Plugin && (!at || (d.primary && !at->primary))) at = &d;
+    if (!at) {
+        // A screen without it: a plugin that failed starts afresh when a theme shows it again.
+        std::wstring why;
+        if (!healthId_.empty() && secure::IsTrustedDirectory(paths::DataDir(), &why)) DeleteFileW(HealthPath().c_str());
+        healthId_.clear();
+        healthVersion_.clear();
+        failures_ = 0;
+        return;
+    }
+    Chosen c;
+    c.id = at->wallpaper.id;
+    c.theme = at->themeId;
+    c.version = at->wallpaper.pluginVersion;
+    c.dir = at->wallpaper.pluginDir;
+    c.values = at->wallpaper.values;
+    c.primary = at->primary;
+    // The primary display's own size: the engine takes that display over at a wake. Elsewhere, what
+    // the wallpaper is fitted to.
+    const RECT r = at->primary ? at->rect : at->canvas;
+    c.width = r.right - r.left;
+    c.height = r.bottom - r.top;
+    chosen_ = std::move(c);
+    // Another plugin, or another version of it, starts with a clean slate.
+    if (healthId_ != chosen_->id || healthVersion_ != chosen_->version) {
+        failures_ = 0;
+        Save();
+    }
+}
+
+void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality) {
+    live_ = true;
+    failed_ = woken_ = tookOver_ = false;
+    fade_ = lastFrame_ = wokeAt_ = 0;
+    frames_ = 0;
+    // An engine still watched from the screen before -- back at its idle picture, or locked again
+    // before it left -- goes first. It had the password screen without failing there: that lock went
+    // well. (Prepare has already reset the count if this screen shows another plugin or version.)
+    if (engine_.Started()) {
+        ALOG(L"plugin: the engine from the screen before is still there%s -- stopping it", idle_ ? L", at its idle picture" : L"");
+        engine_.Stop(1000);
+        if (watching_) Clear();
+    }
+    watching_ = idle_ = false;
+    if (!chosen_) return;
+    const Chosen &c = *chosen_;
+    if (failures_ >= 3) {
+        ALOG(L"plugin: %s %s failed three locks in a row -- its still only, until another version or theme", c.id.c_str(),
+             c.version.c_str());
+        failed_ = true;
+        return;
+    }
+    if (fps == kFpsStill) {
+        ALOG(L"plugin: %s shows its still, as the frame rate setting for this power state asks", c.id.c_str());
+        failed_ = true;
+        return;
+    }
+    // Turned off in the settings app's list of plugins: nothing of it runs.
+    const std::vector<std::wstring> off = animelogon::LoadSettings(false).disabledPlugins;
+    if (std::find(off.begin(), off.end(), c.id) != off.end()) {
+        ALOG(L"plugin: %s is disabled -- its still shows", c.id.c_str());
+        failed_ = true;
+        return;
+    }
+    plugin::Manifest m;
+    std::wstring why;
+    // How long the check of the installed plugin takes, which the screen waits for: logged below.
+    LARGE_INTEGER frequency{}, before{}, after{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&before);
+    const bool whole = plugin::CheckInstalled(c.dir, &m, &why);
+    QueryPerformanceCounter(&after);
+    const double checkMs = frequency.QuadPart ? (after.QuadPart - before.QuadPart) * 1000.0 / frequency.QuadPart : 0.0;
+    if (!whole) {
+        ALOG(L"plugin: %s cannot be started (%s) -- its still shows", c.id.c_str(), why.c_str());
+        failed_ = true;
+        Record(L"refused", why);
+        return;
+    }
+    if (m.id != c.id || m.version != c.version) {
+        ALOG(L"plugin: %s changed under the theme (now %s %s) -- its still shows", c.id.c_str(), m.id.c_str(), m.version.c_str());
+        failed_ = true;
+        Record(L"refused", L"changed under the theme, now " + m.id + L" " + m.version);
+        return;
+    }
+    std::vector<std::wstring> dropped;
+    plugin::Launch l;
+    l.values = plugin::EngineValues(m, c.values, &dropped, plugin::LibraryFilePath);
+    for (const std::wstring &key : dropped)
+        ALOG(L"plugin: %s: the theme's value for %s is not one it takes, or names a file the library does not have -- dropped",
+             c.id.c_str(), key.c_str());
+    l.exe = plugin::LocalPath(c.dir, m.engine);
+    l.package = c.dir;
+    l.state = plugin::StateDir(c.id, c.theme);  // with the room prepare mode queued (pluginstills.h)
+    l.log = paths::LogPath((L"plugin-" + c.id + L".log").c_str());
+    l.mode = pluginipc::Mode::Host;
+    l.width = c.width;
+    l.height = c.height;
+    // Where the theme puts the plugin's parts, on the primary display it draws for.
+    l.parts = plugin::EngineParts(m, c.values, l.width, l.height);
+    for (const pluginipc::Part &p : l.parts)
+        ALOG(L"plugin: %s: part %S %s", c.id.c_str(), p.id,
+             p.flags & pluginipc::kPartPlaced ? Format(L"placed at %d,%d %dx%d", p.box.x, p.box.y, p.box.w, p.box.h).c_str()
+                                              : L"placed by the engine");
+    l.dpi = PrimaryDpi();
+    l.fps = fps == kFpsDisplay ? 0.0f : (float)fps;
+    l.quality = (uint32_t)quality;
+    l.insertAfter = (uint64_t)(uintptr_t)insertAfter;
+    if (!paths::CreateDirectories(l.state)) {
+        ALOG(L"plugin: %s: its state directory cannot be made (%lu) -- its still shows", c.id.c_str(), GetLastError());
+        failed_ = true;
+        return;
+    }
+    startedAt_ = lastTick_ = GetTickCount64();
+    if (!engine_.Start(device, l, &why)) {
+        Fail(L"failed", why, true);
+        return;
+    }
+    // The room prepare mode queued for this theme, which the still shows (pluginstills.h): the first
+    // frame's room should be it.
+    plugin::Room queued;
+    const std::wstring room = plugin::ReadRoom(c.id, c.theme, &queued)
+                                  ? Format(L"room %S queued, revision %ld", queued.name.c_str(), queued.revision)
+                                  : std::wstring(L"no room prepared yet");
+    ALOG(L"plugin: %s %s started for theme %s (engine %lu, %dx%d at %u dpi, frame rate cap %s; %s; checked in %.1f ms)",
+         c.id.c_str(), c.version.c_str(), c.theme.c_str(), engine_.pid(), c.width, c.height, l.dpi,
+         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str(), checkMs);
+}
+
+void Plugins::Count() {
+    failures_ = std::min(3, failures_ + 1);
+    Save();
+}
+
+void Plugins::Clear() {
+    if (!failures_) return;
+    failures_ = 0;
+    Save();
+}
+
+void Plugins::Fail(const wchar_t *how, const std::wstring &why, bool counted) {
+    if (failed_ || !chosen_) return;
+    failed_ = true;
+    if (engine_.Started()) engine_.Stop(200);
+    if (counted) Count();
+    ALOG(L"plugin: %s stopped (%s) -- its still for the rest of this lock%s", chosen_->id.c_str(), why.c_str(),
+         counted ? Format(L"; failed locks in a row %d", failures_).c_str() : L"; not counted");
+    if (*how) Record(how, why);
+}
+
+void Plugins::Record(const wchar_t *how, const std::wstring &what) {
+    if (!chosen_) return;
+    plugin::Run run;
+    run.version = chosen_->version;
+    run.how = how;
+    run.failures = failures_;
+    run.what = what;
+    // A development overlay is not elevated and cannot change the real store.
+    if (!plugin::RecordRun(chosen_->id, run)) ALOG(L"plugin: how %s's run ended could not be recorded", chosen_->id.c_str());
+}
+
+// The graphics device going is not the plugin's doing: counted, as before, but not recorded as its end.
+void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, true); }
+
+bool Plugins::Tick(bool displayOn) {
+    if (!live_ || failed_ || !engine_.Started()) return false;
+    const ULONGLONG now = GetTickCount64();
+    // The time the display is dark does not count towards the first frame: the engine draws nothing then.
+    if (!displayOn) startedAt_ += now - lastTick_;
+    lastTick_ = now;
+    bool changed = false;
+    if (engine_.Poll()) {
+        lastFrame_ = now;
+        ++frames_;
+        changed = true;
+        if (!fade_) {
+            fade_ = now;
+            ALOG(L"plugin: first frame %llu ms after the engine started (room %S)", now - startedAt_, engine_.room().c_str());
+        }
+    }
+    if (fade_ && now - fade_ < kFadeMs) changed = true;
+    DWORD code = 0;
+    if (engine_.Exited(&code)) {
+        // Once it has taken the screen over the engine may leave whenever it likes, even while ours are
+        // still fading out over its window: End deals with that, and the frame it gave last stays under
+        // the fade until then. (Handing has not always seen the takeover yet within the same tick.)
+        if (tookOver_ || (woken_ && engine_.TookOver())) return changed;
+        Fail(L"exited", L"the engine exited, " + plugin::DescribeExit(code), true);
+        return true;
+    }
+    if (engine_.state() == pluginipc::kFailed) {
+        const std::wstring error = engine_.error();
+        Fail(L"failed", L"the engine failed: " + (error.empty() ? std::wstring(L"no reason given") : error), true);
+        return true;
+    }
+    // Woken, the engine draws into its own window, not the textures: Handing() watches it then.
+    if (woken_) return changed;
+    if (!displayOn) {
+        lastFrame_ = now;
+        return changed;
+    }
+    if (!fade_ && now - startedAt_ > kFirstFrameMs) {
+        Fail(L"stalled", Format(L"no first frame within %llu s", kFirstFrameMs / 1000), false);
+        return true;
+    }
+    if (fade_ && now - lastFrame_ > kStallMs) {
+        Fail(L"stalled", Format(L"no new frame for %llu s", kStallMs / 1000), true);
+        return true;
+    }
+    return changed;
+}
+
+Presenter::Picture Plugins::Picture(const plan::Wallpaper &w) const {
+    Presenter::Picture p;
+    p.kind = Presenter::Picture::Kind::Scene;  // the still, with the frames over it
+    if (!live_ || failed_ || !chosen_ || w.id != chosen_->id || !fade_) return p;
+    p.scene = engine_.Back();
+    p.front = engine_.Front();
+    p.sceneW = engine_.width();
+    p.sceneH = engine_.height();
+    p.sceneMix = std::min(1.0f, (float)(GetTickCount64() - fade_) / (float)kFadeMs);
+    return p;
+}
+
+bool Plugins::HasComponents() const { return tookOver_ && engine_.HasFurniture(); }
+
+bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Started() && !fade_; }
+
+bool Plugins::Drawing() const { return live_ && !failed_ && chosen_ && chosen_->primary && fade_ && engine_.Started(); }
+
+bool Plugins::Wake(Presenter &presenter) {
+    if (!Drawing() || woken_) return false;
+    woken_ = true;
+    wokeAt_ = GetTickCount64();
+    engine_.Wake([](IDXGISurface *surface, UINT width, UINT height, void *context) {
+        static_cast<Presenter *>(context)->DrawPrimaryComponents(surface, width, height);
+    }, &presenter);
+    ALOG(L"plugin: woken -- the engine takes the screen over");
+    return true;
+}
+
+Plugins::Handover Plugins::Handing() {
+    if (!woken_) return Handover::Failed;
+    if (tookOver_ || engine_.TookOver()) {
+        if (!tookOver_) ALOG(L"plugin: the engine took the screen over %llu ms after the wake", GetTickCount64() - wokeAt_);
+        tookOver_ = true;
+        return Handover::TookOver;
+    }
+    DWORD code = 0;
+    if (failed_ || !engine_.Started()) return Handover::Failed;
+    if (engine_.Exited(&code)) {
+        Fail(L"exited", L"the engine exited before taking the screen over, " + plugin::DescribeExit(code), true);
+        return Handover::Failed;
+    }
+    if (engine_.state() == pluginipc::kFailed) {
+        Fail(L"failed", L"the engine failed at the wake: " + engine_.error(), true);
+        return Handover::Failed;
+    }
+    if (GetTickCount64() - wokeAt_ > kHandoverMs) {
+        Fail(L"handover", Format(L"the engine did not take the screen over within %llu ms", kHandoverMs), true);
+        return Handover::Failed;
+    }
+    return Handover::Waiting;
+}
+
+void Plugins::End() {
+    if (!live_) return;
+    live_ = false;
+    if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
+    // Whether this lock ends the run of failures or adds to it: once the engine has stopped (here), or
+    // left the password screen (Left, Tend). Failing there counts as failing before the wake does.
+    DWORD code = 0;
+    if (tookOver_ && !failed_ && engine_.Exited(&code)) {
+        // It took the screen over and left again before ours had faded out over its window.
+        Left(code, L"as the lock screen faded out");
+    } else if (tookOver_ && !failed_ && engine_.Started()) {
+        watching_ = true;
+        idle_ = false;
+        beat_ = engine_.heartbeat();
+        beatAt_ = tendAt_ = GetTickCount64();
+        usedAt_ = 0;
+        ALOG(L"plugin: the engine has the password screen -- watching its heartbeat");
+    } else if (engine_.Started()) {
+        engine_.Stop(1000);
+        // Stopped with the logon screen, as it should be.
+        if (chosen_ && !failed_ && frames_) {
+            Clear();
+            Record(L"ended", L"stopped with the logon screen");
+        }
+    }
+}
+
+void Plugins::Left(DWORD code, const wchar_t *where) {
+    const bool may = plugin::LeftAsItMay(code);
+    if (may) Clear(); else Count();
+    ALOG(L"plugin: the engine left %s (exit %s)%s", where, plugin::DescribeExit(code).c_str(),
+         may ? L"" : Format(L" -- counted as a failed lock; failed locks in a row %d", failures_).c_str());
+    engine_.Stop(0);
+    watching_ = false;
+    Record(may ? L"ended" : L"exited", std::wstring(L"left ") + where + L", " + plugin::DescribeExit(code));
+}
+
+void Plugins::Tend(bool used) {
+    if (!watching_) return;
+    const ULONGLONG now = GetTickCount64();
+    // A long gap between two looks is the machine having slept, not the engine stuck.
+    if (now - tendAt_ > 2000) beatAt_ = now;
+    tendAt_ = now;
+    DWORD code = 0;
+    if (engine_.Exited(&code)) {
+        Left(code, L"the password screen");
+        return;
+    }
+    const LONG beat = engine_.heartbeat();
+    if (beat != beat_) {
+        beat_ = beat;
+        beatAt_ = now;
+    } else if (now - beatAt_ > kHeartbeatMs) {
+        engine_.Kill();
+        Count();
+        ALOG(L"plugin: no heartbeat from the engine for %llu s -- ending it, so Windows' own sign-in shows; failed locks in a row %d",
+             kHeartbeatMs / 1000, failures_);
+        watching_ = false;
+        Record(L"unresponsive", Format(L"no heartbeat for %llu s on the password screen", kHeartbeatMs / 1000));
+        return;
+    }
+    if (!idle_ && !used && engine_.state() == pluginipc::kIdle) {
+        idle_ = true;
+        ALOG(L"plugin: nobody came to the password screen and the engine is back at its idle picture -- covering the screen again");
+    }
+    if (!used) {
+        usedAt_ = 0;
+    } else if (!usedAt_) {
+        usedAt_ = now;
+    } else if (now - usedAt_ > kAfterUseMs) {
+        ALOG(L"plugin: the engine is still running %llu s after the screen was used -- stopping it", kAfterUseMs / 1000);
+        engine_.Stop(1000);
+        watching_ = false;
+        Clear();
+        Record(L"ended", Format(L"still running %llu s after the sign-in, stopped", kAfterUseMs / 1000));
+    }
+}

@@ -26,14 +26,28 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "locksession.h"
 #include "pictures.h"
+#include "feeddata.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
+#include "themepreview.h"
 #include "workshop.h"
 #include "agent.h"
+#include "agentpictures.h"
+#include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
+#include "updates.h"
+#include "webpreview.h"
+
+// The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
+class MachineFeed;
 
 namespace app {
+
+// A folder the person picks, starting where they last picked one through a dialog of the same
+// `client`, else in `start`; empty when they pick none.
+std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start);
 
 class Host {
 public:
@@ -48,6 +62,8 @@ private:
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void StartWebView();
+    // Starts the browser and its view of the page; `inLanguage` starts it in the app's display language.
+    void StartBrowser(bool inLanguage);
     void Fit();
     void SetIcons();
     // What WebView2 shows before the page draws, in the page's background for light or dark.
@@ -58,7 +74,13 @@ private:
     void SendState();
     void SendEnvironment();
     void SendPreview(int seq);
+    // What the window shows now, as a PNG the page fetches once from "snapshot", for picking a
+    // colour off the theme page's preview: it has the video, the scene and the pictures in it as
+    // they are on screen, which the page cannot read back itself (videos come from another host).
+    void Snapshot(int seq);
     void Toast(const std::wstring &text);
+    // A toast with a button, `label`, that sends the page message `op` back.
+    void Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op);
     void Problem(const std::wstring &text);
     void Busy(const std::wstring &label, int percent);
     void OnMessage(const json::Value &m);
@@ -72,7 +94,14 @@ private:
     // Asked before importing packages another program asked for while this window runs as an
     // administrator, where the elevated helper starts without a prompt: true to import.
     bool ConfirmOpen(const std::vector<std::wstring> &files);
+    // Reads settings.ini and the library again, and shows them (Reshow).
     void Reread();
+    // Sends the page the library as it is, and the open theme's picture.
+    void Reshow();
+    // rotation.ini as last seen: the logon screen moving through the theme list rewrites it.
+    uint64_t rotationStamp_ = 0;
+    // When settings.ini that could not be read was last tried again.
+    uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
 
     // --- the open theme
@@ -89,15 +118,45 @@ private:
         // write time (for workshop.ini), and the theme it replaces when it is that theme's update.
         std::wstring item, replaces;
         long long updated = 0, fileTime = 0;
+        // A plugin (.alplugin) to install rather than a theme to import.
+        bool plugin = false;
+        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
+        // `interactive` when the theme it comes as takes clicks on the logon screen.
+        bool web = false, wallpaperEngine = false, interactive = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
     // for the open theme.
     void Import(bool wallpaper, importable::Kind kind = importable::Kind::Any);
+    // A web wallpaper from a folder the person picks, as a new theme that takes clicks when `interactive`.
+    void ImportWebFolder(bool interactive);
+    // A plugin the person picks on the settings page, installed as a double click on it installs it;
+    // with `expect`, as the update of that installed plugin, so that a file of another is refused.
+    void PickPlugin(const std::wstring &expect = L"");
+    // Goes through the staged plugins `which` of importJobs_ (FinishImport): each plugin once, a newer
+    // version in place of the installed one, the same version skipped and an older one refused, both
+    // without a prompt. Whatever would bring a plugin's program in -- a new install or an update --
+    // then waits, still staged, while the page shows the warning that its program will run as SYSTEM
+    // (`pluginWarning`); nothing is installed unless the person confirms it (ConfirmPlugins).
+    void InstallPlugins(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
+    // The person's answer to the warning: installs what waits on one administrator's prompt, or drops
+    // it. A plugin no theme uses yet comes with a theme of its own.
+    void ConfirmPlugins(bool accepted);
+    // Uninstalls a plugin from the settings page's list of plugins: with the theme bound to it, as
+    // deleting that theme does (RemoveTheme), or alone when it has none.
+    void RemovePlugin(const std::wstring &id);
+    // Opens the log a plugin's program writes on the logon screen, if it has written one.
+    void ShowPluginLog(const std::wstring &id);
     // One import or export at a time: while one runs, another is refused and the page told why.
     // True when refused. The page also disables its import and export commands while the busy bar
     // is up.
     bool RefuseWhileBusy();
+    // While a change waits for the administrator prompt, ShellExecuteEx lets the window's messages
+    // through. One that may ask for administrator rights itself (a page message, a finished import,
+    // a theme package opened) is held until the change is done, then posted again in order: true
+    // when `msg` was held. ReleaseHeld posts them once nothing waits for a prompt any more.
+    bool Hold(UINT msg);
+    void ReleaseHeld();
     // Asked when the window is closed during an import or an export, which closing cancels: true
     // to close.
     bool CloseCancels(bool exporting);
@@ -105,21 +164,106 @@ private:
     // With `wallpaper` there is one file, a wallpaper alone for the open theme.
     void StartImport(std::vector<ImportJob> jobs, bool wallpaper);
     std::wstring ImportLabel() const;
+    // Once the worker has staged an import: when the themes it staged bring components that can do
+    // something listed (stagedcapabilities.h), the page shows what before anything is installed
+    // (`capabilities`), and the import waits, still staged; otherwise it goes on (FinishImport).
+    void ImportStaged();
     void FinishImport();
-    // Wallpaper Engine's video wallpapers (workshop.h): found on `scanner_`, then shown to the
-    // page, which plays them from a host name per folder of them.
+    // Sends the page the confirmation of what the components staged in `dirs` can do; false when
+    // none can do anything listed, and nothing is sent.
+    bool AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count);
+    // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
+    // of it is installed.
+    void ConfirmCapabilities(bool accepted);
+    // A component staged by ImportComponent: installed on one administrator's prompt.
+    struct PendingComponent {
+        std::wstring dir, name;
+        bool add = false;  // added to the open theme once it is in
+    };
+    void CommitComponent(const PendingComponent &pending);
+    // Wallpaper Engine's video and web wallpapers (workshop.h): found on `scanner_`, then shown to the
+    // page, which plays the videos from a host name per folder of them. The web wallpapers among those
+    // imported come as themes that take clicks when `interactive`.
     void FindWorkshop();
     void FoundWorkshop();
-    void ImportWorkshop(const json::Value &ids, bool wallpaper);
+    void ImportWorkshop(const json::Value &ids, bool wallpaper, bool interactive);
+    // A component the person picks, or `path`, as a double click on an .alcomp file gives it:
+    // staged, its capabilities confirmed if it has any, then installed; with `add`, also added to
+    // the theme that is open.
     void ImportComponent(bool add);
+    void ImportComponentFile(const std::wstring &path, bool add);
+    // The component library: deletes an imported component from this computer, on the
+    // administrator's approval; adds one to any installed theme.
+    void RemoveComponent(const std::wstring &id);
+    void AddComponentTo(const std::wstring &component, const std::wstring &theme);
+    // A format 2 component's logs and last crash (componentlogs.h), for its details on the page.
+    void SendComponentLog(const std::wstring &id);
+    // A sound file of the person's own for the open theme, into the library's files\: one of its
+    // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
+    // wallpaper (plugin.h).
+    void ImportSound(bool music, const std::wstring &setting = L"");
+    // A picture, a video or a sound the person picks for the open theme's web wallpaper's file setting
+    // `key` (websettings.h), as it takes: kept in the library (files.h) and made the setting's value.
+    void ImportPageFile(const std::wstring &key);
+    // The open theme's web wallpaper's preview, as it shows now, becomes the theme's still
+    // (theme.<id>.still), kept by the library as a picture is (`--commit-file ... image`).
+    void ChooseStill();
+    // A font file the user picks, into the library's files\ and as the value of `key` of the open
+    // theme's `instance`, a font setting or adjustment; with no `instance`, only into the library
+    // (the settings page's list of fonts).
+    void ImportFont(const std::wstring &instance, const std::wstring &key);
+    // A picture the person picks for the <picture> setting `key` of the open theme's `instance`: decoded
+    // here as the person (staging::Picture), kept in the library's files\ by the elevated helper unless
+    // the library has it already, and made the setting's value. Refused before anything is written when
+    // it would be the theme's seventeenth different picture (Library::RoomForPicture).
+    void ImportPicture(const std::wstring &instance, const std::wstring &key);
+    // A picture the library keeps, as a PNG at most kThumbnailSide on its longer side, for the page's
+    // row of a <picture> setting (photo/<id>.png); empty when it cannot be read.
+    const std::vector<uint8_t> &PictureThumbnail(const std::wstring &id);
+    // After an edit is saved: a picture for a <picture> setting that the library's names
+    // (Library::NamedFiles) held before it and no longer do is kept in bin_ and removed from the
+    // library by the elevated helper (`--remove-file`), and one they hold again that bin_ kept is put
+    // back (`--commit-file ... picture`), as undoing or redoing the edit asks. A prompt declined
+    // leaves the library as it is: a picture no one names then goes with its usual tidying.
+    void MovePictures();
+    // Removes a font file from the library, then shows the default font wherever a theme showed it.
+    void RemoveFont(const std::wstring &id);
+    void RetryWallpaper(const std::wstring &id);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
+    // The pictures the colours of components over wallpaper `ref` are chosen by
+    // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
+    // None for no wallpaper, which is black. The last few are kept.
+    const std::vector<animelogon::Picture> &FramesOf(const std::wstring &ref);
+    // The open theme's components' colours, chosen for the wallpaper it has and for `ref`
+    // (Library::SetWallpaper).
+    Rechosen Rechoose(const std::wstring &ref);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
     void RemoveTheme(const std::wstring &id);
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
-    // the busy bar up meanwhile; FinishExport says how it went.
-    void ExportTheme(const std::wstring &id);
+    // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
+    // the person chose is not exported until the person has said whether the pictures go with it:
+    // `pictures` is that answer (a bool), and without one the page is asked (AskPictures).
+    void ExportTheme(const std::wstring &id, const json::Value &pictures);
+    // Asks the page whether the `count` pictures theme `id` names go with it where it is going -- an
+    // export, or the Steam Workshop for everyone to see (`purpose` "export" or "workshop") -- or it
+    // does not go at all. The answer comes back as the page message `op`, with the theme and the bool
+    // `pictures`.
+    void AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op);
     void FinishExport();
+    // Makes the theme's preview -- its cover picture and its clip (themepreview.h) -- into a folder the
+    // person picks, on `previewer_` in a child process (host_preview.cpp). It counts as an export: one
+    // export or import at a time, the busy bar showing how far it has come, cancelled from the bar or
+    // by closing the window (exporting_, exportCancel_). FinishPreview says how it went.
+    void ExportPreview(const std::wstring &id);
+    void FinishPreview();
+    std::wstring PreviewLabel() const;
+    // Asks where to save the diagnostics (diagnostics.h) and writes them on `diagnoser_`;
+    // FinishDiagnostics says how it went, offering to show the file in File Explorer.
+    void ExportDiagnostics();
+    void FinishDiagnostics();
+    void ShowDiagnostics();
+    void SendDiagnosing();
     void Switch(bool on);
     // Installs `theme` as a new theme (and runs `then` on the same command line); its new id, or empty.
     std::wstring CommitTheme(const animelogon::theme::Theme &theme, const std::wstring &then = L"");
@@ -130,6 +274,24 @@ private:
     // replaces goes, with the wallpaper and components only that theme used, unless a package
     // staged with it is to use them again (`reuse`). Empty when it replaces nothing.
     std::wstring ReplaceCommands(const ImportJob &job, const steam_workshop::Reuse &reuse) const;
+
+    // --- the Feed page (host_feed.cpp): the components' own data, read and written through the
+    // AnimeLogon service (feeddata.h)
+    // A page message about the Feed; false when `op` is not one.
+    bool OnFeedMessage(const std::wstring &op, const json::Value &m);
+    void SendFeed();
+    void FeedWrite(const json::Value &m);
+    // One of a component's secrets, written or emptied; the page never gets a value back.
+    void FeedSecret(const json::Value &m);
+    void FeedLock(bool locked);
+    // Opens this window again with an administrator's rights, at the Feed page, and closes this one;
+    // tells the page when it does not (cancelled at the prompt, or busy).
+    void FeedOpenElevated();
+    void SendFeedGate(bool opened);
+    bool FeedLocked() const;
+    bool FeedElevated() const;
+    // Gives the previews (skin::UsePreviewStores) the stores in feedCache_.
+    void UseFeedStores();
 
     // --- the Steam Workshop (host_steam.cpp): only in the Steam edition, whose helper is in a
     // steam\ folder beside the program (steam_client.h)
@@ -173,12 +335,39 @@ private:
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
     // the main one).
     void Shape(const std::wstring &themeId, UINT width, UINT *height) const;
-    bool SceneFrame(const std::wstring &id, UINT width, UINT height, double time, bool motion,
-                    std::vector<uint8_t> *bytes, std::wstring *bounds);
-    // What the lock-screen preview draws components with, as this person's own lock screen would:
-    // the battery now, and what is playing in this session if settings.ini's `media` allows it.
-    // `ready` is false until what is playing has been read once (it is read on a thread of its own).
+    // A frame of theme `id`'s scene or plugin wallpaper for the page at `width` x `height`; `query`
+    // says the rest (scene/<id>.bmp in OnResource). `bytes` is BMP, of which the first
+    // `pictureBytes` are the picture the theme's brightness and blur go on (none: zero), and
+    // `headers` are further response headers.
+    bool SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
+                    std::wstring *bounds, std::wstring *headers, size_t *pictureBytes);
+    // The scenePreviews_ entry that draws theme `id`'s frames for the page at `width` x `height`, and
+    // the size it draws them at: a plugin's program draws at one of a few widths. The lock screen
+    // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
+    std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
+                          const animelogon::WallpaperInfo **plugin = nullptr);
+    // What the lock-screen preview draws components with, format 1 and format 2 alike, as this
+    // person's own lock screen would: the battery now; what is playing in this session, with its
+    // cover, if settings.ini's `media` allows it; Caps Lock and the input language; their account
+    // picture; and the machine's counters and network as far as the theme shown reads them
+    // (LockReads). What this window does not read is as previews make it up (LockSnapshot): the
+    // volume, the brightness and the wallpaper's music, which the preview only plays at changing
+    // (locksession.h); and the notifications, the calendar and focus, which Windows gives only where
+    // the person allowed it under Privacy & security, and which a preview does not ask for. `ready`
+    // is false until what is playing and what the theme reads of the machine have been read once
+    // (each on a thread of its own).
     animelogon::data::Snapshot LockData(bool *ready);
+    // What the lock-screen preview's theme reads of the machine (its counters; when Windows started
+    // and whether a restart waits) and of its network, for LockData to read it: from the theme's
+    // entrance.json, which the preview asks for first. Starts reading afresh when that changes.
+    void LockReads(bool machine, bool network, bool boot);
+    // The lock-screen preview's components that take input (locksession.h) for theme `id` at the size
+    // `query` names (w=, h=, and r= the theme's revision), made the first time the page asks for one
+    // of their frames or sends an input, and given the machine's data again every half second. Null
+    // when no component of the theme is shown, or the settings say components take no input.
+    LockSession *LockFor(const std::wstring &id, const std::wstring &query);
+    // An input in the lock-screen preview (`lockInput`), and its answer to the page.
+    void LockInput(const json::Value &m);
     // Where the displays are in a picture `width` x `height` when spanning; empty otherwise.
     std::vector<Screen> Wall(UINT width, UINT height) const { return app::Wall(library_.settings(), monitors_, width, height); }
     // The displays as they are now. In a sandbox, a made-up arrangement can stand in for them
@@ -198,10 +387,16 @@ private:
 
     // Messages from the page, in order, waiting for the message loop to answer them.
     std::deque<json::Value> inbox_;
+    std::vector<UINT> held_;  // Hold
     bool ready_ = false;  // the page has asked for its state
+    // Whether a newer AnimeLogon is out (updates.h): asked once the page is there, unless the person
+    // turned it off; the answer is kept for the links the page opens.
+    std::unique_ptr<updates::Check> updateCheck_;
+    updates::Answer update_;
+    void CheckForUpdate();
     // What the page is to show once it can, when the icon asked: "switch", "lock" or nothing.
     std::wstring reveal_;
-    // Theme packages to import once the page is there: this window's own command line's, and those
+    // Theme packages, plugins and component packages to import once the page is there: this window's own command line's, and those
     // of later starts of the program that came here instead (kAskOpen), which set openAsked_.
     std::vector<std::wstring> opening_;
     bool openAsked_ = false;
@@ -211,9 +406,12 @@ private:
 
     Library library_;
     Pictures pictures_;
+    // FramesOf's pictures, by wallpaper, the latest last.
+    std::vector<std::pair<std::wstring, std::vector<animelogon::Picture>>> frames_;
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};
+    std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
     std::vector<std::wstring> previewSpectra_;
     std::vector<animelogon::MonitorInfo> monitors_;
 
@@ -224,19 +422,84 @@ private:
     UINT drawnW_ = 0, drawnH_ = 0;
     bool previewMotion_ = false, previewLayer_ = false;
     std::vector<uint8_t> previewBytes_;
+    std::vector<uint8_t> snapshot_;  // Snapshot's PNG until the page has fetched it
+    // PictureThumbnail's PNGs, by picture id: a picture's id is its content, so one never changes.
+    // A theme names at most 16; a few themes' worth are kept.
+    static constexpr UINT kThumbnailSide = 256;
+    std::map<std::wstring, std::vector<uint8_t>> thumbnails_;
+    // The library's names as the page was last sent them, which the next saved edit is compared with
+    // (MovePictures); whether they are known yet. The pictures this window took out of the library.
+    std::set<std::wstring> named_;
+    bool namedKnown_ = false;
+    PictureBin bin_;
     std::vector<Bound> bounds_;
+    std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
+    // A scene, a plugin or a web wallpaper drawn for a preview of one theme at one size.
     struct SceneEntry {
         std::unique_ptr<animelogon::scene::Preview> preview;
+        std::unique_ptr<animelogon::plugin::Preview> plugin;
+        std::unique_ptr<WebPreview> web;
+        animelogon::websettings::Document webDocument;  // a web wallpaper's settings
+        animelogon::plugin::Manifest manifest;  // a plugin's
+        animelogon::skin::Values given;         // the theme's values a plugin or a page was last given
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
+        bool unheard = false;  // a web wallpaper's sound has no output to play on: said once
+        // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
+        // page last gave them; a web wallpaper's pointer.
+        bool credential = false;
+        std::wstring mock, point;
+        bool sent = false;  // a plugin's: its newest frame has been sent to the page
+        // A plugin's: the memory its frames reach the page through (SharedFrame), and the token the
+        // page knows it by; or `unshared`, where it cannot be had and frames go as bitmaps.
+        Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> shared;
+        uint8_t *sharedPixels = nullptr;
+        UINT64 sharedBytes = 0;
+        int sharedToken = 0;
+        bool unshared = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
+    // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
+    // preview mode, or the theme's still where it cannot draw.
+    // `asked` is the page's own size (width), which its bounds are in; the program draws at one of a
+    // few (SceneKey).
+    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, UINT asked,
+                     const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                     std::wstring *headers, size_t *pictureBytes);
+    // SceneFrame for a theme whose wallpaper is the web wallpaper `wallpaper`: its page in web.exe,
+    // given the theme's values and the pointer the page passes on (`point`), or the theme's still
+    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions). With `audio`
+    // (the lock-screen preview's sound), the page's sound plays as the logon screen would play it.
+    bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
+                  const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                  std::wstring *headers, size_t *pictureBytes);
+    // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
+    // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
+    bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
+                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
+    int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
+    animelogon::web::Playing playing_;  // what plays, as web wallpapers' previews are told it
+    // LockFor's session, what it was made for, and when it was last asked for and last given data:
+    // let go when the preview closes, or once nothing has asked for it in a while.
+    std::unique_ptr<LockSession> lock_;
+    std::wstring lockKey_;
+    ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;
+    // The account picture the lock-screen preview shows (LockData), and the file it was read from.
+    userpictures::Stamp accountStamp_;
+    animelogon::data::Picture accountPicture_;
+    // The machine and its network as the lock-screen preview's theme reads them (LockReads), what of
+    // that has been read (data::Part bits: kMachinePart, kBootPart, kNetworkPart), and when LockData
+    // was last asked for: let go once nothing has asked for half a minute.
+    std::unique_ptr<MachineFeed> machineFeed_;
+    bool readsMachine_ = false, readsNetwork_ = false, readsBoot_ = false;
+    unsigned machineKnown_ = 0;
+    ULONGLONG lockAsked_ = 0;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
     // writes only the atomics and, before it says it is done, importResults_.
@@ -246,6 +509,19 @@ private:
     std::atomic<int> importPermille_{0};
     std::atomic<int> importIndex_{0};
     std::vector<ImportJob> importJobs_;
+    // Plugins staged and checked, waiting for the person to confirm the warning (InstallPlugins).
+    struct PendingPlugin {
+        std::wstring dir;       // its staging directory, kept until it is installed or dropped
+        staging::Result result;
+        std::wstring previous;  // the version it replaces; empty for a new install
+    };
+    std::vector<PendingPlugin> pendingPlugins_;
+    // Waiting for the person to confirm what the components it brings can do: a component staged on
+    // its own (`dir` not empty), or the themes of importJobs_ (`themes`).
+    PendingComponent pendingComponent_;
+    bool pendingThemes_ = false;
+    bool pendingAlone_ = false;  // brought in alone, as the one file of its import
+    std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any
     std::vector<staging::Result> importResults_;
     bool importWallpaper_ = false;
     bool askingToClose_ = false;  // CloseCancels's question is up
@@ -258,6 +534,21 @@ private:
     std::atomic<bool> exportCancel_{false};
     std::atomic<bool> exportOk_{false};
     std::wstring exportPath_, exportError_;
+    // A theme's preview being made (ExportPreview): the worker writes only the atomics and, before it
+    // says it is done, previewMade_.
+    static constexpr UINT kPreviewProgress = WM_APP + 30, kPreviewDone = WM_APP + 31;
+    std::thread previewer_;
+    bool previewing_ = false;
+    std::atomic<int> previewPermille_{0};
+    std::wstring previewName_, previewFolder_, previewCover_, previewClip_;
+    themepreview::Made previewMade_;
+
+    // The diagnostics, written on `diagnoser_`. The worker writes only diagnosticsOk_ and
+    // diagnosticsError_ before it says it is done; diagnosticsPath_ is the file last written.
+    std::thread diagnoser_;
+    std::atomic<bool> diagnosing_{false};
+    std::atomic<bool> diagnosticsOk_{false};
+    std::wstring diagnosticsPath_, diagnosticsError_;
 
     // Wallpaper Engine's folders, each mapped to a host name before the page loads (WebView2
     // applies a mapping only to pages loaded after it is made), and the last look in them; the
@@ -270,6 +561,8 @@ private:
     // The Steam Workshop. `steam_` is there only in the Steam edition; the helper runs once the
     // page first asks about the Workshop.
     std::unique_ptr<steam::Client> steam_;
+    // The components' stores the previews draw with (host_feed.cpp).
+    feeddata::Cache feedCache_;
     std::map<long long, SteamRequest> steamWaiting_;
     std::wstring steamState_;                     // the last status: ok, not_running...
     bool steamItemsAsked_ = false, steamItemsAgain_ = false;

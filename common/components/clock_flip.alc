@@ -1,0 +1,579 @@
+<meta format="2" lang="zh-CN" description="以翻页卡片显示时间，可选每位数字一张或每组两位一张。" name="翻页时钟" author="AnimeLogon" category="time"/>
+<!-- The time on flip cards: a card for each figure of the hours and the minutes (or one card for each
+     pair), the seconds on two more cards when they are switched on, always two figures each. The hour
+     is as the clock settings say: Time.text, which they format, begins with it, 12- or 24-hour; while
+     the clock is 12-hour and shows AM/PM, its marker stands small in the bottom right corner of the
+     hours' last card. A thin slit runs across the middle of each card. When a figure changes, its
+     card flips: the upper half of the old figure folds down about the slit and the lower half of the
+     new one comes down after it; or the old figure fades into the new one; or it changes at once.
+     The time is all it needs, so it always shows, and the start-up screen shows the same.
+
+     How a card flips, with only what moves cheaply: each half of a card is a block of its own, cut to
+     its half by its own overflow, and a flip is a CSS transition of the halves' scale (about the
+     slit) and opacity, nothing else. A half that has flipped is left folded over (scale 1 -1) and
+     transparent rather than squashed to nothing, as an element at rest at no size could not be drawn
+     apart from the panel. Each card keeps three sets of halves, which take turns from one minute (or
+     second) to the next: the set whose turn it is flips, from the figure before to the figure now;
+     the set whose turn is next shows the new upper half behind it; the set that flipped last shows
+     the old lower half until the new one covers it. A transition plays only for a change after the
+     component first shows, so the clock does not flip as the lock screen comes up, and the theme
+     page's still pictures show the time as it is. A card whose figure has not changed swaps its sets
+     at once, with nothing to see. The figure before is the one a minute (or a second) ago, worked
+     out from the time.
+
+     AnimeLogon's own flip clock, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在卡片下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="seconds" label="秒" detail="显示秒时组件每秒更新一次。" default="false"/>
+    <toggle id="ampm" label="上午/下午" detail="时钟为 12 小时制且显示上午/下午时，显示在小时卡片的右下角。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="cards" label="卡片" detail="每张卡片显示一位数字，或显示小时、分钟、秒的两位数字。" default="digit">
+      <option value="digit" label="每位数字一张"/>
+      <option value="group" label="每组两位一张"/>
+    </choice>
+    <number id="gap" label="组间距" detail="小时、分钟与秒各组卡片之间的距离，相对于组件大小。" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+  </group>
+
+  <group id="change" label="切换动画">
+    <choice id="effect" label="效果" detail="数字变化时的过渡效果。" default="flip">
+      <option value="flip" label="翻页"/>
+      <option value="fade" label="交叉淡化"/>
+      <option value="none" label="无"/>
+    </choice>
+    <number id="duration" label="时长" default="0.6" min="0.2" max="0.9" step="0.05" unit="seconds"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="card" label="卡片">
+      <color id="color" label="颜色" default="#14161C"/>
+      <number id="opacity" label="不透明度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="blur" label="模糊" detail="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0.32" min="0" max="1" step="0.01" unit="em" zero="none"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.14" min="0" max="1" step="0.005" unit="em"/>
+      <number id="width" label="宽度" detail="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。" default="0.8" min="0.2" max="4" step="0.01" unit="em"/>
+      <number id="height" label="高度" detail="相对于组件大小。" default="1.14" min="0.2" max="4" step="0.01" unit="em"/>
+      <number id="gap" label="间隙" detail="同一组内卡片之间的距离，相对于组件大小。" default="0.05" min="0" max="1" step="0.005" unit="em"/>
+      <number id="slit" label="缝隙宽度" detail="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。" default="0.014" min="0" max="0.1" step="0.001" unit="em" zero="none"/>
+      <color id="slit_color" label="缝隙颜色" default="#000000"/>
+      <number id="slit_opacity" label="缝隙不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="digits" label="数字">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="3" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="每组两位一张时两位数字之间的字距，相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="数字在卡片中上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="ampm" label="上午/下午" toggle={Settings.content.ampm}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.14" min="0.03" max="1" step="0.005" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.04" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.02" opacity="0.4" y="0.01"/>
+    <shadow id="halo" label="外围阴影" blur="0.16" opacity="0" y="0.03"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.33" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="卡片到底板左右边缘的距离，相对于组件大小。" default="0.21" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="卡片到底板上下边缘的距离，相对于组件大小。" default="0.19" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.38" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- The hour as the clock shows it: the number Time.text begins with ("9:08" or "21:08"), which is 12-
+     or 24-hour as the clock settings say. The clock is 12-hour when it shows AM/PM or its hour is not
+     the day's; at one in the morning a 12-hour clock that hides AM/PM looks 24-hour, and its hours
+     change from what a 24-hour clock showed a minute before (00, not 12). -->
+{@const h24 = Time.hour or 0}
+{@const m = Time.minute or 0}
+{@const text = Time.text or ""}
+{@const hour = tonumber(sub(text, 1, 2)) or tonumber(sub(text, 1, 1)) or h24}
+{@const twelve = (Time.ampm or '') ~= '' or hour ~= h24}
+<!-- A minute ago: the hour before only on the hour, 12 before 1 on a 12-hour clock. Time.second is read
+     only with the seconds switched on, so only then is the component worked out every second. -->
+{@const lastHour = m ~= 0 and hour or twelve and (hour == 1 and 12 or hour - 1) or (hour + 23) % 24}
+{@const s = Settings.content.seconds and (Time.second or 0) or 0}
+{@const hh = string.format("%02d", hour)}
+{@const mm = string.format("%02d", m)}
+{@const ss = string.format("%02d", s)}
+{@const was = {h = string.format("%02d", lastHour), m = string.format("%02d", (m + 59) % 60), s = string.format("%02d", (s + 59) % 60)}}
+<!-- The cards, by group: each with its figures now and a tick ago, and whose turn it is to flip: the
+     minute, or the second, counted round three sets (a day holds a whole number of threes of each). -->
+{@const digit = Settings.layout.cards ~= "group"}
+{@const hours = digit and {{text = sub(hh, 1, 1), was = sub(was.h, 1, 1), turn = m % 3}, {text = sub(hh, 2, 2), was = sub(was.h, 2, 2), turn = m % 3, ampm = true}}
+                     or {{text = hh, was = was.h, turn = m % 3, ampm = true}}}
+{@const minutes = digit and {{text = sub(mm, 1, 1), was = sub(was.m, 1, 1), turn = m % 3}, {text = sub(mm, 2, 2), was = sub(was.m, 2, 2), turn = m % 3}}
+                       or {{text = mm, was = was.m, turn = m % 3}}}
+{@const seconds = digit and {{text = sub(ss, 1, 1), was = sub(was.s, 1, 1), turn = s % 3}, {text = sub(ss, 2, 2), was = sub(was.s, 2, 2), turn = s % 3}}
+                       or {{text = ss, was = was.s, turn = s % 3}}}
+{@const groups = Settings.content.seconds and {hours, minutes, seconds} or {hours, minutes}}
+{@const ampm = Settings.content.ampm and (Time.ampm or '') ~= '' and Time.ampm or nil}
+<!-- How a figure changes: a flip turns the halves about the slit over the duration, easing as a card
+     turning evenly looks from the front, and swaps which half shows when it stands edge on, half way;
+     the set that flipped last hides its old lower half once the new one has come down over it. -->
+{@const effect = Settings.change.effect}
+{@const D = Settings.change.duration}
+{@const turning = 'scale ' .. D .. 's cubic-bezier(0.37, 0, 0.63, 1), opacity 0.001s linear ' .. D / 2 .. 's'}
+{@const hiding = 'opacity 0.001s linear ' .. D .. 's'}
+
+<div anchor="top"
+     size="8"
+     margin="7"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --w: {digit and Settings.card.width or Settings.card.width * 2}rem; --h: {Settings.card.height}rem; --r: {Settings.card.radius}rem; --card: color-mix(in srgb, {(cardInk and Settings.card.color == Settings.color and cardInk or Settings.card.color)} {round(Settings.card.opacity * 100)}%, transparent); --slit: {Settings.card.slit}rem; --slit-color: color-mix(in srgb, {(cardInk and Settings.card.slit_color == Settings.color and cardInk or Settings.card.slit_color)} {round(Settings.card.slit_opacity * 100)}%, transparent); --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+  {#each groups as group, g}
+    <div class="group" style="margin-left: {g > 1 and Settings.layout.gap or 0}rem">
+      {#each group as card, c}
+        {@const moving = effect == "flip" and card.text ~= card.was}
+        <div class="card" class:whole={effect ~= "flip"} class:glassy={Settings.card.blur > 0} style:backdrop-filter={Settings.card.blur > 0 and ('blur(' .. Settings.card.blur / 2 .. 'rem) saturate(1.6)') or nil} style="margin-left: {c > 1 and Settings.card.gap or 0}rem">
+          {#if effect == "flip"}
+            <!-- Three sets of halves, each taking a role by whose turn it is: 0 flips now (its upper
+                 half the old figure folding away, its lower half the new figure coming down), 1 is
+                 next (its upper half the new figure, shown), 2 flipped last (its lower half the old
+                 figure, shown until covered, then hidden). Folded over, a half is transparent. -->
+            {#each {0, 1, 2} as k}
+              {@const role = (k - card.turn) % 3}
+              <div class="half top" style="scale: 1 {role == 1 and 1 or -1}; opacity: {role == 1 and 1 or 0}; z-index: {3 - role}"
+                   style:transition={moving and role == 0 and turning or nil}>
+                <div class="face">
+                  <span class="text" style:font-family={Settings.digits.font ~= '' and ('"' .. Settings.digits.font .. '"') or nil}
+                    style="font-weight: {Settings.digits.weight}; font-size: {Settings.digits.size}rem; color: {(cardInk and Settings.digits.color == Settings.color and cardInk or Settings.digits.color)}; opacity: {Settings.digits.opacity}; letter-spacing: {Settings.digits.tracking}em; top: {-Settings.digits.rise}rem; font-variant-numeric: {Settings.digits.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.digits.style}">{role == 1 and card.text or card.was}</span>
+                </div>
+              </div>
+              <div class="half bottom" style="scale: 1 {role == 1 and -1 or 1}; opacity: {role == 0 and 1 or 0}; z-index: {3 - role}"
+                   style:transition={moving and (role == 0 and turning or role == 2 and hiding) or nil}>
+                <div class="face">
+                  <span class="text" style:font-family={Settings.digits.font ~= '' and ('"' .. Settings.digits.font .. '"') or nil}
+                    style="font-weight: {Settings.digits.weight}; font-size: {Settings.digits.size}rem; color: {(cardInk and Settings.digits.color == Settings.color and cardInk or Settings.digits.color)}; opacity: {Settings.digits.opacity}; letter-spacing: {Settings.digits.tracking}em; top: {-Settings.digits.rise}rem; font-variant-numeric: {Settings.digits.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.digits.style}">{role == 2 and card.was or card.text}</span>
+                </div>
+              </div>
+            {/each}
+          {:else}
+            <!-- The whole figure on the card; fading, a new figure comes in as the old one goes out. -->
+            {#key effect == "fade" and card.text or ""}
+              <div class="face" in:fade={{ duration = effect == "fade" and D or 0 }} out:fade={{ duration = effect == "fade" and D or 0 }}>
+                <span class="text" style:font-family={Settings.digits.font ~= '' and ('"' .. Settings.digits.font .. '"') or nil}
+                  style="font-weight: {Settings.digits.weight}; font-size: {Settings.digits.size}rem; color: {(cardInk and Settings.digits.color == Settings.color and cardInk or Settings.digits.color)}; opacity: {Settings.digits.opacity}; letter-spacing: {Settings.digits.tracking}em; top: {-Settings.digits.rise}rem; font-variant-numeric: {Settings.digits.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.digits.style}">{card.text}</span>
+              </div>
+            {/key}
+          {/if}
+          {#if Settings.card.slit > 0}
+            <span class="slit"></span>
+          {/if}
+          {#if card.ampm and ampm}
+            <span class="text ampm" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+              style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {(cardInk and Settings.ampm.color == Settings.color and cardInk or Settings.ampm.color)}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}">{ampm}</span>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/each}
+</div>
+
+<style>
+  /* The groups in a row, the cards of each in a row, all on one middle line. */
+  .panel { display: flex; flex-direction: row; align-items: center; }
+  .group { display: flex; flex-direction: row; }
+  /* A card: the box its halves, its slit and its AM/PM are placed in. Without a flip it is one piece,
+     the card's colour its own background. */
+  .card { position: relative; flex: none; width: var(--w); height: var(--h); border-radius: var(--r); }
+  .card.whole { background: var(--card); }
+  /* A half: the card's colour, cut to the upper or the lower half of the card by its own overflow,
+     turning about the slit. */
+  .half { position: absolute; left: 0; width: 100%; height: calc(var(--h) / 2); overflow: hidden; background: var(--card); }
+  .half.top { top: 0; border-radius: var(--r) var(--r) 0 0; transform-origin: 50% 100%; }
+  .half.bottom { top: calc(var(--h) / 2); border-radius: 0 0 var(--r) var(--r); transform-origin: 50% 0; }
+  /* The figure, centred on the whole card: a lower half holds it half a card higher, so that its
+     lower half shows. */
+  .face { position: absolute; left: 0; top: 0; width: 100%; height: var(--h); display: flex; align-items: center; justify-content: center; }
+  .half.bottom > .face { top: calc(var(--h) / -2); }
+  /* Each text is a box of its own style, from the top of its capitals to its baseline, as its ink is. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* The slit across the middle, over the halves. */
+  .slit { position: absolute; z-index: 4; left: 0; width: 100%; top: calc(var(--h) / 2 - var(--slit) / 2); height: var(--slit); background: var(--slit-color); }
+  /* AM/PM in the bottom right corner, over the halves. */
+  .ampm { position: absolute; z-index: 5; right: 0.55em; bottom: 0.5em; }
+
+  /* The shade: a soft glow fading out past the cards, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-30% - 0.4rem) calc(-12% - 0.4rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+  /* A card that blurs what is under it: a light edge and a soft shadow, as glass has. */
+  .card.glassy { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.06rem 0.3rem color-mix(in srgb, #000000 30%, transparent); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="以翻页卡片显示时间，可选每位数字一张或每组两位一张。">Shows the time on flip cards, one per digit or one per pair of digits.</string>
+  <string key="翻页时钟">Flip clock</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在卡片下方显示半透明底板，提高在浅色壁纸上的可读性。">Shows a translucent plate behind the cards for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="秒">Seconds</string>
+  <string key="显示秒时组件每秒更新一次。">With seconds shown, the component updates every second.</string>
+  <string key="上午/下午">AM/PM</string>
+  <string key="时钟为 12 小时制且显示上午/下午时，显示在小时卡片的右下角。">When the clock is 12-hour and shows AM/PM, it appears at the lower right of the hour card.</string>
+  <string key="排版">Layout</string>
+  <string key="卡片">Cards</string>
+  <string key="每张卡片显示一位数字，或显示小时、分钟、秒的两位数字。">Each card shows one digit, or the two digits of the hours, minutes and seconds.</string>
+  <string key="每位数字一张">One card per digit</string>
+  <string key="每组两位一张">One card per pair</string>
+  <string key="组间距">Group spacing</string>
+  <string key="小时、分钟与秒各组卡片之间的距离，相对于组件大小。">Distance between the cards of the hours, minutes and seconds, relative to the component's size.</string>
+  <string key="切换动画">Transition animation</string>
+  <string key="效果">Effect</string>
+  <string key="数字变化时的过渡效果。">The transition when a digit changes.</string>
+  <string key="翻页">Flip</string>
+  <string key="交叉淡化">Crossfade</string>
+  <string key="无">None</string>
+  <string key="时长">Duration</string>
+  <string key="不透明度">Opacity</string>
+  <string key="圆角">Corner radius</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="宽度">Width</string>
+  <string key="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。">The card width for each digit; with one card per pair, the card is twice as wide. Relative to the component's size.</string>
+  <string key="高度">Height</string>
+  <string key="间隙">Spacing</string>
+  <string key="同一组内卡片之间的距离，相对于组件大小。">Distance between the cards within a group, relative to the component's size.</string>
+  <string key="缝隙宽度">Slit width</string>
+  <string key="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。">The width of the horizontal slit across the middle of each card; at 0 it is not shown. Relative to the component's size.</string>
+  <string key="缝隙颜色">Slit color</string>
+  <string key="缝隙不透明度">Slit opacity</string>
+  <string key="数字">Digits</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="字距">Letter spacing</string>
+  <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">With one card per pair, the letter spacing between the two digits, relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">How far the digits are raised in the card; a negative value lowers them. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="卡片到底板左右边缘的距离，相对于组件大小。">Space between the cards and the plate's left and right edges, relative to the component's size.</string>
+  <string key="卡片到底板上下边缘的距离，相对于组件大小。">Space between the cards and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the card, like frosted glass; none at 0. Relative to the component's size.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="以翻页卡片显示时间，可选每位数字一张或每组两位一张。">時刻をフリップ カードで表示します。1 桁ごと、または 2 桁ごとにカードを選べます。</string>
+  <string key="翻页时钟">フリップ時計</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在卡片下方显示半透明底板，提高在浅色壁纸上的可读性。">カードの背後に半透明のプレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="秒">秒</string>
+  <string key="显示秒时组件每秒更新一次。">秒を表示すると、コンポーネントは 1 秒ごとに更新されます。</string>
+  <string key="上午/下午">午前/午後</string>
+  <string key="时钟为 12 小时制且显示上午/下午时，显示在小时卡片的右下角。">時計が 12 時間形式で午前/午後を表示する場合、時のカードの右下に表示されます。</string>
+  <string key="排版">レイアウト</string>
+  <string key="卡片">カード</string>
+  <string key="每张卡片显示一位数字，或显示小时、分钟、秒的两位数字。">各カードに数字を 1 桁ずつ表示するか、時・分・秒の 2 桁をまとめて表示します。</string>
+  <string key="每位数字一张">1 桁ごとに 1 枚</string>
+  <string key="每组两位一张">2 桁ごとに 1 枚</string>
+  <string key="组间距">グループの間隔</string>
+  <string key="小时、分钟与秒各组卡片之间的距离，相对于组件大小。">時・分・秒の各カードの間の距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="切换动画">切り替えアニメーション</string>
+  <string key="效果">効果</string>
+  <string key="数字变化时的过渡效果。">数字が変わるときのトランジション効果です。</string>
+  <string key="翻页">フリップ</string>
+  <string key="交叉淡化">クロスフェード</string>
+  <string key="无">なし</string>
+  <string key="时长">継続時間</string>
+  <string key="不透明度">不透明度</string>
+  <string key="圆角">角の丸み</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="宽度">幅</string>
+  <string key="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。">1 桁あたりのカードの幅です。2 桁ごとに 1 枚の場合、カードの幅はその 2 倍になります。コンポーネントのサイズを基準とします。</string>
+  <string key="高度">高さ</string>
+  <string key="间隙">間隔</string>
+  <string key="同一组内卡片之间的距离，相对于组件大小。">同じグループ内のカードの間の距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="缝隙宽度">スリットの幅</string>
+  <string key="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。">各カードの中央を横切るスリットの幅です。0 にすると表示されません。コンポーネントのサイズを基準とします。</string>
+  <string key="缝隙颜色">スリットの色</string>
+  <string key="缝隙不透明度">スリットの不透明度</string>
+  <string key="数字">数字</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="字距">文字間隔</string>
+  <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">2 桁ごとに 1 枚の場合の、2 つの数字の間の文字間隔です。このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">カード内で数字を上に移動する距離です。負の値で下に移動します。コンポーネントのサイズを基準とします。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="卡片到底板左右边缘的距离，相对于组件大小。">カードからプレートの左右端までの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="卡片到底板上下边缘的距离，相对于组件大小。">カードからプレートの上下端までの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">カードの下の画面をすりガラスのようにぼかします。0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="以翻页卡片显示时间，可选每位数字一张或每组两位一张。">以翻頁卡片顯示時間，可選每位數字一張或每組兩位一張。</string>
+  <string key="翻页时钟">翻頁時鐘</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在卡片下方显示半透明底板，提高在浅色壁纸上的可读性。">在卡片下方顯示半透明底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="秒">秒</string>
+  <string key="显示秒时组件每秒更新一次。">顯示秒時元件每秒更新一次。</string>
+  <string key="上午/下午">上午/下午</string>
+  <string key="时钟为 12 小时制且显示上午/下午时，显示在小时卡片的右下角。">時鐘為 12 小時制且顯示上午/下午時，顯示在小時卡片的右下角。</string>
+  <string key="排版">版面配置</string>
+  <string key="卡片">卡片</string>
+  <string key="每张卡片显示一位数字，或显示小时、分钟、秒的两位数字。">每張卡片顯示一位數字，或顯示小時、分鐘、秒的兩位數字。</string>
+  <string key="每位数字一张">每位數字一張</string>
+  <string key="每组两位一张">每組兩位一張</string>
+  <string key="组间距">組間距</string>
+  <string key="小时、分钟与秒各组卡片之间的距离，相对于组件大小。">小時、分鐘與秒各組卡片之間的距離，相對於元件大小。</string>
+  <string key="切换动画">切換動畫</string>
+  <string key="效果">效果</string>
+  <string key="数字变化时的过渡效果。">數字變化時的轉場效果。</string>
+  <string key="翻页">翻頁</string>
+  <string key="交叉淡化">交叉淡化</string>
+  <string key="无">無</string>
+  <string key="时长">持續時間</string>
+  <string key="不透明度">不透明度</string>
+  <string key="圆角">圓角</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="宽度">寬度</string>
+  <string key="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。">每位數字所占的卡片寬度；每組兩位一張時，卡片寬度為其兩倍。相對於元件大小。</string>
+  <string key="高度">高度</string>
+  <string key="间隙">間隙</string>
+  <string key="同一组内卡片之间的距离，相对于组件大小。">同一組內卡片之間的距離，相對於元件大小。</string>
+  <string key="缝隙宽度">縫隙寬度</string>
+  <string key="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。">卡片中間橫向縫隙的寬度；為 0 時不顯示。相對於元件大小。</string>
+  <string key="缝隙颜色">縫隙顏色</string>
+  <string key="缝隙不透明度">縫隙不透明度</string>
+  <string key="数字">數字</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="字距">字元間距</string>
+  <string key="每组两位一张时两位数字之间的字距，相对于本段文字的字号。">每組兩位一張時兩位數字之間的字距，相對於本段文字的字級。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="数字在卡片中上移的距离，负值下移；相对于组件大小。">數字在卡片中上移的距離，負值下移；相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="卡片到底板左右边缘的距离，相对于组件大小。">卡片到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="卡片到底板上下边缘的距离，相对于组件大小。">卡片到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+  <string key="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
+</strings>

@@ -126,11 +126,13 @@
 .switch:disabled { opacity: .4; cursor: default; }
 
 /* --- sliders: a range input; --f is how far along its value is, 0 to 1 --- */
+/* It gives way to the number beside it down to a little more than its thumb, so that a long unit
+   keeps the row inside its column. */
 .slider {
   -webkit-appearance: none;
   appearance: none;
   flex: 1;
-  min-width: 48px;
+  min-width: 20px;
   height: 20px;
   margin: 0;
   background: transparent;
@@ -197,6 +199,8 @@
   line-height: 20px;
 }
 .notice > svg { width: 16px; height: 16px; color: var(--warn); }
+/* Chinese wraps at its punctuation rather than inside a word, where a line still has room. */
+:root:lang(zh) .notice > span { word-break: keep-all; overflow-wrap: anywhere; }
 .notice > .btn { margin-left: auto; }
 
 /* --- progress --- */
@@ -230,3 +234,26 @@
   /* Still: the whole bar, fainter, says it is under way. */
   .progress.indeterminate > i { width: 100%; opacity: .5; animation: none; }
 }
+
+/* The one button that does something that cannot be taken back and puts the computer at risk: the
+   danger colour as its fill (the plugin warning). */
+.btn.primary.danger { background: var(--danger); color: #fff; }
+.btn.primary.danger:hover { background: color-mix(in srgb, var(--danger) 88%, #fff); }
+.btn.primary.danger:active { background: color-mix(in srgb, var(--danger) 88%, #000); }
+
+/* An information icon beside a control (InfoTip): grey, the text colour while pointed at. */
+.infotip {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: help;
+}
+.infotip:hover { background: var(--surface-hover); color: var(--text-1); }
+.infotip svg { width: 16px; height: 16px; }

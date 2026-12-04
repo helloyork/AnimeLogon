@@ -1,8 +1,9 @@
 // The spectra in the settings app's previews, moving with what this computer plays: on the theme
 // page and in the lock-screen preview, a panel that holds a spectrum is drawn here again and again
 // (about thirty times a second, as the page asks) with the logon screen's own renderer, while the
-// still pictures under it leave that panel out. It listens to the default output only while the
-// page keeps asking, and stops a few seconds after it stops.
+// still pictures under it leave that panel out. A web wallpaper's page that listens to what plays
+// hears the same (Heard). It listens to the default output only while the page keeps asking, and
+// stops a few seconds after it stops.
 #pragma once
 
 #include <windows.h>
@@ -33,15 +34,21 @@ public:
                size_t panel, UINT width, UINT height, const animelogon::data::Snapshot &data,
                animelogon::Picture *out, RECT *where);
 
+    // What this computer plays now, as the spectra hear it: asking for it keeps the default output
+    // listened to, as asking for a frame does. Silence until it opens.
+    const animelogon::spectrum::Frame &Heard();
+    // The same sound's latest `count` samples, the left and the right channel apart, and their rate,
+    // for a web wallpaper's page (web::Hearing). False until the output is open: silence.
+    bool Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate);
+
     // Stops listening once no frame has been asked for in a while, and lets go of panels no longer
     // drawn. Called every half second or so.
     void Idle();
 
-    // The panels of `theme`'s visible instances that hold a spectrum, as "<instance>.p<n>".
+    // The panels of `theme`'s visible instances that hold a spectrum, as "<instance>.p<n>": the
+    // still pictures leave them unseen (Pictures::Theme), in their places, and the page lays the
+    // moving ones over them.
     std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme) const;
-    // `theme` with those panels left out of its pictures (made fully transparent), so that the
-    // page can lay the moving ones over them. Their places and sizes stay as they were.
-    animelogon::theme::Theme Without(const animelogon::theme::Theme &theme) const;
 
 private:
     struct Entry {

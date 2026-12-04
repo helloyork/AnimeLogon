@@ -5,11 +5,29 @@
 
 #include <vector>
 
+#include "animelogon/hanforms.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 
 namespace clocktext {
+
+bool ConsoleUserSid(std::wstring *out) {
+    const DWORD session = WTSGetActiveConsoleSessionId();
+    HANDLE token = nullptr;
+    if (session == 0xFFFFFFFF || !WTSQueryUserToken(session, &token)) return false;
+    std::vector<BYTE> user(256);
+    DWORD need = 0;
+    bool ok = GetTokenInformation(token, TokenUser, user.data(), (DWORD)user.size(), &need) != FALSE;
+    CloseHandle(token);
+    if (!ok) return false;
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, &sid)) return false;
+    *out = sid;
+    LocalFree(sid);
+    return true;
+}
+
 namespace {
 
 using animelogon::RegionalFormat;
@@ -30,20 +48,21 @@ bool Usable(const RegionalFormat &f) {
     return IsValidLocaleName(f.locale.c_str()) && !f.shortTime.empty() && !f.longDate.empty();
 }
 
+// The Chinese, Japanese or Korean language first in the language list of the hive HKU\<name>
+// (animelogon::han::ProfileLanguages); empty when there is none or it cannot be read.
+std::wstring FirstCjkOf(const std::wstring &name) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_USERS, name.c_str(), 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return {};
+    const std::wstring forms = animelogon::han::FirstOf(animelogon::han::ProfileLanguages(key));
+    RegCloseKey(key);
+    return forms;
+}
+
 // HKU\<sid>\Control Panel\International of the person signed in at the console.
 bool ConsoleUser(RegionalFormat *f) {
-    const DWORD session = WTSGetActiveConsoleSessionId();
-    HANDLE token = nullptr;
-    if (session == 0xFFFFFFFF || !WTSQueryUserToken(session, &token)) return false;
-    std::vector<BYTE> user(256);
-    DWORD need = 0;
-    bool ok = GetTokenInformation(token, TokenUser, user.data(), (DWORD)user.size(), &need) != FALSE;
-    CloseHandle(token);
-    if (!ok) return false;
-    LPWSTR sid = nullptr;
-    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, &sid)) return false;
-    const std::wstring path = std::wstring(sid) + L"\\Control Panel\\International";
-    LocalFree(sid);
+    std::wstring sid;
+    if (!ConsoleUserSid(&sid)) return false;
+    const std::wstring path = sid + L"\\Control Panel\\International";
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_USERS, path.c_str(), 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) return false;
     f->locale = ReadString(key, L"LocaleName");
@@ -96,6 +115,27 @@ RegionalFormat UserFormat() {
     }
     ALOG(L"clock: %s, %s", f.locale.c_str(), source);
     return f;
+}
+
+std::wstring HanLanguage() {
+    std::wstring sid, forms;
+    const wchar_t *source = L"the signed-in user's languages";
+    if (ConsoleUserSid(&sid)) {
+        forms = FirstCjkOf(sid);
+    } else {
+        source = L"the welcome screen's languages";
+        forms = FirstCjkOf(L".DEFAULT");
+        if (forms.empty()) {
+            source = L"the machine's UI languages";
+            forms = animelogon::han::FirstOf(animelogon::han::SystemLanguages());
+        }
+    }
+    if (forms.empty()) {
+        forms = animelogon::han::kDefault;
+        source = L"no Chinese, Japanese or Korean language listed";
+    }
+    ALOG(L"clock: Han characters in %s forms where the clock's language writes none, from %s", forms.c_str(), source);
+    return forms;
 }
 
 }  // namespace clocktext

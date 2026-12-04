@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/files.h"
+#include "animelogon/music.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
@@ -41,11 +43,21 @@ struct ResolvedTheme {
     std::wstring themeId;  // the theme shown: the one named, or "default" in its place
     std::optional<WallpaperInfo> wallpaper;  // with its file paths; none: nothing behind the components
     Scaling fit = Scaling::Fill;
+    Focus focus;  // what fill keeps in view (placement.h)
     WakeStyle wake = WakeStyle::Fade;
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;  // how bright the wallpaper is drawn
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
+    float crossfade = 0.0f;          // seconds a video wallpaper's loop crossfades over, 0 for a cut
     skin::Values wallpaperValues;
+    // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
+    // `component_input`.
+    bool wallpaperInteractive = false;
+    // A web wallpaper's still the person chose (ThemeOverrides::still): the library file's path, a
+    // canonical bitmap; empty when there is none, it is not a web wallpaper or the file is not one.
+    std::wstring still;
+    // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
+    music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order
     // The displays the components are drawn on. Which display Auto means is the overlay's to find.
     ComponentDisplays componentDisplays = ComponentDisplays::Auto;
@@ -59,6 +71,40 @@ public:
     virtual bool LoadTheme(const std::wstring &id, theme::Theme *theme, std::wstring *why) const = 0;
     virtual bool LoadWallpaper(const std::wstring &id, WallpaperInfo *info, std::wstring *why) const = 0;
     virtual bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const = 0;
+    // Whether a picture the overlay draws into the library (wallpaper.h SceneStillPath) is there,
+    // administrators-only.
+    virtual bool HasPicture(const std::wstring &path) const {
+        (void)path;
+        return false;
+    }
+    // The revision of the room a plugin's engine has queued for a theme's next screen (plugin.h
+    // ReadRoom), which names the still drawn for it. False when it has not said yet.
+    virtual bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {
+        (void)pluginId, (void)themeId, (void)revision;
+        return false;
+    }
+    // A sound file of the library (files.h LoadSound).
+    virtual bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
+        return false;
+    }
+    // A font file of the library (files.h LoadFont).
+    virtual bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
+        return false;
+    }
+    // The pixels of a picture the library keeps for a component's <picture> setting (files.h
+    // LoadPicture).
+    virtual bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
+        (void)id, (void)picture, (void)why;
+        return false;
+    }
+    // Where a still the library keeps is (ThemeOverrides::still): an image (files.h LoadMedia) that is a
+    // canonical bitmap. False for anything else.
+    virtual bool LoadStill(const std::wstring &id, std::wstring *path) const {
+        (void)id, (void)path;
+        return false;
+    }
 };
 const ThemeStore &DiskStore();
 

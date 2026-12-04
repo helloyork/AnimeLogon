@@ -59,16 +59,26 @@ jobs:
           if [ -z "$TAG" ]; then
             TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           fi
+          # Only AnimeLogon's own releases (v*) carry a setup program; alc's (alc-v*, alc-latest)
+          # are published here and on npm, and the GitCode repository holds installers only.
+          case "$TAG" in
+            v*) ;;
+            *)
+              echo "$TAG is not an AnimeLogon release; nothing to copy."
+              echo "go=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
           echo "Copying $TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "go=true" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.release.outputs.go == 'true'
         with:
           sparse-checkout: .github/scripts
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.release.outputs.go == 'true'
         with:
           node-version: "22"

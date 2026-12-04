@@ -1,0 +1,2 @@
+// Redistributed notices travel inside the network process too: it carries the Public Suffix List.
+901 RCDATA "@PROJECT_SOURCE_DIR@/vendor/psl/LICENSE"

@@ -2,7 +2,8 @@
 // on the logon screen, and in the settings app's previews.
 //
 // It takes WASAPI's loopback of a device: the one `device` names when given (the logon screen asks
-// for the signed-in person's own output, AudioSystem::ListeningDevice), otherwise the default
+// for the output its music plays on: the one chosen in the settings while it is there, else the
+// signed-in person's own, AudioSystem::ListeningDevice), otherwise the default
 // output of whoever runs it. A thread keeps the latest second of samples, mixed to one channel, in
 // memory only; nothing is recorded or written. While the device plays nothing Windows hands over
 // no samples at all, and the thread counts that time as silence.
@@ -43,6 +44,10 @@ public:
     // The latest samples, oldest first -- as many as spectrum::Analyzer takes at the device's rate
     // -- and that rate. False until the device is open.
     bool Latest(std::vector<float> *samples, float *rate);
+    // The latest `count` samples of the left and the right channel apart (a mono device's one channel
+    // is both), oldest first, and their rate: what a web wallpaper's page hears (webhost.h Hearing).
+    // False until the device is open.
+    bool Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate);
 
 private:
     struct Shared;

@@ -1,6 +1,7 @@
 // How the logon screen moves: each component panel's way in (enter, enter-delay, enter-duration)
 // and a theme's wake transition (<wake>, theme.<id>.wake and .wake-duration).
 #include "check.h"
+#include "format1_builtins.h"
 
 #include <string>
 
@@ -27,15 +28,15 @@ bool ParsesTheme(const std::string &text, theme::Theme *out = nullptr) {
 
 TEST(PanelsComeInAsTheirComponentSays) {
     // The built-in clock says nothing: a fade over 0.4 s, at once.
-    const skin::Panel &plain = skin::Resolve(skin::Default(), {}).panels[0];
+    const skin::Panel &plain = skin::Resolve(Format1Clock(), {}).panels[0];
     CHECK(plain.enter == skin::Enter::Fade && plain.enterDelay == 0.0f && plain.enterDuration == 0.4f);
     // Adjusted by hand, within range; anything else is ignored.
-    const skin::Panel &p = skin::Resolve(skin::Default(), {{L"p1.enter", L"rise"},
+    const skin::Panel &p = skin::Resolve(Format1Clock(), {{L"p1.enter", L"rise"},
                                                            {L"p1.enter-delay", L"1.5"},
                                                            {L"p1.enter-duration", L"0.8"}})
                                .panels[0];
     CHECK(p.enter == skin::Enter::Rise && p.enterDelay == 1.5f && p.enterDuration == 0.8f);
-    const skin::Panel &bad = skin::Resolve(skin::Default(), {{L"p1.enter", L"spin"},
+    const skin::Panel &bad = skin::Resolve(Format1Clock(), {{L"p1.enter", L"spin"},
                                                              {L"p1.enter-delay", L"11"},
                                                              {L"p1.enter-duration", L"-1"}})
                                  .panels[0];
@@ -43,7 +44,7 @@ TEST(PanelsComeInAsTheirComponentSays) {
     CHECK(skin::IsAdjustmentKey(L"p2.enter") && skin::IsAdjustmentValue(L"p1.enter", L"zoom") &&
           skin::IsAdjustmentValue(L"p1.enter", L"none") && !skin::IsAdjustmentValue(L"p1.enter", L"slide"));
     // The settings app offers all three on every panel.
-    const std::vector<skin::Part> parts = skin::Parts(skin::Default());
+    const std::vector<skin::Part> parts = skin::Parts(Format1Clock());
     int offered = 0;
     for (const skin::Adjustment &a : parts[0].adjustments)
         offered += a.key == L"p1.enter" || a.key == L"p1.enter-delay" || a.key == L"p1.enter-duration";

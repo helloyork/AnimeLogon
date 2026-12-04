@@ -1,12 +1,15 @@
-// The logon screen's audio system. Sources are mixed into one output device; the video's
-// sound track is one source. Everything plays through XAudio2 in the SoundEffects category,
-// the only kind Windows lets through before anybody signs in.
+// The logon screen's audio system: the theme's background music (animelogon/music.h), one track at a
+// time, on one output device -- the wallpaper's sound track, in step with its video, or a music file
+// in its own time. Everything plays through XAudio2 in the SoundEffects category, the only kind
+// Windows lets through before anybody signs in.
 #pragma once
 
 #include <windows.h>
 #include <xaudio2.h>
 
 #include <atomic>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,23 +31,64 @@ public:
     void Open(const animelogon::AudioSettings &settings);
     void Close();
     bool ready() const { return engine_ != nullptr; }
+    // Whether a track is playing or fading out, or waiting for the output to open.
+    bool Sounding() const { return track_ != nullptr || wantPlay_; }
+    // The same, short of fading out.
+    bool Playing() const { return wantPlay_ || (track_ && !TrackStopping()); }
 
-    // Loops a 48 kHz, 16-bit stereo WAV file from `position` seconds, fading in, every
-    // `loopSeconds` -- the video's own length, so the two stay together (soundloop.h); 0 for the
-    // file's own length. Before the
-    // output is open it is only remembered, and starts once it is from where the picture is then
-    // (Tick). While other programs make sound and the settings say video_audio_yield, it plays
-    // muted, and comes back once they have been quiet for a few seconds; a program that only
-    // repeats it, listening to the output, does not count (soundyield.h).
-    bool PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds);
+    // Loops the video's sound track, a 48 kHz, 16-bit stereo WAV file, from `position` seconds,
+    // fading in, every `loopSeconds` -- the video's own length, so the two stay together
+    // (soundloop.h); 0 for the file's own length. With `crossfadeSeconds` the start of each time
+    // round is mixed over the end of the one before, as the video blends its frames (looping.h);
+    // given the video's crossfade, the two meet at every seam together. The video then follows its
+    // clock (TrackClock).
+    // Before the output is open it is only remembered, and starts once it is from where the picture
+    // is then (Tick). While other programs make sound and the settings say video_audio_yield, it
+    // plays muted, and comes back once they have been quiet for a few seconds; a program that only
+    // repeats it, listening to the output, does not count (soundyield.h). `volume` is the theme's
+    // own for its music, 0..1, under the music's volume in the settings.
+    bool PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
+                        double crossfadeSeconds, float volume);
+    // Loops a music file of the same form from its start, at its own length, crossfading at each
+    // seam over `crossfadeSeconds` (0 for a cut, at most a third of the file), fading in, as the
+    // video's sound track plays but in its own time: nothing follows its clock. Before the output is
+    // open it is only remembered, and starts from its start once it is.
+    bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume);
+    // A web wallpaper's sound as its page makes it (overlay/src/webwalls.h), played as the wallpaper's
+    // sound track is -- the theme's volume, the music's in the settings, muted while other programs
+    // make sound, faded in and out -- but in its own time: `pull` hands over what the page has played
+    // since it was last asked, interleaved stereo float at 48 kHz, at most `frames`. Nothing follows
+    // its clock. Before the output is open it is only remembered.
+    using Pull = std::function<size_t(float *out, size_t frames)>;
+    bool PlayStream(Pull pull, float fadeInSeconds, float volume);
     void FadeOut(float seconds);
     void Pause();
     void Resume();
+    // The display is dark (or lit again): the engine stops, so that no stream stays open on the
+    // output device -- Windows counts an open one as sound in use, which keeps the machine from
+    // sleeping -- and starts again as it lights.
+    void SetDark(bool dark);
+    // How loud the music is for as long as the screen is up, 0..1 of what the theme and the settings
+    // give it (a component's wallpaper.volume): whatever plays now or starts later. 1 until set.
+    void SetLevel(float level);
+    float level() const { return level_; }
 
-    // Seconds of the video track played since it started (its own clock), if playing.
+    // A component's short sound (alc::SoundFile: a 48 kHz 16-bit stereo WAV of at most
+    // alc::kMaxSoundSeconds), played once over whatever music plays, at `volume` (0..1) under the
+    // components' own volume in the settings. Nothing while the output is not open or the settings
+    // keep components quiet (EffectsOn); at most kMaxEffects at once, and the same sound not again
+    // within kEffectGapMs of its start. False when it does not play.
+    bool PlayEffect(const std::wstring &wavPath, float volume);
+    // Whether components' sounds are heard at all with these settings (component_audio).
+    bool EffectsOn() const;
+    static constexpr size_t kMaxEffects = 4;
+    static constexpr ULONGLONG kEffectGapMs = 80;
+
+    // Seconds of the video's sound track played since it started (its own clock), if it plays. A
+    // music file has no clock the picture follows.
     bool TrackClock(double *seconds) const;
-    // What the video track is playing now: its last count samples, mixed to one channel and as
-    // loud as they reach the device, and their rate. False when no track is playing. Before anybody
+    // What the music is playing now: its last count samples, mixed to one channel and as loud as
+    // they reach the device, and their rate. False when no track is playing. Before anybody
     // has signed in, Windows lets this sound through to the speakers but hands a loopback only
     // silence, so the spectrum reads it from here (overlay.cpp).
     bool Recent(std::vector<float> *mono, size_t count, float *rate);
@@ -59,11 +103,15 @@ public:
     // last sign-in; empty for the system's default. What a spectrum listens to (animelogon/audiocapture.h).
     // Needs COM.
     static std::wstring ListeningDevice();
+    // The same, but the output device chosen in the settings (`audio_device`) while it is there:
+    // where the lock screen's own music plays, so that what is heard is what plays.
+    static std::wstring ListeningDevice(const std::wstring &chosen);
 
 private:
     struct Track;
     struct Watch;
     void Opened(double pictureClock);
+    bool TrackStopping() const;
 
     animelogon::AudioSettings settings_;
     struct Pending;
@@ -73,10 +121,20 @@ private:
     IXAudio2MasteringVoice *master_ = nullptr;
     std::unique_ptr<Track> track_;
     std::wstring wantTrack_;
-    double wantLoop_ = 0.0;
-    float wantFade_ = 0.0f;
+    double wantLoop_ = 0.0, wantCrossfade_ = 0.0;
+    float wantFade_ = 0.0f, wantVolume_ = 1.0f;
     bool wantPlay_ = false;
+    bool wantFollows_ = true;  // the remembered track is the video's sound track
+    Pull wantStream_;          // the remembered track is a web wallpaper's sound
     bool paused_ = false;  // a track that starts now starts paused
+    bool dark_ = false;    // the display is dark: the engine is stopped (SetDark)
+    float level_ = 1.0f;   // SetLevel
+    // The components' sounds playing, the samples of those played lately by file, and when each file
+    // last started.
+    struct Effect;
+    std::vector<std::unique_ptr<Effect>> effects_;
+    std::map<std::wstring, std::shared_ptr<const std::vector<uint8_t>>> effectSamples_;
+    std::map<std::wstring, ULONGLONG> effectStarted_;
     // Other programs' sound on the device (video_audio_yield), watched by the opening thread, and
     // when the track gives way to it (soundyield.h).
     std::shared_ptr<Watch> watch_;

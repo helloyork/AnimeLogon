@@ -1,7 +1,9 @@
 // animelogon.exe: the settings app. Runs as the user; whatever needs administrator rights runs in
-// a short elevated child of itself, with the command line commit.h describes. With --agent it is
+// an elevated child of itself, with the command line commit.h describes, which the window starts on
+// the first prompt and keeps until it closes. With --agent it is
 // instead the service's agent in the signed-in person's session (agent.h); with --tray, the icon
-// in the notification area (tray.h). The settings app's own arguments are in arguments.h.
+// in the notification area (tray.h); with call or listen, a namespace's command line
+// (callcli.h). The settings app's own arguments are in arguments.h.
 
 #include <windows.h>
 #include <shellapi.h>
@@ -20,7 +22,13 @@
 #include "arguments.h"
 #include "commit.h"
 #include "host.h"
+#include "lockscreen.h"
+#include "callcli.h"
+#include "staging.h"
+#include "themepreview.h"
 #include "tray.h"
+#include "transcode.h"
+#include "webpreview.h"
 
 using namespace animelogon;
 
@@ -67,12 +75,26 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     const std::vector<std::wstring> args = argv ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>();
     if (argv) LocalFree(argv);
 
+    // A video being converted for the window, in a process of its own (transcode.h).
+    if (!args.empty() && args[0] == transcode::kChildSwitch)
+        return transcode::RunChild(std::vector<std::wstring>(args.begin() + 1, args.end()));
+    // A theme's preview being made for the window, in a process of its own (themepreview.h).
+    if (!args.empty() && args[0] == app::themepreview::kChildSwitch)
+        return app::themepreview::RunChild(std::vector<std::wstring>(args.begin() + 1, args.end()));
+
     app::Arguments a;
     switch (app::ReadArguments(args, &a)) {
     case app::Role::Agent:
         return app::RunAgent();
+    case app::Role::RestoreLockScreen:
+        // Started by the service in the person's own session, as AnimeLogon is switched off or removed.
+        if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\agent.log");
+        return app::lockscreen::Restore() ? 0 : 1;
     case app::Role::Helper:
         return commit::Run(args);
+    case app::Role::Command:
+        // A namespace's command line, from any program in the person's session (callcli.h).
+        return app::callcli::Run(a.command, a.sandbox ? a.dir : std::wstring());
     case app::Role::Unrecognized:
         i18n::Use(i18n::Preferred());
         MessageBoxW(nullptr, i18n::Tr("app.error.args").c_str(), L"AnimeLogon", MB_OK | MB_ICONWARNING);
@@ -88,6 +110,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     if (!a.open.empty()) a.open = FullPath(a.open);
 
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    // The window this one takes over from closes as it starts it; this one comes up once it is gone.
+    if (a.after) {
+        if (HANDLE before = OpenProcess(SYNCHRONIZE, FALSE, a.after)) {
+            WaitForSingleObject(before, 15000);
+            CloseHandle(before);
+        }
+    }
     instance::Guard only;
     if (only.Acquire(a.sandbox ? paths::SandboxMutex() : L"Local\\AnimeLogon.App") == instance::Result::AlreadyRunning) {
         // The window already open shows what was asked, or imports the file, instead of a second one.
@@ -109,6 +138,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     }
     // The window's own log, beside its import directories.
     if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\app.log");
+    staging::ConvertVideosApart();
+    app::WebPreview::ForgetRemoved();
 
     int code = 1;
     {

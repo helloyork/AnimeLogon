@@ -20,6 +20,7 @@
 #include "animelogon/wallpaper.h"
 
 #include "commit.h"
+#include "format1_builtins.h"
 #include "json.h"
 #include "scratch.h"
 #include "steam_client.h"
@@ -91,7 +92,7 @@ std::wstring StagePackage(const std::wstring &scratch, uint8_t picture, const st
 
 // The clock under another name: a component of its own.
 std::string Component(const std::string &name) {
-    std::string text = skin::DefaultText();
+    std::string text = ToUtf8(kFormat1Clock);
     const std::string from = u8"name=\"时钟\"";
     text.replace(text.find(from), from.size(), "name=\"" + name + "\"");
     return text;

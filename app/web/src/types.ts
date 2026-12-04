@@ -20,18 +20,39 @@ export interface Environment {
   // Other programs that draw the logon screen; switching AnimeLogon on switches them off.
   others: { name: string; on: boolean }[];
   version: string;     // this program's version, as its version resource gives it
+  // Whether a newer version is out (app/src/updates.h): `off` when the person turned the check off;
+  // with `newer`, `link` says a place sent its setup program just now, `host` which one.
+  update: { state: 'off' | 'checking' | 'current' | 'newer' | 'failed'; version: string; host: string; link: boolean };
+  scenes: boolean;     // this build takes scene wallpapers, so the settings only they use are shown
+  web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
+  battery: boolean;    // the machine has a battery
+  power: 'mains' | 'battery' | 'saver';  // the frame rate row in force now: energy saver's wins over the battery's
   user: string;        // the name Windows' sign-in screen greets this person by
   accountPicture: boolean;  // they have an account picture, served as `account`
+  // Where the themes, wallpapers and components are (common/include/animelogon/library.h); `away` when
+  // that is a drive of its own that cannot be used just now, so the lock screen shows the default.
+  library: { dir: string; away: boolean };
   wallpaperEngine: boolean; // Wallpaper Engine keeps wallpapers on this computer (app/src/workshop.h)
   steam: boolean;           // the Steam edition, with the Steam Workshop (app/src/host_steam.cpp)
   // The file types each kind of import takes, as extensions without the dot: the ones the file
-  // dialog for that kind lists (app/src/importable.h).
-  importable: Record<ImportKind, string[]>;
+  // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
+  importable: Record<ImportKind, string[]> & { component?: string[] };
   lang: string;        // the language the page is shown in: zh-Hans, zh-Hant, en or ja (i18n.ts)
-  langChoice: string;  // the person's own choice of it, or empty when it follows Windows
+  // The language the list shows as chosen: the person's own, else the one the installer recorded for
+  // the machine (the one in use), or empty when it follows Windows.
+  langChoice: string;
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];
+  // The graphics cards `render_gpu` may name, and the one automatic gives this person now: its name,
+  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows).
+  gpus: { id: string; name: string }[];
+  gpuAuto: string;
+  gpuWindows: 'none' | 'power_saving' | 'high_performance';
+  // The Feed page: locked by an administrator (feed/FeedPage.tsx), and whether this window may open
+  // it anyway (it has an administrator's rights, or is a sandbox's).
+  feedLocked: boolean;
+  elevated: boolean;
 }
 
 // What a file brought in as a new theme can be; the `import` message names one.
@@ -47,13 +68,64 @@ export interface Settings {
   componentDisplays: 'auto' | 'primary' | 'all';
   otherDisplays: 'blur' | 'picture' | 'black';  // what the other displays show from the wake until sign-in
   media: boolean;
+  componentInput: boolean;
+  componentNetwork: boolean;
+  restartSignIn: boolean;
+  keepDisplayOn: 'off' | 'always' | 'plugged_in';  // the display held on while the lock screen shows
+  passwordReturn: number;  // seconds without input on the password screen before the lock screen returns; 0 never
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
+  favorites: string[];  // the installed themes marked as favourites, in the order they were marked
+  // How scenes are drawn (settings.ini render_*): frame rates as a number, `display` or `still`;
+  // video memory in MB, 0 for automatic; particles in percent.
+  // Frame rates as settings.ini writes them: the wallpaper's (fps*) and the components' (componentFps*).
+  render: {
+    quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string;
+    componentFps: string; componentFpsBattery: string; componentFpsSaver: string; videoMemory: number; particles: number;
+    gpu: string;  // `auto`, or a card's id from Environment.gpus (or one this computer does not have just now)
+  };
+  rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };
-  audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean };
+  audio: {
+    enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number;
+    components: boolean; componentsVolume: number;
+  };
 }
 
-export type WallpaperKind = 'scene' | 'video' | 'image' | 'builtin' | 'none' | 'missing';
+// When a list of the rotation moves on: as its period begins, every `minutes`, or after each lock.
+export type RotationTrigger = 'start' | 'interval' | 'lock';
+export type RotationOrder = 'sequential' | 'shuffle';
+
+// A time period with a list of its own (settings.ini rotation_period.<n>): HH:MM on the local clock,
+// an end before the start running into the next day and equal to it a whole day; `days` the days it
+// begins on, bit 0 Monday to bit 6 Sunday.
+export interface RotationPeriod {
+  start: string;
+  end: string;
+  days: number;
+  themes: string[];  // installed themes, in their order
+  trigger: RotationTrigger;
+  minutes: number;
+  order: RotationOrder;
+}
+
+// The themes the lock screen moves through (common/include/animelogon/rotation.h): the main list,
+// which holds whenever no period does, and the periods, the first listed holding where they overlap.
+export interface Rotation {
+  on: boolean;
+  themes: string[];                 // the main list: installed themes, in their order
+  upcoming: string[];               // the themes after the one in use within the list in force, as far as known
+  trigger: RotationTrigger;         // the main list's
+  minutes: number;                  // 5 to 1440
+  order: RotationOrder;
+  next: number;                     // when the list in force moves on by its interval, in ms since 1970; 0 when it is not counting time
+  periods: RotationPeriod[];
+  periodsOn: boolean;               // whether the periods are in force; off they are kept and the main list holds all day
+  active: number;                  // the list that holds the time now: 0 the main list, n periods[n - 1]
+  change: { at: number; list: number; theme: string };  // the next change of list (0 when none), and the theme it brings when known
+}
+
+export type WallpaperKind = 'scene' | 'video' | 'image' | 'plugin' | 'web' | 'builtin' | 'none' | 'missing';
 
 export interface ThemeEntry {
   id: string;
@@ -63,12 +135,20 @@ export interface ThemeEntry {
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
   wallpaperRef: string;
+  // Bound to the plugin it was made for (app/src/library.h PluginOf): not copied or exported, its
+  // wallpaper not changed, and deleting it uninstalls the plugin.
+  plugin: boolean;
   fit: Fit;
+  focus: Focus;             // the point of the wallpaper fill keeps in view
   brightness: number;       // how bright the wallpaper is drawn, 0.1 to 1
   blur: number;             // how much it is blurred, a percentage of the display's height, 0 to 5
+  crossfade: number;        // seconds a video wallpaper's loop crossfades over, 0 for a cut
   wake: Wake;
   wakeSeconds: number;
   sceneStatic: boolean;
+  interactive: boolean;     // a web wallpaper that takes clicks on the logon screen (theme.<id>.wallpaper_interactive)
+  music: string;            // what its lock-screen preview plays (musicUrl's `m`): a file id, "video:<wallpaper>", or ''
+  musicGain: number;        // how loud, 0..1, under the settings' volumes
   summary: string;          // the visible components, or a word saying there are none
   modifications: number;
   revision: number;
@@ -83,13 +163,68 @@ export interface WallpaperEntry {
 
 export interface ComponentEntry {
   id: string;
-  name: string;
+  name: string;         // in the page's language: its own words for it, else AnimeLogon's, else as written
+  // What it is (<meta description>), likewise; '' when its author gave none.
+  description: string;
   author: string;
   builtIn: boolean;
+  // Its place in the default order: a built-in component's rank (the clock 0), -1 for any other.
+  rank: number;
+  // One of the component library's kinds (components.h kComponentCategories), or '' for other.
+  category: string;
+  preview: boolean;     // its author gave a picture of it (<meta preview>)
+  installed: number;    // when it was installed, in milliseconds since 1970; 0 for a built-in one
+  // Where it came from: with AnimeLogon, installed on its own, or with a theme or a plugin's theme,
+  // which `origin` names. A built-in one and one on its own are never deleted with a theme.
+  source: 'builtin' | 'standalone' | 'theme' | 'plugin';
+  origin: string;
+  users: string[];      // the themes that show it
+  // What it can do beyond showing things, as the confirmation before installing lists it.
+  capabilities: { id: string; details: string[] }[];
+}
+
+// An installed plugin (app/src/library.cpp WriteLibrary). Its name, version and author are what it
+// says of itself, which nothing has verified.
+export interface PluginEntry {
+  id: string;
+  name: string;      // in the page's language
+  version: string;
+  author: string;    // empty when it does not say
+  installed: string; // local time, as 2026-11-28T09:30:00
+  bytes: number;
+  themes: string[];  // the theme bound to it, if there is one (app/src/library.h PluginOf)
+  disabled: boolean; // turned off: its program is not started (settings.ini `disabled_plugins`)
+  // How its program last ended on the logon screen, when that was this version (plugin.h Run).
+  run?: { when: string; how: PluginRunEnd; what: string; failures: number };
+}
+export type PluginRunEnd = 'ended' | 'exited' | 'failed' | 'stalled' | 'handover' | 'unresponsive' | 'refused';
+
+// What a plugin about to be installed or updated says of itself, for the warning before it is
+// (app/src/host.cpp InstallPlugins). `previous` is the version it replaces; empty for a new install.
+// What a component coming in can do, as the native side worked it out from it
+// (common/src/capabilities.cpp): its lines, each with what it is about where that varies (the keys
+// it takes).
+export interface ComponentCapabilities {
+  name: string;
+  description: string;  // <meta description>, in the page's language; '' for none
+  items: { id: string; details: string[] }[];
+}
+
+export interface PluginArriving {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  previous: string;
 }
 
 export interface Library {
   current: string;
+  // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
+  // `name` is the file it was imported as, `bytes` its size, `users` the themes that show it.
+  fontFiles: { id: string; family: string; name: string; format: string; bytes: number; users: string[] }[];
+  // The installed plugins, each the wallpaper of its own id (common/include/animelogon/plugin.h).
+  plugins: PluginEntry[];
   settings: Settings;
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];
@@ -97,6 +232,9 @@ export interface Library {
 }
 
 export type Fit = 'fill' | 'fit' | 'stretch';
+// A point of a wallpaper, x and y as fractions of its width and height from its top-left corner:
+// what a fill keeps in view (focus.ts). [0.5, 0.5] is the middle.
+export type Focus = [number, number];
 // How the lock screen gives way to the sign-in screen when woken.
 export type Wake = 'fade' | 'zoom' | 'slide' | 'cut';
 
@@ -108,14 +246,21 @@ export interface Option {
 // A setting of a component (or of a scene wallpaper), changed for the whole of it.
 export interface Setting {
   id: string;
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice';  // colors: "#RRGGBB[AA] P%, ..."
+  // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
+  // sound (a plugin's): a library sound file's id, or empty for the plugin's own; place (a format 2
+  // component's): "lat,lon"
+  // note (a web wallpaper's): words shown among the settings, `label`, with nothing to set; file (a web
+  // wallpaper's): a library file's id for its page, or empty for its own, taking what `accept` says;
+  // picture (a format 2 component's): the id of a picture the library keeps for it, or empty for none
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note' | 'file' | 'picture';
+  accept?: '' | 'image' | 'video';  // a web wallpaper's file setting: a picture, a video or a sound, or any
   label: string;
   detail: string;
   value: string;
   modified: boolean;
   folded?: boolean;   // shown with a part's adjustments rather than with the component's style
   content?: boolean;  // a switch that only shows or hides parts: listed under what the component shows
-  // A switch that turns one value on and off (the clock's backdrop): the slider for that value,
+  // A format 1 switch that turns one value on and off (a backdrop): the slider for that value,
   // shown under the switch while it is in the state `when`. The value is not among the parts.
   strength?: Adjustment & { when: 'on' | 'off' };
   // The one value this setting is all there is to (a spectrum's colours), which is offered here and
@@ -125,6 +270,31 @@ export interface Setting {
   max: number;
   step: number;
   options: Option[];
+  group?: string;     // a scene setting's group in the settings, as the scene names it
+  shown?: boolean;    // false: another of the scene's settings hides it for now
+  // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
+  // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
+  // shows under while the option `whileOption` is chosen, and the setting whose value it takes until
+  // set, by key and as that setting is called.
+  groupId?: string;
+  parent?: string;
+  whileOff?: boolean;
+  whileOption?: string;
+  follows?: string;
+  followsLabel?: string;
+  // A format 2 number's unit as its component declares it, and whether it says None at 0.
+  unit?: 'percent' | 'em' | 'seconds' | 'hz' | 'degrees' | 'times' | 'weight';
+  zeroNone?: boolean;
+  // A plugin's file setting: only the library's files (a font: its font files, not the installed
+  // families); empty is the plugin's own file. A sound's chosen file by name, or missing; a web
+  // wallpaper's file setting's likewise, and a picture setting's, with the picture's size in pixels.
+  files?: boolean;
+  fileName?: string;
+  missing?: boolean;
+  width?: number;
+  height?: number;
+  // A plugin's toggle with a picture (plugin.h <toggle image>): where the window serves it, from ORIGIN.
+  image?: string;
 }
 
 // One value of one part: p1.anchor, p1.l1.t1.size…
@@ -141,12 +311,37 @@ export interface Adjustment {
   options: Option[];
 }
 
-// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1).
+// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1). Or an instance of a plugin's part
+// (plugin.xml <part>), which its program draws and the person places as a panel: with the page it is
+// on, its box's width over its height, `auto` while the program places it itself (its adjustments
+// empty), its own settings (ids `<instance>.<setting>`, written as the wallpaper's), and `removable`
+// when it is one the person added.
 export interface Part {
   key: string;
   label: string;
   modified: boolean;
   adjustments: Adjustment[];
+  page?: ThemePage;
+  aspect?: number;
+  auto?: boolean;
+  settings?: Setting[];
+  removable?: boolean;
+}
+
+// The two pages of a theme: the lock screen, and the sign-in screen after a wake. Only a plugin's
+// theme has anything on the sign-in screen: the parts its program draws there.
+export type ThemePage = 'lock' | 'sign-in';
+
+// A format 2 component's group of settings: a card of its own, or with `properties` a row of the
+// Properties card that opens to a page. A ready-made one (`preset`: animation, shadow, reflection,
+// backdrop) has settings AnimeLogon draws with. `toggle` is the key of the switch its row carries.
+export interface Group {
+  id: string;
+  label: string;
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects';
+  properties: boolean;
+  toggle: string;
+  modified: boolean;
 }
 
 export interface Instance {
@@ -157,12 +352,17 @@ export interface Instance {
   visible: boolean;
   missing: boolean;
   modified: boolean;
+  // Keys of the person's values the component does not take (left from a version that had them, or
+  // out of its range): they change nothing and do not count as modified; resetting it clears them.
+  stale?: string[];
   builtIn: boolean;
   author: string;
   sources: string[];  // what it shows besides the clock: the battery, what is playing, a countdown
+  feed?: boolean;     // a format 2 component that keeps data on the Feed page
   panels?: number;
   settings?: Setting[];
   parts?: Part[];
+  groups?: Group[];
 }
 
 // A scene wallpaper's controls, shaped like an instance so the same panels can show them.
@@ -173,6 +373,24 @@ export interface SceneControls {
   panels: number;
   settings: Setting[];
   parts: Part[];
+  plugin?: boolean;  // the settings of a plugin wallpaper, which are shown as a scene's
+  // A web wallpaper's (its page's properties), and whether the theme lets it take clicks on the logon
+  // screen (theme.<id>.wallpaper_interactive).
+  web?: boolean;
+  interactive?: boolean;
+  chosenStill?: boolean;  // its still is a frame chosen from the preview (theme.<id>.still), not its first
+  // The plugin's parts there is room to add another instance of, by page (Inspector.tsx SignInList).
+  addable?: { part: string; label: string; page: ThemePage }[];
+}
+
+// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini): how many
+// locks in a row, and the last one's time (2026-12-03T09:30:00, or empty) and reason, in English.
+// `stopped` at three: it shows only its still picture until it is tried again.
+export interface WallpaperHealth {
+  failures: number;
+  stopped: boolean;
+  when: string;
+  why: string;
 }
 
 export interface OpenTheme {
@@ -184,17 +402,24 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; scene?: SceneControls };
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
   fit: Fit;
   fitModified: boolean;
+  focus: Focus;
+  focusModified: boolean;
+  ownFocus: Focus;
   ownWallpaper: string;
   ownFit: Fit;
+  plugin: boolean;  // a plugin's own theme (ThemeEntry.plugin)
   brightness: number;
   brightnessModified: boolean;
   ownBrightness: number;
   blur: number;
   blurModified: boolean;
   ownBlur: number;
+  crossfade: number;  // seconds a video wallpaper's loop crossfades over, 0 for a cut
+  crossfadeModified: boolean;
+  ownCrossfade: number;
   wake: Wake;
   wakeModified: boolean;
   wakeSeconds: number;
@@ -203,6 +428,53 @@ export interface OpenTheme {
   ownWakeSeconds: number;
   room: number;       // how many more components fit
   instances: Instance[];
+  greeting: Greeting;
+  music: Music;
+}
+
+// The one sound the lock screen loops while it shows the theme: the user's choice, else the theme's
+// own, else its wallpaper's audio. `chosen` and `own` are 'video', 'none' or a library file id.
+export interface Music {
+  source: 'file' | 'video' | 'none';  // what plays
+  chosen: string;
+  modified: boolean;
+  file: string;         // source 'file': its id
+  label: string;        // source 'file': its name
+  seconds: number;
+  own: string;
+  ownLabel: string;     // the theme's own file, when it has one that is there
+  ownSeconds: number;
+  volume: number;       // 0..1
+  ownVolume: number;
+  volumeModified: boolean;
+  crossfade: number;    // source 'file': seconds its loop crossfades over, 0 for a cut
+  ownCrossfade: number;
+  crossfadeModified: boolean;
+  videoHasSound: boolean;
+  video: string;        // the wallpaper whose audio it is, when it has some
+}
+
+// A sound a theme's greeting plays: one of its scene's own, or a file of the library.
+export interface GreetingSound {
+  ref: string;
+  label: string;
+  seconds: number;
+  scene: boolean;
+}
+
+// The sound played once the person reaches the desktop, after every sign-in and unlock: one of
+// `sounds` at random, never the same twice in a row. Each part follows the scene's suggestion until
+// changed.
+export interface Greeting {
+  on: boolean;
+  onModified: boolean;
+  volume: number;          // 0..1
+  ownVolume: number;
+  volumeModified: boolean;
+  sounds: GreetingSound[];
+  soundsModified: boolean;
+  suggested: boolean;      // the scene suggests sounds of its own
+  offered: GreetingSound[]; // the scene's sounds the greeting does not play
 }
 
 // Where a panel or text landed in the preview, in its pixels.
@@ -218,6 +490,11 @@ export interface Bound {
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
   // line's baseline keep from being the box's edge or middle.
   hold?: number[];
+  // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
+  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
+  // then all it covers.
+  frame?: number[];
+  rotate?: number;
 }
 
 export interface ScreenRect {
@@ -228,18 +505,106 @@ export interface ScreenRect {
   components: boolean;
 }
 
+// A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the
+// picture's pixels (app/src/pictures.h Glass): drawn by the page under a picture of the components
+// alone, over the wallpaper it plays, where the picture's own glass sees nothing (glass.tsx).
+export interface Glass {
+  instance: string;
+  screen: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  rx: number;
+  ry: number;
+  opacity: number;
+  filter: string;  // CSS, its lengths in the picture's pixels
+  rotate?: number;  // degrees clockwise about its middle
+}
+
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[] }
-  | { type: 'toast'; text: string }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
+  | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
+  | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
-  | { type: 'show'; what: 'switch' | 'lock' | 'library' }
+  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components' }
+  | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
+  // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
+  | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
+  // Before a theme whose components show `count` pictures the person chose goes where `purpose` says:
+  // answered with the op `op`, the theme and whether its pictures go with it (`pictures`)
+  | { type: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }
   | ({ type: 'workshop' } & Workshop)
-  | ({ type: 'frame' } & WindowFrame);
+  | ({ type: 'frame' } & WindowFrame)
+  | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)
+  | ({ type: 'feed' } & Feed)
+  | { type: 'feedGate'; opened: boolean }  // answers feedOpen: the page may be shown, or it stays where it was
+  | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
+  // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
+  // component's theme.next or theme.previous shows (empty for none).
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string };
+
+// Where a component's log lines come from: its background script on a lock screen (this person's
+// own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).
+export type LogSide = 'locked' | 'startup' | 'frontend';
+export interface ComponentLog {
+  component: string;
+  logs: { side: LogSide; path: string; lines: string[]; trimmed: boolean; unreadable: boolean }[];
+  // The newest crash or timeout its logs record: when (local time, to the minute), which script, and
+  // why, in the log's own (English) words.
+  crash: { side: LogSide; when: string; why: string } | null;
+  // How many in a row the health files count, and whether that keeps the script from starting until
+  // the component changes.
+  backend: { strikes: number; disabled: boolean };
+  frontend: { strikes: number; disabled: boolean };
+}
+
+// A component's Feed module (common/include/animelogon/alc.h FeedModule): what the person fills in
+// for it, and the rules the value keeps to, which the service checks again.
+export type FeedKind = 'list' | 'text' | 'number' | 'toggle' | 'choice' | 'date' | 'time' | 'place' | 'status' | 'note' | 'secret' | 'host';
+export interface FeedModule {
+  kind: FeedKind;
+  id: string;          // empty for a note
+  label: string;
+  detail: string;
+  text?: string;       // a note's words
+  readonly: boolean;   // the component fills it in; the page only shows it
+  required: boolean;
+  multiline?: boolean; // text
+  length?: number;     // text: the most characters
+  pattern?: string;    // text: what it must match, as JavaScript would read it wrapped in ^(?:...)$
+  items?: number;      // list: the most items
+  fields?: FeedModule[];  // list: each item's fields
+  min?: number; max?: number; step?: number; hasMin?: boolean;  // number
+  from?: string; to?: string;  // date and time: the earliest and latest, or empty
+  options?: Option[];  // choice
+  schemes?: string[];  // host: the schemes it takes, http and/or https
+}
+// What a store holds: a number, words, true or false, a list, a table by key.
+export type FeedValue = string | number | boolean | FeedValue[] | { [key: string]: FeedValue };
+export interface FeedCard {
+  component: string;
+  name: string;
+  author: string;
+  modules: FeedModule[];
+  values: Record<string, FeedValue> | null;  // null: could not be read
+  secrets: string[];  // the ids of its secrets that are filled in; their values never come here
+}
+export interface Feed {
+  locked: boolean;
+  elevated: boolean;
+  available: boolean;  // the service could be asked
+  // Each theme's cards, by its id, in the order of its components; a theme that holds none is not
+  // there. The cards no theme holds are those of other components that have data.
+  themes: Record<string, string[]>;
+  cards: FeedCard[];
+}
 
 // A video wallpaper in Wallpaper Engine. Its files are under `base`, a host name the native side
 // maps to the folder it is in, in the directory `dir`.
@@ -252,6 +617,9 @@ export interface WorkshopItem {
   preview: string;  // a picture, or empty
   bytes: number;
   source: 'workshop' | 'mine';  // downloaded from the Steam Workshop, or made in Wallpaper Engine
+  // A web wallpaper: its whole folder, with no `video` and no size counted, opening `page`.
+  kind: 'video' | 'web';
+  page?: string;
 }
 
 // What a look for Wallpaper Engine's wallpapers found.

@@ -1,0 +1,446 @@
+<!doctype html>
+<!-- The development session's panel (parser/src/dev.cpp): the component's situation, store, Feed modules, namespace,
+     settings, and what its scripts print and do. Talks to the program by chrome.webview messages
+     only; it loads nothing from anywhere. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>alc dev</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f7; --bg2: #ffffff; --bg3: #ececee; --line: #dcdce0; --text: #1b1b1f; --dim: #6b6b74;
+  --accent: #2563eb; --bad: #c42b1c; --warn: #9a6700; --ok: #0f7b0f; --mono: "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1c1f; --bg2: #232327; --bg3: #2c2c31; --line: #3a3a40; --text: #e8e8ea; --dim: #9a9aa3;
+          --accent: #6ea0ff; --bad: #ff8a80; --warn: #e3b341; --ok: #6ccb5f; }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 13px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; border-left: 1px solid var(--line); }
+button, select, input, textarea { font: inherit; color: inherit; }
+button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); cursor: pointer; }
+button:hover { background: var(--bg3); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+select, input[type=text], input[type=number], input[type=date], input[type=time], input[type=password] { height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); min-width: 0; }
+textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); font: 12px/18px var(--mono); resize: vertical; }
+.dim { color: var(--dim); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.bad { color: var(--bad); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+header { padding: 12px 16px 8px; border-bottom: 1px solid var(--line); }
+header .title { font-size: 15px; font-weight: 600; }
+header .sub { font-size: 12px; overflow-wrap: anywhere; }
+.banner { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.check { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; font-size: 12px; }
+.check details { flex: 1; min-width: 0; }
+.check pre { margin: 4px 0 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/16px var(--mono); }
+.screen { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: var(--accent); color: #fff; }
+label.check-label { display: inline-flex; align-items: center; gap: 6px; user-select: none; }
+.status { font-size: 12px; }
+nav { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); }
+nav button { height: 34px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--dim); }
+nav button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane { flex: 1; min-height: 0; display: none; flex-direction: column; }
+.pane.on { display: flex; }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.bar .grow { flex: 1; }
+.scroll { flex: 1; min-height: 0; overflow: auto; }
+.log { padding: 4px 0; font: 12px/18px var(--mono); }
+.ln { display: grid; grid-template-columns: 58px 64px 1fr; gap: 6px; padding: 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ln .t, .ln .s { color: var(--dim); }
+.ln.notable .x { color: var(--dim); }
+.ln.notable.src-screen .x, .ln.notable.src-namespace .x { color: var(--text); }
+.ln .x.fail { color: var(--bad); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 12px; }
+th { position: sticky; top: 0; background: var(--bg); color: var(--dim); font-weight: 600; }
+td.what { font-family: var(--mono); overflow-wrap: anywhere; }
+td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.section { padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.section h3 { margin: 0 0 4px; font-size: 13px; }
+.field { display: flex; flex-direction: column; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.field .head { display: flex; align-items: baseline; gap: 8px; }
+.field .head b { font-weight: 600; }
+.field .now { font: 12px/18px var(--mono); color: var(--dim); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 90px; overflow: auto; }
+.field .err { color: var(--bad); font-size: 12px; }
+.empty { padding: 24px 16px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><span id="name">alc dev</span> <span id="author" class="dim"></span></div>
+  <div class="sub dim" id="folder"></div>
+  <div id="problem" class="banner bad" hidden></div>
+  <div class="check"><span id="checkState" class="dim">parser: not run yet</span><details id="checkMore" hidden><summary class="dim">output</summary><pre id="checkText"></pre></details><button id="checkAgain">Check</button></div>
+</header>
+<section class="screen">
+  <div class="row">
+    <div class="seg" id="identity" role="group" aria-label="Screen">
+      <button data-v="locked">Lock screen</button><button data-v="startup">Start-up screen</button>
+    </div>
+    <label class="check-label"><input type="checkbox" id="down"> Backend down</label>
+    <label class="check-label"><input type="checkbox" id="offline"> Network off</label>
+  </div>
+  <div class="row">
+    <button id="restart" title="The screen comes up again: scripts restarted, crash counts forgotten, the key taken again">Restart</button>
+    <button id="empty" title="Empty the store and the private block, as for a component just installed">Empty store</button>
+    <button id="samples" title="Write the Feed modules' sample values into the store">Sample data</button>
+    <select id="backdrop" aria-label="Backdrop"><option value="dark">Dark backdrop</option><option value="light">Light backdrop</option><option value="picture">Wallpaper</option></select>
+  </div>
+  <div class="status dim" id="status"></div>
+</section>
+<nav role="tablist">
+  <button role="tab" data-tab="log" aria-selected="true">Log</button>
+  <button role="tab" data-tab="records">Calls &amp; requests</button>
+  <button role="tab" data-tab="store">Store</button>
+  <button role="tab" data-tab="feed">Feed</button>
+  <button role="tab" data-tab="namespace">Namespace</button>
+  <button role="tab" data-tab="settings">Settings</button>
+</nav>
+<main>
+  <div class="pane on" id="pane-log">
+    <div class="bar">
+      <select id="logFilter" aria-label="Show">
+        <option value="">Everything</option><option value="print">Script output only</option>
+        <option value="backend">Backend</option><option value="frontend">Frontend</option><option value="network">Network</option>
+        <option value="screen">Screen</option><option value="namespace">Namespace</option><option value="tool">Tool</option>
+      </select>
+      <span class="grow"></span>
+      <button id="clearLog">Clear</button>
+    </div>
+    <div class="scroll" id="logScroll"><div class="log" id="log"></div></div>
+  </div>
+  <div class="pane" id="pane-records">
+    <div class="section" id="netList"></div>
+    <div class="section" id="sourceList" hidden></div>
+    <div class="scroll"><table><thead><tr><th>Time</th><th>What</th><th>Outcome</th><th class="num">Wait</th></tr></thead><tbody id="records"></tbody></table>
+      <div class="empty" id="recordsEmpty">No calls or requests yet.</div></div>
+  </div>
+  <div class="pane" id="pane-store">
+    <div class="bar">
+      <div class="seg" id="block"><button data-v="store" aria-pressed="true">store</button><button data-v="private">private</button></div>
+      <span class="grow dim" id="storeNote"></span>
+      <button id="revert">Revert</button><button id="apply" class="primary">Apply</button>
+    </div>
+    <div class="scroll" style="padding: 12px 16px; display: flex; flex-direction: column;">
+      <textarea id="storeText" spellcheck="false" style="flex: 1; min-height: 240px;"></textarea>
+      <div class="err bad" id="storeErr"></div>
+    </div>
+  </div>
+  <div class="pane" id="pane-feed"><div class="scroll" id="feed"></div></div>
+  <div class="pane" id="pane-namespace"><div class="scroll" id="namespace"></div></div>
+  <div class="pane" id="pane-settings"><div class="scroll" id="settings"></div></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const post = (op, more) => chrome.webview.postMessage(Object.assign({ op }, more || {}));
+const el = (tag, props, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') e.className = v; else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+};
+let comp = null, state = null, blocks = { store: {}, private: {} }, block = 'store', storeDirty = false;
+const logLines = [];
+const records = new Map();
+const pending = {};  // op -> element that shows its error
+
+// --- tabs, the situation ---
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-selected', x === b));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + b.dataset.tab));
+});
+$('identity').querySelectorAll('button').forEach(b => b.onclick = () => post('situation', { locked: b.dataset.v === 'locked' }));
+$('down').onchange = e => post('situation', { backendDown: e.target.checked });
+$('offline').onchange = e => post('situation', { networkOff: e.target.checked });
+$('restart').onclick = () => post('restart');
+$('empty').onclick = () => post('emptyStore');
+$('samples').onclick = () => { pending.samples = $('storeErr'); post('samples'); };
+$('backdrop').onchange = e => post('backdrop', { kind: e.target.value });
+$('checkAgain').onclick = () => post('check');
+$('clearLog').onclick = () => { logLines.length = 0; records.clear(); drawLog(); drawRecords(); post('clearLog'); };
+$('logFilter').onchange = drawLog;
+
+function drawState() {
+  if (!state) return;
+  $('identity').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', (b.dataset.v === 'locked') === state.locked));
+  $('down').checked = state.backendDown;
+  $('offline').checked = state.networkOff;
+  $('backdrop').value = state.backdrop;
+  const bits = [];
+  bits.push(state.locked ? 'Lock screen, signed in as ' + state.user : 'Start-up screen: nobody signed in, no network');
+  if (comp && comp.backend) bits.push('backend ' + (state.backendDown ? 'down (told so)' : state.ready ? 'ready' : 'not ready'));
+  else if (comp) bits.push('no backend');
+  if (comp && comp.frontend) bits.push('frontend script');
+  if (state.keys.length) bits.push('takes ' + state.keys.join(', ') + (state.keySpent ? ' (the key this time is spent)' : ''));
+  if (state.pictures && state.pictures.count)
+    bits.push(state.pictures.count + ' of ' + state.pictures.most + ' pictures kept, ' + Math.round(state.pictures.pixels / 1000) / 1000 + ' of ' +
+              Math.round(state.pictures.mostPixels / 100000) / 10 + ' million pixels');
+  $('status').textContent = bits.join(' · ');
+  drawFeed();
+}
+
+function drawComponent() {
+  $('name').textContent = comp.name || 'alc dev';
+  $('author').textContent = comp.author ? 'by ' + comp.author : '';
+  $('folder').textContent = comp.folder + ' · display ' + comp.display;
+  $('problem').hidden = !comp.problem;
+  $('problem').textContent = comp.problem ? comp.problem + '\nThe last good version stays on the screen; save again to load it.' : '';
+  $('backdrop').querySelector('[value=picture]').disabled = !comp.wallpaper;
+  const net = $('netList');
+  net.replaceChildren(el('h3', { text: 'Network list' }));
+  if (!comp.network || !comp.network.length) net.append(el('div', { class: 'dim', text: 'The component lists no address: every request it makes is refused (blocked).' }));
+  else for (const a of comp.network) net.append(el('div', {}, el('span', { class: 'mono', text: a.url }), el('span', { class: 'dim', text: a.label ? '  ' + a.label : '' })));
+  drawFeed();
+  drawNamespace();
+  drawSettings();
+  drawSources();
+}
+
+// Each <fetch> and how its last try went: when it last succeeded, when it was last tried and why that
+// failed. One that names a setting keeps an entry for each value; this placement's is marked.
+const clock = t => typeof t === 'number' ? new Date(t * 1000).toLocaleTimeString() : 'never';
+function drawSources() {
+  const box = $('sourceList');
+  const list = (comp && comp.sources) || [];
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const every = n => n % 86400 === 0 ? n / 86400 + 'd' : n % 3600 === 0 ? n / 3600 + 'h' : n % 60 === 0 ? n / 60 + 'm' : n + 's';
+  const store = blocks.store && !Array.isArray(blocks.store) ? blocks.store : {};
+  const kids = [el('h3', { text: 'Fetches' })];
+  for (const src of list) {
+    kids.push(el('div', {}, el('b', { text: src.id }), el('span', { class: 'dim', text: '  ' + src.kind + ' · every ' + every(src.every) + (src.keyed ? ' · one entry per setting value' : '') })));
+    kids.push(el('div', { class: 'mono dim', text: src.url }));
+    const kept = store[src.id];
+    const entries = !kept || typeof kept !== 'object' ? [] : src.keyed ? Object.entries(kept) : [['', kept]];
+    if (!entries.length) kids.push(el('div', { class: 'dim', text: 'not fetched yet' }));
+    for (const [key, e] of entries) {
+      if (!e || typeof e !== 'object') continue;
+      const mine = src.keyed && key === src.key;
+      const words = (key ? key + (mine ? ' (this placement)' : '') + ': ' : '') + 'updated ' + clock(e.updated) + ' · checked ' + clock(e.checked);
+      kids.push(el('div', { class: 'mono' }, words, e.error ? el('span', { class: 'bad', text: ' · error: ' + e.error }) : null));
+    }
+    if (src.keyed && src.key && !(kept && kept[src.key])) kids.push(el('div', { class: 'dim', text: 'this placement (' + src.key + ') has no entry yet' }));
+  }
+  box.replaceChildren(...kids);
+}
+
+// --- the log ---
+const shownSource = l => {
+  const f = $('logFilter').value;
+  return !f || (f === 'print' ? !l.notable && (l.source === 'backend' || l.source === 'frontend') : l.source === f);
+};
+function lineEl(l) {
+  const fail = / failure( \(\d+ in a row\))?: /.test(l.text) && l.notable;
+  return el('div', { class: 'ln src-' + l.source + (l.notable ? ' notable' : '') },
+    el('span', { class: 't', text: l.at.toFixed(2) }), el('span', { class: 's', text: l.source }), el('span', { class: 'x' + (fail ? ' fail' : ''), text: l.text }));
+}
+function drawLog() {
+  const box = $('log');
+  box.replaceChildren(...logLines.filter(shownSource).slice(-3000).map(lineEl));
+  $('logScroll').scrollTop = $('logScroll').scrollHeight;
+  drawEvents();
+}
+function addLines(lines) {
+  const scroller = $('logScroll');
+  const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  for (const l of lines) {
+    logLines.push(l);
+    if (shownSource(l)) $('log').append(lineEl(l));
+  }
+  while (logLines.length > 20000) logLines.shift();
+  while ($('log').childElementCount > 3000) $('log').firstElementChild.remove();
+  if (atEnd) scroller.scrollTop = scroller.scrollHeight;
+  if (lines.some(l => l.source === 'namespace')) drawEvents();
+}
+
+// --- calls and requests ---
+const size = n => n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+function drawRecords() {
+  const rows = [...records.values()].sort((a, b) => a.seq - b.seq).slice(-2000);
+  $('records').replaceChildren(...rows.map(r => {
+    const call = r.function !== undefined;
+    const what = call ? 'service.' + r.function + '(' + r.args + ')' + '  — ' + r.from
+      : (r.source ? 'source ' + r.source + ': ' : '') + (r.kind === 'socket' ? 'ws.connect ' : r.method + ' ') + r.url;
+    const waiting = r.ended < 0;
+    let outcome, cls = '';
+    if (waiting) outcome = 'waiting…';
+    else if (call) { outcome = r.ok ? 'ok ' + r.answer : r.answer; cls = r.ok ? 'ok' : 'bad'; }
+    else if (r.outcome === 'ok') {
+      outcome = r.kind === 'socket' ? 'open' : r.status + ' · ' + size(r.bytes) + (r.binary ? ', binary' : '');
+      cls = r.status >= 400 ? 'warn' : 'ok';
+    }
+    else { outcome = (r.outcome === 'blocked' ? 'blocked by the network list' : r.outcome) + (r.detail ? ': ' + r.detail : ''); cls = 'bad'; }
+    const wait = waiting ? '' : Math.round((r.ended - r.started) * 1000) + ' ms';
+    return el('tr', {}, el('td', { class: 'num', text: r.started.toFixed(2) }), el('td', { class: 'what', text: what }), el('td', { class: cls, text: outcome }), el('td', { class: 'num', text: wait }));
+  }));
+  $('recordsEmpty').hidden = rows.length > 0;
+}
+
+// --- the store ---
+$('block').querySelectorAll('button').forEach(b => b.onclick = () => {
+  block = b.dataset.v;
+  $('block').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  storeDirty = false;
+  drawStore();
+});
+$('storeText').oninput = () => { storeDirty = true; $('storeNote').textContent = 'edited, not applied'; };
+$('revert').onclick = () => { storeDirty = false; drawStore(); };
+$('apply').onclick = () => {
+  let value;
+  try { value = JSON.parse($('storeText').value || '{}'); } catch (e) { $('storeErr').textContent = 'Not JSON: ' + e.message; return; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) { $('storeErr').textContent = 'A block is a JSON object of keys.'; return; }
+  pending.store = $('storeErr');
+  post('store', { block, value });
+};
+function drawStore() {
+  $('storeErr').textContent = '';
+  if (storeDirty) { $('storeNote').textContent = 'changed meanwhile; Revert shows it'; return; }
+  const v = blocks[block];
+  $('storeText').value = JSON.stringify(Array.isArray(v) && !v.length ? {} : v, null, 2);
+  $('storeNote').textContent = Object.keys(v || {}).length + ' key(s)';
+}
+
+// --- the Feed modules, as the Feed page fills them in ---
+function current(id) { const s = blocks.store; return s && !Array.isArray(s) && id in s ? s[id] : undefined; }
+function drawFeed() {
+  const box = $('feed');
+  if (!comp) return;
+  if (!comp.feed || !comp.feed.length) { box.replaceChildren(el('div', { class: 'empty', text: 'The component has no Feed modules.' })); return; }
+  // Leave a field that is being typed in alone.
+  if (box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
+  box.replaceChildren(...comp.feed.map(feedField));
+}
+function feedField(m) {
+  if (m.kind === 'note') return el('div', { class: 'field' }, el('div', { class: 'dim', text: m.text }));
+  const err = el('div', { class: 'err' });
+  const now = current(m.id);
+  const head = el('div', { class: 'head' }, el('b', { text: m.label || m.id }), el('span', { class: 'dim mono', text: m.id + ' · ' + m.kind + (m.required ? ' · required' : '') + (m.readonly ? ' · written by the component' : '') }));
+  const write = value => { pending['feed:' + m.id] = err; err.textContent = ''; post('feed', { id: m.id, value }); };
+  const clear = el('button', { text: 'Clear', onclick: () => write(null) });
+  const kids = [head];
+  if (m.detail) kids.push(el('div', { class: 'dim', text: m.detail }));
+  if (m.kind === 'secret') {
+    const filled = state && state.secrets.includes(m.id);
+    const input = el('input', { type: 'password', placeholder: filled ? 'filled in (not shown)' : 'not filled in', autocomplete: 'off' });
+    kids.push(el('div', { class: 'row' }, input,
+      el('button', { text: 'Set', onclick: () => { pending['secret:' + m.id] = err; post('secret', { id: m.id, value: input.value }); input.value = ''; } }),
+      el('button', { text: 'Clear', onclick: () => { pending['secret:' + m.id] = err; post('secret', { id: m.id, value: '' }); } })));
+    kids.push(el('div', { class: 'dim', text: 'Kept in the session\'s own folder (.alc\\dev), encrypted for this account, never in AnimeLogon\'s. The backend reads it as Secret.' + m.id + ':read().' }));
+  } else if (m.kind === 'status' || m.readonly) {
+    kids.push(el('div', { class: 'now', text: now === undefined ? '(not set)' : JSON.stringify(now, null, 1) }));
+  } else if (m.kind === 'toggle') {
+    const box = el('input', { type: 'checkbox', onchange: e => write(e.target.checked) });
+    box.checked = now === true;
+    kids.push(el('div', { class: 'row' }, el('label', { class: 'check-label' }, box, now === undefined ? '(not set)' : String(now)), clear));
+  } else if (m.kind === 'choice') {
+    const sel = el('select', { onchange: e => write(e.target.value) }, el('option', { value: '', text: '(not set)' }), ...m.options.map(o => el('option', { value: o.value, text: o.label || o.value })));
+    sel.value = typeof now === 'string' ? now : '';
+    kids.push(el('div', { class: 'row' }, sel, clear));
+  } else if (m.kind === 'list' || m.kind === 'place') {
+    const area = el('textarea', { rows: 5, spellcheck: 'false' });
+    area.value = now === undefined ? (m.kind === 'list' ? '[]' : '{"lat": 31.23, "lon": 121.47, "name": ""}') : JSON.stringify(now, null, 2);
+    if (m.kind === 'list') kids.push(el('div', { class: 'dim', text: 'A JSON array of items, each with ' + m.fields.map(f => f.id + ' (' + f.kind + ')').join(', ') }));
+    kids.push(area, el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Apply', onclick: () => {
+      try { write(JSON.parse(area.value)); } catch (e) { err.textContent = 'Not JSON: ' + e.message; }
+    } }), clear));
+  } else {
+    const type = m.kind === 'number' ? 'number' : m.kind === 'date' ? 'date' : m.kind === 'time' ? 'time' : 'text';
+    const input = m.multiline ? el('textarea', { rows: 3 }) : el('input', { type, step: m.step > 0 ? m.step : 'any', placeholder: m.pattern ? 'pattern ' + m.pattern : '' });
+    input.value = now === undefined ? '' : String(now);
+    const value = () => m.kind === 'number' ? Number(input.value) : input.value;
+    if (!m.multiline) input.onkeydown = e => { if (e.key === 'Enter') write(value()); };
+    kids.push(el('div', { class: 'row' }, input, el('button', { class: 'primary', text: 'Apply', onclick: () => write(value()) }), clear));
+  }
+  kids.push(err);
+  return el('div', { class: 'field' }, ...kids);
+}
+
+// --- its namespace ---
+function drawNamespace() {
+  const box = $('namespace');
+  const ns = comp.namespace || { name: '', actions: [], events: [] };
+  if (!ns.name) { box.replaceChildren(el('div', { class: 'empty', text: 'The component has no namespace.' })); return; }
+  const kids = [];
+  for (const a of ns.actions) {
+    const area = el('textarea', { rows: 4, spellcheck: 'false' });
+    const err = el('div', { class: 'err' });
+    kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: a.name }), el('span', { class: 'dim', text: 'Service.' + a.handler + ' · as animelogon.exe call ' + ns.name + ' ' + a.name + ' would · ' + a.description })),
+      area, el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Call', onclick: () => { pending['call'] = err; err.textContent = ''; post('call', { action: a.name, text: area.value }); } })), err));
+  }
+  if (ns.events.length) kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: 'Events sent' }), el('span', { class: 'dim', text: ns.events.map(e => e.name).join(', ') })), el('div', { class: 'now', id: 'events' })));
+  box.replaceChildren(...kids);
+  drawEvents();
+}
+function drawEvents() {
+  const box = document.getElementById('events');
+  if (box) box.textContent = logLines.filter(l => l.source === 'namespace' && l.text.startsWith('sent')).slice(-50).map(l => l.at.toFixed(2) + '  ' + l.text).join('\n') || 'nothing yet';
+}
+
+// --- settings ---
+function drawSettings() {
+  const box = $('settings');
+  if (!comp.settings || !comp.settings.length) { box.replaceChildren(el('div', { class: 'empty', text: 'The component has no settings.' })); return; }
+  box.replaceChildren(...comp.settings.map(s => {
+    const err = el('div', { class: 'err' });
+    const set = value => { pending['setting:' + s.id] = err; err.textContent = ''; post('setting', { id: s.id, value }); };
+    let input;
+    if (s.kind === 'choice') input = el('select', {}, el('option', { value: '', text: '(default: ' + s.fallback + ')' }), ...s.options.map(o => el('option', { value: o.value, text: o.label || o.value })));
+    else if (s.kind === 'toggle') input = el('select', {}, el('option', { value: '', text: '(default: ' + s.fallback + ')' }), el('option', { value: 'true', text: 'true' }), el('option', { value: 'false', text: 'false' }));
+    else input = el('input', { type: 'text', placeholder: 'default: ' + s.fallback });
+    input.value = s.value;
+    if (input.tagName === 'SELECT') input.onchange = () => set(input.value);
+    else input.onkeydown = e => { if (e.key === 'Enter') set(input.value); };
+    return el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: s.label || s.id }), el('span', { class: 'dim mono', text: s.id + ' · ' + s.kind + (s.kind === 'number' ? ' ' + s.min + '..' + s.max : '') })),
+      el('div', { class: 'row' }, input, input.tagName === 'SELECT' ? null : el('button', { class: 'primary', text: 'Apply', onclick: () => set(input.value) }), el('button', { text: 'Default', onclick: () => set('') })), err);
+  }));
+}
+
+// --- what the program says ---
+chrome.webview.addEventListener('message', e => {
+  const m = e.data;
+  switch (m.type) {
+    case 'component': comp = m; drawComponent(); drawState(); break;
+    case 'state': state = m; drawState(); break;
+    case 'store': blocks = { store: m.store, private: m.private }; drawStore(); drawFeed(); drawSources(); break;
+    case 'log': addLines(m.lines); break;
+    case 'records':
+      for (const r of m.calls) records.set('c' + r.seq, r);
+      for (const r of m.requests) records.set('r' + r.seq, r);
+      drawRecords();
+      break;
+    case 'check':
+      if (m.running) { $('checkState').textContent = 'parser: checking…'; $('checkState').className = 'dim'; break; }
+      $('checkState').textContent = m.code === 0 ? 'parser: accepted' : m.code === -1 || m.code === 4294967295 ? 'parser: ' + m.text : 'parser: refused';
+      $('checkState').className = m.code === 0 ? 'ok' : 'bad';
+      $('checkText').textContent = m.text || '';
+      $('checkMore').hidden = !m.text || m.code === -1 || m.code === 4294967295;
+      $('checkMore').open = m.code !== 0;
+      break;
+    case 'result': {
+      const key = m.op === 'feed' || m.op === 'secret' || m.op === 'setting' ? m.op + ':' + m.id : m.op;
+      const target = key && pending[key];
+      if (target) { target.textContent = m.ok ? '' : m.why; delete pending[key]; }
+      if (m.op === 'store' && m.ok) { storeDirty = false; drawStore(); }
+      break;
+    }
+  }
+});
+post('ready');
+</script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 // settings.ini's theme keys, and what ResolveTheme makes of them for one display.
 #include "check.h"
+#include "format1_builtins.h"
 
+#include <functional>
 #include <map>
 #include <string>
 
@@ -35,6 +37,7 @@ public:
     std::map<std::wstring, std::string> themes;      // theme.xml, installed form
     std::map<std::wstring, WallpaperInfo> wallpapers;
     std::map<std::wstring, std::string> components;  // component.xml
+    mutable std::map<std::wstring, int> componentReads;  // how often each component was asked for
 
     bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *why) const override {
         if (id == kDefaultTheme) return ::animelogon::LoadTheme(id, t, why);
@@ -50,6 +53,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const override {
+        ++componentReads[id];
         if (id == kClockComponent) return ::animelogon::LoadComponent(id, component, why);
         const auto it = components.find(id);
         if (it == components.end()) return *why = L"no such component", false;
@@ -310,9 +314,10 @@ TEST(ResolveOverridePrecedence) {
     CHECK(r.wallpaper && r.wallpaper->id == kImage && r.wallpaper->kind == WallpaperKind::Image);
     CHECK(r.fit == Scaling::Fit && r.components.size() == 1);
     CHECK(problems.size() == 1);  // the theme's own `bogus` set
+    // The theme's size, as 1.0 kept the clock's, is its p1.size (components.h, Migrated).
     if (r.components.size() == 1) {
         const skin::Values &v = r.components[0].values;
-        CHECK(v.size() == 3 && v.at(L"color") == L"#111111" && v.at(L"size") == L"12" && !v.count(L"bogus"));
+        CHECK(v == (skin::Values{{L"color", L"#111111"}, {L"p1.size", L"12"}, {L"p1.anchor", L"bottom-left"}}));
     }
 
     // settings.ini wins over the theme; a bad override is dropped and the theme's value stays.
@@ -327,12 +332,17 @@ TEST(ResolveOverridePrecedence) {
     CHECK(r.components.size() == 1);
     if (r.components.size() == 1) {
         const skin::Values &v = r.components[0].values;
-        CHECK(v.size() == 4 && v.at(L"color") == L"#222222" && v.at(L"size") == L"12");
-        CHECK(v.at(L"p1.anchor") == L"bottom-left" && v.at(L"p1.l1.t1.weight") == L"600");
+        CHECK(v == (skin::Values{{L"color", L"#222222"}, {L"p1.size", L"12"}, {L"p1.anchor", L"bottom-left"}, {L"time.weight", L"600"}}));
         const skin::Resolved drawn = skin::Resolve(r.components[0].skin, v);
         CHECK(drawn.panels.size() == 1 && drawn.panels[0].size == 12.0f && drawn.panels[0].anchor == 6);
-        CHECK(drawn.panels.size() == 1 && drawn.panels[0].lines[0].texts[0].weight == 600);
-        CHECK(drawn.panels.size() == 1 && drawn.panels[0].lines[0].texts[0].color == 0xFF222222);
+        // The time is the first text of the clock's boxes.
+        const skin::Box *time = nullptr;
+        std::function<void(const skin::Box &)> find = [&](const skin::Box &b) {
+            if (!time && b.tag == L"span") time = &b;
+            for (const skin::Box &c : b.children) find(c);
+        };
+        if (drawn.panels.size() == 1 && drawn.panels[0].root) find(*drawn.panels[0].root);
+        CHECK(time && time->style.fontWeight == 600 && time->style.color.Argb() == 0xFF222222u);
     }
 
     // The wallpaper and the fit.
@@ -399,6 +409,25 @@ TEST(ResolveInstances) {
     CHECK(r.components.empty() && r.componentDisplays == ComponentDisplays::Primary && r.wallpaper);
 }
 
+// A component placed many times is read once, and each placement still gets it; one that does not
+// load is asked for once too, and each placement of it is reported.
+TEST(ResolveReadsEachComponentOnce) {
+    const FakeStore store = Store();
+    const std::wstring missing = L"9999999999999999";
+    Settings s;
+    s.theme = kThemeU;
+    ThemeOverrides &o = s.themeOverrides[kThemeU];
+    for (int i = 1; i <= 5; ++i) o.instances[L"battery" + std::to_wstring(i)].ref = kBattery;
+    o.instances[L"lost1"].ref = missing;
+    o.instances[L"lost2"].ref = missing;
+    std::vector<std::wstring> problems;
+    const ResolvedTheme r = ResolveTheme(s, kMonitorA, store, &problems);
+    CHECK(r.components.size() == 5);
+    for (const ResolvedComponent &c : r.components) CHECK(c.component == kBattery && c.skin.name == L"Battery");
+    CHECK(store.componentReads[kBattery] == 1 && store.componentReads[missing] == 1);
+    CHECK(problems.size() == 2);
+}
+
 TEST(ResolvePerMonitorSelection) {
     FakeStore store = Store();
     Settings s;
@@ -452,8 +481,14 @@ TEST(ResolveDefaultTheme) {
     // The default theme's own clock look (its shade off, an indigo shadow) reaches the drawing.
     CHECK(r.components.size() == 1 && r.components[0].values.count(L"shade") &&
           r.components[0].values.at(L"shade") == L"off");
+    skin::Skin clock;
+    CHECK(BuiltInComponent(kClockComponent, &clock));
     CHECK(r.components.size() == 1 && SameDrawing(skin::Resolve(r.components[0].skin, r.components[0].values),
-                                                  skin::Resolve(skin::Default(), theme::Default().components[0].sets)));
+                                                  skin::Resolve(clock, theme::Default().components[0].sets)));
+    // The drawing has the indigo shadow and no shade.
+    const skin::Resolved drawn = skin::Resolve(clock, theme::Default().components[0].sets);
+    CHECK(drawn.panels.size() == 1 && drawn.panels[0].backdrop == 0.0f && drawn.panels[0].shadows.size() == 1 &&
+          drawn.panels[0].shadows[0].color == 0xFF34285F && drawn.panels[0].shadows[0].opacity == 0.5f);
     s.themeOverrides[L"default"].instances[L"clock"].values[L"color"] = L"#12ABEF";
     r = ResolveTheme(s, kMonitorA, store);
     CHECK(r.components.size() == 1 && r.components[0].values.at(L"color") == L"#12ABEF");

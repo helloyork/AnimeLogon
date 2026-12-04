@@ -1,0 +1,365 @@
+<meta format="2" lang="zh-CN" description="以相框显示一张所选图片，可设为圆角矩形、圆形或拍立得样式。" name="相框" author="AnimeLogon" category="picture"/>
+<!-- A picture the person chose, in a frame: a rounded rectangle, a circle, or an instant photo -- a
+     sheet of photo paper with even margins and a wider one at the bottom, where one line of words
+     may be written. The frame may be turned a little and casts a shadow, both settings.
+
+     The picture fills the frame and is cut to it (its focus says which part stays), or is shown
+     whole, the room it leaves filled with a colour, a blurred copy of itself, or nothing. Its
+     proportions are the frame's: 1:1, 4:3, 3:4 or 16:9 with the frame's longer side as its size, or
+     the picture's own, its width the frame's size. A circle is always 1:1.
+
+     A picture with transparency keeps it: a cut-out shows the wallpaper round it, its shadow and
+     its outline (a setting) follow its own edges, as a sticker's do.
+
+     The picture is the <picture> setting's: the settings app keeps the one the person chooses in
+     AnimeLogon's library as part of the theme, so it shows on the sign-in screen at startup too.
+     While none is chosen the component shows nothing; the component library's card and the theme
+     page's stage show a sample picture in its place.
+
+     AnimeLogon's own photo frame, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. -->
+
+<settings>
+  <picture id="photo" label="图片" detail="所选图片也会显示在开机登录界面上。"/>
+  <choice id="shape" label="形状" default="polaroid">
+    <option value="rounded" label="圆角矩形"/>
+    <option value="circle" label="圆形"/>
+    <option value="polaroid" label="拍立得">
+      <choice id="paper" label="相纸颜色" default="warm">
+        <option value="white" label="白色"/>
+        <option value="warm" label="暖白色"/>
+      </choice>
+      <text id="words" label="说明文字" detail="显示在相纸底部的留白处；未填写时不显示。" max="32" default=""/>
+    </option>
+  </choice>
+  <choice id="ratio" label="比例" detail="圆形始终为 1:1。原始比例时完整显示图片，宽度为相框大小。" default="1:1">
+    <option value="original" label="原始比例"/>
+    <option value="1:1" label="1:1"/>
+    <option value="4:3" label="4:3"/>
+    <option value="3:4" label="3:4"/>
+    <option value="16:9" label="16:9"/>
+  </choice>
+  <choice id="fit" label="契合度" detail="填充时铺满相框并裁去超出的部分；适应时完整显示图片。" default="cover">
+    <option value="cover" label="填充">
+      <number id="focus_x" label="水平焦点" detail="裁切时保留的位置：0% 为图片左边缘，100% 为右边缘。" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="focus_y" label="垂直焦点" detail="裁切时保留的位置：0% 为图片上边缘，100% 为下边缘。" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+    </option>
+    <option value="contain" label="适应">
+      <choice id="mat" label="空白区域" detail="图片未覆盖的部分。拍立得始终显示相纸。" default="blur">
+        <option value="blur" label="模糊图片"/>
+        <option value="color" label="纯色"/>
+        <option value="none" label="透明"/>
+      </choice>
+      <color id="mat_color" label="底色" detail="空白区域为纯色时的颜色。" default="#14161C"/>
+    </option>
+  </choice>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <animation/>
+
+  <properties>
+    <group id="frame" label="相框">
+      <number id="size" label="大小" detail="相框较长一边的长度；原始比例时为宽度。相对于组件大小。" default="5.5" min="1" max="20" step="0.05" unit="em"/>
+      <number id="radius" label="圆角" detail="形状为圆角矩形时的圆角大小，相对于组件大小。" default="0.22" min="0" max="1.5" step="0.01" unit="em"/>
+      <number id="outline" label="描边" detail="沿图片外缘的一圈描边，带透明的图片沿图片内容描边；为 0 时不显示。相对于组件大小。" default="0" min="0" max="0.25" step="0.005" unit="em" zero="none"/>
+      <color id="outline_color" label="描边颜色" default="#FFFFFF"/>
+    </group>
+    <group id="sheet" label="相纸">
+      <number id="margin" label="边距" detail="拍立得相纸左、右、上三边的留白，相对于组件大小。" default="0.28" min="0" max="1.5" step="0.005" unit="em"/>
+      <number id="bottom" label="底边" detail="拍立得相纸底部的留白，相对于组件大小。" default="1" min="0" max="3" step="0.01" unit="em"/>
+      <number id="radius" label="圆角" detail="拍立得相纸的圆角，相对于组件大小。" default="0.04" min="0" max="0.5" step="0.005" unit="em"/>
+    </group>
+    <group id="caption" label="说明文字">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.3" min="0.05" max="1" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default="#2E2A25"/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="align" label="文字对齐" default="center">
+        <option value="left" label="左对齐"/>
+        <option value="center" label="居中"/>
+        <option value="right" label="右对齐"/>
+      </choice>
+    </group>
+    <shadow label="阴影" blur="0.06" opacity="0.32" y="0.03"/>
+    <shadow id="halo" label="外围阴影" blur="0.4" opacity="0.28" y="0.12"/>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The picture chosen: "file#<id>" while there is one, nil while there is none, so that nothing is
+     shown; the component library's card and the theme page's stage give the sample in its place. -->
+{@const src = Settings.photo}
+{@const circle = Settings.shape == "circle"}
+{@const polaroid = Settings.shape == "polaroid"}
+<!-- The frame's proportions, and from them the window the picture shows through: its longer side
+     is the frame's size; with the picture's own proportions, its width is, and its height follows. -->
+{@const ratio = circle and "1:1" or Settings.ratio}
+{@const own = ratio == "original"}
+{@const L = Settings.frame.size}
+{@const w = ratio == "3:4" and L * 0.75 or L}
+{@const h = ratio == "1:1" and L or ratio == "3:4" and L or ratio == "16:9" and L * 0.5625 or L * 0.75}
+{@const fit = own and "contain" or Settings.fit}
+<!-- What shows where the whole picture leaves room: the paper on an instant photo; otherwise the
+     picture again, enlarged and blurred, a colour, or nothing. -->
+{@const mat = (fit ~= "contain" or polaroid or own) and "none" or Settings.mat}
+{@const corner = circle and "50%" or polaroid and "0" or (Settings.frame.radius .. "rem")}
+{@const paper = Settings.paper == "white" and "#FFFFFF" or "#F8F5EE"}
+{@const words = polaroid and (Settings.words or "") or ""}
+<!-- The outline: sharp drop shadows of the outline's colour, each a short way out in one of twelve
+     directions. Each falls from all that is drawn before it, the earlier ones too, so together they
+     grow the shape by a twelve-sided ring: steps of a 3.8th of the width make the ring as wide as
+     the setting says. -->
+{@const o = Settings.frame.outline}
+{@const step = "drop-shadow(%.4frem %.4frem 0 " .. Settings.frame.outline_color .. ")"}
+{@const a = o / 3.8}
+{@const b = a * 0.866}
+{@const c = a * 0.5}
+{@const ring = o > 0 and (string.format(step, a, 0) .. " " .. string.format(step, -a, 0) .. " " .. string.format(step, b, c) .. " " .. string.format(step, -b, -c) .. " " .. string.format(step, c, b) .. " " .. string.format(step, -c, -b) .. " " .. string.format(step, 0, a) .. " " .. string.format(step, 0, -a) .. " " .. string.format(step, -c, b) .. " " .. string.format(step, c, -b) .. " " .. string.format(step, -b, c) .. " " .. string.format(step, b, -c)) or nil}
+
+{#if src}
+  <div anchor="left"
+       size="6"
+       rotate="-3"
+       margin="7"
+       label="相框"
+       extend="animation shadow halo reflection"
+       style="opacity: {Settings.opacity}">
+    <div class="frame" class:polaroid={polaroid}
+         style="--paper: {paper}; --margin: {Settings.sheet.margin}rem; --bottom: {Settings.sheet.bottom}rem; --sheet-radius: {Settings.sheet.radius}rem"
+         style:filter={ring}>
+      <div class="window"
+           style="width: {w}rem; border-radius: {corner}"
+           style:height={not own and (h .. 'rem') or nil}
+           style:background={mat == "color" and Settings.mat_color or nil}>
+        {#if mat == "blur"}
+          <img src={src} class="wash"/>
+        {/if}
+        <img src={src} class="photo" class:fill={not own}
+             style="object-fit: {fit}; object-position: {fit == 'cover' and (Settings.focus_x * 100) or 50}% {fit == 'cover' and (Settings.focus_y * 100) or 50}%"/>
+      </div>
+      {#if words ~= ""}
+        <!-- One line of words in the middle of the paper's wider bottom margin. -->
+        <p class="caption" style:font-family={Settings.caption.font ~= '' and ('"' .. Settings.caption.font .. '"') or nil}
+           style="justify-content: {Settings.caption.align == 'left' and 'flex-start' or Settings.caption.align == 'right' and 'flex-end' or 'center'}; font-weight: {Settings.caption.weight}; font-size: {Settings.caption.size}rem; color: {Settings.caption.color}; opacity: {Settings.caption.opacity}; letter-spacing: {Settings.caption.tracking}em"><span class="line">{words}</span></p>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* The frame turns about its middle; on an instant photo it is the paper, the picture inset in it. */
+  .frame { position: relative; }
+  .polaroid { padding: var(--margin) var(--margin) var(--bottom) var(--margin); background: var(--paper);
+              border-radius: var(--sheet-radius); }
+  /* The window the picture shows through, its corners cutting what it holds. */
+  .window { position: relative; overflow: hidden; }
+  .photo { position: relative; display: block; width: 100%; }
+  .photo.fill { height: 100%; }
+  /* The picture again, larger than the window and blurred, behind the whole picture. */
+  .wash { position: absolute; left: -20%; top: -20%; width: 140%; height: 140%; object-fit: cover;
+          filter: blur(0.5rem) brightness(0.72) saturate(1.25); }
+  /* The words, on one line in the middle of the bottom margin, as wide as the picture above them. */
+  .caption { position: absolute; left: var(--margin); right: var(--margin); bottom: 0; height: var(--bottom);
+             display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+  .line { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language. -->
+
+<strings lang="en">
+  <string key="相框">Photo frame</string>
+  <string key="以相框显示一张所选图片，可设为圆角矩形、圆形或拍立得样式。">Shows a picture you choose in a frame: a rounded rectangle, a circle or an instant photo.</string>
+  <string key="图片">Picture</string>
+  <string key="所选图片也会显示在开机登录界面上。">The picture you choose is also shown on the sign-in screen at startup.</string>
+  <string key="形状">Shape</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆形">Circle</string>
+  <string key="拍立得">Instant photo</string>
+  <string key="相纸颜色">Paper color</string>
+  <string key="白色">White</string>
+  <string key="暖白色">Warm white</string>
+  <string key="说明文字">Caption</string>
+  <string key="显示在相纸底部的留白处；未填写时不显示。">Shown in the space at the bottom of the paper; nothing is shown when it is empty.</string>
+  <string key="比例">Aspect ratio</string>
+  <string key="圆形始终为 1:1。原始比例时完整显示图片，宽度为相框大小。">A circle is always 1:1. With Original, the whole picture is shown, as wide as the frame's size.</string>
+  <string key="原始比例">Original</string>
+  <string key="契合度">Fit</string>
+  <string key="填充时铺满相框并裁去超出的部分；适应时完整显示图片。">Fill covers the whole frame and cuts off what extends beyond it; Fit shows the whole picture.</string>
+  <string key="填充">Fill</string>
+  <string key="适应">Fit</string>
+  <string key="水平焦点">Horizontal focus</string>
+  <string key="裁切时保留的位置：0% 为图片左边缘，100% 为右边缘。">The part kept when the picture is cut: 0% is its left edge, 100% its right edge.</string>
+  <string key="垂直焦点">Vertical focus</string>
+  <string key="裁切时保留的位置：0% 为图片上边缘，100% 为下边缘。">The part kept when the picture is cut: 0% is its top edge, 100% its bottom edge.</string>
+  <string key="空白区域">Empty area</string>
+  <string key="图片未覆盖的部分。拍立得始终显示相纸。">The part of the frame the picture does not cover. An instant photo always shows its paper there.</string>
+  <string key="模糊图片">Blurred picture</string>
+  <string key="纯色">Solid color</string>
+  <string key="透明">Transparent</string>
+  <string key="底色">Background color</string>
+  <string key="空白区域为纯色时的颜色。">The color of the empty area when it is a solid color.</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="大小">Size</string>
+  <string key="相框较长一边的长度；原始比例时为宽度。相对于组件大小。">The length of the frame's longer side, or its width with the original aspect ratio. Relative to the component's size.</string>
+  <string key="圆角">Corner radius</string>
+  <string key="形状为圆角矩形时的圆角大小，相对于组件大小。">The corner radius when the shape is a rounded rectangle, relative to the component's size.</string>
+  <string key="描边">Outline</string>
+  <string key="沿图片外缘的一圈描边，带透明的图片沿图片内容描边；为 0 时不显示。相对于组件大小。">A line around the picture's outer edge; a picture with transparency is outlined along its content. None at 0. Relative to the component's size.</string>
+  <string key="描边颜色">Outline color</string>
+  <string key="相纸">Paper</string>
+  <string key="边距">Margin</string>
+  <string key="拍立得相纸左、右、上三边的留白，相对于组件大小。">The space on the left, right and top of the instant photo's paper, relative to the component's size.</string>
+  <string key="底边">Bottom margin</string>
+  <string key="拍立得相纸底部的留白，相对于组件大小。">The space at the bottom of the instant photo's paper, relative to the component's size.</string>
+  <string key="拍立得相纸的圆角，相对于组件大小。">The corner radius of the instant photo's paper, relative to the component's size.</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="颜色">Color</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+</strings>
+
+<strings lang="ja">
+  <string key="相框">フォト フレーム</string>
+  <string key="以相框显示一张所选图片，可设为圆角矩形、圆形或拍立得样式。">選択した画像を、角丸四角形、円形、インスタント写真のフレームで表示します。</string>
+  <string key="图片">画像</string>
+  <string key="所选图片也会显示在开机登录界面上。">選択した画像は、起動時のサインイン画面にも表示されます。</string>
+  <string key="形状">形状</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆形">円形</string>
+  <string key="拍立得">インスタント写真</string>
+  <string key="相纸颜色">用紙の色</string>
+  <string key="白色">白</string>
+  <string key="暖白色">オフホワイト</string>
+  <string key="说明文字">キャプション</string>
+  <string key="显示在相纸底部的留白处；未填写时不显示。">用紙の下部の余白に表示されます。入力されていない場合は表示されません。</string>
+  <string key="比例">縦横比</string>
+  <string key="圆形始终为 1:1。原始比例时完整显示图片，宽度为相框大小。">円形は常に 1:1 です。元の縦横比では画像全体を表示し、幅はフレームのサイズになります。</string>
+  <string key="原始比例">元の縦横比</string>
+  <string key="契合度">調整方法</string>
+  <string key="填充时铺满相框并裁去超出的部分；适应时完整显示图片。">[塗りつぶし] ではフレーム全体を覆い、はみ出した部分を切り取ります。[枠に合わせる] では画像全体を表示します。</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="适应">枠に合わせる</string>
+  <string key="水平焦点">水平方向の焦点</string>
+  <string key="裁切时保留的位置：0% 为图片左边缘，100% 为右边缘。">切り取るときに残す位置です。0% で画像の左端、100% で右端になります。</string>
+  <string key="垂直焦点">垂直方向の焦点</string>
+  <string key="裁切时保留的位置：0% 为图片上边缘，100% 为下边缘。">切り取るときに残す位置です。0% で画像の上端、100% で下端になります。</string>
+  <string key="空白区域">空白部分</string>
+  <string key="图片未覆盖的部分。拍立得始终显示相纸。">画像で覆われない部分です。インスタント写真では常に用紙が表示されます。</string>
+  <string key="模糊图片">画像をぼかす</string>
+  <string key="纯色">単色</string>
+  <string key="透明">透明</string>
+  <string key="底色">背景色</string>
+  <string key="空白区域为纯色时的颜色。">空白部分が単色のときの色です。</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="大小">サイズ</string>
+  <string key="相框较长一边的长度；原始比例时为宽度。相对于组件大小。">フレームの長い辺の長さです。元の縦横比では幅になります。コンポーネントのサイズを基準とします。</string>
+  <string key="圆角">角の丸み</string>
+  <string key="形状为圆角矩形时的圆角大小，相对于组件大小。">形状が角丸四角形のときの角の大きさです。コンポーネントのサイズを基準とします。</string>
+  <string key="描边">縁取り</string>
+  <string key="沿图片外缘的一圈描边，带透明的图片沿图片内容描边；为 0 时不显示。相对于组件大小。">画像の外側に沿った縁取りです。透明部分のある画像では、画像の内容に沿って縁取ります。0 では表示しません。コンポーネントのサイズを基準とします。</string>
+  <string key="描边颜色">縁取りの色</string>
+  <string key="相纸">用紙</string>
+  <string key="边距">余白</string>
+  <string key="拍立得相纸左、右、上三边的留白，相对于组件大小。">インスタント写真の用紙の左、右、上の余白です。コンポーネントのサイズを基準とします。</string>
+  <string key="底边">下の余白</string>
+  <string key="拍立得相纸底部的留白，相对于组件大小。">インスタント写真の用紙の下部の余白です。コンポーネントのサイズを基準とします。</string>
+  <string key="拍立得相纸的圆角，相对于组件大小。">インスタント写真の用紙の角の丸みです。コンポーネントのサイズを基準とします。</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="颜色">色</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="相框">相框</string>
+  <string key="以相框显示一张所选图片，可设为圆角矩形、圆形或拍立得样式。">以相框顯示一張所選圖片，可設為圓角矩形、圓形或拍立得樣式。</string>
+  <string key="图片">圖片</string>
+  <string key="所选图片也会显示在开机登录界面上。">所選圖片也會顯示在開機登入畫面上。</string>
+  <string key="形状">形狀</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆形">圓形</string>
+  <string key="拍立得">拍立得</string>
+  <string key="相纸颜色">相紙顏色</string>
+  <string key="白色">白色</string>
+  <string key="暖白色">暖白色</string>
+  <string key="说明文字">說明文字</string>
+  <string key="显示在相纸底部的留白处；未填写时不显示。">顯示在相紙底部的留白處；未填寫時不顯示。</string>
+  <string key="比例">長寬比</string>
+  <string key="圆形始终为 1:1。原始比例时完整显示图片，宽度为相框大小。">圓形一律為 1:1。原始比例時完整顯示圖片，寬度為相框大小。</string>
+  <string key="原始比例">原始比例</string>
+  <string key="契合度">調整方式</string>
+  <string key="填充时铺满相框并裁去超出的部分；适应时完整显示图片。">填滿時鋪滿相框並裁去超出的部分；最適大小時完整顯示圖片。</string>
+  <string key="填充">填滿</string>
+  <string key="适应">最適大小</string>
+  <string key="水平焦点">水平焦點</string>
+  <string key="裁切时保留的位置：0% 为图片左边缘，100% 为右边缘。">裁切時保留的位置：0% 為圖片左邊緣，100% 為右邊緣。</string>
+  <string key="垂直焦点">垂直焦點</string>
+  <string key="裁切时保留的位置：0% 为图片上边缘，100% 为下边缘。">裁切時保留的位置：0% 為圖片上邊緣，100% 為下邊緣。</string>
+  <string key="空白区域">空白區域</string>
+  <string key="图片未覆盖的部分。拍立得始终显示相纸。">圖片未覆蓋的部分。拍立得一律顯示相紙。</string>
+  <string key="模糊图片">模糊圖片</string>
+  <string key="纯色">純色</string>
+  <string key="透明">透明</string>
+  <string key="底色">底色</string>
+  <string key="空白区域为纯色时的颜色。">空白區域為純色時的顏色。</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="大小">大小</string>
+  <string key="相框较长一边的长度；原始比例时为宽度。相对于组件大小。">相框較長一邊的長度；原始比例時為寬度。相對於元件大小。</string>
+  <string key="圆角">圓角</string>
+  <string key="形状为圆角矩形时的圆角大小，相对于组件大小。">形狀為圓角矩形時的圓角大小，相對於元件大小。</string>
+  <string key="描边">描邊</string>
+  <string key="沿图片外缘的一圈描边，带透明的图片沿图片内容描边；为 0 时不显示。相对于组件大小。">沿圖片外緣的一圈描邊，帶透明的圖片沿圖片內容描邊；為 0 時不顯示。相對於元件大小。</string>
+  <string key="描边颜色">描邊顏色</string>
+  <string key="相纸">相紙</string>
+  <string key="边距">邊距</string>
+  <string key="拍立得相纸左、右、上三边的留白，相对于组件大小。">拍立得相紙左、右、上三邊的留白，相對於元件大小。</string>
+  <string key="底边">底邊</string>
+  <string key="拍立得相纸底部的留白，相对于组件大小。">拍立得相紙底部的留白，相對於元件大小。</string>
+  <string key="拍立得相纸的圆角，相对于组件大小。">拍立得相紙的圓角，相對於元件大小。</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="颜色">顏色</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+</strings>

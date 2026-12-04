@@ -18,8 +18,10 @@
 #include "animelogon/monitors.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
+#include "animelogon/rotation.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
+#include "animelogon/signin.h"
 #include "animelogon/text.h"
 #include "layout.h"
 #include "nv12.h"
@@ -43,6 +45,7 @@ struct Frame {
     int allocW = 0, allocH = 0, displayW = 0, displayH = 0;
     LONG pitch = 0;
     std::vector<uint8_t> luma, chroma;  // rows `pitch` apart
+    bool fullRange = false;             // samples span 0-255, not 16-235
 };
 
 bool Aperture(IMFMediaType *type, GUID key, UINT32 *w, UINT32 *h) {
@@ -96,6 +99,7 @@ bool FirstFrame(const std::wstring &path, Frame *f) {
             lock.pitch() < (LONG)aw)
             return false;
         f->pitch = lock.pitch();
+        f->fullRange = FullRange(reader.Get());
         f->luma.assign(lock.luma(), lock.luma() + (size_t)f->pitch * ah);
         f->chroma.assign(lock.chroma(), lock.chroma() + (size_t)f->pitch * (ah / 2));
         return true;
@@ -114,7 +118,7 @@ float Bilinear(const uint8_t *plane, int w, int h, LONG pitch, int channels, int
     return (top + (bottom - top) * fy) / 255.0f;
 }
 
-// The window's picture at `width` x `height`, as the shader draws it: BT.709 limited range,
+// The window's picture at `width` x `height`, as the shader draws it: BT.709, limited or full range,
 // black outside the video.
 std::vector<uint8_t> Compose(const Frame &f, const layout::Mapping &m, int windowW, int windowH, int width,
                              int height) {
@@ -134,13 +138,13 @@ std::vector<uint8_t> Compose(const Frame &f, const layout::Mapping &m, int windo
             }
             u *= uMax;
             v *= vMax;
-            const float yy = (Bilinear(luma, f.allocW, f.allocH, f.pitch, 1, 0, u * f.allocW, v * f.allocH) -
-                              16.0f / 255.0f) * (255.0f / 219.0f);
+            const float lumaScale = f.fullRange ? 1.0f : 255.0f / 219.0f, lumaFloor = f.fullRange ? 0.0f : 16.0f / 255.0f;
+            const float chromaScale = f.fullRange ? 1.0f : 255.0f / 224.0f;
+            const float yy = (Bilinear(luma, f.allocW, f.allocH, f.pitch, 1, 0, u * f.allocW, v * f.allocH) - lumaFloor) *
+                             lumaScale;
             const int cw = f.allocW / 2, ch = f.allocH / 2;
-            const float cb = (Bilinear(chroma, cw, ch, f.pitch, 2, 0, u * cw, v * ch) - 128.0f / 255.0f) *
-                             (255.0f / 224.0f);
-            const float cr = (Bilinear(chroma, cw, ch, f.pitch, 2, 1, u * cw, v * ch) - 128.0f / 255.0f) *
-                             (255.0f / 224.0f);
+            const float cb = (Bilinear(chroma, cw, ch, f.pitch, 2, 0, u * cw, v * ch) - 128.0f / 255.0f) * chromaScale;
+            const float cr = (Bilinear(chroma, cw, ch, f.pitch, 2, 1, u * cw, v * ch) - 128.0f / 255.0f) * chromaScale;
             const float rgb[3] = {yy + 1.5748f * cr, yy - 0.1873f * cb - 0.4681f * cr, yy + 1.8556f * cb};
             for (int i = 0; i < 3; ++i)
                 out[2 - i] = (uint8_t)std::lround(std::clamp(rgb[i], 0.0f, 1.0f) * 255.0f);
@@ -201,20 +205,68 @@ bool Write(const std::wstring &path, const std::vector<uint8_t> &bytes) {
     return animelogon::secure::WriteBytes(path, bytes.data(), bytes.size()) == ERROR_SUCCESS;
 }
 
+// Whether signin.ini already hands the agent the picture with this key.
+bool HandedOver(const std::wstring &key) {
+    animelogon::signin::Want want;
+    std::wstring why;
+    return animelogon::signin::Load(&want, &why) && want.key == key && want.image == animelogon::signin::ImageFor(key) &&
+           animelogon::secure::IsTrusted(want.image, &why);
+}
+
+// The pictures the agent no longer needs: all but the newest kKeep, never the one handed over.
+void Prune(const std::wstring &keep) {
+    struct Found {
+        std::wstring path;
+        ULONGLONG written;
+    };
+    std::vector<Found> found;
+    WIN32_FIND_DATAW f{};
+    const std::wstring dir = animelogon::signin::Dir();
+    HANDLE h = FindFirstFileW((dir + L"\\*.png").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (f.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        found.push_back({dir + L"\\" + f.cFileName, (ULONGLONG)f.ftLastWriteTime.dwHighDateTime << 32 | f.ftLastWriteTime.dwLowDateTime});
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.written > b.written; });
+    for (size_t i = animelogon::signin::kKeep; i < found.size(); ++i)
+        if (_wcsicmp(found[i].path.c_str(), keep.c_str()) != 0) DeleteFileW(found[i].path.c_str());
+}
+
+// Hands the agent the picture: its own file, named by its key, then signin.ini naming it.
+bool HandOver(const std::wstring &key, const std::wstring &theme, const std::vector<uint8_t> &png) {
+    const std::wstring dir = animelogon::signin::Dir(), image = animelogon::signin::ImageFor(key);
+    std::wstring why;
+    DWORD e = ERROR_SUCCESS;
+    if (!animelogon::secure::IsTrustedDirectory(dir, &why)) e = animelogon::secure::SecureDirectory(dir);
+    if (e == ERROR_SUCCESS && !Write(image, png)) e = ERROR_WRITE_FAULT;
+    if (e == ERROR_SUCCESS) {
+        const std::string text = animelogon::signin::Serialize({key, theme, image});
+        e = animelogon::secure::WriteBytes(animelogon::signin::Path(), text.data(), text.size());
+    }
+    if (e != ERROR_SUCCESS) {
+        ALOG(L"bake: the sign-in picture could not be handed over (%lu)", e);
+        return false;
+    }
+    Prune(image);
+    return true;
+}
+
 }  // namespace
 
 bool FirstFrameOn(const std::wstring &video, const RECT &canvas, const RECT &rect, animelogon::Scaling fit,
-                  std::vector<uint8_t> *bgr) {
+                  std::vector<uint8_t> *bgr, animelogon::Focus focus) {
     const int w = rect.right - rect.left, h = rect.bottom - rect.top;
     Frame f;
     if (w <= 0 || h <= 0 || !FirstFrame(video, &f)) return false;
-    *bgr = Compose(f, layout::Map(f.displayW, f.displayH, canvas, rect, fit), w, h, w, h);
+    *bgr = Compose(f, layout::Map(f.displayW, f.displayH, canvas, rect, fit, focus), w, h, w, h);
     return true;
 }
 
 bool Refresh(const std::wstring &preview) {
     std::wstring why;
-    const animelogon::Settings settings = animelogon::LoadSettings(false, &why);
+    const animelogon::Settings settings = animelogon::rotation::LoadShown(&why);
     const std::vector<animelogon::MonitorInfo> monitors = animelogon::EnumerateMonitors();
     // Every file the plan names was found administrators-only by LoadWallpaper.
     const plan::Plan plan = plan::Build(settings, monitors, animelogon::DiskStore());
@@ -228,10 +280,15 @@ bool Refresh(const std::wstring &preview) {
     // as it is.
     if (wallpaper.source == plan::Source::None) return false;
     const bool video = wallpaper.source == plan::Source::Video;
-    const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene;
-    // Where the wallpaper sits on the primary display, as it is drawn there.
+    const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene ||
+                       wallpaper.source == plan::Source::Plugin || wallpaper.source == plan::Source::Web;
+    // Where the wallpaper sits on the primary display, as it is drawn there. A fill around a focal
+    // point other than the middle says so; one around the middle keeps the key it always had.
+    const bool focused = wallpaper.fit == animelogon::Scaling::Fill && wallpaper.focus != animelogon::Focus{};
+    const std::wstring fitted = std::wstring(animelogon::ToString(wallpaper.fit)) +
+                                (focused ? L" focus " + animelogon::FocusText(wallpaper.focus) : std::wstring());
     const std::wstring placed =
-        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", animelogon::ToString(wallpaper.fit),
+        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", fitted.c_str(),
                            primary.canvas.left - primary.rect.left, primary.canvas.top - primary.rect.top,
                            primary.canvas.right - primary.rect.left, primary.canvas.bottom - primary.rect.top, windowW,
                            windowH);
@@ -247,13 +304,32 @@ bool Refresh(const std::wstring &preview) {
     const bool blurred = wallpaper.blur > 0.0f;
     if (blurred) dimmed += animelogon::Format(L"|blur %g", wallpaper.blur);
     const bool plain = !darker && !blurred;
+    // A scene or a web page drawn with its theme's values is another picture than its own still.bmp;
+    // one that is not keeps the key it always had.
+    const bool own = !wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill;
+    const std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    std::wstring drawn =
+        wallpaper.source == plan::Source::Scene || wallpaper.source == plan::Source::Web ? file : std::wstring();
+    // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer
+    // version, or another room, is baked again.
+    if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion + file;
     // A video's key is what it was before themes, so the same video keeps the same background.
     const std::wstring key =
         (video ? animelogon::Format(L"%s|%s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())
-         : image ? animelogon::Format(L"%s|image %s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())
+         : image ? animelogon::Format(L"%s|image %s%s|%s", kVersion, wallpaper.id.c_str(), drawn.c_str(), placed.c_str())
                  : std::wstring(L"default")) +
         dimmed;
-    if (preview.empty() && key == ReadKey()) return false;
+    if (preview.empty() && key == ReadKey()) {
+        if (HandedOver(key)) return false;
+        // Baked before there was anything to hand the agent (or its picture went): the same bytes.
+        std::vector<uint8_t> baked;
+        if (!animelogon::secure::IsTrusted(animelogon::paths::BackgroundPath(), &why) ||
+            !animelogon::secure::ReadFileBytes(animelogon::paths::BackgroundPath(), &baked, 64 * 1024 * 1024))
+            return false;
+        if (!HandOver(key, primary.themeId, baked)) return false;
+        ALOG(L"bake: sign-in picture %s handed to the agent", key.c_str());
+        return true;
+    }
 
     std::vector<uint8_t> png;
     const float shrink = std::min(1.0f, (float)kMaxSide / (float)std::max(windowW, windowH));
@@ -265,7 +341,7 @@ bool Refresh(const std::wstring &preview) {
             ALOG(L"bake: the first frame of %s could not be decoded", wallpaper.id.c_str());
             return false;
         }
-        const layout::Mapping m = layout::Map(f.displayW, f.displayH, primary.canvas, primary.rect, wallpaper.fit);
+        const layout::Mapping m = layout::Map(f.displayW, f.displayH, primary.canvas, primary.rect, wallpaper.fit, wallpaper.focus);
         std::vector<uint8_t> bgr = Compose(f, m, windowW, windowH, width, height);
         Look(&bgr, width, height, wallpaper);
         if (!EncodePng(bgr, width, height, &png)) {
@@ -280,7 +356,7 @@ bool Refresh(const std::wstring &preview) {
             ALOG(L"bake: image %s could not be read: %s", wallpaper.id.c_str(), why.c_str());
             return false;
         }
-        const layout::Mapping m = layout::Map(pixels.width, pixels.height, primary.canvas, primary.rect, wallpaper.fit);
+        const layout::Mapping m = layout::Map(pixels.width, pixels.height, primary.canvas, primary.rect, wallpaper.fit, wallpaper.focus);
         std::vector<uint8_t> bgr = picture::Compose(pixels, m, windowW, windowH, width, height);
         Look(&bgr, width, height, wallpaper);
         if (!EncodePng(bgr, width, height, &png)) {
@@ -318,6 +394,8 @@ bool Refresh(const std::wstring &preview) {
         ALOG(L"bake: the background could not be written");
         return false;
     }
+    // The key goes last: without it the next look bakes again.
+    if (!HandOver(key, primary.themeId, png)) return false;
     const std::string keyBytes = animelogon::ToUtf8(key);
     animelogon::secure::WriteBytes(KeyPath(), keyBytes.data(), keyBytes.size());
     ALOG(L"bake: sign-in background is now %s (%zu bytes)", key.c_str(), png.size());

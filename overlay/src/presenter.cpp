@@ -30,8 +30,12 @@ struct Params {
     float uvMax[2];
     float dim;
     float source;  // 0 black, 1 the video, 2 a picture: the still, an image wallpaper or the gradient
+    // A picture: how much of the scene shows over it. The video: how much of its outgoing frame shows
+    // under it, where its loop crossfades, with that frame's visible part.
     float mix;
-    float padding[3];
+    float fromUvMax[2];
+    float fullRange;  // the video's samples span 0-255
+
     float liveScale[2], liveOffset[2];
 };
 static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
@@ -75,25 +79,32 @@ Presenter::~Presenter() {
     ReleaseDevice();
 }
 
-bool Presenter::CreateDevice() {
+bool Presenter::CreateDevice(IDXGIAdapter1 *chosen) {
     ReleaseDevice();
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
                                         D3D_FEATURE_LEVEL_10_0};
     struct Attempt {
+        IDXGIAdapter *adapter;
         D3D_DRIVER_TYPE type;
         UINT flags;
         const wchar_t *name;
     };
+    // The chosen card first; a device made on a named card takes the driver type `unknown`.
     const Attempt attempts[] = {
-        {D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"hardware"},
-        {D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"hardware, no video"},
-        {D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"WARP"},
+        {chosen, D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"chosen card"},
+        {chosen, D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"chosen card, no video"},
+        {nullptr, D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"hardware"},
+        {nullptr, D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"hardware, no video"},
+        {nullptr, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"WARP"},
     };
     const wchar_t *used = nullptr;
     bool video = false;
     for (const Attempt &a : attempts) {
+        if (a.type == D3D_DRIVER_TYPE_UNKNOWN && !a.adapter) continue;
+        if (chosen && a.type == D3D_DRIVER_TYPE_HARDWARE && (a.flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT))
+            ALOG(L"present: the chosen card made no device -- Windows' default card instead");
         D3D_FEATURE_LEVEL got{};
-        if (SUCCEEDED(D3D11CreateDevice(nullptr, a.type, nullptr, a.flags, levels, ARRAYSIZE(levels),
+        if (SUCCEEDED(D3D11CreateDevice(a.adapter, a.type, nullptr, a.flags, levels, ARRAYSIZE(levels),
                                         D3D11_SDK_VERSION, &device_, &got, &context_))) {
             used = a.name;
             video = (a.flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) != 0;
@@ -142,6 +153,14 @@ bool Presenter::CreateShaders() {
     s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     s.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(device_->CreateSamplerState(&s, &sampler_))) return false;
+    // A plugin's front layer goes over the components with its own (premultiplied) alpha.
+    D3D11_BLEND_DESC blend{};
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(device_->CreateBlendState(&blend, &over_))) return false;
     // Without the blur the logon screen still works: a theme that asks for it is drawn sharp.
     blur_ = std::make_unique<GpuBlur>();
     if (!blur_->Create(device_.Get())) {
@@ -193,12 +212,13 @@ bool Presenter::LoadStill(const std::wstring &path) {
     return true;
 }
 
-void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
+void Presenter::RequestImage(const std::wstring &id, const std::wstring &path, float gain, float offset) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
     const uint64_t bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
     const auto it = images_.find(id);
     if (it != images_.end() && there && it->second.path == path && it->second.bytes == bytes &&
+        it->second.gain == gain && it->second.offset == offset &&
         CompareFileTime(&it->second.written, &a.ftLastWriteTime) == 0 && (it->second.texture.view || it->second.job))
         return;  // held, or on its way
 
@@ -207,6 +227,8 @@ void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
     e.path = path;
     e.written = a.ftLastWriteTime;
     e.bytes = bytes;
+    e.gain = gain;
+    e.offset = offset;
     if (!device_) {
         e.why = L"there is no device";
         return;
@@ -215,11 +237,12 @@ void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
     auto job = std::make_shared<ImageJob>();
     const ComPtr<ID3D11Device> device = device_;
     try {
-        std::thread([job, device, path] {
+        std::thread([job, device, path, gain, offset] {
             picture::Image image;
             std::wstring why;
             Texture texture;
             if (picture::ReadImage(path, &image, &why)) {
+                picture::Light(&image, gain, offset);
                 const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view);
                 if (SUCCEEDED(hr)) {
                     texture.width = image.width;
@@ -280,8 +303,10 @@ const Presenter::Texture *Presenter::Gradient(int rows) {
 const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, animelogon::Scaling *fit) {
     switch (target.wallpaper.source) {
     case plan::Source::Scene:
+    case plan::Source::Plugin:
+    case plan::Source::Web:
     case plan::Source::Image: {
-        const auto it = images_.find(target.wallpaper.id);
+        const auto it = images_.find(target.wallpaper.path);
         if (it == images_.end() || !it->second.texture.view) return nullptr;
         *fit = target.wallpaper.fit;
         return &it->second.texture;
@@ -296,11 +321,13 @@ const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, anim
     }
 }
 
-bool Presenter::LoadImageNow(const std::wstring &id, const std::wstring &path) {
-    if (ImageStatus(id) == ImageState::Ready) return true;
+bool Presenter::LoadImageNow(const std::wstring &id, const std::wstring &path, float gain, float offset) {
+    const auto held = images_.find(id);
+    if (ImageStatus(id) == ImageState::Ready && held->second.gain == gain && held->second.offset == offset) return true;
     picture::Image pixels; std::wstring why;
     if (!picture::ReadImage(path,&pixels,&why)) return false;
-    auto &e = images_[id]; e.job.reset();
+    picture::Light(&pixels, gain, offset);
+    auto &e = images_[id]; e.job.reset(); e.gain = gain; e.offset = offset;
     if (FAILED(MakeView(device_.Get(),pixels.bgra.data(),pixels.width,pixels.height,&e.texture.view))) return false;
     e.texture.width = pixels.width; e.texture.height = pixels.height; e.path = path; e.why.clear();
     return true;
@@ -415,6 +442,18 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
 
 namespace {
 
+// How far past a window its wallpaper is drawn for the blur (blur.h Reach), in the window's pixels:
+// the wall around its display `rect` when the wallpaper is fitted to all of them (`canvas`), none
+// when it is fitted to the display alone.
+animelogon::blur::Margins SeamMargins(const RECT &canvas, const RECT &rect, UINT width, UINT height, float sigma) {
+    const LONG dw = rect.right - rect.left, dh = rect.bottom - rect.top;
+    if (dw <= 0 || dh <= 0 || !width || !height) return {};
+    const double sx = (double)width / dw, sy = (double)height / dh;
+    const animelogon::blur::Box wall{(int)std::lround((canvas.left - rect.left) * sx), (int)std::lround((canvas.top - rect.top) * sy),
+                                     (int)std::lround((canvas.right - rect.left) * sx), (int)std::lround((canvas.bottom - rect.top) * sy)};
+    return animelogon::blur::Reach(wall, {0, 0, (int)width, (int)height}, sigma);
+}
+
 template <class Windows> void Release(Windows &windows) {
     for (auto &w : windows) {
         w.effect.Reset();
@@ -470,6 +509,49 @@ bool Presenter::MoveComponentsTo(const RECT &monitor) {
     return true;
 }
 
+std::optional<press::Hit> Presenter::PressableAt(POINT at, RECT *display) const {
+    if (!components_ || componentsFailed_ || componentOpacity_ <= 0.0f) return std::nullopt;
+    for (size_t i = 0; i < targets_.size() && i < componentsPerTarget_.size(); ++i) {
+        const Target &t = targets_[i];
+        if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
+        if (display) *display = t.rect;
+        std::optional<press::Hit> hit = components_->HitTest(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
+        if (hit) {  // a slider's track and the box where the screen's points are
+            hit->fromX += (float)t.rect.left, hit->toX += (float)t.rect.left, hit->left += (float)t.rect.left, hit->right += (float)t.rect.left;
+            hit->fromY += (float)t.rect.top, hit->toY += (float)t.rect.top, hit->top += (float)t.rect.top, hit->bottom += (float)t.rect.top;
+        }
+        return hit;
+    }
+    return std::nullopt;
+}
+
+std::vector<press::Hit> Presenter::HoversAt(POINT at) const {
+    if (!components_ || componentsFailed_ || componentOpacity_ <= 0.0f) return {};
+    for (size_t i = 0; i < targets_.size() && i < componentsPerTarget_.size(); ++i) {
+        const Target &t = targets_[i];
+        if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
+        std::vector<press::Hit> hits = components_->HoversAt(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
+        for (press::Hit &h : hits) {  // in the screen's pixels, as the points are
+            h.fromX += (float)t.rect.left, h.toX += (float)t.rect.left, h.left += (float)t.rect.left, h.right += (float)t.rect.left;
+            h.fromY += (float)t.rect.top, h.toY += (float)t.rect.top, h.top += (float)t.rect.top, h.bottom += (float)t.rect.top;
+        }
+        return hits;
+    }
+    return {};
+}
+
+void Presenter::PointerAt(const POINT *at, std::optional<size_t> holding) {
+    if (!components_) return;
+    if (at && !componentsFailed_ && componentOpacity_ > 0.0f)
+        for (size_t i = 0; i < targets_.size() && i < componentsPerTarget_.size(); ++i) {
+            const Target &t = targets_[i];
+            if (!t.showComponents || !PtInRect(&t.rect, *at)) continue;
+            components_->SetPointerAt(i, (float)(at->x - t.rect.left), (float)(at->y - t.rect.top), componentsPerTarget_[i], holding);
+            return;
+        }
+    components_->SetPointerAt(std::nullopt, 0.0f, 0.0f, {}, std::nullopt);
+}
+
 bool Presenter::Owns(HWND hwnd) const {
     for (const Window &w : windows_)
         if (w.hwnd == hwnd) return true;
@@ -489,6 +571,17 @@ void Presenter::Hide() {
     visible_ = false;
 }
 
+bool Presenter::DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height) {
+    if (windows_.empty() || !components_ || componentsFailed_ || componentOpacity_ <= 0.0f || componentsPerTarget_.empty() ||
+        componentsPerTarget_[0].empty() || windows_[0].shows >= targets_.size() || !targets_[windows_[0].shows].showComponents)
+        return false;
+    return components_->Draw(surface, width, height, 0, componentsPerTarget_[0], componentOpacity_, true);
+}
+
+void Presenter::HidePrimary() {
+    if (!windows_.empty()) ShowWindow(windows_.front().hwnd, SW_HIDE);
+}
+
 void Presenter::KeepOnTop() {
     if (!visible_) return;
     for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {
@@ -500,6 +593,14 @@ void Presenter::KeepOnTop() {
         for (const Window &ours : windows_)
             SetWindowPos(ours.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         return;
+    }
+}
+
+void Presenter::PutBack() {
+    for (const Window &w : windows_) {
+        if (w.shows >= targets_.size()) continue;
+        const RECT &r = targets_[w.shows].rect;
+        SetWindowPos(w.hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
     }
 }
 
@@ -541,19 +642,28 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         // The theme's brightness darkens its wallpaper further. Not the still: the sign-in
         // background it is was baked with that brightness already (bake.h).
         p.dim = pic.kind == Picture::Kind::Still ? dim : 1.0f - (1.0f - dim) * t.wallpaper.brightness;
-        // t0 and t1 the video's planes, t2 a picture.
-        ID3D11ShaderResourceView *views[4] = {};
+        // t0 and t1 the video's planes, t2 a picture, t3 a scene over it, t4 and t5 the planes of
+        // the video's outgoing frame where its loop crossfades.
+        ID3D11ShaderResourceView *views[6] = {};
         bool placed = false;
         layout::Mapping m;
         switch (pic.kind) {
         case Picture::Kind::Video:
             if (pic.frame && pic.videoW > 0 && pic.videoH > 0) {
-                m = layout::Map(pic.videoW, pic.videoH, t.canvas, t.rect, t.wallpaper.fit);
+                m = layout::Map(pic.videoW, pic.videoH, t.canvas, t.rect, t.wallpaper.fit, t.wallpaper.focus);
                 p.source = 1.0f;
                 p.uvMax[0] = pic.frame->uMax;
                 p.uvMax[1] = pic.frame->vMax;
+                p.fullRange = pic.frame->fullRange ? 1.0f : 0.0f;
                 views[0] = pic.frame->luma;
                 views[1] = pic.frame->chroma;
+                if (pic.frame->from > 0.0f && pic.frame->fromLuma && pic.frame->fromChroma) {
+                    p.mix = pic.frame->from;
+                    p.fromUvMax[0] = pic.frame->fromUMax;
+                    p.fromUvMax[1] = pic.frame->fromVMax;
+                    views[4] = pic.frame->fromLuma;
+                    views[5] = pic.frame->fromChroma;
+                }
                 placed = true;
             }
             break;
@@ -561,13 +671,13 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         case Picture::Kind::Wallpaper: {
             animelogon::Scaling fit = animelogon::Scaling::Fill;
             if (const Texture *texture = WallpaperTexture(t, &fit)) {
-                m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit);
+                m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit, t.wallpaper.focus);
                 p.source = 2.0f;
                 views[2] = texture->view.Get();
                 if (pic.kind == Picture::Kind::Scene && pic.scene && pic.sceneMix > 0) {
                     views[3] = pic.scene;
                     p.mix = pic.sceneMix;
-                    const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, fit);
+                    const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, fit, t.wallpaper.focus);
                     p.liveScale[0] = live.scaleX; p.liveScale[1] = live.scaleY;
                     p.liveOffset[0] = live.offsetX; p.liveOffset[1] = live.offsetY;
                 }
@@ -593,21 +703,35 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
             p.offset[0] = m.offsetX;
             p.offset[1] = m.offsetY;
         }
-        context_->UpdateSubresource(constants_.Get(), 0, nullptr, &p, 0, 0);
         // A blurred wallpaper is drawn into the blur's own picture first, then blurred into the
-        // window. Not the still: it was baked blurred (bake.h).
+        // window. Not the still: it was baked blurred (bake.h). Spanning, the picture takes in the
+        // wall around the display as far as the blur reaches, so that it runs on across the seams.
         const float sigma = placed && pic.kind != Picture::Kind::Still ? plan::BlurSigma(t.wallpaper, (int)w.height) : 0.0f;
         ID3D11RenderTargetView *drawTo = nullptr;
+        animelogon::blur::Margins margins;
         if (sigma > 0.0f && blur_) {
-            drawTo = blur_->Begin(w.width, w.height, sigma);
+            margins = SeamMargins(t.canvas, t.rect, w.width, w.height, sigma);
+            drawTo = blur_->Begin(w.width, w.height, sigma, margins);
             if (!drawTo && !blurFailed_) {
                 ALOG(L"present: no room for the wallpaper blur at %ux%u -- drawn sharp", w.width, w.height);
                 blurFailed_ = true;
             }
         }
         const bool blurred = drawTo != nullptr;
-        if (!blurred) drawTo = rtv.Get();
-        D3D11_VIEWPORT vp{0.0f, 0.0f, (float)w.width, (float)w.height, 0.0f, 1.0f};
+        if (!blurred) {
+            drawTo = rtv.Get();
+            margins = {};
+        }
+        if (margins.Any()) {
+            // The window's pixel (x, y) is the picture's (x + left, y + top).
+            p.offset[0] -= (float)margins.left * p.scale[0];
+            p.offset[1] -= (float)margins.top * p.scale[1];
+            p.liveOffset[0] -= (float)margins.left * p.liveScale[0];
+            p.liveOffset[1] -= (float)margins.top * p.liveScale[1];
+        }
+        context_->UpdateSubresource(constants_.Get(), 0, nullptr, &p, 0, 0);
+        D3D11_VIEWPORT vp{0.0f, 0.0f, (float)(w.width + margins.left + margins.right),
+                          (float)(w.height + margins.top + margins.bottom), 0.0f, 1.0f};
         context_->RSSetViewports(1, &vp);
         ID3D11RenderTargetView *targets[] = {drawTo};
         context_->OMSetRenderTargets(1, targets, nullptr);
@@ -619,10 +743,10 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         context_->PSSetConstantBuffers(0, 1, cb);
         ID3D11SamplerState *samplers[] = {sampler_.Get()};
         context_->PSSetSamplers(0, 1, samplers);
-        context_->PSSetShaderResources(0, 4, views);
+        context_->PSSetShaderResources(0, 6, views);
         context_->Draw(3, 0);
-        ID3D11ShaderResourceView *none[4] = {};
-        context_->PSSetShaderResources(0, 4, none);
+        ID3D11ShaderResourceView *none[6] = {};
+        context_->PSSetShaderResources(0, 6, none);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
         if (blurred) blur_->End(context_.Get(), rtv.Get());
         if (components_ && t.showComponents && !componentsFailed_ && componentOpacity_ > 0.0f &&
@@ -634,6 +758,26 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
                 ALOG(L"present: the components could not be drawn -- continuing without them");
                 componentsFailed_ = true;
             }
+        }
+        // A plugin's characters, over the components (plugins.h): placed as its frame is, faded in
+        // with it, and as dark as the theme's brightness makes the frame under them.
+        if (pic.kind == Picture::Kind::Scene && pic.front && pic.sceneMix > 0 && placed) {
+            Params f = p;
+            f.source = 3.0f;
+            f.scale[0] = p.liveScale[0];
+            f.scale[1] = p.liveScale[1];
+            f.offset[0] = p.liveOffset[0];
+            f.offset[1] = p.liveOffset[1];
+            context_->UpdateSubresource(constants_.Get(), 0, nullptr, &f, 0, 0);
+            ID3D11RenderTargetView *direct[] = {rtv.Get()};
+            context_->OMSetRenderTargets(1, direct, nullptr);
+            context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+            ID3D11ShaderResourceView *front[6] = {nullptr, nullptr, pic.front};
+            context_->PSSetShaderResources(0, 6, front);
+            context_->Draw(3, 0);
+            context_->PSSetShaderResources(0, 6, none);
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+            context_->OMSetRenderTargets(0, nullptr, nullptr);
         }
         hr = w.swapChain->Present(0, 0);
         if (FAILED(hr)) {

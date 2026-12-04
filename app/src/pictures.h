@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,41 @@ struct Bound {
     // one (SkinView::Bound).
     bool holds = false;
     float holdX[3]{}, holdY[3]{};
+    // A turned panel's box as if it were not turned, and how far it is turned clockwise about its
+    // middle (SkinView::Bound); `rect` is then all it covers.
+    D2D1_RECT_F frame{};
+    float rotate = 0.0f;
 };
+
+// A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the
+// picture's pixels (SkinView::Glass). Over a picture of the components alone (Draw::ComponentsOnly)
+// it shows nothing of the wallpaper the page plays under it; the page draws it there itself, with
+// the browser's backdrop-filter, `filter` its CSS with lengths in the picture's pixels.
+struct Glass {
+    std::wstring instance;
+    D2D1_RECT_F rect{};
+    float rx = 0.0f, ry = 0.0f;  // its corners
+    float opacity = 1.0f;
+    size_t screen = 0;
+    std::wstring filter;
+    float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
+};
+
+// What the lock-screen preview shows its components besides the clock, as this person's own lock
+// screen would: this computer's data (Host::LockData, made with LockSnapshot) and the name of the
+// person signed in (Session.user).
+struct LockMoment {
+    animelogon::data::Snapshot data;
+    std::wstring user;
+};
+
+// The lock-screen preview's data: the parts of `read` that `known` names (data::Part bits) as this
+// computer gave them, and every other part as previews make it up (data::Sample at `now`, UTC
+// FILETIME ticks), so that a component reading what this computer did not give -- yet, or at all --
+// shows it as it shows anywhere else, rather than nothing. kMachinePart takes the counters and their
+// histories, kBootPart when Windows started and whether a restart waits; kMediaPart takes what plays
+// and kCoverPart its cover.
+animelogon::data::Snapshot LockSnapshot(const animelogon::data::Snapshot &read, unsigned known, uint64_t now);
 
 // What a picture of a theme shows.
 enum class Draw {
@@ -42,30 +77,87 @@ enum class Draw {
 
 class Pictures {
 public:
-    explicit Pictures(const Library &library) : library_(library) {}
+    explicit Pictures(const Library &library);
+    ~Pictures();
+    Pictures(const Pictures &) = delete;
+    Pictures &operator=(const Pictures &) = delete;
 
-    // The wallpaper alone, filling a display of `width` x `height` as `fit` says.
-    bool Wallpaper(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height, animelogon::Picture *out);
+    // Starts reading the stills of the themes' wallpapers on threads of their own -- the wallpaper of
+    // `first` (a theme) before the others -- so that they are in memory by the time the page asks for
+    // its pictures; a picture asked for before its still is read waits for it, or reads it itself when
+    // no thread has begun it yet. With `cache`, a directory only this person writes to, a video's
+    // first frame is kept there and read from there the next time, rather than decoded again: named by
+    // the wallpaper and by the size and time of its video, so that a wallpaper written again is read
+    // afresh. Kept files of wallpapers no longer installed are deleted. Without `cache`, the stills are
+    // kept only in memory, as when this is never called.
+    void Preload(const std::wstring &first, const std::wstring &cache);
+    // Gets the renderer ready -- its graphics device, the effects it draws shadows with, the fonts of
+    // `theme`'s components -- by drawing the theme's components small, so that the first picture the
+    // page asks for is not slowed by that.
+    void Warm(const animelogon::theme::Theme &theme);
+
+    // The wallpaper alone, filling a display of `width` x `height` as `fit` says, a fill cropped
+    // around `focus` (placement.h). With `themeId`, a scene that theme gives values is shown as the
+    // logon screen shows it: from the still the lock screen drew with them (wallpaper.h
+    // SceneStillPath), once it has, and from still.bmp until then.
+    bool Wallpaper(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height, animelogon::Picture *out,
+                   const std::wstring &themeId = L"", animelogon::Focus focus = {});
     // The theme as a display of that size shows it. With `screens`, the picture is a wall of
     // displays, as spanning shows it: the wallpaper fitted to all of it, the components drawn on
     // each screen that shows them as on a display of that screen's size. `only`, as
-    // "<instance>.<panel>" (clock.p1), draws that one panel and no other component. Components
-    // that show the battery or what is playing show `data`; without it, made-up values (a battery
-    // part used, a song partway through), so that they can be seen and placed on any machine.
+    // "<instance>.<panel>" (clock.p1), draws that one panel and no other component. With `lock`,
+    // the components show its data and person, format 1 and format 2 alike, as the lock-screen
+    // preview shows them; without it, made-up values (a battery part used, a song partway through),
+    // so that they can be seen and placed on any machine.
+    // `unseen` names panels, as "<instance>.p<n>" (a format 2 one by its place among its markup's
+    // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
+    // (livespectrum.h), which it can still pick and drag by their bounds. `glasses` gets the glass of
+    // the components drawn, in the order drawn, wherever it lies -- as it shows over the wallpaper drawn
+    // here, or what the page is to draw under a picture of the components alone. A picture a format 2
+    // <picture> setting names is read from the library, as the lock screen reads it; one with none
+    // chosen shows nothing, unless `samples` -- the theme page's stage, where a component is placed
+    // before a picture is chosen for it -- where it shows the sample picture (skin::Skin::samples).
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
-               const std::wstring &only = L"", const animelogon::data::Snapshot *data = nullptr);
+               const std::wstring &only = L"", const LockMoment *lock = nullptr,
+               const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
+               std::vector<Glass> *glasses = nullptr, bool samples = false);
 
-    // Drops what was read from the stores, after they changed.
-    void Forget() { stills_.clear(); }
+    // One component alone over nothing, premultiplied, placed as it places itself on a display of
+    // `width` x `height` with the values it is added with (components.h StartingValues) over its
+    // defaults: the component library's picture of it. The battery and what is playing are made up,
+    // a format 2 component shows its Feed samples, and a <picture> setting the sample picture.
+    bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
+
+    // The themes whose still with their values the lock screen has drawn since a picture of them
+    // was drawn from still.bmp in its place: their pictures are worth fetching again. One that does
+    // not come within two minutes is no longer looked for.
+    std::vector<std::wstring> Drawn();
+
+    // Drops what was read from the stores, after they changed; once preloading, reads the stills of the
+    // themes' wallpapers again, as Preload does.
+    void Forget();
 
 private:
+    // What reads stills away from the window's thread (pictures.cpp).
+    class Loader;
+
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
     const animelogon::Picture *Still(const std::wstring &id);
+    // The still the lock screen drew of scene `ref` with the values theme `themeId` gives it, at no
+    // more than 1920 pixels wide; null when the theme gives none, or it is not drawn yet.
+    const animelogon::Picture *OwnStill(const std::wstring &themeId, const std::wstring &ref);
+
+    // The wallpapers the themes show, `first`'s before the others, for the loader to read.
+    void QueueStills(const std::wstring &first);
 
     const Library &library_;
-    std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id; empty when unreadable
+    std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id, or by path for OwnStill
+    std::unique_ptr<Loader> loader_;  // once Preload has been called
+    std::wstring preloadFirst_;       // what Preload was given, for Forget to read again
+    // The stills OwnStill found missing, by path: the theme, and since when.
+    std::map<std::wstring, std::pair<std::wstring, ULONGLONG>> awaited_;
     animelogon::SkinPreview preview_;
 };
 
@@ -76,11 +168,30 @@ private:
 // wall; what lies between displays, which no display shows, is blurred as one piece by that sigma.
 void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens);
 
+// A picture of a wallpaper over a black display of `width` x `height`, placed as `fit` says, a fill
+// cropped around `focus` (placement.h), as the pictures of themes here place it: the theme's preview
+// (themepreview.h) places each frame so.
+bool PlaceWallpaper(const animelogon::Picture &still, animelogon::Scaling fit, UINT width, UINT height,
+                    animelogon::Picture *out, animelogon::Focus focus = {});
+
+// A picture the library keeps for a <picture> setting (files.h LoadPicture), premultiplied, made small:
+// its longer side at most `maxSide`, never enlarged, each pixel the mean of the pixels it stands for --
+// premultiplied, so that the mean is right where it is partly transparent. False for no picture.
+bool Thumbnail(const animelogon::data::Picture &picture, UINT maxSide, animelogon::Picture *out);
+
 // The picture as a BMP file: 32-bit, top-down, opaque.
 std::vector<uint8_t> Bmp(const animelogon::Picture &picture);
 // A picture with premultiplied alpha as a PNG file, which browsers show with its alpha. Empty
 // if it cannot be encoded.
 std::vector<uint8_t> Png(const animelogon::Picture &premultiplied);
+
+// The smallest rectangle holding every pixel of `premultiplied` (`width` x `height` pixels of B G R A,
+// no padding) that is not wholly transparent; an empty one when there is none.
+RECT Visible(const uint8_t *premultiplied, UINT width, UINT height);
+// The `box` of such a picture as a BMP file that browsers show with its alpha, made at once rather
+// than encoded: 32-bit, top-down, a BITMAPV5HEADER with an alpha mask, the colours straight. An
+// empty `box` is one transparent pixel.
+std::vector<uint8_t> AlphaBmp(const uint8_t *premultiplied, UINT width, UINT height, const RECT &box);
 
 // The signed-in person's regional format, as the logon screen will read it from their profile.
 animelogon::RegionalFormat UserFormat();

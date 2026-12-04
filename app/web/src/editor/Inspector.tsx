@@ -1,12 +1,18 @@
 // The panel beside the picture, where a theme is edited on its own page. It shows one level at a
 // time, as the selection says: the wallpaper and the list of components; one component; one part
 // of it (Components / Clock / Time). The breadcrumbs at its top go back up. Each level is a few
-// sections that fold, their values in a grid of labels and controls.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+// sections that fold, their values in a grid of labels and controls; a folded section says on its
+// heading what values it holds.
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
+  ArrowClockwise16Regular,
+  Dismiss16Regular,
+  Play16Regular,
+  Stop16Regular,
   Battery1016Regular,
+  Checkmark12Filled,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Clock16Regular,
@@ -15,20 +21,25 @@ import {
   Image16Regular,
   MoreHorizontal16Regular,
   MusicNote216Regular,
+  Person16Regular,
   PuzzlePiece16Regular,
+  ReOrderDotsVertical16Regular,
   Timer16Regular,
   Warning16Regular,
 } from '@fluentui/react-icons';
 import { ARRIVE, calm } from '../motion';
-import { wallpaperUrl } from '../native';
+import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
-import { getState, instOf, openDialog, select, setState, useStore } from '../store';
-import type { Instance, Part, SceneControls } from '../types';
-import { Button, Crumbs, cx, IconButton, ResetButton, Switch } from '../ui/controls';
+import { getState, instOf, openDialog, openFeed, partsOn, select, setState, showSoundSettings, useStore } from '../store';
+import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting, WallpaperHealth } from '../types';
+import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
-import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, type View } from './fields';
-import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
+import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
+import { FocusField, hasFocus } from './FocusMark';
+import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, wholePlacement } from './geometry';
+import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
+import { OrderItems, OrderMenu, useReorder, type MenuAt } from './stacking';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
 // A backdrop's corners and padding shape a plate; a glow has neither.
@@ -52,26 +63,47 @@ function useSections(scope: string, initial: string[]) {
 }
 type Sections = ReturnType<typeof useSections>;
 
-function Section({ value, title, aside, sections, children }: { value: string; title: string; aside?: string; sections?: Sections; children: ReactNode }) {
+// A card: its heading folds it. Folded, the fields inside are still drawn, hidden, so that the
+// heading can say the values they show (summary.ts).
+function Section({ value, title, sections, children }: { value: string; title: string; sections?: Sections; children: ReactNode }) {
   const open = sections ? sections.isOpen(value) : true;
+  const said = useRef(new Map<string, Said>());
+  const [summary, setSummary] = useState('');
+  const report = useCallback<Report>((id, s) => {
+    const all = said.current;
+    if (s) all.set(id, s);
+    else if (!all.delete(id)) return;
+    const text = summarise(all.values());
+    setSummary(was => (was === text ? was : text));
+  }, []);
   return (
     <section className={cx('sec', !open && 'closed')}>
       <button type="button" className="sec-h" aria-expanded={open} onClick={() => sections?.toggle(value)}>
-        <span>{title}</span>
-        {aside && <span className="t-cap3 num">{aside}</span>}
+        <span className="tt">{title}</span>
+        {!open && summary && <span className="sec-sum ellipsis num" title={summary}>{summary}</span>}
         <ChevronDown12Regular />
       </button>
-      {open && <div className="sec-b">{children}</div>}
+      <div className="sec-b" hidden={!open}>
+        <SummaryContext.Provider value={report}>{children}</SummaryContext.Provider>
+      </div>
     </section>
   );
+}
+
+// Says `text` on the heading of the section it is in, where no field does: the wallpaper's name, a
+// component in the list.
+function Says({ text }: { text: string | null }) {
+  const ref = useSummary<HTMLSpanElement>(text);
+  return <span ref={ref} hidden />;
 }
 
 // A row that opens something: a part, a layer. A part that can be left out has its switch near the
 // row's end, as a component has in the list of components; the chevron after it still says that
 // the row opens, and opens it too.
 function OpenRow({ title, detail, onOpen, shown, onShow }: { title: string; detail?: string; onOpen: () => void; shown?: boolean; onShow?: (on: boolean) => void }) {
+  const said = useSummary<HTMLDivElement>(onShow && !shown ? null : title);
   return (
-    <div className="item">
+    <div ref={said} className="item">
       <button type="button" className="go" onClick={onOpen}>
         <span className="tx">
           <span className="ellipsis">{title}</span>
@@ -120,7 +152,9 @@ export function Inspector() {
   }, [key, depth]);
 
   let view: ReactNode;
-  if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
+  if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
+  else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
+  else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else view = <Overview />;
   return (
@@ -139,13 +173,308 @@ const describe = (i: Instance) =>
 // The list names each component; it says more only of one whose file is missing.
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
+// A scene's settings under the headings of its own groups, leaving out those another setting hides.
+// A web wallpaper's notes are words among them, with nothing to set.
+// Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
+// as pictures are chosen elsewhere (dialogs.css .pick).
+function sceneFields(settings: Setting[]) {
+  const out: ReactNode[] = [];
+  let group = '';
+  let tiles: Setting[] = [];
+  const flush = () => {
+    if (!tiles.length) return;
+    out.push(<SettingTiles key={'tiles:' + tiles[0].id} settings={tiles} label={group} />);
+    tiles = [];
+  };
+  for (const st of settings) {
+    if (st.shown === false) continue;
+    if ((st.group ?? '') !== group) {
+      flush();
+      group = st.group ?? '';
+      if (group) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
+    }
+    if (st.kind === 'toggle' && st.image) {
+      tiles.push(st);
+      continue;
+    }
+    flush();
+    if (st.kind === 'note') {
+      out.push(<p key={st.id} className="inote pnote selectable">{st.label}</p>);
+      continue;
+    }
+    out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);
+  }
+  flush();
+  return out;
+}
+
+function SettingTiles({ settings, label }: { settings: Setting[]; label: string }) {
+  return (
+    <div className="pictures ptiles" role="group" aria-label={label || undefined}>
+      {settings.map(st => {
+        const on = st.value === 'on';
+        return (
+          <button key={st.id} type="button" className={cx('pick', on && 'on')} role="switch" aria-checked={on}
+            title={st.detail || undefined} onClick={() => writer('wallpaper', st.id)(on ? 'off' : 'on')}>
+            {/* Named on its section's heading while it is on, as a switch is. */}
+            <Says text={on ? st.label : null} />
+            <span className="picbox">
+              <img className="pic" src={ORIGIN + st.image} alt="" draggable={false} />
+              <span className="tick" aria-hidden="true">{on && <Checkmark12Filled />}</span>
+            </span>
+            <span className="ellipsis">{st.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* --- sound --- */
+// Something on this page would play sound that the settings switch off: says so, and goes to the
+// setting that does.
+function SoundOff({ text, what }: { text: string; what: 'sound' | 'video-sound' | 'greeting-sound' }) {
+  return (
+    <div className="notice" role="status">
+      <Warning16Regular />
+      <span>{text}</span>
+      <Button size="sm" onClick={() => showSoundSettings(what)}>{tr('notice.sound_off.go')}</Button>
+    </div>
+  );
+}
+
+const seconds = (n: number) => (n > 0 ? tr('inspector.greeting.seconds', { n: n.toFixed(1) }) : '');
+// How long a sound plays: seconds under a minute, minutes and seconds (4:22) from one up.
+const duration = (n: number) => {
+  if (n < 60) return seconds(n);
+  const whole = Math.round(n);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+};
+
+// Listening to a sound, in the box where a component row has its icon.
+function ListenBox({ label, playing, onClick }: { label: string; playing: boolean; onClick: () => void }) {
+  return (
+    <Tooltip content={label} relationship="label" withArrow={false}>
+      <button type="button" className={cx('ic', 'listen', playing && 'on')} aria-label={label} onClick={onClick}>
+        {playing ? <Stop16Regular /> : <Play16Regular />}
+      </button>
+    </Tooltip>
+  );
+}
+
+// The sound played once the desktop is up after every sign-in and unlock: on or off, how loud, and the
+// sounds one is drawn from each time, never the same twice in a row.
+function GreetingView({ g }: { g: Greeting }) {
+  const s = useStore();
+  const a = s.lib!.settings.audio;
+  const theme = s.open!.id;
+  const [playing, setPlaying] = useState<string | null>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  const listen = (ref: string) => {
+    player.current?.pause();
+    if (playing === ref) {
+      setPlaying(null);
+      return;
+    }
+    const el = new Audio(greetingUrl(theme, ref));
+    el.volume = Math.min(1, Math.max(0, g.volume));
+    el.onended = () => setPlaying(p => (p === ref ? null : p));
+    void el.play().catch(() => setPlaying(null));
+    player.current = el;
+    setPlaying(ref);
+  };
+  const remove = (ref: string) => {
+    if (playing === ref) listen(ref);
+    edit('greetingSounds', { sounds: g.sounds.filter(x => x.ref !== ref).map(x => x.ref) });
+  };
+  const off = !a.enabled ? 'sound' : !a.greeting ? 'greeting-sound' : null;
+  const modified = g.onModified || g.volumeModified || g.soundsModified;
+  return (
+    <>
+      {g.on && g.sounds.length > 0 && off && (
+        <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.greeting' : 'notice.sound_off.greeting_source')} />
+      )}
+      <div className="props">
+        <ToggleField id="greeting-on" label={tr('inspector.greeting.on')} detail={tr('inspector.greeting.detail')} value={g.on}
+          modified={g.onModified} write={on => edit('greeting', { on })} onReset={() => edit('greeting', { on: !g.on })} />
+        {g.on && (
+          <NumberField id="greeting-volume" label={tr('inspector.greeting.volume')} min={0} max={1} step={0.01} value={String(g.volume)}
+            modified={g.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
+            write={(v, gesture) => edit('greetingVolume', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('greetingVolume', { value: g.ownVolume })} />
+        )}
+      </div>
+      {g.sounds.length > 0 ? (
+        <div className="list">
+          {g.sounds.map(x => (
+            <div key={x.ref} className="item sound">
+              <ListenBox label={tr(playing === x.ref ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                playing={playing === x.ref} onClick={() => listen(x.ref)} />
+              <span className="tx">
+                <span className="ellipsis">{x.label}</span>
+                <small className="ellipsis">{[seconds(x.seconds), x.scene ? tr('inspector.greeting.from_scene') : ''].filter(Boolean).join(' · ')}</small>
+              </span>
+              <IconButton size="sm" label={tr('inspector.greeting.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.ref)} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="inote">{tr('inspector.greeting.empty')}</p>
+      )}
+      <div className="adds">
+        <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={g.sounds.length >= 16} onClick={() => send('greetingImport')}>
+          {tr('inspector.greeting.add')}
+        </Button>
+        {g.offered.length > 0 && (
+          <Menu positioning="below-start">
+            <MenuTrigger disableButtonEnhancement>
+              <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} disabled={g.sounds.length >= 16}>{tr('inspector.greeting.add_scene')}</Button>
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {g.offered.map(x => (
+                  <MenuItem key={x.ref} onClick={() => edit('greetingAdd', { ref: x.ref })}>{x.label}{x.seconds > 0 ? ` (${seconds(x.seconds)})` : ''}</MenuItem>
+                ))}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        )}
+        {modified && <ResetButton label={tr('inspector.greeting.reset')} onClick={() => edit('greetingReset')} />}
+      </div>
+    </>
+  );
+}
+
+// The one sound the lock screen loops while it shows this theme: the user's own audio, the theme's own
+// music, or its wallpaper's audio, and how loud.
+function MusicView({ m, web }: { m: Music; web: boolean }) {
+  const s = useStore();
+  const a = s.lib!.settings.audio;
+  const [playing, setPlaying] = useState(false);
+  const player = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  const url = m.source === 'none' ? '' : musicUrl(s.open!.id, m.source === 'file' ? m.file : 'video:' + m.video);
+  // What it plays changed: what was playing stops.
+  useEffect(() => {
+    player.current?.pause();
+    player.current = null;
+    setPlaying(false);
+  }, [url]);
+  useEffect(() => {
+    if (player.current) player.current.volume = Math.min(1, Math.max(0, m.volume));
+  }, [m.volume]);
+  const listen = () => {
+    if (playing) {
+      player.current?.pause();
+      setPlaying(false);
+      return;
+    }
+    const el = new Audio(url);
+    el.loop = true;
+    el.volume = Math.min(1, Math.max(0, m.volume));
+    void el.play().catch(() => setPlaying(false));
+    player.current = el;
+    setPlaying(true);
+  };
+  const ownFile = m.own !== 'video' && m.own !== 'none' && m.ownLabel !== '';
+  const options = [
+    ...(ownFile ? [{ value: m.own, label: tr('inspector.music.own') }] : []),
+    ...(m.videoHasSound ? [{ value: 'video', label: tr(web ? 'inspector.music.page' : 'inspector.music.video') }] : []),
+    ...(m.source === 'file' && m.file !== m.own ? [{ value: m.file, label: m.label }] : []),
+    { value: 'none', label: tr('inspector.music.none') },
+  ];
+  const value = m.source === 'file' ? m.file : m.source;
+  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr(web ? 'inspector.music.page' : 'inspector.music.video');
+  // A web wallpaper's sound is its page's own, which only the page plays: it is heard in the lock-screen
+  // preview with its sound on, not here.
+  const pageSound = web && m.source === 'video';
+  const off = m.source === 'none' ? null : !a.enabled ? 'sound' : !a.video ? 'video-sound' : null;
+  return (
+    <>
+      {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
+      <div className="props">
+        <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
+          onReset={() => edit('music', { ref: m.own })} summary={options.find(o => o.value === value)?.label}>
+          <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
+          {m.source !== 'none' && !pageSound && (
+            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
+              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
+          )}
+        </Prop>
+        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { time: duration(m.seconds) })}</div>}
+        {pageSound && <div className="pmore inote">{tr('inspector.music.page.listen')}</div>}
+        {m.source !== 'none' && (
+          <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
+            modified={m.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
+            write={(v, gesture) => edit('musicVolume', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('musicVolume', { value: m.ownVolume })} />
+        )}
+        {m.source === 'file' && (
+          <NumberField id="music-crossfade" label={tr('inspector.music.crossfade')} detail={tr('inspector.music.crossfade.detail')} min={0} max={5}
+            step={0.1} value={String(m.crossfade)} modified={m.crossfadeModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.seconds') }}
+            write={(v, gesture) => edit('musicCrossfade', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('musicCrossfade', { value: m.ownCrossfade })} />
+        )}
+      </div>
+      {m.source === 'none' && <p className="inote">{tr('inspector.music.empty')}</p>}
+      <div className="adds">
+        <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
+        {(m.modified || m.volumeModified || m.crossfadeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
+      </div>
+    </>
+  );
+}
+
+// Whether the theme's web wallpaper takes clicks on the logon screen: what a click does then, or that
+// the lock screen's content takes no input at all while that setting is off.
+function InteractiveField({ on }: { on: boolean }) {
+  const s = useStore();
+  const blocked = !s.lib?.settings.componentInput;
+  return (
+    <ToggleField id="wp-interactive" label={tr('web.interactive')} value={on} modified={on}
+      detail={tr(blocked ? 'web.interactive.blocked' : on ? 'web.interactive.on' : 'web.interactive.off')}
+      write={v => edit('interactive', { on: v })} onReset={() => edit('interactive', { on: false })} />
+  );
+}
+
+// What the theme's web wallpaper shows where its page does not run -- before the lock screen starts it,
+// behind the sign-in box, on the theme's card: the page's first frame once it has loaded, or a frame of
+// the preview the person chose (theme.<id>.still), which the window keeps as a library picture.
+function StillField({ chosen }: { chosen: boolean }) {
+  return (
+    <Prop label={tr('web.still')} detail={tr(chosen ? 'web.still.chosen' : 'web.still.first')} modified={chosen}
+      onReset={() => edit('stillReset')}>
+      <Button size="sm" variant="ghost" icon={<Image16Regular />} onClick={() => send('stillTake')}>{tr('web.still.take')}</Button>
+    </Prop>
+  );
+}
+
+// A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
+// lock or three in a row, when and why; once it shows only its still picture, a way to have the next
+// lock try it again (the administrator's prompt, --retry-wallpaper).
+function HealthNote({ id, health }: { id: string; health: WallpaperHealth }) {
+  const when = health.when.replace('T', ' ').slice(0, 16);
+  const detail = [when, health.why].filter(Boolean).join(' · ');
+  return (
+    <div className="ihealth">
+      <p className="warn"><Warning16Regular />{health.stopped ? tr('inspector.health.stopped') : tr('inspector.health.failed', { n: health.failures })}</p>
+      {detail && <p className="t-cap selectable">{detail}</p>}
+      {health.stopped && (
+        <div className="adds">
+          <Button size="sm" variant="ghost" icon={<ArrowClockwise16Regular />} onClick={() => send('retryWallpaper', { id })}>{tr('inspector.health.retry')}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Overview() {
   const s = useStore();
-  const sections = useSections('overview', ['wallpaper', 'components', 'wake']);
+  const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'music', 'greeting']);
   const t = s.open!, wp = t.wallpaper, scene = wp.scene;
   const full = t.room <= 0;
   const others = s.lib!.themes.some(x => x.id !== t.id);
-  const hoverOn = (id: string, on: boolean) => setState({ hover: on ? { inst: id, pk: null } : getState().hover?.inst === id ? null : getState().hover });
   return (
     <>
       <div className="ihead">
@@ -153,14 +482,17 @@ function Overview() {
       </div>
       <Section value="wallpaper" title={tr('inspector.wallpaper')} sections={sections}>
         <div className="wp">
+          <Says text={wp.name} />
           <img className="pic" src={wallpaperUrl(wp.ref)} alt="" draggable={false} />
           <div className="tx">
             <span className="nm ellipsis">{wp.name}</span>
             <span className="t-cap3 ellipsis num">{wp.meta}</span>
           </div>
           {wp.modified && <ResetButton label={tr('inspector.wallpaper.reset')} onClick={() => edit('wallpaper', { ref: t.ownWallpaper })} />}
-          <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>
+          {/* A plugin's theme keeps its plugin (app/src/library.h PluginOf). */}
+          {!t.plugin && <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>}
         </div>
+        {wp.health && <HealthNote id={wp.ref} health={wp.health} />}
         {wp.kind !== 'none' && (
           <div className="props">
             {(wp.kind === 'video' || wp.kind === 'image') && (
@@ -168,6 +500,7 @@ function Overview() {
                 options={[{ value: 'fill', label: tr('inspector.fit.fill') }, { value: 'fit', label: tr('inspector.fit.fit') }, { value: 'stretch', label: tr('inspector.fit.stretch') }]}
                 write={v => edit('fit', { value: v })} onReset={() => edit('fit', { value: t.ownFit })} />
             )}
+            {hasFocus(t) && <FocusField />}
             <NumberField id="wp-brightness" label={tr('inspector.brightness')} detail={tr('inspector.brightness.detail')} min={0.1} max={1} step={0.01}
               value={String(t.brightness)} modified={t.brightnessModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
               write={(v, gesture) => edit('brightness', { value: v, ...(gesture ? { gesture } : {}) })}
@@ -176,13 +509,21 @@ function Overview() {
               value={String(t.blur)} modified={t.blurModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
               write={(v, gesture) => edit('blur', { value: v, ...(gesture ? { gesture } : {}) })}
               onReset={() => edit('blur', { value: t.ownBlur })} />
-            {scene && scene.settings.map(st => <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />)}
+            {wp.kind === 'video' && (
+              <NumberField id="wp-crossfade" label={tr('inspector.crossfade')} detail={tr('inspector.crossfade.detail')} min={0} max={5} step={0.1}
+                value={String(t.crossfade)} modified={t.crossfadeModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.seconds') }}
+                write={(v, gesture) => edit('crossfade', { value: v, ...(gesture ? { gesture } : {}) })}
+                onReset={() => edit('crossfade', { value: t.ownCrossfade })} />
+            )}
+            {scene?.web && <InteractiveField on={!!scene.interactive} />}
+            {scene?.web && <StillField chosen={!!scene.chosenStill} />}
+            {scene && sceneFields(scene.settings)}
           </div>
         )}
         {scene && scene.static && <p className="inote">{tr('inspector.scene_static')}</p>}
-        {scene && scene.parts.length > 0 && (
+        {scene && scene.parts.some(p => !p.page) && (
           <div className="list">
-            {scene.parts.map(p => (
+            {scene.parts.filter(p => !p.page).map(p => (
               <div key={p.key} className="item">
                 <button type="button" className="go" onClick={() => select('wallpaper', p.key)}>
                   <span className="ic"><Image16Regular /></span>
@@ -197,22 +538,10 @@ function Overview() {
         )}
       </Section>
       <Section value="components" title={tr('inspector.components')} sections={sections}>
-        <div className="list">
-          {t.instances.map(i => (
-            <div key={i.id} className={cx('item', s.hover?.inst === i.id && 'hover')} onPointerEnter={() => hoverOn(i.id, true)} onPointerLeave={() => hoverOn(i.id, false)}>
-              <button type="button" className="go" onClick={() => select(i.id)}>
-                <span className="ic">{(i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />}</span>
-                <span className="tx">
-                  <span className="ellipsis">{i.label}</span>
-                  {brief(i) && <small className="ellipsis">{brief(i)}</small>}
-                </span>
-              </button>
-              <Switch checked={i.visible} label={tr('inspector.show_named', { name: i.label })} onChange={on => edit('visible', { instance: i.id, on })} />
-            </div>
-          ))}
-        </div>
+        {s.themePage === 'sign-in' ? <SignInList /> : (<>
+        <ComponentList />
         <div className="adds">
-          <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => openDialog({ kind: 'addComponent' })}>{tr('inspector.add')}</Button>
+          <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => setState({ adding: true, addHover: null })}>{tr('inspector.add')}</Button>
           {/* The same components on other themes, which keep their own wallpapers. Once: they do
               not follow later edits. */}
           {others && (
@@ -220,6 +549,7 @@ function Overview() {
           )}
         </div>
         {full && <p className="inote">{tr('inspector.full')}</p>}
+        </>)}
       </Section>
       {/* How the lock screen gives way to the sign-in screen when a key or a click wakes it. The
           lock-screen preview plays it. */}
@@ -236,22 +566,170 @@ function Overview() {
           )}
         </div>
       </Section>
+      <Section value="music" title={tr('inspector.music')} sections={sections}>
+        <MusicView m={t.music} web={!!scene?.web} />
+      </Section>
+      <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
+        <GreetingView g={t.greeting} />
+      </Section>
     </>
   );
+}
+
+// The theme's components, the one drawn over the others first. Under the pointer a row's icon box
+// becomes its grip, which drags it to another place in that order (stacking.tsx); its right button
+// opens the commands that change the order.
+function ComponentList() {
+  const s = useStore();
+  const t = s.open!;
+  const byId = new Map(t.instances.map(i => [i.id, i]));
+  const r = useReorder(t.instances.map(i => i.id));
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const hoverOn = (id: string, on: boolean) => {
+    if (r.dragging) return;
+    setState({ hover: on ? { inst: id, pk: null } : getState().hover?.inst === id ? null : getState().hover });
+  };
+  return (
+    <>
+      <div ref={r.list} className={cx('list', r.dragging && 'reordering')}>
+        {r.rows.map(id => {
+          const i = byId.get(id);
+          if (!i) return null;
+          const moved = r.shift(id);
+          return (
+            <div key={id} data-row={id} className={cx('item', s.hover?.inst === id && 'hover', moved.lifted && 'lifted')}
+              style={moved.transform ? { transform: moved.transform } : undefined}
+              onPointerEnter={() => hoverOn(id, true)} onPointerLeave={() => hoverOn(id, false)}
+              onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id }); }}>
+              <Says text={i.visible ? i.label : null} />
+              <button type="button" className="ic grip" aria-label={tr('inspector.order.grip', { name: i.label })} title={tr('inspector.order.grip.tip')}
+                onPointerDown={e => r.grab(e, id)} onKeyDown={e => r.key(e, id)} onClick={() => r.clicked() && select(id)}>
+                <span className="glyph">{(i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />}</span>
+                <ReOrderDotsVertical16Regular className="dots" />
+              </button>
+              <button type="button" className="go" onClick={() => select(id)}>
+                <span className="tx">
+                  <span className="ellipsis">{i.label}</span>
+                  {brief(i) && <small className="ellipsis">{brief(i)}</small>}
+                </span>
+              </button>
+              <Switch checked={i.visible} label={tr('inspector.show_named', { name: i.label })} onChange={on => edit('visible', { instance: i.id, on })} />
+            </div>
+          );
+        })}
+      </div>
+      <OrderMenu at={menu} onClose={() => setMenu(null)} />
+    </>
+  );
+}
+
+// What is on the sign-in page: the parts the plugin's program draws there, which the person moves
+// and sizes as components but neither adds, hides nor removes. The plugin's own settings for them
+// are among the wallpaper's.
+function SignInList() {
+  const s = useStore();
+  const parts = partsOn('sign-in');
+  const addable = (s.open?.wallpaper.scene?.addable ?? []).filter(a => a.page === 'sign-in');
+  const hoverOn = (key: string, on: boolean) =>
+    setState({ hover: on ? { inst: 'wallpaper', pk: key } : getState().hover?.pk === key ? null : getState().hover });
+  return (
+    <>
+      <div className="list">
+        {parts.map(p => (
+          <div key={p.key} className={cx('item', s.hover?.inst === 'wallpaper' && s.hover.pk === p.key && 'hover')}
+            onPointerEnter={() => hoverOn(p.key, true)} onPointerLeave={() => hoverOn(p.key, false)}>
+            <button type="button" className="go" onClick={() => select('wallpaper', p.key)}>
+              <span className="ic"><Person16Regular /></span>
+              <span className="tx">
+                <span className="ellipsis">{p.label}</span>
+                <small className="ellipsis">{tr(p.auto ? 'inspector.part.auto' : 'inspector.part.placed')}</small>
+              </span>
+              <ChevronRight12Regular className="chev" />
+            </button>
+          </div>
+        ))}
+      </div>
+      {/* A part there is room for another of, such as a second character. */}
+      {addable.length > 0 && (
+        <div className="adds">
+          {addable.map(a => (
+            <Button key={a.part} size="sm" variant="ghost" icon={<Add16Regular />} onClick={() => edit('addPart', { part: a.part })}>
+              {tr('inspector.part.add', { name: a.label })}
+            </Button>
+          ))}
+        </div>
+      )}
+      <p className="inote">{tr('inspector.sign_in.note')}</p>
+    </>
+  );
+}
+
+/* --- a format 2 component's settings, laid out as its <settings> is --- */
+// The settings in the order written, each switch with those written in it under it while it is in
+// their state -- on, or off for those written while="off" -- and each choice with those written in
+// the option chosen.
+function settingFields(inst: Instance, list: Setting[], viewKey?: (st: Setting) => string | undefined) {
+  const out: ReactNode[] = [];
+  for (const st of list) {
+    if (st.parent) continue;
+    out.push(<SettingField key={st.id} instId={inst.id} setting={st} viewKey={viewKey?.(st)} onReset={k => clearValues(inst.id, k)} />);
+    if (st.kind !== 'toggle' && st.kind !== 'choice') continue;
+    const shown = (c: Setting) => (st.kind === 'toggle' ? (st.value === 'on') !== !!c.whileOff : c.whileOption === st.value);
+    for (const c of list)
+      if (c.parent === st.id && shown(c))
+        out.push(<SettingField key={c.id} instId={inst.id} setting={c} sub viewKey={viewKey?.(c)} onReset={k => clearValues(inst.id, k)} />);
+  }
+  return out;
+}
+
+// A ready-made group's setting in the units the same value has on a format 1 panel: a shadow's and a
+// backdrop's lengths in em, an animation's times in seconds.
+function presetViewKey(g: Group, st: Setting) {
+  const name = st.id.slice(g.id.length + 1);
+  if (g.preset === 'shadow') return 'p1.s1.' + name;
+  if (g.preset === 'backdrop') return 'p1.b.' + name.replace('_', '-');
+  if (g.preset === 'animation') return 'p1.enter-' + name;
+  return undefined;
+}
+
+// A group's settings. A ready-made group shows what means something now: a reflection's values
+// once it has an edge, a backdrop's corners, padding and glass for a plate, an animation's length
+// while it has an effect, an outline's or a glow's colour and opacity once it has a width.
+function groupFields(inst: Instance, g: Group) {
+  const list = (inst.settings || []).filter(st => st.groupId === g.id);
+  const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
+  const hidden = (st: Setting) => {
+    const name = st.id.slice(g.id.length + 1);
+    if (g.preset === 'reflection') return name !== 'edge' && value('edge') === 'none';
+    if (g.preset === 'backdrop') return value('shape') === 'glow' && ['radius', 'padding_x', 'padding_y', 'blur'].includes(name);
+    if (g.preset === 'animation') return name === 'duration' && value('effect') === 'none';
+    if (g.preset === 'texteffects') {
+      const of = name.startsWith('outline_') ? 'outline' : name.startsWith('glow_') ? 'glow' : '';
+      return !!of && !Number(value(of));
+    }
+    return false;
+  };
+  return settingFields(inst, list.filter(st => !hidden(st)), st => presetViewKey(g, st));
 }
 
 /* --- one component --- */
 function InstanceView({ inst }: { inst: Instance }) {
   const sections = useSections('component', ['look', 'content', 'layout', 'parts']);
+  // A single panel's own adjustments are on this page, so its row is left out.
   const parts = (inst.parts || []).filter(p => (inst.panels ?? 1) > 1 || p.key.includes('.'));
+  // A format 2 component's groups: cards of their own, and rows of the Properties card.
+  const cards = (inst.groups || []).filter(g => !g.properties);
+  const rows = (inst.groups || []).filter(g => g.properties);
+  const valueOf = (key: string) => inst.settings?.find(st => st.id === key)?.value;
   // How it looks first, then what it shows: switches that only show or hide parts of it.
-  const own = (inst.settings || []).filter(st => !st.folded && !st.content);
+  const own = (inst.settings || []).filter(st => !st.groupId && !st.folded && !st.content);
   const content = (inst.settings || []).filter(st => !st.folded && st.content);
   // Everything the component's reset puts back: its settings, the values its switches turn on and the
-  // values its settings stand for, its parts.
+  // values its settings stand for, its parts, and values it no longer takes.
   const keys = [
     ...(inst.settings || []).flatMap(st => [st.id, ...(st.strength ? [st.strength.key] : []), ...(st.adjusts ? [st.adjusts] : [])]),
     ...(inst.parts || []).flatMap(p => p.adjustments.map(a => a.key)),
+    ...(inst.stale || []),
   ];
   const single = (inst.panels ?? 1) === 1;
   return (
@@ -265,6 +743,8 @@ function InstanceView({ inst }: { inst: Instance }) {
             </MenuTrigger>
             <MenuPopover className="menu">
               <MenuList>
+                <OrderItems id={inst.id} />
+                <MenuDivider />
                 <MenuItem disabled={!inst.modified} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_component')}</MenuItem>
                 {!inst.base && <MenuItem onClick={() => { select(null); edit('removeInstance', { instance: inst.id }); }}>{tr('inspector.remove')}</MenuItem>}
               </MenuList>
@@ -278,6 +758,12 @@ function InstanceView({ inst }: { inst: Instance }) {
             <Switch checked={inst.visible} onChange={on => edit('visible', { instance: inst.id, on })} />
           </label>
         </div>
+        {/* What the component keeps for the person is filled in on the Feed page, for every placement of it. */}
+        {inst.feed && (
+          <div className="sub">
+            <button type="button" className="link feedlink" onClick={() => openFeed(inst.ref)}>{tr('feed.edit')}</button>
+          </div>
+        )}
       </div>
       {inst.missing ? (
         <div className="ibody">
@@ -293,7 +779,9 @@ function InstanceView({ inst }: { inst: Instance }) {
             <Section value="look" title={tr('inspector.look')} sections={sections}>
               <div className="props">
                 {single && <PanelField instId={inst.id} pk="p1" attr="size" />}
-                {own.map(st => <SettingField key={st.id} instId={inst.id} setting={st} onReset={k => clearValues(inst.id, k)} />)}
+                {single && <PanelField instId={inst.id} pk="p1" attr="width" />}
+                {single && <PanelField instId={inst.id} pk="p1" attr="height" />}
+                {settingFields(inst, own)}
                 {single && <PanelField instId={inst.id} pk="p1" attr="opacity" label={tr('inspector.component_opacity')} />}
               </div>
             </Section>
@@ -305,7 +793,12 @@ function InstanceView({ inst }: { inst: Instance }) {
               </div>
             </Section>
           )}
-          {parts.length > 0 && (
+          {cards.map(g => (
+            <Section key={g.id} value={'g:' + g.id} title={g.label} sections={sections}>
+              <div className="props">{groupFields(inst, g)}</div>
+            </Section>
+          ))}
+          {parts.length + rows.length > 0 && (
             <Section value="parts" title={tr('inspector.parts')} sections={sections}>
               <div className="list">
                 {parts.map(p => {
@@ -313,6 +806,10 @@ function InstanceView({ inst }: { inst: Instance }) {
                   return <OpenRow key={p.key} title={p.label} onOpen={() => select(inst.id, p.key)}
                     shown={show?.value !== 'false'} onShow={show && (on => setValue(inst.id, show.key, on ? 'true' : 'false'))} />;
                 })}
+                {rows.map(g => (
+                  <OpenRow key={'g:' + g.id} title={g.label} onOpen={() => select(inst.id, 'g:' + g.id)}
+                    shown={!g.toggle || valueOf(g.toggle) === 'on'} onShow={g.toggle ? (on => setValue(inst.id, g.toggle, on ? 'on' : 'off')) : undefined} />
+                ))}
               </div>
             </Section>
           )}
@@ -326,13 +823,35 @@ function InstanceView({ inst }: { inst: Instance }) {
               <PlaceFields instId={inst.id} pk="p1" />
             </Section>
           )}
-          {single && (
+          {single && adjustment(inst.id, 'p1.enter') && (
             <Section value="enter" title={tr('inspector.enter')} sections={sections}>
               <EnterFields instId={inst.id} pk="p1" />
             </Section>
           )}
         </>
       )}
+    </>
+  );
+}
+
+/* --- one group of a format 2 component's settings, opened from its Properties card --- */
+function GroupView({ inst, id }: { inst: Instance; id: string }) {
+  const sections = useSections('group', ['look']);
+  const g = inst.groups?.find(x => x.id === id);
+  if (!g) return null;
+  const keys = (inst.settings || []).filter(st => st.groupId === id).map(st => st.id);
+  const crumbs = [{ label: tr('inspector.components'), go: () => select(null) }, { label: inst.label, go: () => select(inst.id) }, { label: g.label }];
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
+      </div>
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">{groupFields(inst, g)}</div>
+      </Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!g.modified} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_part', { name: g.label })}</Button>
+      </div>
     </>
   );
 }
@@ -366,6 +885,8 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
         <Section value="look" title={tr('inspector.look')} sections={sections}>
           <div className="props">
             <PanelField instId={inst.id} pk={pt.key} attr="size" />
+            <PanelField instId={inst.id} pk={pt.key} attr="width" />
+            <PanelField instId={inst.id} pk={pt.key} attr="height" />
             {inst.id !== 'wallpaper' && <PanelField instId={inst.id} pk={pt.key} attr="opacity" />}
             {look.map(field)}
             {inst.id === 'wallpaper' && <PanelField instId={inst.id} pk={pt.key} attr="align" />}
@@ -377,7 +898,7 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
           </Section>
         )}
         <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId={inst.id} pk={pt.key} /></Section>
-        {inst.id !== 'wallpaper' && (
+        {inst.id !== 'wallpaper' && adjustment(inst.id, pt.key + '.enter') && (
           <Section value="enter" title={tr('inspector.enter')} sections={sections}><EnterFields instId={inst.id} pk={pt.key} /></Section>
         )}
       </>
@@ -395,6 +916,59 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
       {body}
       <div className="ifoot">
         <Button size="sm" disabled={!pt.modified} onClick={() => clearValues(inst.id, pt.adjustments.map(a => a.key))}>{tr('inspector.reset_part', { name: pt.label })}</Button>
+      </div>
+    </>
+  );
+}
+
+// A part a plugin's program draws (plugin.xml <part>): its size and where it is, as a panel's, until
+// moved or sized the program's own choice. Putting it back gives it back to the program.
+function PluginPartView({ partKey }: { partKey: string }) {
+  const sections = useSections('plugin-part', ['own', 'look', 'place']);
+  const draft = useDraft('wallpaper');
+  const [, redraw] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => subscribePreview(redraw), []);
+  const pt = getState().open?.wallpaper.scene?.parts.find(p => p.key === partKey);
+  if (!pt) return null;
+  const size = adjustment('wallpaper', partKey + '.size');
+  const g = pv.width ? geometry('wallpaper', partKey, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
+  // The height it is drawn at while its program places it; none until the program has drawn it.
+  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, 0.5)) : ''));
+  const keys = ['anchor', 'offset-x', 'offset-y', 'size'].map(k => partKey + '.' + k);
+  const write = (v: number | string, gesture?: number) => {
+    const set = { [partKey + '.size']: String(v) };
+    const values = g ? wholePlacement('wallpaper', partKey, g, set) : set;
+    if (gesture) liveSet('wallpaper', values, gesture);
+    else setValues('wallpaper', values);
+  };
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={[{ label: tr('inspector.components'), go: () => select(null) }, { label: pt.label }]} /></div>
+      </div>
+      {(pt.settings?.length ?? 0) > 0 && (
+        <Section value="own" title={tr('inspector.part.settings')} sections={sections}>
+          <div className="props">
+            {pt.settings!.map(st => <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />)}
+          </div>
+        </Section>
+      )}
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">
+          {size && shown !== '' && (
+            <NumberField id={'part-' + partKey + '-size'} label={size.label} min={size.min} max={size.max} step={size.step} value={shown}
+              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
+              write={write} onReset={() => clearValues('wallpaper', keys)} />
+          )}
+        </div>
+        {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
+      </Section>
+      <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId="wallpaper" pk={partKey} /></Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!pt.modified} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: pt.label })}</Button>
+        {pt.removable && (
+          <Button size="sm" onClick={() => { select(null); edit('removePart', { instance: partKey }); }}>{tr('inspector.part.remove', { name: pt.label })}</Button>
+        )}
       </div>
     </>
   );
@@ -456,12 +1030,13 @@ function EnterFields({ instId, pk }: { instId: string; pk: string }) {
 
 const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () => unit });
 
-// Where a panel is: where the middle of its box is, in percent of its display. The anchor
-// follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// Where a panel is: where the middle of its box is, in percent of its display, and for a component's
+// panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage). The
+// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
-// display's edges is folded under a link. While the panel is dragged or resized on the stage, the fields
-// show where it is going. A position may carry it partly past the display's edges, as long as a
-// quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
+// display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
+// the fields show where it is going. A position may carry it partly past the display's edges, as long
+// as a quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
 function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const draft = useDraft(instId);
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -472,18 +1047,21 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const full = cur === 'full';
   const g = pv.width && !full ? geometry(instId, pk, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
   const c = g ? centreOf(g) : null;
+  // A plugin's part: placed whole the first time (geometry.ts wholePlacement), given back whole.
+  const plugged = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
   const put = (x: number | null, y: number | null, gesture?: number) => {
     if (!g) return;
     const p = placeCentre(g, x, y);
-    const values = { [pk + '.anchor']: p.anchor, [pk + '.offset-x']: String(p.ox), [pk + '.offset-y']: String(p.oy) };
+    const values = wholePlacement(instId, pk, g, { [pk + '.anchor']: p.anchor, [pk + '.offset-x']: String(p.ox), [pk + '.offset-y']: String(p.oy) });
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
   };
-  const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y']);
+  const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
+  const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
   return (
     <div className="props">
-      {instId === 'wallpaper' && (
+      {instId === 'wallpaper' && !plugged && (
         <ToggleField id={`fill-${pk}`} label={tr('inspector.fill_picture')} value={full}
           write={on => (on ? setValue(instId, pk + '.anchor', 'full') : setValues(instId, { [pk + '.anchor']: 'center', [pk + '.offset-x']: '0', [pk + '.offset-y']: '0' }))} />
       )}
@@ -497,6 +1075,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
             write={(v, gesture) => put(null, v, gesture)} onReset={reset} />
         </>
       )}
+      {turn && <AdjustmentField instId={instId} a={{ ...turn, value: draft?.[turn.key] ?? turn.value }} onReset={() => clearValues(instId, [turn.key])} />}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

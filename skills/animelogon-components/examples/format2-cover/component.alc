@@ -1,0 +1,51 @@
+<meta format="2" name="Cover and account picture" author="AnimeLogon" category="media"/>
+
+<!-- The cover of what plays, cut to a circle, beside its title and artist; without a cover, a note
+     in a faint circle. At the top, the account picture of the person who locked the computer, its
+     corners rounded, beside their name. Both are theirs alone: on the start-up screen nobody is
+     signed in, so the picture is not shown, and nothing plays. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<permissions>
+  <media allow="read cover" description="Shows the cover, title and artist of what plays"/>
+  <user allow="picture" description="Shows your account picture while nothing plays"/>
+</permissions>
+
+{#if Session.state == "locked"}
+  <div anchor="top-left" size="3" margin="6" class="row" style:color={Settings.ink}>
+    {#if User.picture}
+      <img src={User.picture} class="picture"/>
+    {:else}
+      <span class="picture blank"></span>
+    {/if}
+    <span class="user">{Session.user}</span>
+  </div>
+{/if}
+
+{#if Media.state ~= "none"}
+  <div anchor="bottom-left" size="4" margin="6" class="row" style:color={Settings.ink}>
+    {#if Media.cover}
+      <img src={Media.cover} class="cover"/>
+    {:else}
+      <span class="cover blank"><span class="note">&#xEC4F;</span></span>
+    {/if}
+    <div class="words">
+      <p class="title">{Media.title}</p>
+      <p class="artist">{Media.artist or Media.app}</p>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .row { display: flex; align-items: center; gap: 0.4em; filter: drop-shadow(0 0 0.1em rgba(0, 0, 0, 0.35)); }
+  /* The person's picture with round corners; the cover cut to a circle, filling its square. */
+  .picture { width: 1.4em; height: 1.4em; border-radius: 0.25em; object-fit: cover; }
+  .cover { width: 2em; height: 2em; border-radius: 50%; object-fit: cover; }
+  .blank { display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.15); }
+  .note { font-family: "Segoe Fluent Icons"; font-size: 0.8em; opacity: 0.8; }
+  .user { font-weight: 600; max-width: 8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-weight: 600; max-width: 6.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { font-size: 0.55em; max-width: 11rem; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>

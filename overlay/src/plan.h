@@ -14,9 +14,11 @@
 
 #include <windows.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/blur.h"
 #include "animelogon/monitors.h"
 #include "animelogon/resolve.h"
@@ -30,19 +32,44 @@ enum class Source {
     None,      // nothing: the display is black
     Video,     // video.mp4, decoded as it plays
     Image,     // image.bmp, read once
-    Scene,     // still.bmp, then isolated scene frames
+    Scene,     // its still (still.bmp, or the theme's own), then isolated scene frames
     Gradient,  // the built-in wallpaper, drawn by AnimeLogon itself
+    // A plugin (animelogon/plugin.h): its still (still.bmp, or the one its engine drew for the
+    // room it queued), then its engine's frames (plugins.h). Woken, the engine takes the primary
+    // display over itself.
+    Plugin,
+    // A web wallpaper: its still (still.bmp, or the one drawn with the theme's values), then the
+    // page's frames from web.exe in the sandbox (webwalls.h) once it shows something.
+    Web,
 };
 
 struct Wallpaper {
     Source source = Source::None;
     std::wstring id;         // the wallpaper's id; "default" for the gradient
-    std::wstring path;       // video.mp4 or image.bmp, found administrators-only by LoadWallpaper
+    // video.mp4 or image.bmp, found administrators-only by LoadWallpaper; a scene's still: still.bmp,
+    // or `ownStill` once the overlay has drawn it. Images are held on the device by it.
+    std::wstring path;
     std::wstring audioPath;  // a video's audio.wav, when it has sound
     std::wstring sceneDir, videoPath;
     animelogon::skin::Values values;
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
+    int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
+    std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
+    // A web wallpaper's web.pak, the page in it, and its settings.xml; whether the theme lets it take
+    // clicks (resolve.h ResolvedTheme::wallpaperInteractive).
+    std::wstring webPak, webEntry, webSettings;
+    bool interactive = false;
+    // A plugin's still in the light its engine's first frame starts at (plugin.h <scene cover>): the
+    // light the screen is covered with it in, here and on the other displays, as its engine draws it.
+    float coverGain = 1.0f, coverOffset = 0.0f;
+    // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
+    // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A web
+    // wallpaper's: its page drawn with them (WebStillPath), which webstills.h draws. A
+    // plugin's: the still its engine draws for the room it has queued for the theme's next screen
+    // (PluginStillPath), which pluginstills.h has drawn.
+    std::wstring ownStill;
     animelogon::Scaling fit = animelogon::Scaling::Fill;
+    animelogon::Focus focus;  // what fill keeps in view (placement.h)
     // How bright it is drawn (settings.h kBrightness): the theme's, whatever stands in for it.
     float brightness = animelogon::kBrightness;
     float blur = 0.0f;  // as a percentage of the display's height (blur.h)
@@ -50,6 +77,9 @@ struct Wallpaper {
     // display's, on every display of the wall, so that the displays match each other -- and the
     // settings app's pictures of the wall (app/src/wall.h WallSigma), which measure it the same way.
     int blurHeight = 0;
+    // A video's crossfade back to its start, in seconds (looping.h); 0 for a cut. Scenes loop their
+    // video as they say.
+    float crossfade = 0.0f;
 };
 
 // The blur's standard deviation in pixels on a display `displayHeight` tall (blur.h).
@@ -63,6 +93,11 @@ struct Component {
     std::wstring instance;   // its id within the theme
     std::wstring component;  // the component it places
     animelogon::skin::Resolved drawing;
+    // A format 2 component's placement, evaluated on the screen as its data changes; `drawing`
+    // is then empty.
+    std::shared_ptr<const animelogon::alc::Instance> format2;
+    // Its values as settings.ini and the theme keep them (a format 2 component's backend reads them).
+    animelogon::skin::Values values;
 };
 
 struct Display {
@@ -78,13 +113,29 @@ struct Display {
     bool showComponents = false;
 };
 
+// The background music (animelogon/music.h): only one plays, the primary display's theme's. None
+// when that theme's wallpaper is a plugin, which plays its own.
+struct Music {
+    std::wstring path;     // the WAV; empty for none
+    float volume = 1.0f;   // the theme's own volume for it, 0..1
+    // Whether it is the primary display's wallpaper's sound track, which plays in step with the
+    // video; otherwise a music file, which keeps its own time.
+    bool soundTrack = false;
+    // A music file's crossfade back to its start, in seconds; 0 for a cut. The sound track takes its
+    // video's instead.
+    float crossfade = 0.0f;
+};
+
 struct Plan {
     std::vector<Display> displays;  // in EnumerateMonitors' order, the primary display first
+    Music music;
     animelogon::ComponentDisplays componentDisplays = animelogon::ComponentDisplays::Auto;
     // How every display gives way when woken: as the primary display's theme says, since a wake
     // anywhere takes all of them away together.
     animelogon::WakeStyle wake = animelogon::WakeStyle::Fade;
     float wakeSeconds = animelogon::kWakeSeconds;
+    // How scenes are drawn: quality, frame rate caps per power state, video memory.
+    animelogon::RenderSettings render;
     std::vector<std::wstring> problems;  // what ResolveTheme replaced or dropped, for the log
 };
 

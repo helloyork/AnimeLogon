@@ -7,10 +7,12 @@ import { ArrowLeft16Regular, ArrowRedo16Regular, ArrowUndo16Regular, ChevronDown
 import { t as tr } from '../i18n';
 import { ThemeMenuItems } from '../library/LibraryPage';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
-import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, select, setState, themeOf, usedOn, useStore } from '../store';
+import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, panelOf, restack, select, setState, themeOf, usedOn, useStore } from '../store';
+import { restackFor } from './stacking';
 import { Button, Crumbs, IconButton } from '../ui/controls';
 import { Canvas } from './Canvas';
-import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf } from './geometry';
+import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
+import { AddPanel } from './AddPanel';
 import { Inspector } from './Inspector';
 
 const RATIOS = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3]];
@@ -64,14 +66,14 @@ export function EditorPage() {
       </header>
       <div className="editor">
         <Canvas />
-        <Inspector />
+        {s.adding ? <AddPanel /> : <Inspector />}
       </div>
     </div>
   );
 }
 
-// Keys on the theme's page. Ctrl+Z / Ctrl+Y anywhere but in a text box; Esc, Delete and the arrow
-// keys act on the picture, never on a control in the panel or the toolbar.
+// Keys on the theme's page. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete
+// and the arrow keys act on the picture, never on a control in the panel or the toolbar.
 function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
@@ -84,6 +86,14 @@ function useKeys() {
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
+      // Ctrl+] and Ctrl+[ draw the selected component one further up or down, with Shift on top of or
+      // under all the others; anywhere but in a text box, as undo is.
+      const how = typing ? null : restackFor(e);
+      if (how) {
+        e.preventDefault();
+        if (s.sel.inst && s.sel.inst !== 'wallpaper' && s.themePage === 'lock' && instOf(s.sel.inst)) restack(s.sel.inst, how);
+        return;
+      }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
@@ -93,14 +103,20 @@ function useKeys() {
       if (!inst) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        if (inst.id === 'wallpaper') { if (sel.part) setValue(inst.id, sel.part + '.visible', 'false'); return; }
+        // A plugin's part is not hidden: an instance the person added goes (Inspector.tsx PluginPartView).
+        if (inst.id === 'wallpaper') {
+          const part = inst.parts?.find(p => p.key === sel.part);
+          if (part?.page) { if (part.removable) { select(null); edit('removePart', { instance: part.key }); } }
+          else if (sel.part) setValue(inst.id, sel.part + '.visible', 'false');
+          return;
+        }
         if ('base' in inst && inst.base) edit('visible', { instance: inst.id, on: false });
         else { select(null); edit('removeInstance', { instance: inst.id }); }
         return;
       }
       const step = e.shiftKey ? 1 : 0.1;
       const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
-      if (!d || (multiPanel(inst.id) && !sel.part)) return;  // several panels: the arrows move one at a time
+      if (!d || (multiPanel(inst.id) && !panelOf(sel))) return;  // several panels: the arrows move one at a time
       e.preventDefault();
       const pk = panelKey(sel), now = performance.now();
       if (now - nudge.at > 700) nudge.gesture = newGesture();
@@ -114,8 +130,9 @@ function useKeys() {
       const oy = clamp(roundTo(+(pending[pk + '.offset-y'] ?? nudge.oy ?? from?.oy ?? valueOf(inst.id, pk + '.offset-y')) + d[1], 0.1), lim.y0, lim.y1);
       nudge.ox = ox;
       nudge.oy = oy;
-      const values: Record<string, string> = { [pk + '.offset-x']: String(ox), [pk + '.offset-y']: String(oy) };
+      let values: Record<string, string> = { [pk + '.offset-x']: String(ox), [pk + '.offset-y']: String(oy) };
       if (inst.id === 'wallpaper' && valueOf(inst.id, pk + '.anchor') === 'full') values[pk + '.anchor'] = 'center';
+      if (g) values = wholePlacement(inst.id, pk, g, values);
       liveSet(inst.id, values, nudge.gesture);
       clearTimeout(nudge.timer);
       nudge.timer = window.setTimeout(() => { nudge.ox = nudge.oy = undefined; endGesture(); }, 600);

@@ -41,6 +41,11 @@ bool MakeHeader(int width, int height, uint8_t header[kHeaderBytes]);
 // The same pixels always give the same bytes.
 std::vector<uint8_t> Build(int width, int height, const uint8_t *bgra, size_t bgraBytes);
 
+// The same layout for a component's image (alc.h), which keeps its transparency: the pixels
+// are premultiplied (each colour already weighted by its alpha), and each colour is held at most
+// its alpha. Readers know these files by where they are, and draw them with their alpha.
+std::vector<uint8_t> BuildPremultiplied(int width, int height, const uint8_t *bgra, size_t bgraBytes);
+
 // Is `header` (the first `headerBytes` bytes of a file `fileBytes` long) exactly the
 // layout above, with the file's size matching what the header declares?
 bool IsCanonical(const uint8_t *header, size_t headerBytes, uint64_t fileBytes);

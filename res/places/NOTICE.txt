@@ -1,0 +1,7 @@
+places.bin: places, their names, coordinates, populations, regions and time zones
+
+The data is from GeoNames (https://www.geonames.org/), licensed under the Creative Commons Attribution
+4.0 License (https://creativecommons.org/licenses/by/4.0/). AnimeLogon keeps the places of 15,000 people
+or more and the seats of government, with names in Simplified Chinese, Traditional Chinese, Japanese and
+English chosen, converted between scripts and corrected as tools/places/places.py in its repository
+describes.

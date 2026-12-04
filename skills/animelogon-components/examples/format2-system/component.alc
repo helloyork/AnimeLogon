@@ -1,0 +1,62 @@
+<meta format="2" name="Machine at a glance" author="AnimeLogon" category="system"/>
+
+<!-- How busy the machine is, its network and Caps Lock: a bar each for the processor, the memory,
+     the graphics and the drive, the processor over the last minute as a chart, how long Windows
+     has been up, and a line for the connection. Any of them can be missing (no graphics counters,
+     no network); a line without its reading is left out rather than shown empty. Sizes in bytes
+     are turned into gigabytes here, in the markup. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+  <color id="fill" label="Bar colour" default="#7FD4FF"/>
+</settings>
+
+<div anchor="top-right" size="4" margin="5" class="machine" style:color={Settings.ink} style="--fill: {Settings.fill}">
+  {#each {{"CPU", System.cpu}, {"Memory", System.memory}, {"GPU", System.gpu}, {"Disk", System.disk}} as row}
+    {#if row[2]}
+      <p class="row">
+        <span class="name">{row[1]}</span>
+        <span class="track"><span class="used" style:width={row[2] * 100 .. "%"}></span></span>
+        <span class="figure">{math.floor(row[2] * 100 + 0.5) .. "%"}</span>
+      </p>
+    {/if}
+  {/each}
+  {#if System.memoryUsed and System.memoryTotal}
+    <p class="note">{string.format("%.1f / %.1f GB", System.memoryUsed / 2^30, System.memoryTotal / 2^30)}</p>
+  {/if}
+  {#if System.cpuHistory}
+    <chart kind="area" values={System.cpuHistory} min="0" max="1" count="60" smooth="true"/>
+  {/if}
+  {#if System.uptime}
+    <p class="line">
+      {string.format("Up %dd %dh %dm", System.uptime // 86400, System.uptime % 86400 // 3600, System.uptime % 3600 // 60)}
+      {#if System.restart}
+        <span class="warn">Restart to finish updating</span>
+      {/if}
+    </p>
+  {/if}
+  <p class="line">
+    {Network.state == "internet" and (Network.name or Network.kind) or Network.state == "local" and "Local network only" or "Offline"}
+    {#if Network.signal}
+      <span class="figure">{math.floor(Network.signal * 100 + 0.5) .. "%"}</span>
+    {/if}
+  </p>
+  {#if Keyboard.caps}
+    <p class="line warn" transition:fade>Caps Lock is on</p>
+  {/if}
+</div>
+
+<style>
+  .machine { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.3); backdrop-filter: blur(0.15em); text-align: left; }
+  .row { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.2rem; font-size: 0.45em; }
+  .row:first-child { margin-top: 0; }
+  .name { width: 3rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track { width: 5rem; height: 0.12rem; border-radius: 0.06rem; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+  .used { display: block; height: 100%; background: var(--fill); }
+  .figure { font-variant-numeric: tabular-nums; }
+  .note { margin-top: 0.1rem; font-size: 0.35em; opacity: 0.6; }
+  chart { display: block; width: 8.5rem; height: 1rem; margin-top: 0.4rem; color: var(--fill); }
+  .line { margin-top: 0.3rem; font-size: 0.4em; opacity: 0.8; }
+  .line .figure { margin-left: 0.5em; opacity: 0.75; }
+  .warn { margin-left: 0.5em; color: #FFC060; }
+  .line.warn { margin-left: 0; font-weight: 600; opacity: 1; }
+</style>

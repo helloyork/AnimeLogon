@@ -4,13 +4,17 @@
 // switch saves at once.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
-import { endGesture, liveSet, newGesture, setValue } from '../preview';
+import { endGesture, importFont, importPageFile, importPicture, importSound, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
-import { Delete16Regular } from '@fluentui/react-icons';
-import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular, Image20Regular, ImageOff20Regular } from '@fluentui/react-icons';
+import { fontUrl, pictureUrl } from '../native';
+import { Button, cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { coordinatesOf, PlaceSearch, usePlaceNear, whereOf } from '../ui/places';
+import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
+import { useSummary } from './summary';
 
 interface Common {
   id: string;
@@ -36,10 +40,13 @@ function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void 
 }
 
 // A row of the grid: the label in the first column, the control and its reset button in the second.
-export function Prop({ id, label, detail, modified = false, onReset, top, sub, children }: Partial<Common> & { label: string; top?: boolean; children: ReactNode }) {
+// `summary` is the value as the heading of its section says it while the section is folded, after
+// the label.
+export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; children: ReactNode }) {
+  const said = useSummary<HTMLLabelElement>(summary ? `${label} ${summary}` : null);
   return (
     <>
-      <label className={cx('plabel', top && 'top', sub && 'sub')} htmlFor={id} id={id ? id + '-label' : undefined}>
+      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub')} htmlFor={id} id={id ? id + '-label' : undefined}>
         <Name label={label} detail={detail} />
       </label>
       <div className="pctl">
@@ -60,6 +67,17 @@ export interface View {
   digits: number;
   unit: (v: number) => string;
 }
+// A format 2 number shown in the unit its component declares (alc::Setting::unit): a share as a whole
+// percentage, a frequency in whole hertz, the rest with as many decimals as the step has. None at 0
+// with zeroNone.
+export function unitView(unit: Setting['unit'], zeroNone: boolean, step: number): View {
+  const factor = unit === 'percent' ? 100 : 1;
+  const digits = unit === 'percent' || unit === 'hz' ? 0 : decimals(step);
+  const named = unit === 'percent' ? '%' : unit === 'em' ? 'em' : unit === 'seconds' ? t('unit.seconds') : unit === 'hz' ? 'Hz'
+    : unit === 'degrees' ? '°' : unit === 'times' ? t('unit.times') : '';
+  return { factor, digits, unit: v => (zeroNone && !v ? t('unit.none') : named) };
+}
+
 export function viewFor(key: string, step: number): View {
   const attr = key.split('.').pop() || '', panel = /^p\d+\.[^.]+$/.test(key);
   const plain = (unit: string, digits: number): View => ({ factor: 1, digits, unit: () => unit });
@@ -74,11 +92,18 @@ export function viewFor(key: string, step: number): View {
       case 'flow': return { factor: 1, digits: 1, unit: v => (v ? t('unit.seconds') : t('unit.none')) };
     }
   }
+  // A format 2 component's reflection folds by degrees.
+  // A reflection's fold, in a group of a component's settings (glass.angle).
+  if (/^[a-z0-9_]+\.angle$/.test(key)) return plain('°', 0);
   switch (attr) {
     case 'offset-x': return plain(t('unit.screen_width'), 1);
     case 'offset-y': return plain(t('unit.screen_height'), 1);
     case 'size': return panel ? plain(t('unit.screen_height'), 1) : plain(t('unit.times'), 2);
     case 'margin': return plain(t('unit.short_side'), 1);
+    // A format 2 free panel's box, in em of the panel's size.
+    case 'width': case 'height': if (panel) return plain('em', 1); break;
+    // A format 2 panel's turn about its middle.
+    case 'rotate': if (panel) return plain('°', 0); break;
     case 'tracking': case 'x': case 'y': case 'blur': case 'rise': return plain('em', 3);
     case 'space': case 'gap': case 'padding-x': case 'padding-y': return plain('em', 2);
     // A plate's corners are in em; a bar's are a share of its thickness.
@@ -114,8 +139,11 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
     endGesture();
   };
   const f = view.factor, display = +(shown * f).toFixed(view.digits);
+  // A value that stands for nothing (no peak, no flow) is said as that alone.
+  const unit = view.unit(display), digits = display.toFixed(view.digits);
+  const summary = unit === t('unit.none') ? unit : unit ? `${digits} ${unit}` : digits;
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={summary}>
       <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end}
         onChange={v => {
           if (!gesture.current) gesture.current = newGesture();
@@ -123,7 +151,7 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
           write(v, gesture.current);
         }} />
       <NumberInput label={label} value={display} min={+(min * f).toFixed(view.digits)} max={+(max * f).toFixed(view.digits)} step={+(step * f).toFixed(6)} digits={view.digits}
-        unit={view.unit(display)}
+        unit={unit}
         onCommit={typed => {
           const v = clamp(roundTo(typed / f, step), min, max);
           setLive(v);
@@ -138,17 +166,19 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
 export function ChoiceField({ id, label, detail, options, value, modified, write, onReset }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
   const short = options.length <= 4 && options.every(o => o.label.length <= 2);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
       {short ? <Segmented id={id} label={label} options={options} value={value} onChange={write} />
         : <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />}
     </Prop>
   );
 }
 
-// A switch sits at the end of its row, its label free to take the row's width.
+// A switch sits at the end of its row, its label free to take the row's width. Its section's
+// heading names it while it is on.
 export function ToggleField({ id, label, detail, value, modified, write, onReset }: Partial<Common> & { id: string; label: string; value: boolean; write: (on: boolean) => void }) {
+  const said = useSummary<HTMLDivElement>(value ? label : null);
   return (
-    <div className="ptoggle">
+    <div ref={said} className="ptoggle">
       <label className="plabel" htmlFor={id}><Name label={label} detail={detail} /></label>
       <Switch id={id} checked={value} onChange={write} />
       <Reset modified={!!modified} onReset={onReset} />
@@ -160,7 +190,7 @@ export function DateField({ id, label, detail, value, modified, write, onReset }
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={value}>
       <label className="field sm">
         <input id={id} type="date" value={text} min="1601-01-01" max="9999-12-31" onChange={e => setText(e.currentTarget.value)}
           onBlur={() => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text !== value && write(text) : setText(value))} />
@@ -169,16 +199,88 @@ export function DateField({ id, label, detail, value, modified, write, onReset }
   );
 }
 
-/* --- fonts --- */
-const fontStack = (stored: string) => (stored ? `"${stored}", var(--font)` : 'var(--font-display)');
-
-// Only fonts installed for every user: the logon screen runs as the system and sees no others.
-export function FontField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
-  const { env } = useStore();
-  const options = useMemo(() => [{ value: '', label: t('font.default') }, ...env.fonts.map(f => ({ value: f.stored, label: f.name }))], [env.fonts, env.lang]);
+// A line of words: a format 2 component's text setting. Written when the field is left;
+// the native side refuses what the setting cannot take, and the field shows the value again.
+export function TextField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
   return (
-    <Prop id={id} label={label} detail={detail ?? t('font.detail')} modified={modified} onReset={onReset}>
-      <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')} render={o => ({ fontFamily: fontStack(o.value) })} />
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={value}>
+      <label className="field">
+        <input id={id} type="text" value={text} maxLength={128} spellCheck={false} onChange={e => setText(e.currentTarget.value)}
+          onBlur={() => (text !== value ? write(text) : undefined)}
+          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      </label>
+    </Prop>
+  );
+}
+
+// A format 2 component's place setting, kept as "lat,lon": the city found by searching for it (or the
+// coordinates typed), shown by the name of the place at those coordinates in the interface language.
+export function PlaceField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
+  const { env } = useStore();
+  const here = usePlaceNear(coordinatesOf(value), env.lang);
+  const shown = here ? here.name : value;
+  const title = here ? [whereOf(here), here.tz, value].filter(Boolean).join(' · ') : value;
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={shown}>
+      <PlaceSearch id={id} label={label} shown={shown} title={title}
+        onPick={p => p.value !== value && write(p.value)} onCoordinates={(lat, lon) => write(`${lat},${lon}`)} />
+    </Prop>
+  );
+}
+
+/* --- fonts --- */
+// A font file the library keeps is named by its id (common/include/animelogon/files.h); the page
+// draws it as a face of its own, loaded from the settings app.
+const isFileId = (v: string) => /^[0-9a-f]{64}$/.test(v);
+const fileFace = (id: string) => `al-file-${id}`;
+export const fontStack = (stored: string) =>
+  !stored ? 'var(--font-display)' : `"${isFileId(stored) ? fileFace(stored) : stored}", var(--font)`;
+
+// The library's font files as faces the page can draw with, one rule each, kept up to date.
+// Every state the settings app sends lists them again, so the rules are written only when the list
+// itself changes, and faces already loaded are not loaded again.
+export function useFileFaces(files: { id: string }[]) {
+  const ids = files.map(f => f.id).join(' ');
+  useEffect(() => {
+    let sheet = document.getElementById('font-files');
+    if (!sheet) {
+      sheet = document.createElement('style');
+      sheet.id = 'font-files';
+      document.head.append(sheet);
+    }
+    const rules = ids ? ids.split(' ').map(id => `@font-face { font-family: "${fileFace(id)}"; src: url("${fontUrl(id)}"); font-display: swap; }`) : [];
+    sheet.textContent = rules.join('\n');
+  }, [ids]);
+}
+
+// Fonts installed for every user, as the logon screen runs as the system and sees no others, and the
+// font files imported into the library, which it reads from there. The list's first entry imports one.
+// A plugin's font (`filesOnly`) is one of the font files alone, which its program reads by path, or
+// the plugin's own.
+export function FontField({ id, label, detail, value, modified, write, onReset, onImport, filesOnly }: Common & { value: string; write: (v: string) => void; onImport?: () => void; filesOnly?: boolean }) {
+  const { env, lib } = useStore();
+  const fontFiles = useMemo(() => lib?.fontFiles ?? [], [lib]);
+  useFileFaces(fontFiles);
+  // A font file the library does not have (named by a theme from another PC) is drawn in the default
+  // font, and said to be missing rather than shown as its id.
+  const missing = isFileId(value) && !fontFiles.some(f => f.id === value);
+  const options = useMemo<Choice[]>(
+    () => [
+      { value: '', label: t(filesOnly ? 'inspector.plugin_file.own_font' : 'font.default') },
+      ...(missing ? [{ value, label: t(filesOnly ? 'inspector.plugin_file.missing_font' : 'font.missing') }] : []),
+      ...fontFiles.map(f => ({ value: f.id, label: f.family, hint: t('font.imported') })),
+      ...(filesOnly ? [] : env.fonts.map(f => ({ value: f.stored, label: f.name }))),
+    ],
+    [env.fonts, fontFiles, env.lang, missing, value, filesOnly],
+  );
+  const action = onImport && { label: t('font.import'), icon: <Add16Regular />, run: onImport };
+  return (
+    <Prop id={id} label={label} detail={detail ?? t(filesOnly ? 'font.detail.files' : 'font.detail')} modified={modified} onReset={onReset}
+      summary={options.find(o => o.value === value)?.label}>
+      <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')}
+        render={o => ({ fontFamily: fontStack(o.value) })} action={action} />
     </Prop>
   );
 }
@@ -204,7 +306,29 @@ function hsvToHex({ h, s, v, a = 1 }: HsvColor) {
   return '#' + hex(f(5)) + hex(f(3)) + hex(f(1)) + (a < 1 ? hex(Math.round(a * 255)) : '');
 }
 
-// The colour as typed, its chip opening a picker, and a row of colours that suit a lock screen.
+// Picks a colour off the theme page's preview (eyedropper.ts) and hands it to `onPick`; pressed
+// again while picking, puts the pick away. Only there while a preview is.
+function PickButton({ onPick }: { onPick: (hex: string) => void }) {
+  const { available, picking } = useEyedropper();
+  const own = useRef<((hex: string) => void) | null>(null);
+  const latest = useRef(onPick);
+  latest.current = onPick;
+  if (!available) return null;
+  const mine = !!picking && picking.done === own.current;
+  return (
+    <IconButton size="sm" label={t('color.pick')} icon={<Eyedropper16Regular />} aria-pressed={mine} data-eyedropper
+      onClick={() => {
+        if (mine) return cancelPick();
+        own.current = hex => latest.current(hex);
+        startPick(own.current);
+      }} />
+  );
+}
+// A colour picked off the preview is opaque; the alpha the colour had stays.
+const withAlpha = (picked: string, was: string) => picked + (was.length === 9 ? was.slice(7) : '');
+
+// The colour as typed, its chip opening a picker, a button picking it off the preview, and a row
+// of colours that suit a lock screen.
 export function ColorField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
   const v0 = String(value).toUpperCase();
   const [hex, setHex] = useState(v0);
@@ -219,30 +343,33 @@ export function ColorField({ id, label, detail, value, modified, write, onReset 
     if (/^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(v)) { if (v !== v0) write(v); } else setHex(v0);
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={v0}>
       <div className="pcolor">
-        <div className="field sm mono">
-          <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
-            onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
-            <PopoverTrigger disableButtonEnhancement>
-              <button type="button" className="chip" style={{ background: v0 }} aria-label={t('color.custom')} />
-            </PopoverTrigger>
-            <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
-              <ColorPicker color={hsv} onColorChange={(_, d) => {
-                setHsv(d.color);
-                const next = hsvToHex(d.color);
-                setHex(next);
-                if (!gesture.current) gesture.current = newGesture();
-                write(next, gesture.current);
-              }}>
-                <ColorArea />
-                <ColorSlider />
-                <AlphaSlider />
-              </ColorPicker>
-            </PopoverSurface>
-          </Popover>
-          <input id={id} value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label })} onChange={e => setHex(e.currentTarget.value)}
-            onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
+        <div className="pcolor-row">
+          <div className="field sm mono">
+            <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
+              onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
+              <PopoverTrigger disableButtonEnhancement>
+                <button type="button" className="chip" style={{ background: v0 }} aria-label={t('color.custom')} />
+              </PopoverTrigger>
+              <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
+                <ColorPicker color={hsv} onColorChange={(_, d) => {
+                  setHsv(d.color);
+                  const next = hsvToHex(d.color);
+                  setHex(next);
+                  if (!gesture.current) gesture.current = newGesture();
+                  write(next, gesture.current);
+                }}>
+                  <ColorArea />
+                  <ColorSlider />
+                  <AlphaSlider />
+                </ColorPicker>
+              </PopoverSurface>
+            </Popover>
+            <input id={id} value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label })} onChange={e => setHex(e.currentTarget.value)}
+              onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
+          </div>
+          <PickButton onPick={hex => { const v = withAlpha(hex, v0); if (v !== v0) write(v); }} />
         </div>
         <div className="swatches" role="radiogroup" aria-label={label}>
           {SWATCHES.map(([name, c]) => (
@@ -425,6 +552,7 @@ export function GradientField({ id, label, detail, value, modified, write, onRes
             <input value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label: t('gradient.stop', { n: stops.indexOf(chosen) + 1 }) })}
               onChange={e => setHex(e.currentTarget.value)} onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
           </div>
+          <PickButton onPick={hex => { const v = withAlpha(hex, chosen.color); if (v !== chosen.color) change(chosen.key, { color: v }); }} />
           <NumberInput label={t('gradient.position')} value={chosen.at} min={0} max={100} step={1} digits={0} unit="%"
             onCommit={at => change(chosen.key, { at })} />
           <IconButton size="sm" label={t('gradient.remove')} icon={<Delete16Regular />} disabled={stops.length < 2} onClick={() => remove(chosen.key)} />
@@ -469,14 +597,14 @@ export function AdjustmentField({ instId, a, onReset, sub }: { instId: string; a
     case 'colors':
       return <GradientField {...common} value={a.value} write={write} />;
     case 'font':
-      return <FontField {...common} value={a.value} write={write} />;
+      return <FontField {...common} value={a.value} write={write} onImport={() => importFont(instId, a.key)} />;
     case 'toggle':
       return <ToggleField {...common} value={a.value === 'true'} write={on => write(on ? 'true' : 'false')} />;
   }
 }
 
 // A switch that turns one value on and off, with the slider for that value under it while the
-// switch is in the state that shows it (the clock's backdrop and how strong it is). The slider
+// switch is in the state that shows it (a format 1 backdrop and how strong it is). The slider
 // starts at the switch's own value; turning the switch puts the slider back, so off is off and on
 // starts again from there. The switch's reset puts back both. The slider also shows where its value
 // was set by hand in the other state, so that what is drawn can be seen and put back.
@@ -495,14 +623,27 @@ function StrengthField({ instId, setting: s, strength, onReset }: { instId: stri
 
 // `onReset` is given the keys to put back: the setting's own, with a strength its slider's, and the
 // one value it stands for when it is all there is to it (the native side writes either, as the value asked takes).
-export function SettingField({ instId, setting: s, onReset }: { instId: string; setting: Setting; onReset: (keys: string[]) => void }) {
+// `sub` sets it under the switch above it. A setting that takes another's value until set says so.
+// `viewKey` is the key its units are read from (viewFor), where that is not its own.
+export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
+  instId: string; setting: Setting; onReset: (keys: string[]) => void; sub?: boolean; viewKey?: string;
+}) {
   if (s.kind === 'toggle' && s.strength) return <StrengthField instId={instId} setting={s} strength={s.strength} onReset={onReset} />;
   const id = `set-${instId}-${s.id}`;
   const write = writer(instId, s.id);
-  const common = { id, label: s.label, detail: s.detail || undefined, modified: s.modified, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
+  const follows = s.follows && !s.modified ? t('inspector.follows', { name: s.followsLabel ?? s.follows }) : '';
+  const detail = [follows, s.detail].filter(Boolean).join(' ') || undefined;
+  const common = { id, label: s.label, detail, modified: s.modified, sub, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
   switch (s.kind) {
     case 'number':
-      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value} view={viewFor(s.id, s.step)} write={write} />;
+      // A font's weight, as its named weights (AdjustmentField).
+      if (s.unit === 'weight') {
+        const options = [];
+        for (let w = Math.ceil(s.min / 100) * 100; w <= s.max; w += 100) options.push({ value: String(w), label: t('weight.label', { name: weightName(w), w }) });
+        return <ChoiceField {...common} options={options} value={String(Math.round(+s.value / 100) * 100)} write={write} />;
+      }
+      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value}
+        view={s.unit || s.zeroNone ? unitView(s.unit, !!s.zeroNone, s.step) : viewFor(viewKey ?? s.id, s.step)} write={write} />;
     case 'toggle':
       return <ToggleField {...common} value={s.value === 'on'} write={on => write(on ? 'on' : 'off')} />;
     case 'color':
@@ -510,10 +651,109 @@ export function SettingField({ instId, setting: s, onReset }: { instId: string; 
     case 'colors':
       return <GradientField {...common} value={s.value} write={write} />;
     case 'font':
-      return <FontField {...common} value={s.value} write={write} />;
+      return <FontField {...common} value={s.value} write={write} onImport={() => importFont(instId, s.id)} filesOnly={s.files} />;
+    case 'file':
+      return <PageFileField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} write={write} onImport={() => importPageFile(s.id)} />;
+    case 'sound':
+      return <SoundField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} write={write} onImport={() => importSound(instId, s.id)} />;
     case 'date':
       return <DateField {...common} value={s.value} write={write} />;
+    case 'text':
+      return <TextField {...common} value={s.value} write={write} />;
+    case 'place':
+      return <PlaceField {...common} value={s.value} write={write} />;
+    case 'picture':
+      return <PictureField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} width={s.width ?? 0}
+        height={s.height ?? 0} write={write} onImport={() => importPicture(instId, s.id)} />;
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }
+}
+
+/* --- a format 2 component's picture --- */
+// A picture of the person's own, kept in the library (app/src/host.cpp ImportPicture): a small copy of
+// it beside its name and size and a button that removes it, and under them one that chooses another
+// -- one short row in every language, as the panel is narrow. With none
+// chosen, the lock screen shows none, while the canvas draws a sample in its place so that the
+// component can be placed: the line under the buttons says so. A picture the library does not have (a
+// theme exported without its pictures, say) is said to be missing, and another can be chosen.
+function PictureField({ id, label, detail, value, fileName, missing, width, height, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  width: number;
+  height: number;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const { busy } = useStore();
+  // The library's copy that cannot be read after all shows as a picture that cannot be shown.
+  const [unread, setUnread] = useState('');
+  const chosen = !!value && !missing;
+  const name = chosen ? fileName : t(missing ? 'inspector.picture.missing' : 'inspector.picture.none');
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={name}>
+      <div id={id} className="ppicture" role="group" aria-labelledby={id + '-label'}>
+        <div className="ppicture-row">
+          <span className={cx('ppicture-thumb', !chosen && 'empty')} aria-hidden="true">
+            {chosen && unread !== value ? <img src={pictureUrl(value)} alt="" draggable={false} onError={() => setUnread(value)} />
+              : missing || chosen ? <ImageOff20Regular /> : <Image20Regular />}
+          </span>
+          <span className="ppicture-what">
+            <span className={cx('ellipsis', !chosen && 'quiet')} title={chosen ? fileName : undefined}>{name}</span>
+            {chosen && width > 0 && height > 0 && <span className="t-cap3">{`${width} × ${height}`}</span>}
+          </span>
+          {value && <IconButton size="sm" label={t('inspector.picture.remove')} icon={<Delete16Regular />} onClick={() => write('')} />}
+        </div>
+        <div className="ppicture-actions">
+          <Button size="sm" shield disabled={!!busy} onClick={onImport}>{t('inspector.picture.choose')}</Button>
+        </div>
+        {!chosen && <p className="inote">{t(missing ? 'inspector.picture.missing.detail' : 'inspector.picture.none.detail')}</p>}
+      </div>
+    </Prop>
+  );
+}
+
+/* --- a web wallpaper's file --- */
+// What its page shows or plays of its own, or a file the person chose, kept in the library; the button
+// beside it picks another.
+function PageFileField({ id, label, detail, value, fileName, missing, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const options: Choice[] = [
+    { value: '', label: t('inspector.page_file.own') },
+    ...(value ? [{ value, label: missing ? t('inspector.page_file.missing') : fileName || value }] : []),
+  ];
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
+      <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />
+      <IconButton size="sm" label={t('inspector.page_file.choose')} icon={<FolderOpen16Regular />} onClick={onImport} />
+    </Prop>
+  );
+}
+
+/* --- a plugin's sound file --- */
+// The plugin's own sound, or one the person chose, which is kept in the library; the button beside
+// it picks another file.
+function SoundField({ id, label, detail, value, fileName, missing, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const options: Choice[] = [
+    { value: '', label: t('inspector.plugin_file.own_sound') },
+    ...(value ? [{ value, label: missing ? t('inspector.plugin_file.missing') : fileName || value }] : []),
+  ];
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
+      <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />
+      <IconButton size="sm" label={t('inspector.music.choose')} icon={<FolderOpen16Regular />} onClick={onImport} />
+    </Prop>
+  );
 }

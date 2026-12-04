@@ -228,6 +228,10 @@ TEST(PackageNames) {
     CHECK(package::Classify("theme.xml", &k) && k == package::Kind::Theme);
     CHECK(package::Classify("wallpaper.webp", &k) && k == package::Kind::Wallpaper);
     CHECK(package::Classify("preview.png", &k) && k == package::Kind::Preview);
+    // The files a component.alc imports, beside it in its archive.
+    CHECK(package::Classify("component.alc", &k) && k == package::Kind::Alc);
+    CHECK(package::Classify("feed.alc", &k) && k == package::Kind::Part);
+    CHECK(!package::Classify("Feed.alc", nullptr) && !package::Classify("lib/feed.alc", nullptr));
     CHECK(package::Classify("components/clock.xml", &k) && k == package::Kind::Component);
     CHECK(package::Classify("components/a_b-9.xml", nullptr));
     CHECK(package::Classify("components/" + std::string(32, 'a') + ".xml", nullptr));
@@ -241,7 +245,8 @@ TEST(PackageNames) {
     CHECK(!package::Classify("components/sub/a.xml", nullptr));
     CHECK(!package::Classify("Theme.xml", nullptr));
     CHECK(!package::Classify("wallpaper.gif", nullptr));
-    CHECK(!package::Classify("wallpaper.jpeg", nullptr));
+    // A scene's own files may have any plain name; only a scene archive takes them.
+    CHECK(package::Classify("wallpaper.jpeg", &k) && k == package::Kind::Asset);
     CHECK(package::Classify("preview.jpg", &k) && k == package::Kind::Asset);
     CHECK(!package::Classify("theme.xml/", nullptr));
     CHECK(!package::Classify("", nullptr));
@@ -391,6 +396,13 @@ TEST(PackageRefusesTraversalAndOddNames) {
     e = Minimal();
     e[0].name = std::string("theme.xml\0.png", 14);
     CHECK(RefusedWith(e, L"control character"));
+    // A name Windows keeps for a device, in any part and case, with or without an extension: Windows
+    // 10 opens the device instead of the file, so the package is refused saying so.
+    for (const char *name : {"components/con.alcomp", "components/NUL.xml", "com1.alc", "assets/lpt3/a.png", "lib/aux.lua"}) {
+        e = Minimal();
+        e.push_back(Entry(name, "x"));
+        CHECK(RefusedWith(e, L"a name Windows keeps for a device"));
+    }
 }
 
 TEST(PackageRefusesDuplicates) {
@@ -452,16 +464,49 @@ TEST(PackageRefusesBadCrcAndSizeLies) {
 }
 
 TEST(PackageRefusesTooManyEntries) {
+    // A font file's entry, named like the SHA-256 of a file, different for each n.
+    auto font = [](int n) {
+        char tail[3];
+        snprintf(tail, sizeof(tail), "%02x", n);
+        return Entry("fonts/" + std::string(62, 'a') + tail + ".ttf", "f");
+    };
+    // And a picture's, for a <picture> setting.
+    auto picture = [](int n) {
+        char tail[3];
+        snprintf(tail, sizeof(tail), "%02x", n);
+        return Entry("pictures/" + std::string(62, 'b') + tail + ".png", "p");
+    };
+    // And a sound of its greeting.
+    auto sound = [](int n) { return Entry("greeting/s" + std::to_string(n) + ".wav", "s"); };
     std::vector<Raw> e = Minimal();
-    for (int i = 0; i < 15; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
-    CHECK(e.size() == 17);
-    CHECK(RefusedWith(e, L"17 entries"));
+    for (int i = 0; i < 67; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    for (int i = 0; i < 16; ++i) e.push_back(font(i));
+    for (int i = 0; i < 16; ++i) e.push_back(picture(i));
+    for (int i = 0; i < 16; ++i) e.push_back(sound(i));
+    CHECK(e.size() == 117);
+    CHECK(RefusedWith(e, L"117 entries"));
     e = Minimal();
-    for (int i = 0; i < 9; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
-    CHECK(RefusedWith(e, L"9 components"));
+    for (int i = 0; i < 65; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    CHECK(RefusedWith(e, L"65 components"));
     e = Minimal();
-    for (int i = 0; i < 8; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    for (int i = 0; i < 17; ++i) e.push_back(font(i));
+    CHECK(RefusedWith(e, L"17 font files"));
+    e = Minimal();
+    for (int i = 0; i < 17; ++i) e.push_back(picture(i));
+    CHECK(RefusedWith(e, L"17 pictures"));
+    e = Minimal();
+    for (int i = 0; i < 17; ++i) e.push_back(sound(i));
+    CHECK(RefusedWith(e, L"17 greeting sounds"));
+    // The most a theme package holds: theme.xml, a wallpaper, music, a preview, 64 components, 16
+    // font files, 16 pictures and 16 greeting sounds.
+    e = Minimal();
+    for (int i = 0; i < 64; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    for (int i = 0; i < 16; ++i) e.push_back(font(i));
+    for (int i = 0; i < 16; ++i) e.push_back(picture(i));
+    for (int i = 0; i < 16; ++i) e.push_back(sound(i));
+    e.push_back(Entry("music.mp3", "m"));
     e.push_back(Entry("preview.png", "p"));
+    CHECK(e.size() == package::kMaxEntries);
     std::wstring why;
     CHECK(Opens(Zip(e), &why));
 }

@@ -37,9 +37,36 @@
 .stage .layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .stage .sprite { position: absolute; inset: 0; background-size: 100% 100%; pointer-events: none; will-change: transform; }
 .stage .cut { position: absolute; inset: 0; pointer-events: none; }
+/* A plugin's characters over the components, placed with each frame (media.tsx SceneFrames). */
+.stage .characters { position: absolute; display: none; pointer-events: none; }
+/* A plugin's theme's sign-in page: the lock screen preview's sketch of Windows' sign-in screen, whose
+   cqh are the stage's (lock.css), under the program's frames. */
+.stage .signin-sketch { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; container-type: size; pointer-events: none; }
+/* The choice of page, over the stage, for a theme that has two. */
+.stage-pages { position: absolute; top: 12px; left: 50%; z-index: 2; transform: translateX(-50%); width: max-content; }
+.stage-pages .seg button { padding: 0 14px; }
 /* Panels with a spectrum, drawn moving over the picture that leaves them out (media.tsx SpectrumFrames). */
 .stage .live-spectra { position: absolute; inset: 0; pointer-events: none; }
 .stage .view > video { pointer-events: none; }
+/* Picking a colour (editor/eyedropper.ts): the stage frozen as it was captured, a crosshair over
+   it, and the magnified pixels around the pointer with the colour under it. */
+.pick-veil { position: absolute; inset: 0; z-index: 6; border-radius: inherit; overflow: visible; cursor: crosshair; touch-action: none; }
+.pick-veil > canvas.layer { border-radius: inherit; }
+.loupe { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.loupe > canvas { display: block; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 0 3px #fff, var(--shadow-frame); image-rendering: pixelated; }
+.loupe-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 18, .86);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.loupe-color > i { width: 12px; height: 12px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
 
 .box { position: absolute; border-radius: 2px; pointer-events: none; }
 .box.sel {
@@ -63,6 +90,20 @@
 }
 /* A larger place to grab than the mark itself. */
 .handle::before { content: ""; position: absolute; inset: -5px; }
+/* The knob a component's panel is turned by, above the middle of its box on a stem; it turns with
+   the box. */
+.handle.turn { left: calc(50% - 5px); top: -34px; width: 10px; height: 10px; border-radius: 50%; cursor: grab; }
+.handle.turn:active { cursor: grabbing; }
+.turn-stem {
+  position: absolute;
+  left: calc(50% - .5px);
+  top: -24px;
+  width: 1px;
+  height: 24px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
 .marks { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .readout {
   position: absolute;
@@ -89,13 +130,13 @@
 }
 .stage-foot > svg { width: 14px; height: 14px; }
 
-/* --- the panel --- */
+/* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   border-left: 1px solid var(--border);
-  background: var(--surface-1);
+  background: var(--bg);
   font-size: 13px;
   line-height: 20px;
 }
@@ -106,21 +147,31 @@
 .ititle { font: 600 14px/22px var(--font); }
 .ihead .sub { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 20px; }
 .showsw { flex: none; display: flex; align-items: center; gap: var(--s2); color: var(--text-2); font-size: 12px; cursor: pointer; }
-.ibody { padding: 0 var(--s4) var(--s4); }
+.ibody { padding: 0 10px var(--s4); }
 .inote { color: var(--text-3); font-size: 12px; line-height: 18px; }
 .inote .link { font-size: 12px; margin: 0 2px; }
-.ifoot { padding: var(--s3) var(--s4) var(--s5); border-top: 1px solid var(--border); }
+/* A wallpaper the logon screen stopped after it failed there: what happened, when and why, and a retry. */
+.ihealth { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s2); }
+.ihealth p { margin: 0; overflow-wrap: anywhere; }
+.ihealth .warn { display: flex; align-items: flex-start; gap: var(--s1); color: var(--danger); font-size: 12px; line-height: 18px; }
+.ihealth .warn svg { flex: none; margin-top: 1px; }
+/* A web wallpaper's note among its settings, across the whole row, as its lines are. */
+.pnote { grid-column: 1 / -1; white-space: pre-line; overflow-wrap: anywhere; }
+.ifoot { padding: var(--s1) 10px var(--s5); }
 
-/* Sections that fold. */
-.sec { border-top: 1px solid var(--border); }
+/* Sections that fold, each a card. Folded, a card is its heading alone, the values inside it said
+   after the title. */
+.sec { margin: 0 10px var(--s2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .sec { box-shadow: 0 1px 2px rgba(0, 0, 0, .04); } }
 .sec-h {
   display: flex;
   align-items: center;
   gap: var(--s2);
   width: 100%;
-  height: 44px;
-  padding: 0 var(--s4);
+  height: 40px;
+  padding: 0 var(--s3);
   border: 0;
+  border-radius: calc(var(--r-md) - 1px);
   background: transparent;
   color: var(--text-1);
   font: 600 13px/20px var(--font);
@@ -128,15 +179,26 @@
   cursor: pointer;
 }
 .sec-h:focus-visible { outline-offset: -2px; }
-.sec-h > svg { margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
+.sec-h > .tt { flex: none; }
+.sec-h > .sec-sum { flex: 1; padding-left: var(--s3); color: var(--text-3); font-size: 12px; font-weight: 400; line-height: 18px; text-align: right; }
+.sec-h > svg { flex: none; margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
+.sec-h > .sec-sum + svg { margin-left: 0; }
 .sec.closed .sec-h > svg { transform: rotate(-90deg); }
-.sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 0 var(--s4) var(--s4); }
+.sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
+.sec-b[hidden] { display: none; }
 
 /* Values: a column of labels, a column of controls, each control with room for its reset button. */
-.props { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
-/* Labels in English and Japanese run longer than the four characters the column is cut for. */
-:root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 92px minmax(0, 1fr); }
-.plabel { min-width: 0; color: var(--text-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; cursor: default; }
+.props { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
+/* A scene's own group of settings: a heading across the grid, in the labels' size. */
+.props .pgroup { grid-column: 1 / -1; margin-top: var(--s2); font-size: 12px; line-height: 18px; }
+/* Labels in English and Japanese run longer than the six characters the column is cut for: eight
+   Japanese characters (コンポーネントの) to a line. Wider, it would squeeze the sliders. */
+:root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 96px minmax(0, 1fr); }
+/* A label too long for its column wraps into lines of even length, its control centred beside them;
+   English at its spaces, Japanese between its phrases (Chromium's auto-phrase), any word too long for
+   a line inside it. */
+.plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; text-wrap: balance; cursor: default; }
+:root:lang(ja) .plabel { word-break: auto-phrase; }
 .plabel.top { align-self: start; padding-top: 5px; }
 .pctl { display: flex; align-items: center; gap: var(--s1); min-width: 0; min-height: var(--h-sm); }
 .pmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
@@ -145,7 +207,21 @@
 .pmain > .field:not(.num) { flex: 1; min-width: 0; }
 .preset { flex: none; display: flex; justify-content: center; width: 20px; }
 /* A value set under the switch above it, which turns it on: the strength of a backdrop. */
-.plabel.sub { padding-left: var(--s3); }
+.plabel.sub { padding-left: 10px; }
+/* Switches with pictures (a plugin's rooms): a grid of tiles across the panel, as pictures are chosen in
+   the dialogs (dialogs.css .pictures, .pick), but lighter, for a narrow panel holds two to a row and
+   usually has them all on. The dialogs' ring outside a chosen picture would all but touch the next
+   one's: here a tile that is on has a thin ring inside its picture and a round tick in its corner, and
+   one that is off is dimmed. */
+.props .ptiles { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr)); gap: var(--s4) var(--s3); margin-top: 2px; }
+.ptiles .pick { gap: 0; color: var(--text-2); font-size: 12px; line-height: 18px; }
+.ptiles .pick.on { color: var(--text-1); }
+.ptiles .pick .pic { opacity: .5; transition: opacity .12s; }
+.ptiles .pick:hover .pic { opacity: .8; }
+.ptiles .pick.on .pic { opacity: 1; outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.ptiles .pick:focus-visible .pic { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ptiles .pick .tick { top: 5px; right: 5px; left: auto; width: 16px; height: 16px; border-radius: 50%; }
+.ptiles .pick .tick svg { width: 10px; height: 10px; }
 .ptoggle { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); min-height: var(--h-sm); }
 .ptoggle .plabel { flex: 1; }
 .ptoggle .preset { margin-left: calc(var(--s3) * -1 + var(--s1)); }
@@ -153,8 +229,34 @@
 .pmore .link { font-size: 12px; }
 .quietlink { color: var(--text-2); }
 
+/* A component's picture: a small copy of it beside its name, its size and the button that removes it;
+   the button that chooses one under them, and a line saying what shows while there is none. The copy
+   is cut to a square, as the picture lists of Windows' settings show pictures; a picture with
+   transparency shows over the card's own grey. */
+.ppicture { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.ppicture-row { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.ppicture-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-3);
+}
+.ppicture-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ppicture-thumb.empty { border: 1px dashed var(--border-strong); background: transparent; box-shadow: none; }
+.ppicture-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ppicture-what .quiet { color: var(--text-2); }
+.ppicture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
+
 /* A colour: the chip opens the picker. */
 .pcolor { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.pcolor-row { display: flex; align-items: center; gap: var(--s1); }
+.pcolor-row > .field { flex: 1; min-width: 0; }
 .chip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .45); cursor: pointer; }
 .swatches { display: flex; gap: 6px; }
 .swatches button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
@@ -192,15 +294,16 @@
 }
 .gstop.on { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 0 0 3.5px var(--accent); z-index: 1; }
 .gstop:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.gedit { display: flex; align-items: center; gap: var(--s1); }
-.gedit > .field.mono { flex: 1; min-width: 0; }
+.gedit { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
+/* The value box holds #RRGGBBAA: nine characters of the mono face, the chip, the gap and the padding. */
+.gedit > .field.mono { flex: 1 0 calc(9ch + 16px + var(--s1) + 20px); min-width: 0; }
 /* The presets share the row's width, so all of them fit on one row in every language. */
 .gpresets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
 .gpresets button { width: auto; height: 16px; border-radius: var(--r-xs); }
 .gpresets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 
-/* Lists: components, parts, a scene's layers. */
-.list { display: flex; flex-direction: column; margin: 0 calc(var(--s2) * -1); }
+/* Lists: components, parts, a scene's layers; their highlight reaches nearer the card's edges. */
+.list { display: flex; flex-direction: column; margin: -2px -6px 0; }
 .item { display: flex; align-items: center; gap: var(--s2); padding-right: var(--s2); border-radius: var(--r-sm); }
 .item:hover,
 .item.hover { background: var(--surface-3); }
@@ -228,12 +331,33 @@
 .item .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .item .tx small { color: var(--text-3); font-size: 12px; }
 .item .chev { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+/* A greeting's sound: listen to it, its name and length, take it out. The listen button is the
+   component rows' icon box, at the same place, the name where their names are. */
+.item.sound { gap: 10px; min-height: 40px; padding-left: var(--s2); }
+.item .ic.listen { padding: 0; border: 0; font: inherit; cursor: pointer; }
+.item .ic.listen:hover,
+.item .ic.listen.on { background: var(--surface-hover); color: var(--text-1); }
+.item .ic.listen:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The chevron after a part's switch, where the row's button ends before the switch: in line with
    the chevrons inside the buttons of the rows without one. */
 .item > .chev-after { flex: none; display: grid; place-items: center; margin-right: var(--s2); cursor: pointer; }
+/* The list of components: a row's icon box, outside its button, is its grip. Under the pointer, or
+   with the keyboard on it, it shows the grip's dots in place of the icon; the name is where the names
+   of the other lists are. Dragged, the row follows the pointer and those it passes make room. */
+.item > .grip { margin-left: var(--s2); padding: 0; border: 0; font: inherit; cursor: grab; touch-action: none; }
+.item > .grip + .go { padding-left: 2px; }
+.item > .grip .glyph { display: grid; place-items: center; }
+.item > .grip .dots { display: none; color: var(--text-2); }
+.item:hover > .grip .glyph, .item > .grip:focus-visible .glyph, .item.lifted > .grip .glyph { display: none; }
+.item:hover > .grip .dots, .item > .grip:focus-visible .dots, .item.lifted > .grip .dots { display: block; }
+.item > .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.list.reordering, .list.reordering * { cursor: grabbing; }
+.list.reordering > .item:not(.lifted) { background: transparent; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
+.list.reordering > .item.lifted { position: relative; z-index: 1; background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+@media (prefers-reduced-motion: reduce) { .list.reordering > .item:not(.lifted) { transition: none; } }
 /* Under the list: adding a component, and giving these components to other themes. Ghost buttons,
    their text in line with the list's. */
-.sec-b > .adds { display: flex; flex-wrap: wrap; gap: 0 var(--s1); margin-left: calc(var(--s2) * -1); }
+.sec-b > .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); margin-left: -6px; }
 
 /* The wallpaper: its picture, its name, and a way to change it. */
 .wp { display: flex; align-items: center; gap: var(--s3); }

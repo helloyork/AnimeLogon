@@ -12,10 +12,13 @@
 #include <cstring>
 #include <map>
 
+#include "animelogon/alc.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "animelogon/wallpaper.h"
+#include "looping.h"
 #include "soundloop.h"
 
 using Microsoft::WRL::ComPtr;
@@ -27,6 +30,15 @@ constexpr WORD kChannels = 2;
 constexpr DWORD kFrameBytes = 4;
 constexpr DWORD kBufferBytes = kRate * kFrameBytes / 4;  // a quarter of a second
 constexpr int kBuffers = 3;
+// A web wallpaper's sound comes as the screen's ticks take it: in buffers of what came, up to a tenth
+// of a second each, with up to kStreamBuffers queued. After the queue has run dry it waits for a
+// twentieth of a second's worth, so that a late tick does not chop it into bursts.
+constexpr size_t kStreamFrames = kRate / 10;
+constexpr int kStreamBuffers = 16;
+constexpr size_t kStreamCushion = kRate / 20;
+// The most of it queued and waiting at once: how far its sound may fall behind the page.
+constexpr size_t kStreamLatency = kRate * 3 / 10;
+constexpr size_t kStreamHistory = 16384;  // what Recent can look back on
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
 // What counts as another program making sound: one of its sessions on the device peaking above
@@ -222,11 +234,24 @@ struct AudioSystem::Watch {
 struct AudioSystem::Track {
     HANDLE file = INVALID_HANDLE_VALUE;
     uint64_t dataOffset = 0, dataBytes = 0;
-    // One loop, in bytes: the video's length (soundloop.h). Past the end of the data and short
-    // of this it plays silence.
-    uint64_t loopBytes = 0;
-    uint64_t cursor = 0;  // next byte of the loop to queue
-    uint64_t startFrame = 0;  // the frame it started playing from
+    // Its loop (looping.h): the video's length (soundloop.h) or the file's, and its crossfade. Past
+    // the end of the data and short of the loop it plays silence.
+    looping::Sound loop;
+    // Frames on the loop's clock, which never wraps (looping.h): the next one to queue, and the one
+    // it started playing from.
+    uint64_t position = 0;
+    uint64_t startFrame = 0;
+    // Whether the picture follows its clock: the video's sound track does, a music file does not.
+    bool follows = true;
+    // A web wallpaper's sound, taken as it comes (PlayStream) instead of read from a file: what has
+    // come and is not queued yet, the buffers it is queued in, and the latest of it, mixed to one
+    // channel, for Recent.
+    AudioSystem::Pull stream;
+    std::vector<float> waiting;
+    std::vector<uint8_t> streamBuffers[kStreamBuffers];
+    int nextStream = 0;
+    std::vector<float> history;
+    float volume = 1.0f;  // the theme's own for its music
     IXAudio2SourceVoice *voice = nullptr;
     std::vector<uint8_t> buffers[kBuffers];
     int nextBuffer = 0;
@@ -260,35 +285,70 @@ struct AudioSystem::Track {
         duckMs = (ULONGLONG)(seconds * 1000.0f);
     }
 
+    // `count` frames of the loop from frame `first` on its clock, crossfaded at its seams.
+    bool Mix(uint64_t first, uint64_t count, int16_t *out) {
+        return looping::Fill(out, count, first, loop, [&](uint64_t at, uint64_t frames, int16_t *dst) {
+            LARGE_INTEGER where;
+            where.QuadPart = (LONGLONG)(dataOffset + at * kFrameBytes);
+            const DWORD want = (DWORD)(frames * kFrameBytes);
+            DWORD got = 0;
+            return SetFilePointerEx(file, where, nullptr, FILE_BEGIN) && ReadFile(file, dst, want, &got, nullptr) &&
+                   got == want;
+        });
+    }
+
+    bool FeedStream() {
+        float in[2048 * 2];
+        for (size_t n; (n = stream(in, 2048)) > 0;) waiting.insert(waiting.end(), in, in + n * 2);
+        // Paused -- the display dark, the frame rate's still picture -- what comes is let go: played
+        // once it goes on, it would keep the sound behind the page from then on.
+        if (paused) {
+            waiting.clear();
+            return true;
+        }
+        XAUDIO2_VOICE_STATE st{};
+        voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        // What is queued and what waits are held to kStreamLatency together, the oldest let go: a
+        // screen that stopped ticking a while, or an output that opened late, does not leave the
+        // sound that much behind the page for good.
+        size_t queued = 0;
+        for (UINT32 i = 1; i <= st.BuffersQueued && i <= (UINT32)kStreamBuffers; ++i)
+            queued += streamBuffers[(nextStream + kStreamBuffers - i) % kStreamBuffers].size() / kFrameBytes;
+        const size_t room = queued < kStreamLatency ? kStreamLatency - queued : 0;
+        if (waiting.size() > room * 2) waiting.erase(waiting.begin(), waiting.end() - room * 2);
+        if (st.BuffersQueued == 0 && waiting.size() < kStreamCushion * 2) return true;
+        while (!waiting.empty() && st.BuffersQueued < (UINT32)kStreamBuffers) {
+            const size_t frames = std::min(waiting.size() / 2, kStreamFrames);
+            std::vector<uint8_t> &buf = streamBuffers[nextStream];
+            buf.resize(frames * kFrameBytes);
+            int16_t *out = reinterpret_cast<int16_t *>(buf.data());
+            for (size_t i = 0; i < frames * 2; ++i)
+                out[i] = (int16_t)std::lround(std::clamp(waiting[i], -1.0f, 1.0f) * 32767.0f);
+            for (size_t i = 0; i < frames; ++i) history.push_back((waiting[i * 2] + waiting[i * 2 + 1]) * 0.5f);
+            if (history.size() > kStreamHistory) history.erase(history.begin(), history.end() - kStreamHistory);
+            waiting.erase(waiting.begin(), waiting.begin() + frames * 2);
+            XAUDIO2_BUFFER b{};
+            b.AudioBytes = (UINT32)buf.size();
+            b.pAudioData = buf.data();
+            if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
+            nextStream = (nextStream + 1) % kStreamBuffers;
+            ++st.BuffersQueued;
+        }
+        return true;
+    }
+
     bool Feed() {
+        if (stream) return FeedStream();
         XAUDIO2_VOICE_STATE st{};
         voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
         while (st.BuffersQueued < (UINT32)kBuffers) {
             std::vector<uint8_t> &buf = buffers[nextBuffer];
             buf.resize(kBufferBytes);
-            size_t filled = 0;
-            while (filled < buf.size()) {
-                if (cursor >= loopBytes) cursor = 0;  // loop
-                const uint64_t end = std::min(dataBytes, loopBytes);
-                if (cursor >= end) {  // the file is shorter than the picture: silence to the loop's end
-                    const size_t gap = (size_t)std::min<uint64_t>(buf.size() - filled, loopBytes - cursor);
-                    memset(buf.data() + filled, 0, gap);
-                    filled += gap;
-                    cursor += gap;
-                    continue;
-                }
-                LARGE_INTEGER at;
-                at.QuadPart = (LONGLONG)(dataOffset + cursor);
-                const DWORD want = (DWORD)std::min<uint64_t>(buf.size() - filled, end - cursor);
-                DWORD got = 0;
-                if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN) ||
-                    !ReadFile(file, buf.data() + filled, want, &got, nullptr) || !got)
-                    return false;
-                filled += got;
-                cursor += got;
-            }
+            const uint64_t frames = kBufferBytes / kFrameBytes;
+            if (!Mix(position, frames, reinterpret_cast<int16_t *>(buf.data()))) return false;
+            position += frames;
             XAUDIO2_BUFFER b{};
-            b.AudioBytes = (UINT32)filled;
+            b.AudioBytes = (UINT32)buf.size();
             b.pAudioData = buf.data();
             if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
             nextBuffer = (nextBuffer + 1) % kBuffers;
@@ -301,6 +361,8 @@ struct AudioSystem::Track {
 AudioSystem::AudioSystem() = default;
 AudioSystem::~AudioSystem() { Close(); }
 
+bool AudioSystem::TrackStopping() const { return track_ && track_->stopping; }
+
 void AudioSystem::Open(const animelogon::AudioSettings &settings) {
     Close();
     settings_ = settings;
@@ -308,7 +370,7 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
     auto pending = std::make_shared<Pending>();
     pending_ = pending;
     std::shared_ptr<Watch> watch;
-    if (settings_.videoTrack.enabled && settings_.videoYields) watch_ = watch = std::make_shared<Watch>();
+    if (settings_.music.enabled && settings_.musicYields) watch_ = watch = std::make_shared<Watch>();
     const std::wstring configured = settings_.device;
     std::thread([pending, watch, configured] {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -392,7 +454,77 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
     }).detach();
 }
 
+// A component's sound playing: its voice, and the samples it reads, kept until it is done.
+struct AudioSystem::Effect {
+    IXAudio2SourceVoice *voice = nullptr;
+    std::shared_ptr<const std::vector<uint8_t>> samples;
+    ~Effect() {
+        if (voice) voice->DestroyVoice();
+    }
+    bool Done() const {
+        XAUDIO2_VOICE_STATE st{};
+        voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        return st.BuffersQueued == 0;
+    }
+};
+
+bool AudioSystem::EffectsOn() const {
+    return settings_.enabled && settings_.volume > 0 && settings_.components.enabled && settings_.components.volume > 0;
+}
+
+bool AudioSystem::PlayEffect(const std::wstring &wavPath, float volume) {
+    if (!engine_ || !master_ || !EffectsOn() || volume <= 0.0f || wavPath.empty()) return false;
+    const ULONGLONG now = GetTickCount64();
+    if (const auto at = effectStarted_.find(wavPath); at != effectStarted_.end() && now - at->second < kEffectGapMs) return false;
+    effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),
+                   effects_.end());
+    if (effects_.size() >= kMaxEffects) return false;
+    std::shared_ptr<const std::vector<uint8_t>> samples;
+    if (const auto known = effectSamples_.find(wavPath); known != effectSamples_.end()) {
+        samples = known->second;
+    } else {
+        std::wstring why;
+        std::vector<uint8_t> bytes;
+        const size_t most = animelogon::kWavHeaderBytes + (size_t)(kRate * kFrameBytes * animelogon::alc::kMaxSoundSeconds);
+        if (!animelogon::secure::IsTrusted(wavPath, &why) || !animelogon::secure::ReadFileBytes(wavPath, &bytes, most) ||
+            !animelogon::IsCanonicalWav(bytes.data(), bytes.size(), bytes.size())) {
+            ALOG(L"audio: a component's sound %s cannot be played %s", wavPath.c_str(), why.c_str());
+            return false;
+        }
+        // Played sounds are kept for the screen's while; a component with very many starts afresh.
+        if (effectSamples_.size() >= 32) effectSamples_.clear();
+        samples = effectSamples_[wavPath] =
+            std::make_shared<const std::vector<uint8_t>>(bytes.begin() + animelogon::kWavHeaderBytes, bytes.end());
+    }
+    if (samples->empty()) return false;
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = kChannels;
+    wfx.nSamplesPerSec = kRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = kFrameBytes;
+    wfx.nAvgBytesPerSec = kRate * kFrameBytes;
+    auto effect = std::make_unique<Effect>();
+    effect->samples = samples;
+    if (FAILED(engine_->CreateSourceVoice(&effect->voice, &wfx))) {
+        effect->voice = nullptr;
+        return false;
+    }
+    effect->voice->SetVolume(std::clamp(volume, 0.0f, 1.0f) * (float)settings_.components.volume / 100.0f);
+    XAUDIO2_BUFFER buffer{};
+    buffer.AudioBytes = (UINT32)samples->size();
+    buffer.pAudioData = samples->data();
+    buffer.Flags = XAUDIO2_END_OF_STREAM;
+    if (FAILED(effect->voice->SubmitSourceBuffer(&buffer)) || FAILED(effect->voice->Start(0))) return false;
+    effects_.push_back(std::move(effect));
+    effectStarted_[wavPath] = now;
+    return true;
+}
+
 void AudioSystem::Close() {
+    effects_.clear();
+    effectSamples_.clear();
+    effectStarted_.clear();
     if (pending_) {
         std::lock_guard<std::mutex> l(pending_->lock);
         pending_->abandoned = true;
@@ -424,16 +556,74 @@ void AudioSystem::Opened(double pictureClock) {
         // Where the picture is now: the sound joins it there, so that from here on the video,
         // which follows the sound's clock, carries on without a jump.
         wantPlay_ = false;
-        PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_);
+        if (wantStream_) PlayStream(std::move(wantStream_), wantFade_, wantVolume_);
+        else if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
+        else PlayMusic(wantTrack_, wantFade_, wantCrossfade_, wantVolume_);
+        wantStream_ = nullptr;
     }
 }
 
-bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds) {
-    if (!settings_.enabled || !settings_.videoTrack.enabled || settings_.videoTrack.volume <= 0) return false;
+bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
+    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f || !pull) return false;
+    if (!engine_) {
+        wantStream_ = std::move(pull);
+        wantFade_ = fadeInSeconds;
+        wantVolume_ = volume;
+        wantPlay_ = pending_ != nullptr;
+        return false;
+    }
+    wantStream_ = nullptr;
+    auto t = std::make_unique<Track>();
+    t->stream = std::move(pull);
+    t->follows = false;
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = kChannels;
+    wfx.nSamplesPerSec = kRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = kFrameBytes;
+    wfx.nAvgBytesPerSec = kRate * kFrameBytes;
+    if (HRESULT hr = engine_->CreateSourceVoice(&t->voice, &wfx); FAILED(hr)) {
+        ALOG(L"audio: the web wallpaper's sound could not start: no voice (0x%08X)", hr);
+        return false;
+    }
+    t->volume = std::clamp(volume, 0.0f, 1.0f);
+    t->voice->SetVolume(0.0f);
+    if (HRESULT hr = t->voice->Start(0); FAILED(hr)) {
+        ALOG(L"audio: the web wallpaper's sound could not start: the voice would not start (0x%08X)", hr);
+        return false;
+    }
+    ALOG(L"audio: the web wallpaper's sound plays as it comes, at %g", t->volume);
+    t->Fade(1.0f, fadeInSeconds);
+    t->duck = t->duckFrom = t->duckTo = yield_.yielding() ? 0.0f : 1.0f;
+    if (yield_.yielding()) ALOG(L"audio: other sound is playing -- the sound track starts muted");
+    track_ = std::move(t);
+    if (paused_) {
+        track_->voice->Stop(0);
+        track_->paused = true;
+    }
+    return true;
+}
+
+bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume) {
+    if (!PlayVideoTrack(wavPath, 0.0, fadeInSeconds, 0.0, crossfadeSeconds, volume)) {
+        wantFollows_ = false;  // remembered, if it was: once the output is open it starts from its start
+        return false;
+    }
+    track_->follows = false;
+    return true;
+}
+
+bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
+                                 double crossfadeSeconds, float volume) {
+    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f) return false;
     if (!engine_) {
         wantTrack_ = wavPath;
         wantLoop_ = loopSeconds;
+        wantCrossfade_ = crossfadeSeconds;
         wantFade_ = fadeInSeconds;
+        wantVolume_ = volume;
+        wantFollows_ = true;
         wantPlay_ = pending_ != nullptr;
         return false;
     }
@@ -451,19 +641,24 @@ bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, f
     wfx.nBlockAlign = kFrameBytes;
     wfx.nAvgBytesPerSec = kRate * kFrameBytes;
     if (HRESULT hr = engine_->CreateSourceVoice(&t->voice, &wfx); FAILED(hr)) return failed(L"no voice", hr);
-    const uint64_t fileFrames = t->dataBytes / kFrameBytes;
-    const uint64_t frames = soundloop::LoopFrames(fileFrames, loopSeconds, kRate);
-    t->loopBytes = frames * kFrameBytes;
-    const double loop = (double)frames / kRate;
-    const double within = loop > 0 ? std::fmod(std::max(0.0, position), loop) : 0.0;
-    t->startFrame = std::min<uint64_t>((uint64_t)(within * kRate), frames - 1);
-    t->cursor = t->startFrame * kFrameBytes;
+    t->loop.file = t->dataBytes / kFrameBytes;
+    t->loop.loop = soundloop::LoopFrames(t->loop.file, loopSeconds, kRate);
+    // The video's crossfade is already in whole frames and within a third of the loop; this keeps a
+    // music file's there too.
+    const double fade = looping::CrossfadeSeconds(crossfadeSeconds, (double)t->loop.loop / kRate, 1.0 / kRate);
+    t->loop.fade = std::min<uint64_t>((uint64_t)std::llround(fade * kRate), t->loop.loop / 3);
+    t->startFrame = t->position = (uint64_t)std::llround(std::max(0.0, position) * kRate);
     t->startPosition = position;
+    t->volume = std::clamp(volume, 0.0f, 1.0f);
     t->voice->SetVolume(0.0f);
     if (!t->Feed()) return failed(L"the file could not be read", E_FAIL);
     if (HRESULT hr = t->voice->Start(0); FAILED(hr)) return failed(L"the voice would not start", hr);
-    ALOG(L"audio: the sound track plays from %.3f s of a %.3f s loop (the file is %.3f s)", within, loop,
-         (double)fileFrames / kRate);
+    const uint64_t period = t->loop.period();
+    std::wstring seam = t->loop.fade ? animelogon::Format(L", crossfading over %.3f s at each seam", (double)t->loop.fade / kRate)
+                                     : std::wstring();
+    ALOG(L"audio: the music plays from %.3f s of a %.3f s loop (the file is %.3f s)%s at %g",
+         (double)(t->startFrame % period) / kRate, (double)period / kRate, (double)t->loop.file / kRate, seam.c_str(),
+         t->volume);
     t->Fade(1.0f, fadeInSeconds);
     t->duck = t->duckFrom = t->duckTo = yield_.yielding() ? 0.0f : 1.0f;
     if (yield_.yielding()) ALOG(L"audio: other sound is playing -- the sound track starts muted");
@@ -490,6 +685,17 @@ void AudioSystem::Pause() {
     }
 }
 
+void AudioSystem::SetDark(bool dark) {
+    if (dark == dark_) return;
+    dark_ = dark;
+    if (!engine_) return;  // as it opens, Tick stops it if it is still dark
+    if (dark) engine_->StopEngine();
+    else engine_->StartEngine();
+    ALOG(dark ? L"audio: the display is dark -- the output is let go" : L"audio: the display is lit -- the output is taken again");
+}
+
+void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
+
 void AudioSystem::Resume() {
     paused_ = false;
     if (track_ && track_->paused) {
@@ -501,32 +707,32 @@ void AudioSystem::Resume() {
 bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
     if (!track_ || track_->stopping || track_->paused || !master_ || !count) return false;
     Track &t = *track_;
+    // As loud as it reaches the device: its fade, its volume and the output's.
+    const float loudness =
+        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f;
+    if (t.stream) {
+        // A web wallpaper's: the latest it was handed, a moment ahead of what plays.
+        if (t.history.empty()) return false;
+        count = std::min(count, t.history.size());
+        mono->assign(t.history.end() - count, t.history.end());
+        for (float &x : *mono) x *= loudness;
+        *rate = (float)kRate;
+        return true;
+    }
     XAUDIO2_VOICE_STATE st{};
     t.voice->GetState(&st, 0);
-    const uint64_t frames = t.loopBytes / kFrameBytes, fileFrames = t.dataBytes / kFrameBytes;
-    if (!st.SamplesPlayed || !frames) return false;
-    count = (size_t)std::min<uint64_t>(count, frames);
-    // The count frames up to the one playing now, across the loop's seam if need be.
-    const uint64_t now = (t.startFrame + st.SamplesPlayed) % frames;
-    uint64_t at = (now + frames - count) % frames;
-    std::vector<int16_t> pcm(count * 2);  // zeros: past the file's end, the loop plays silence
-    for (size_t done = 0; done < count;) {
-        size_t run = (size_t)std::min<uint64_t>(count - done, frames - at);
-        if (at < fileFrames) {
-            run = (size_t)std::min<uint64_t>(run, fileFrames - at);
-            LARGE_INTEGER where;
-            where.QuadPart = (LONGLONG)(t.dataOffset + at * kFrameBytes);
-            DWORD got = 0;
-            if (!SetFilePointerEx(t.file, where, nullptr, FILE_BEGIN) ||
-                !ReadFile(t.file, pcm.data() + done * 2, (DWORD)(run * kFrameBytes), &got, nullptr) ||
-                got != run * kFrameBytes)
-                return false;
-        }
-        done += run;
-        at = (at + run) % frames;
-    }
+    const uint64_t period = t.loop.period();
+    if (!st.SamplesPlayed || !period) return false;
+    count = (size_t)std::min<uint64_t>(count, period);
+    // The count frames up to the one playing now, as they were mixed, across a seam if need be;
+    // silence before the loop's clock began.
+    const uint64_t now = t.startFrame + st.SamplesPlayed;
+    const uint64_t before = now < count ? count - now : 0;
+    std::vector<int16_t> pcm(count * 2);
+    if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
     // As loud as it reaches the device: its fade, its volume and the output's.
-    const float scale = t.gain * t.duck * (float)settings_.videoTrack.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
+    const float scale =
+        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
     mono->resize(count);
     for (size_t i = 0; i < count; ++i) (*mono)[i] = ((float)pcm[i * 2] + (float)pcm[i * 2 + 1]) * scale;
     *rate = (float)kRate;
@@ -534,7 +740,7 @@ bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
 }
 
 bool AudioSystem::TrackClock(double *seconds) const {
-    if (!track_ || track_->stopping) return false;
+    if (!track_ || track_->stopping || !track_->follows) return false;
     XAUDIO2_VOICE_STATE st{};
     track_->voice->GetState(&st, 0);
     if (!st.SamplesPlayed) return false;
@@ -589,14 +795,18 @@ void AudioSystem::Tick(double pictureClock) {
         }
         pending_.reset();
         if (master_) Opened(pictureClock);
+        if (engine_ && dark_) engine_->StopEngine();
     }
+    // The components' sounds that have finished let their voices go.
+    effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),
+                   effects_.end());
     if (!track_) return;
     Track &t = *track_;
     const float k = t.fadeMs ? std::min(1.0f, (float)(now - t.fadeAt) / (float)t.fadeMs) : 1.0f;
     t.gain = t.from + (t.to - t.from) * k;
     const float d = t.duckMs ? std::min(1.0f, (float)(now - t.duckAt) / (float)t.duckMs) : 1.0f;
     t.duck = t.duckFrom + (t.duckTo - t.duckFrom) * d;
-    t.voice->SetVolume(t.gain * t.duck * (float)settings_.videoTrack.volume / 100.0f);
+    t.voice->SetVolume(t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f);
     if (t.stopping && k >= 1.0f) {
         track_.reset();
         return;
@@ -610,6 +820,14 @@ void AudioSystem::Tick(double pictureClock) {
 std::wstring AudioSystem::ListeningDevice() {
     const std::wstring id = ConsoleUserDefault();
     return id.empty() ? ReadRemembered() : id;
+}
+
+std::wstring AudioSystem::ListeningDevice(const std::wstring &chosen) {
+    ComPtr<IMMDeviceEnumerator> en;
+    if (!chosen.empty() && SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) &&
+        DeviceActive(en.Get(), chosen))
+        return chosen;
+    return ListeningDevice();
 }
 
 void AudioSystem::RememberConsoleDefault() {

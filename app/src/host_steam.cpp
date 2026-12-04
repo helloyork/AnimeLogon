@@ -470,7 +470,7 @@ std::wstring Host::ReplaceCommands(const ImportJob &job, const steam_workshop::R
             out += L" --remove-wallpaper " + id;
     }
     for (const std::wstring &id : components)
-        if (reuse.MayRemoveComponent(steam_workshop::NormalizedComponent(ComponentFilePath(id))))
+        if (reuse.MayRemoveComponent(steam_workshop::InstalledComponentKey(id)))
             out += L" --remove-component " + id;
     return out;
 }

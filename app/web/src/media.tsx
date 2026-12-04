@@ -1,10 +1,11 @@
 // Wallpapers that move play in the page: a video from the wallpaper store, or a scene's frames,
 // which the native side renders in its sandbox and hands over one at a time.
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { CENTRE, objectPosition } from './focus';
 import { calm } from './motion';
 import { ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
-import type { Bound, Fit } from './types';
+import type { Bound, Fit, Focus } from './types';
 
 const OBJECT_FIT: Record<Fit, CSSProperties['objectFit']> = { fill: 'cover', fit: 'contain', stretch: 'fill' };  // as the logon screen fits a wallpaper
 
@@ -18,21 +19,79 @@ const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', hei
 // `slices`, when spanning: the displays of the wall the element stands for (store.ts wallSlices).
 // The logon screen blurs each display on its own, its edges held, by a share of the main display's
 // height on every one (app/src/pictures.cpp BlurWallpaper), and so does this.
-export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; brightness?: number; blur?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
+// `crossfade`, seconds, as the logon screen loops it (overlay/src/looping.h): a second element of the
+// same video, waiting at its start, begins that long before the end and fades in over the first,
+// which then waits at the start in its turn. At most a third of the video crossfades.
+// `focus`, the theme's focal point, which a fill crops around as the logon screen does (focus.ts).
+export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; focus?: Focus; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const second = useRef<HTMLVideoElement>(null);
   const faded = useRef('');
+  const looping = crossfade > 0;
+  useEffect(() => {
+    const first = ref.current, next = second.current;
+    if (!looping || !first || !next) return;
+    let playing = first, waiting = next, fading: Animation | null = null, frame = 0;
+    for (const v of [first, next]) v.style.zIndex = '';
+    first.style.opacity = '';
+    next.style.opacity = '0';
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const length = playing.duration;
+      if (fading || playing.paused || !(length > 0) || !Number.isFinite(length)) return;
+      const seconds = Math.min(crossfade, length / 3);
+      if (playing.currentTime < length - seconds) return;
+      const incoming = waiting, outgoing = playing;
+      incoming.style.zIndex = '1';
+      outgoing.style.zIndex = '0';
+      incoming.currentTime = 0;
+      void incoming.play().catch(() => {});
+      fading = incoming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: seconds * 1000, easing: 'linear', fill: 'forwards' });
+      fading.onfinish = () => {
+        incoming.style.opacity = '1';
+        fading?.cancel();
+        outgoing.style.opacity = '0';
+        outgoing.pause();
+        outgoing.currentTime = 0;
+        playing = incoming;
+        waiting = outgoing;
+        fading = null;
+      };
+    };
+    // A video whose length is not known yet starts again with a cut, as it would without a crossfade.
+    const ended = (e: Event) => {
+      if (e.target !== playing || fading) return;
+      playing.currentTime = 0;
+      void playing.play().catch(() => {});
+    };
+    frame = requestAnimationFrame(tick);
+    for (const v of [first, next]) v.addEventListener('ended', ended);
+    return () => {
+      cancelAnimationFrame(frame);
+      fading?.cancel();
+      for (const v of [first, next]) v.removeEventListener('ended', ended);
+      next.pause();
+    };
+  }, [looping, crossfade, wallpaper]);
   const filterId = 'blur' + useId().replace(/[^a-zA-Z0-9]/g, '');
-  // The blur's standard deviation is a share of the height of the display the element stands for.
+  // The blur's standard deviation is a share of the height of the display the element stands for;
+  // a crop around a focal point other than the middle depends on the element's shape too.
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const focused = fit === 'fill' && (focus[0] !== 0.5 || focus[1] !== 0.5);
   useEffect(() => {
     const v = ref.current;
-    if (!v || !blur) return;
+    if (!v || (!blur && !focused)) return;
     const measure = () => setSize({ width: v.clientWidth, height: v.clientHeight });
     const watch = new ResizeObserver(measure);
     watch.observe(v);
     measure();
     return () => watch.disconnect();
-  }, [blur]);
+  }, [blur, focused]);
+  const [natural, setNatural] = useState({ width: 0, height: 0 });
+  const measured = (v: HTMLVideoElement) => {
+    if (v.videoWidth !== natural.width || v.videoHeight !== natural.height) setNatural({ width: v.videoWidth, height: v.videoHeight });
+  };
+  const position = objectPosition(fit, focus, natural.width, natural.height, size.width, size.height);
   const wall = slices.length > 1;
   const main = slices.find(s => s.primary) ?? slices[0];
   const sigma = blur > 0 ? (blur / 100) * size.height * (wall ? main.h : 1) : 0;
@@ -77,24 +136,40 @@ export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, fade 
         </filter>
       </svg>
     )}
-    <video
-      ref={ref}
-      src={videoUrl(wallpaper)}
-      muted
-      loop
-      playsInline
-      preload="auto"
-      aria-hidden="true"
-      style={{ ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...(filters ? { filter: filters } : {}), ...style }}
-      onPlaying={e => {
-        if (faded.current !== wallpaper) {
-          faded.current = wallpaper;
-          if (fade && !calm()) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
-        }
-        onPlaying?.();
-      }}
-      onError={() => setState({ noVideo: true })}
-    />
+    {(() => {
+      const look: CSSProperties = { ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...position, ...(filters ? { filter: filters } : {}) };
+      const video = (
+        <video
+          ref={ref}
+          src={videoUrl(wallpaper)}
+          muted
+          loop={!looping}
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+          style={looping ? look : { ...look, ...style }}
+          onLoadedMetadata={e => measured(e.currentTarget)}
+          onPlaying={e => {
+            if (faded.current !== wallpaper) {
+              faded.current = wallpaper;
+              if (fade && !calm()) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
+            }
+            onPlaying?.();
+          }}
+          onError={() => setState({ noVideo: true })}
+        />
+      );
+      if (!looping) return video;
+      // The two stand in one box, which takes what the caller gives the video; their own opacity is
+      // the crossfade's. The box keeps their stacking to itself: the one fading in is raised over the
+      // other, and would otherwise rise over whatever the page lays over the video, its components.
+      return (
+        <div style={{ ...fill, isolation: 'isolate', ...style }}>
+          {video}
+          <video ref={second} src={videoUrl(wallpaper)} muted playsInline preload="auto" aria-hidden="true" style={{ ...look, opacity: 0 }} />
+        </div>
+      );
+    })()}
     </>
   );
 }
@@ -155,56 +230,223 @@ export function SpectrumFrames({ theme, part, query, first }: { theme: string; p
   return <img ref={img} alt="" draggable={false} src={first?.url} style={at} />;
 }
 
+// Puts a picture where a box says ("x0,y0,x1,y1" or [x0, y0, x1, y1], in fractions of the frame), or
+// over the whole frame without one.
+function place(el: HTMLElement, box: string | number[] | null | undefined) {
+  const b = typeof box === 'string' ? box.split(',').map(Number) : box;
+  const [x0, y0, x1, y1] = b && b.length === 4 && b.every(Number.isFinite) ? b : [0, 0, 1, 1];
+  Object.assign(el.style, { inset: 'auto', left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+}
+
+// The memory a plugin's frames come through (host.cpp SharedFrame), as WebView2 hands it over, by the
+// token the native side gave it, and how many SceneFrames read each.
+type WebView = {
+  addEventListener(type: 'sharedbufferreceived', listener: (e: { additionalData?: { sceneFrames?: number }; getBuffer(): ArrayBuffer }) => void): void;
+  releaseBuffer(buffer: ArrayBuffer): void;
+};
+const webview = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
+const shared = new Map<number, ArrayBuffer>();
+const sharedReaders = new Map<number, number>();
+const sharedAwaited = new Map<number, ((buffer: ArrayBuffer | null) => void)[]>();
+webview?.addEventListener('sharedbufferreceived', e => {
+  const token = Number(e.additionalData?.sceneFrames);
+  if (!token) return;
+  const buffer = e.getBuffer();
+  shared.set(token, buffer);
+  sharedAwaited.get(token)?.forEach(ok => ok(buffer));
+  sharedAwaited.delete(token);
+});
+// The memory of `token`, once it has come (it is posted as the response that names it is sent, and
+// the two may arrive in either order); null if it does not come.
+function sharedMemory(token: number): Promise<ArrayBuffer | null> {
+  const known = shared.get(token);
+  if (known) return Promise.resolve(known);
+  return new Promise(ok => {
+    sharedAwaited.set(token, [...(sharedAwaited.get(token) ?? []), ok]);
+    setTimeout(() => ok(shared.get(token) ?? null), 3000);
+  });
+}
+function readShared(token: number, by: number) {
+  const n = (sharedReaders.get(token) ?? 0) + by;
+  if (n > 0) return void sharedReaders.set(token, n);
+  sharedReaders.delete(token);
+  const buffer = shared.get(token);
+  shared.delete(token);
+  if (buffer) webview?.releaseBuffer(buffer);
+}
+
+// `width` x `height` pixels of straight R G B A at `offset` of `memory`, onto `canvas`.
+function paint(canvas: HTMLCanvasElement, memory: ArrayBuffer, offset: number, width: number, height: number) {
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  canvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(memory, offset, width * height * 4), width, height), 0, 0);
+}
+
+// A plugin's characters, cut to their box (in fractions of a frame `frameWidth` x `frameHeight`), onto
+// `canvas` at the frame's own size where the box puts them, the canvas over the whole frame. Laid over
+// the frame as the frame's own canvas is, the two are scaled alike. A canvas cut to the box and placed
+// by it would be put on whole pixels of the screen by itself, a fraction of a pixel away from the
+// characters under it, and away by another fraction each frame as the box follows their movement: the
+// characters seemed to shift all the time.
+function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHeight: number, box: string | number[],
+  put: (g: CanvasRenderingContext2D, x: number, y: number) => void) {
+  const b = typeof box === 'string' ? box.split(',').map(Number) : box;
+  if (canvas.width !== frameWidth) canvas.width = frameWidth;
+  if (canvas.height !== frameHeight) canvas.height = frameHeight;
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  g.clearRect(0, 0, frameWidth, frameHeight);
+  if (b.length === 4 && b.every(Number.isFinite)) put(g, Math.round(b[0] * frameWidth), Math.round(b[1] * frameHeight));
+  place(canvas, null);
+}
+
 // A scene's frames at `width` x `height` (0: the theme's own shape). With `moving`, frames follow
 // one another; otherwise one frame is shown, and fetched again whenever `refresh` changes.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, style }: {
+// A plugin's program draws them as well (host.cpp PluginFrame), which can say more:
+// - its frames come through memory shared with the page, the response saying where in it they are,
+//   and are put on a canvas; where memory cannot be shared, as bitmaps like a scene's;
+// - `front` is where its characters go again, alone, over the components, from the same frame;
+// - a frame of the sign-in screen is the characters over nothing, cut to where they are (its box);
+// - `lock` asks for the lock screen preview's own program, apart from the theme page's, with its
+//   sound when `audio`;
+// - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer;
+// - when it has drawn nothing new, the answer is 204, and the page asks again shortly.
+// A web wallpaper's page is drawn by web.exe (host.cpp WebFrame), whose frames say where the page takes
+// clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere). With `audio` its sound
+// plays as well, from a page of its own.
+// `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
+// nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
   theme: string;
   width: number;
   height?: number;
   moving: boolean;
   refresh?: number;
   onBounds?: (bounds: Bound[]) => void;
-  onFrame?: () => void;
+  onFrame?: (asked: string) => void;
+  onRegions?: (regions: number[][]) => void;
   style?: CSSProperties;
+  front?: RefObject<HTMLCanvasElement | null>;
+  lock?: boolean;
+  audio?: boolean;
+  query?: () => string;
+  paused?: boolean;
+  still?: boolean;
 }) {
   const img = useRef<HTMLImageElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onFrame });
-  callbacks.current = { onBounds, onFrame };
+  const callbacks = useRef({ onBounds, onFrame, onRegions, query, front });
+  callbacks.current = { onBounds, onFrame, onRegions, query, front };
+  const hold = useRef(!!paused);
+  hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
+  const own = `${lock ? '&for=lock' : ''}${audio ? '&audio=1' : ''}`;
 
   useEffect(() => {
-    let active = true, timer = 0, url = '', attempts = 0, serial = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, reading = 0;
     const started = performance.now();
+    // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
+    const show = (onCanvas: boolean) => {
+      if (canvas.current) canvas.current.style.display = onCanvas ? 'block' : 'none';
+      if (img.current) img.current.style.visibility = onCanvas ? 'hidden' : '';
+    };
+    const characters = (put: ((c: HTMLCanvasElement) => void) | null) => {
+      const c = callbacks.current.front?.current;
+      if (!c) return;
+      if (put) put(c);
+      c.style.display = put ? 'block' : 'none';
+    };
     const next = async () => {
-      if (!active) return;
+      if (!active || hold.current) return;
       if (document.hidden) {
         timer = window.setTimeout(next, 500);
         return;
       }
-      const ticket = ++serial, time = moving ? performance.now() - started : 0;
+      const ticket = ++serial, asked = performance.now(), time = moving ? asked - started : 0;
       try {
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}`, { cache: 'no-store' });
+        const more = callbacks.current.query?.() ?? '';
+        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
-        if (response.ok) {
+        if (response.status === 204) {
+          timer = window.setTimeout(next, 8);
+          return;
+        }
+        if (response.ok && response.headers.get('X-Scene-Shared')) {
+          const at: { token: number; width: number; height: number; box: number[] | null;
+            front: { offset: number; width: number; height: number; box: number[] } | null } = await response.json();
+          const memory = await sharedMemory(at.token);
+          if (!active || ticket !== serial) return;
+          if (!memory) throw new Error('no shared memory');
+          if (reading !== at.token) {
+            readShared(at.token, 1);
+            if (reading) readShared(reading, -1);
+            reading = at.token;
+          }
+          // Read at once: the native side writes the next frame there only when it is asked for it.
+          if (canvas.current) {
+            if (at.width > 0 && at.height > 0) paint(canvas.current, memory, 0, at.width, at.height);
+            else canvas.current.width = canvas.current.height = 1;
+            if (at.box || canvas.current.style.left) place(canvas.current, at.box);
+          }
+          const f = at.front;
+          characters(f && f.width > 0 && f.height > 0 && at.width > 0 && at.height > 0 ? c => paintCharacters(c, at.width, at.height, f.box,
+            (g, x, y) => g.putImageData(new ImageData(new Uint8ClampedArray(memory, f.offset, f.width * f.height * 4), f.width, f.height), x, y)) : null);
+          show(true);
+          callbacks.current.onFrame?.(more);
+        } else if (response.ok) {
           const blob = await response.blob();
           if (!active || ticket !== serial) return;
-          const fresh = URL.createObjectURL(blob), old = url;
-          url = fresh;
-          if (img.current) {
-            img.current.src = fresh;
-            img.current.decode().then(() => callbacks.current.onFrame?.(), () => {});
+          const said = response.headers.get('X-Scene-Front')?.split(' ');
+          const cut = said ? Number(said[0]) : blob.size;
+          const fresh = URL.createObjectURL(blob.slice(0, cut, 'image/bmp'));
+          // Both decoded before either shows, so that the characters over the components are those
+          // of the frame under them.
+          const frame = new Image();
+          const [, people] = await Promise.all([
+            (() => { frame.src = fresh; return frame.decode().catch(() => {}); })(),
+            said ? createImageBitmap(blob.slice(cut, blob.size, 'image/bmp')).catch(() => null) : Promise.resolve(null),
+          ]);
+          if (!active || ticket !== serial) {
+            URL.revokeObjectURL(fresh);
+            people?.close();
+            return;
           }
-          if (old) URL.revokeObjectURL(old);
+          const old = urls;
+          urls = [fresh];
+          const box = response.headers.get('X-Scene-Box');
+          if (img.current) {
+            if (box || img.current.style.left) place(img.current, box);
+            img.current.src = fresh;
+            img.current.decode().then(() => callbacks.current.onFrame?.(more), () => {});
+          }
+          characters(people && said ? c => {
+            if (frame.naturalWidth > 0 && frame.naturalHeight > 0) {
+              paintCharacters(c, frame.naturalWidth, frame.naturalHeight, said[1], (g, x, y) => g.drawImage(people, x, y));
+              return;
+            }
+            c.width = people.width;
+            c.height = people.height;
+            c.getContext('2d')?.drawImage(people, 0, 0);
+            place(c, said[1]);
+          } : null);
+          people?.close();
+          show(false);
+          old.forEach(u => URL.revokeObjectURL(u));
+        } else if (++attempts > 100) return;
+        if (response.ok) {
           const rectangles = response.headers.get('X-Scene-Bounds');
           if (rectangles) callbacks.current.onBounds?.(JSON.parse(rectangles));
+          const regions = response.headers.get('X-Web-Regions');
+          callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
           if (!moving) return;
-        } else if (++attempts > 100) return;
+        }
       } catch {
         if (++attempts > 100) return;
       }
-      if (active) timer = window.setTimeout(next, attempts ? 100 : 33);
+      // One frame every 33 ms, counting the time this one took.
+      if (active) timer = window.setTimeout(next, attempts ? 100 : Math.max(0, 33 - (performance.now() - asked)));
     };
     kick.current = () => {
       clearTimeout(timer);
@@ -214,14 +456,26 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
     return () => {
       active = false;
       clearTimeout(timer);
-      if (url) URL.revokeObjectURL(url);
-      send('sceneStop', { theme, width, height });
+      characters(null);
+      urls.forEach(u => URL.revokeObjectURL(u));
+      if (reading) readShared(reading, -1);
+      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!audio });
     };
-  }, [theme, size, moving]);
+  }, [theme, size, own, moving]);
 
   useEffect(() => {
     if (refresh) kick.current();
   }, [refresh]);
 
-  return <img ref={img} alt="" draggable={false} src={`${ORIGIN}lock/${theme}/still.bmp?${size}`} style={{ ...fill, ...style }} />;
+  useEffect(() => {
+    if (!paused) kick.current();
+  }, [paused]);
+
+  return (
+    <>
+      <img ref={img} alt="" draggable={false} src={still ? `${ORIGIN}lock/${theme}/still.bmp?${size}` : undefined}
+        style={{ ...fill, ...(still ? {} : { visibility: 'hidden' }), ...style }} />
+      <canvas ref={canvas} style={{ ...fill, display: 'none', ...style }} />
+    </>
+  );
 }

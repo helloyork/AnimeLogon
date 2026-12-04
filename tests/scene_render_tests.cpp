@@ -1,0 +1,662 @@
+// The scene importer and renderer that scene.exe runs, here in the test process on WARP: what a
+// node tree looks like, pixel by pixel. The sandbox around them is tested in scene_runtime_tests.
+#include "check.h"
+#include <d3d11.h>
+#include <objbase.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <cmath>
+#include <cstdio>
+#include "animelogon/bitmap.h"
+#include "animelogon/image.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/texture.h"
+#include "renderer.h"
+#include "texencode.h"
+using namespace animelogon;
+using Microsoft::WRL::ComPtr;
+namespace sg = animelogon::scenegraph;
+namespace {
+ComPtr<ID3D11Device> Warp() {
+    ComPtr<ID3D11Device> device;
+    D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                      &device, nullptr, nullptr);
+    return device;
+}
+std::vector<uint8_t> Bytes(const std::string &s) { return {s.begin(), s.end()}; }
+// A w x h picture of one colour (0xAARRGGBB), as an exact texture file.
+std::vector<uint8_t> Solid(ID3D11Device *device, uint32_t w, uint32_t h, uint32_t argb, scene::TextureKind kind = scene::TextureKind::Exact) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (size_t i = 0; i < bgra.size(); i += 4) {
+        bgra[i] = argb & 255; bgra[i + 1] = (argb >> 8) & 255; bgra[i + 2] = (argb >> 16) & 255; bgra[i + 3] = argb >> 24;
+    }
+    std::vector<uint8_t> out;
+    std::wstring why;
+    scene::EncodeTexture(device, bgra.data(), w, h, (size_t)w * 4, kind, &out, &why);
+    return out;
+}
+struct Picture {
+    int width = 0, height = 0;
+    std::vector<uint8_t> bgra;
+    // B, G, R at a pixel.
+    std::array<int, 3> At(int x, int y) const {
+        const uint8_t *p = &bgra[((size_t)y * width + x) * 4];
+        return {p[0], p[1], p[2]};
+    }
+};
+bool Near(const std::array<int, 3> &got, int b, int g, int r, int tolerance = 3) {
+    const bool ok = std::abs(got[0] - b) <= tolerance && std::abs(got[1] - g) <= tolerance && std::abs(got[2] - r) <= tolerance;
+    if (!ok) std::printf("    got %d,%d,%d want %d,%d,%d\n", got[0], got[1], got[2], b, g, r);
+    return ok;
+}
+// Imports `package` and draws it at `time` into a width x height picture.
+struct Stage {
+    ComPtr<ID3D11Device> device = Warp();
+    scene::Renderer renderer;
+    ComPtr<ID3D11Texture2D> output, staging;
+    int width = 0, height = 0;
+    std::wstring why;
+    // `extra` goes to the renderer beside the imported files, as a picture the user chose does.
+    bool Open(const scene::Files &package, int w, int h, int videoMemory = 0, const scene::Files &extra = {}) {
+        scene::Files library;
+        if (device && scene::Import(device.Get(), package, &library, &why)) library.insert(library.end(), extra.begin(), extra.end());
+        if (!device || library.empty() || !renderer.Open(device.Get(), library, w, h, videoMemory, &why)) {
+            std::wprintf(L"    %s\n", why.c_str());
+            return false;
+        }
+        width = w; height = h;
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&d, nullptr, &output))) return false;
+        d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        return SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging));
+    }
+    Picture Draw(double time, const sg::Values &values = {}, float scale = 1) {
+        scene::Inputs in;
+        in.data.time = time;
+        in.values = values;
+        float ms = 0;
+        Picture p;
+        if (!renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why)) { std::wprintf(L"    %s\n", why.c_str()); return p; }
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        context->CopyResource(staging.Get(), output.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return p;
+        p.width = width; p.height = height;
+        p.bgra.resize((size_t)width * height * 4);
+        for (int y = 0; y < height; ++y) memcpy(&p.bgra[(size_t)y * width * 4], (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)width * 4);
+        context->Unmap(staging.Get(), 0);
+        return p;
+    }
+};
+std::string Scene(const std::string &body, int w = 100, int h = 50) {
+    return "<scene format=\"2\" name=\"t\" width=\"" + std::to_string(w) + "\" height=\"" + std::to_string(h) + "\">" + body + "</scene>";
+}
+// A w x h exact texture painted pixel by pixel (0xAARRGGBB).
+template <typename Paint> std::vector<uint8_t> Painted(ID3D11Device *device, uint32_t w, uint32_t h, Paint paint) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t argb = paint(x, y);
+            uint8_t *q = &bgra[((size_t)y * w + x) * 4];
+            q[0] = argb & 255; q[1] = (argb >> 8) & 255; q[2] = (argb >> 16) & 255; q[3] = argb >> 24;
+        }
+    std::vector<uint8_t> out;
+    std::wstring why;
+    scene::EncodeTexture(device, bgra.data(), w, h, (size_t)w * 4, scene::TextureKind::Exact, &out, &why);
+    return out;
+}
+// A 20 x 20 mask, white on its left half.
+std::vector<uint8_t> HalfMask(ID3D11Device *device) {
+    std::vector<uint8_t> bgra(20 * 20 * 4, 0);
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x) {
+            uint8_t *q = &bgra[((size_t)y * 20 + x) * 4];
+            q[0] = q[1] = q[2] = x < 10 ? 255 : 0; q[3] = 255;
+        }
+    std::vector<uint8_t> mask;
+    std::wstring why;
+    scene::EncodeTexture(device, bgra.data(), 20, 20, 80, scene::TextureKind::Mask, &mask, &why);
+    return mask;
+}
+}  // namespace
+
+TEST(SceneRendererDrawsFillsPicturesAndBlends) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"green\" file=\"green.tex\" exact=\"true\"/><image id=\"blue\" file=\"blue.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#FF0000\"/>"
+        "<layer source=\"green\" x=\"10\" y=\"10\"/>"
+        "<layer source=\"blue\" x=\"40\" y=\"10\" opacity=\"0.5\"/>"
+        "<layer source=\"blue\" x=\"70\" y=\"10\" blend=\"add\"/>"
+        "<fill x=\"0\" y=\"30\" width=\"100\" height=\"20\" colors=\"#000000 0%, #FFFFFF 100%\" gradient=\"horizontal\"/>");
+    const scene::Files package{{L"scene.xml", Bytes(xml)}, {L"green.tex", Solid(s.device.Get(), 10, 10, 0xFF00FF00)},
+                               {L"blue.tex", Solid(s.device.Get(), 10, 10, 0xFF0000FF)}};
+    // The canvas is the stage at twice its size.
+    CHECK(s.Open(package, 200, 100));
+    const Picture p = s.Draw(0);
+    CHECK(p.width == 200);
+    if (p.width != 200) return;
+    CHECK(Near(p.At(4, 4), 0, 0, 255));       // the red fill
+    CHECK(Near(p.At(30, 30), 0, 255, 0));     // the green picture, 10 points from the corner
+    CHECK(Near(p.At(90, 30), 128, 0, 128));   // half the blue over the red
+    CHECK(Near(p.At(150, 30), 255, 0, 255));  // blue added to red
+    // The gradient runs dark to light from left to right.
+    CHECK(p.At(10, 80)[0] < 30 && p.At(190, 80)[0] > 225 && Near(p.At(100, 80), 128, 128, 128, 6));
+}
+
+TEST(SceneRendererIsAPureFunctionOfTime) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"dot\" file=\"dot.tex\" exact=\"true\"/></assets><fill color=\"#202020\"/>"
+        "<layer source=\"dot\" y=\"20\"><keys property=\"x\" duration=\"4\"><key at=\"0\" value=\"0\"/><key at=\"4\" value=\"90\"/></keys>"
+        "<wave property=\"y\" amplitude=\"5\" period=\"3\"/></layer>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"dot.tex", Solid(s.device.Get(), 10, 10, 0xFFFFFFFF)}}, 100, 50));
+    const Picture a = s.Draw(1.25), b = s.Draw(3), c = s.Draw(1.25), d = s.Draw(0);
+    CHECK(!a.bgra.empty() && a.bgra == c.bgra);
+    CHECK(a.bgra != b.bgra && a.bgra != d.bgra);
+    // At 2 s the keys are halfway: x = 45.
+    const Picture half = s.Draw(2);
+    CHECK(Near(half.At(50, 20), 255, 255, 255));
+    CHECK(Near(half.At(40, 25), 32, 32, 32));
+}
+
+TEST(SceneRendererPlacesAnchorsPivotsAndGroups) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"bar\" file=\"bar.tex\" exact=\"true\"/></assets><fill color=\"#000000\"/>"
+        // The bottom-right corner sits at (100, 50): the picture fills the corner.
+        "<layer id=\"corner\" source=\"bar\" x=\"100\" y=\"50\" anchor=\"bottom-right\"/>"
+        // Turned a quarter about its centre: 20 x 4 becomes 4 x 20 around (30, 25).
+        "<layer id=\"turned\" source=\"bar\" x=\"30\" y=\"25\" anchor=\"center\" rotation=\"90\"/>"
+        // A group 10 points tall holding the 4-point-tall bar scales it by 2.5.
+        "<group x=\"50\" y=\"0\" height=\"10\"><layer source=\"bar\"/></group>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"bar.tex", Solid(s.device.Get(), 20, 4, 0xFFFFFFFF)}}, 100, 50));
+    const Picture p = s.Draw(0);
+    if (p.width != 100) { CHECK(false); return; }
+    CHECK(Near(p.At(95, 48), 255, 255, 255) && Near(p.At(75, 48), 0, 0, 0) && Near(p.At(95, 44), 0, 0, 0));
+    CHECK(Near(p.At(30, 17), 255, 255, 255) && Near(p.At(30, 33), 255, 255, 255) && Near(p.At(25, 25), 0, 0, 0));
+    CHECK(Near(p.At(51, 1), 255, 255, 255) && Near(p.At(98, 9), 255, 255, 255) && Near(p.At(75, 12), 0, 0, 0));
+}
+
+TEST(SceneRendererMasksAndPinsToTheScreen) {
+    Stage s;
+    // Half white, half black: the mask lets the left half through.
+    std::vector<uint8_t> bgra(20 * 20 * 4, 0);
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x) {
+            uint8_t *q = &bgra[((size_t)y * 20 + x) * 4];
+            q[0] = q[1] = q[2] = x < 10 ? 255 : 0; q[3] = 255;
+        }
+    std::vector<uint8_t> mask;
+    std::wstring why;
+    CHECK(scene::EncodeTexture(s.device.Get(), bgra.data(), 20, 20, 80, scene::TextureKind::Mask, &mask, &why));
+    const std::string xml = Scene(
+        "<assets><image id=\"white\" file=\"white.tex\" exact=\"true\"/><mask id=\"half\" file=\"half.tex\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"white\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" mask=\"half\"/>"
+        // Pinned to the screen's top-right corner whatever part of the stage is cut away.
+        "<layer source=\"white\" space=\"screen\" anchor=\"top-right\" width=\"5\" height=\"5\"/>", 100, 100);
+    // A wide canvas cuts the square stage at the top and bottom.
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"white.tex", Solid(s.device.Get(), 4, 4, 0xFFFFFFFF)}, {L"half.tex", mask}}, 200, 100));
+    const Picture p = s.Draw(0);
+    if (p.width != 200) { CHECK(false); return; }
+    // The stage is 200 wide on the canvas (2 pixels a point) and its middle 100 points tall shows.
+    // The masked square spans points 10..30, so pixels 20..60 across and (10 - 25) * 2 + ... above
+    // the top: only its lower part shows, from y = 0 to 10.
+    CHECK(Near(p.At(25, 5), 255, 255, 255) && Near(p.At(55, 5), 0, 0, 0));
+    CHECK(Near(p.At(197, 2), 255, 255, 255) && Near(p.At(185, 2), 0, 0, 0));
+}
+
+TEST(SceneRendererKeepsTexturesWithinTheVideoMemoryLimit) {
+    Stage s;
+    const std::string xml = Scene("<assets><image id=\"big\" file=\"big.tex\" exact=\"true\"/></assets><layer source=\"big\" full=\"true\"/>");
+    // 1024 x 1024 uncompressed with its mipmaps is over 5 MB; a 1 MB limit leaves out its finest levels.
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"big.tex", Solid(s.device.Get(), 1024, 1024, 0xFF336699)}}, 100, 50, 1));
+    CHECK(s.renderer.ReducedLevels() >= 2 && s.renderer.TextureBytes() <= 1024 * 1024);
+    const Picture p = s.Draw(0);
+    CHECK(!p.bgra.empty() && Near(p.At(50, 25), 0x99, 0x66, 0x33));
+}
+
+TEST(SceneRendererRunsLayerShadersWithTheirParameters) {
+    Stage s;
+    const std::string xml = Scene(
+        "<settings><color id=\"tint\" label=\"Tint\" default=\"#00FF00\"/></settings>"
+        "<assets><shader id=\"paint\" kind=\"layer\" file=\"paint.hlsl\"/></assets>"
+        "<layer source=\"paint\" full=\"true\"><param slot=\"0\" value=\"$tint\"/></layer>");
+    const std::string hlsl = "float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(param[0].rgb, 1); }";
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"paint.hlsl", Bytes(hlsl)}}, 100, 50));
+    CHECK(Near(s.Draw(0).At(50, 25), 0, 255, 0));
+    CHECK(Near(s.Draw(0, {{L"tint", L"#0000FF"}}).At(50, 25), 255, 0, 0));
+}
+
+TEST(SceneImportMakesTexturesAndCompiledShadersUnderDerivedNames) {
+    const auto device = Warp();
+    image::Picture picture;
+    picture.width = picture.height = 8;
+    picture.bgra.assign(8 * 8 * 4, 200);
+    std::vector<uint8_t> png;
+    std::wstring why;
+    CHECK(image::EncodePng(8, 8, picture.bgra.data(), picture.bgra.size(), &png, &why));
+    const std::string xml = Scene(
+        "<assets><image id=\"sky\" file=\"art/Sky.png\"/><mask id=\"m\" file=\"art/sky.png\"/>"
+        "<frames id=\"blink\"><frame file=\"art/sky.png\"/><frame file=\"art/Sky.png\"/></frames>"
+        "<shader id=\"glow\" kind=\"layer\" file=\"fx/glow.hlsl\"/></assets>"
+        "<layer source=\"sky\" full=\"true\"/><layer source=\"blink\"/><layer source=\"glow\" opacity=\"0.5\" mask=\"m\"/>");
+    const std::string hlsl = "float4 main() : SV_Target { return float4(time, 0, 0, 1); }";
+    scene::Files library;
+    CHECK(scene::Import(device.Get(), {{L"scene.xml", Bytes(xml)}, {L"art/Sky.png", png}, {L"art/sky.png", png}, {L"fx/glow.hlsl", Bytes(hlsl)}},
+                        &library, &why));
+    if (!why.empty()) std::wprintf(L"    %s\n", why.c_str());
+    sg::Document stored;
+    const auto *text = sg::Find(library, L"scene.xml");
+    CHECK(text && sg::Parse(std::string_view((const char *)text->bytes.data(), text->bytes.size()), sg::Mode::Stored, &stored, &why));
+    if (!why.empty()) std::wprintf(L"    %s\n", why.c_str());
+    const std::vector<std::wstring> expected{L"textures/sky.tex", L"textures/m.tex", L"textures/blink-0.tex", L"textures/blink-1.tex",
+                                             L"shaders/glow.hlsl", L"shaders/glow.dxbc"};
+    CHECK(sg::LibraryFiles(stored) == expected && library.size() == expected.size() + 1);
+    texture::Info info;
+    const auto *sky = sg::Find(library, L"textures/sky.tex"), *m = sg::Find(library, L"textures/m.tex");
+    CHECK(sky && texture::Read(sky->bytes.data(), sky->bytes.size(), &info, nullptr, &why) && info.format == texture::Format::Bc7 && info.usedWidth == 8);
+    CHECK(m && texture::Read(m->bytes.data(), m->bytes.size(), &info, nullptr, &why) && info.format == texture::Format::Bc4);
+    // A shader outside the contract, a mask given as a colour texture, and a missing file are refused.
+    const std::string bad = "Texture2D<float4> other : register(t3); float4 main() : SV_Target { return other.Load(int3(0,0,0)); }";
+    CHECK(!scene::Import(device.Get(), {{L"scene.xml", Bytes(xml)}, {L"art/Sky.png", png}, {L"art/sky.png", png}, {L"fx/glow.hlsl", Bytes(bad)}},
+                         &library, &why));
+    const std::string asMask = Scene("<assets><mask id=\"m\" file=\"m.tex\"/></assets><fill mask=\"m\"/>");
+    CHECK(!scene::Import(device.Get(), {{L"scene.xml", Bytes(asMask)}, {L"m.tex", Solid(device.Get(), 4, 4, 0xFFFFFFFF)}}, &library, &why));
+    CHECK(!scene::Import(device.Get(), {{L"scene.xml", Bytes(xml)}, {L"art/Sky.png", png}}, &library, &why));
+}
+
+TEST(SceneEffectsRecolourWhereTheirMasksLet) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"grey\" file=\"grey.tex\" exact=\"true\"/><image id=\"white\" file=\"white.tex\" exact=\"true\"/>"
+        "<mask id=\"half\" file=\"half.tex\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"grey\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"><effect type=\"grade\" brightness=\"0.2\"/></layer>"
+        "<layer source=\"white\" x=\"40\" y=\"10\" width=\"20\" height=\"20\"><effect type=\"tint\" color=\"#FF0000\"/></layer>"
+        "<layer source=\"white\" x=\"70\" y=\"10\" width=\"20\" height=\"20\"><effect type=\"grade\" brightness=\"-0.5\" mask=\"half\"/></layer>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"grey.tex", Solid(s.device.Get(), 20, 20, 0xFF808080)},
+                  {L"white.tex", Solid(s.device.Get(), 20, 20, 0xFFFFFFFF)}, {L"half.tex", HalfMask(s.device.Get())}}, 100, 50));
+    const Picture p = s.Draw(0);
+    if (p.width != 100) { CHECK(false); return; }
+    CHECK(Near(p.At(20, 20), 179, 179, 179));  // 0.5 + 0.2
+    CHECK(Near(p.At(50, 20), 0, 0, 255));      // white in shades of red
+    CHECK(Near(p.At(73, 20), 128, 128, 128) && Near(p.At(87, 20), 255, 255, 255));  // only the masked half
+    CHECK(Near(p.At(5, 5), 0, 0, 0));
+}
+
+TEST(SceneEffectsMoveThePictureAsTimePasses) {
+    Stage s;
+    // A white upright line on nothing, bent from its top; and a picture half red, half blue, panning.
+    const std::string xml = Scene(
+        "<assets><image id=\"line\" file=\"line.tex\" exact=\"true\"/><image id=\"halves\" file=\"halves.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"line\" x=\"30\" y=\"5\"><effect type=\"bend\" strength=\"1\" period=\"4\" waves=\"0\"/></layer>"
+        "<layer source=\"halves\" x=\"0\" y=\"30\" width=\"20\" height=\"10\"><effect type=\"pan\" speed-x=\"1\"/></layer>");
+    const auto line = Painted(s.device.Get(), 40, 40, [](uint32_t x, uint32_t) { return x >= 18 && x < 22 ? 0xFFFFFFFFu : 0u; });
+    const auto halves = Painted(s.device.Get(), 20, 10, [](uint32_t x, uint32_t) { return x < 10 ? 0xFFFF0000u : 0xFF0000FFu; });
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"line.tex", line}, {L"halves.tex", halves}}, 100, 50));
+    const Picture rest = s.Draw(0), right = s.Draw(1), left = s.Draw(3), again = s.Draw(1);
+    if (rest.width != 100 || right.width != 100 || left.width != 100) { CHECK(false); return; }
+    CHECK(right.bgra == again.bgra);
+    // At rest the line stands at x 48..51. A quarter period on, its foot has swung about 4.7 points
+    // right while its top stays; three quarters on, as far left.
+    CHECK(Near(rest.At(49, 44), 255, 255, 255) && Near(rest.At(54, 44), 0, 0, 0));
+    CHECK(Near(right.At(49, 44), 0, 0, 0) && Near(right.At(54, 44), 255, 255, 255) && Near(right.At(49, 6), 255, 255, 255));
+    CHECK(Near(left.At(45, 44), 255, 255, 255) && Near(left.At(49, 44), 0, 0, 0) && Near(left.At(49, 6), 255, 255, 255));
+    // One box height a second across a box twice as wide as tall: half way round after a second.
+    CHECK(Near(rest.At(5, 35), 0, 0, 255) && Near(rest.At(15, 35), 255, 0, 0));
+    CHECK(Near(right.At(5, 35), 255, 0, 0) && Near(right.At(15, 35), 0, 0, 255));
+}
+
+TEST(SceneEffectsGlowBlurAndRaysSpreadPastTheBox) {
+    for (const RenderQuality quality : {RenderQuality::Highest, RenderQuality::Auto, RenderQuality::Low}) {
+        Stage s;
+        const std::string xml = Scene(
+            "<assets><image id=\"white\" file=\"white.tex\" exact=\"true\"/><image id=\"spot\" file=\"spot.tex\" exact=\"true\"/></assets>"
+            "<fill color=\"#000000\"/>"
+            "<layer source=\"white\" x=\"5\" y=\"10\" width=\"30\" height=\"30\"><effect type=\"blur\" radius=\"0.1\"/></layer>"
+            "<layer source=\"white\" x=\"40\" y=\"12\" width=\"25\" height=\"25\"><effect type=\"glow\" radius=\"0.2\" threshold=\"0\"/></layer>"
+            "<layer source=\"spot\" x=\"66\" y=\"5\"><effect type=\"rays\" center=\"0.5 0\" strength=\"2\" length=\"1\"/></layer>");
+        // Black with a white spot near the top middle.
+        const auto spot = Painted(s.device.Get(), 40, 40, [](uint32_t x, uint32_t y) {
+            return x >= 17 && x < 23 && y >= 4 && y < 10 ? 0xFFFFFFFFu : 0xFF000000u;
+        });
+        CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"white.tex", Solid(s.device.Get(), 10, 10, 0xFFFFFFFF)}, {L"spot.tex", spot}}, 100, 50));
+        s.renderer.SetQuality(quality);
+        const Picture p = s.Draw(0);
+        if (p.width != 100) { CHECK(false); continue; }
+        // The blurred square (sigma 1.5 pixels): soft at its edge, white in the middle, a little light outside.
+        CHECK(p.At(5, 25)[0] > 60 && p.At(5, 25)[0] < 230 && p.At(20, 25)[0] > 240 && p.At(3, 25)[0] > 10);
+        // The glowing square stays white and lights the black around it.
+        CHECK(Near(p.At(52, 25), 255, 255, 255) && p.At(37, 25)[0] > 20 && p.At(20, 2)[0] < 3);
+        // Below the spot the rays come down; beside the top edge, where nothing bright lies towards
+        // the centre, it stays black.
+        CHECK(p.At(80, 35)[0] > 25 && p.At(67, 6)[0] < 10);
+    }
+}
+
+TEST(SceneEffectsKeepAStillNodeWhileOthersMove) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"grey\" file=\"grey.tex\" exact=\"true\"/><image id=\"dot\" file=\"dot.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"grey\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"><effect type=\"grade\" brightness=\"0.2\"/></layer>"
+        "<layer source=\"dot\" y=\"40\"><keys property=\"x\" duration=\"4\"><key at=\"0\" value=\"40\"/><key at=\"4\" value=\"90\"/></keys>"
+        "<effect type=\"sheen\" angle=\"0\" width=\"0.5\" period=\"3\"/></layer>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"grey.tex", Solid(s.device.Get(), 20, 20, 0xFF808080)},
+                  {L"dot.tex", Solid(s.device.Get(), 10, 10, 0xFF808080)}}, 100, 50));
+    const Picture a = s.Draw(0.5), b = s.Draw(2), c = s.Draw(0.5);
+    if (a.width != 100 || b.width != 100) { CHECK(false); return; }
+    CHECK(a.bgra == c.bgra && a.bgra != b.bgra);
+    CHECK(Near(a.At(20, 20), 179, 179, 179) && Near(b.At(20, 20), 179, 179, 179));
+    // Half way through the sheen's sweep its band crosses the dot's middle (the dot is at x 46..56
+    // then); two seconds in it rests and the dot, at 65..75, is its own grey.
+    CHECK(a.At(51, 45)[0] > 160 && Near(b.At(70, 45), 128, 128, 128));
+}
+
+TEST(SceneEffectShadersReadTheNodesPictureAndMask) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"white\" file=\"white.tex\" exact=\"true\"/><mask id=\"half\" file=\"half.tex\"/>"
+        "<shader id=\"paint\" kind=\"effect\" file=\"paint.hlsl\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"white\" x=\"10\" y=\"10\" width=\"20\" height=\"20\">"
+        "<effect source=\"paint\" mask=\"half\"><param slot=\"0\" value=\"#00FF00\"/></effect></layer>"
+        "<layer source=\"white\" x=\"40\" y=\"10\" width=\"20\" height=\"20\">"
+        "<effect source=\"paint\"><param slot=\"0\" value=\"#0000FF\"/></effect><effect type=\"grade\" brightness=\"-0.5\"/></layer>");
+    const std::string hlsl =
+        "float4 main(float2 uv : TEXCOORD0) : SV_Target {\n"
+        "    float4 c = source.Sample(linearClamp, uv);\n"
+        "    return lerp(c, float4(param[0].rgb * c.a, c.a), mask.Sample(linearClamp, uv).r);\n"
+        "}\n";
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"white.tex", Solid(s.device.Get(), 20, 20, 0xFFFFFFFF)},
+                  {L"half.tex", HalfMask(s.device.Get())}, {L"paint.hlsl", Bytes(hlsl)}}, 100, 50));
+    const Picture p = s.Draw(0);
+    if (p.width != 100) { CHECK(false); return; }
+    CHECK(Near(p.At(13, 20), 0, 255, 0) && Near(p.At(27, 20), 255, 255, 255));
+    // Without a mask the shader reads white everywhere; the grade after it halves its blue.
+    CHECK(Near(p.At(50, 20), 128, 0, 0));
+}
+
+TEST(SceneEffectsOnAFullScreenPictureKeepItsEdges) {
+    Stage s;
+    // A picture that covers the stage, blurred and waved: its edges repeat outward instead of
+    // letting the black below show through.
+    const std::string xml = Scene(
+        "<assets><image id=\"white\" file=\"white.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"white\" full=\"true\"><effect type=\"wave\" amplitude=\"0.05\" period=\"2\"/><effect type=\"blur\" radius=\"0.1\"/></layer>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"white.tex", Solid(s.device.Get(), 100, 50, 0xFFFFFFFF)}}, 100, 50));
+    const Picture p = s.Draw(0.5);
+    if (p.width != 100) { CHECK(false); return; }
+    CHECK(Near(p.At(0, 0), 255, 255, 255) && Near(p.At(99, 49), 255, 255, 255) && Near(p.At(50, 0), 255, 255, 255));
+}
+
+namespace {
+// How many pixels of a picture are brighter than `level` in their blue channel.
+int Lit(const Picture &p, int level = 60) {
+    int n = 0;
+    for (size_t i = 0; i < p.bgra.size(); i += 4) n += p.bgra[i] > level;
+    return n;
+}
+}  // namespace
+
+TEST(SceneParticlesAreAPureFunctionOfTimeAndFollowTheDensity) {
+    Stage s;
+    // White dots falling from the top of the stage, none fading, so each one counts.
+    const std::string xml = Scene(
+        "<fill color=\"#000000\"/>"
+        "<particles rate=\"200\" lifetime=\"2\" max=\"400\" speed=\"40\" spread=\"0\" size=\"3\" fade=\"0\" seed=\"5\"/>", 200, 100);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}}, 200, 100));
+    const Picture a = s.Draw(3.25), b = s.Draw(5), c = s.Draw(3.25);
+    if (a.width != 200 || b.width != 200) { CHECK(false); return; }
+    CHECK(!a.bgra.empty() && a.bgra == c.bgra && a.bgra != b.bgra);
+    // Particles born before the scene started are already in flight at its first moment.
+    const int full = Lit(a), start = Lit(s.Draw(0));
+    CHECK(full > 300 && start > 300);
+    // A tenth of the density leaves about a tenth of them.
+    s.renderer.SetParticles(10);
+    const int thin = Lit(s.Draw(3.25));
+    CHECK(thin > 0 && thin < full / 4);
+}
+
+TEST(SceneParticlesFallWhereTheirEmitterSays) {
+    Stage s;
+    // Left half: dots born along the top of a box, falling at 50 points a second (give or take a
+    // fifth) for 0.6 seconds (give or take a fifth), so they stay in its top 45 points. Right half:
+    // dots born in the middle of their box that do not move, sized to be seen.
+    const std::string xml = Scene(
+        "<fill color=\"#000000\"/>"
+        "<particles x=\"0\" y=\"0\" width=\"100\" height=\"100\" rate=\"400\" lifetime=\"0.6\" max=\"500\" speed=\"50\" spread=\"0\" size=\"2\" fade=\"0\"/>"
+        "<particles x=\"100\" y=\"0\" width=\"100\" height=\"100\" emit=\"point\" rate=\"20\" lifetime=\"4\" max=\"100\" speed=\"0\" size=\"10\" fade=\"0\"/>",
+        200, 100);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}}, 200, 100));
+    const Picture p = s.Draw(10);
+    if (p.width != 200) { CHECK(false); return; }
+    int top = 0, bottom = 0;
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 100; ++x) {
+            if (p.At(x, y)[0] <= 60) continue;
+            if (y < 45) ++top;
+            else if (y > 55) ++bottom;
+        }
+    CHECK(top > 100 && bottom == 0);
+    // Every still dot sits at the box's centre (150, 50).
+    CHECK(p.At(150, 50)[0] > 200 && p.At(130, 50)[0] < 10 && p.At(150, 70)[0] < 10);
+}
+
+TEST(SceneParticlePresetsFillInWhatIsNotWritten) {
+    Stage s;
+    // Stars twinkle where they are born; rain falls in streaks. Both from presets alone.
+    const std::string xml = Scene(
+        "<fill color=\"#000000\"/><particles preset=\"stars\" seed=\"3\"/><particles preset=\"rain\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>", 200, 100);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}}, 400, 200));
+    const Picture a = s.Draw(20), b = s.Draw(20.5);
+    if (a.width != 400) { CHECK(false); return; }
+    CHECK(Lit(a, 40) > 50 && a.bgra != b.bgra);
+}
+
+TEST(SceneParticlesWearPicturesAndTakeEffects) {
+    Stage s;
+    // Red squares that do not move, given a glow: the glow spreads past each square.
+    const std::string xml = Scene(
+        "<assets><image id=\"red\" file=\"red.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<particles source=\"red\" emit=\"point\" rate=\"5\" lifetime=\"4\" max=\"20\" speed=\"0\" size=\"10\" fade=\"0\">"
+        "<effect type=\"glow\" radius=\"0.3\" threshold=\"0\" strength=\"3\"/></particles>", 100, 50);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(s.device.Get(), 8, 8, 0xFFFF0000)}}, 100, 50));
+    const Picture p = s.Draw(10);
+    if (p.width != 100) { CHECK(false); return; }
+    // Turned squares of 7 to 13 points around (50, 25), reaching at most 9.2 points out: solid red
+    // at the centre, and red light just beyond the largest of them.
+    CHECK(Near(p.At(50, 25), 0, 0, 255, 8));
+    CHECK(p.At(50, 36)[2] > 15 && p.At(50, 36)[2] < 250 && p.At(50, 36)[1] < 10);
+}
+
+TEST(SceneRendererShowsThePictureTheUserChose) {
+    // A picture setting whose default is red. The user's picture is four times as wide as tall, green
+    // at both ends and blue in its middle half; the box is twice as wide as tall, so the picture is
+    // cut to its middle and only blue shows.
+    const std::string xml = Scene(
+        "<settings><image id=\"hero\" label=\"Hero\" default=\"red\"/></settings>"
+        "<assets><image id=\"red\" file=\"red.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/><layer source=\"$hero\" x=\"10\" y=\"10\" width=\"40\" height=\"20\"/>");
+    std::vector<uint8_t> bgra(80 * 20 * 4);
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 80; ++x) {
+            uint8_t *q = &bgra[((size_t)y * 80 + x) * 4];
+            const bool middle = x >= 20 && x < 60;
+            q[0] = middle ? 255 : 0; q[1] = middle ? 0 : 255; q[2] = 0; q[3] = 255;
+        }
+    const std::vector<uint8_t> chosen = bitmap::Build(80, 20, bgra.data(), bgra.size());
+    Stage s;
+    const scene::Files package{{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(s.device.Get(), 20, 10, 0xFFFF0000)}};
+    CHECK(s.Open(package, 100, 50, 0, {{sg::ChosenName(L"hero"), chosen}}));
+    const Picture p = s.Draw(0);
+    if (p.width != 100) { CHECK(false); return; }
+    CHECK(Near(p.At(12, 20), 255, 0, 0, 8) && Near(p.At(48, 20), 255, 0, 0, 8) && Near(p.At(30, 28), 255, 0, 0, 8));
+    // Without it, the scene's own picture.
+    Stage plain;
+    CHECK(plain.Open({{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(plain.device.Get(), 20, 10, 0xFFFF0000)}}, 100, 50));
+    const Picture q = plain.Draw(0);
+    CHECK(q.width == 100 && Near(q.At(30, 20), 0, 0, 255));
+}
+
+namespace {
+// A PNG with an alpha channel, painted pixel by pixel (0xAARRGGBB), as an author's picture is.
+template <typename Paint> std::vector<uint8_t> AlphaPng(uint32_t w, uint32_t h, Paint paint) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t argb = paint(x, y);
+            uint8_t *q = &bgra[((size_t)y * w + x) * 4];
+            q[0] = argb & 255; q[1] = (argb >> 8) & 255; q[2] = (argb >> 16) & 255; q[3] = argb >> 24;
+        }
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    std::vector<uint8_t> out;
+    {
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IStream> stream;
+        ComPtr<IWICBitmapEncoder> encoder;
+        ComPtr<IWICBitmapFrameEncode> frame;
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        HGLOBAL memory = nullptr;
+        STATSTG stat{};
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) && SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+            SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+            SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&format)) &&
+            format == GUID_WICPixelFormat32bppBGRA && SUCCEEDED(frame->WritePixels(h, w * 4, (UINT)bgra.size(), bgra.data())) &&
+            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit()) && SUCCEEDED(GetHGlobalFromStream(stream.Get(), &memory)) &&
+            SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME))) {
+            const auto *p = static_cast<const uint8_t *>(GlobalLock(memory));
+            if (p) out.assign(p, p + stat.cbSize.QuadPart);
+            GlobalUnlock(memory);
+        }
+    }
+    if (com) CoUninitialize();
+    return out;
+}
+// Whether two pictures differ by no more than `tolerance` in any channel of any pixel.
+bool Same(const Picture &a, const Picture &b, int tolerance) {
+    if (a.width != b.width || a.height != b.height || a.bgra.size() != b.bgra.size() || a.bgra.empty()) return false;
+    for (size_t i = 0; i < a.bgra.size(); ++i)
+        if (std::abs(a.bgra[i] - b.bgra[i]) > tolerance) {
+            std::printf("    pixel %zu, %zu differs: %d against %d\n", i / 4 % a.width, i / 4 / a.width, a.bgra[i], b.bgra[i]);
+            return false;
+        }
+    return true;
+}
+const scene::File *Texture(const scene::Files &files, const wchar_t *name, texture::Info *info) {
+    const scene::File *f = sg::Find(files, name);
+    std::wstring why;
+    return f && texture::Read(f->bytes.data(), f->bytes.size(), info, nullptr, &why) ? f : nullptr;
+}
+}  // namespace
+
+// A picture's fully transparent margins are cut away when it is imported, keeping four transparent
+// pixels around what shows; it is laid out by its own size and drawn as the whole picture was.
+TEST(SceneImportCutsAwayTransparentMarginsAndDrawsTheSame) {
+    // Transparent but for a red square with a half-transparent rim: 23..40 by 7..24.
+    auto paint = [](uint32_t x, uint32_t y) -> uint32_t {
+        if (x >= 24 && x < 40 && y >= 8 && y < 24) return 0xFFFF0000;
+        if (x >= 23 && x < 41 && y >= 7 && y < 25) return 0x80FF0000;
+        return 0;
+    };
+    const std::string body = "<fill color=\"#000000\"/><layer source=\"a\" x=\"10\" y=\"-5\" rotation=\"10\"/>";
+    const std::string cutXml = Scene("<assets><image id=\"a\" file=\"a.png\" exact=\"true\"/></assets>" + body);
+    const std::string wholeXml = Scene("<assets><image id=\"a\" file=\"a.tex\" exact=\"true\"/></assets>" + body);
+    const scene::Files package{{L"scene.xml", Bytes(cutXml)}, {L"a.png", AlphaPng(64, 64, paint)}};
+    Stage cut, whole;
+    scene::Files library;
+    texture::Info info;
+    CHECK(scene::Import(cut.device.Get(), package, &library, &cut.why) && Texture(library, L"textures/a.tex", &info));
+    CHECK(!info.Whole() && info.PictureWidth() == 64 && info.PictureHeight() == 64 && info.cropX == 19 && info.cropY == 3 &&
+          info.cropWidth == 26 && info.cropHeight == 26 && info.usedWidth == 26 && info.usedHeight == 26);
+    CHECK(cut.Open(package, 200, 100));
+    CHECK(whole.Open({{L"scene.xml", Bytes(wholeXml)}, {L"a.tex", Painted(whole.device.Get(), 64, 64, paint)}}, 200, 100));
+    const Picture a = cut.Draw(0), b = whole.Draw(0);
+    CHECK(Same(a, b, 2));
+    CHECK(a.width == 200 && Near(a.At(2 * 42, 2 * 11), 0, 0, 255, 8));
+
+    // A picture the user chose still covers the whole box the default's own size gives.
+    const std::string chosenXml = Scene("<settings><image id=\"hero\" label=\"Hero\" default=\"a\"/></settings>"
+                                        "<assets><image id=\"a\" file=\"a.png\" exact=\"true\"/></assets>"
+                                        "<fill color=\"#000000\"/><layer source=\"$hero\" x=\"10\" y=\"5\"/>");
+    std::vector<uint8_t> green(32 * 32 * 4);
+    for (size_t i = 0; i < green.size(); i += 4) { green[i] = 0; green[i + 1] = 255; green[i + 2] = 0; green[i + 3] = 255; }
+    Stage chosen;
+    CHECK(chosen.Open({{L"scene.xml", Bytes(chosenXml)}, {L"a.png", AlphaPng(64, 64, paint)}}, 100, 50, 0,
+                      {{sg::ChosenName(L"hero"), bitmap::Build(32, 32, green.data(), green.size())}}));
+    const Picture c = chosen.Draw(0);
+    CHECK(c.width == 100 && Near(c.At(12, 7), 0, 255, 0, 8) && Near(c.At(72, 47), 0, 255, 0, 8) && Near(c.At(8, 7), 0, 0, 0));
+}
+
+// A picture with more detail than any screen shows of it is made smaller when imported: on a
+// 3840 x 2160 stage a unit is a pixel of a 4K screen, so a 1024-pixel picture shown 256 points wide
+// keeps a quarter of its pixels and a tenth more. It still lies where it did, the right way round.
+TEST(SceneImportKeepsNoMoreDetailThanAScreenShows) {
+    auto quarters = [](uint32_t x, uint32_t y) -> uint32_t {
+        return y < 512 ? (x < 512 ? 0xFFFF0000 : 0xFF00FF00) : (x < 512 ? 0xFF0000FF : 0xFFFFFFFF);
+    };
+    const std::vector<uint8_t> png = AlphaPng(1024, 1024, quarters);
+    auto xml = [](const char *exact) {
+        return Scene(std::string("<assets><image id=\"q\" file=\"q.png\"") + exact + "/></assets>"
+                     "<fill color=\"#000000\"/><layer source=\"q\" x=\"400\" y=\"200\" width=\"256\"/>", 3840, 2160);
+    };
+    const scene::Files package{{L"scene.xml", Bytes(xml(""))}, {L"q.png", png}};
+    Stage s;
+    scene::Files library;
+    texture::Info info;
+    CHECK(scene::Import(s.device.Get(), package, &library, &s.why) && Texture(library, L"textures/q.tex", &info));
+    CHECK(info.usedWidth == 282 && info.usedHeight == 282 && info.PictureWidth() == 1024 && info.cropX == 0 && info.cropWidth == 1024);
+    // A larger screen on this PC keeps more; a picture marked exact keeps every pixel.
+    CHECK(scene::Import(s.device.Get(), package, &library, &s.why, 7680, 4320) && Texture(library, L"textures/q.tex", &info) &&
+          info.usedWidth == 564 && info.PictureWidth() == 1024);
+    CHECK(scene::Import(s.device.Get(), {{L"scene.xml", Bytes(xml(" exact=\"true\""))}, {L"q.png", png}}, &library, &s.why) &&
+          Texture(library, L"textures/q.tex", &info) && info.usedWidth == 1024 && info.Whole());
+    // Drawn at a quarter of 4K the box is 64 pixels square at (100, 50).
+    CHECK(s.Open(package, 960, 540));
+    const Picture p = s.Draw(0);
+    if (p.width != 960) { CHECK(false); return; }
+    CHECK(Near(p.At(116, 66), 0, 0, 255, 12) && Near(p.At(148, 66), 0, 255, 0, 12) && Near(p.At(116, 98), 255, 0, 0, 12) &&
+          Near(p.At(148, 98), 255, 255, 255, 12));
+    CHECK(Near(p.At(98, 66), 0, 0, 0) && Near(p.At(166, 98), 0, 0, 0) && Near(p.At(116, 48), 0, 0, 0) && Near(p.At(148, 116), 0, 0, 0));
+}
+
+// Particles wearing a picture whose margins were cut away look as they do wearing the whole one.
+TEST(SceneParticlesWearACutPictureAsTheWholeOne) {
+    auto dot = [](uint32_t x, uint32_t y) -> uint32_t { return x >= 6 && x < 10 && y >= 6 && y < 10 ? 0xFFFF0000 : 0; };
+    auto xml = [](const char *file) {
+        return Scene(std::string("<assets><image id=\"dot\" file=\"") + file + "\" exact=\"true\"/></assets><fill color=\"#000000\"/>"
+                     "<particles source=\"dot\" emit=\"point\" rate=\"5\" lifetime=\"4\" max=\"20\" speed=\"0\" size=\"16\" fade=\"0\"/>", 100, 50);
+    };
+    Stage cut, whole;
+    CHECK(cut.Open({{L"scene.xml", Bytes(xml("dot.png"))}, {L"dot.png", AlphaPng(16, 16, dot)}}, 200, 100));
+    CHECK(whole.Open({{L"scene.xml", Bytes(xml("dot.tex"))}, {L"dot.tex", Painted(whole.device.Get(), 16, 16, dot)}}, 200, 100));
+    const Picture a = cut.Draw(10), b = whole.Draw(10);
+    CHECK(Same(a, b, 2) && Near(a.At(100, 50), 0, 0, 255, 8));
+}
+
+// Frames are timed without failing and, in the main loop, without waiting for the graphics card:
+// a frame waited for is timed itself, and frames that are not carry the card's time for the
+// newest earlier frame it has finished.
+TEST(SceneFramesAreTimedWithoutWaitingForTheCard) {
+    Stage s;
+    CHECK(s.Open({{L"scene.xml", Bytes(Scene("<fill color=\"#204060\"/>"))}}, 640, 360));
+    scene::Inputs in;
+    float waited = -1, ms = -1;
+    CHECK(s.renderer.Draw(in, nullptr, s.output.Get(), 1, &waited, &s.why, true) && waited > 0);
+    bool timed = false;
+    for (int i = 0; i < 40; ++i) {
+        in.data.time = i / 30.0;
+        CHECK(s.renderer.Draw(in, nullptr, s.output.Get(), 1, &ms, &s.why) && ms >= 0);
+        if (ms > 0) timed = true;
+    }
+    CHECK(timed);
+}

@@ -1,17 +1,19 @@
 // Every dialog the page opens, from the store's list: the newest is on top. Fluent's Dialog keeps
 // the focus inside, closes on Esc and animates itself in and out; what is in it is the page's own.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { t as tr, tn } from '../i18n';
+import { t as tr, tn, type Key } from '../i18n';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Checkmark12Filled, FolderOpen16Regular, Video16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { apply, closeDialog, importFlow, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
-import { Button, cx, TextInput } from '../ui/controls';
+import { addToList, apply, closeDialog, copyText, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { Button, cx, Segmented, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
+import { PluginWarningDialog } from './PluginWarning';
+import { CapabilitiesDialog } from './Capabilities';
 
 export function Dialogs() {
   const { dialogs } = useStore();
@@ -22,10 +24,11 @@ export function Dialogs() {
   );
 }
 
-function Frame({ d, title, children, actions, wide }: { d: DialogState; title: string; children: ReactNode; actions?: ReactNode; wide?: boolean }) {
+// `width` where neither the usual 440 px nor `wide` 720 suits: room for three long buttons in a row.
+function Frame({ d, title, children, actions, wide, width }: { d: DialogState; title: string; children: ReactNode; actions?: ReactNode; wide?: boolean; width?: number }) {
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && closeDialog(d.id)}>
-      <DialogSurface className="dialog" style={{ maxWidth: wide ? '720px' : '440px' }}>
+      <DialogSurface className="dialog" style={{ maxWidth: width ? `${width}px` : wide ? '720px' : '440px' }}>
         <DialogBody>
           <DialogTitle>{title}</DialogTitle>
           <DialogContent>{children}</DialogContent>
@@ -64,15 +67,89 @@ function One({ d }: { d: DialogState }) {
       return <NewThemeDialog d={d} />;
     case 'wallpaper':
       return <WallpaperDialog d={d} />;
-    case 'addComponent':
-      return <AddComponentDialog d={d} />;
+    case 'rotation':
+      return <RotationDialog d={d} />;
     case 'copyComponents':
       return <CopyComponentsDialog d={d} />;
     case 'workshop':
       return <WorkshopDialog d={d} />;
     case 'import':
       return <ImportDialog d={d} />;
+    case 'pluginWarning':
+      return <PluginWarningDialog d={d} />;
+    case 'capabilities':
+      return <CapabilitiesDialog d={d} />;
+    case 'pictures':
+      return <PicturesDialog d={d} />;
+    case 'componentLog':
+      return <ComponentLogDialog d={d} />;
   }
+}
+
+// A component's logs, one script's at a time, read-only, the newest line at the foot and in view. The
+// lock screen's background script is the signed-in person's own log; the others are the computer's.
+function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentLog' }> }) {
+  const s = useStore();
+  const report = s.componentLog && s.componentLog.component === d.component ? s.componentLog : null;
+  const logs = report?.logs ?? [];
+  const [side, setSide] = useState<string>('');
+  const shown = logs.find(l => l.side === side) ?? logs[0];
+  const text = shown ? shown.lines.join('\n') : '';
+  const view = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (view.current) view.current.scrollTop = view.current.scrollHeight;
+  }, [shown?.side, text]);
+  return (
+    <Frame d={d} wide title={tr('complib.log.title', { name: d.name })} actions={<>
+      <Button disabled={!text} onClick={() => copyText(text)}>{tr('complib.log.copy')}</Button>
+      <Button variant="primary" onClick={() => closeDialog(d.id)}>{tr('button.close')}</Button>
+    </>}>
+      {shown && (
+        <div className="dlg-stack clog">
+          {logs.length > 1 && (
+            <Segmented label={tr('complib.trouble.logs')} value={shown.side} onChange={setSide}
+              options={logs.map(l => ({ value: l.side, label: tr(`complib.log.side.${l.side}` as Key) }))} />
+          )}
+          <div className="dlg-field">
+            {shown.unreadable ? <p className="clog-empty">{tr('complib.log.unreadable')}</p>
+              : text ? <pre ref={view} className="clog-text selectable" tabIndex={0}>{text}</pre>
+              : <p className="clog-empty">{tr('complib.log.empty')}</p>}
+            <div className="t-cap clog-path selectable">{shown.path}</div>
+            {shown.side === 'locked' && <div className="t-cap">{tr('complib.log.own')}</div>}
+            {shown.trimmed && <div className="t-cap">{tr('complib.log.trimmed', { n: shown.lines.length })}</div>}
+          </div>
+        </div>
+      )}
+    </Frame>
+  );
+}
+
+// Before a theme whose components show pictures the person chose leaves this PC -- exported, or
+// uploaded to the Workshop for everyone to see -- whether the pictures go with it: they may be the
+// person's own photos, or someone else's. Asked each time, as the native side asks (host.cpp
+// AskPictures), and answered with the op it gave. An export carries them unless the person says not
+// to; an upload, which everyone sees, leaves them out unless the person says to carry them.
+function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }) {
+  const theme = themeOf(d.theme);
+  const purpose = d.purpose === 'workshop' ? 'workshop' : 'export';
+  const answer = (pictures: boolean) => {
+    closeDialog(d.id);
+    send(d.op, { theme: d.theme, pictures });
+  };
+  const carry = <Button variant={purpose === 'export' ? 'primary' : 'secondary'} onClick={() => answer(true)}>{tr(`dialog.pictures.with.${purpose}` as Key)}</Button>;
+  const leave = <Button variant={purpose === 'workshop' ? 'primary' : 'secondary'} onClick={() => answer(false)}>{tr(`dialog.pictures.without.${purpose}` as Key)}</Button>;
+  return (
+    // Three buttons that say what they do run long in Japanese: wider than the usual dialog.
+    <Frame d={d} width={600} title={tr(`dialog.pictures.title.${purpose}` as Key, { name: theme?.name ?? '' })} actions={<>
+      <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
+      {purpose === 'export' ? <>{leave}{carry}</> : <>{carry}{leave}</>}
+    </>}>
+      <div className="dlg-text">
+        <p>{tn('dialog.pictures.body', d.count)}</p>
+        <p className="quiet">{tr(`dialog.pictures.detail.${purpose}` as Key)}</p>
+      </div>
+    </Frame>
+  );
 }
 
 // A label over its control.
@@ -226,29 +303,57 @@ function WallpaperDialog({ d }: { d: Extract<DialogState, { kind: 'wallpaper' }>
   );
 }
 
-function AddComponentDialog({ d }: { d: Extract<DialogState, { kind: 'addComponent' }> }) {
+// Themes added to the end of one of the rotation's lists, chosen by their pictures, any number at once.
+function RotationDialog({ d }: { d: Extract<DialogState, { kind: 'rotation' }> }) {
   const s = useStore();
-  const add = (component: string) => {
+  const [chosen, setChosen] = useState<string[]>([]);
+  const period = d.list > 0 ? s.lib!.settings.rotation.periods[d.list - 1] : undefined;
+  const inList = listShown(d.list);
+  const others = favoritesFirst(s.lib!.themes.filter(t => !inList.includes(t.id)));
+  const picked = chosen.filter(id => others.some(t => t.id === id));
+  const all = others.length > 0 && picked.length === others.length;
+  const toggle = (id: string) => setChosen(c => (c.includes(id) ? c.filter(x => x !== id) : [...c, id]));
+  const run = () => {
+    if (!picked.length) return;
     closeDialog(d.id);
-    edit('add', { component });
+    // In the order they were chosen.
+    addToList(d.list, picked);
   };
+  const title = tr(period ? 'dialog.rotation.title_period' : 'dialog.rotation.title');
   return (
-    <Frame d={d} title={tr('inspector.add')} wide actions={<Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>}>
+    <Frame d={d} title={title} wide actions={<>
+      <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
+      <Button variant="primary" disabled={!picked.length} onClick={run}>{tr('dialog.rotation.action')}</Button>
+    </>}>
       <div className="dlg-stack">
-        <div className="choices">
-          {s.lib!.components.map(c => (
-            <button key={c.id} type="button" className="choice" onClick={() => add(c.id)}>
-              <span className="ellipsis">{c.name}</span>
-              <span className="t-cap3 ellipsis">{c.builtIn ? tr('dialog.add.builtin') : c.author ? tr('inspector.by', { author: c.author }) : tr('dialog.add.imported')}</span>
-            </button>
-          ))}
-          {/* A file dialog, then the administrator's approval to install the component. */}
-          <button type="button" className="choice" disabled={!!s.busy} onClick={() => { closeDialog(d.id); send('importComponent', { add: true }); }}>
-            <span className="shielded"><UacShield />{tr('dialog.import_file')}</span>
-            <span className="t-cap3">{tr('dialog.add.xml')}</span>
-          </button>
+        <div className="dlg-text">
+          <p>{period
+            ? (others.length ? tr('dialog.rotation.body_period', { period: periodLabel(period) }) : tr('dialog.rotation.all_in_period'))
+            : tr(others.length ? 'dialog.rotation.body' : 'dialog.rotation.all_in')}</p>
         </div>
-        <p className="t-cap3">{tn('dialog.add.room', s.open?.room ?? 0)}</p>
+        {others.length > 0 && (
+          <div className="pictures" role="listbox" aria-multiselectable="true" aria-label={title}>
+            {others.map(t => {
+              const on = picked.includes(t.id);
+              return (
+                <button key={t.id} type="button" className={cx('pick', on && 'on')} role="option" aria-selected={on} onClick={() => toggle(t.id)}>
+                  <span className="picbox">
+                    <img className="pic" src={thumbUrl(t.id, t.revision, 296, s.tick)} alt="" draggable={false} />
+                    <span className="tick" aria-hidden="true">{on && <Checkmark12Filled />}</span>
+                  </span>
+                  <span className="ellipsis">{t.name}</span>
+                  <span className="t-cap3 ellipsis">{t.summary}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {others.length > 0 && (
+          <div className="dlg-foot">
+            <span className="t-cap3">{picked.length ? tn('dialog.copy_components.picked', picked.length) : tr('dialog.copy_components.none')}</span>
+            <Button size="sm" onClick={() => setChosen(all ? [] : others.map(t => t.id))}>{tr(all ? 'we.pick_none' : 'we.pick_all')}</Button>
+          </div>
+        )}
       </div>
     </Frame>
   );
@@ -260,7 +365,7 @@ function CopyComponentsDialog({ d }: { d: Extract<DialogState, { kind: 'copyComp
   const s = useStore();
   const [chosen, setChosen] = useState<string[]>([]);
   const open = s.open;
-  const others = s.lib!.themes.filter(t => t.id !== open?.id);
+  const others = favoritesFirst(s.lib!.themes.filter(t => t.id !== open?.id));
   // A theme removed while the dialog is open no longer counts.
   const picked = chosen.filter(id => others.some(t => t.id === id));
   const all = others.length > 0 && picked.length === others.length;

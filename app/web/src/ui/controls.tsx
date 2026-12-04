@@ -1,10 +1,10 @@
 // The page's own controls, drawn by styles/controls.css on the scale in styles/tokens.css. What
 // needs a layer over the page (menus, lists of options, tooltips, dialogs) is Fluent's, restyled
 // in styles/fluent.css; everything else is here.
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { t } from '../i18n';
 import { Combobox as FluentCombobox, Dropdown, Option, Tooltip } from '@fluentui/react-components';
-import { ArrowCounterclockwise16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
+import { ArrowCounterclockwise16Regular, ChevronDown12Regular, Info16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -37,6 +37,16 @@ export function IconButton({ label, tip, ...rest }: Omit<ButtonProps, 'children'
   return (
     <Tooltip content={tip ?? label} relationship="label" withArrow={false}>
       <Button variant="ghost" aria-label={label} {...rest} />
+    </Tooltip>
+  );
+}
+
+// An information icon beside a control, explaining it: the words show while it is pointed at or has
+// the focus, and are read as its description after its name.
+export function InfoTip({ label, text }: { label: string; text: string }) {
+  return (
+    <Tooltip content={{ children: text, className: 'tip-wide' }} relationship="description" withArrow={false} positioning="below-end">
+      <button type="button" className="infotip" aria-label={label}><Info16Regular /></button>
     </Tooltip>
   );
 }
@@ -133,6 +143,56 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   );
 }
 
+// A time of day as HH:MM (24-hour), typed or stepped a quarter of an hour with the arrow keys (an hour
+// with Shift); Enter or leaving the field writes it, Esc puts back what it was. 9, 930 and 9:30 are
+// read as 09:00, 09:30 and 09:30.
+const dayTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function readDayTime(text: string): number | null {
+  const m = /^(\d{1,2})(?:[:：.]?(\d{2}))?$/.exec(text.trim());
+  if (!m) return null;
+  const h = Number(m[1]), min = m[2] ? Number(m[2]) : 0;
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+export function TimeInput({ id, label, value, onCommit, size = 'sm' }: {
+  id?: string;
+  label?: string;
+  value: string;
+  onCommit: (v: string) => void;
+  size?: 'md' | 'sm';
+}) {
+  // What is typed, or a time written and not yet come back as `value`: the next step goes on from it.
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => setText(null), [value]);
+  const write = (m: number) => {
+    const next = dayTime(((m % 1440) + 1440) % 1440);
+    setText(next === value ? null : next);
+    if (next !== value) onCommit(next);
+  };
+  const commit = () => {
+    if (text == null) return;
+    const typed = readDayTime(text);
+    if (typed != null) write(typed);
+    else setText(null);
+  };
+  const key = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') commit();
+    else if (e.key === 'Escape') { setText(null); e.currentTarget.blur(); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const now = readDayTime(text ?? value) ?? 0;
+      const step = e.shiftKey ? 60 : 15;
+      // To the next quarter (or hour) in that direction, then on by whole steps.
+      write(e.key === 'ArrowUp' ? Math.floor(now / step) * step + step : Math.ceil(now / step) * step - step);
+    }
+  };
+  return (
+    <label className={cx('field', 'num', 'time', size === 'sm' && 'sm')}>
+      <input id={id} aria-label={label} inputMode="numeric" value={text ?? value} style={{ width: '5.5ch' }}
+        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={key} />
+    </label>
+  );
+}
+
 // A line of text, written when Enter is pressed or the field is left.
 export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live }: {
   id?: string;
@@ -189,6 +249,7 @@ export function Segmented({ label, options, value, onChange, id }: { label: stri
 export interface Choice {
   value: string;
   label: string;
+  hint?: string;  // a dimmed word after the label, in a SearchSelect's list (a font from a file)
 }
 
 export function Select({ id, label, options, value, onChange, size = 'md', disabled, className }: {
@@ -202,17 +263,25 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
   className?: string;
 }) {
   const selected = options.find(o => o.value === value);
+  const shown = selected?.label ?? value;
+  // The chosen entry in a span of its own, so that one too long for the field (a file's name) is
+  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at.
   return (
     <Dropdown id={id} aria-label={label} disabled={disabled} className={cx('select', size === 'sm' && 'sm', className)} size={size === 'sm' ? 'small' : 'medium'}
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
-      value={selected?.label ?? value} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
+      button={{ children: <span className="value">{shown}</span>, title: shown }}
+      value={shown} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
       {options.map(o => <Option key={o.value} value={o.value} text={o.label}>{o.label}</Option>)}
     </Dropdown>
   );
 }
 
-// A list one can also type into to find an entry (the fonts).
-export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder }: {
+// A list one can also type into to find an entry (the fonts). What is typed only searches: emptying
+// the field, or typing what no entry starts with, leaves the choice as it was, and closing the list
+// without picking shows the chosen entry again. An action, when given, is the list's first entry
+// whatever is typed (importing a font file): picking it runs it and leaves the choice as it was.
+const ACTION = ' action';  // no entry's value starts with a space: font names are trimmed
+export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder, action }: {
   id?: string;
   label?: string;
   options: Choice[];
@@ -221,18 +290,40 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   size?: 'md' | 'sm';
   render?: (o: Choice) => CSSProperties;
   placeholder?: string;
+  action?: { label: string; icon?: ReactElement; run: () => void };
 }) {
   const current = options.find(o => o.value === value)?.label ?? value;
   const [query, setQuery] = useState<string | null>(null);
   const q = (query ?? '').trim().toLowerCase();
   const shown = (q ? options.filter(o => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)) : options).slice(0, 200);
+  // Fluent reports a selection with no value whenever the typed text stops matching the chosen entry
+  // (on deleting its last letter, say). That is not a choice: taking it as one put the chosen entry's
+  // name back into the field under the cursor, so nothing could be typed after it.
+  const pick = (optionValue: string | undefined) => {
+    if (optionValue == null) return;
+    setQuery(null);
+    if (optionValue === ACTION) action?.run();
+    else if (optionValue !== value) onChange(optionValue);
+  };
+  // The chosen entry, too long for the field (a font's full name), is cut with an ellipsis
+  // (fluent.css) and shows whole when pointed at, as Select's does.
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
-      value={query ?? current} selectedOptions={[value]} placeholder={placeholder}
+      value={query ?? current} title={query === null ? current : undefined} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
-      onOptionSelect={(_, d) => { setQuery(null); if (d.optionValue != null && d.optionValue !== value) onChange(d.optionValue); }}>
-      {shown.map(o => <Option key={o.value || '-'} value={o.value} text={o.label} style={render?.(o)}>{o.label}</Option>)}
+      onOptionSelect={(_, d) => pick(d.optionValue)}>
+      {action && (
+        <Option key={ACTION} value={ACTION} text={action.label} className="action" checkIcon={action.icon}>
+          {action.label}
+        </Option>
+      )}
+      {shown.map(o => (
+        <Option key={o.value || '-'} value={o.value} text={o.label} style={render?.(o)}>
+          {o.label}
+          {o.hint && <span className="hint">{o.hint}</span>}
+        </Option>
+      ))}
     </FluentCombobox>
   );
 }

@@ -1,0 +1,627 @@
+<meta format="2" lang="zh-CN" description="按已过天数或周年倒数显示纪念日，上方可加标题。" name="纪念日" author="AnimeLogon" category="time"/>
+<!-- A day that matters to the person, counted in days under a title of their own ("在一起"): either
+     the days since it ("第 1024 天", the day itself the first unless set otherwise), or the days to
+     its next anniversary ("还有 12 天"), and on the anniversary itself that it is today and which
+     anniversary it is ("第 3 周年"). A day that is still ahead counts down to itself in both ways
+     ("还有 12 天开始"). The 29th of February has its anniversary on the 28th in other years. The
+     words around the number are in the clock's language (Time.language): Simplified and Traditional
+     Chinese, Japanese, and English for any other. A date that is not one draws nothing. It needs no
+     data but the date, so the start-up screen shows the same.
+
+     days() gives the days from today to a date written YYYY-MM-DD, negative once it is past. The next
+     anniversary is this year's month and day if they are still to come, otherwise next year's.
+
+     AnimeLogon's own anniversary, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <date id="day" label="日期" detail="纪念日的日期。" default="2024-01-01"/>
+  <text id="title" label="标题" detail="显示在天数上方，例如「在一起」；留空时不显示。" default="" max="32"/>
+  <choice id="mode" label="计数方式" detail="已过天数：自该日期起累计的天数；周年倒数：距下一个周年纪念日的天数。" default="since">
+    <option value="since" label="已过天数"/>
+    <option value="yearly" label="周年倒数"/>
+  </choice>
+  <toggle id="first" label="起始日计为第 1 天" detail="仅用于已过天数：打开时该日期当天为第 1 天，关闭时为第 0 天。" default="true"/>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="words" label="前缀与单位" detail="在天数前后显示「第」「还有」和「天」。" default="true"/>
+    <toggle id="years" label="周年" detail="周年倒数时，在纪念日当天显示第几周年。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="heading" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default="#FF8FB1"/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="prefix" label="前缀「第」「还有」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="number" label="天数">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="200" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.01" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与前缀的间距，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+      <number id="gap" label="行距" detail="与标题的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="unit" label="单位「天」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与天数的间距，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="today" label="当日文字「就是今天」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.6" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="years" label="周年" toggle={Settings.content.years}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.04" opacity="0.45" y="0.02"/>
+    <shadow id="halo" label="外围阴影" blur="0.25" opacity="0.2" y="0.04"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.38" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.75" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- The clock's language, as the words around the number need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Days from today to the date: nil for one that is not a date, negative once it is past. -->
+{@const since = days(Settings.day)}
+<!-- The next anniversary: this year's month and day if still to come, otherwise next year's, the
+     29th of February on the 28th in a year without one; and a date still ahead is its own next. -->
+{@const y = Time.year or 2000}
+{@const born = tonumber(sub(Settings.day, 1, 4))}
+{@const md = sub(Settings.day, 6, 10)}
+{@const leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0}
+{@const leapNext = ((y + 1) % 4 == 0 and (y + 1) % 100 ~= 0) or (y + 1) % 400 == 0}
+{@const thisYear = days(string.format("%04d-", y) .. ((md == "02-29" and not leap) and "02-28" or md))}
+{@const nextYear = days(string.format("%04d-", y + 1) .. ((md == "02-29" and not leapNext) and "02-28" or md))}
+{@const ahead = since and since > 0}
+{@const upcoming = ahead and since or thisYear and thisYear >= 0 and thisYear or nextYear}
+{@const years = born and (ahead and 0 or thisYear and thisYear >= 0 and y - born or y + 1 - born)}
+<!-- What the big number is, and the words around it. -->
+{@const yearly = Settings.mode == "yearly"}
+{@const n = since and (yearly and upcoming or ahead and since or -since + (Settings.first and 1 or 0))}
+{@const today = yearly and n == 0}
+{@const counting = ahead or yearly}
+{@const prefix = not counting and (zh and "第" or ja and "" or "Day")
+              or (hant and "還有" or zh and "还有" or ja and "あと" or (ahead and "Starts in" or ""))}
+{@const unit = not counting and (zh and "天" or ja and "日目" or "")
+            or ahead and (hant and "天開始" or zh and "天开始" or ja and "日で開始" or (n == 1 and "day" or "days"))
+            or (zh and "天" or ja and "日" or (n == 1 and "day" or "days"))}
+<!-- On the anniversary, which one: "第 3 周年", "3周年", "3rd anniversary". -->
+{@const ordinal = years and ((years % 100 >= 11 and years % 100 <= 13) and "th" or years % 10 == 1 and "st" or years % 10 == 2 and "nd" or years % 10 == 3 and "rd" or "th")}
+{@const which = years and years >= 1 and (hant and ("第 " .. years .. " 週年") or zh and ("第 " .. years .. " 周年") or ja and (years .. "周年") or (years .. ordinal .. " anniversary"))}
+
+{#if n}
+  <div anchor="right"
+     size="4"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+    {#if (Settings.title or '') ~= ''}
+      <div class="row">
+        <span class="text" class:capped={Settings.heading.max > 0} style:max-width={Settings.heading.max > 0 and (Settings.heading.max .. 'rem') or nil} style:font-family={Settings.heading.font ~= '' and ('"' .. Settings.heading.font .. '"') or nil}
+          style="font-weight: {Settings.heading.weight}; font-size: {Settings.heading.size}rem; color: {(cardInk and Settings.heading.color == Settings.color and cardInk or Settings.heading.color)}; opacity: {Settings.heading.opacity}; letter-spacing: {Settings.heading.tracking}em; vertical-align: {Settings.heading.rise}rem; font-variant-numeric: {Settings.heading.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.heading.style}; text-transform: {Settings.heading.case == 'upper' and 'uppercase' or Settings.heading.case == 'lower' and 'lowercase' or 'none'}">{Settings.title}</span>
+      </div>
+    {/if}
+    {#if today}
+      <!-- The anniversary itself: that it is today, and which one it is under it. -->
+      <div class="row" style="--gap: {Settings.number.gap}rem">
+        <span class="text" class:capped={Settings.today.max > 0} style:max-width={Settings.today.max > 0 and (Settings.today.max .. 'rem') or nil} style:font-family={Settings.today.font ~= '' and ('"' .. Settings.today.font .. '"') or nil}
+          style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {(cardInk and Settings.today.color == Settings.color and cardInk or Settings.today.color)}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{t("就是今天")}</span>
+      </div>
+      {#if Settings.content.years and which}
+        <div class="row" style="--gap: {Settings.years.gap}rem">
+          <span class="text" style:font-family={Settings.years.font ~= '' and ('"' .. Settings.years.font .. '"') or nil}
+            style="font-weight: {Settings.years.weight}; font-size: {Settings.years.size}rem; color: {(cardInk and Settings.years.color == Settings.color and cardInk or Settings.years.color)}; opacity: {Settings.years.opacity}; letter-spacing: {Settings.years.tracking}em; vertical-align: {Settings.years.rise}rem; font-variant-numeric: {Settings.years.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.years.style}; text-transform: {Settings.years.case == 'upper' and 'uppercase' or Settings.years.case == 'lower' and 'lowercase' or 'none'}">{which}</span>
+        </div>
+      {/if}
+    {:else}
+      <div class="row" style="--gap: {Settings.number.gap}rem">
+        {#if Settings.content.words and prefix ~= ''}
+          <span class="text" style:font-family={Settings.prefix.font ~= '' and ('"' .. Settings.prefix.font .. '"') or nil}
+            style="font-weight: {Settings.prefix.weight}; font-size: {Settings.prefix.size}rem; color: {(cardInk and Settings.prefix.color == Settings.color and cardInk or Settings.prefix.color)}; opacity: {Settings.prefix.opacity}; letter-spacing: {Settings.prefix.tracking}em; vertical-align: {Settings.prefix.rise}rem; font-style: {Settings.prefix.style}; text-transform: {Settings.prefix.case == 'upper' and 'uppercase' or Settings.prefix.case == 'lower' and 'lowercase' or 'none'}">{prefix}</span>
+        {/if}
+        <span class="text" style:font-family={Settings.number.font ~= '' and ('"' .. Settings.number.font .. '"') or nil}
+          style="font-weight: {Settings.number.weight}; font-size: {Settings.number.size}rem; color: {(cardInk and Settings.number.color == Settings.color and cardInk or Settings.number.color)}; opacity: {Settings.number.opacity}; letter-spacing: {Settings.number.tracking}em; vertical-align: {Settings.number.rise}rem; font-variant-numeric: {Settings.number.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.number.style}; --space: {Settings.number.space}rem">{n}</span>
+        {#if Settings.content.words and unit ~= ''}
+          <span class="text" style:font-family={Settings.unit.font ~= '' and ('"' .. Settings.unit.font .. '"') or nil}
+            style="font-weight: {Settings.unit.weight}; font-size: {Settings.unit.size}rem; color: {(cardInk and Settings.unit.color == Settings.color and cardInk or Settings.unit.color)}; opacity: {Settings.unit.opacity}; letter-spacing: {Settings.unit.tracking}em; vertical-align: {Settings.unit.rise}rem; font-style: {Settings.unit.style}; text-transform: {Settings.unit.case == 'upper' and 'uppercase' or Settings.unit.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.unit.space}rem">{unit}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="按已过天数或周年倒数显示纪念日，上方可加标题。">Counts the days since a date, or to its next anniversary, under a title of your own.</string>
+  <string key="纪念日">Anniversary</string>
+  <string key="日期">Date</string>
+  <string key="纪念日的日期。">The date of the anniversary.</string>
+  <string key="标题">Title</string>
+  <string key="显示在天数上方，例如「在一起」；留空时不显示。">Shown above the number of days, for example “Together”; left empty, nothing is shown.</string>
+  <string key="计数方式">Count</string>
+  <string key="已过天数：自该日期起累计的天数；周年倒数：距下一个周年纪念日的天数。">Days since: the days counted from the date. Yearly countdown: the days to the next anniversary.</string>
+  <string key="已过天数">Days since</string>
+  <string key="周年倒数">Yearly countdown</string>
+  <string key="起始日计为第 1 天">Count the start date as day 1</string>
+  <string key="仅用于已过天数：打开时该日期当天为第 1 天，关闭时为第 0 天。">Only with Days since: on, the date itself is day 1; off, it is day 0.</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="前缀与单位">Prefix and unit</string>
+  <string key="在天数前后显示「第」「还有」和「天」。">Shows the words around the number of days, such as “Day”, “Starts in” and “days”.</string>
+  <string key="周年">Anniversary number</string>
+  <string key="周年倒数时，在纪念日当天显示第几周年。">With the yearly countdown, shows which anniversary it is on the day itself.</string>
+  <string key="排版">Layout</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="多行文字的对齐方式。">How lines of text align with each other.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="前缀「第」「还有」">Prefix</string>
+  <string key="天数">Number of days</string>
+  <string key="前间距">Space before</string>
+  <string key="与前缀的间距，相对于组件大小。">Space from the prefix, relative to the component's size.</string>
+  <string key="行距">Line spacing</string>
+  <string key="与标题的距离，相对于组件大小。">Distance from the title, relative to the component's size.</string>
+  <string key="单位「天」">Unit</string>
+  <string key="与天数的间距，相对于组件大小。">Space from the number of days, relative to the component's size.</string>
+  <string key="当日文字「就是今天」">Text on the day itself</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="就是今天">Today</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">Space between the text and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="按已过天数或周年倒数显示纪念日，上方可加标题。">ある日付からの経過日数、または次の記念日までの日数を、任意のタイトルとともに表示します。</string>
+  <string key="纪念日">記念日</string>
+  <string key="日期">日付</string>
+  <string key="纪念日的日期。">記念日の日付です。</string>
+  <string key="标题">タイトル</string>
+  <string key="显示在天数上方，例如「在一起」；留空时不显示。">日数の上に表示します（例:「一緒に」）。空欄の場合は表示されません。</string>
+  <string key="计数方式">カウント方法</string>
+  <string key="已过天数：自该日期起累计的天数；周年倒数：距下一个周年纪念日的天数。">経過日数: その日付からの日数です。次の記念日まで: 次の記念日までの日数です。</string>
+  <string key="已过天数">経過日数</string>
+  <string key="周年倒数">次の記念日まで</string>
+  <string key="起始日计为第 1 天">起算日を 1 日目とする</string>
+  <string key="仅用于已过天数：打开时该日期当天为第 1 天，关闭时为第 0 天。">「経過日数」でのみ使用されます。オンにすると当日が 1 日目、オフにすると 0 日目になります。</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="前缀与单位">接頭辞と単位</string>
+  <string key="在天数前后显示「第」「还有」和「天」。">日数の前後に「あと」「日」などの語を表示します。</string>
+  <string key="周年">周年数</string>
+  <string key="周年倒数时，在纪念日当天显示第几周年。">「次の記念日まで」では、当日に何周年かを表示します。</string>
+  <string key="排版">レイアウト</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="多行文字的对齐方式。">複数行のテキストの配置です。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="前缀「第」「还有」">接頭辞「あと」</string>
+  <string key="天数">日数</string>
+  <string key="前间距">前の間隔</string>
+  <string key="与前缀的间距，相对于组件大小。">接頭辞との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="行距">行間</string>
+  <string key="与标题的距离，相对于组件大小。">タイトルとの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="单位「天」">単位「日」</string>
+  <string key="与天数的间距，相对于组件大小。">日数との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="当日文字「就是今天」">当日の表示「今日」</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="就是今天">今日</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">テキストからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="按已过天数或周年倒数显示纪念日，上方可加标题。">依已過天數或週年倒數顯示紀念日，上方可加標題。</string>
+  <string key="纪念日">紀念日</string>
+  <string key="日期">日期</string>
+  <string key="纪念日的日期。">紀念日的日期。</string>
+  <string key="标题">標題</string>
+  <string key="显示在天数上方，例如「在一起」；留空时不显示。">顯示在天數上方，例如「在一起」；留空時不顯示。</string>
+  <string key="计数方式">計數方式</string>
+  <string key="已过天数：自该日期起累计的天数；周年倒数：距下一个周年纪念日的天数。">已過天數：自該日期起累計的天數；週年倒數：距下一個週年紀念日的天數。</string>
+  <string key="已过天数">已過天數</string>
+  <string key="周年倒数">週年倒數</string>
+  <string key="起始日计为第 1 天">起始日計為第 1 天</string>
+  <string key="仅用于已过天数：打开时该日期当天为第 1 天，关闭时为第 0 天。">僅用於已過天數：開啟時該日期當天為第 1 天，關閉時為第 0 天。</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="前缀与单位">前綴與單位</string>
+  <string key="在天数前后显示「第」「还有」和「天」。">在天數前後顯示「第」「還有」和「天」。</string>
+  <string key="周年">週年</string>
+  <string key="周年倒数时，在纪念日当天显示第几周年。">週年倒數時，在紀念日當天顯示第幾週年。</string>
+  <string key="排版">版面配置</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="多行文字的对齐方式。">多行文字的對齊方式。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="前缀「第」「还有」">前綴「第」「還有」</string>
+  <string key="天数">天數</string>
+  <string key="前间距">前間距</string>
+  <string key="与前缀的间距，相对于组件大小。">與前綴的間距，相對於元件大小。</string>
+  <string key="行距">行距</string>
+  <string key="与标题的距离，相对于组件大小。">與標題的距離，相對於元件大小。</string>
+  <string key="单位「天」">單位「天」</string>
+  <string key="与天数的间距，相对于组件大小。">與天數的間距，相對於元件大小。</string>
+  <string key="当日文字「就是今天」">當日文字「就是今天」</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="就是今天">就是今天</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">文字到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>

@@ -2,11 +2,34 @@
 
 #include "animelogon/i18n.h"
 
+#include <powrprof.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace animelogon::data {
 namespace {
+
+// GUID_ENERGY_SAVER_STATUS, which Windows 11 24H2 brought in place of the battery saver's
+// GUID_POWER_SAVING_STATUS: 0 off, 1 standard, 2 high savings. Its energy saver does not raise the
+// legacy SystemStatusFlag, so it is read here as well.
+constexpr GUID kEnergySaverStatus = {0x550e8400, 0xe29b, 0x41d4, {0xa7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00}};
+// What Windows last said of it: -1 until it has said anything.
+std::atomic<int> g_energySaver{-1};
+// The window told of each answer, and with which message.
+std::atomic<HWND> g_energySaverWindow{nullptr};
+std::atomic<UINT> g_energySaverMessage{0};
+
+ULONG CALLBACK EnergySaverChanged(PVOID, ULONG type, PVOID setting) {
+    const auto *s = static_cast<const POWERBROADCAST_SETTING *>(setting);
+    if (type == PBT_POWERSETTINGCHANGE && s && s->DataLength >= sizeof(DWORD)) {
+        g_energySaver.store((int)*reinterpret_cast<const DWORD *>(s->Data));
+        if (const HWND w = g_energySaverWindow.load()) PostMessageW(w, g_energySaverMessage.load(), 0, 0);
+    }
+    return ERROR_SUCCESS;
+}
 
 // Segoe Fluent Icons (Windows 11) and Segoe MDL2 Assets (Windows 10) share these code points.
 const wchar_t kBatteryGlyphs[] = {0xE850, 0xE851, 0xE852, 0xE853, 0xE854, 0xE855,
@@ -15,6 +38,121 @@ const wchar_t kChargingGlyphs[] = {0xE85A, 0xE85B, 0xE85C, 0xE85D, 0xE85E, 0xE85
                                    0xE860, 0xE861, 0xE862, 0xE83E, 0xEA93};
 // Solid play and pause: an outline reads as a button rather than as what is happening.
 constexpr wchar_t kPlayGlyph = 0xF5B0, kPauseGlyph = 0xF8AE;
+
+// The previews' pictures (Sample), drawn here pixel by pixel so that they are nobody's artwork.
+constexpr int kSampleSide = 256;
+
+struct Rgb {
+    double r, g, b;
+};
+
+Rgb Mix(const Rgb &a, const Rgb &b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// How much of the pixel centred at a signed distance `d` from an edge (negative inside) is inside.
+double Inside(double d) { return std::clamp(0.5 - d, 0.0, 1.0); }
+
+Picture MakePicture(const std::vector<uint8_t> &bgra) {
+    Picture p;
+    p.width = p.height = kSampleSide;
+    p.id = PictureId(kSampleSide, kSampleSide, bgra.data(), bgra.size());
+    p.bgra = std::make_shared<const std::vector<uint8_t>>(bgra);
+    return p;
+}
+
+void Put(std::vector<uint8_t> *bgra, int x, int y, const Rgb &c) {
+    uint8_t *px = bgra->data() + ((size_t)y * kSampleSide + x) * 4;
+    px[0] = (uint8_t)std::lround(std::clamp(c.b, 0.0, 255.0));
+    px[1] = (uint8_t)std::lround(std::clamp(c.g, 0.0, 255.0));
+    px[2] = (uint8_t)std::lround(std::clamp(c.r, 0.0, 255.0));
+    px[3] = 255;
+}
+
+// A cover: coral to violet across, softly banded, a record in the middle with a few grooves and a
+// light label -- a record whether the cover is shown square or cut to a circle.
+const Picture &SampleCover() {
+    static const Picture cover = [] {
+        std::vector<uint8_t> bgra((size_t)kSampleSide * kSampleSide * 4);
+        const Rgb coral{242, 140, 107}, violet{107, 91, 214}, disc{28, 26, 40}, groove{58, 54, 80}, label{250, 236, 214};
+        for (int y = 0; y < kSampleSide; ++y)
+            for (int x = 0; x < kSampleSide; ++x) {
+                const double u = (x + 0.5) / kSampleSide, v = (y + 0.5) / kSampleSide;
+                Rgb c = Mix(coral, violet, (u + v) / 2.0);
+                c = Mix(c, Rgb{255, 255, 255}, 0.06 * (0.5 + 0.5 * std::sin(v * 18.0)));
+                const double r = std::hypot(x + 0.5 - 128.0, y + 0.5 - 128.0);
+                c = Mix(c, disc, Inside(r - 92.0));
+                for (double g : {50.0, 64.0, 78.0}) c = Mix(c, groove, Inside(std::fabs(r - g) - 0.6) * 0.7);
+                c = Mix(c, Mix(label, coral, 0.25 * u), Inside(r - 30.0));
+                c = Mix(c, disc, Inside(r - 3.5));
+                Put(&bgra, x, y, c);
+            }
+        return MakePicture(bgra);
+    }();
+    return cover;
+}
+
+// An account picture: the outline of a head and shoulders, light on blue grey.
+const Picture &SamplePicture() {
+    static const Picture picture = [] {
+        std::vector<uint8_t> bgra((size_t)kSampleSide * kSampleSide * 4);
+        const Rgb top{127, 167, 181}, bottom{86, 124, 140}, figure{232, 238, 241};
+        for (int y = 0; y < kSampleSide; ++y)
+            for (int x = 0; x < kSampleSide; ++x) {
+                const double px = x + 0.5, py = y + 0.5;
+                Rgb c = Mix(top, bottom, py / kSampleSide);
+                const double head = std::hypot(px - 128.0, py - 102.0) - 46.0;
+                // The shoulders: an ellipse 92 wide and 70 tall about (128, 238), its distance
+                // estimated by scaling it to a circle.
+                const double ex = (px - 128.0) / 92.0, ey = (py - 238.0) / 70.0;
+                const double shoulders = (std::sqrt(ex * ex + ey * ey) - 1.0) * 70.0;
+                c = Mix(c, figure, std::max(Inside(head), Inside(shoulders)));
+                Put(&bgra, x, y, c);
+            }
+        return MakePicture(bgra);
+    }();
+    return picture;
+}
+
+}  // namespace
+
+const Picture &SamplePhoto() {
+    // A landscape: a sky from a clear blue down to a warm horizon, a pale sun low on the right, and
+    // two hills, the far one hazy, the near one dark, their ridges gentle sums of sines.
+    static const Picture photo = [] {
+        constexpr int kWidth = 640, kHeight = 480;
+        std::vector<uint8_t> bgra((size_t)kWidth * kHeight * 4);
+        // (`far` and `near` are empty macros of windows.h.)
+        const Rgb zenith{74, 128, 196}, horizon{246, 196, 150}, sun{255, 244, 222}, farHill{120, 128, 160}, nearHill{46, 52, 74};
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) {
+                const double px = x + 0.5, py = y + 0.5, u = px / kWidth;
+                Rgb c = Mix(zenith, horizon, std::pow(py / (kHeight * 0.72), 1.6));
+                const double glow = std::hypot(px - 470.0, py - 250.0);
+                c = Mix(c, sun, 0.35 * std::exp(-glow / 90.0));
+                c = Mix(c, sun, Inside(glow - 26.0));
+                const double farRidge = 300.0 - 34.0 * std::sin(u * 5.1 + 0.6) - 16.0 * std::sin(u * 11.3 + 1.9);
+                c = Mix(c, Mix(farHill, horizon, 0.25), Inside(farRidge - py));
+                const double nearRidge = 372.0 - 52.0 * std::sin(u * 3.3 + 2.4) - 12.0 * std::sin(u * 9.7 + 0.3);
+                c = Mix(c, Mix(nearHill, farHill, 0.15 * (1.0 - (py - nearRidge) / kHeight)), Inside(nearRidge - py));
+                uint8_t *at = bgra.data() + ((size_t)y * kWidth + x) * 4;
+                at[0] = (uint8_t)std::lround(std::clamp(c.b, 0.0, 255.0));
+                at[1] = (uint8_t)std::lround(std::clamp(c.g, 0.0, 255.0));
+                at[2] = (uint8_t)std::lround(std::clamp(c.r, 0.0, 255.0));
+                at[3] = 255;
+            }
+        Picture p;
+        p.width = kWidth;
+        p.height = kHeight;
+        p.id = PictureId(kWidth, kHeight, bgra.data(), bgra.size());
+        p.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(bgra));
+        return p;
+    }();
+    return photo;
+}
+
+namespace {
 
 const std::vector<Variable> kVariables = {
     {L"time", Kind::Text, Source::Clock, {}, L"时间"},
@@ -149,12 +287,30 @@ bool IsRemoved(wchar_t c) {
 
 }  // namespace
 
+void WatchEnergySaver(HWND tell, UINT message) {
+    if (tell) {
+        g_energySaverMessage.store(message);
+        g_energySaverWindow.store(tell);
+    }
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // For as long as the process lives. Windows calls back with the state it is in now, then
+        // with each change; Windows before 11 24H2 accept the setting and never call back.
+        static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS recipient{EnergySaverChanged, nullptr};
+        HPOWERNOTIFY handle = nullptr;
+        PowerSettingRegisterNotification(&kEnergySaverStatus, DEVICE_NOTIFY_CALLBACK, &recipient, &handle);
+    });
+}
+
 Battery ReadBattery() {
+    WatchEnergySaver();
     Battery b;
     SYSTEM_POWER_STATUS s{};
     if (!GetSystemPowerStatus(&s)) return b;
     // 128: there is no battery, so whatever ACLineStatus says, it runs on mains power.
     b.mains = s.ACLineStatus == 1 || s.BatteryFlag == 128;
+    // Either level of Windows 11's energy saver, or the battery saver of earlier Windows.
+    b.saver = s.SystemStatusFlag == 1 || g_energySaver.load() > 0;
     if (s.BatteryFlag == 128 || s.BatteryFlag == 255) return b;
     if (s.BatteryLifePercent <= 100) b.percent = s.BatteryLifePercent;
     if (s.BatteryFlag & 8) b.state = BatteryState::Charging;
@@ -176,7 +332,99 @@ Snapshot Sample(uint64_t now) {
     s.media.position = 83.0;
     s.media.duration = 214.0;
     s.media.at = now;
+    s.system.volume = 0.6f;
+    s.system.device = i18n::Tr("sample.device");
+    s.system.brightness = 0.8f;
+    s.wallpaper.volume = 1.0f;
+    s.machine.cpu = 0.23f;
+    s.machine.memoryTotal = 16.0 * (1ull << 30);
+    s.machine.memoryUsed = 9.3 * (1ull << 30);
+    s.machine.memory = 0.58f;
+    s.machine.diskTotal = 512.0 * (1ull << 30);
+    s.machine.diskFree = 195.0 * (1ull << 30);
+    s.machine.disk = 0.62f;
+    s.machine.gpu = 0.12f;
+    // A minute of readings that wander, the same in every preview.
+    for (size_t i = 0; i < kHistory; ++i) {
+        const double t = (double)i;
+        s.machine.cpuHistory.push_back((float)(std::round((0.23 + 0.14 * std::sin(t * 0.37) + 0.08 * std::sin(t * 1.3 + 1.0)) * 100.0) / 100.0));
+        s.machine.memoryHistory.push_back((float)(std::round((0.56 + 0.02 * std::sin(t * 0.11)) * 100.0) / 100.0));
+        s.machine.gpuHistory.push_back((float)(std::round(std::max(0.0, 0.12 + 0.1 * std::sin(t * 0.53 + 2.0)) * 100.0) / 100.0));
+    }
+    // Up for three days, four hours and twelve minutes.
+    s.machine.bootAt = now - (uint64_t)((3 * 24 + 4) * 3600 + 12 * 60) * 10000000ull;
+    s.network.state = NetworkState::Internet;
+    s.network.kind = NetworkKind::Wifi;
+    s.network.name = i18n::Tr("sample.network");
+    s.network.signal = 0.8f;
+    s.keyboard.caps = 0;
+    s.keyboard.language = L"en-US";
+    s.cover = SampleCover();
+    s.picture = SamplePicture();
+    s.notifications.count = 3;
+    s.notifications.latest = {
+        {i18n::Tr("sample.notification.app"), i18n::Tr("sample.notification.title"), i18n::Tr("sample.notification.text"), now - 4 * 60 * 10000000ull},
+        {i18n::Tr("sample.notification.app2"), i18n::Tr("sample.notification.title2"), L"", now - 42 * 60 * 10000000ull},
+    };
+    s.calendar.has = true;
+    s.calendar.title = i18n::Tr("sample.calendar.title");
+    s.calendar.location = i18n::Tr("sample.calendar.location");
+    s.calendar.start = now + 25 * 60 * 10000000ull;
+    s.calendar.end = s.calendar.start + 30 * 60 * 10000000ull;
+    s.focus.active = 0;
+    s.focus.dnd = 0;
     return s;
+}
+
+uint64_t PictureId(int width, int height, const uint8_t *bgra, size_t bytes) {
+    // FNV-1a over the size and the pixels.
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint8_t b) {
+        h ^= b;
+        h *= 1099511628211ull;
+    };
+    for (int shift = 0; shift < 32; shift += 8) mix((uint8_t)((uint32_t)width >> shift));
+    for (int shift = 0; shift < 32; shift += 8) mix((uint8_t)((uint32_t)height >> shift));
+    for (size_t i = 0; bgra && i < bytes; ++i) mix(bgra[i]);
+    return h;
+}
+
+unsigned Differences(const Snapshot &a, const Snapshot &b) {
+    unsigned parts = 0;
+    const Battery &x = a.battery, &y = b.battery;
+    if (x.state != y.state || x.percent != y.percent || x.secondsLeft != y.secondsLeft || x.mains != y.mains || x.saver != y.saver)
+        parts |= kBatteryPart;
+    const Media &m = a.media, &n = b.media;
+    if (m.state != n.state || m.title != n.title || m.artist != n.artist || m.album != n.album || m.app != n.app ||
+        m.position != n.position || m.duration != n.duration || m.rate != n.rate || m.at != n.at)
+        parts |= kMediaPart;
+    const System &s = a.system, &t = b.system;
+    if (s.volume != t.volume || s.mute != t.mute || s.device != t.device || s.brightness != t.brightness) parts |= kSystemPart;
+    const Wallpaper &w = a.wallpaper, &v = b.wallpaper;
+    if (w.volume != v.volume || w.mute != v.mute) parts |= kWallpaperPart;
+    const Machine &c = a.machine, &d = b.machine;
+    if (c.cpu != d.cpu || c.memory != d.memory || c.memoryUsed != d.memoryUsed || c.memoryTotal != d.memoryTotal ||
+        c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu ||
+        c.cpuHistory != d.cpuHistory || c.memoryHistory != d.memoryHistory || c.gpuHistory != d.gpuHistory)
+        parts |= kMachinePart;
+    if (c.bootAt != d.bootAt || c.restart != d.restart) parts |= kBootPart;
+    const Network &e = a.network, &f = b.network;
+    if (e.state != f.state || e.kind != f.kind || e.name != f.name || e.signal != f.signal) parts |= kNetworkPart;
+    if (a.keyboard.caps != b.keyboard.caps || a.keyboard.language != b.keyboard.language) parts |= kKeyboardPart;
+    auto differ = [](const Picture &p, const Picture &q) { return p.has() != q.has() || (p.has() && p.id != q.id); };
+    if (differ(a.cover, b.cover)) parts |= kCoverPart;
+    if (differ(a.picture, b.picture)) parts |= kPicturePart;
+    const Notifications &g = a.notifications, &h = b.notifications;
+    bool latest = g.count != h.count || g.latest.size() != h.latest.size();
+    for (size_t i = 0; !latest && i < g.latest.size(); ++i)
+        latest = g.latest[i].app != h.latest[i].app || g.latest[i].title != h.latest[i].title || g.latest[i].text != h.latest[i].text ||
+                 g.latest[i].at != h.latest[i].at;
+    if (latest) parts |= kNotificationsPart;
+    const Calendar &k = a.calendar, &l = b.calendar;
+    if (k.has != l.has || k.title != l.title || k.location != l.location || k.start != l.start || k.end != l.end || k.allDay != l.allDay)
+        parts |= kCalendarPart;
+    if (a.focus.active != b.focus.active || a.focus.dnd != b.focus.dnd) parts |= kFocusPart;
+    return parts;
 }
 
 bool ParseDate(const std::wstring &text, Date *out) {
@@ -209,6 +457,9 @@ const wchar_t *LabelOf(Source source) {
     case Source::Media: return L"正在播放";
     case Source::Until: return L"倒计时";
     case Source::Audio: return L"音频";
+    case Source::Machine: return L"系统状态";
+    case Source::Network: return L"网络";
+    case Source::Keyboard: return L"键盘";
     }
     return L"";
 }

@@ -1,0 +1,42 @@
+<meta format="2" name="Now playing with controls" author="AnimeLogon" category="media"/>
+
+<!-- What plays in the session of the person who locked the computer, with buttons that skip back,
+     play or pause, and skip on, and a bar to drag to another place in the track. The wheel over the
+     play button moves ten seconds back or on. Nothing plays: nothing is shown. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<permissions>
+  <media allow="read previous toggle next seek progress"
+         description="Shows what plays and skips, pauses, seeks and scrubs it from the lock screen"/>
+</permissions>
+
+{#if Media.state ~= "none"}
+  <div anchor="bottom-left" size="4" margin="6" class="player" style:color={Settings.ink}>
+    <p class="title">{Media.title}</p>
+    <p class="artist">{Media.artist or Media.app}</p>
+    <input type="range" bind:value={Media.progress}>
+    <p class="controls">
+      <span class="time">{Media.positionText}</span>
+      <button on:click={Media.previous()}>&#xE892;</button>
+      <button class="play" on:click={Media.toggle()} on:wheel-up={Media.seek(10)} on:wheel-down={Media.seek(-10)}>{Media.state == "playing" and "\u{E769}" or "\u{E768}"}</button>
+      <button on:click={Media.next()}>&#xE893;</button>
+      <span class="time">{Media.durationText}</span>
+    </p>
+  </div>
+{/if}
+
+<style>
+  .player { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.28); backdrop-filter: blur(0.15em); }
+  .title { font-weight: 600; max-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { margin-top: 0.1rem; font-size: 0.6em; max-width: 15rem; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The slider: its box is the track, its background the track's colour, accent-color the part played and the knob. */
+  input { width: 9rem; height: 0.06rem; margin-top: 0.3rem; background: rgba(255, 255, 255, 0.3); accent-color: currentColor; }
+  .controls { display: flex; align-items: center; justify-content: space-between; width: 9rem; margin-top: 0.15rem; }
+  .time { font-size: 0.45em; font-variant-numeric: tabular-nums; opacity: 0.6; }
+  button { font-family: "Segoe Fluent Icons"; font-size: 0.55em; opacity: 0.75; transition: opacity 0.15s, scale 0.1s; }
+  .play { font-size: 0.7em; opacity: 0.9; }
+  button:hover { opacity: 1; }
+  button:active { scale: 0.85; }
+</style>

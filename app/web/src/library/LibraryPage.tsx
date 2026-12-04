@@ -1,25 +1,40 @@
 // The theme library: the theme in use, large, then every theme. A click on a theme puts it in use.
+// The rotation's bar stays at the foot of the window, under the page that scrolls.
+// The favourites come first, as they were when the page was entered: marking a theme there does not
+// move its card from under the pointer.
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
-import { Add16Regular, Edit16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
+import { Add16Regular, Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { SceneFrames, WallpaperVideo } from '../media';
 import { layerUrl, send, thumbUrl } from '../native';
+import { LayerPicture } from '../glass';
 import { motion } from '../preview';
 import {
+  addToList,
+  addToRotation,
   applyFlow,
+  canRotate,
   copyFlow,
   deleteFlow,
   displayName,
+  favoritesFirst,
+  getState,
   importFlow,
+  inRotation,
+  isFavorite,
   kindName,
+  listName,
   openDialog,
   openTheme,
   perMonitor,
   placeOf,
+  removeFromList,
+  removeFromRotation,
   renameFlow,
   resetFlow,
   screenTheme,
+  setFavorite,
   setState,
   shapeOf,
   switchOn,
@@ -30,6 +45,7 @@ import {
 import { list, t as tr } from '../i18n';
 import type { ThemeEntry } from '../types';
 import { Button, cx, IconButton } from '../ui/controls';
+import { RotationBar } from './RotationBar';
 import { setLibraryTab, useSteam } from '../steam/state';
 import { WorkshopShelf } from '../steam/WorkshopShelf';
 
@@ -40,64 +56,80 @@ const shapeVars = (id: string) => {
 
 const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
+// Every theme, the favourites as they were when the library was entered first. The page is mounted
+// anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
+function useThemeOrder(): ThemeEntry[] {
+  const s = useStore();
+  const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
+  return favoritesFirst(s.lib!.themes, favorites);
+}
+
 export function LibraryPage() {
   const s = useStore();
   const restoreFocus = useRestoreFocusTarget();
-  const lib = s.lib!;
   const others = list(s.env.others.filter(o => o.on).map(o => o.name));
+  const themes = useThemeOrder();
   return (
-    <main className="scroll">
-      <div className="page">
-        <div className="pagehead">
-          <h1 className="t-title">{tr('library.title')}</h1>
-          <div className="actions">
-            {/* Asks what to import first; the administrator's approval comes after that choice. The
-                focus comes back here when the question is closed. One import runs at a time: not
-                offered while one does (the busy bar is up). */}
-            <Button {...restoreFocus} disabled={!!s.busy} onClick={() => importFlow()}>{tr('library.import')}</Button>
-            <Button icon={<Add16Regular />} onClick={() => openDialog({ kind: 'newTheme' })}>{tr('library.new')}</Button>
+    <>
+      <main className="scroll">
+        <div className="page">
+          <div className="pagehead">
+            <h1 className="t-title">{tr('library.title')}</h1>
+            <div className="actions">
+              {/* Asks what to import first; the administrator's approval comes after that choice. The
+                  focus comes back here when the question is closed. One import runs at a time: not
+                  offered while one does (the busy bar is up). */}
+              <Button {...restoreFocus} disabled={!!s.busy} onClick={() => importFlow()}>{tr('library.import')}</Button>
+              <Button icon={<Add16Regular />} onClick={() => openDialog({ kind: 'newTheme' })}>{tr('library.new')}</Button>
+            </div>
           </div>
+          {!s.env.installed && (
+            <div className="notice" role="status">
+              <Warning16Regular />
+              <span>{tr('library.not_installed')}</span>
+            </div>
+          )}
+          {s.env.installed && !s.env.on && (
+            <div className="notice" role="status">
+              <Warning16Regular />
+              <span>{others ? tr('library.off_others', { names: others }) : tr('library.off')}</span>
+              <Button size="sm" shield onClick={switchOn}>{tr('library.turn_on')}</Button>
+            </div>
+          )}
+          {s.env.installed && s.env.on && others && (
+            <div className="notice" role="status">
+              <Warning16Regular />
+              <span>{tr('library.both_on', { names: others })}</span>
+              <Button size="sm" shield onClick={() => send('switch', { on: true })}>{tr('library.turn_off_others', { names: others })}</Button>
+            </div>
+          )}
+          {s.env.installed && s.env.library.away && (
+            <div className="notice" role="status">
+              <Warning16Regular />
+              <span>{tr('library.away', { dir: s.env.library.dir })}</span>
+            </div>
+          )}
+          {perMonitor() ? <Screens /> : <Current />}
+          {s.env.steam ? <WithWorkshop themes={themes} /> : (
+            <>
+              <div className="sechead">
+                <h2 className="t-h">{tr('library.mine')}</h2>
+              </div>
+              <div className="grid">
+                {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
+              </div>
+            </>
+          )}
         </div>
-        {!s.env.installed && (
-          <div className="notice" role="status">
-            <Warning16Regular />
-            <span>{tr('library.not_installed')}</span>
-          </div>
-        )}
-        {s.env.installed && !s.env.on && (
-          <div className="notice" role="status">
-            <Warning16Regular />
-            <span>{others ? tr('library.off_others', { names: others }) : tr('library.off')}</span>
-            <Button size="sm" shield onClick={switchOn}>{tr('library.turn_on')}</Button>
-          </div>
-        )}
-        {s.env.installed && s.env.on && others && (
-          <div className="notice" role="status">
-            <Warning16Regular />
-            <span>{tr('library.both_on', { names: others })}</span>
-            <Button size="sm" shield onClick={() => send('switch', { on: true })}>{tr('library.turn_off_others', { names: others })}</Button>
-          </div>
-        )}
-        {perMonitor() ? <Screens /> : <Current />}
-        {s.env.steam ? <WithWorkshop /> : (
-          <>
-            <div className="sechead">
-              <h2 className="t-h">{tr('library.mine')}</h2>
-            </div>
-            <div className="grid">
-              {lib.themes.map(t => <ThemeCard key={t.id} theme={t} />)}
-            </div>
-          </>
-        )}
-      </div>
-    </main>
+      </main>
+      <RotationBar />
+    </>
   );
 }
 
 // In the Steam edition the themes share the section with the Workshop's items subscribed to:
 // two tabs, the themes first.
-function WithWorkshop() {
-  const s = useStore();
+function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
   const steam = useSteam();
   const tabs: ['themes' | 'workshop', string][] = [['themes', tr('library.mine')], ['workshop', tr('library.tab.workshop')]];
   return (
@@ -122,7 +154,7 @@ function WithWorkshop() {
       <div role="tabpanel" id={'lib-panel-' + steam.libraryTab} aria-labelledby={'lib-tab-' + steam.libraryTab}>
         {steam.libraryTab === 'workshop' ? <WorkshopShelf /> : (
           <div className="grid">
-            {s.lib!.themes.map(t => <ThemeCard key={t.id} theme={t} />)}
+            {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
           </div>
         )}
       </div>
@@ -138,9 +170,10 @@ export function ThemePicture({ t, width, playing }: { t: ThemeEntry; width: numb
   return (
     <>
       <img src={thumbUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />
-      {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} brightness={t.brightness} blur={t.blur} />}
+      {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && <SceneFrames theme={t.id} width={width} moving />}
-      {play && s.lib!.settings.components && <img src={layerUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />}
+      {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
+      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick)} />}
     </>
   );
 }
@@ -151,13 +184,14 @@ function Current() {
   if (!t) return null;
   const meta = s.lib!.wallpapers.find(w => w.id === t.wallpaperRef)?.meta;
   const showComponents = s.lib!.settings.components;
+  const rotating = s.lib!.settings.rotation.on;
   return (
     <section className="hero" aria-label={tr('library.current')}>
       <div className="shot" style={shapeVars(t.id)}>
         <ThemePicture t={t} width={1280} playing />
       </div>
       <div className="info">
-        <span className="t-cap3">{tr('library.current')}</span>
+        <span className="t-cap3">{tr(rotating ? 'library.current_rotating' : 'library.current')}</span>
         <h2 className="name ellipsis">{t.name}</h2>
         <dl className="facts">
           <dt>{tr('library.fact.wallpaper')}</dt>
@@ -177,10 +211,19 @@ function Current() {
         <div className="acts">
           <Button variant="primary" icon={<Edit16Regular />} onClick={() => openTheme(t.id)}>{tr('theme.customize')}</Button>
           <Button icon={<Play16Regular />} onClick={() => setState({ lock: { theme: t.id } })}>{tr('theme.lock_preview')}</Button>
+          <FavoriteButton theme={t} />
         </div>
       </div>
     </section>
   );
+}
+
+// Marks the theme as a favourite or unmarks it; filled while it is one.
+function FavoriteButton({ theme: t }: { theme: ThemeEntry }) {
+  useStore();
+  const on = isFavorite(t.id);
+  const label = tr(on ? 'theme.unfavorite' : 'theme.favorite');
+  return <IconButton variant="secondary" className={cx('favbtn', on && 'on')} label={label} icon={on ? <Heart16Filled /> : <Heart16Regular />} onClick={() => setFavorite(t.id, !on)} />;
 }
 
 // A theme for each display: each display's picture, with the theme it shows.
@@ -219,14 +262,23 @@ function Screens() {
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
   // One export or import at a time: not offered while the busy bar is up.
   const { busy } = useStore();
+  // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
+  // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
+  const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
+    : theme.wallpaperKind === 'plugin' ? tr('theme.export_preview_plugin') : '';
   return (
     <MenuList hasIcons>
       {!onPage && <MenuItem onClick={() => openTheme(theme.id)}>{tr('theme.customize')}</MenuItem>}
       {!onPage && <MenuItem onClick={() => setState({ lock: { theme: theme.id } })}>{tr('theme.lock_preview')}</MenuItem>}
+      {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
+      {!onPage && <RotationItems theme={theme} />}
       {!onPage && <MenuDivider />}
-      <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>
+      {/* A plugin's theme is the plugin's only one: not copied, and a package cannot carry a plugin. */}
+      {!theme.plugin && <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => renameFlow(theme.id)}>{tr('theme.rename')}</MenuItem>}
-      <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>
+      {!theme.plugin && <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>}
+      <MenuItem disabled={!!busy || !!noPreview} secondaryContent={noPreview || undefined}
+        onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>
       {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
       {!theme.builtIn && <MenuDivider />}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}
@@ -235,16 +287,51 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
   );
 }
 
+// The rotation in a theme's menu: added to the main list or taken from it; with time periods in force,
+// a submenu of every list, each checked when it holds the theme. With nothing to move through the
+// theme in use is the list already (store.ts listShown), so it is not offered there.
+function RotationItems({ theme }: { theme: ThemeEntry }) {
+  const s = useStore();
+  const r = s.lib!.settings.rotation;
+  if (r.periodsOn && r.periods.length) {
+    const lists = [...r.periods.map((_, i) => i + 1), 0];
+    const holds = (n: number) => (n === 0 ? r.themes : r.periods[n - 1].themes).includes(theme.id);
+    return (
+      <Menu checkedValues={{ lists: lists.filter(holds).map(String) }}
+        onCheckedValueChange={(_, d) => {
+          for (const n of lists) {
+            const want = d.checkedItems.includes(String(n));
+            if (want && !holds(n)) addToList(n, [theme.id]);
+            else if (!want && holds(n)) removeFromList(n, theme.id);
+          }
+        }}>
+        <MenuTrigger disableButtonEnhancement>
+          <MenuItem>{tr('theme.rotation_lists')}</MenuItem>
+        </MenuTrigger>
+        <MenuPopover className="menu">
+          <MenuList hasCheckmarks>
+            {lists.map(n => <MenuItemCheckbox key={n} name="lists" value={String(n)}>{listName(n)}</MenuItemCheckbox>)}
+          </MenuList>
+        </MenuPopover>
+      </Menu>
+    );
+  }
+  if (inRotation(theme.id)) return <MenuItem onClick={() => removeFromRotation(theme.id)}>{tr('theme.rotation_remove')}</MenuItem>;
+  if (!canRotate(r) && theme.id === s.lib!.current) return null;
+  return <MenuItem onClick={() => addToRotation([theme.id])}>{tr('theme.rotation_add')}</MenuItem>;
+}
+
 // A theme: its picture and name are one button that puts it in use; Customize and its menu sit over
 // the picture's corner, beside that button rather than inside it.
 function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
+  const favorite = isFavorite(t.id);
   // What it is, in a few words; that it is in use shows in its outline.
   const facts = [kindName(t.wallpaperKind), t.summary, t.author && !t.builtIn ? t.author : null].filter(Boolean).join(' · ');
   return (
-    <article className={cx('tcard', used.length > 0 && 'use')} data-theme={t.id} style={shapeVars(t.id)}
+    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu')} data-theme={t.id} style={shapeVars(t.id)}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <button type="button" className="hit" aria-pressed={used.length > 0}
         onClick={() => {
@@ -255,6 +342,9 @@ function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
         }}>
         <div className="thumb">
           <ThemePicture t={t} width={480} playing={hover} />
+          {/* A favourite: a heart in the corner, where Customize and the menu cover it while the
+              card is pointed at. */}
+          {favorite && <span className="fav" role="img" aria-label={tr('theme.favorited')}><Heart16Filled /></span>}
         </div>
         <div className="meta">
           <div className="nm ellipsis">{t.name}</div>

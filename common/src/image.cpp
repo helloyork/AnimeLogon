@@ -9,6 +9,8 @@
 #include <cstring>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
@@ -31,9 +33,9 @@ private:
     bool owned_;
 };
 
-bool WithinCaps(uint64_t width, uint64_t height) {
+bool WithinCaps(uint64_t width, uint64_t height, uint64_t maxPixels = kMaxSourcePixels) {
     return width && height && width <= kMaxSourceSide && height <= kMaxSourceSide &&
-           width * height <= kMaxSourcePixels;
+           width * height <= std::min(maxPixels, kMaxSourcePixels);
 }
 
 // A whole-number metadata value, or false when the item is missing or of another type.
@@ -112,7 +114,8 @@ void Orient(Picture *p, int orientation) {
 // `source` alone for any other format, or a frame that covers the whole screen.
 // `source` is taken by reference: ComPtr's operator& empties the pointer it is applied to.
 Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBitmapFrameDecode *frame,
-                     ComPtr<IWICBitmapSource> &source, UINT *width, UINT *height, std::wstring *why) {
+                     ComPtr<IWICBitmapSource> &source, UINT *width, UINT *height, std::wstring *why,
+                     uint64_t maxPixels = kMaxSourcePixels) {
     GUID container{};
     if (FAILED(decoder->GetContainerFormat(&container)) || container != GUID_ContainerFormatGif) return Status::Ok;
     ComPtr<IWICMetadataQueryReader> screen, place;
@@ -129,7 +132,7 @@ Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBi
     const uint64_t canvasW = std::max<uint64_t>(screenW, (uint64_t)left + *width);
     const uint64_t canvasH = std::max<uint64_t>(screenH, (uint64_t)top + *height);
     if (canvasW == *width && canvasH == *height) return Status::Ok;
-    if (!WithinCaps(canvasW, canvasH)) {
+    if (!WithinCaps(canvasW, canvasH, maxPixels)) {
         *why = Format(L"has a %llux%llu canvas, more pixels than allowed", canvasW, canvasH);
         return Status::TooManyPixels;
     }
@@ -155,7 +158,15 @@ Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBi
     return Status::Ok;
 }
 
-Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why) {
+// How Decode leaves the pixels: opaque within bitmap.h's limits (a wallpaper), or keeping their
+// transparency within a side of `maxSide` (a component's image).
+struct Keep {
+    bool alpha = false;
+    int maxSide = 0;
+    uint64_t maxPixels = kMaxSourcePixels;
+};
+
+Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why, Keep keep = {}) {
     ComPtr<IWICBitmapFrameDecode> frame;
     UINT w = 0, h = 0;
     if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h) {
@@ -163,7 +174,7 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         return Status::Failed;
     }
     // The size comes from the file's header; no pixel has been decoded yet.
-    if (!WithinCaps(w, h)) {
+    if (!WithinCaps(w, h, keep.maxPixels)) {
         *why = Format(L"is %ux%u, more pixels than allowed", w, h);
         return Status::TooManyPixels;
     }
@@ -178,11 +189,16 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         return Status::Failed;
     }
     ComPtr<IWICBitmapSource> source = converter;
-    const Status placed = PlaceOnCanvas(wic, decoder, frame.Get(), source, &w, &h, why);
+    const Status placed = PlaceOnCanvas(wic, decoder, frame.Get(), source, &w, &h, why, keep.maxPixels);
     if (placed != Status::Ok) return placed;
 
     int ow = 0, oh = 0;
     FitSize(w, h, &ow, &oh);
+    if (keep.maxSide > 0 && (ow > keep.maxSide || oh > keep.maxSide)) {
+        const double s = (double)keep.maxSide / std::max(ow, oh);
+        ow = std::clamp((int)std::lround(ow * s), 1, keep.maxSide);
+        oh = std::clamp((int)std::lround(oh * s), 1, keep.maxSide);
+    }
     if ((UINT)ow != w || (UINT)oh != h) {
         ComPtr<IWICBitmapScaler> scaler;
         if (FAILED(wic->CreateBitmapScaler(&scaler)) ||
@@ -200,7 +216,8 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         *why = L"could not be decoded";
         return Status::Failed;
     }
-    for (size_t at = 3; at < p.bgra.size(); at += 4) p.bgra[at] = 255;  // flatten over black
+    if (!keep.alpha)
+        for (size_t at = 3; at < p.bgra.size(); at += 4) p.bgra[at] = 255;  // flatten over black
     // Scaling first and turning after is the same picture, and turns fewer pixels; the
     // limits do not change when width and height swap.
     Orient(&p, Orientation(frame.Get()));
@@ -280,7 +297,9 @@ Status Normalize(const std::wstring &path, Picture *out, std::wstring *why) {
     return status;
 }
 
-Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why) {
+namespace {
+
+Status FromBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why, Keep keep) {
     *out = Picture();
     std::wstring local;
     if (!why) why = &local;
@@ -307,27 +326,43 @@ Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstr
         *why = Format(L"is not a picture any installed codec reads (0x%08lx)", (unsigned long)hr);
         return Status::NotAnImage;
     }
-    return Decode(wic.Get(), decoder.Get(), out, why);
+    return Decode(wic.Get(), decoder.Get(), out, why, keep);
 }
 
-bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
-               std::wstring *why) {
+}  // namespace
+
+Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why) {
+    return FromBytes(bytes, size, out, why, Keep{});
+}
+
+Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why, uint64_t maxPixels) {
+    return FromBytes(bytes, size, out, why, Keep{true, maxSide, maxPixels});
+}
+
+Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, Picture *pixels,
+                           std::wstring *why) {
     std::wstring local;
     if (!why) why = &local;
-    png->clear();
-    if (!bgra || width < 1 || height < 1 || width > (int)kMaxSourceSide || height > (int)kMaxSourceSide ||
-        bgraBytes != (size_t)width * (size_t)height * 4) {
-        *why = L"has no pixels of the size it says";
-        return false;
+    file->clear();
+    Picture p;
+    const Status status = DecodeImage(bytes, size, files::kMaxPictureSide, &p, why);
+    if (status != Status::Ok) return status;
+    *file = bitmap::BuildPremultiplied(p.width, p.height, p.bgra.data(), p.bgra.size());
+    if (file->empty() || !files::IsPictureFile(file->data(), file->size(), nullptr, nullptr, why)) {
+        file->clear();
+        if (why->empty()) *why = L"could not be made into a picture the library keeps";
+        return Status::Failed;
     }
-    // Three bytes a pixel: the pictures are opaque, so the fourth would only make the file larger.
-    const size_t rowBytes = (size_t)width * 3;
-    std::vector<uint8_t> bgr(rowBytes * (size_t)height);
-    for (size_t i = 0, o = 0; i < bgraBytes; i += 4, o += 3) {
-        bgr[o] = bgra[i];
-        bgr[o + 1] = bgra[i + 1];
-        bgr[o + 2] = bgra[i + 2];
-    }
+    if (id) *id = Sha256Of(file->data(), file->size());
+    if (pixels) *pixels = std::move(p);
+    return Status::Ok;
+}
+
+namespace {
+
+// `pixels`, rows of `rowBytes` in `format` (24bppBGR or 32bppBGRA), as a PNG.
+bool WritePng(int width, int height, const std::vector<uint8_t> &pixels, size_t rowBytes, WICPixelFormatGUID wanted,
+              std::vector<uint8_t> *png, std::wstring *why) {
     ComScope com;
     const ComPtr<IWICImagingFactory> wic = Factory(why);
     if (!wic) return false;
@@ -335,7 +370,7 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> options;
-    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    WICPixelFormatGUID format = wanted;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
         FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
         FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
@@ -356,8 +391,8 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     values[1].bVal = WICPngFilterAdaptive;
     if (options) options->Write(2, names, values);
     const bool ok = SUCCEEDED(frame->Initialize(options.Get())) && SUCCEEDED(frame->SetSize((UINT)width, (UINT)height)) &&
-                    SUCCEEDED(frame->SetPixelFormat(&format)) && format == GUID_WICPixelFormat24bppBGR &&
-                    SUCCEEDED(frame->WritePixels((UINT)height, (UINT)rowBytes, (UINT)bgr.size(), bgr.data())) &&
+                    SUCCEEDED(frame->SetPixelFormat(&format)) && format == wanted &&
+                    SUCCEEDED(frame->WritePixels((UINT)height, (UINT)rowBytes, (UINT)pixels.size(), const_cast<BYTE *>(pixels.data()))) &&
                     SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
     if (!ok) {
         *why = L"could not be encoded as PNG";
@@ -378,6 +413,57 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     }
     *png = std::move(bytes);
     return true;
+}
+
+bool Sized(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::wstring *why) {
+    if (bgra && width >= 1 && height >= 1 && width <= (int)kMaxSourceSide && height <= (int)kMaxSourceSide &&
+        bgraBytes == (size_t)width * (size_t)height * 4)
+        return true;
+    *why = L"has no pixels of the size it says";
+    return false;
+}
+
+// Three bytes a pixel, the fourth left out: for opaque pictures, which it would only make larger.
+std::vector<uint8_t> Bgr(const uint8_t *bgra, size_t bgraBytes) {
+    std::vector<uint8_t> bgr(bgraBytes / 4 * 3);
+    for (size_t i = 0, o = 0; i < bgraBytes; i += 4, o += 3) {
+        bgr[o] = bgra[i];
+        bgr[o + 1] = bgra[i + 1];
+        bgr[o + 2] = bgra[i + 2];
+    }
+    return bgr;
+}
+
+}  // namespace
+
+bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
+               std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    return WritePng(width, height, Bgr(bgra, bgraBytes), (size_t)width * 3, GUID_WICPixelFormat24bppBGR, png, why);
+}
+
+bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
+                            std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    bool opaque = true;
+    for (size_t i = 3; i < bgraBytes && opaque; i += 4) opaque = bgra[i] == 255;
+    if (opaque) return WritePng(width, height, Bgr(bgra, bgraBytes), (size_t)width * 3, GUID_WICPixelFormat24bppBGR, png, why);
+    // Straight alpha, as PNG holds it: each colour divided by its alpha again, rounded; a wholly
+    // transparent pixel is all zeros.
+    std::vector<uint8_t> straight(bgraBytes);
+    for (size_t i = 0; i < bgraBytes; i += 4) {
+        const unsigned a = bgra[i + 3];
+        for (size_t c = 0; c < 3; ++c)
+            straight[i + c] = a ? (uint8_t)std::min(255u, (bgra[i + c] * 255u + a / 2) / a) : 0;
+        straight[i + 3] = (uint8_t)a;
+    }
+    return WritePng(width, height, straight, (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
 }
 
 }  // namespace animelogon::image

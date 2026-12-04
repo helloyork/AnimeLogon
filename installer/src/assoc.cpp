@@ -6,7 +6,7 @@ namespace assoc {
 
 namespace {
 
-std::wstring OpenWith() { return std::wstring(kExtension) + L"\\OpenWithProgids"; }
+std::wstring OpenWith(const Type &type) { return std::wstring(type.extension) +L"\\OpenWithProgids"; }
 
 bool Same(const std::wstring &a, const std::wstring &b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }
 
@@ -85,17 +85,18 @@ private:
 
 }  // namespace
 
-std::vector<Entry> Entries(const std::wstring &installDir, const std::wstring &typeName) {
+std::vector<Entry> Entries(const std::wstring &installDir, const std::wstring &typeName, const Type &type) {
     const std::wstring app = L"\"" + installDir + L"\\animelogon.exe\"";
-    const std::wstring progId = kProgId;
+    const std::wstring progId = type.progId;
     return {
         {progId, L"", typeName},
         {progId + L"\\DefaultIcon", L"", app + L",0"},
-        // The settings app imports the package it is given, in the window already open if there is one.
+        // The settings app imports the package, or installs the plugin, it is given, in the window
+        // already open if there is one.
         {progId + L"\\shell\\open\\command", L"", app + L" \"%1\""},
-        {kExtension, L"", progId, true},
+        {type.extension, L"", progId, true},
         // Offered under Open with even where another program is the default.
-        {OpenWith(), progId, L""},
+        {OpenWith(type), progId, L""},
     };
 }
 
@@ -103,13 +104,13 @@ std::unique_ptr<Classes> MachineClasses() { return RegistryClasses(HKEY_LOCAL_MA
 
 std::unique_ptr<Classes> RegistryClasses(HKEY root, const std::wstring &base) { return std::make_unique<Registry>(root, base); }
 
-DWORD Register(Classes &classes, const std::wstring &installDir, const std::wstring &typeName) {
+DWORD Register(Classes &classes, const std::wstring &installDir, const std::wstring &typeName, const Type &type) {
     DWORD first = ERROR_SUCCESS;
     auto note = [&](DWORD e) {
         if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
     };
-    note(classes.DeleteTree(kProgId));
-    for (const Entry &entry : Entries(installDir, typeName)) {
+    note(classes.DeleteTree(type.progId));
+    for (const Entry &entry : Entries(installDir, typeName, type)) {
         std::wstring have;
         if (entry.ifFree && classes.Get(entry.key, entry.name, &have) && !have.empty() && !Same(have, entry.data)) continue;
         note(classes.Set(entry.key, entry.name, entry.data));
@@ -117,22 +118,22 @@ DWORD Register(Classes &classes, const std::wstring &installDir, const std::wstr
     return first;
 }
 
-DWORD Unregister(Classes &classes) {
+DWORD Unregister(Classes &classes, const Type &type) {
     DWORD first = ERROR_SUCCESS;
     auto note = [&](DWORD e) {
         if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
     };
-    note(classes.DeleteTree(kProgId));
-    note(classes.DeleteValue(OpenWith(), kProgId));
-    note(classes.DeleteIfEmpty(OpenWith()));
-    if (IsDefault(classes)) note(classes.DeleteValue(kExtension, L""));
-    note(classes.DeleteIfEmpty(kExtension));
+    note(classes.DeleteTree(type.progId));
+    note(classes.DeleteValue(OpenWith(type), type.progId));
+    note(classes.DeleteIfEmpty(OpenWith(type)));
+    if (IsDefault(classes, type)) note(classes.DeleteValue(type.extension, L""));
+    note(classes.DeleteIfEmpty(type.extension));
     return first;
 }
 
-bool IsDefault(Classes &classes) {
+bool IsDefault(Classes &classes, const Type &type) {
     std::wstring have;
-    return classes.Get(kExtension, L"", &have) && Same(have, kProgId);
+    return classes.Get(type.extension, L"", &have) && Same(have, type.progId);
 }
 
 void Notify() { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr); }

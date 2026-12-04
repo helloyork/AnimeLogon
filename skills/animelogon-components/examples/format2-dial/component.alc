@@ -1,0 +1,39 @@
+<meta format="2" name="Dial" author="AnimeLogon" category="time"/>
+
+<!-- A clock face 4 em across on a frosted round plate: each mark and hand placed absolutely, its
+     foot at the middle, and turned about it. The dot by the twelve breathes, a keyframe animation. -->
+<settings>
+  <color id="ink" label="Hands" default="#FFFFFF"/>
+  <toggle id="seconds" label="Second hand" default="true"/>
+</settings>
+
+<div anchor="top-right" size="5" margin="5" class="dial" style:color={Settings.ink}>
+  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
+    <!-- Moved out from the middle, then turned about it: transform works right to left. -->
+    <span class="mark" class:quarter={a % 90 == 0}
+          style:transform={"rotate(" .. a .. "deg) translateY(" .. (a % 90 == 0 and -1.2 or -1.35) .. "em)"}></span>
+  {/each}
+  <span class="hand hour" style:rotate={Time.hour % 12 * 30 + Time.minute / 2 .. "deg"}></span>
+  <span class="hand minute" style:rotate={Time.minute * 6 + Time.second / 10 .. "deg"}></span>
+  {#if Settings.seconds}
+    <span class="hand second" style:rotate={Time.second * 6 .. "deg"}></span>
+  {/if}
+  <span class="pin"></span>
+  <span class="blink"></span>
+</div>
+
+<style>
+  .dial { position: relative; width: 4em; height: 4em; border-radius: 50%; background: rgba(0, 0, 0, 0.2);
+          backdrop-filter: blur(0.15em); filter: drop-shadow(0 0.02em 0.05em rgba(0, 0, 0, 0.35)); }
+  /* Everything stands with its foot at the middle and turns about it. */
+  .mark, .hand { position: absolute; left: 2em; bottom: 2em; background: currentColor; transform-origin: 50% 100%; }
+  .mark { width: 0.08em; height: 0.25em; margin-left: -0.04em; opacity: 0.8; }
+  .mark.quarter { height: 0.4em; }
+  .hand.hour { width: 0.14em; height: 1.05em; margin-left: -0.07em; border-radius: 0.07em; }
+  .hand.minute { width: 0.09em; height: 1.5em; margin-left: -0.045em; border-radius: 0.045em; }
+  .hand.second { width: 0.035em; height: 1.6em; margin-left: -0.0175em; background: #FF6060; }
+  .pin, .blink { position: absolute; border-radius: 50%; background: #FF6060; }
+  .pin { left: 1.89em; top: 1.89em; width: 0.22em; height: 0.22em; }
+  .blink { left: 1.94em; top: 0.79em; width: 0.12em; height: 0.12em; animation: blink 2.4s infinite; }
+  @keyframes blink { 0% { opacity: 1 } 50% { opacity: 0.25 } 100% { opacity: 1 } }
+</style>

@@ -1,7 +1,12 @@
 #include "animelogon/resolve.h"
 
+#include <map>
+
+#include "animelogon/bitmap.h"
 #include "animelogon/components.h"
-#include "animelogon/scene.h"
+#include "animelogon/plugin.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/websettings.h"
 #include "animelogon/secure.h"
 
 namespace animelogon {
@@ -17,6 +22,42 @@ public:
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const override {
         return ::animelogon::LoadComponent(id, component, why);
+    }
+    bool HasPicture(const std::wstring &path) const override {
+        std::wstring why;
+        return secure::IsTrusted(path, &why);
+    }
+    bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return files::LoadSound(id, file, why);
+    }
+    bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return files::LoadFont(id, file, why);
+    }
+    bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const override {
+        return files::LoadPicture(id, picture, why);
+    }
+    bool LoadStill(const std::wstring &id, std::wstring *path) const override {
+        files::File f;
+        std::wstring why;
+        if (!files::LoadMedia(id, &f, &why) || f.kind != files::Kind::Image || f.format != L"bmp") return false;
+        // Only its header is read: whether it is laid out as every still is.
+        const HANDLE h = secure::OpenPlainFile(f.path, &why);
+        if (!h || h == INVALID_HANDLE_VALUE) return false;
+        uint8_t head[bitmap::kHeaderBytes]{};
+        DWORD read = 0;
+        LARGE_INTEGER size{};
+        int width = 0, height = 0;
+        const bool ok = ReadFile(h, head, sizeof(head), &read, nullptr) && read == sizeof(head) && GetFileSizeEx(h, &size) &&
+                        bitmap::ReadSize(head, sizeof(head), (uint64_t)size.QuadPart, &width, &height);
+        CloseHandle(h);
+        if (ok) *path = f.path;
+        return ok;
+    }
+    bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
+        plugin::Room room;
+        if (!plugin::ReadRoom(pluginId, themeId, &room)) return false;
+        *revision = room.revision;
+        return true;
     }
 };
 
@@ -48,10 +89,13 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     const theme::Theme edited = theme::Edited(own, overrides, &editProblems);
     for (const std::wstring &p : editProblems) Report(problems, L"theme." + id + L": " + p);
     r.fit = edited.fit;
+    r.focus = edited.focus;
     r.wake = edited.wake;
     r.wakeSeconds = edited.wakeSeconds;
     r.brightness = edited.brightness;
     r.blur = edited.blur;
+    r.crossfade = edited.crossfade;
+    r.wallpaperInteractive = overrides.wallpaperInteractive.value_or(false);
     r.componentDisplays = s.componentDisplays;
 
     if (edited.wallpaper != kNoWallpaper) {
@@ -64,36 +108,77 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         }
         if (loaded) r.wallpaper = std::move(wallpaper);
     }
-    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Scene) {
-        std::vector<uint8_t> bytes; scene::Document doc;
-        if (secure::ReadFileBytes(r.wallpaper->scenePath,&bytes,64*1024) &&
-            scene::Parse(std::string_view((const char *)bytes.data(),bytes.size()),&doc,&why)) {
-            for (const auto &[key,value] : overrides.wallpaperValues) {
-                if (scene::Accepts(doc,key,value)) r.wallpaperValues[key] = value;
-                else Report(problems,L"theme."+id+L".wallpaper."+key+L": invalid scene value -- dropped");
-            }
+    std::vector<std::wstring> musicProblems;
+    r.music = music::Resolve(own, &overrides, r.wallpaper ? &*r.wallpaper : nullptr,
+                             [&](const std::wstring &file, files::File *f) { return store.LoadSound(file, f, nullptr); },
+                             &musicProblems);
+    for (const std::wstring &p : musicProblems) Report(problems, L"theme " + id + L": " + p);
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Scene && !r.wallpaper->sceneLegacy) {
+        std::vector<uint8_t> bytes; scenegraph::Document doc;
+        if (secure::ReadFileBytes(r.wallpaper->scenePath,&bytes,scenegraph::kMaxTextBytes) &&
+            scenegraph::Parse(std::string_view((const char *)bytes.data(),bytes.size()),scenegraph::Mode::Stored,&doc,&why)) {
+            // A value that is the scene's own default is left out: the scene is shown as it comes,
+            // with its still.bmp, rather than drawn again for a still that repeats it.
+            std::vector<std::wstring> rejected;
+            r.wallpaperValues = scenegraph::Changed(doc,overrides.wallpaperValues,&rejected);
+            for (const auto &key : rejected)
+                Report(problems,L"theme."+id+L".wallpaper."+key+L": invalid scene value -- dropped");
         }
     }
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Web) {
+        if (overrides.still && !store.LoadStill(*overrides.still, &r.still))
+            Report(problems, L"theme." + id + L".still: not a still the library keeps -- the page's own first frame instead");
+        std::vector<uint8_t> bytes;
+        websettings::Document doc;
+        if (secure::ReadFileBytes(r.wallpaper->webSettingsPath, &bytes, websettings::kMaxBytes) &&
+            websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &doc, &why)) {
+            // As a scene's: what differs from the page's own defaults, which it is given anyway.
+            std::vector<std::wstring> rejected;
+            r.wallpaperValues = websettings::Changed(doc, overrides.wallpaperValues, &rejected);
+            for (const auto &key : rejected)
+                Report(problems, L"theme." + id + L".wallpaper." + key + L": invalid web wallpaper value -- dropped");
+        }
+    }
+    // A plugin's values go as they are: whatever starts it checks them against its plugin.xml, which
+    // it reads then anyway, and gives each setting the theme leaves out its default.
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Plugin) r.wallpaperValues = overrides.wallpaperValues;
 
     if (!s.components) return r;
+    // Each component is read and parsed once, however many instances place it: a theme can place
+    // one component 64 times, and a large one takes a while to parse.
+    struct Loaded {
+        bool ok = false;
+        skin::Skin skin;
+        std::wstring why;
+    };
+    std::map<std::wstring, Loaded> loaded;
     for (const theme::Instance &instance : edited.components) {
         if (!instance.visible) continue;
         ResolvedComponent c;
         c.instance = instance.id;
         c.component = instance.ref;
-        if (!store.LoadComponent(instance.ref, &c.skin, &why)) {
-            Report(problems, L"theme " + id + L": " + instance.id + L": component " + instance.ref + L": " + why +
-                                 L" -- left out");
+        auto read = loaded.find(instance.ref);
+        if (read == loaded.end()) {
+            Loaded l;
+            l.ok = store.LoadComponent(instance.ref, &l.skin, &l.why);
+            read = loaded.emplace(instance.ref, std::move(l)).first;
+        }
+        if (!read->second.ok) {
+            Report(problems, L"theme " + id + L": " + instance.id + L": component " + instance.ref + L": " +
+                                 read->second.why + L" -- left out");
             continue;
         }
+        c.skin = read->second.skin;
         // The theme's own sets count only while the instance places the component they were
         // written for.
         const theme::Instance *declared = own.Find(instance.id);
+        // A built-in component's values under the keys it had before format 2 are read under its
+        // keys now (Migrated).
         if (declared && declared->ref == instance.ref)
-            Merge(c.skin, declared->sets, L"theme " + id + L": " + instance.id, &c.values, problems);
+            Merge(c.skin, Migrated(instance.ref, declared->sets), L"theme " + id + L": " + instance.id, &c.values, problems);
         const auto o = overrides.instances.find(instance.id);
         if (o != overrides.instances.end())
-            Merge(c.skin, o->second.values, L"theme." + id + L"." + instance.id, &c.values, problems);
+            Merge(c.skin, Migrated(instance.ref, o->second.values), L"theme." + id + L"." + instance.id, &c.values, problems);
         r.components.push_back(std::move(c));
     }
     return r;

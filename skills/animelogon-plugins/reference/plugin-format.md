@@ -1,0 +1,267 @@
+# Plugin format: `.alplugin` and `plugin.xml`
+
+A plugin is a scene drawn by a program of its own. AnimeLogon covers the lock screen with the
+plugin's still picture, starts its program (the *engine*), takes its frames, draws the theme's
+components over them and, when the screen is woken, hands the screen over to it. The engine runs as
+SYSTEM and may keep the password screen. How it talks to AnimeLogon is in [engine.md](engine.md).
+
+This is contract `1`. A plugin built for another contract is refused, at install and before each
+start.
+
+## Security model
+
+- **Nothing vouches for a plugin.** Anyone can make one. AnimeLogon does not check who made it and
+  does not limit what its program does.
+- **Its program has the whole computer.** On the logon screen the engine runs as SYSTEM, sees what
+  is typed on the password screen and can do anything to the computer and every account on it.
+- **The person is warned every time.** Before a plugin is installed, and before every update, the
+  settings app shows a warning that says so, with the name, version and author the plugin states,
+  marked as not verified. The install button stays off until the person ticks that they understand;
+  Cancel is the default. The administrator's prompt comes after it.
+- **Only one way in.** A plugin comes in only through the settings app's elevated install, into a
+  folder only administrators can change. Theme packages (`.altheme`), component packages and the
+  Steam Workshop never carry a program, and AnimeLogon refuses any that tries.
+- **What is checked is that it is whole, and unchanged.** At install, every file must be the size
+  and SHA-256 that `plugin.xml` lists. AnimeLogon records the SHA-256 of that `plugin.xml`; before
+  each start of the engine, `plugin.xml` must still hash to it and every file under `engine/` must
+  still match it. This catches damage and changes made after installation. It says nothing about
+  whether the plugin is safe.
+- **No signature.** A `plugin.sig` from earlier plugins is ignored.
+
+## The archive
+
+An `.alplugin` is a zip file of stored (uncompressed) entries:
+
+| Entry | Rules |
+|---|---|
+| `plugin.xml` | Exactly one; at most 256 KB; UTF-8. |
+| `plugin.sig` | Optional and ignored; at most 64 bytes. Earlier plugins were signed. |
+| Every other entry | Exactly the files `plugin.xml` lists, each at most 256 MB, with the size and SHA-256 it lists. |
+
+- At most 512 entries, and at most 1 GB in all.
+- Names: printable ASCII without spaces, at most 64 bytes, `/` between folders; no leading or
+  trailing `/`, no backslash, no `.` or `..` parts, no folder entries, no two names that differ
+  only in case.
+- No compression (method 0), encryption, zip64, archive comment, links, or bytes the entries and
+  directory do not account for.
+- `wallpaper.ini` and `still.bmp` at the top are AnimeLogon's own and may not be listed.
+- The program and every library it loads go under `engine/`. Only files under `engine/` may be run:
+  they are installed so that the signed-in user may run them too, for the settings app's preview;
+  every other file is only read.
+
+Build the archive with `plugin_check --pack <folder> <out.alplugin>` (a developer tool in a build
+from source). Windows' `tar` also makes one: run
+`tar -c --format zip --options zip:compression=store -f out.alplugin plugin.xml engine assets ...`
+from the plugin folder, naming the files and folders at the top.
+
+## plugin.xml
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<plugin id="7f3a9c21d4e85b60" version="1.0.0" contract="1">
+  <name lang="en" text="Harbour at Dusk"/>
+  <name lang="zh-Hans" text="黄昏港口"/>
+  <author text="Example Studio"/>
+  <scene width="3840" height="2160" still="still.png" thumb="thumb.png"/>
+  <engine arch="x64" exe="engine/x64/harbour.exe"/>
+  <engine arch="arm64" exe="engine/arm64/harbour.exe"/>
+  <timing prepare_after_desktop_ms="15000"/>
+  <settings>...</settings>
+  <part id="guide" page="sign-in" label="Guide" aspect="0.45"/>
+  <migrate>...</migrate>
+  <files>
+    <file path="engine/x64/harbour.exe" bytes="1843200" sha256="..."/>
+    ...
+  </files>
+</plugin>
+```
+
+A complete one is [../examples/plugin.xml](../examples/plugin.xml). Element text is not read:
+everything is in attributes. Unknown elements and attributes are refused. At most 4096 elements,
+nested at most 6 deep, with at most 16 attributes each.
+
+### `<plugin>`
+
+| Attribute | Rules |
+|---|---|
+| `id` | 16 lowercase hexadecimal digits, the same in every version. A newer version replaces the installed plugin of the same `id`. `0000000000000001` is AnimeLogon's own. Pick it at random once. |
+| `version` | One to four numbers separated by dots, each at most nine digits (`1`, `1.2`, `1.2.3.4`). Compared number by number: `1.10` is newer than `1.9`, and `1.8` equals `1.8.0`. |
+| `contract` | `1`. |
+| `key` | Optional and ignored. Earlier, signed plugins carry it. |
+
+### Children
+
+| Element | Rules |
+|---|---|
+| `<name lang text/>` | At least one; once per language. `lang` is `zh-Hans`, `zh-Hant`, `en` or `ja`; `text` is 1–64 printable characters. Shown in the settings app's language, else Simplified Chinese, else the first. The theme made at install takes it as its name (at most 40 characters). |
+| `<author text/>` | Optional, once. Who made the plugin, 1–64 printable characters, shown as the plugin states it and marked as not verified. |
+| `<scene width height still thumb cover?/>` | Once. `width` and `height` (1–16384) are the size of the plugin's pictures: the still, and what prepare mode draws. `still` names a listed picture file (PNG or JPEG) shown before the engine's first frame and in the settings app; AnimeLogon decodes it once at install into `still.bmp`. `thumb` names a listed file; it is reserved and not shown yet. `cover`, `"<gain> <offset>"`, is the light the engine's first frame on the logon screen starts in: each colour channel (0–255) times gain (above 0 to 1) plus offset (-64 to 64). The logon screen is covered with the still in that light, on every display, so that an engine which starts its picture darker and then brightens it takes over without the picture first darkening; the sign-in background and the settings app keep the still as it is. Without it, `"1 0"`. |
+| `<engine arch exe/>` | At least one; once per architecture. `arch` is `x64` or `arm64`; `exe` a listed `.exe` under `engine/`. Each architecture's engine is a program of its own. AnimeLogon starts the one for the architecture it runs as and refuses a plugin without one, so one archive can serve both. |
+| `<timing prepare_after_desktop_ms/>` | Optional, once. How long, in milliseconds (0–3600000), somebody must have used the desktop after a screen showed the plugin before its engine picks the next screen's picture ([engine.md](engine.md#prepare-mode)). Default 0. |
+| `<settings>` | Optional, once. What the theme page offers; below. |
+| `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
+| `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
+| `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `plugin_check --files <folder>` prints it. |
+
+## Settings
+
+A plugin's theme offers its settings on the theme page, as a scene's are offered. The values the
+person picks reach the engine as `key=value` lines ([engine.md](engine.md#values)).
+
+```xml
+<settings>
+  <group label="Rooms">
+    <tr lang="zh-Hans" label="房间"/>
+    <toggle id="room-pier" label="Pier" default="on"/>
+    <toggle id="room-market" label="Market" default="on"/>
+  </group>
+  <toggle id="voice" label="Voice" detail="Greetings and replies" default="on">
+    <tr lang="zh-Hans" label="语音" detail="问候与回应"/>
+  </toggle>
+  <number id="voice-volume" label="Voice volume" min="0" max="100" step="5" default="80" when="$voice"/>
+  <choice id="weather" label="Weather" default="clear">
+    <option value="clear" label="Clear"/>
+    <option value="rain" label="Rain"><tr lang="zh-Hans" label="雨"/></option>
+  </choice>
+  <file id="music" kind="audio" label="Background music" when="!$voice"/>
+  <file id="caption-font" kind="font" label="Caption font" when="$weather=rain"/>
+</settings>
+```
+
+| Element | Attributes | Value |
+|---|---|---|
+| `<group label>` | `label` 1–48 characters | A heading over the settings in it. Groups do not nest; a group holds settings and `<tr>`. |
+| `<toggle id label detail? default when? image?>` | `default` `on` or `off`; `image` a listed PNG or JPEG | `on` or `off`. With `image`, the theme page shows it as a tile with that picture, ticked while on, and toggles with pictures next to each other as one grid: for a choice of rooms, say. |
+| `<number id label detail? min max step? default when?>` | `min` < `max`; `step` > 0; `min` ≤ `default` ≤ `max` | A decimal number from `min` to `max`. |
+| `<choice id label detail? default when?>` | holds `<option value label/>`, 1–32 of them; `default` one of their values | One of the options' `value`s (1–64 printable characters, each once). |
+| `<file id kind label detail? when?>` | `kind` `audio` or `font`; no `default` | A file the person chooses in the settings app, or nothing, which leaves the plugin its own. |
+
+- At most 32 settings. `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
+  printable characters, `detail` up to 120.
+- `when` shows a setting only while another holds: `$id` (that toggle is on), `!$id` (it is off),
+  `$id=value` (that choice, or toggle, has that value). It names another toggle or choice, not a
+  file setting.
+- `<tr lang label detail?/>`, once per language, inside a group, a setting or an option, gives its
+  text in another language (`detail` only in a setting). Without one, the text as written is shown.
+- A file setting: the person picks an audio or font file. AnimeLogon converts audio to 48 kHz
+  16-bit stereo WAV and checks fonts (TTF, OTF or TTC, at most 32 MB), keeps them in its library
+  under the SHA-256 of their bytes, and gives the engine the full path of that file. The engine
+  only ever reads AnimeLogon's copy, never the person's file. With nothing chosen, or a file that is
+  gone, nothing is given and the plugin uses its own.
+
+## Parts
+
+A part is something the engine draws -- a character, say -- that the person places on the theme
+page as they place a component: they drag it, and drag a corner to make it larger or smaller.
+AnimeLogon keeps where they put it and tells the engine
+([engine.md](engine.md#parts)); the engine draws it there. Until the person first moves it, the
+engine places it as it would by itself.
+
+```xml
+<part id="guide" page="sign-in" label="Guide" aspect="0.45" max="2">
+  <tr lang="zh-Hans" label="向导"/>
+  <choice id="who" label="Who" default="fox" unique="yes">
+    <option value="fox" label="Fox"/>
+    <option value="owl" label="Owl"/>
+  </choice>
+</part>
+```
+
+| Attribute | Rules |
+|---|---|
+| `id` | 1–16 of `a`–`z`, `0`–`9` and `-`, starting with a letter; not `p1` to `p8`. Each once. |
+| `page` | The page of the theme it is on: `sign-in`, the sign-in screen the engine keeps after a wake. `lock`, the lock screen, is reserved: this contract refuses it. |
+| `label` | 1–48 printable characters: its name in the theme page's list. `<tr lang label/>` inside gives it in another language. |
+| `aspect` | Its box's width over its height, 0.05 to 20. The box keeps this shape as it is resized. |
+| `max` | Optional, 1 to 8, 1 without it: how many of it a theme may hold. All parts together hold at most 8. |
+
+- A theme with a part on the sign-in screen has two pages on the theme page, **Lock screen** and
+  **Sign-in screen**. The sign-in page shows a sketch of Windows' sign-in screen with the engine's
+  preview frames of it over the sketch, as the lock screen preview does after a wake; the person
+  selects, moves and sizes the parts there.
+- **Instances.** The first of a part is always there, named by the part's `id`. A part with a `max`
+  above 1 offers **Add** on that page; each one added is named `<id>-2`, `<id>-3` and so on, and can
+  be removed again. The first cannot.
+- **A part's own settings.** `<toggle>`, `<number>` and `<choice>` inside `<part>`, written as the
+  plugin's settings are but without `when`, `image` or `<group>`, are settings each instance has
+  apart, shown in its panel; no id `part`, `anchor`, `offset-x`, `offset-y` or `size`. A choice with
+  `unique="yes"` is held by no two instances of the part: the first takes its `default`, one added
+  takes the first value no other holds, and choosing a value another holds gives that one this one's
+  value in exchange. The engine receives each instance's settings in `Command::values` as
+  `<instance>.<setting id>=<value>` ([engine.md](engine.md#values)).
+- Where an instance goes is not one of its settings: it does not come in `Command::values`, and a
+  change to it does not make a new still. A theme keeps it as four values beside the plugin's
+  settings, `<instance>.anchor`, `.offset-x`, `.offset-y` and `.size`: one of nine points of the display,
+  the offsets in percent of the display's width and height from that point to the same point of the
+  box (-100 to 100), and the box's height in percent of the display's height (2 to 200). As with a
+  component's panel, at least a quarter of the box stays on the display each way; unlike one, a box
+  taller or wider than the display is not centred on it, so a character taller than the screen can
+  run off its bottom edge. **Reset** in the part's panel takes all four away, and the engine places
+  it again.
+- Name the sign-in screen's parts after what the person sees, and keep their own settings (a voice,
+  say) among the plugin's settings.
+
+### `<migrate>`
+
+```xml
+<migrate>
+  <key from="volume" to="voice-volume"/>
+</migrate>
+```
+
+`<key from to/>` says that the setting `to` of this version was called `from` before. A theme's
+value under `from` counts for `to`, unless it has a value under `to` too, so an update keeps what the
+person chose. `to` must be a setting of this version.
+
+## The theme it comes with
+
+A plugin may say how its theme looks when it is first installed -- which components, where, in
+which font -- by carrying the files a theme package would, under `theme/`:
+
+```text
+theme/theme.xml                       a theme package's theme.xml
+theme/components/clock.alcomp         each component file it names
+theme/components/date.xml
+```
+
+- `theme/theme.xml` is written as a theme package's
+  ([theme-package.md](../../animelogon-components/reference/theme-package.md)), with
+  `<wallpaper ref="none" .../>`: the plugin takes the wallpaper's place. It names no music file. Its
+  name is not used; the theme takes the plugin's name.
+- Each component file it names is under `theme/`, as `theme/components/<name>.xml` or
+  `theme/components/<name>.alcomp`; nothing else is under `theme/`. They are listed in `<files>`
+  like every other file. An `.alcomp` is packed by `alc pack`, which writes the `manifest.json` the
+  import requires, as in any theme package.
+- A font value (`<set key="font" value="..."/>`) that is the SHA-256 of a `.ttf`, `.otf` or `.ttc`
+  file the plugin lists names that file, so a plugin can give its components a face it already
+  carries for its engine. On install, AnimeLogon keeps that font in its library, where it stays as
+  any imported font does.
+- If the theme does not read, the plugin is still installed, with the theme it would have had
+  without one (the clock), and the settings app's log says why. `plugin_check` stages the theme as
+  installing the plugin does, and refuses the plugin with the reason.
+
+## Installing, updating and removing
+
+- **Install:** **Settings › Plug-ins › Install a plug-in**, or open the `.alplugin` file
+  (double-click). The settings app checks the archive, shows the warning, then asks for an
+  administrator. The plugin is installed once per `id`.
+- **The theme:** the first install makes a theme for the plugin: the one it comes with
+  ([above](#the-theme-it-comes-with)), or else one with the clock. That theme is the
+  plugin's only one: it cannot be copied or exported, its wallpaper cannot be changed, and no other
+  theme can use the plugin. Its settings, components and name can be changed. Deleting the theme
+  uninstalls the plugin.
+- **Update:** install a newer version of the same `id`, from its file or with **Update from file…**
+  in the plugin's menu. The warning comes again. The theme, its components, its values and its place
+  in the rotation stay as they are. The same version is left as it is, without a prompt; an older
+  one is refused.
+- **Turn off:** the switch beside the plugin in **Settings › Plug-ins** keeps its program from
+  running anywhere: on the lock screen, before it and in the preview. Its theme then shows the
+  still picture with its components, and wakes as any theme does.
+- **Its state:** the list shows the version, author, size, when it was installed, its theme, and
+  how its program last ended on the lock screen. **View log** opens what the engine wrote to its
+  log.
+- **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it.
+
+On disk an installed plugin is `wallpapers\<id>\` in AnimeLogon's library (`%ProgramData%\AnimeLogon`,
+or `<drive>:\AnimeLogon\Library`): `plugin.xml`, `still.bmp`, `wallpaper.ini` (with the SHA-256 of
+`plugin.xml` recorded at install) and the plugin's files. Only administrators can change it.

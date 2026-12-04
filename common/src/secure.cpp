@@ -5,6 +5,7 @@
 
 #include <cwchar>
 
+#include "animelogon/library.h"
 #include "animelogon/paths.h"
 #include "animelogon/text.h"
 
@@ -371,8 +372,19 @@ bool IsTrustedDirectory(const std::wstring &dir, std::wstring *why) {
         return false;
     }
     if (InSandbox(dir)) return true;
-    const std::wstring root = paths::DataDir();
-    if (!paths::IsWithin(dir, root)) return DirectoryHeld(dir, why);
+    std::wstring root = paths::DataDir();
+    if (!paths::IsWithin(dir, root)) {
+        // The library on a drive of its own: the directories in it as below, and what holds it
+        // there (the drive, the directory's identity, the directory above, the root).
+        const std::wstring library = library::Dir();
+        if (!library::Elsewhere() || !paths::IsWithin(dir, library)) return DirectoryHeld(dir, why);
+        std::wstring w;
+        if (!library::Verify(&w)) {
+            *why = L"is in a library that " + w;
+            return false;
+        }
+        root = library;
+    }
     // Inside the data directory every directory above counts too: any of them could
     // otherwise be renamed away and replaced, contents and all.
     for (std::wstring at = dir;; at = ParentOf(at)) {
@@ -413,6 +425,27 @@ bool IsTrusted(const std::wstring &file, std::wstring *why) {
     return ok;
 }
 
+bool RootIsOpen(const std::wstring &root, std::wstring *who) {
+    HANDLE h = OpenToLook(root, true);
+    if (h == INVALID_HANDLE_VALUE) {
+        *who = L"anyone (the root cannot be opened: " + std::to_wstring(GetLastError()) + L")";
+        return true;
+    }
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const DWORD e = GetSecurityInfo(h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &sd);
+    CloseHandle(h);
+    if (e != ERROR_SUCCESS) {
+        *who = L"anyone (its security is unreadable: " + std::to_wstring(e) + L")";
+        return true;
+    }
+    // Adding files and folders to a root is ordinary (Authenticated Users may, on a drive Windows
+    // formatted); deleting a child or taking over the root is what would let a directory in it go.
+    const bool open = GrantsOutside(dacl, FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | GENERIC_ALL, who);
+    LocalFree(sd);
+    return open;
+}
+
 bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why) {
     HANDLE f = OpenToLook(file, false);
     if (f == INVALID_HANDLE_VALUE) {
@@ -428,6 +461,22 @@ bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why) {
     else ok = OwnedByAdmins(f, why);
     CloseHandle(f);
     return ok;
+}
+
+std::wstring ProcessUser(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return {};
+    std::vector<uint8_t> info;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    info.resize(size ? size : 1);
+    const bool read = size && GetTokenInformation(token, TokenUser, info.data(), size, &size);
+    CloseHandle(token);
+    LPWSTR text = nullptr;
+    if (!read || !ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER *>(info.data())->User.Sid, &text)) return {};
+    std::wstring sid = text;
+    LocalFree(text);
+    return sid;
 }
 
 DWORD GrantUsersWrite(const std::wstring &file) {
@@ -462,10 +511,10 @@ DWORD GrantUsersWrite(const std::wstring &file) {
     return e;
 }
 
-DWORD SecureDirectory(const std::wstring &dir) {
+DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl) {
     Privileges priv;
-    const Descriptor sd(kDirSddl);
-    if (!sd.get()) return ERROR_INVALID_SECURITY_DESCR;
+    const Descriptor sd(sddl), take(kDirSddl);
+    if (!sd.get() || !take.get()) return ERROR_INVALID_SECURITY_DESCR;
     const std::wstring parent = ParentOf(dir);
     if (!parent.empty() && GetFileAttributesW(parent.c_str()) == INVALID_FILE_ATTRIBUTES)
         paths::CreateDirectories(parent);
@@ -500,11 +549,12 @@ DWORD SecureDirectory(const std::wstring &dir) {
         }
         // A directory someone else could change is taken back and emptied: whatever is in
         // it was put there by someone who should not have been able to.
+        // What is in it is taken for administrators alone before it goes.
         std::wstring why;
         const bool trusted = HeldByAdmins(d, true, &why);
         DWORD e = Hold(d, sd);
         if (e == ERROR_SUCCESS && !trusted)
-            e = SameObject(d, dir) ? EmptyTree(dir, &sd, 0) : ERROR_CANT_ACCESS_FILE;
+            e = SameObject(d, dir) ? EmptyTree(dir, &take, 0) : ERROR_CANT_ACCESS_FILE;
         CloseHandle(d);
         return e;
     }

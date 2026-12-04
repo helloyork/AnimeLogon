@@ -3,15 +3,20 @@
 #include <algorithm>
 #include <cstring>
 
+#include "animelogon/alc.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/manifest.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
-#include "animelogon/scene.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/websettings.h"
 
 namespace animelogon::package {
 
 static_assert(kMaxPictureBytes == image::kMaxSourceBytes, "a packed picture must be one the importer accepts");
 static_assert(kMaxXmlBytes == theme::kMaxBytes, "a packed theme.xml must be one the parser accepts");
+static_assert(kMaxGreetingSounds == kGreetingSoundsMax, "a package carries as many greeting sounds as a greeting plays from");
 
 namespace {
 
@@ -24,8 +29,8 @@ constexpr size_t kLocalBytes = 30;
 constexpr size_t kCentralBytes = 46;
 constexpr size_t kEndBytes = 22;
 constexpr size_t kZip64LocatorBytes = 20;
-// Sixteen entries with whitelisted names need a few kilobytes; this leaves room for the
-// extra fields zip tools add, and no more.
+// A theme package's entries, with whitelisted names, need a few kilobytes; this leaves room for
+// the extra fields zip tools add, and no more.
 constexpr uint32_t kMaxCentralDirectory = 64 * 1024;
 
 constexpr uint16_t kFlagEncrypted = 0x0001;
@@ -104,8 +109,12 @@ const wchar_t *NameProblem(std::string_view name) {
     if (name.front() == '/' || (name.size() >= 2 && name[1] == ':')) return L" is an absolute path";
     for (size_t start = 0;;) {
         const size_t end = name.find('/', start);
-        if (name.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start) == "..")
-            return L" climbs out of the archive with \"..\"";
+        const std::string_view part = name.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        if (part == "..") return L" climbs out of the archive with \"..\"";
+        // Windows 10 opens the device for a file so named (con, nul.png): refused here, by name,
+        // rather than as a file that cannot be written once unpacking has begun.
+        if (alc::IsDeviceName(std::wstring(part.begin(), part.end())))
+            return L" has a name Windows keeps for a device (con, prn, aux, nul, com1 to com9, lpt1 to lpt9), which no file may have";
         if (end == std::string_view::npos) break;
         start = end + 1;
     }
@@ -142,12 +151,29 @@ std::string_view ExtensionOf(std::string_view name) {
 
 uint64_t CapFor(Kind kind, std::string_view extension) {
     switch (kind) {
-    case Kind::Theme:
-    case Kind::Scene:
-    case Kind::Component: return kMaxXmlBytes;
+    case Kind::Theme: return kMaxXmlBytes;
+    case Kind::Component: return extension == "alcomp" ? kMaxPackedComponentBytes : kMaxXmlBytes;
+    case Kind::Scene: return scenegraph::kMaxTextBytes;
     case Kind::Preview: return kMaxPreviewBytes;
-    case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
-    case Kind::Asset: return extension == "hlsl" ? scene::kMaxShaderBytes : extension == "json" ? scene::kMaxLottieBytes : extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::Music: return kMaxMusicBytes;
+    case Kind::Greeting: return kMaxGreetingBytes;
+    case Kind::Font: return files::kMaxFontBytes;
+    case Kind::Picture: return kMaxPictureBytes;
+    case Kind::Alc: return alc::kMaxBytes;
+    case Kind::Part: return extension == "lua" ? kMaxLuaBytes : extension == "alc" ? alc::kMaxBytes : kMaxPartBytes;
+    case Kind::Manifest: return manifest::kMaxBytes;
+    case Kind::Asset:
+        if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
+        if (extension == "json") return scenegraph::kMaxLottieBytes;
+        if (extension == "tex") return scenegraph::kMaxTextureBytes;
+        if (extension == "wav" || extension == "mp3" || extension == "m4a" || extension == "flac") return scenegraph::kMaxSoundBytes;
+        return extension == "mp4" || extension == "mov" || extension == "mkv" || extension == "webm" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::PluginManifest: return kMaxPluginManifestBytes;
+    case Kind::PluginSignature: return kPluginSignatureBytes;
+    case Kind::PluginFile: return kMaxPluginFileBytes;
+    case Kind::WebPak: return kMaxArchiveBytes;
+    case Kind::WebSettings: return websettings::kMaxBytes;
     }
     return 0;
 }
@@ -158,15 +184,38 @@ int Rank(Kind kind) {
     case Kind::Wallpaper: return 1;
     case Kind::Component: return 2;
     case Kind::Preview: return 3;
+    case Kind::Music: return 4;
+    case Kind::Font: return 5;
+    case Kind::Picture: return 6;
+    case Kind::Greeting: return 7;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
+    case Kind::Alc: return 0;
+    case Kind::Manifest: return 0;
+    case Kind::Part: return 1;
+    case Kind::PluginManifest: return 0;
+    case Kind::PluginSignature: return 1;
+    case Kind::PluginFile: return 2;
+    case Kind::WebPak: return 0;
+    case Kind::WebSettings: return 1;
     }
     return 4;
 }
 
-// Checks one name against everything before it, then against the list; both the reader
-// and the writer go through here.
-bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why) {
+// A name in a plugin archive: plugin.xml, plugin.sig, or one of the files plugin.xml lists, which
+// the plugin's own reader matches against that list. Printable ASCII without spaces, so a name
+// widens to the same path on every machine.
+bool ClassifyPlugin(std::string_view name, Kind *kind) {
+    if (name.empty() || name.size() > 64) return false;
+    for (char c : name)
+        if ((unsigned char)c <= 32 || (unsigned char)c > 126) return false;
+    *kind = name == "plugin.xml" ? Kind::PluginManifest : name == "plugin.sig" ? Kind::PluginSignature : Kind::PluginFile;
+    return true;
+}
+
+// Checks one name as a path in itself and against everything before it, which every archive asks of
+// its names.
+bool AdmitPath(std::string_view name, const std::vector<std::string> &earlier, std::wstring *why) {
     if (const wchar_t *p = NameProblem(name)) {
         *why = Shown(name) + p;
         return false;
@@ -177,28 +226,74 @@ bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind 
             return false;
         }
     }
-    if (!Classify(name, kind)) {
-        *why = Shown(name) + L" is not a file a theme package may hold";
+    return true;
+}
+
+// Checks one name as AdmitPath does, then against the list; both the reader and the writer go
+// through here. `plugin` reads it by the plugin archive's rules instead.
+bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why,
+           bool plugin = false) {
+    if (!AdmitPath(name, earlier, why)) return false;
+    if (plugin ? !ClassifyPlugin(name, kind) : !Classify(name, kind)) {
+        *why = Shown(name) + (plugin ? L" is not a name a plugin package may use" : L" is not a file a theme package may hold");
         return false;
     }
     return true;
 }
 
-bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why) {
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0;
+bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = false) {
+    if (plugin) {
+        const auto count = [&](Kind k) { return (size_t)std::count(kinds.begin(), kinds.end(), k); };
+        if (kinds.size() > kMaxPluginEntries) *why = Format(L"has %zu entries, more than %zu", kinds.size(), kMaxPluginEntries);
+        else if (count(Kind::PluginManifest) != 1) *why = L"has no plugin.xml";
+        else if (count(Kind::PluginSignature) > 1) *why = L"has more than one plugin.sig";
+        else return true;
+        return false;
+    }
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0,
+           pictures = 0, greetings = 0;
     for (Kind k : kinds) {
+        pictures += k == Kind::Picture;
+        greetings += k == Kind::Greeting;
+        alcs += k == Kind::Alc;
+        manifests += k == Kind::Manifest;
+        parts += k == Kind::Part;
         themes += k == Kind::Theme;
         wallpapers += k == Kind::Wallpaper;
         components += k == Kind::Component;
         scenes += k == Kind::Scene;
         assets += k == Kind::Asset;
+        music += k == Kind::Music;
+        fonts += k == Kind::Font;
     }
-    if (scenes == 1 && themes == 0 && components == 0) return true;
+    const size_t webPaks = (size_t)std::count(kinds.begin(), kinds.end(), Kind::WebPak);
+    const size_t webSettings = (size_t)std::count(kinds.begin(), kinds.end(), Kind::WebSettings);
+    if (webPaks || webSettings) {
+        if (webPaks == 1 && webSettings == 1 && kinds.size() == 2) return true;
+        *why = L"a web wallpaper archive holds only web.pak and settings.xml";
+        return false;
+    }
+    if (alcs || parts || manifests) {
+        const size_t previews = (size_t)std::count(kinds.begin(), kinds.end(), Kind::Preview);
+        if (alcs == 1 && previews <= 1 && manifests <= 1 && alcs + parts + previews + manifests == kinds.size() &&
+            kinds.size() <= kMaxComponentEntries)
+            return true;
+        *why = alcs != 1 ? L"component files require one component.alc"
+               : kinds.size() > kMaxComponentEntries ? Format(L"has %zu entries, more than %zu", kinds.size(), kMaxComponentEntries)
+                                                     : L"a component archive holds only component.alc, the .alc files it imports, assets/, lib/, "
+                                                       L"manifest.json and preview.png";
+        return false;
+    }
+    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0 && pictures == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
     else if (wallpapers > 1) *why = L"has more than one wallpaper";
+    else if (music > 1) *why = L"has more than one music file";
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
+    else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
+    else if (pictures > kMaxPictures) *why = Format(L"has %zu pictures, more than %zu", pictures, kMaxPictures);
+    else if (greetings > kMaxGreetingSounds) *why = Format(L"has %zu greeting sounds, more than %zu", greetings, kMaxGreetingSounds);
     else return true;
     return false;
 }
@@ -208,7 +303,7 @@ Entry Describe(std::string_view name, Kind kind) {
     e.name = name;
     e.kind = kind;
     e.extension = ExtensionOf(name);
-    if (kind == Kind::Component) e.component = name.substr(11, name.size() - 11 - 4);  // components/<name>.xml
+    if (kind == Kind::Component) e.component = name.substr(11, name.rfind('.') - 11);  // components/<name>.xml or .alcomp
     return e;
 }
 
@@ -310,12 +405,17 @@ private:
     HANDLE file_;
 };
 
+// Which names the writer takes: a theme package's (and the other kinds the list allows), a plugin
+// archive's, or any name that is a plain relative path (WriteLoose).
+enum class Rules { Package, Plugin, Loose };
+
 struct Planned {
     const Item *item;
     Kind kind;
+    uint64_t cap;  // the most bytes the entry may have
 };
 
-bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why) {
+bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why, Rules rules) {
     if (items.size() > kMaxSceneEntries) {
         *why = Format(L"has %zu entries, more than %zu", items.size(), kMaxSceneEntries);
         return false;
@@ -323,13 +423,22 @@ bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstri
     std::vector<std::string> names;
     std::vector<Kind> kinds;
     for (const Item &item : items) {
+        if (rules == Rules::Loose) {
+            // Any file, as large as the archive allows; the kind is not used.
+            if (!AdmitPath(item.name, names, why)) return false;
+            names.push_back(item.name);
+            plan->push_back({&item, Kind::PluginFile, kMaxArchiveBytes});
+            continue;
+        }
         Kind kind = Kind::Theme;
-        if (!Admit(item.name, names, &kind, why)) return false;
+        if (!Admit(item.name, names, &kind, why, rules == Rules::Plugin)) return false;
         names.push_back(item.name);
         kinds.push_back(kind);
-        plan->push_back({&item, kind});
+        plan->push_back({&item, kind, CapFor(kind, ExtensionOf(item.name))});
     }
-    if (!CountsFit(kinds, why)) return false;
+    // Loose entries stay in the order given.
+    if (rules == Rules::Loose) return true;
+    if (!CountsFit(kinds, why, rules == Rules::Plugin)) return false;
     std::sort(plan->begin(), plan->end(), [](const Planned &a, const Planned &b) {
         return Rank(a.kind) != Rank(b.kind) ? Rank(a.kind) < Rank(b.kind) : a.item->name < b.item->name;
     });
@@ -341,7 +450,7 @@ bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstri
 bool WriteEntry(const Planned &p, Sink &sink, uint32_t *crcOut, uint32_t *sizeOut, std::wstring *why) {
     const Item &item = *p.item;
     const std::wstring who = Shown(item.name);
-    const uint64_t cap = CapFor(p.kind, ExtensionOf(item.name));
+    const uint64_t cap = p.cap;
     HANDLE source = INVALID_HANDLE_VALUE;
     uint64_t size = item.bytes.size();
     if (!item.file.empty()) {
@@ -409,9 +518,9 @@ bool WriteEntry(const Planned &p, Sink &sink, uint32_t *crcOut, uint32_t *sizeOu
     return ok;
 }
 
-bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why) {
+bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why, Rules rules = Rules::Package) {
     std::vector<Planned> plan;
-    if (!Plan(items, &plan, why)) return false;
+    if (!Plan(items, &plan, why, rules)) return false;
     std::vector<uint8_t> directory;
     for (const Planned &p : plan) {
         const uint32_t offset = (uint32_t)sink.Size();
@@ -442,25 +551,77 @@ bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why)
 
 }  // namespace
 
+// lib/<name>.lua: a module a component's scripts require.
+bool IsModuleName(const std::wstring &name) {
+    if (name.size() < 9 || name.compare(0, 4, L"lib/") != 0 || name.compare(name.size() - 4, 4, L".lua") != 0) return false;
+    const std::wstring stem = name.substr(4, name.size() - 8);
+    if (stem.empty() || stem.size() > 32) return false;
+    for (wchar_t c : stem)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
+    return true;
+}
+
+// What a scene package may carry besides scene.xml: pictures (or textures exported from the
+// library), Lottie files, shader sources, one video and sounds.
+bool IsSceneFile(std::string_view extension) {
+    std::string e(extension);
+    for (char &c : e) c = (char)tolower((unsigned char)c);
+    for (const char *ok : {"png", "jpg", "jpeg", "tex", "json", "hlsl", "mp4", "mov", "mkv", "webm", "wav", "mp3", "m4a", "flac"})
+        if (e == ok) return true;
+    return false;
+}
+
 bool Classify(std::string_view name, Kind *kind) {
     // Every allowed name is printable ASCII, so widening byte by byte is exact, and the
     // wallpaper and component names are checked by the same functions that check theme.xml's
     // refs: an entry is allowed exactly when a package theme could name it.
-    if (name.empty() || name.size() > 64) return false;
+    if (name.empty() || name.size() > 200) return false;
     for (char c : name)
         if ((unsigned char)c < 32 || (unsigned char)c > 126) return false;
     const std::wstring wide(name.begin(), name.end());
     Kind k = Kind::Theme;
-    if (wide == L"theme.xml") k = Kind::Theme;
+    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64 but fonts' and pictures'
+    else if (IsFontEntry(name)) k = Kind::Font;
+    else if (IsPictureEntry(name)) k = Kind::Picture;
+    else if (name.size() > 64) return false;
+    else if (wide == L"component.alc") k = Kind::Alc;
+    else if (wide == L"manifest.json") k = Kind::Manifest;
+    else if (alc::IsImportName(wide)) k = Kind::Part;
+    else if (IsModuleName(wide)) k = Kind::Part;
+    else if (wide == L"theme.xml") k = Kind::Theme;
     else if (wide == L"scene.xml") k = Kind::Scene;
+    else if (wide == L"web.pak") k = Kind::WebPak;
+    else if (wide == L"settings.xml") k = Kind::WebSettings;
     else if (theme::IsPackageWallpaperRef(wide)) k = Kind::Wallpaper;
     else if (wide == L"preview.png") k = Kind::Preview;
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;
-    else if (scene::IsAssetName(wide) && (ExtensionOf(name) == "hlsl" || ExtensionOf(name) == "json" ||
-        ExtensionOf(name) == "bmp" || ExtensionOf(name) == "png" || ExtensionOf(name) == "jpg" ||
-        ExtensionOf(name) == "webp" || ExtensionOf(name) == "mp4")) k = Kind::Asset;
+    else if (theme::IsPackageMusicRef(wide)) k = Kind::Music;
+    else if (theme::IsPackageGreetingRef(wide)) k = Kind::Greeting;
+    else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
     if (kind) *kind = k;
+    return true;
+}
+
+bool IsFontEntry(std::string_view name, std::wstring *id, std::wstring *format) {
+    constexpr std::string_view kDir = "fonts/";
+    if (name.size() != kDir.size() + 64 + 4 || name.substr(0, kDir.size()) != kDir) return false;
+    const std::wstring hex(name.begin() + kDir.size(), name.begin() + kDir.size() + 64);
+    const std::string_view extension = name.substr(kDir.size() + 64);
+    if (!files::IsFileId(hex) || (extension != ".ttf" && extension != ".otf" && extension != ".ttc")) return false;
+    if (id) *id = hex;
+    if (format) *format = std::wstring(extension.begin() + 1, extension.end());
+    return true;
+}
+
+bool IsPictureEntry(std::string_view name, std::wstring *id) {
+    constexpr std::string_view kDir = "pictures/", kExtension = ".png";
+    if (name.size() != kDir.size() + 64 + kExtension.size() || name.substr(0, kDir.size()) != kDir ||
+        name.substr(kDir.size() + 64) != kExtension)
+        return false;
+    const std::wstring hex(name.begin() + kDir.size(), name.begin() + kDir.size() + 64);
+    if (!files::IsFileId(hex)) return false;
+    if (id) *id = hex;
     return true;
 }
 
@@ -489,6 +650,26 @@ void Reader::Close() {
 }
 
 bool Reader::Open(const std::wstring &path, std::wstring *why) {
+    plugin_ = false;
+    return OpenFile(path, why);
+}
+
+bool Reader::OpenPlugin(const std::wstring &path, std::wstring *why) {
+    plugin_ = true;
+    return OpenFile(path, why);
+}
+
+bool Reader::OpenBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+    plugin_ = false;
+    return OpenMemory(std::move(bytes), why);
+}
+
+bool Reader::OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+    plugin_ = true;
+    return OpenMemory(std::move(bytes), why);
+}
+
+bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
     Close();
     compressed_ = false;
     std::wstring local;
@@ -514,7 +695,7 @@ bool Reader::Open(const std::wstring &path, std::wstring *why) {
     return true;
 }
 
-bool Reader::OpenBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+bool Reader::OpenMemory(std::vector<uint8_t> bytes, std::wstring *why) {
     Close();
     std::wstring local;
     if (!why) why = &local;
@@ -674,7 +855,7 @@ bool Reader::Check(std::wstring *why) {
             return false;
         }
         Kind kind = Kind::Theme;
-        if (!Admit(name, names, &kind, why)) return false;
+        if (!Admit(name, names, &kind, why, plugin_)) return false;
         if (const wchar_t *p = AttributeProblem(external)) {
             *why = who + p;
             return false;
@@ -696,7 +877,7 @@ bool Reader::Check(std::wstring *why) {
         *why = L"has a damaged central directory";
         return false;
     }
-    if (!CountsFit(kinds, why)) return false;
+    if (!CountsFit(kinds, why, plugin_)) return false;
 
     // Each local header must agree with the directory, and the entries, directory and end
     // record must cover the file exactly.
@@ -806,6 +987,33 @@ const Entry *Reader::Wallpaper() const {
     return nullptr;
 }
 
+std::vector<const Entry *> Reader::Fonts() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Font) out.push_back(&e);
+    return out;
+}
+
+std::vector<const Entry *> Reader::Pictures() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Picture) out.push_back(&e);
+    return out;
+}
+
+std::vector<const Entry *> Reader::Greetings() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Greeting) out.push_back(&e);
+    return out;
+}
+
+const Entry *Reader::Music() const {
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Music) return &e;
+    return nullptr;
+}
+
 bool Reader::Read(const Entry &entry, size_t limit, std::vector<uint8_t> *bytes, std::wstring *why) const {
     std::wstring local;
     if (!why) why = &local;
@@ -860,7 +1068,9 @@ bool Reader::Extract(const Entry &entry, const std::wstring &file, std::wstring 
     return ok;
 }
 
-bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+namespace {
+
+bool WriteFileAs(const std::vector<Item> &items, const std::wstring &path, std::wstring *why, Rules rules) {
     std::wstring local;
     if (!why) why = &local;
     std::wstring staging;
@@ -875,7 +1085,7 @@ bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstrin
         return false;
     }
     FileSink sink(h);
-    bool ok = WriteArchive(items, sink, why);
+    bool ok = WriteArchive(items, sink, why, rules);
     if (ok && !FlushFileBuffers(h)) {
         *why = Format(L"%s could not be written (%lu)", staging.c_str(), GetLastError());
         ok = false;
@@ -889,13 +1099,35 @@ bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstrin
     return ok;
 }
 
-bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+bool WriteMemoryAs(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why, Rules rules) {
     std::wstring local;
     if (!why) why = &local;
     MemorySink sink(out);
-    if (WriteArchive(items, sink, why)) return true;
+    if (WriteArchive(items, sink, why, rules)) return true;
     out->clear();
     return false;
+}
+
+}  // namespace
+
+bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+    return WriteFileAs(items, path, why, Rules::Package);
+}
+
+bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    return WriteMemoryAs(items, out, why, Rules::Package);
+}
+
+bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    return WriteMemoryAs(items, out, why, Rules::Plugin);
+}
+
+bool WriteLoose(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+    return WriteFileAs(items, path, why, Rules::Loose);
+}
+
+bool WriteLooseToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    return WriteMemoryAs(items, out, why, Rules::Loose);
 }
 
 }  // namespace animelogon::package

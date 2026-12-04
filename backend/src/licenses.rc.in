@@ -1,0 +1,2 @@
+// Redistributed notices travel inside the backend binary too.
+901 RCDATA "@PROJECT_SOURCE_DIR@/vendor/lua/LICENSE"

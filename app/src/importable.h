@@ -23,6 +23,9 @@ inline constexpr const wchar_t *kVideos[] = {L"mp4", L"mkv", L"mov", L"webm", L"
 inline constexpr const wchar_t *kPictures[] = {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif",
                                                L"tif", L"tiff", L"heic", L"heif", L"avif"};
 inline constexpr const wchar_t *kPackages[] = {L"altheme"};
+// A component on its own: a format 1 component.xml, a format 2 component.alc (standing for the folder
+// it is in), or a format 2 component packed for sharing (.alcomp).
+inline constexpr const wchar_t *kComponents[] = {L"xml", L"alc", L"alcomp"};
 
 // A list of types as a file dialog's patterns: *.mp4;*.mkv;...
 template <size_t N>
@@ -72,6 +75,9 @@ inline std::vector<Filter> ThemeFilters(Kind kind) {
                 {"filter.all", L"*.*"}};
     }
 }
+
+// The file dialog's types for importing a component.
+inline std::vector<Filter> ComponentFilters() { return {{"filter.components", Patterns(kComponents)}, {"filter.all", L"*.*"}}; }
 
 // The file dialog's types for a theme's own wallpaper, a picture or a video.
 inline std::vector<Filter> WallpaperFilters() {

@@ -24,6 +24,7 @@ Session ReadSession(DWORD session) {
     DWORD n = 0;
     if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSUserName, &user, &n)) {
         s.signedIn = user && user[0];
+        if (s.signedIn) s.user = user;
         WTSFreeMemory(user);
     }
     LPWSTR raw = nullptr;
@@ -101,6 +102,23 @@ bool CredentialMonitor(RECT *monitor, const wchar_t **why) {
     if (choice.display < 0) return false;
     *monitor = displays.first[(size_t)choice.display];
     return true;
+}
+
+HWND LogonWindow() {
+    for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(w)) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!p) continue;
+        wchar_t image[MAX_PATH] = L"";
+        DWORD n = ARRAYSIZE(image);
+        const bool ok = QueryFullProcessImageNameW(p, 0, image, &n) != FALSE;
+        CloseHandle(p);
+        const wchar_t *name = wcsrchr(image, L'\\');
+        if (ok && name && _wcsicmp(name + 1, L"LogonUI.exe") == 0) return w;
+    }
+    return nullptr;
 }
 
 bool ShutdownUnderway() {

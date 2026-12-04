@@ -3,7 +3,7 @@
 // anchor (one of nine points of their display), a margin from the display's edges, and an offset
 // in percent of the display.
 import { pv } from '../preview';
-import { instOf } from '../store';
+import { instOf, stackIndex } from '../store';
 import type { Adjustment, Bound } from '../types';
 
 export const ANCHORS = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
@@ -30,6 +30,24 @@ export function adjustment(instId: string | null, key: string): Adjustment | nul
   return null;
 }
 export const valueOf = (instId: string | null, key: string) => adjustment(instId, key)?.value ?? '';
+
+// Whether `pk` is a plugin's part its program still places itself (types.ts Part.auto).
+export const placedByProgram = (instId: string | null, pk: string) =>
+  instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.auto;
+// What a part placed by its program says once it is moved or sized: all of its placement at once,
+// as it stands -- the anchor it is held by, its offsets read off where it is, its height -- under
+// what the move itself sets. A part is placed by the theme only with all four (app/src/library.cpp).
+export function wholePlacement(instId: string, pk: string, g: Geometry, set: Record<string, string>): Record<string, string> {
+  if (!placedByProgram(instId, pk)) return set;
+  const shown = shownOffset(g);
+  return {
+    [pk + '.anchor']: ANCHORS[g.row * 3 + g.col],
+    [pk + '.offset-x']: String(clamp(roundTo(shown.ox, 0.1), -100, 100)),
+    [pk + '.offset-y']: String(clamp(roundTo(shown.oy, 0.1), -100, 100)),
+    [pk + '.size']: String(clamp(roundTo((g.r.height / g.H) * 100, 0.5), 2, 200)),
+    ...set,
+  };
+}
 
 // Spanning with components on every display, an instance is drawn once per display: the marks
 // follow the copy last clicked.
@@ -59,7 +77,11 @@ export interface Geometry {
   M: number;        // the margin, in stage pixels
   col: number;      // the anchor's column and row
   row: number;
-  r: Rect;          // the panel
+  r: Rect;          // the panel: all it covers, turned or not
+  // A turned panel's box as if it were not turned, which it is turned `turn` degrees clockwise about
+  // the middle of (Bound.frame, rotate); `r` itself, and 0, for one not turned. The middle is r's too.
+  fr: Rect;
+  turn: number;
   ox: number;       // its offsets, in percent
   oy: number;
   bx: number;       // the anchor point
@@ -68,18 +90,36 @@ export interface Geometry {
   ry: number;
   hx: number[];     // the points it would be held by at each column and row
   hy: number[];
+  // A plugin's part (types.ts Part.page) rather than a panel: a character taller than the display
+  // and running off its bottom edge is what one is made for, so it is not centred on the display
+  // when it is larger, it may be sized past it, and its offsets go to ±100 (plugin.h).
+  part: boolean;
 }
+
+// How far a box's offsets go, in percent: a panel's ±50, a plugin's part's ±100.
+export const offsetLimit = (g: Geometry) => (g.part ? 100 : 50);
 
 export function geometry(instId: string, pk: string, k: number, stage: { width: number; height: number }, screen: number): Geometry | null {
   const b = boundOf(instId, pk, screen);
   if (!b || !instOf(instId)) return null;
   const f = frameOf(b, k, stage), r = rectOf(b, k), W = f.width, H = f.height;
-  const idx = Math.max(0, ANCHORS.indexOf(valueOf(instId, pk + '.anchor'))), col = idx % 3, row = Math.floor(idx / 3);
+  const turn = b.rotate && b.frame ? b.rotate : 0;
+  const fr = turn ? rectOf({ left: b.frame![0], top: b.frame![1], right: b.frame![2], bottom: b.frame![3] }, k) : r;
+  const anchor = valueOf(instId, pk + '.anchor');
+  let idx = Math.max(0, ANCHORS.indexOf(anchor));
+  // A plugin's part its program places itself has no anchor yet: it is held by the one nearest its
+  // middle, as a drag would put it, and its offsets are read off where it is (shownOffset).
+  if (instId === 'wallpaper' && anchor === '') {
+    const fx = r.left + r.width / 2 - f.left, fy = r.top + r.height / 2 - f.top;
+    idx = (fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2) * 3 + (fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2);
+  }
+  const col = idx % 3, row = Math.floor(idx / 3);
+  const part = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
   const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
   const hx = b.hold ? b.hold.slice(0, 3).map(v => v * k) : [r.left, r.left + r.width / 2, r.left + r.width];
   const hy = b.hold ? b.hold.slice(3, 6).map(v => v * k) : [r.top, r.top + r.height / 2, r.top + r.height];
   return {
-    f, W, H, M, col, row, r, hx, hy,
+    f, W, H, M, col, row, r, fr, turn, hx, hy, part,
     ox: +valueOf(instId, pk + '.offset-x') || 0,
     oy: +valueOf(instId, pk + '.offset-y') || 0,
     bx: f.left + [M, W / 2, W - M][col],
@@ -100,9 +140,10 @@ export const STAYS_ON = 0.25;
 
 // Where the near edge (left or top) of a box `size` long may lie on a display that starts at
 // `start` and is `length` long: from three quarters of the box before the start to a quarter of
-// it before the end. A box at least as long as the display is centred on it.
-export function edgeRange(size: number, start: number, length: number): [number, number] {
-  if (size >= length) {
+// it before the end. A box at least as long as the display is centred on it, unless `centres` is
+// false (a plugin's part: Geometry.part).
+export function edgeRange(size: number, start: number, length: number, centres = true): [number, number] {
+  if (centres && size >= length) {
     const mid = start + (length - size) / 2;
     return [mid, mid];
   }
@@ -123,14 +164,14 @@ export function offsetLimits(g: Geometry, col = g.col, row = g.row) {
   const { f, W, H, r } = g;
   const bx = anchorX(g, col), by = anchorY(g, row);
   // Where the box's left and top edges may go, and how far each is from the point it is held by.
-  const [l0, l1] = edgeRange(r.width, f.left, W), [t0, t1] = edgeRange(r.height, f.top, H);
-  const left = g.hx[col] - r.left, above = g.hy[row] - r.top;
+  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
+  const left = g.hx[col] - r.left, above = g.hy[row] - r.top, n = offsetLimit(g);
   const span = (lo: number, hi: number): [number, number] => {
     if (hi - lo < 1e-9) {
-      const mid = clamp(roundTo(lo, 0.1), -50, 50);  // larger than the display: centred
+      const mid = clamp(roundTo(lo, 0.1), -n, n);  // larger than the display: centred
       return [mid, mid];
     }
-    const a = clamp(Math.ceil(lo * 10 - 1e-6) / 10, -50, 50), b = clamp(Math.floor(hi * 10 + 1e-6) / 10, -50, 50);
+    const a = clamp(Math.ceil(lo * 10 - 1e-6) / 10, -n, n), b = clamp(Math.floor(hi * 10 + 1e-6) / 10, -n, n);
     return [a, Math.max(a, b)];
   };
   const [x0, x1] = span(((l0 + left - bx) / W) * 100, ((l1 + left - bx) / W) * 100);
@@ -168,7 +209,7 @@ const SNAP = 6;  // how near, in stage pixels, a panel has to come to a line to 
 // another panel's.
 export function placeDragged(g: Geometry, dx: number, dy: number, opt: { free?: boolean; others?: Rect[] } = {}) {
   const { f, W, H, r } = g;
-  const [l0, l1] = edgeRange(r.width, f.left, W), [t0, t1] = edgeRange(r.height, f.top, H);
+  const [l0, l1] = edgeRange(r.width, f.left, W, !g.part), [t0, t1] = edgeRange(r.height, f.top, H, !g.part);
   const keepX = (d: number) => clamp(d, l0 - r.left, l1 - r.left);
   const keepY = (d: number) => clamp(d, t0 - r.top, t1 - r.top);
   dx = keepX(dx);
@@ -241,8 +282,8 @@ export function centreOf(g: Geometry) {
     const lo = ((e0 + before - start) / size) * 100, hi = ((e1 + before - start) / size) * 100;
     return [Math.ceil(lo * 10 - 1e-6) / 10, Math.floor(hi * 10 + 1e-6) / 10];
   };
-  const [x0, x1] = span(edgeRange(r.width, f.left, W), g.hx[1] - r.left, f.left, W);
-  const [y0, y1] = span(edgeRange(r.height, f.top, H), g.hy[1] - r.top, f.top, H);
+  const [x0, x1] = span(edgeRange(r.width, f.left, W, !g.part), g.hx[1] - r.left, f.left, W);
+  const [y0, y1] = span(edgeRange(r.height, f.top, H, !g.part), g.hy[1] - r.top, f.top, H);
   return { x: roundTo(((m.x - f.left) / W) * 100, 0.1), y: roundTo(((m.y - f.top) / H) * 100, 0.1), x0, x1, y0, y1 };
 }
 // Where the middle is after the panel has been moved by (dx, dy), or scaled about a point.
@@ -260,59 +301,78 @@ export function placeCentre(g: Geometry, x: number | null, y: number | null) {
   return placeDragged(g, dx, dy, { free: true });
 }
 
-// A panel resized from a corner of its box grows away from the opposite corner, which stays where
-// it is. The native side scales a panel about the point it is held by, so the offsets move that
-// point to where scaling about the corner takes it.
-export function fixedCorner(g: Geometry, handle: string) {
-  const { r } = g;
-  return { x: handle.includes('w') ? r.left + r.width : r.left, y: handle.includes('n') ? r.top + r.height : r.top };
+// A point turned `deg` degrees clockwise about (cx, cy), on the stage, whose y runs down.
+export function turnPoint(x: number, y: number, cx: number, cy: number, deg: number) {
+  if (!deg) return { x, y };
+  const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return { x: cx + (x - cx) * c - (y - cy) * s, y: cy + (x - cx) * s + (y - cy) * c };
 }
-// The smallest and largest scales about that corner that keep a quarter of the box on its display
-// in each direction (edgeRange), and the box shorter than the display, which would centre it. The
-// corner itself may be past an edge: shrinking towards it could then take the box off the display.
+// Where a corner of a panel's box ('nw', 'ne', 'sw', 'se') is on the stage, turned as the panel is.
+export function cornerOf(g: Geometry, name: string) {
+  const { fr } = g;
+  return turnPoint(name.includes('w') ? fr.left : fr.left + fr.width, name.includes('n') ? fr.top : fr.top + fr.height,
+    fr.left + fr.width / 2, fr.top + fr.height / 2, g.turn);
+}
+// A panel resized from a corner of its box grows away from the opposite corner, which stays where
+// it is -- turned with the panel, where it is turned. The native side scales a panel about the point
+// it is held by, so the offsets move that point to where scaling about the corner takes it.
+export function fixedCorner(g: Geometry, handle: string) {
+  return cornerOf(g, (handle.includes('n') ? 's' : 'n') + (handle.includes('w') ? 'e' : 'w'));
+}
+// The smallest and largest scales about a point `o` that keep a quarter of all the panel covers on
+// its display in each direction (edgeRange), and it shorter than the display, which would centre it.
+// The point itself may be past an edge: shrinking towards it could then take the box off the display.
 export function scaleRange(g: Geometry, o: { x: number; y: number }): [number, number] {
   const { f, W, H, r } = g;
   let least = 0, most = Infinity;
-  // Along one direction: the box runs from the fixed `at` to `far`, `start` and `length` the display.
-  const along = (at: number, far: number, start: number, length: number) => {
-    const n = Math.abs(far - at);
-    if (!n) return;
-    most = Math.min(most, length / n);
-    if (far > at) {
-      // Its near edge stays at `at`; its far end grows towards and past the display's end.
-      most = Math.min(most, (start + length - at) / (STAYS_ON * n));
-      if (at < start) least = Math.max(least, (start - at) / ((1 - STAYS_ON) * n));
-    } else {
-      // Its near edge moves back from `at`, towards and past the display's start.
-      most = Math.min(most, (at - start) / (STAYS_ON * n));
-      if (at > start + length) least = Math.max(least, (at - start - length) / ((1 - STAYS_ON) * n));
-    }
+  // That c1 * s + c0 stays at or above 0.
+  const keep = (c1: number, c0: number) => {
+    if (c1 > 0) least = Math.max(least, -c0 / c1);
+    else if (c1 < 0) most = Math.min(most, -c0 / c1);
   };
-  along(o.x, o.x === r.left ? r.left + r.width : r.left, f.left, W);
-  along(o.y, o.y === r.top ? r.top + r.height : r.top, f.top, H);
+  // Along one direction: what it covers runs from `lo`, `n` long, and is scaled about `at`, so its
+  // near edge goes to at + (lo - at) * s; `start` and `length` are the display's.
+  const along = (lo: number, n: number, at: number, start: number, length: number) => {
+    if (!n) return;
+    if (!g.part) most = Math.min(most, length / n);
+    keep(lo - at + (1 - STAYS_ON) * n, at - start);  // a quarter of it past the display's start
+    keep(-(lo - at + STAYS_ON * n), start + length - at);  // and before its end
+  };
+  along(r.left, r.width, o.x, f.left, W);
+  along(r.top, r.height, o.y, f.top, H);
   return [least, most];
 }
 export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, scale: number) {
   const shown = shownOffset(g);
   const hx = o.x + (g.rx - o.x) * scale, hy = o.y + (g.ry - o.y) * scale;
-  return { ox: clamp(roundTo(shown.ox + ((hx - g.rx) / g.W) * 100, 0.1), -50, 50), oy: clamp(roundTo(shown.oy + ((hy - g.ry) / g.H) * 100, 0.1), -50, 50) };
+  const n = offsetLimit(g);
+  return { ox: clamp(roundTo(shown.ox + ((hx - g.rx) / g.W) * 100, 0.1), -n, n), oy: clamp(roundTo(shown.oy + ((hy - g.ry) / g.H) * 100, 0.1), -n, n) };
 }
 
-// The smallest panel or text under a point of the stage. Bounds are whole boxes, also where a
-// panel hangs past its display's edge; on a wall of displays, the part past the edge is not on
-// the next display, so a point there does not hit it.
-export function hitTest(x: number, y: number, k: number): Bound | null {
+// What is under a point of the stage: of the components there, the one drawn over the others
+// (store.ts stackIndex), and of its panels and texts the smallest; a scene's layers and a plugin's
+// parts, which are drawn under every component, only where no component is, the smallest first.
+// Bounds are whole boxes, also where a panel hangs past its display's edge; on a wall of displays,
+// the part past the edge is not on the next display, so a point there does not hit it.
+export function hitTest(x: number, y: number, k: number, keep: (b: Bound) => boolean = () => true): Bound | null {
   if (!k) return null;
   const px = x / k, py = y / k, pad = 4 / k;
-  let best: Bound | null = null, area = 0;
+  let best: Bound | null = null, area = 0, level = 0;
   for (const b of pv.bounds) {
-    if (px < b.left - pad || px > b.right + pad || py < b.top - pad || py > b.bottom + pad) continue;
+    if (!keep(b)) continue;
+    // A turned panel is under the point only inside its turned box: the point turned back about the
+    // box's middle is inside the box as if it were not turned.
+    const box = b.rotate && b.frame ? { left: b.frame[0], top: b.frame[1], right: b.frame[2], bottom: b.frame[3] } : b;
+    const q = b.rotate && b.frame ? turnPoint(px, py, (box.left + box.right) / 2, (box.top + box.bottom) / 2, -b.rotate) : { x: px, y: py };
+    if (q.x < box.left - pad || q.x > box.right + pad || q.y < box.top - pad || q.y > box.bottom + pad) continue;
     const s = b.instance !== 'wallpaper' && pv.screens.length > 1 ? pv.screens[b.screen] : undefined;
     if (s && (px < s.left || px > s.right || py < s.top || py > s.bottom)) continue;
-    const a = (b.right - b.left) * (b.bottom - b.top);
-    if (!best || a < area) {
+    const a = (box.right - box.left) * (box.bottom - box.top);
+    const l = b.instance === 'wallpaper' ? -1 : stackIndex(b.instance);
+    if (!best || l > level || (l === level && a < area)) {
       best = b;
       area = a;
+      level = l;
     }
   }
   return best;

@@ -1,18 +1,23 @@
 import { Component, useEffect, type ReactNode } from 'react';
-import { FluentProvider, Toast, Toaster, ToastTitle, useId, useToastController } from '@fluentui/react-components';
+import { FluentProvider, Toast, Toaster, ToastFooter, ToastTitle, useId, useToastController } from '@fluentui/react-components';
 import { Dialogs } from './dialogs/Dialogs';
 import { EditorPage } from './editor/EditorPage';
 import { WindowButtons, WindowTitle } from './frame';
 import { LibraryPage } from './library/LibraryPage';
+import { RotationPage } from './library/RotationPage';
 import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
 import { DiscoverPage } from './steam/DiscoverPage';
+import { FeedPage } from './feed/FeedPage';
+import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { send } from './native';
 import { t } from './i18n';
-import { goBack, onToast, setTab, useStore, type Tab } from './store';
+import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
-import { Button, cx, Progress } from './ui/controls';
+import { Button, cx, IconButton, Progress } from './ui/controls';
+import { Settings20Regular } from '@fluentui/react-icons';
+import { UacShield } from './icons';
 
 // Something on the page failed to draw: say so and offer to start the page again, rather than
 // leave the window empty.
@@ -50,9 +55,10 @@ export function App() {
   );
 }
 
-// 发现, the Steam Workshop, only in the Steam edition.
+// The Feed page right of the library, where the components' data is filled in, then the component
+// library; 发现, the Steam Workshop, only in the Steam edition. The settings are the gear at the bar's end.
 const pagesFor = (steam: boolean): [Tab, Parameters<typeof t>[0]][] =>
-  [['mine', 'nav.library'], ...(steam ? [['discover', 'nav.discover']] as [Tab, Parameters<typeof t>[0]][] : []), ['settings', 'nav.settings']];
+  [['mine', 'nav.library'], ['feed', 'nav.feed'], ['components', 'nav.components'], ...(steam ? [['discover', 'nav.discover']] as [Tab, Parameters<typeof t>[0]][] : [])];
 
 // The app bar stays over every page: the library, a theme's own page under it, and the settings.
 // It is also the window's title bar, so it is there from the start and stays when a page fails to
@@ -66,11 +72,27 @@ function AppBar() {
       {!s.setup && (
         <nav className="nav" aria-label={t('nav.label')}>
           {pagesFor(s.env.steam).map(([tab, name]) => (
-            <button key={tab} type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>{t(name)}</button>
+            <button key={tab} type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
+              {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
+              {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
+              {t(name)}
+            </button>
           ))}
         </nav>
       )}
       <BusyBar />
+      {/* A newer version is out: its release page, where a check found it answering just now; with
+          no such place, the settings' About, which says so. */}
+      {!s.setup && s.env.update.state === 'newer' && (
+        <Button size="sm" variant="primary" className="update"
+          onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
+          {t('update.available', { version: s.env.update.version })}
+        </Button>
+      )}
+      {!s.setup && (
+        <IconButton className={cx('gear', s.tab === 'settings' && 'on')} label={t('nav.settings')} icon={<Settings20Regular />}
+          aria-current={s.tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} />
+      )}
       <WindowButtons overLock={!!s.lock} />
     </header>
   );
@@ -103,11 +125,20 @@ function useBack() {
   }, []);
 }
 
+// The page under the app bar.
+function pageOf(s: ReturnType<typeof useStore>) {
+  if (s.tab === 'discover' && s.env.steam) return 'discover';
+  if (s.tab === 'settings') return 'settings';
+  if (s.tab === 'feed') return 'feed';
+  if (s.tab === 'components') return 'components';
+  if (s.tab === 'mine' && s.view === 'rotation') return 'rotation';
+  return s.tab === 'mine' && s.view === 'theme' && !!s.open ? 'theme' : 'library';
+}
+
 function Page() {
-  const s = useStore();
-  const themePage = s.tab === 'mine' && s.view === 'theme' && !!s.open;
-  if (s.tab === 'discover' && s.env.steam) return <DiscoverPage />;
-  return s.tab === 'settings' ? <SettingsPage /> : themePage ? <EditorPage /> : <LibraryPage />;
+  const page = pageOf(useStore());
+  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <EditorPage />
+    : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 
 // An import or an export under way, with Cancel. An export does not say how far it is, so its bar
@@ -126,20 +157,32 @@ function BusyBar() {
   );
 }
 
+// Over the library, above the rotation's bar at the window's foot (56 px).
+let toastSeq = 0;
 function Toasts() {
+  const s = useStore();
+  const docked = !s.setup && !!s.lib && pageOf(s) === 'library';
   const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const { dispatchToast, dismissToast } = useToastController(toasterId);
   useEffect(
     () =>
-      onToast(text =>
+      // One with a button, under its text, stays longer and while the pointer is over it; the
+      // button closes it.
+      onToast((text, action) => {
+        const toastId = action ? `toast-${++toastSeq}` : undefined;
         dispatchToast(
           <Toast className="toast">
             <ToastTitle>{text}</ToastTitle>
+            {action && (
+              <ToastFooter>
+                <button type="button" className="link" onClick={() => { send(action.op); if (toastId) dismissToast(toastId); }}>{action.label}</button>
+              </ToastFooter>
+            )}
           </Toast>,
-          { timeout: 3000 },
-        ),
-      ),
-    [dispatchToast],
+          { timeout: action ? 8000 : 3000, pauseOnHover: !!action, toastId },
+        );
+      }),
+    [dispatchToast, dismissToast],
   );
-  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: 24 }} />;
+  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 80 : 24 }} />;
 }

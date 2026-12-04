@@ -2,25 +2,47 @@
 #include "animelogon/i18n.h"
 
 #include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cwchar>
+#include <map>
+#include <set>
 #include <vector>
 
+#include "animelogon/alc.h"
+#include "animelogon/alcmanifest.h"
+#include "animelogon/alctext.h"
+#include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/channels.h"
+#include "animelogon/componentimages.h"
+#include "animelogon/netallow.h"
+#include "animelogon/scriptcheck.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/library.h"
+#include "animelogon/sha256.h"
 #include "animelogon/log.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/secure.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "fonts.h"
 #include "transcode.h"
 #include "sceneimport.h"
+#include "webimport.h"
+#include "animelogon/scenehost.h"
 
 using namespace animelogon;
 
@@ -39,6 +61,13 @@ Result Error(const std::wstring &message) {
     Result r;
     r.error = message;
     return r;
+}
+
+// A refusal said in the interface language, and under it what the reader of a component's or a
+// theme's own files found (the line of its markup, its script's error), in the English the developer
+// tools print it in: for its author, who fixes it with those tools.
+std::wstring WithDetail(const std::wstring &message, const std::wstring &detail) {
+    return detail.empty() ? message : message + L"\n" + animelogon::i18n::Tr("import.error.detail", {{L"why", detail}});
 }
 
 std::wstring Extension(const std::wstring &path) {
@@ -132,9 +161,12 @@ Result StageImage(const image::Picture &p, const std::wstring &dir, const std::w
     return r;
 }
 
+std::atomic<bool> g_apart{false};
+
 Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
                   const std::atomic<bool> &cancel, const Progress &progress) {
-    const transcode::Result t = transcode::Run(source, dir, name, cancel, progress);
+    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress)
+                                               : transcode::Run(source, dir, name, cancel, progress);
     Result r;
     r.ok = t.ok;
     r.error = t.ok ? L"" : (t.error.empty() ? animelogon::i18n::Tr("transcode.error.failed") : t.error);
@@ -194,9 +226,141 @@ std::wstring RealPath(const std::wstring &dir) {
     return real;
 }
 
+// A format 2 component a theme package carries as its own archive, staged into `dir` the way
+// Component stages an .alcomp; defined with that below.
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
+
+constexpr UINT kFrameWidth = 960;
+
+// The frame of `reader` at or after `at` (100 ns units from the start), through Media Foundation's
+// own colour conversion, every few pixels taken so that it is at most kFrameWidth wide.
+bool FrameAt(IMFSourceReader *reader, LONGLONG at, animelogon::Picture *out) {
+    using Microsoft::WRL::ComPtr;
+    PROPVARIANT position;
+    PropVariantInit(&position);
+    position.vt = VT_I8;
+    position.hVal.QuadPart = at;
+    const HRESULT sought = reader->SetCurrentPosition(GUID_NULL, position);
+    PropVariantClear(&position);
+    if (FAILED(sought)) return false;
+    for (int tries = 0; tries < 64; ++tries) {
+        DWORD flags = 0;
+        ComPtr<IMFSample> sample;
+        if (FAILED(reader->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr, &sample)) ||
+            (flags & MF_SOURCE_READERF_ENDOFSTREAM))
+            return false;
+        if (!sample) continue;
+        ComPtr<IMFMediaType> type;
+        UINT32 width = 0, height = 0;
+        if (FAILED(reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)) ||
+            FAILED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height)) || !width || !height)
+            return false;
+        // The picture may be smaller than the decoded frame, which is padded to whole macroblocks.
+        MFVideoArea area{};
+        UINT32 left = 0, top = 0, w = width, h = height;
+        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr)) && area.Area.cx > 0 &&
+            area.Area.cy > 0) {
+            left = (UINT32)std::clamp((int)area.OffsetX.value, 0, (int)width - 1);
+            top = (UINT32)std::clamp((int)area.OffsetY.value, 0, (int)height - 1);
+            w = std::min<UINT32>((UINT32)area.Area.cx, width - left);
+            h = std::min<UINT32>((UINT32)area.Area.cy, height - top);
+        }
+        ComPtr<IMFMediaBuffer> buffer;
+        BYTE *base = nullptr;
+        DWORD length = 0;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->Lock(&base, nullptr, &length))) return false;
+        // Rows as the media type's stride says: negative when they run bottom up.
+        UINT32 stride = 0;
+        const LONG pitch = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)(INT32)stride : (LONG)(width * 4);
+        const size_t span = (size_t)std::abs(pitch);
+        if (span < (size_t)width * 4 || length < span * height) {
+            buffer->Unlock();
+            return false;
+        }
+        const BYTE *scan0 = pitch < 0 ? base + span * (height - 1) : base;
+        const UINT32 step = (w + kFrameWidth - 1) / kFrameWidth;
+        out->width = w / step;
+        out->height = h / step;
+        out->bgra.resize((size_t)out->width * out->height * 4);
+        for (UINT32 y = 0; y < out->height; ++y)
+            for (UINT32 x = 0; x < out->width; ++x) {
+                const BYTE *px = scan0 + (ptrdiff_t)(top + y * step) * pitch + (size_t)(left + x * step) * 4;
+                uint8_t *to = &out->bgra[((size_t)y * out->width + x) * 4];
+                to[0] = px[0], to[1] = px[1], to[2] = px[2], to[3] = 0xFF;
+            }
+        buffer->Unlock();
+        return out->width && out->height;
+    }
+    return false;
+}
+
 }  // namespace
 
-std::wstring NewImportDir() {
+std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVideo, bool video) {
+    using Microsoft::WRL::ComPtr;
+    std::vector<animelogon::Picture> frames;
+    if (!video) {
+        animelogon::Picture p;
+        if (animelogon::LoadPicture(imageOrVideo, kFrameWidth, &p) && p.width && p.height) frames.push_back(std::move(p));
+        return frames;
+    }
+    // Media Foundation is delay-loaded, and missing on Windows N without its feature pack.
+    HMODULE mf = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mf) return frames;
+    FreeLibrary(mf);
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return frames;
+    {
+        ComPtr<IMFAttributes> attributes;
+        ComPtr<IMFSourceReader> reader;
+        ComPtr<IMFMediaType> wanted;
+        if (SUCCEEDED(MFCreateAttributes(&attributes, 1)) &&
+            SUCCEEDED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)) &&
+            SUCCEEDED(MFCreateSourceReaderFromURL(imageOrVideo.c_str(), attributes.Get(), &reader)) &&
+            SUCCEEDED(reader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)) &&
+            SUCCEEDED(reader->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE)) &&
+            SUCCEEDED(MFCreateMediaType(&wanted)) && SUCCEEDED(wanted->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)) &&
+            SUCCEEDED(wanted->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32)) &&
+            SUCCEEDED(reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, wanted.Get()))) {
+            PROPVARIANT duration;
+            PropVariantInit(&duration);
+            LONGLONG length = 0;
+            if (SUCCEEDED(reader->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &duration)))
+                length = (LONGLONG)duration.uhVal.QuadPart;
+            PropVariantClear(&duration);
+            for (int k = 0; k < 3; ++k) {
+                animelogon::Picture p;
+                if (FrameAt(reader.Get(), length * k / 3, &p)) frames.push_back(std::move(p));
+            }
+        }
+    }
+    MFShutdown();
+    return frames;
+}
+
+void ConvertVideosApart() { g_apart = true; }
+
+std::wstring NewImportDir(bool onInstallDrive) {
+    if (onInstallDrive && library::Elsewhere()) {
+        // <drive>:\AnimeLogon\Import, beside the library in <drive>:\AnimeLogon\Library. Only the
+        // installer makes it, in a directory only administrators may change, so it is never a link
+        // someone else put there; what is made in it here is this user's alone (CREATOR OWNER). Where
+        // there is none, or this user may not make a folder in it, the import goes to the profile.
+        const std::wstring library = library::Dir();
+        const std::wstring base = library::ImportIn(library.substr(0, library.find_last_of(L'\\')));
+        const DWORD attributes = GetFileAttributesW(base.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            for (int attempt = 0; attempt < 8; ++attempt) {
+                const std::wstring dir = base + L"\\" + RandomHex(6);
+                if (CreateDirectoryW(dir.c_str(), nullptr)) {
+                    const std::wstring real = RealPath(dir);
+                    return real.empty() ? dir : real;
+                }
+                if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+            }
+            ALOG(L"import: %s cannot be written into (%lu); importing in the profile instead", base.c_str(), GetLastError());
+        }
+    }
     const std::wstring base = paths::UserDataDir();
     if (base.size() <= wcslen(L"\\AnimeLogon")) return L"";
     for (int attempt = 0; attempt < 8; ++attempt) {
@@ -230,6 +394,14 @@ Result Media(const std::wstring &source, const std::wstring &dir, const std::ato
     t.wallpaper = PackageWallpaperName(source, picture);
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
+    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
+    const std::vector<animelogon::Picture> frames =
+        WallpaperFrames(dir + (picture ? L"\\wallpaper\\image.bmp" : L"\\wallpaper\\video.mp4"), !picture);
+    if (!frames.empty()) {
+        animelogon::SkinPreview preview;
+        autocolor::ForTheme(preview, &t, frames, autocolor::PrimaryShape(),
+                            [](const std::wstring &id, skin::Skin *s) { return BuiltInComponent(id, s); });
+    }
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
     r.name = name;
@@ -247,6 +419,38 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
     return r;
 }
 
+Result Plugin(const std::wstring &source, const std::wstring &dir) {
+    animelogon::plugin::Checked c;
+    std::wstring why;
+    if (!animelogon::plugin::CheckArchive(source, &c, &why)) {
+        ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
+        return Error(animelogon::i18n::Tr("plugin.error.invalid"));
+    }
+    // The archive as it is: the elevated helper reads nothing else, and checks it all again.
+    const std::wstring staged = dir + L"\\plugin.alplugin";
+    c.reader.reset();
+    if (!CopyFileW(source.c_str(), staged.c_str(), TRUE)) {
+        ALOG(L"import: %s could not be copied to %s (%lu)", source.c_str(), staged.c_str(), GetLastError());
+        return Error(animelogon::i18n::Tr("msg.import_failed"));
+    }
+    Result r;
+    r.ok = true;
+    r.name = c.manifest.Name(animelogon::i18n::Tag(animelogon::i18n::Current()));
+    if (r.name.empty()) r.name = c.manifest.id;
+    r.plugin = c.manifest.id;
+    r.version = c.manifest.version;
+    r.author = c.manifest.author;
+    return r;
+}
+
+namespace {
+
+// What Package stages, from a theme package already open: `source` names it in the log.
+Result PackageOf(const package::Reader &reader, const std::wstring &source, const std::wstring &dir,
+                 const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &title);
+
+}  // namespace
+
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &title) {
     package::Reader reader;
@@ -257,17 +461,95 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
             return Error(animelogon::i18n::Tr("package.error.compressed"));
         return Error(animelogon::i18n::Tr("package.error.invalid"));
     }
+    return PackageOf(reader, source, dir, cancel, progress, title);
+}
 
+Result PluginTheme(const std::wstring &source, const std::wstring &dir, const std::wstring &title, bool *has) {
+    if (has) *has = false;
+    animelogon::plugin::Checked c;
+    std::wstring why;
+    if (!animelogon::plugin::CheckArchive(source, &c, &why)) {
+        ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
+        return Error(animelogon::i18n::Tr("plugin.error.invalid"));
+    }
+    const package::Entry *xml = c.reader->Find(animelogon::plugin::kThemeFile);
+    if (!xml) return Result{};
+    if (has) *has = true;
+    const std::wstring shown = source + L" (theme/)";
+    auto refused = [&](const std::wstring &problem) {
+        ALOG(L"import: %s %s", shown.c_str(), problem.c_str());
+        return Error(WithDetail(animelogon::i18n::Tr("package.error.theme_xml"), problem));
+    };
+
+    std::vector<uint8_t> bytes;
+    theme::Theme t;
+    if (!c.reader->Read(*xml, package::kMaxXmlBytes, &bytes, &why) ||
+        !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why))
+        return refused(why);
+    // The plugin is the theme's wallpaper; what theme.xml names in its place is a stand-in.
+    if (t.wallpaper != L"none") return refused(L"names a wallpaper of its own: a plugin's theme names \"none\"");
+    if (theme::IsPackageMusicRef(t.music)) return refused(L"names a music file: a plugin's theme carries none");
+    if (t.greeting.declared) return refused(L"has a greeting: a plugin's theme carries no sound files");
+
+    // A theme package of its own, in memory: theme.xml, the component files it names (under theme/ in
+    // the plugin), and each font a value names by the SHA-256 of a file the plugin lists.
+    std::vector<package::Item> items;
+    items.push_back({"theme.xml", L"", std::move(bytes)});
+    std::set<std::string> taken;
+    for (const std::wstring &file : theme::PackageFiles(t)) {
+        if (!theme::IsPackageComponentRef(file)) continue;
+        const std::string inPlugin = std::string(animelogon::plugin::kThemeDir) + ToUtf8(file);
+        const package::Entry *e = c.reader->Find(inPlugin);
+        if (!e) return refused(L"names " + file + L", which the plugin does not carry under theme/");
+        std::vector<uint8_t> component;
+        if (!c.reader->Read(*e, package::kMaxPackedComponentBytes, &component, &why)) return refused(why);
+        items.push_back({ToUtf8(file), L"", std::move(component)});
+        taken.insert(inPlugin);
+    }
+    for (const package::Entry &e : c.reader->Entries())
+        if (e.name.rfind(animelogon::plugin::kThemeDir, 0) == 0 && e.name != animelogon::plugin::kThemeFile &&
+            !taken.count(e.name))
+            return refused(L"the plugin carries " + FromUtf8(e.name) + L", which theme.xml does not name");
+    std::set<std::wstring> fonts;
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (files::IsFileId(value)) fonts.insert(value);
+    for (const std::wstring &id : fonts)
+        for (const animelogon::plugin::File &f : c.manifest.files) {
+            const size_t dot = f.path.rfind('.');
+            const std::string ext = dot == std::string::npos ? "" : f.path.substr(dot + 1);
+            if (f.sha256 != id || (ext != "ttf" && ext != "otf" && ext != "ttc") || f.bytes > files::kMaxFontBytes) continue;
+            const package::Entry *e = c.reader->Find(f.path);
+            std::vector<uint8_t> font;
+            if (!e || !c.reader->Read(*e, (size_t)files::kMaxFontBytes, &font, &why)) return refused(why);
+            items.push_back({"fonts/" + ToUtf8(id) + "." + ext, L"", std::move(font)});
+            break;
+        }
+
+    std::vector<uint8_t> zip;
+    package::Reader reader;
+    if (!package::WriteToMemory(items, &zip, &why) || !reader.OpenBytes(std::move(zip), &why)) return refused(why);
+    static const std::atomic<bool> kNoCancel{false};
+    return PackageOf(reader, shown, dir, kNoCancel, nullptr, title);
+}
+
+namespace {
+
+Result PackageOf(const package::Reader &reader, const std::wstring &source, const std::wstring &dir,
+                 const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &title) {
+    std::wstring why;
     std::vector<uint8_t> bytes;
     theme::Theme t;
     bool newer = false;
     if (!reader.Read(reader.Theme(), package::kMaxXmlBytes, &bytes, &why) ||
         !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why, &newer)) {
         ALOG(L"import: %s theme.xml %s", source.c_str(), why.c_str());
-        return Error(newer ? animelogon::i18n::Tr("package.error.newer") : animelogon::i18n::Tr("package.error.theme_xml", {{L"why", why}}));
+        return Error(newer ? animelogon::i18n::Tr("package.error.newer") : WithDetail(animelogon::i18n::Tr("package.error.theme_xml"), why));
     }
     if (!kTakesScenes && t.wallpaper == L"wallpaper.alscene")
         return Error(animelogon::i18n::Tr("package.error.scene_wallpaper"));
+    // A web wallpaper in a theme package: not before the settings app takes web wallpapers.
+    if (!kTakesWeb && t.wallpaper == L"wallpaper.alweb") return Error(animelogon::i18n::Tr("package.error.web_wallpaper"));
     if (!title.empty()) {
         const std::wstring name = ThemeName(title);
         if (!name.empty()) t.name = name;
@@ -290,25 +572,79 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
             return Error(animelogon::i18n::Tr("package.error.unused_component", {{L"name", FromUtf8(e.name)}}));
     for (const std::wstring &file : named)
         if (!reader.Find(ToUtf8(file))) return Error(animelogon::i18n::Tr("package.error.no_component", {{L"name", file}}));
+    const package::Entry *music = reader.Music();
+    const bool namesMusic = theme::IsPackageMusicRef(t.music);
+    if (namesMusic && !music) return Error(animelogon::i18n::Tr("package.error.no_music", {{L"name", t.music}}));
+    if (namesMusic && FromUtf8(music->name) != t.music)
+        return Error(animelogon::i18n::Tr("package.error.music_mismatch", {{L"name", FromUtf8(music->name)}, {L"named", t.music}}));
+    if (!namesMusic && music) return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
+    // The greeting's sound files: exactly those its <sound>s name.
+    for (const theme::GreetingSound &s : t.greeting.sounds)
+        if (!reader.Find(ToUtf8(s.ref))) return Error(animelogon::i18n::Tr("package.error.no_greeting", {{L"name", s.ref}}));
+    for (const package::Entry *sound : reader.Greetings())
+        if (std::none_of(t.greeting.sounds.begin(), t.greeting.sounds.end(),
+                         [&](const theme::GreetingSound &s) { return s.ref == FromUtf8(sound->name); }))
+            return Error(animelogon::i18n::Tr("package.error.unused_greeting", {{L"name", FromUtf8(sound->name)}}));
+    // Each font file must be one that a value of theme.xml's components names (files.h); a font a
+    // value names may be left out, for the library to have or the default font to stand in for.
+    std::set<std::wstring> namedFonts;
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (files::IsFileId(value)) namedFonts.insert(value);
+    for (const package::Entry *font : reader.Fonts()) {
+        std::wstring id;
+        if (!package::IsFontEntry(font->name, &id) || !namedFonts.count(id))
+            return Error(animelogon::i18n::Tr("package.error.unused_font", {{L"name", FromUtf8(font->name)}}));
+    }
+    // And each picture one that a value names, for a component's <picture> setting.
+    for (const package::Entry *picture : reader.Pictures()) {
+        std::wstring id;
+        if (!package::IsPictureEntry(picture->name, &id) || !namedFonts.count(id))
+            return Error(animelogon::i18n::Tr("package.error.unused_picture", {{L"name", FromUtf8(picture->name)}}));
+    }
 
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
     for (const std::wstring &file : named) {
+        if (theme::IsPackageFormat2Ref(file)) {
+            // components\<name>\ for components/<name>.alcomp, holding what --commit-component takes.
+            const std::wstring leaf = file.substr(file.find(L'/') + 1);
+            const std::wstring sub = dir + L"\\components\\" + leaf.substr(0, leaf.rfind(L'.'));
+            package::Reader packed;
+            if (!reader.Read(*reader.Find(ToUtf8(file)), package::kMaxPackedComponentBytes, &bytes, &why) ||
+                !packed.OpenBytes(std::move(bytes), &why)) {
+                ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), why.c_str());
+                return Error(animelogon::i18n::Tr("package.error.component",
+                                                  {{L"name", file}, {L"why", WithDetail(animelogon::i18n::Tr("component.error.archive"), why)}}));
+            }
+            if (!CreateDirectoryW(sub.c_str(), nullptr)) return Error(animelogon::i18n::Tr("error.temp_file"));
+            const Result r = PackedFormatTwo(packed, sub);
+            if (!r.ok) {
+                ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), r.error.c_str());
+                return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", r.error}}));
+            }
+            continue;
+        }
         skin::Skin parsed;
         if (!reader.Read(*reader.Find(ToUtf8(file)), package::kMaxXmlBytes, &bytes, &why) ||
             !skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why)) {
             ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), why.c_str());
-            return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", why}}));
+            return Error(animelogon::i18n::Tr("package.error.component",
+                                              {{L"name", file}, {L"why", WithDetail(animelogon::i18n::Tr("component.error.markup"), why)}}));
         }
         const std::wstring out = dir + L"\\components\\" + file.substr(file.find(L'/') + 1);
         if (!WriteNew(out, skin::Normalize(parsed))) return Error(animelogon::i18n::Tr("error.temp_file"));
     }
 
-    // The wallpaper, through the same normalisation as a file imported on its own.
+    // The wallpaper, through the same normalisation as a file imported on its own. What a web
+    // wallpaper's staging says the person should know comes along.
+    std::wstring warning;
     if (namesWallpaper) {
         const std::wstring wallpaperDir = dir + L"\\wallpaper";
         Result r;
-        if (t.wallpaper == L"wallpaper.alscene") {
+        if (t.wallpaper == L"wallpaper.alweb") {
+            r = WebFromPackage(reader, *wallpaper, dir, t.name, cancel, progress);
+        } else if (t.wallpaper == L"wallpaper.alscene") {
             package::Reader sceneReader;
             if (!reader.Read(*wallpaper,package::kMaxPictureBytes,&bytes,&why) || !sceneReader.OpenBytes(std::move(bytes),&why)) return Error(animelogon::i18n::Tr("package.error.scene", {{L"why", why}}));
             r = SceneWallpaper(sceneReader,wallpaperDir,t.name,cancel,progress);
@@ -339,27 +675,548 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
             r = StageImage(p, wallpaperDir, t.name, FileName(source));
         }
         if (!r.ok) return r;
+        warning = r.warning;
     }
+
+    // The music, as a sound file chosen for the library is: decoded into the library's form in
+    // dir\music\, for the elevated side to keep in files\ (files.h). The packed file is taken out of
+    // the archive to be decoded, then removed, so that the staging holds only what is committed.
+    if (namesMusic) {
+        const std::wstring packed = dir + L"\\" + t.music, musicDir = dir + L"\\music";
+        if (!paths::CreateDirectories(musicDir) || !reader.Extract(*music, packed, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), t.music.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, t.name);
+        DeleteFileW(packed.c_str());
+        if (!r.ok) return r;
+    }
+
+    // The greeting's sounds likewise, each in dir\greeting\<n>\ for the n-th <sound>, as short as a
+    // greeting's sound chosen in the settings app must be, and shown as the name theme.xml gives it or
+    // else as its file is named.
+    for (size_t n = 0; n < t.greeting.sounds.size(); ++n) {
+        const theme::GreetingSound &s = t.greeting.sounds[n];
+        const std::wstring leaf = s.ref.substr(s.ref.find(L'/') + 1);
+        const std::wstring packed = dir + L"\\greeting-" + leaf, soundDir = dir + L"\\greeting\\" + std::to_wstring(n + 1);
+        if (!paths::CreateDirectories(soundDir) || !reader.Extract(*reader.Find(ToUtf8(s.ref)), packed, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), s.ref.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        const Result r = Sound(packed, soundDir, scenegraph::kMaxSoundSeconds, nullptr, nullptr, s.name.empty() ? leaf : s.name);
+        DeleteFileW(packed.c_str());
+        if (!r.ok) return r;
+    }
+
+    // The font files, each staged in dir\fonts\<id>\ as a font file chosen for the library is, once
+    // it reads as a font of the format its name says and its bytes are what its name says.
+    for (const package::Entry *font : reader.Fonts()) {
+        std::wstring id, format;
+        package::IsFontEntry(font->name, &id, &format);
+        const std::wstring shown = FromUtf8(font->name);
+        files::File f;
+        f.kind = files::Kind::Font;
+        if (reader.Read(*font, (size_t)files::kMaxFontBytes, &bytes, &why) && Sha256Of(bytes.data(), bytes.size()) == id &&
+            files::FontFormat(bytes.data(), bytes.size()) == format)
+            f.family = fonts::FamilyOf(bytes.data(), bytes.size());
+        if (f.family.empty()) {
+            ALOG(L"import: %s %s is not a font file of its name", source.c_str(), shown.c_str());
+            return Error(animelogon::i18n::Tr("package.error.font", {{L"name", shown}}));
+        }
+        f.format = format;
+        f.name = f.family.substr(0, 120) + L"." + format;
+        const std::wstring sub = dir + L"\\fonts\\" + id;
+        if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\font.bin", bytes.data(), bytes.size()) ||
+            !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        std::vector<uint8_t>().swap(bytes);
+    }
+
+    // The pictures, each decoded here as a picture chosen for a <picture> setting is (Picture) and
+    // staged in dir\pictures\<its id>\. Its id is its decoded bitmap's, which the values that named the
+    // entry are given instead: one with transparency need not decode to the bytes it was exported from,
+    // while an opaque one does and keeps its id.
+    std::map<std::wstring, std::wstring> pictureIds;  // the entry's id -> the id it is staged under
+    // Each is shown as the theme's name (as text, files.h) with the format it came in; when the package
+    // carries more than one, numbered in the order the theme's placements name them (the archive's own
+    // order follows their ids), so that its photos can be told apart by name.
+    std::wstring stem = t.name;
+    stem.erase(std::remove_if(stem.begin(), stem.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+               stem.end());
+    stem = stem.empty() ? std::wstring(L"picture") : stem.substr(0, 120);
+    const std::vector<const package::Entry *> pictures = reader.Pictures();
+    std::set<std::wstring> carried;
+    for (const package::Entry *picture : pictures) {
+        std::wstring entryId;
+        if (package::IsPictureEntry(picture->name, &entryId)) carried.insert(entryId);
+    }
+    std::map<std::wstring, int> number;  // the entry's id -> its number
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (carried.count(value) && !number.count(value)) number.emplace(value, (int)number.size() + 1);
+    for (const std::wstring &id : carried)  // one no value names is refused below; numbered all the same
+        if (!number.count(id)) number.emplace(id, (int)number.size() + 1);
+    for (const package::Entry *picture : pictures) {
+        std::wstring entryId;
+        package::IsPictureEntry(picture->name, &entryId);
+        const std::wstring shown = FromUtf8(picture->name);
+        image::Picture p;
+        std::vector<uint8_t> bmp;
+        std::wstring id;
+        image::Status status = image::Status::CannotOpen;
+        if (reader.Read(*picture, package::kMaxPictureBytes, &bytes, &why))
+            status = image::DecodeChosenPicture(bytes.data(), bytes.size(), &bmp, &id, &p, &why);
+        std::vector<uint8_t>().swap(bytes);
+        if (status != image::Status::Ok) {
+            ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), shown.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("package.error.picture_file", {{L"name", shown}}));
+        }
+        pictureIds[entryId] = id;
+        const std::wstring sub = dir + L"\\pictures\\" + id;
+        if (GetFileAttributesW(sub.c_str()) != INVALID_FILE_ATTRIBUTES) continue;  // another entry decoded the same
+        files::File f;
+        f.kind = files::Kind::Picture;
+        f.name = stem + (carried.size() > 1 ? L" " + std::to_wstring(number[entryId]) : std::wstring()) + L".png";
+        f.width = p.width;
+        f.height = p.height;
+        if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\picture.bmp", bmp.data(), bmp.size()) ||
+            !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+    }
+    for (theme::Instance &i : t.components)
+        for (auto &[key, value] : i.sets)
+            if (const auto it = pictureIds.find(value); it != pictureIds.end()) value = it->second;
 
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
     Result r;
     r.ok = true;
     r.name = t.name;
+    r.warning = warning;
     return r;
 }
 
+constexpr size_t kMaxComponentFiles = 512;
+constexpr uint64_t kMaxComponentTotal = 256ull * 1024 * 1024;
+
+// Makes the folders `relative` (a/b/c.png) needs under `dir`.
+bool MakeParents(const std::wstring &dir, const std::wstring &relative) {
+    std::wstring at = dir;
+    for (size_t start = 0, slash; (slash = relative.find(L'/', start)) != std::wstring::npos; start = slash + 1) {
+        at += L"\\" + relative.substr(start, slash - start);
+        if (!CreateDirectoryW(at.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    }
+    return true;
+}
+
+std::wstring Native(std::wstring relative) {
+    std::replace(relative.begin(), relative.end(), L'/', L'\\');
+    return relative;
+}
+
+// The files under `folder`\`sub` (assets or lib), as names relative to `folder` with '/', that
+// `fits` admits; links and anything else are passed over. `why` is the refusal as the person reads it.
+bool Gather(const std::wstring &folder, const std::wstring &sub, bool (*fits)(const std::wstring &),
+            std::vector<std::pair<std::wstring, std::vector<uint8_t>>> *out, uint64_t *total, std::wstring *why) {
+    std::vector<std::wstring> pending{sub};
+    while (!pending.empty()) {
+        const std::wstring rel = pending.back();
+        pending.pop_back();
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((folder + L"\\" + Native(rel) + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                       FindExSearchNameMatch, nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring child = rel + L"/" + name;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (child.size() < 200) pending.push_back(child);
+                continue;
+            }
+            if (!fits(child)) continue;
+            if (out->size() >= kMaxComponentFiles) {
+                FindClose(find);
+                *why = animelogon::i18n::Tr("component.error.files", {{L"n", std::to_wstring(kMaxComponentFiles)}});
+                return false;
+            }
+            std::vector<uint8_t> bytes;
+            if (!secure::ReadFileBytes(folder + L"\\" + Native(child), &bytes, package::kMaxPartBytes) ||
+                (*total += bytes.size()) > kMaxComponentTotal) {
+                FindClose(find);
+                *why = animelogon::i18n::Tr("component.error.file", {{L"name", child}});
+                return false;
+            }
+            out->emplace_back(child, std::move(bytes));
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    return true;
+}
+
+bool IsModule(const std::wstring &name) {
+    std::string narrow;
+    for (wchar_t c : name) {
+        if (c < 0x20 || c > 0x7E) return false;
+        narrow.push_back((char)c);
+    }
+    package::Kind kind;
+    return name.compare(0, 4, L"lib/") == 0 && package::Classify(narrow, &kind) && kind == package::Kind::Part;
+}
+
+bool IsAsset(const std::wstring &name) { return alc::IsAssetPath(name); }
+
+// The .alc files beside component.alc in `folder` (alc::IsImportName), each at most alc::kMaxBytes;
+// `why` as Gather's.
+bool GatherImports(const std::wstring &folder, std::vector<std::pair<std::wstring, std::vector<uint8_t>>> *out, uint64_t *total,
+                   std::wstring *why) {
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((folder + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return true;
+    bool ok = true;
+    do {
+        const std::wstring name = fd.cFileName;
+        if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !alc::IsImportName(name)) continue;
+        std::vector<uint8_t> bytes;
+        if (!secure::ReadFileBytes(folder + L"\\" + name, &bytes, alc::kMaxBytes) || (*total += bytes.size()) > kMaxComponentTotal) {
+            *why = animelogon::i18n::Tr("component.error.file", {{L"name", name}});
+            ok = false;
+            break;
+        }
+        out->emplace_back(name, std::move(bytes));
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return ok;
+}
+
+using Files = std::vector<std::pair<std::wstring, std::vector<uint8_t>>>;
+
+// component.alc, the assets and modules, and the manifest.json of a component archive (package.h).
+// An archive without a manifest is refused: every writer of one writes it (alc::PackageManifest).
+// `why` is the refusal as the person reads it.
+bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes, Files *files, std::string *manifest, std::wstring *why) {
+    bool manifested = false;
+    for (const package::Entry &e : archive.Entries()) {
+        if (e.kind == package::Kind::Preview) continue;
+        if (e.kind != package::Kind::Alc && e.kind != package::Kind::Part && e.kind != package::Kind::Manifest) {
+            ALOG(L"import: the archive holds %s, which no component archive does", FromUtf8(e.name).c_str());
+            return *why = animelogon::i18n::Tr("component.error.archive"), false;
+        }
+        std::vector<uint8_t> bytes;
+        const size_t limit = e.kind == package::Kind::Alc ? alc::kMaxBytes : e.kind == package::Kind::Manifest ? manifest::kMaxBytes : package::kMaxPartBytes;
+        std::wstring problem;
+        if (!archive.Read(e, limit, &bytes, &problem)) return *why = WithDetail(animelogon::i18n::Tr("component.error.archive"), problem), false;
+        if (e.kind == package::Kind::Alc) *alcBytes = std::move(bytes);
+        else if (e.kind == package::Kind::Manifest) manifest->assign(bytes.begin(), bytes.end()), manifested = true;
+        else files->emplace_back(std::wstring(e.name.begin(), e.name.end()), std::move(bytes));
+    }
+    if (!manifested) return *why = animelogon::i18n::Tr("component.error.no_manifest"), false;
+    return true;
+}
+
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest = nullptr);
+
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir) {
+    std::vector<uint8_t> alcBytes;
+    Files files;
+    std::string manifest;
+    std::wstring why;
+    if (!FromArchive(archive, &alcBytes, &files, &manifest, &why)) return Error(why);
+    return WriteFormatTwo(alcBytes, files, dir, &manifest);
+}
+
+Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
+    std::vector<uint8_t> alcBytes;
+    Files files;
+    std::wstring why;
+    if (Extension(source) == L"alcomp") {
+        package::Reader archive;
+        if (!archive.Open(source, &why)) {
+            // Not a zip archive AnimeLogon reads: what is wrong with it goes to the log; a compressed one
+            // is said, since packing it again stored is the remedy.
+            ALOG(L"import: %s %s", source.c_str(), why.c_str());
+            return Error(archive.Compressed() ? animelogon::i18n::Tr("component.error.compressed") : animelogon::i18n::Tr("component.error.archive"));
+        }
+        return PackedFormatTwo(archive, dir);
+    }
+    // A component.alc stands for its folder.
+    const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
+    uint64_t total = 0;
+    if (!secure::ReadFileBytes(source, &alcBytes, alc::kMaxBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
+    if (!GatherImports(folder, &files, &total, &why) || !Gather(folder, L"assets", IsAsset, &files, &total, &why) ||
+        !Gather(folder, L"lib", IsModule, &files, &total, &why))
+        return Error(why);
+    return WriteFormatTwo(alcBytes, files, dir);
+}
+
+// The component as --commit-component takes it: component.alc, the files it imports, its assets and
+// modules, and each asset decoded into the canonical bitmap the logon screen reads. From a package,
+// `manifest` is its manifest.json, which must say what the component read here says of itself.
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest) {
+    std::wstring why;
+    alc::Component parsed;
+    const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        for (const auto &[file, bytes] : files)
+            if (file == name) return utf8->assign(bytes.begin(), bytes.end()), true;
+        if (said) *said = L"there is no such file beside component.alc";
+        return false;
+    };
+    const std::string_view alcText((const char *)alcBytes.data(), alcBytes.size());
+    if (!alc::Parse(alcText, &parsed, &why, imports)) return Error(WithDetail(animelogon::i18n::Tr("component.error.markup"), why));
+    if (manifest && !alc::CheckManifest(parsed, alcText, *manifest, &why))
+        return Error(WithDetail(animelogon::i18n::Tr("component.error.manifest"), why));
+    // A .alc file beside it that it does not import is a mistake, not something to carry along.
+    for (const auto &[name, bytes] : files)
+        if (alc::IsImportName(name) && std::find(parsed.imports.begin(), parsed.imports.end(), name) == parsed.imports.end())
+            return Error(animelogon::i18n::Tr("component.error.stray", {{L"name", name}}));
+    // Its scripts and modules compile, or it is not installed: a script that cannot run is no
+    // better found on the lock screen. Only compiled here, as the person; nothing runs.
+    std::vector<std::pair<std::wstring, std::string>> modules;
+    for (const auto &[name, bytes] : files)
+        if (name.compare(0, 4, L"lib/") == 0) modules.emplace_back(name, std::string(bytes.begin(), bytes.end()));
+    if (!scriptcheck::Compiles(parsed, modules, &why)) return Error(WithDetail(animelogon::i18n::Tr("component.error.script"), why));
+    // The addresses it declares keep to the rules, public suffixes and all (the reader checked the rest).
+    if (!netallow::CheckComponent(parsed, &why)) return Error(WithDetail(animelogon::i18n::Tr("component.error.network"), why));
+    // Its namespace is its own: one an installed component has already is not taken from it.
+    if (!parsed.space.name.empty()) {
+        animelogon::channels::Directory installed;
+        installed.Refresh();
+        if (const animelogon::channels::Directory::Entry *owner = installed.Owner(parsed.space.name))
+            return Error(animelogon::i18n::Tr("component.error.namespace", {{L"space", parsed.space.name}, {L"owner", owner->name}}));
+    }
+    for (const auto &[name, bytes] : files) {
+        if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        if (alc::IsSoundPath(name)) {
+            // The samples the logon screen plays, decoded here, as the person, never there.
+            std::vector<uint8_t> pcm;
+            const transcode::SoundResult decoded = transcode::DecodeSound(dir + L"\\" + Native(name), alc::kMaxSoundSeconds, &pcm);
+            if (decoded == transcode::SoundResult::TooLong)
+                return Error(animelogon::i18n::Tr("component.error.sound_long",
+                                                  {{L"name", name}, {L"seconds", std::to_wstring((int)alc::kMaxSoundSeconds)}}));
+            if (decoded != transcode::SoundResult::Ok) return Error(animelogon::i18n::Tr("component.error.sound", {{L"name", name}}));
+            const std::vector<uint8_t> wav = CanonicalWav(pcm.data(), pcm.size());
+            const std::wstring sound = L"sounds/" + name.substr(7) + L".wav";
+            if (wav.empty() || !MakeParents(dir, sound) || !WriteNew(dir + L"\\" + Native(sound), wav.data(), wav.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+            continue;
+        }
+        if (!IsAsset(name)) continue;
+        // The pixels the logon screen reads, decoded here, as the person, never there: an
+        // animated image's further frames beside its first, with how long each shows and the parts
+        // it names. A Lottie animation is drawn into frames in the sandboxed scene renderer, as
+        // large as the component shows it.
+        animelogon::Animation decoded;
+        const animelogon::LottieBaker sandboxed = [](const std::vector<uint8_t> &json, int side, animelogon::Animation *out,
+                                                     std::wstring *problem) {
+            scene::LottieFrames f;
+            if (!scene::BakeLottie(json, side, &f, problem)) return false;
+            out->frames = std::move(f.frames);
+            out->delays = std::move(f.delays);
+            out->segments = std::move(f.segments);
+            return true;
+        };
+        const int side = animelogon::LottieSide(alc::ImageShare(parsed, name));
+        if (!animelogon::DecodeFrames(name, bytes, &decoded, &why, sandboxed, side))
+            return Error(WithDetail(animelogon::i18n::Tr("component.error.picture", {{L"name", name}}), why));
+        const std::vector<image::Picture> &frames = decoded.frames;
+        const std::wstring stem = L"images/" + name.substr(7);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const image::Picture &picture = frames[i];
+            const std::vector<uint8_t> canonical =
+                bitmap::BuildPremultiplied(picture.width, picture.height, picture.bgra.data(), picture.bgra.size());
+            const std::wstring image = stem + (i ? L"." + std::to_wstring(i) : L"") + L".bmp";
+            if (canonical.empty() || !MakeParents(dir, image) || !WriteNew(dir + L"\\" + Native(image), canonical.data(), canonical.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        if (frames.size() > 1) {
+            const std::string text = alc::WriteDelays(decoded.delays);
+            if (!WriteNew(dir + L"\\" + Native(stem + L".frames"), text.data(), text.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        if (frames.size() > 1 && !decoded.segments.empty()) {
+            const std::string text = alc::WriteSegments(decoded.segments);
+            if (!WriteNew(dir + L"\\" + Native(stem + L".segments"), text.data(), text.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+    }
+    if (!WriteNew(dir + L"\\component.alc", alcBytes.data(), alcBytes.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
+    Result r;
+    r.ok = true;
+    r.name = alc::InterfaceText(parsed, parsed.name);  // as the settings app says it once installed
+    return r;
+}
+
+}  // namespace
+
 Result Component(const std::wstring &source, const std::wstring &dir) {
+    const std::wstring ext = Extension(source);
+    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir);
     std::vector<uint8_t> bytes;
     skin::Skin parsed;
     std::wstring why;
     if (!secure::ReadFileBytes(source, &bytes, kMaxComponentBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
     if (!skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why))
-        return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+        return Error(WithDetail(animelogon::i18n::Tr("component.error.markup"), why));
     if (!WriteNew(dir + L"\\component.xml", skin::Normalize(parsed))) return Error(animelogon::i18n::Tr("error.temp_file"));
     Result r;
     r.ok = true;
     r.name = parsed.name;
+    return r;
+}
+
+Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds,
+             const std::wstring &shownAs) {
+    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"sound";
+    std::vector<uint8_t> pcm;
+    const transcode::SoundResult decoded = transcode::DecodeSound(source, maxSeconds, &pcm);
+    if (decoded == transcode::SoundResult::TooLong)
+        return Error(animelogon::i18n::Tr("sound.error.long", {{L"name", name}, {L"seconds", Format(L"%g", maxSeconds)}}));
+    const std::vector<uint8_t> wav = decoded == transcode::SoundResult::Ok ? CanonicalWav(pcm.data(), pcm.size()) : std::vector<uint8_t>();
+    if (wav.empty()) return Error(animelogon::i18n::Tr("sound.error.read", {{L"name", name}}));
+    files::File f;
+    f.name = name;
+    f.seconds = (double)pcm.size() / (48000.0 * 4);
+    const std::string info = files::Serialize(f);
+    if (!WriteNew(dir + L"\\sound.wav", wav.data(), wav.size()) || !WriteNew(dir + L"\\file.ini", info))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = Sha256Of(wav.data(), wav.size());
+    if (seconds) *seconds = f.seconds;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family) {
+    std::wstring name = FileName(source);
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"font";
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &data) &&
+        (((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > files::kMaxFontBytes)
+        return Error(animelogon::i18n::Tr("font.error.large", {{L"name", name}, {L"mb", Format(L"%llu", files::kMaxFontBytes >> 20)}}));
+    std::vector<uint8_t> bytes;
+    files::File f;
+    f.kind = files::Kind::Font;
+    f.name = name;
+    if (secure::ReadFileBytes(source, &bytes, (size_t)files::kMaxFontBytes)) {
+        f.format = files::FontFormat(bytes.data(), bytes.size());
+        if (!f.format.empty()) f.family = fonts::FamilyOf(bytes.data(), bytes.size());
+    }
+    if (f.family.empty()) return Error(animelogon::i18n::Tr("font.error.read", {{L"name", name}}));
+    const std::string info = files::Serialize(f);
+    if (!WriteNew(dir + L"\\font.bin", bytes.data(), bytes.size()) || !WriteNew(dir + L"\\file.ini", info))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = Sha256Of(bytes.data(), bytes.size());
+    if (family) *family = f.family;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs,
+               image::Status *status) {
+    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+               name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"picture";
+    if (status) *status = image::Status::Failed;
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    image::Status decoded = image::Status::Ok;
+    if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &data)) decoded = image::Status::CannotOpen;
+    else if ((((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > image::kMaxSourceBytes) decoded = image::Status::TooLarge;
+    else if (!secure::ReadFileBytes(source, &bytes, (size_t)image::kMaxSourceBytes)) decoded = image::Status::CannotOpen;
+    image::Picture p;
+    std::vector<uint8_t> bmp;
+    std::wstring staged;
+    if (decoded == image::Status::Ok) decoded = image::DecodeChosenPicture(bytes.data(), bytes.size(), &bmp, &staged, &p, &why);
+    std::vector<uint8_t>().swap(bytes);
+    if (status) *status = decoded;
+    if (decoded != image::Status::Ok) {
+        ALOG(L"import: picture %s %s", source.c_str(), why.c_str());
+        // A format Windows reads only with an extension from the Microsoft Store says which.
+        const std::wstring ext = Extension(source);
+        if (decoded == image::Status::NotAnImage || decoded == image::Status::Failed) {
+            if (ext == L"heic" || ext == L"heif" || ext == L"hif") return Error(animelogon::i18n::Tr("picture.error.heif"));
+            if (ext == L"avif") return Error(animelogon::i18n::Tr("picture.error.avif"));
+        }
+        return Error(PictureProblem(decoded));
+    }
+    files::File f;
+    f.kind = files::Kind::Picture;
+    f.name = name;
+    f.width = p.width;
+    f.height = p.height;
+    if (!WriteNew(dir + L"\\picture.bmp", bmp.data(), bmp.size()) || !WriteNew(dir + L"\\file.ini", files::Serialize(f)))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = staged;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result PageFile(const std::wstring &source, const std::wstring &dir, bool images, bool videos, std::wstring *id,
+                std::wstring *kind) {
+    std::wstring name = FileName(source);
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"file";
+    HANDLE in = CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (in == INVALID_HANDLE_VALUE) return Error(animelogon::i18n::Tr("page_file.error.read", {{L"name", name}}));
+    struct Close {
+        HANDLE h;
+        ~Close() { CloseHandle(h); }
+    } closeIn{in};
+    LARGE_INTEGER size{};
+    uint8_t head[16]{};
+    DWORD got = 0;
+    if (!GetFileSizeEx(in, &size) || !ReadFile(in, head, sizeof(head), &got, nullptr))
+        return Error(animelogon::i18n::Tr("page_file.error.read", {{L"name", name}}));
+    const std::wstring format = files::MediaFormat(head, got);
+    const bool image = files::IsImageFormat(format) && images, video = files::IsVideoFormat(format) && videos;
+    if (!image && !video) return Error(animelogon::i18n::Tr(images && videos ? "page_file.error.kind" : images ? "page_file.error.image" : "page_file.error.video", {{L"name", name}}));
+    const uint64_t most = image ? files::kMaxImageBytes : files::kMaxVideoBytes;
+    if ((uint64_t)size.QuadPart > most)
+        return Error(animelogon::i18n::Tr("page_file.error.large", {{L"name", name}, {L"mb", Format(L"%llu", most >> 20)}}));
+    // Copied as it is, and hashed on the way.
+    LARGE_INTEGER start{};
+    HANDLE out = SetFilePointerEx(in, start, nullptr, FILE_BEGIN)
+                     ? CreateFileW((dir + L"\\media.bin").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)
+                     : INVALID_HANDLE_VALUE;
+    if (out == INVALID_HANDLE_VALUE) return Error(animelogon::i18n::Tr("error.temp_file"));
+    Sha256 hash;
+    std::vector<uint8_t> buffer(1 << 20);
+    bool ok = true;
+    for (uint64_t done = 0; ok && done < (uint64_t)size.QuadPart;) {
+        DWORD read = 0, wrote = 0;
+        ok = ReadFile(in, buffer.data(), (DWORD)buffer.size(), &read, nullptr) && read > 0 &&
+             WriteFile(out, buffer.data(), read, &wrote, nullptr) && wrote == read;
+        if (ok) hash.Update(buffer.data(), read);
+        done += read;
+    }
+    ok = CloseHandle(out) && ok;
+    files::File f;
+    f.kind = image ? files::Kind::Image : files::Kind::Video;
+    f.name = name;
+    f.format = format;
+    if (!ok || !WriteNew(dir + L"\\file.ini", files::Serialize(f))) return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = hash.Finish();
+    if (kind) *kind = image ? L"image" : L"video";
+    Result r;
+    r.ok = true;
+    r.name = name;
     return r;
 }
 

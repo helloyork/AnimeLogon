@@ -3,12 +3,15 @@
 // here change it.
 import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
-import { list, setLang, t, type Key } from './i18n';
+import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
-import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
-import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, SceneControls, Workshop } from './types';
+import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { onSnapshot } from './editor/eyedropper';
+import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, ThemePage, Workshop } from './types';
 
-export type Tab = 'mine' | 'discover' | 'settings';
+export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
+// What the settings page points out when asked to: the switch, or one of the sound settings.
+export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'plugins';
 
 export interface Selection {
   inst: string | null;  // an instance id, or 'wallpaper' for a scene's layers
@@ -22,10 +25,14 @@ export type Dialog = { id: number } & (
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
-  | { kind: 'addComponent' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
+  | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
+  | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
+  | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
+  | { kind: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }  // whether a theme's pictures go with it
+  | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
 export interface State {
@@ -33,12 +40,17 @@ export interface State {
   lib: Library | null;
   open: OpenTheme | null;
   clock: string;                    // the clock as the logon screen words it now
-  view: 'library' | 'theme';
+  view: 'library' | 'theme' | 'rotation';
+  rotationList: number;             // on the rotation's page: the list whose settings are shown
   tab: Tab;
   sel: Selection;
+  // Which page of the open theme the stage shows and the panel lists: the lock screen, or the
+  // sign-in screen of a theme that has something there (pagesOf).
+  themePage: ThemePage;
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number } | null;
+  diagnosing: boolean;              // the diagnostics are being written (settings page)
   noVideo: boolean;                 // a video would not play here: stills from now on
   tick: number;                     // the minute, so pictures with a clock are fetched again
   dialogs: Dialog[];
@@ -46,23 +58,41 @@ export interface State {
   workshop: Workshop | null;        // Wallpaper Engine's wallpapers, as last looked for
   // A setting to point out, because the icon in the system tray opened the app at it. A new object
   // each time it is asked for; the settings page clears it once it has.
-  reveal: { what: 'switch' } | null;
+  // Or a sound setting, because something on a theme's page would play sound that is switched off.
+  reveal: { what: Reveal } | null;
   // The setup wizard fills the window: from when the native side says setup is pending until the
   // person, AnimeLogon switched on, goes on to the library from its last page.
   setup: boolean;
+  // The Feed page's cards as the native side last said, and the component whose card to bring into
+  // view (a theme's page asked for it); a new object each time it is asked for.
+  feed: Feed | null;
+  feedFocus: { component: string } | null;
+  // The theme whose cards the Feed page shows, or FEED_OTHER for the components no theme holds;
+  // null until the page is first entered after the app starts, when it takes the library's.
+  feedTheme: string | null;
+  // On a theme's page, the panel lists the components to add in place of the adjustments; the one
+  // pointed at in that list shows, faded, on the stage where it would go.
+  adding: boolean;
+  addHover: string | null;
+  // The logs and last crash of the component whose details are open, as the native side last read
+  // them (asked for with the op componentLog when the details open).
+  componentLog: ComponentLog | null;
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', user: '', accountPicture: false, lang: '', langChoice: '', wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [] },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
   lib: null,
   open: null,
   clock: '',
   view: 'library',
+  rotationList: 0,
   tab: 'mine',
   sel: { inst: null, part: null },
+  themePage: 'lock',
   screen: 0,
   hover: null,
   busy: null,
+  diagnosing: false,
   noVideo: false,
   tick: 0,
   dialogs: [],
@@ -70,6 +100,12 @@ let state: State = {
   workshop: null,
   reveal: null,
   setup: false,
+  feed: null,
+  feedFocus: null,
+  feedTheme: null,
+  adding: false,
+  addHover: null,
+  componentLog: null,
 };
 const listeners = new Set<() => void>();
 
@@ -85,12 +121,32 @@ const subscribe = (f: () => void) => {
 export const useStore = () => useSyncExternalStore(subscribe, getState);
 
 /* --- toasts: shown by the Toaster in App --- */
-const toastListeners = new Set<(text: string) => void>();
-export const onToast = (f: (text: string) => void) => {
+// A toast's button: its label, and the message it sends the native side.
+export interface ToastAction { label: string; op: string }
+const toastListeners = new Set<(text: string, action?: ToastAction) => void>();
+export const onToast = (f: (text: string, action?: ToastAction) => void) => {
   toastListeners.add(f);
   return () => { toastListeners.delete(f); };
 };
-export const toast = (text: string) => toastListeners.forEach(f => f(text));
+export const toast = (text: string, action?: ToastAction) => toastListeners.forEach(f => f(text, action));
+
+// Puts `text` on the clipboard, and says so. The page's origin is a secure one, so the clipboard API
+// is there; should it refuse, a selected text area is copied the older way.
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  toast(t('msg.copied'));
+}
 
 /* --- dialogs --- */
 let dialogSeq = 0;
@@ -158,7 +214,7 @@ export function usedOn(id: string): string[] {
   return ms.length && ms.length === state.env.monitors.length ? [t('monitor.all')] : ms.map(displayName);
 }
 const KINDS: Record<string, Parameters<typeof t>[0]> = {
-  scene: 'kind.scene', video: 'kind.video', image: 'kind.image', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
+  scene: 'kind.scene', video: 'kind.video', image: 'kind.image', plugin: 'kind.plugin', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
 };
 export const kindName = (k: string) => (KINDS[k] ? t(KINDS[k]) : '');
 export function ratioLabel(w: number, h: number) {
@@ -177,25 +233,119 @@ export const multiPanel = (id: string | null) => {
   const i = instOf(id);
   return !!i && (i.panels ?? 1) > 1;
 };
-export const panelKey = (sel: Selection) => (sel.part ? sel.part.split('.')[0] : 'p1');
+// The panel the chosen part is on (p2 for p2.l1.t1), or null when no part is chosen or the part is
+// the whole component's (a format 2 component's reflection): the stage then treats the component
+// as chosen as a whole.
+// The panel selected: p1 of p1.l1.t1; or, on the wallpaper, one of a plugin's parts, whose key is its
+// own panel (types.ts Part.page).
+export const panelOf = (sel: Selection) =>
+  sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0]
+    : sel.inst === 'wallpaper' && sel.part && state.open?.wallpaper.scene?.parts.some(p => p.key === sel.part && p.page) ? sel.part : null;
+export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */
 // A theme's page sits under the library's: the library's tab stays chosen while it is open.
 export function openTheme(id: string) {
   resetPreview();
-  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } });
+  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null });
   send('open', { theme: id, seq: ++pv.seq });
 }
 // Back to the list of themes, closing the open one.
 export function leaveTheme() {
   send('close');
-  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, hover: null });
+  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null });
+}
+
+/* --- the pages of a theme --- */
+// The pages the open theme has something on. The lock screen always; the sign-in screen when its
+// plugin's program draws parts there. The two are pages of one kind: what each holds is listed by
+// the same panel and placed on the same stage, and which page may hold what is the native side's to
+// say (app/src/library.cpp), so that the sign-in screen can later hold what the lock screen does.
+export function pagesOf(t: OpenTheme | null = state.open): ThemePage[] {
+  const parts = t?.wallpaper.scene?.parts ?? [];
+  return parts.some(p => p.page === 'sign-in') ? ['lock', 'sign-in'] : ['lock'];
+}
+// The parts of the open theme's wallpaper on a page: a plugin's, drawn by its program.
+export const partsOn = (page: ThemePage): Part[] => (state.open?.wallpaper.scene?.parts ?? []).filter(p => (p.page ?? 'lock') === page);
+// The page a mark on the stage belongs to: a part's own page; the components and anything else are
+// on the lock screen.
+export function pageOfBound(b: Bound): ThemePage {
+  if (b.instance !== 'wallpaper') return 'lock';
+  return state.open?.wallpaper.scene?.parts.find(p => p.key === b.key)?.page ?? 'lock';
+}
+export function showPage(page: ThemePage) {
+  if (page === state.themePage || !pagesOf().includes(page)) return;
+  // The marks of the program's parts are those of the frame shown, which is the other page's now.
+  pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper');
+  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
+}
+
+/* --- adding components on a theme's page --- */
+// Where a component dropped on the stage is to go, in fractions of the stage, until the native side
+// says which instance it became.
+let dropAt: { x: number; y: number } | null = null;
+export function addComponent(component: string, at?: { x: number; y: number }) {
+  dropAt = at ?? null;
+  send('add', { component, seq: ++pv.seq });
+  setState({ adding: false, addHover: null });
+}
+// The new instance's first panel, centred on where it was dropped: its offsets are percentages of
+// the display from the anchor (editor/geometry.ts).
+function placeDropped(instance: string) {
+  const at = dropAt;
+  dropAt = null;
+  if (!at) return;
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y) }, newGesture());
+  endGesture();
+}
+
+/* --- the order the open theme's components are drawn in --- */
+// The open theme's instances come from the bottom up: a later one is drawn over an earlier one.
+export const stackIndex = (id: string) => state.open?.instances.findIndex(i => i.id === id) ?? -1;
+// The open theme's instances drawn in the order `ids` gives, from the bottom up: every one of them once.
+export const setOrder = (ids: string[]) => send('order', { instances: ids, seq: ++pv.seq });
+export type Restack = 'front' | 'forward' | 'backward' | 'back';
+// The order `how` gives instance `id`, from the bottom up, or null where it would stay where it is.
+// A step forward or backward goes past the next component drawn there, past any hidden ones on the
+// way; with none drawn there it goes to that end.
+export function restacked(id: string, how: Restack): string[] | null {
+  const list = state.open?.instances ?? [];
+  const at = list.findIndex(i => i.id === id), last = list.length - 1;
+  if (at < 0 || ((how === 'front' || how === 'forward') && at === last) || ((how === 'back' || how === 'backward') && at === 0)) return null;
+  const drawn = (n: number) => list[n].visible && !list[n].missing;
+  let to = how === 'front' ? last : 0;
+  if (how === 'forward') for (let n = at + 1; n <= last; n++) if (drawn(n)) { to = n; break; }
+  if (how === 'forward' && to === 0) to = last;
+  if (how === 'backward') for (let n = at - 1; n >= 0; n--) if (drawn(n)) { to = n; break; }
+  const ids = list.map(i => i.id).filter(x => x !== id);
+  ids.splice(to, 0, id);
+  return ids;
+}
+export function restack(id: string, how: Restack) {
+  const ids = restacked(id, how);
+  if (ids) setOrder(ids);
+}
+// The rotation's page sits under the library's too, opened at list `list` (0 the main list, n the
+// n-th period), the one in force unless said.
+export function openRotation(list = state.lib?.settings.rotation.active ?? 0) {
+  setState({ view: 'rotation', tab: 'mine', rotationList: list, hover: null });
 }
 // The pages of the app bar. A theme open under the library stays open while the settings are
 // shown, so coming back finds it as it was, selection and undo included. Choosing the library
 // again while on a theme's page goes back to the list, as Windows' settings do.
+// Goes to the settings and points out the sound setting that keeps something from being heard. The
+// theme open on its page stays open under the library's tab.
+export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
+  setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
+}
+
 export function setTab(tab: Tab) {
+  // The Feed page, locked by an administrator, opens only in a window with an administrator's
+  // rights: this one asks to open itself again with them, and stays where it is if that is refused.
+  if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
+  if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
   setState({ tab, hover: null });
 }
 export function select(inst: string | null, part: string | null = null) {
@@ -207,17 +357,130 @@ export function select(inst: string | null, part: string | null = null) {
 // lock-screen preview is over the page: Esc closes those.
 export function goBack() {
   if (state.dialogs.length || state.lock || state.setup) return;
-  if (state.tab === 'settings' || state.tab === 'discover') return setTab('mine');
+  if (state.tab !== 'mine') return setTab('mine');
+  if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
+  if (state.adding) return setState({ adding: false, addHover: null });
   const { inst, part } = state.sel;
   if (part) return select(inst === 'wallpaper' ? null : inst, null);
   if (inst) return select(null);
   leaveTheme();
 }
 
+/* --- favourites --- */
+export const isFavorite = (id: string) => !!state.lib?.settings.favorites.includes(id);
+export const setFavorite = (id: string, on: boolean) => global('favorite.' + id, on);
+// Themes as they are offered to choose from: the favourites first, each group in the order given.
+// `favorites` defaults to the favourites as they are now.
+export function favoritesFirst<T extends { id: string }>(themes: T[], favorites = state.lib?.settings.favorites ?? []): T[] {
+  return [...themes.filter(t => favorites.includes(t.id)), ...themes.filter(t => !favorites.includes(t.id))];
+}
+
 /* --- library actions --- */
 export const apply = (id: string, monitor = '') => send('apply', { theme: id, monitor });
+// The rotation's lists, each in the order it moves through: 0 the main list, n the n-th time period.
+// Themes added go last.
+export const rotationKey = (list: number, field: string) => (list === 0 ? `rotation.${field}` : `rotation.period.${list}.${field}`);
+export function rotationList(list: number): string[] {
+  const r = state.lib?.settings.rotation;
+  return !r ? [] : list === 0 ? r.themes : r.periods[list - 1]?.themes ?? [];
+}
+// Whether there is anything to move through: two themes in the main list, or, while the periods are
+// in force, a period with a theme (rotation::Moves). Then the rotation runs, unless a theme no list
+// holds was chosen by hand: it is paused until it is resumed or a listed theme is chosen.
+export const canRotate = (r: Rotation) => r.themes.length >= 2 || (r.periodsOn && r.periods.some(p => p.themes.length > 0));
+export const paused = (r: Rotation) => !r.on && canRotate(r);
+// A period as the page names it: 08:00–18:00, 22:00–次日 06:00, 18:00–24:00; a whole day as 全天 when
+// it begins at midnight, else as 24 hours from its start.
+export function periodLabel(p: RotationPeriod) {
+  if (p.start === p.end) return p.start === '00:00' ? t('library.rotation.all_day') : t('library.rotation.day_from', { time: p.start });
+  if (p.end === '00:00') return `${p.start}–24:00`;
+  return p.end < p.start ? `${p.start}–${t('library.rotation.next_day', { time: p.end })}` : `${p.start}–${p.end}`;
+}
+// The name of list `n`: a period's time, else 其余时间 beside periods in force, else 全天.
+export function listName(n: number) {
+  const r = state.lib?.settings.rotation;
+  const p = n > 0 ? r?.periods[n - 1] : undefined;
+  return p ? periodLabel(p) : t(r?.periodsOn && r.periods.length ? 'library.rotation.rest' : 'library.rotation.all_day');
+}
+// Whether any list in force holds the theme: chosen by hand, it is shown until the rotation's next move.
+export function inAnyList(id: string) {
+  const r = state.lib?.settings.rotation;
+  return !!r && (r.themes.includes(id) || (r.periodsOn && r.periods.some(p => p.themes.includes(id))));
+}
+// The themes of list `n` as the page shows them. With nothing to move through, the main list is the
+// theme in use alone, and so is an empty main list while it holds the time: adding to it starts from
+// that theme.
+export function listShown(n: number): string[] {
+  const r = state.lib?.settings.rotation;
+  const current = state.lib?.current ?? '';
+  if (!r) return [];
+  if (n === 0 && current && r.themes.length < 2 && (!canRotate(r) || (r.on && r.active === 0 && !r.themes.length))) return [current];
+  return rotationList(n);
+}
+// After a list or the periods change: the rotation starts once there is something to move through,
+// and stops once there is not, what it had got to staying on the logon screen. Stopping is said
+// before the change and starting after it, so the native side judges each against the lists it
+// applies to.
+function changeLists(after: Rotation, change: () => void) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  const before = canRotate(r), now = canRotate(after);
+  if (before && !now && r.on) global('rotation.on', false);
+  change();
+  if (!before && now) global('rotation.on', true);
+}
+const withList = (r: Rotation, n: number, ids: string[]): Rotation =>
+  n === 0 ? { ...r, themes: ids } : { ...r, periods: r.periods.map((p, i) => (i === n - 1 ? { ...p, themes: ids } : p)) };
+export const setList = (list: number, ids: string[]) => global(rotationKey(list, 'themes'), ids.join(','));
+export function addToList(list: number, ids: string[]) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  const now = listShown(list);
+  const next = [...now, ...ids.filter(id => !now.includes(id))];
+  if (next.join(',') !== rotationList(list).join(',')) changeLists(withList(r, list, next), () => setList(list, next));
+}
+export function removeFromList(list: number, id: string) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  const left = rotationList(list).filter(t => t !== id);
+  const after = withList(r, list, left);
+  changeLists(after, () => setList(list, left));
+  // Stopped with one theme left: that theme is what the logon screen shows.
+  if (r.on && !canRotate(after) && left.length === 1 && state.lib!.current !== left[0]) apply(left[0]);
+}
+// Takes period `list` away.
+export function removePeriod(list: number) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  changeLists({ ...r, periods: r.periods.filter((_, i) => i !== list - 1) }, () => global(rotationKey(list, 'remove'), ''));
+}
+// Puts the time periods in force or out of it; they are kept either way.
+export function setPeriodsOn(on: boolean) {
+  const r = state.lib?.settings.rotation;
+  if (r) changeLists({ ...r, periodsOn: on }, () => global('rotation.periods', on));
+}
+// A new period begins where the last one ends (in the evening when it is the first) and lasts half a
+// day, so two make a day and a night; adding one puts the periods in force. Returns its number. Until
+// it has a theme it holds no time.
+export function addPeriod() {
+  const r = state.lib?.settings.rotation;
+  if (!r) return 0;
+  const last = r.periods[r.periods.length - 1];
+  const start = last ? last.end : '18:00';
+  const m = (Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + 720) % 1440;
+  global('rotation.period.add', `${start}-${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  if (!r.periodsOn) setPeriodsOn(true);
+  return r.periods.length + 1;
+}
+// The main list as a theme's menu offers it: nothing is in it while it has nothing to move through.
+export const inRotation = (id: string) => !!state.lib && canRotate(state.lib.settings.rotation) && rotationList(0).includes(id);
+export const addToRotation = (ids: string[]) => addToList(0, ids);
+export const removeFromRotation = (id: string) => removeFromList(0, id);
 export function applyFlow(id: string) {
+  // Chosen by hand, a theme no list of the rotation holds pauses it (app/src/library.cpp Apply).
+  const r = state.lib?.settings.rotation;
+  if (r?.on && canRotate(r) && !inAnyList(id) && !perMonitor()) toast(t('msg.rotation_stopped'));
   if (!perMonitor()) apply(id);
   else openDialog({ kind: 'monitor', theme: id });
 }
@@ -246,19 +509,81 @@ export function deleteFlow(id: string) {
   if (!th) return;
   openDialog({
     kind: 'confirm', title: t('dialog.delete.title', { name: th.name }), action: t('dialog.delete.action'), elevated: true,
-    body: [t('dialog.delete.body'), ...(usedOn(id).length ? [t('dialog.delete.in_use')] : [])],
+    // A plugin's theme takes its plugin with it.
+    body: [th.plugin ? t('dialog.delete.body.plugin', { plugin: th.wallpaper }) : t('dialog.delete.body'), ...(usedOn(id).length ? [t('dialog.delete.in_use')] : [])],
     run: () => {
       if (state.view === 'theme' && state.open?.id === id) setState({ view: 'library' });
       send('remove', { theme: id });
     },
   });
 }
+// Uninstalling a plugin from the settings page's list. Bound to a theme, it goes with that theme, as
+// deleting the theme takes it, and that is what is asked; one without a theme is asked about alone.
+export function removePluginFlow(id: string) {
+  const plugin = state.lib?.plugins.find(p => p.id === id);
+  if (!plugin) return;
+  const theme = plugin.themes.find(th => themeOf(th));
+  if (theme) return deleteFlow(theme);
+  openDialog({
+    kind: 'confirm', title: t('dialog.remove_plugin.title', { name: plugin.name }), action: t('dialog.remove_plugin.action'), elevated: true,
+    body: [t('dialog.remove_plugin.body')],
+    run: () => send('removePlugin', { id }),
+  });
+}
+// Removing a font file from the library. One that themes show is said first, with the themes that
+// show it, as they will show the default font instead; one that no theme shows goes at once, after
+// the administrator's prompt.
+export function removeFontFlow(id: string) {
+  const font = state.lib?.fontFiles.find(f => f.id === id);
+  if (!font) return;
+  const remove = () => send('removeFont', { id });
+  const users = font.users.map(u => themeOf(u)?.name).filter((n): n is string => !!n);
+  if (!users.length) return remove();
+  openDialog({
+    kind: 'confirm', title: t('dialog.remove_font.title', { name: font.family }), action: t('dialog.delete.action'), elevated: true,
+    body: [tn('dialog.remove_font.body', users.length, { names: list(users) }), t('dialog.remove_font.detail')],
+    run: remove,
+  });
+}
 export const global = (key: string, value: string | number | boolean) => send('global', { key, value: String(value) });
+
+/* --- the Feed page --- */
+// What the Feed page's list chooses for the components that no theme holds; not a theme's id.
+export const FEED_OTHER = 'other';
+// The theme chosen in the library: the one in use, or the main display's with a theme for each display.
+export function libraryTheme() {
+  return perMonitor() ? screenTheme(mainMonitor().key) : state.lib?.current ?? '';
+}
+// The component's card on the Feed page, from a theme's page: that theme is chosen in the page's
+// list, and the theme stays open under the library.
+export function openFeed(component: string) {
+  setTab('feed');
+  setState({ feedFocus: { component }, ...(state.open ? { feedTheme: state.open.id } : {}) });
+}
+// Writes one module's value of a component's data, or with null removes it; the card shows it at once
+// and the native side says what the service kept.
+export function writeFeed(component: string, key: string, value: FeedValue | null) {
+  const feed = state.feed;
+  if (feed) {
+    const cards = feed.cards.map(c => {
+      if (c.component !== component) return c;
+      const values = { ...(c.values ?? {}) };
+      if (value === null) delete values[key];
+      else values[key] = value;
+      return { ...c, values };
+    });
+    setState({ feed: { ...feed, cards } });
+  }
+  send('feedWrite', { component, key, value });
+}
 // The language the app is shown in; empty to follow Windows. The native side stores it and says
 // everything again in it.
 export const setLanguage = (tag: string) => send('language', { tag });
-// The project's pages and the licences, by name (app/src/host.cpp opens them).
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'license' | 'notices') => send('link', { to });
+// The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
+// `updatePage` are the newer version's setup program and release page, where the check found them.
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics') => send('link', { to });
+// The check for a newer version, on or off; turned on, it asks now.
+export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,
 // or with `wallpaper` one as the open theme's wallpaper.
 export function workshopFlow(wallpaper: boolean) {
@@ -276,6 +601,10 @@ export function importKind(kind: ImportKind | 'workshop', from?: number) {
   if (kind === 'workshop') workshopFlow(false);
   else send('import', { kind });
 }
+
+// A web wallpaper from a folder the person picks (app/src/host.cpp ImportWebFolder), as a new theme
+// that takes clicks on the logon screen when `interactive`.
+export const importWebFolder = (interactive: boolean) => send('importWeb', { interactive });
 
 /* --- the switch --- */
 // The other programs drawing the logon screen that are on now, by name.
@@ -315,19 +644,41 @@ function receive(m: FromNative) {
       const inst = state.sel.inst;
       if (inst && m.open && !(inst === 'wallpaper' ? m.open.wallpaper.scene : m.open.instances.find(i => i.id === inst)))
         patch.sel = { inst: null, part: null };
+      // A page the theme no longer has anything on (its plugin updated, say): back to the lock screen.
+      if (state.themePage !== 'lock' && !pagesOf(m.open).includes(state.themePage)) {
+        patch.themePage = 'lock';
+        patch.sel = { inst: null, part: null };
+      }
       setState(patch);
       break;
     }
     case 'preview': onPreview(m); break;
-    case 'toast': toast(m.text); break;
+    case 'snapshot': void onSnapshot(m); break;
+    case 'toast': toast(m.text, m.action); break;
+    case 'diagnostics': setState({ diagnosing: m.busy }); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
-    case 'added': setState({ sel: { inst: m.instance, part: null } }); break;
-    case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } }); break;
+    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
+    case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
+    case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;
+    case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
+    case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count, purpose: m.purpose, op: m.op }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });
+      break;
+    }
+    case 'feed': {
+      const { type: _type, ...feed } = m;
+      setState({ feed });
+      break;
+    }
+    case 'feedGate': if (m.opened) setState({ tab: 'feed', hover: null }); break;
+    case 'componentLog': {
+      const { type: _type, ...log } = m;
+      setState({ componentLog: log });
       break;
     }
   }
@@ -337,14 +688,18 @@ function receive(m: FromNative) {
 // switch that turns AnimeLogon on and off, which needs an administrator, pointed out on the
 // settings page; or the lock-screen preview of what the main display shows. Or a theme package was
 // opened (a double click on an .altheme file), which is imported as from the library: the library.
+// Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
+// Or a component package was (.alcomp), which is imported into the component library: there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library') {
+function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components') {
   if (state.setup) return;
+  if (what === 'feed') return setTab('feed');
+  if (what === 'components') return setTab('components');
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.
     if (state.view === 'theme') leaveTheme();
     setState({ tab: 'mine', lock: null, hover: null });
-  } else if (what === 'switch') {
+  } else if (what === 'switch' || what === 'plugins') {
     setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
   } else if (what === 'lock' && state.lib) {
     const theme = state.lib.settings.monitorMode === 'per-monitor' ? screenTheme(mainMonitor().key) : state.lib.current;

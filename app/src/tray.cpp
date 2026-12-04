@@ -18,6 +18,7 @@
 #include "animelogon/version.h"
 
 #include "library.h"
+#include "lockscreen.h"
 #include "traymenu.h"
 
 using Microsoft::WRL::ComPtr;
@@ -155,6 +156,13 @@ private:
     void Do(UINT command);
     void Put(const TrayTheme &choice);
     void Warn(const std::wstring &title, const std::wstring &text);
+    // The library, read afresh: the settings app, or another account, may have changed what is in use.
+    // Kept between, so that while settings.ini cannot be read it shows what the file held when last
+    // read here rather than the defaults that stand in for it.
+    Library &Fresh() {
+        library_.Reload();
+        return library_;
+    }
 
     HWND hwnd_ = nullptr;
     UINT taskbarCreated_ = 0;
@@ -165,6 +173,7 @@ private:
     ULONGLONG tipAt_ = 0;
     std::wstring tip_;
     std::vector<TrayTheme> choices_;  // the themes of the menu last shown
+    Library library_{DiskStores()};
 };
 
 bool Tray::Create() {
@@ -287,7 +296,7 @@ void Tray::Tip(bool now) {
     tipAt_ = tick;
     std::wstring text = WindowTitle();
     if (paths::Sandbox().empty() && !machine::InstallDir().empty() && !machine::IsOn()) text += i18n::Tr("tray.off");
-    const Library library(DiskStores());
+    const Library &library = Fresh();
     const std::wstring showing = ShowingNow(library, EnumerateMonitors());
     if (!showing.empty()) text += L"\n" + showing;
     if (text == tip_) return;
@@ -298,8 +307,7 @@ void Tray::Tip(bool now) {
 }
 
 void Tray::ShowMenu(POINT at) {
-    // Read afresh: the settings app, or another account, may have changed what is in use.
-    const Library library(DiskStores());
+    const Library &library = Fresh();
     const TrayMenu model = MenuFor(library, EnumerateMonitors());
     choices_.clear();
 
@@ -372,10 +380,15 @@ void Tray::Do(UINT command) {
 
 // Puts the theme on the logon screen, as the settings app does, and tells the app if it is open.
 void Tray::Put(const TrayTheme &choice) {
-    Library library(DiskStores());
+    Library &library = Fresh();
     if (!library.Apply(choice.id, choice.monitor) || !library.Save()) {
         ALOG(L"tray: %s could not be put on the logon screen", choice.id.c_str());
-        Warn(i18n::Tr("tray.error.title"), i18n::Tr(library.Entry(choice.id) ? "tray.error.save" : "tray.error.gone"));
+        // settings.ini that could not be read, or would grow too large, is left as it is (Library::Save).
+        const char *why = !library.Entry(choice.id)                                  ? "tray.error.gone"
+                          : library.refusal() == Library::Refusal::Unreadable ? "msg.settings_unreadable"
+                          : library.refusal() == Library::Refusal::TooLarge   ? "msg.settings_too_large"
+                                                                               : "tray.error.save";
+        Warn(i18n::Tr("tray.error.title"), i18n::Tr(why));
         return;
     }
     ALOG(L"tray: %s is on the logon screen%s%s", choice.id.c_str(), choice.monitor.empty() ? L"" : L" -- display ",
@@ -451,6 +464,12 @@ int RunTray() {
         const std::wstring name = paths::Sandbox().empty() ? std::wstring(L"Local\\AnimeLogon.Tray") : paths::SandboxMutex() + L".Tray";
         if (only.Acquire(name) != instance::Result::AlreadyRunning) {
             if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\tray.log");
+            // Switched off while this person was not signed in: their own lock screen picture comes
+            // back now (the service only reaches the person at the console).
+            if (paths::Sandbox().empty() && !machine::IsOn() && lockscreen::RestorePending()) {
+                ALOG(L"tray: AnimeLogon is off -- putting back this person's lock screen picture");
+                lockscreen::Restore();
+            }
             if (!LoadSettings(false).tray) {
                 ALOG(L"tray: settings.ini says tray = false");
             } else {

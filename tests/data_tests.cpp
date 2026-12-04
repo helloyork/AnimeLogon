@@ -3,9 +3,11 @@
 // conditions, dates, and the built-in components.
 #include "check.h"
 
+#include <functional>
 #include <cmath>
 #include <string>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
@@ -13,6 +15,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "agentlogon.h"
+#include "format1_builtins.h"
 
 using namespace animelogon;
 
@@ -283,7 +286,7 @@ TEST(ComponentsDrawBarsAndTestConditions) {
 
     const auto sources = skin::SourcesOf(s);
     CHECK(sources.size() == 2 && sources[0] == data::Source::Media && sources[1] == data::Source::Until);
-    CHECK(skin::SourcesOf(skin::Default()).empty());
+    CHECK(skin::SourcesOf(Format1Clock()).empty());
 
     const std::string line = "<panel><line>";
     for (const std::string &bad : {
@@ -304,7 +307,7 @@ TEST(ComponentsDrawBarsAndTestConditions) {
 }
 
 TEST(BuiltInComponentsComeWithTheProgram) {
-    CHECK(BuiltInComponents().size() == 5 && BuiltInComponents()[0] == kClockComponent);
+    CHECK(BuiltInComponents().size() == 42 && BuiltInComponents()[0] == kClockComponent);
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
         std::wstring why;
@@ -315,13 +318,19 @@ TEST(BuiltInComponentsComeWithTheProgram) {
     skin::Skin battery, media, countdown;
     CHECK(BuiltInComponent(L"battery", &battery) && skin::SourcesOf(battery) == std::vector{data::Source::Battery});
     CHECK(BuiltInComponent(L"media", &media) && skin::SourcesOf(media) == std::vector{data::Source::Media});
-    CHECK(BuiltInComponent(L"countdown", &countdown) && skin::SourcesOf(countdown) == std::vector{data::Source::Until});
+    // The countdown is written in format 2, which counts the days itself (days()) rather than read them.
+    CHECK(BuiltInComponent(L"countdown", &countdown) && countdown.format2 && skin::SourcesOf(countdown).empty());
     CHECK(countdown.Find(L"target") && countdown.Find(L"target")->kind == skin::SettingKind::Date);
     CHECK(!IsBuiltInComponent(L"weather") && !IsComponentId(L"weather"));
-    // They come first in the list, before anything imported.
+    // They come first in the list, before anything imported, in the order the library lists them in.
     const auto list = ListComponents();
-    CHECK(list.size() >= 5 && list[1].id == L"battery" && list[1].builtIn && list[3].id == L"countdown" &&
-          list[4].id == L"spectrum" && list[4].builtIn);
+    const std::vector<std::wstring> order = BuiltInComponents();
+    bool first = list.size() >= order.size();
+    for (size_t i = 0; first && i < order.size(); ++i) first = list[i].id == order[i] && list[i].builtIn;
+    CHECK(first);
+    // The library's default order: each built-in one by its place in that list, anything else -1.
+    for (size_t i = 0; i < order.size(); ++i) CHECK(DefaultLibraryRank(order[i]) == (int)i);
+    CHECK(DefaultLibraryRank(kClockComponent) == 0 && DefaultLibraryRank(L"0123456789abcdef") == -1);
 }
 
 // Where the power comes from, and what the battery and media components show when there is no
@@ -341,52 +350,66 @@ TEST(BuiltInComponentsShowSomethingFittingWhenThereIsNothingToShow) {
     data::Condition c;
     CHECK(data::ParseCondition(L"power.source=mains", &c) && !data::ParseCondition(L"power.source=ac", &c));
 
-    auto holds = [&](const std::optional<data::Condition> &when, const data::Snapshot &s) {
-        const data::Context context{&s, {}, 1030 * kSecond};
-        return !when || Holds(*when, us, style, today, &context);
+    // What a built-in component shows, drawn as the lock screen draws it with `d`: each text's words
+    // (an element of class "text") and each bar, in order; nothing when no panel is drawn.
+    auto shows = [&](const wchar_t *id, const skin::Values &values, const data::Snapshot &d) {
+        skin::Skin s;
+        std::vector<std::wstring> out;
+        if (!BuiltInComponent(id, &s) || !s.format2) return std::vector<std::wstring>{L"?"};
+        alc::Moment m;
+        m.local = today;
+        m.utc = 1030 * kSecond;
+        m.format = us;
+        m.data = &d;
+        m.locked = true;
+        std::function<std::wstring(const skin::Box &)> words = [&](const skin::Box &b) {
+            std::wstring w = b.kind == skin::Box::Kind::Text ? b.text : L"";
+            for (const skin::Box &c : b.children) w += words(c);
+            return w;
+        };
+        std::function<void(const skin::Box &)> walk = [&](const skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element) return;
+            if (b.tag == L"span" && b.children.size() == 2 && b.children[0].tag == L"span" && b.children[1].tag == L"span" &&
+                b.children[0].children.empty()) {
+                out.push_back(L"[bar]");  // a track and what has played
+                return;
+            }
+            if (b.tag == L"span" && !b.children.empty() && (b.children[0].kind == skin::Box::Kind::Text || b.children[0].tag == L"span")) {
+                const std::wstring w = words(b);
+                if (!w.empty()) out.push_back(w);
+                return;
+            }
+            for (const skin::Box &c : b.children) walk(c);
+        };
+        for (const skin::Panel &p : alc::Instance(s.format2, values).Render(m).panels)
+            if (p.root) walk(*p.root);
+        return out;
     };
+    const std::wstring plug(1, (wchar_t)0xE95F), hint(1, (wchar_t)0xEC4F);
 
-    // The battery: its charge where there is a battery; where there is none, nothing unless a
-    // plug and 交流电源 are switched on; nothing where Windows cannot tell. In the same line, after the
-    // battery's own texts, so that their adjustments (p1.l1.t1..t3) are where they were; whether it
-    // is charging comes last.
-    skin::Skin battery;
-    CHECK(BuiltInComponent(L"battery", &battery));
-    skin::Resolved r = skin::Resolve(battery, {});
-    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 1 && r.panels[0].lines[0].texts.size() == 6);
-    if (r.panels.size() != 1 || r.panels[0].lines.size() != 1 || r.panels[0].lines[0].texts.size() != 6) return;
-    const skin::Panel &bp = r.panels[0];
-    const auto &bt = bp.lines[0].texts;
-    CHECK(holds(bp.when, desktop) && holds(bp.when, laptop) && holds(bp.when, plugged) && !holds(bp.when, unknown));
-    CHECK(bt[0].value == L"{battery.glyph}" && bt[1].value == L"{battery.percent}%" && bt[2].value == L"{battery.remaining.long}");
-    CHECK(holds(bt[1].when, laptop) && !holds(bt[3].when, laptop) && !holds(bt[4].when, laptop) && !holds(bt[4].when, plugged));
-    CHECK(!holds(bt[1].when, desktop) && holds(bt[3].when, desktop) && holds(bt[4].when, desktop));
-    CHECK(bt[3].value == std::wstring(1, (wchar_t)0xE95F) && bt[4].value == L"{power.status}");
-    CHECK(bt[5].value == L"{battery.status}" && holds(bt[5].when, plugged) && !holds(bt[5].when, laptop));
-    // Shown by default: the icon, the charge and the time left; the rest are switched on.
-    CHECK(bt[0].shown && bt[1].shown && bt[2].shown && !bt[3].shown && !bt[4].shown && !bt[5].shown);
-    r = skin::Resolve(battery, {{L"mains", L"on"}, {L"status", L"on"}, {L"icon", L"off"}});
-    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 6 && r.panels[0].lines[0].texts[3].shown &&
-          r.panels[0].lines[0].texts[4].shown && r.panels[0].lines[0].texts[5].shown && !r.panels[0].lines[0].texts[0].shown);
+    // The battery: its icon, charge and time left where there is a battery; where there is none,
+    // nothing unless the plug and the power source's words are switched on; nothing where Windows
+    // cannot tell. Whether it is charging comes last, when switched on.
+    std::vector<std::wstring> w = shows(L"battery", {}, laptop);
+    CHECK(w.size() == 3 && w[1] == L"76%" && w[2] == L"3 hr 25 min");
+    CHECK(shows(L"battery", {{L"content.icon", L"off"}}, laptop) == (std::vector<std::wstring>{L"76%", L"3 hr 25 min"}));
+    CHECK(shows(L"battery", {}, desktop).empty());
+    CHECK(shows(L"battery", {{L"content.mains", L"on"}}, desktop) == (std::vector<std::wstring>{plug, L"AC power"}));
+    w = shows(L"battery", {{L"content.status", L"on"}}, plugged);
+    CHECK(w.size() == 3 && w[1] == L"50%" && w[2] == L"Charging");
+    CHECK(shows(L"battery", {{L"content.mains", L"on"}, {L"content.status", L"on"}}, unknown).empty());
 
-    // What is playing: nothing when nothing is, unless 未在播放 is switched on. Also after the
-    // title in its line, so that the lines and texts keep their adjustment keys.
-    skin::Skin media;
-    CHECK(BuiltInComponent(L"media", &media));
-    r = skin::Resolve(media, {});
-    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 3 && r.panels[0].lines[0].texts.size() == 4);
-    if (r.panels.size() != 1 || r.panels[0].lines.size() != 3 || r.panels[0].lines[0].texts.size() != 4) return;
+    // What is playing: nothing when nothing is, unless the hint is switched on; the title, the artist
+    // and the progress line led by its icon while something plays. The icon before the title is
+    // there, off, for those who want it.
     data::Snapshot quiet = laptop;
     quiet.media = {};
-    const skin::Panel &mp = r.panels[0];
-    const auto &mt = mp.lines[0].texts;
-    CHECK(holds(mp.when, quiet) && holds(mt[3].when, quiet) && !holds(mp.lines[1].when, quiet) && !holds(mp.lines[2].when, quiet));
-    CHECK(!holds(mt[3].when, laptop) && mt[1].value == L"{media.title}");
-    CHECK(mt[3].value == L"{media.status}" && !mt[2].shown && !mt[3].shown);
-    // The icon before the title is there, off, for those who want it; the progress line has its own.
-    CHECK(!mt[0].shown && mt[0].hang && mp.lines[2].texts[0].value == L"{media.glyph}" && mp.lines[2].texts[0].shown);
-    r = skin::Resolve(media, {{L"idle", L"on"}});
-    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 4 && r.panels[0].lines[0].texts[3].shown);
+    CHECK(shows(L"media", {}, quiet).empty());
+    CHECK(shows(L"media", {{L"content.idle", L"on"}}, quiet) == (std::vector<std::wstring>{hint, L"Not playing"}));
+    w = shows(L"media", {}, laptop);
+    CHECK(w.size() == 6 && w[0] == L"Song" && w[1] == L"Singer" && w[3] == L"[bar]" && w[4] == L"0:40" && w[5] == L" / 3:20");
+    w = shows(L"media", {{L"title_icon.show", L"on"}, {L"content.time", L"off"}}, laptop);
+    CHECK(w.size() == 5 && w[1] == L"Song" && w[0] == w[3] && w[4] == L"[bar]");
 }
 
 TEST(SettingsKeepWhetherWhatIsPlayingIsShown) {
@@ -398,4 +421,22 @@ TEST(SettingsKeepWhetherWhatIsPlayingIsShown) {
     CHECK(SerializeSettings(off).find(L"media = false") != std::wstring::npos);
     Settings bad = ParseSettings(L"theme = default\r\nmedia = maybe\r\n", &problems);
     CHECK(bad.media && problems.size() == 1);
+}
+
+TEST(DataDifferencesNameThePartsThatChanged) {
+    data::Snapshot a, b;
+    CHECK(data::Differences(a, b) == 0);
+    b.machine.cpu = 0.5f;
+    CHECK(data::Differences(a, b) == data::kMachinePart);
+    b.keyboard.caps = 1;
+    CHECK(data::Differences(a, b) == (data::kMachinePart | data::kKeyboardPart));
+    b = a;
+    b.network.name = L"Home";
+    b.battery.percent = 40;
+    CHECK(data::Differences(a, b) == (data::kNetworkPart | data::kBatteryPart));
+    b = a;
+    b.system.volume = 0.3f;
+    b.wallpaper.mute = true;
+    b.media.title = L"x";
+    CHECK(data::Differences(a, b) == (data::kSystemPart | data::kWallpaperPart | data::kMediaPart));
 }

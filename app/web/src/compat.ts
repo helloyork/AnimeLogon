@@ -2,7 +2,7 @@
 // as globals and the actions a person would take. Nothing in the page uses these.
 import { liftFor, pv } from './preview';
 import { send } from './native';
-import { applyFlow, apply, deleteFlow, getState, leaveTheme, openDialog, openTheme, select, setState, setTab, type Tab } from './store';
+import { applyFlow, apply, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
 
 export function exposeForTests() {
   const w = window as unknown as Record<string, unknown>;
@@ -12,12 +12,14 @@ export function exposeForTests() {
     ENV: () => getState().env,
     UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().noVideo }),
     PV: () => pv,
+    FEED: () => getState().feed,
   };
   for (const [name, get] of Object.entries(getters)) Object.defineProperty(w, name, { get, configurable: true });
   Object.assign(w, {
     send,
     openTheme,
     leaveTheme: () => leaveTheme(),
+    openRotation: (list?: number) => openRotation(list),
     apply,
     applyFlow,
     deleteFlow,
@@ -31,6 +33,12 @@ export function exposeForTests() {
     // screen as on, which a sandbox never lists.
     setupWizard: (on = false, others: string[] = []) =>
       setState({ setup: true, env: { ...getState().env, on, setupPending: !on, others: others.map(name => ({ name, on: true })) } }),
+    // The Feed page at a component's card, as a theme's page opens it.
+    openFeed: (component: string) => openFeed(component),
+    // The Feed page as a window sees it with the page locked, with or without an administrator's
+    // rights: for looking at it in a sandbox, which always has them. The next environment message
+    // from the native side puts them back.
+    feedLockView: (locked: boolean, elevated: boolean) => setState({ env: { ...getState().env, feedLocked: locked, elevated } }),
     // Whether a drag of this component would move its own pixels (preview.ts).
     liftReady: (inst: string) => !!liftFor(inst),
     // The old page rebuilt itself on render(); this one follows its state, so there is nothing to do.

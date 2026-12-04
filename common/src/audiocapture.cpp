@@ -54,31 +54,34 @@ Encoding EncodingOf(const WAVEFORMATEX *format) {
     }
 }
 
-// One channel, the average of all of a frame's.
-void Mix(const BYTE *data, UINT32 frames, const WAVEFORMATEX *format, Encoding encoding, std::vector<float> *out) {
+// One channel, the average of all of a frame's; and the first two apart, left and right (a mono
+// device's one channel is both).
+void Mix(const BYTE *data, UINT32 frames, const WAVEFORMATEX *format, Encoding encoding, std::vector<float> *out,
+         std::vector<float> *left, std::vector<float> *right) {
     const UINT channels = std::max<UINT>(1, format->nChannels), bytes = format->wBitsPerSample / 8;
     out->resize(frames);
+    left->resize(frames);
+    right->resize(frames);
     for (UINT32 f = 0; f < frames; ++f) {
         float sum = 0.0f;
         for (UINT c = 0; c < channels; ++c) {
             const BYTE *at = data + ((size_t)f * channels + c) * bytes;
+            float v = 0.0f;
             switch (encoding) {
-            case Encoding::Float32: {
-                float v = 0.0f;
-                std::memcpy(&v, at, 4);
-                sum += v;
-                break;
-            }
-            case Encoding::Int16: sum += (float)(int16_t)(at[0] | at[1] << 8) / 32768.0f; break;
-            case Encoding::Int24: sum += (float)((int32_t)((uint32_t)at[0] << 8 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 24) >> 8) / 8388608.0f; break;
+            case Encoding::Float32: std::memcpy(&v, at, 4); break;
+            case Encoding::Int16: v = (float)(int16_t)(at[0] | at[1] << 8) / 32768.0f; break;
+            case Encoding::Int24: v = (float)((int32_t)((uint32_t)at[0] << 8 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 24) >> 8) / 8388608.0f; break;
             case Encoding::Int32: {
-                int32_t v = 0;
-                std::memcpy(&v, at, 4);
-                sum += (float)v / 2147483648.0f;
+                int32_t i = 0;
+                std::memcpy(&i, at, 4);
+                v = (float)i / 2147483648.0f;
                 break;
             }
             default: break;
             }
+            sum += v;
+            if (c == 0) (*left)[f] = (*right)[f] = v;
+            if (c == 1) (*right)[f] = v;
         }
         (*out)[f] = sum / (float)channels;
     }
@@ -92,16 +95,20 @@ struct AudioCapture::Shared {
     HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::mutex lock;
     std::vector<float> ring = std::vector<float>(kRing, 0.0f);
+    std::vector<float> left = std::vector<float>(kRing, 0.0f), right = std::vector<float>(kRing, 0.0f);  // the channels apart
     size_t write = 0, filled = 0;
     float rate = 0.0f;
 
     ~Shared() {
         if (done) CloseHandle(done);
     }
-    void Push(const float *samples, size_t count) {
+    // `samples` mixed, `l` and `r` apart; null: silence.
+    void Push(const float *samples, const float *l, const float *r, size_t count) {
         std::lock_guard<std::mutex> hold(lock);
         for (size_t i = 0; i < count; ++i) {
             ring[write] = samples ? samples[i] : 0.0f;
+            left[write] = l ? l[i] : 0.0f;
+            right[write] = r ? r[i] : 0.0f;
             write = (write + 1) % kRing;
         }
         filled = std::min(kRing, filled + count);
@@ -117,7 +124,7 @@ struct AudioCapture::Shared {
 void AudioCapture::Shared::Listen() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool failedBefore = false;
-    std::vector<float> mono;
+    std::vector<float> mono, heardLeft, heardRight;
     const ULONGLONG started = GetTickCount64();
     while (!stop) {
         // The device asked for, once it is there; else the default output.
@@ -190,11 +197,11 @@ void AudioCapture::Shared::Listen() {
                 ++packets;
                 if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
                     ++silent;
-                    Push(nullptr, frames);
+                    Push(nullptr, nullptr, nullptr, frames);
                 } else {
-                    Mix(data, frames, format, encoding, &mono);
+                    Mix(data, frames, format, encoding, &mono, &heardLeft, &heardRight);
                     for (float v : mono) loudest = std::max(loudest, std::fabs(v));
-                    Push(mono.data(), mono.size());
+                    Push(mono.data(), heardLeft.data(), heardRight.data(), mono.size());
                 }
                 capture->ReleaseBuffer(frames);
                 got = true;
@@ -208,7 +215,7 @@ void AudioCapture::Shared::Listen() {
             if (got) {
                 heard = now;
             } else if (now - heard > kQuietMs) {
-                Push(nullptr, std::min<size_t>(kRing, (size_t)((now - heard) * format->nSamplesPerSec / 1000)));
+                Push(nullptr, nullptr, nullptr, std::min<size_t>(kRing, (size_t)((now - heard) * format->nSamplesPerSec / 1000)));
                 heard = now;
             }
             if (!reported && now - opened > kReportMs) {
@@ -249,6 +256,22 @@ bool AudioCapture::Latest(std::vector<float> *samples, float *rate) {
     samples->resize(count);
     const size_t start = (shared_->write + kRing - count) % kRing;
     for (size_t i = 0; i < count; ++i) (*samples)[i] = shared_->ring[(start + i) % kRing];
+    *rate = shared_->rate;
+    return true;
+}
+
+bool AudioCapture::Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate) {
+    if (!shared_) return false;
+    std::lock_guard<std::mutex> hold(shared_->lock);
+    if (shared_->rate <= 0.0f) return false;
+    count = std::min({count, shared_->filled, kRing});
+    left->resize(count);
+    right->resize(count);
+    const size_t start = (shared_->write + kRing - count) % kRing;
+    for (size_t i = 0; i < count; ++i) {
+        (*left)[i] = shared_->left[(start + i) % kRing];
+        (*right)[i] = shared_->right[(start + i) % kRing];
+    }
     *rate = shared_->rate;
     return true;
 }

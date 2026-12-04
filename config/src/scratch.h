@@ -6,9 +6,11 @@
 #include <windows.h>
 
 #include <cwchar>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
@@ -71,6 +73,14 @@ public:
         return WriteBytes(file, bytes.data(), bytes.size());
     }
     DWORD RemoveTree(const std::wstring &dir) const override { return animelogon::secure::RemoveTree(dir); }
+    // settings.ini beside the stores, as the tests and the developer tools lay them out.
+    bool ReadSettings(animelogon::Settings *out) const override {
+        const std::string text = ReadText(root_ + L"\\settings.ini", animelogon::kMaxSettingsBytes);
+        std::vector<std::wstring> problems;
+        *out = animelogon::ParseSettings(animelogon::FromUtf8(text), &problems);
+        return text.empty() || problems.empty() ||
+               (problems.size() == 1 && problems.front().find(L"no valid theme") != std::wstring::npos);
+    }
 
     // Makes every write of a file whose name ends so fail, to see a command undo itself.
     void FailWritesOf(const wchar_t *suffix) { failOn_ = suffix; }
@@ -99,6 +109,10 @@ public:
             info->scenePath = store::In(t_,WallpaperDir(id))+L"\\scene.xml";
             info->imagePath = store::In(t_,WallpaperDir(id))+L"\\still.bmp";
             if (info->sceneVideo) info->videoPath = store::In(t_,WallpaperVideoPath(id));
+        } else if (info->kind == WallpaperKind::Web) {
+            info->imagePath = store::In(t_, WallpaperStillPath(id));
+            info->webPakPath = store::In(t_, WallpaperWebPakPath(id));
+            info->webSettingsPath = store::In(t_, WallpaperWebSettingsPath(id));
         } else if (info->kind == WallpaperKind::Image) info->imagePath = store::In(t_, WallpaperImagePath(id));
         else info->videoPath = store::In(t_, WallpaperVideoPath(id));
         if ((info->kind == WallpaperKind::Video || info->sceneVideo) && info->hasAudio) info->audioPath = store::In(t_, WallpaperAudioPath(id));
@@ -107,7 +121,24 @@ public:
     bool LoadComponent(const std::wstring &id, animelogon::skin::Skin *out, std::wstring *why) const override {
         using namespace animelogon;
         if (BuiltInComponent(id, out)) return true;
+        const std::wstring alcPath = store::In(t_, ComponentAlcPath(id));
+        if (GetFileAttributesW(alcPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            auto parsed = std::make_shared<alc::Component>();
+            std::wstring reason;
+            if (!alc::Parse(ReadText(alcPath, alc::kMaxBytes), parsed.get(), &reason)) return why && (*why = reason, false);
+            *out = skin::FromFormat2(std::move(parsed), store::In(t_, ComponentDir(id)));
+            return true;
+        }
         return skin::Parse(ReadText(store::In(t_, ComponentFilePath(id)), 64 * 1024), out, why);
+    }
+    bool LoadSound(const std::wstring &id, animelogon::files::File *out, std::wstring *why) const override {
+        using namespace animelogon;
+        if (!files::IsFileId(id) || GetFileAttributesW(store::In(t_, files::SoundPath(id)).c_str()) == INVALID_FILE_ATTRIBUTES)
+            return why && (*why = L"not in the library", false);
+        if (!files::Parse(ReadText(store::In(t_, files::InfoPath(id)), files::kMaxInfoBytes), out, why)) return false;
+        out->id = id;
+        out->path = store::In(t_, files::SoundPath(id));
+        return true;
     }
 
 private:

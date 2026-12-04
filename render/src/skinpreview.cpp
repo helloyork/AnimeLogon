@@ -104,6 +104,8 @@ bool LivePreview::Ready() {
     if (device_) return true;
     if (failed_) return false;
     failed_ = !MakeDevice(&device_, &context_, &view_);
+    // Drawn when the page asks rather than on every frame: an animated image shows its poster.
+    view_.SetPosters(true);
     return !failed_;
 }
 
@@ -185,6 +187,30 @@ bool SkinPreview::Render(const Picture &background, const skin::Resolved &skin, 
                          const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
                          std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
                          const spectrum::Frame *audio) {
+    return Finish(background, [&](SkinView &v) { v.Set(skin, style, format); }, now, out, bounds, transparent, data, audio);
+}
+
+bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const alc::Instance> &instance, bool locked,
+                         const ClockStyle &style, const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
+                         std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
+                         const spectrum::Frame *audio, const expr::Value *store) {
+    return Finish(
+        background,
+        [&](SkinView &v) {
+            v.SetSession(locked, locked ? user_ : L"");
+            // Before it is first evaluated, so that a picture it shows is there from the start.
+            v.SetPictures(pictures_, samples_);
+            v.Set(instance, style, format);
+            if (store) v.SetStore(*store);
+            v.SetScript(script_);
+        },
+        now, out, bounds, transparent, data, audio);
+}
+
+bool SkinPreview::Finish(const Picture &background, const std::function<void(SkinView &)> &set, const SYSTEMTIME &now,
+                         Picture *out, std::vector<SkinView::Bound> *bounds, bool transparent,
+                         const data::Snapshot *data, const spectrum::Frame *audio) {
+    glasses_.clear();
     if (!background.width || !background.height || !Ready()) return false;
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = background.width;
@@ -203,12 +229,28 @@ bool SkinPreview::Render(const Picture &background, const skin::Resolved &skin, 
     if (FAILED(device_->CreateTexture2D(&desc, &init, &target)) || FAILED(target.As(&surface)) ||
         FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap)))
         return false;
-    view_.Set(skin, style, format);
+    view_.SetPosters(!moving_);
+    if (moving_) {
+        // What moves begins at the clock's 0 -- an animated image's segment, an <animate> -- and is
+        // drawn as it is `motion_` seconds later: drawn once at 0, the background put back, then again.
+        shown_ = 0.0;
+        view_.SetClock([this] { return shown_; });
+    }
+    set(view_);
     view_.SetData(data ? *data : data::Snapshot{});
     view_.SettleAudio(audio ? *audio : spectrum::Sample());
+    // Setting the component evaluated it at the clock's time without its data; shown at `now` with
+    // them, it is as it first shows then, not easing there.
+    view_.Restart();
     view_.Tick(now);
+    if (moving_) {
+        if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
+        context_->UpdateSubresource(target.Get(), 0, nullptr, background.bgra.data(), background.width * 4, 0);
+        shown_ = motion_;
+    }
     if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
     if (bounds) *bounds = view_.Bounds(0);
+    glasses_ = view_.Glasses(0);
 
     desc.BindFlags = 0;
     desc.Usage = D3D11_USAGE_STAGING;

@@ -93,7 +93,8 @@ TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
     animelogon::secure::RemoveTree(lib);
     const std::wstring content = lib + L"\\steamapps\\workshop\\content\\431960";
     const std::wstring mine = lib + L"\\steamapps\\common\\wallpaper_engine\\projects\\myprojects";
-    for (const std::wstring &d : {content + L"\\111", content + L"\\222", content + L"\\333", content + L"\\444", mine + L"\\my video"})
+    for (const std::wstring &d : {content + L"\\111", content + L"\\222", content + L"\\333", content + L"\\444", content + L"\\555",
+                                  content + L"\\666", content + L"\\555\\web", mine + L"\\my video"})
         animelogon::paths::CreateDirectories(d);
     CHECK(Write(content + L"\\111\\project.json", Project("video", "b.mp4", "Beta")));
     CHECK(Write(content + L"\\111\\b.mp4", "not really a video"));
@@ -105,6 +106,11 @@ TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
     CHECK(Write(content + L"\\444\\readme.txt", "x"));
     CHECK(Write(mine + L"\\my video\\project.json", Project("video", "a.mp4", "alpha", "missing.gif")));
     CHECK(Write(mine + L"\\my video\\a.mp4", "also not a video"));
+    // Web wallpapers: one whose page is there, one still downloading.
+    CHECK(Write(content + L"\\555\\project.json", Project("web", "web/index.html", "Delta", "preview.gif")));
+    CHECK(Write(content + L"\\555\\web\\index.html", "<!doctype html>"));
+    CHECK(Write(content + L"\\555\\preview.gif", "gif"));
+    CHECK(Write(content + L"\\666\\project.json", Project("web", "index.html", "Epsilon")));
 
     // The same library twice, once spelled differently, is scanned once.
     const std::vector<Folder> folders = FoldersUnder({lib, lib + L"\\", lib + L"\\does-not-exist"});
@@ -114,6 +120,8 @@ TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
     const Found found = Scan(folders);
     CHECK(found.others == 1);
     CHECK(found.videos.size() == 2);
+    CHECK(found.webs.size() == 1 && found.webs[0].web && found.webs[0].page == L"web/index.html" && found.webs[0].title == L"Delta" &&
+          found.webs[0].preview == L"preview.gif" && found.webs[0].id == L"0/555" && found.webs[0].video.empty());
     if (found.videos.size() == 2) {
         // In title order, whatever the case.
         const Item &a = found.videos[0], &b = found.videos[1];

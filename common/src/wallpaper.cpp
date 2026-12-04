@@ -5,10 +5,16 @@
 #include <algorithm>
 #include <cstring>
 
+#include "animelogon/library.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
-#include "animelogon/scene.h"
+#include "animelogon/theme.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/webpak.h"
+#include "animelogon/websettings.h"
 
 namespace animelogon {
 namespace {
@@ -63,19 +69,59 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
     WallpaperInfo w;
     if (!ParseWallpaperInfo(FromUtf8(bytes), &w, &reason)) return *why = L"wallpaper.ini " + reason, false;
     w.id = id;
+    if (w.kind == WallpaperKind::Plugin) {
+        // Its manifest, and the size of what the manifest lists. Before anything starts the plugin,
+        // plugin::CheckInstalled holds plugin.xml to the hash recorded here and hashes its program.
+        w.pluginPath = WallpaperDir(id) + L"\\" + plugin::kManifestName;
+        if (!TrustedPayload(w.pluginPath, &w.bytes, why) ||
+            !secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes))
+            return false;
+        plugin::Manifest m;
+        if (!plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, why)) return false;
+        if (m.id != id || m.version != w.pluginVersion) return *why = L"plugin.xml and wallpaper.ini disagree", false;
+        for (const plugin::File &f : m.files) w.bytes += f.bytes;
+        w.imagePath = WallpaperDir(id) + L"\\" + plugin::kStillName;
+        if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
+    }
     if (w.kind == WallpaperKind::Scene) {
         w.scenePath = WallpaperDir(id) + L"\\scene.xml";
         w.imagePath = WallpaperDir(id) + L"\\still.bmp";
         if (!TrustedPayload(w.scenePath, &w.bytes, why) || !TrustedPayload(w.imagePath, &w.bytes, why) ||
-            !secure::ReadFileBytes(w.scenePath, &raw, kMaxInfoBytes)) return false;
-        scene::Document d;
-        if (!scene::Parse(std::string_view((const char *)raw.data(), raw.size()), &d, why) ||
-            w.sceneVideo != (d.base.kind == scene::Kind::Video)) return *why = L"scene base and metadata disagree", false;
-        for (const auto &asset : scene::Assets(d, true)) {
-            std::wstring p = WallpaperDir(id) + L"\\" + asset;
-            std::replace(p.begin(), p.end(), L'/', L'\\');
-            if (!TrustedPayload(p, &w.bytes, why)) return false;
+            !secure::ReadFileBytes(w.scenePath, &raw, scenegraph::kMaxTextBytes)) return false;
+        const std::string_view text((const char *)raw.data(), raw.size());
+        if (scenegraph::FormatOf(text) == 1) {
+            // The first scene format is no longer played: its still picture is all that is shown.
+            w.sceneLegacy = true;
+            w.sceneVideo = w.hasAudio = false;
+        } else {
+            scenegraph::Document d;
+            if (!scenegraph::Parse(text, scenegraph::Mode::Stored, &d, why)) return false;
+            bool video = false;
+            for (const auto &a : d.assets) video = video || a.kind == scenegraph::AssetKind::Video;
+            if (w.sceneVideo != video) return *why = L"scene video and metadata disagree", false;
+            for (const auto &name : scenegraph::LibraryFiles(d)) {
+                if (name == L"video.mp4") continue;
+                std::wstring p = WallpaperDir(id) + L"\\" + name;
+                std::replace(p.begin(), p.end(), L'/', L'\\');
+                if (!TrustedPayload(p, &w.bytes, why)) return false;
+            }
         }
+    }
+    if (w.kind == WallpaperKind::Web) {
+        // The pack is checked whole only where it is opened (webpak::ReadIndex): here its length,
+        // which wallpaper.ini records, and its settings, which the settings app shows.
+        w.webPakPath = WallpaperWebPakPath(id);
+        w.webSettingsPath = WallpaperWebSettingsPath(id);
+        w.imagePath = WallpaperStillPath(id);
+        const uint64_t before = w.bytes;
+        if (!TrustedPayload(w.webPakPath, &w.bytes, why)) return false;
+        if (w.bytes - before != w.webBytes) return *why = L"web.pak and wallpaper.ini disagree", false;
+        if (!TrustedPayload(w.webSettingsPath, &w.bytes, why) || !TrustedPayload(w.imagePath, &w.bytes, why) ||
+            !secure::ReadFileBytes(w.webSettingsPath, &raw, websettings::kMaxBytes))
+            return false;
+        websettings::Document d;
+        if (!websettings::Parse(std::string_view((const char *)raw.data(), raw.size()), &d, &reason))
+            return *why = L"settings.xml " + reason, false;
     }
     if (w.kind == WallpaperKind::Image) {
         w.imagePath = WallpaperImagePath(id);
@@ -117,18 +163,73 @@ std::wstring NewWallpaperId() {
     }
 }
 
-std::wstring WallpapersDir() { return paths::DataDir() + L"\\wallpapers"; }
+std::wstring WallpapersDir() { return library::Dir() + L"\\wallpapers"; }
 std::wstring WallpaperDir(const std::wstring &id) { return WallpapersDir() + L"\\" + id; }
 std::wstring WallpaperInfoPath(const std::wstring &id) { return WallpaperDir(id) + L"\\wallpaper.ini"; }
 std::wstring WallpaperVideoPath(const std::wstring &id) { return WallpaperDir(id) + L"\\video.mp4"; }
 std::wstring WallpaperAudioPath(const std::wstring &id) { return WallpaperDir(id) + L"\\audio.wav"; }
 std::wstring WallpaperImagePath(const std::wstring &id) { return WallpaperDir(id) + L"\\image.bmp"; }
+std::wstring WallpaperStillPath(const std::wstring &id) { return WallpaperDir(id) + L"\\still.bmp"; }
+std::wstring WallpaperWebPakPath(const std::wstring &id) { return WallpaperDir(id) + L"\\web.pak"; }
+std::wstring WallpaperWebSettingsPath(const std::wstring &id) { return WallpaperDir(id) + L"\\settings.xml"; }
+
+std::wstring StillsDir() { return library::Dir() + L"\\stills"; }
+
+std::wstring PageStoragePath(const std::wstring &wallpaperId) {
+    return IsWallpaperId(wallpaperId) ? library::Dir() + L"\\storage\\" + wallpaperId + L".json" : std::wstring();
+}
+std::wstring UserPageStorageDir() { return paths::UserDataDir() + L"\\storage"; }
+std::wstring UserPageStoragePath(const std::wstring &wallpaperId) {
+    return IsWallpaperId(wallpaperId) ? UserPageStorageDir() + L"\\" + wallpaperId + L".json" : std::wstring();
+}
+
+std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
+                            const std::map<std::wstring, std::wstring> &values) {
+    if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same values would draw a different picture.
+    std::string key = "1\n" + ToUtf8(wallpaperId);
+    for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    const std::wstring hash = Sha256Of(key.data(), key.size());
+    if (hash.size() < 16) return {};
+    return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
+std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
+                             long revision, const std::map<std::wstring, std::wstring> &values) {
+    if (!IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    std::string key = "plugin 1\n" + ToUtf8(wallpaperId) + "\n" + ToUtf8(version) + "\n" + std::to_string(revision);
+    // Where the theme puts the plugin's parts is left out: parts are only on the sign-in screen
+    // (plugin.h AllowsParts), which no still shows, so moving one draws no new still. A contract that
+    // lets parts on the lock screen names stills by theirs.
+    for (const auto &[name, value] : values)
+        if (!plugin::IsPartKey(name)) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    const std::wstring hash = Sha256Of(key.data(), key.size());
+    if (hash.size() < 16) return {};
+    return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
+std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
+                          const std::map<std::wstring, std::wstring> &values) {
+    if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same values would draw a different picture.
+    std::string key = "web 1\n" + ToUtf8(wallpaperId);
+    for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    const std::wstring hash = Sha256Of(key.data(), key.size());
+    if (hash.size() < 16) return {};
+    return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
 
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     const bool video = w.kind == WallpaperKind::Video || (w.kind == WallpaperKind::Scene && w.sceneVideo);
     std::wstring out = Format(L"type = %s\r\nname = %s\r\nsource = %s\r\nimported = %s\r\nwidth = %d\r\nheight = %d\r\n",
-                              w.kind == WallpaperKind::Scene ? L"scene" : video ? L"video" : L"image", OneLine(w.name).c_str(), OneLine(w.sourceName).c_str(),
-                              OneLine(w.importedAt).c_str(), w.width, w.height);
+                              w.kind == WallpaperKind::Plugin ? L"plugin" : w.kind == WallpaperKind::Scene ? L"scene"
+                              : w.kind == WallpaperKind::Web ? L"web" : video ? L"video" : L"image",
+                              OneLine(w.name).c_str(), OneLine(w.sourceName).c_str(), OneLine(w.importedAt).c_str(), w.width, w.height);
+    if (w.kind == WallpaperKind::Plugin) {
+        out += Format(L"plugin_version = %s\r\ncontract = %d\r\n", OneLine(w.pluginVersion).c_str(), w.pluginContract);
+        if (w.pluginCoverGain != 1.0f || w.pluginCoverOffset != 0.0f)
+            out += Format(L"plugin_cover = %g %g\r\n", w.pluginCoverGain, w.pluginCoverOffset);
+    }
     if (video)
         out += Format(L"frame_rate = %u/%u\r\nduration_ms = %lld\r\naudio = %s\r\n", w.frameRateNum, w.frameRateDen,
                       w.durationMs, w.hasAudio ? L"true" : L"false");
@@ -136,6 +237,9 @@ std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     if (w.kind == WallpaperKind::Scene && w.sceneTrialWidth > 0)
         out += Format(L"scene_trial_width = %d\r\nscene_trial_height = %d\r\nscene_fps = %d\r\nscene_scale = %d\r\nscene_p95_us = %d\r\n",
             w.sceneTrialWidth,w.sceneTrialHeight,w.sceneFps,w.sceneScale,w.sceneP95Us);
+    if (w.kind == WallpaperKind::Web)
+        out += Format(L"web_entry = %s\r\nweb_files = %u\r\nweb_bytes = %llu\r\nweb_origin = %s\r\n", OneLine(w.webEntry).c_str(),
+                      w.webFiles, (unsigned long long)w.webBytes, OneLine(w.webOrigin).c_str());
     if (!w.sha256.empty()) out += L"sha256 = " + w.sha256 + L"\r\n";
     return out;
 }
@@ -183,6 +287,18 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
                 if (n < 0 || n > 10000000) badTier = true; else w.sceneP95Us = (int)n;
             }
         }
+        else if (key == L"plugin_version") w.pluginVersion = value;
+        else if (key == L"plugin_cover") {
+            float gain = 0, offset = 0;
+            if (swscanf_s(std::wstring(value).c_str(), L"%f %f", &gain, &offset) == 2 && gain > 0 && gain <= 1 && offset >= -64 && offset <= 64)
+                w.pluginCoverGain = gain, w.pluginCoverOffset = offset;
+        }
+        else if (key == L"contract" && ParseInt(value, &n) && n > 0 && n <= 1000000) w.pluginContract = (int)n;
+        else if (key == L"web_entry") w.webEntry = value;
+        else if (key == L"web_files" && ParseInt(value, &n) && n > 0 && n <= webpak::kMaxFiles) w.webFiles = (uint32_t)n;
+        else if (key == L"web_bytes" && ParseInt(value, &n) && n > webpak::kHeaderBytes && (uint64_t)n <= webpak::kMaxBytes)
+            w.webBytes = (uint64_t)n;
+        else if (key == L"web_origin") w.webOrigin = value;
         else if (key == L"sha256") {
             badHash = !IsLowerHex(value, 64);
             if (!badHash) w.sha256 = value;
@@ -201,9 +317,39 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     if (type == L"image") w.kind = WallpaperKind::Image;
     else if (type == L"video") w.kind = WallpaperKind::Video;
     else if (type == L"scene") w.kind = WallpaperKind::Scene;
+    else if (type == L"plugin") w.kind = WallpaperKind::Plugin;
+    else if (type == L"web") w.kind = WallpaperKind::Web;
     else return fail(L"has an unknown type");
     if (!haveWidth || !haveHeight) return fail(L"has no valid width and height");
     if (badHash) return fail(L"has a bad sha256");
+    if (w.kind == WallpaperKind::Plugin) {
+        // A plugin draws itself: none of the video's or scene's fields apply.
+        if (!plugin::IsVersion(w.pluginVersion) || !w.pluginContract) return fail(L"has no valid plugin version and contract");
+        WallpaperInfo p;
+        p.kind = w.kind, p.name = w.name, p.sourceName = w.sourceName, p.importedAt = w.importedAt;
+        p.width = w.width, p.height = w.height, p.sha256 = w.sha256;
+        p.pluginVersion = w.pluginVersion, p.pluginContract = w.pluginContract;
+        p.pluginCoverGain = w.pluginCoverGain, p.pluginCoverOffset = w.pluginCoverOffset;
+        *info = std::move(p);
+        return true;
+    }
+    w.pluginVersion.clear();
+    w.pluginContract = 0;
+    if (w.kind == WallpaperKind::Web) {
+        // A page draws itself: none of the video's or scene's fields apply. Its size is its still's.
+        if (!webpak::IsPath(ToUtf8(w.webEntry)) || !w.webFiles || !w.webBytes ||
+            (w.webOrigin != kWebFromWallpaperEngine && w.webOrigin != kWebFromFolder))
+            return fail(L"has no valid web page, files, size and origin");
+        if (w.width > kMaxImageSide || w.height > kMaxImageSide) return fail(L"describes a still that is too large");
+        WallpaperInfo p;
+        p.kind = w.kind, p.name = w.name, p.sourceName = w.sourceName, p.importedAt = w.importedAt;
+        p.width = w.width, p.height = w.height, p.sha256 = w.sha256;
+        p.webEntry = w.webEntry, p.webFiles = w.webFiles, p.webBytes = w.webBytes, p.webOrigin = w.webOrigin;
+        *info = std::move(p);
+        return true;
+    }
+    w.webEntry.clear(), w.webOrigin.clear();
+    w.webFiles = 0, w.webBytes = 0;
     if (w.kind == WallpaperKind::Scene && (badTier || (w.sceneTrialWidth == 0) != (w.sceneTrialHeight == 0) ||
         (uint64_t)w.sceneTrialWidth*w.sceneTrialHeight > 64*1024*1024)) return fail(L"has an invalid scene trial profile");
     if (w.kind == WallpaperKind::Image || (w.kind == WallpaperKind::Scene && !w.sceneVideo)) {
@@ -230,6 +376,28 @@ bool IsCanonicalWav(const uint8_t *h, size_t headerBytes, uint64_t fileBytes) {
     return !memcmp(h, "RIFF", 4) && u32(4) == fileBytes - 8 && !memcmp(h + 8, "WAVEfmt ", 8) && u32(16) == 16 &&
            u16(20) == 1 && u16(22) == 2 && u32(24) == 48000 && u32(28) == 48000 * 4 && u16(32) == 4 &&
            u16(34) == 16 && !memcmp(h + 36, "data", 4) && u32(40) == data && data % 4 == 0;
+}
+
+std::vector<uint8_t> CanonicalWav(const uint8_t *pcm, size_t bytes) {
+    if (!pcm || !bytes || bytes % 4 || bytes > 0xFFFFFFFFull - kWavHeaderBytes) return {};
+    std::vector<uint8_t> out(kWavHeaderBytes + bytes);
+    uint8_t *h = out.data();
+    const auto put16 = [&](size_t at, uint32_t v) { h[at] = (uint8_t)v; h[at + 1] = (uint8_t)(v >> 8); };
+    const auto put32 = [&](size_t at, uint32_t v) { put16(at, v & 0xFFFF); put16(at + 2, v >> 16); };
+    memcpy(h, "RIFF", 4);
+    put32(4, (uint32_t)(out.size() - 8));
+    memcpy(h + 8, "WAVEfmt ", 8);
+    put32(16, 16);
+    put16(20, 1);
+    put16(22, 2);
+    put32(24, 48000);
+    put32(28, 48000 * 4);
+    put16(32, 4);
+    put16(34, 16);
+    memcpy(h + 36, "data", 4);
+    put32(40, (uint32_t)bytes);
+    memcpy(h + kWavHeaderBytes, pcm, bytes);
+    return out;
 }
 
 bool LooksLikeMp4(const uint8_t *h, size_t n) {

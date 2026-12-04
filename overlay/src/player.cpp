@@ -4,10 +4,12 @@
 #include <mferror.h>
 #include <propvarutil.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
+#include "looping.h"
 #include "nv12.h"
 
 using Microsoft::WRL::ComPtr;
@@ -85,6 +87,7 @@ bool VideoPlayer::CreateReader(bool hardware) {
     }
     ComPtr<IMFMediaType> got;
     if (FAILED(reader_->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &got))) return false;
+    fullRange_ = FullRange(reader_.Get());
     return Adopt(got.Get());
 }
 
@@ -163,8 +166,51 @@ bool VideoPlayer::CreateSlots() {
     return true;
 }
 
-bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
+                       double crossfadeSeconds) {
     Close();
+    if (!Prepare(path, device, manager, L"")) return false;
+    range_ = Range{};
+    crossfade_ = 0.0;
+    if (crossfadeSeconds > 0.0) {
+        crossfade_ = firstTs_ >= 0 ? looping::CrossfadeSeconds(crossfadeSeconds, duration_, frameSeconds_) : 0.0;
+        if (crossfade_ > 0.0) {
+            // Each time round ends where the end of the file, played under the next, begins.
+            const double period = duration_ - crossfade_;
+            range_ = {0.0, period, period};
+            ALOG(L"video: each time round lasts %.3f s, its last %.3f s crossfading into the next", period, crossfade_);
+        } else {
+            ALOG(L"video: a %.3f s loop%s cannot crossfade over %.3f s -- it loops with a cut", duration_,
+                 duration_ > 0.0 ? L"" : L" (the file does not say how long it is)", crossfadeSeconds);
+        }
+    }
+    Start();
+    if (crossfade_ > 0.0) {
+        // Off this thread: the first frame does not wait for a second decoder. The first overlap is a
+        // whole time round away.
+        const double period = range_.period;
+        ComPtr<ID3D11Device> d = device_;
+        ComPtr<IMFDXGIDeviceManager> m = manager_;
+        opener_ = std::thread([this, path, d, m, period] {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            auto tail = std::make_unique<VideoPlayer>();
+            if (tail->Prepare(path, d.Get(), m.Get(), L" -- the end of each time round, for its crossfade") &&
+                tail->firstTs_ >= 0) {
+                tail->range_ = {period, 0.0, period};
+                tail->Start();
+                tail_ = std::move(tail);
+                tailReady_ = true;
+            } else {
+                ALOG(L"video: the end of the loop could not be opened -- it loops with a cut");
+            }
+            if (com == S_OK || com == S_FALSE) CoUninitialize();
+        });
+    }
+    return true;
+}
+
+bool VideoPlayer::Prepare(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
+                          const wchar_t *log) {
     path_ = path;
     device_ = device;
     device_->GetImmediateContext(&context_);
@@ -175,6 +221,7 @@ bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDe
     const bool nv12Sampling = SUCCEEDED(device_->CheckFormatSupport(DXGI_FORMAT_NV12, &support)) &&
                               (support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
     hardware_ = false;
+    firstTs_ = -1;
     if (manager_ && nv12Sampling && CreateReader(true)) {
         // Decide from what the decoder actually hands back.
         DWORD flags = 0;
@@ -186,6 +233,7 @@ bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDe
             ComPtr<IMFMediaBuffer> buffer;
             ComPtr<IMFDXGIBuffer> dxgi;
             hardware_ = SUCCEEDED(sample->GetBufferByIndex(0, &buffer)) && SUCCEEDED(buffer.As(&dxgi));
+            if (hardware_) firstTs_ = ts;
         }
         if (hardware_) {
             PROPVARIANT start;
@@ -199,6 +247,7 @@ bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDe
     // is read here, so the slots are made for what really arrives; they are never remade while
     // the presenter may be drawing from one.
     if (!hardware_ && (!CreateReader(false) || !ReadFirst())) return false;
+    if (!hardware_ && haveFirst_ && first_.sample) firstTs_ = first_.ts;
     if (!CreateSlots()) {
         ALOG(L"video: cannot create frame textures for %ux%u", allocW_, allocH_);
         return false;
@@ -210,16 +259,37 @@ bool VideoPlayer::Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDe
         length.vt == VT_UI8)
         duration_ = (double)length.uhVal.QuadPart / 1e7;
     PropVariantClear(&length);
-    ALOG(L"video: %s, %dx%d (%ux%u allocated), %.3f fps, %.3f s, %s decoding", path_.c_str(), displayW_, displayH_,
-         allocW_, allocH_, 1.0 / frameSeconds_, duration_, hardware_ ? L"hardware" : L"software");
+    ALOG(L"video: %s, %dx%d (%ux%u allocated), %.3f fps, %.3f s, %s decoding%s", path_.c_str(), displayW_, displayH_,
+         allocW_, allocH_, 1.0 / frameSeconds_, duration_, hardware_ ? L"hardware" : L"software", log);
+    return true;
+}
+
+void VideoPlayer::Start() {
     stop_ = false;
     failed_ = false;
     failure_.clear();
     thread_ = std::thread([this] { Decode(); });
-    return true;
+}
+
+void VideoPlayer::SeekTo(double from) {
+    // A little before it, so that the key frame found is never past it; the frames up to it are
+    // passed over as they come (Decode).
+    const LONGLONG at = from > 0.0 ? std::max<LONGLONG>(0, firstTs_ + (LONGLONG)((from - frameSeconds_ * 0.5) * 1e7)) : 0;
+    PROPVARIANT start;
+    InitPropVariantFromInt64(at, &start);
+    reader_->SetCurrentPosition(GUID_NULL, start);
+    PropVariantClear(&start);
 }
 
 void VideoPlayer::Close() {
+    // The end of the loop first: its opener may still be reading its first frame.
+    if (opener_.joinable()) opener_.join();
+    tailReady_ = false;
+    if (tail_) tail_->Close();
+    tail_.reset();
+    crossfade_ = 0.0;
+    lastFrom_ = 0.0f;
+    lastAt_ = 0.0;
     {
         std::lock_guard<std::mutex> l(lock_);
         stop_ = true;
@@ -269,9 +339,30 @@ void VideoPlayer::Fail(const std::wstring &why) {
 
 void VideoPlayer::Decode() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    double loopBase = 0.0, loopLength = 0.0;
-    LONGLONG first = -1, last = -1;
+    // Time round k is stamped from k times the loop's length on: the timeline goes on rather than
+    // starting again.
+    double loopBase = 0.0, loopLength = range_.period;
+    LONGLONG first = firstTs_, last = -1;
     int consecutiveEmpty = 0;
+    bool stored = false;
+    // The next time round: from where the range starts, a time round later on the clock.
+    auto nextRound = [&] {
+        if (loopLength <= 0.0) {
+            loopLength = (double)(last - first) / 1e7 + frameSeconds_;
+            // Its sound track loops at the length the file gives; a picture that loops at
+            // another drifts from it a little every time round.
+            if (duration_ > 0.0 && std::fabs(loopLength - duration_) > 0.001)
+                ALOG(L"video: one loop of the frames is %.3f s, the file says %.3f s", loopLength, duration_);
+        }
+        loopBase += loopLength;
+        SeekTo(range_.from);
+    };
+    if (range_.from > 0.0) {
+        // A range that starts partway: the first frame Open read is not one of its.
+        first_ = ReadResult{};
+        haveFirst_ = false;
+        SeekTo(range_.from);
+    }
     for (;;) {
         size_t target = 0;
         {
@@ -296,23 +387,11 @@ void VideoPlayer::Decode() {
             break;
         }
         if (r.flags & MF_SOURCE_READERF_ENDOFSTREAM) {
-            if (last < 0 || ++consecutiveEmpty > 2) {
+            if (!stored || ++consecutiveEmpty > 2) {
                 Fail(L"the file has no frames to loop");
                 break;
             }
-            // Loop: the next pass continues the timeline rather than restarting it.
-            if (loopLength <= 0.0) {
-                loopLength = (double)(last - first) / 1e7 + frameSeconds_;
-                // Its sound track loops at the length the file gives; a picture that loops at
-                // another drifts from it a little every time round.
-                if (duration_ > 0.0 && std::fabs(loopLength - duration_) > 0.001)
-                    ALOG(L"video: one loop of the frames is %.3f s, the file says %.3f s", loopLength, duration_);
-            }
-            loopBase += loopLength;
-            PROPVARIANT start;
-            InitPropVariantFromInt64(0, &start);
-            reader_->SetCurrentPosition(GUID_NULL, start);
-            PropVariantClear(&start);
+            nextRound();
             continue;
         }
         if (r.flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
@@ -329,22 +408,65 @@ void VideoPlayer::Decode() {
             }
         }
         if (!r.sample) continue;
-        consecutiveEmpty = 0;
         if (first < 0) first = r.ts;
+        const double into = (double)(r.ts - first) / 1e7;  // seconds into the file
+        // Before the range's start: the seek found the key frame before it.
+        if (into < range_.from - frameSeconds_ * 0.5) continue;
+        // Past its end: the next time round has started, its first frame from the range's start.
+        if (range_.to > 0.0 && into >= range_.to - frameSeconds_ * 0.5) {
+            nextRound();
+            continue;
+        }
+        consecutiveEmpty = 0;
+        stored = true;
         if (loopLength <= 0.0 && r.ts > last) last = r.ts;
         if (!Store(r.sample.Get(), slots_[target])) {
             Fail(L"a decoded frame could not be stored");
             break;
         }
         std::lock_guard<std::mutex> l(lock_);
-        slots_[target].pts = loopBase + (double)(r.ts - first) / 1e7;
+        slots_[target].pts = loopBase + into;
         slots_[target].ready = true;
         ++queued_;
     }
     if (com == S_OK || com == S_FALSE) CoUninitialize();
 }
 
-bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
+bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed, bool hold) {
+    if (!Latest(t, frame, changed, hold)) return false;
+    // In an overlap, the end of the time round before shows under this one, fading out.
+    frame->from = 0.0f;
+    frame->fromLuma = frame->fromChroma = nullptr;
+    frame->fromTime = 0.0;
+    const double period = range_.period;
+    // A frame is shown from a little before it is due, so the time may still be short of the seam
+    // while the next time round's first frame is already on show: the overlap goes by that frame.
+    // Held, the blend stays as it was last drawn.
+    const double at = hold ? lastAt_ : std::max(t, frame->time);
+    if (!hold) lastAt_ = at;
+    const float from = crossfade_ > 0.0 && tailReady_ ? (float)looping::Outgoing(at, period, crossfade_) : 0.0f;
+    if (from > 0.0f) {
+        Frame end;
+        bool fresh = false;
+        // Only a frame of this overlap: the end decoder may have fallen behind, its last one shown
+        // from the time round before.
+        const double seam = looping::RoundOf(at, period) * period;
+        if (tail_->Latest(at, &end, &fresh, hold) && end.time >= seam - frameSeconds_ * 0.5) {
+            frame->from = from;
+            frame->fromLuma = end.luma;
+            frame->fromChroma = end.chroma;
+            frame->fromUMax = end.uMax;
+            frame->fromVMax = end.vMax;
+            frame->fromTime = end.time;
+        }
+    }
+    // While the two blend every picture is new; and once more as the end leaves.
+    if (frame->from != lastFrom_) *changed = true;
+    lastFrom_ = frame->from;
+    return true;
+}
+
+bool VideoPlayer::Latest(double t, Frame *frame, bool *changed, bool hold) {
     *changed = false;
     std::lock_guard<std::mutex> l(lock_);
     if (slots_.empty()) return false;
@@ -356,7 +478,18 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
         else break;
     }
     if (pick == SIZE_MAX && shown_ < 0 && queued_ > 0) pick = 0;  // show the first frame at once
-    if (pick != SIZE_MAX) {
+    if (pick != SIZE_MAX && pick > 0 && hold && shown_ >= 0) {
+        // Held: the frame on show stays, and the due frames before the newest are let go so the
+        // decoder keeps going; the newest waits at the head of the queue. The decoder writes behind
+        // the queue and leaves alone the slot just before it, which it takes to be the one on show:
+        // the slot on show moves there, in place of the last of those let go.
+        const size_t last = (readIndex_ + pick - 1) % slots_.size();
+        std::swap(slots_[(size_t)shown_], slots_[last]);
+        shown_ = (int)last;
+        readIndex_ = (last + 1) % slots_.size();
+        queued_ -= pick;
+        space_.notify_one();
+    } else if (pick != SIZE_MAX && !(hold && shown_ >= 0)) {
         shown_ = (int)((readIndex_ + pick) % slots_.size());
         readIndex_ = (size_t)shown_ + 1;
         if (readIndex_ == slots_.size()) readIndex_ = 0;
@@ -366,6 +499,7 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
     }
     if (shown_ < 0) return false;
     const Slot &s = slots_[(size_t)shown_];
+    frame->fullRange = fullRange_;
     frame->luma = s.lumaView.Get();
     frame->chroma = s.chromaView.Get();
     frame->uMax = (float)displayW_ / (float)allocW_;

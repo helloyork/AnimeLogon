@@ -1,4 +1,5 @@
 #include "check.h"
+#include "format1_builtins.h"
 
 #include <cmath>
 #include <cstdio>
@@ -78,7 +79,7 @@ TEST(XmlWritesWhatItReads) {
 TEST(SkinDefaultParses) {
     skin::Skin s;
     std::wstring error;
-    CHECK(skin::Parse(skin::DefaultText(), &s, &error));
+    CHECK(skin::Parse(ToUtf8(kFormat1Clock), &s, &error));
     CHECK(error.empty());
     CHECK(s.name == L"\x65F6\x949F");  // 时钟
     CHECK(s.Find(L"size") && s.Find(L"size")->fallback == L"10");
@@ -89,7 +90,7 @@ TEST(SkinDefaultParses) {
 }
 
 TEST(SkinResolvesSettings) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     skin::Resolved r = skin::Resolve(s, {});
     CHECK(r.panels.size() == 1);
     const skin::Panel &p = r.panels[0];
@@ -114,7 +115,7 @@ TEST(SkinResolvesSettings) {
 }
 
 TEST(SkinTakesAdjustments) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     // By hand, element by element; over the skin's own values and its settings'.
     skin::Resolved r = skin::Resolve(s, {{L"size", L"15"},
                                          {L"p1.size", L"12"},
@@ -148,7 +149,7 @@ TEST(SkinTakesAdjustments) {
 }
 
 TEST(SkinOffersItsParts) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     const std::vector<skin::Part> parts = skin::Parts(s);
     // The panel, time, AM/PM, date, shadow and backdrop.
     CHECK(parts.size() == 6);
@@ -211,7 +212,7 @@ TEST(SkinShowsHidesShiftsTrimsAndPlates) {
     CHECK(q.lines[0].texts[1].shown && q.lines[1].shown && q.lines[0].texts[2].shown && !q.lines[0].texts[0].tabular);
     CHECK(q.opacity == 0.5f && q.backdropShape == skin::Shape::Glow && q.lines[0].texts[0].max == 0.0f);
     // A first version's component is drawn as it was: everything shown, a glow, fully opaque.
-    const skin::Resolved first = skin::Resolve(skin::Default(), {});
+    const skin::Resolved first = skin::Resolve(Format1Clock(), {});
     const skin::Panel &d = first.panels[0];
     CHECK(d.opacity == 1.0f && d.backdropShape == skin::Shape::Glow && d.lines[0].texts[0].shown && d.lines[1].shown);
     CHECK(!d.lines[0].texts[0].tabular && d.lines[0].texts[0].max == 0.0f && d.lines[0].texts[0].rise == 0.0f);
@@ -357,4 +358,30 @@ TEST(DescribedAttributesAreTheOnesTheReaderTakes) {
         CHECK(skin::IsAdjustmentKey(paths.at(a.element) + L"." + a.name) == a.adjustable);
     }
     for (const auto &[element, path] : paths) CHECK(!ParsesSkin(component(element, L"nonsense", L"1")));
+}
+
+TEST(SkinChartSeriesAndLook) {
+    std::vector<float> v;
+    CHECK(skin::ParseSeries(L"1 2.5,-3  - 4", &v));
+    CHECK(v.size() == 5 && v[0] == 1.0f && v[1] == 2.5f && v[2] == -3.0f && v[3] == skin::kChartGap && v[4] == 4.0f);
+    CHECK(!skin::ParseSeries(L"", &v) && !skin::ParseSeries(L"1 x", &v) && !skin::ParseSeries(L"1 2e12", &v));
+    std::wstring many;
+    for (size_t i = 0; i <= skin::kMaxSeries; ++i) many += L"1 ";
+    CHECK(!skin::ParseSeries(many, &v));
+    skin::Text t;
+    skin::ReadText(L"chart", {{L"values", L"0 0.5 1"}, {L"kind", L"bar"}, {L"min", L"0"}, {L"count", L"10"}, {L"gap", L"0.4"},
+                              {L"width", L"3"}, {L"height", L"0.5"}, {L"smooth", L"true"}, {L"colors", L"#FF0000 0%, #0000FF 100%"}},
+                   &t);
+    CHECK(t.chart && t.shape && t.figure == L"chart" && t.plot == L"bar" && t.series.size() == 3 && t.low == 0.0f &&
+          t.high == skin::kChartAuto && t.slots == 10 && t.gap == 0.4f && t.length == 3.0f && t.size == 0.5f && t.smooth &&
+          t.fill.size() == 2);
+    CHECK(std::wstring(skin::ElementOf(t)) == L"chart");
+    skin::Text plain;
+    skin::ReadText(L"chart", {{L"values", L"1 2"}}, &plain);
+    CHECK(plain.plot == L"line" && plain.low == skin::kChartAuto && plain.slots == 0 && plain.strokeWidth == 0.06f &&
+          plain.fillOpacity == 0.3f && !plain.smooth && plain.length == 4.0f && plain.size == 1.0f);
+    // A bad value for one attribute leaves that attribute at its default.
+    skin::Text bad;
+    skin::ReadText(L"chart", {{L"values", L"1 2"}, {L"kind", L"pie"}, {L"gap", L"2"}}, &bad);
+    CHECK(bad.plot == L"line" && bad.gap == 0.2f);
 }

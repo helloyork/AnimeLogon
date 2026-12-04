@@ -1,0 +1,238 @@
+# The engine: command line, shared memory, frames and phases (contract 1)
+
+A plugin's engine is a Windows program (`<engine exe>` in `plugin.xml`, see
+[plugin-format.md](plugin-format.md)). AnimeLogon starts it in one of three modes, gives it shared
+memory and, in the modes that draw, two shared textures, and reads what it says about itself. The
+structures are defined in
+[common/include/animelogon/pluginipc.h](../../../common/include/animelogon/pluginipc.h); their
+layout is the contract. Fields are only ever added at the end; a change that cannot be made that way
+raises the contract number.
+
+## Modes
+
+| Mode | Started by, as | When | Draws |
+|---|---|---|---|
+| `--host` | The logon screen, as SYSTEM, on the logon screen's desktop, beneath AnimeLogon's windows | Each time a lock screen or sign-in screen shows a theme of the plugin, once the screen is covered | Frames into the textures; once woken, its own window |
+| `--prepare` | The logon screen, as SYSTEM, without a window | While somebody uses the desktop (below) | One still picture, into a file |
+| `--preview` | The settings app, as the signed-in user | While the theme page or the lock screen preview shows the plugin's theme | Frames into the textures |
+
+The engine is not started at all while the plugin is turned off in the settings app, while the
+frame rate setting for the power state is **Still picture only**, or after it failed on three lock
+screens in a row (until another version is installed or its theme stops being shown). Its theme then
+shows the still picture.
+
+At most one engine runs on a lock screen: the plugin of the primary display's theme, else the first
+display's. Displays that show the same plugin show its frames; a display with another plugin shows
+that plugin's still.
+
+## Command line
+
+```
+engine.exe --host|--prepare|--preview --contract 1 --package <folder>
+           [--state <folder>] [--log <file>] [--still-out <file>]
+           --ipc <command> <status> [<back> <front>]
+```
+
+| Argument | Meaning |
+|---|---|
+| `--contract` | The contract AnimeLogon speaks. Leave with exit code 4 if it is not one you know. |
+| `--package` | The installed plugin's folder, which is also the working directory. Only read it: a change to anything under `engine/` keeps the plugin from starting, and an update replaces the folder whole. |
+| `--state` | Host and prepare modes: a folder of your own for each theme of the plugin, `%ProgramData%\AnimeLogon\plugins\<plugin id>\<theme id>`, kept across screens, versions and restarts. Both modes of a theme use the same folder, never at the same time. AnimeLogon deletes it when the plugin or the theme is uninstalled. None in preview mode. |
+| `--log` | Where to write your log. Host and prepare modes: `%ProgramData%\AnimeLogon\logs\plugin-<plugin id>.log`, which **View log** in the settings app opens. Preview: `%LOCALAPPDATA%\AnimeLogon\plugin-<plugin id>-preview.log`. |
+| `--still-out` | Prepare mode: the file to write the still to (below). |
+| `--ipc` | Handle values in decimal: the `Command` mapping (read-only), the `Status` mapping (read and write) and, in host and preview modes, the back and front textures. They are inherited; open nothing of AnimeLogon's by name. |
+
+The engine runs in a job that ends it when AnimeLogon's side goes, and it inherits only the handles
+on its command line. AnimeLogon may add arguments in a later contract; ignore those you do not know.
+
+## Shared memory
+
+`Command` (AnimeLogon to the engine):
+
+| Field | Meaning |
+|---|---|
+| `contract`, `size` | `1`, and `sizeof(Command)`. Leave with exit code 4 if they are not what you expect. |
+| `mode` | 1 host, 2 prepare, 3 preview. |
+| `width`, `height` | The textures' size in pixels: in host mode the primary display's; in preview one of a few sizes from 640 to 2560 wide; in prepare mode the size of the still to write (`<scene width height>`). |
+| `dpi` | The primary display's DPI, scaled to the preview's size in preview mode. |
+| `adapter` | The LUID of the graphics adapter the textures are on. Create your Direct3D 11 device on it. |
+| `fps` | The frame rate to draw at most: the person's setting for the power state, or 30 in preview. 0 is the display's own rate. |
+| `quality` | Reserved. |
+| `advance` | Prepare mode: 1 picks the next screen's picture, 0 keeps the one picked. |
+| `audio` | Preview mode: 1 lets the plugin play its voice and music. Read it at the start; it does not change. |
+| `insertAfter` | Host mode: the `HWND` of AnimeLogon's window on the primary display. Put your window directly beneath it when you take the screen over. |
+| `stop` | Nonzero: leave now. AnimeLogon waits about a second, then ends the process. |
+| `running` | Reserved. |
+| `wake` | Host mode: nonzero once the screen was woken. Take the screen over. |
+| `sequence` | Odd while AnimeLogon writes `values`, `phase` and `mock`. Copy them only when you read the same even number before and after. |
+| `phase`, `mockCount`, `mock[8]` | Preview mode: 0 the lock screen, 1 the sign-in screen, and where the preview's stand-in sign-in controls are, in texture pixels (below). |
+| `pointerSequence`, `pointerX`, `pointerY`, `pointerDown` | Preview mode: the pointer over the preview in texture pixels (−1 outside), and whether its button is down. Written like `sequence`, once per event; read the newest once a frame. |
+| `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
+| `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
+| `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
+
+`Status` (the engine to AnimeLogon):
+
+| Field | Meaning |
+|---|---|
+| `contract`, `size` | Leave as AnimeLogon wrote them. |
+| `state` | 0 starting; 1 frames are arriving; 2 took over (host); 3 failed, say why in `error`, then leave; 4 prepared (prepare); 5 idle (host, below). |
+| `frames` | Frames released to AnimeLogon so far. |
+| `heartbeat` | Moved on by your frame thread at least once a second, in every state. In host mode, after taking over, ten seconds without it moving ends the engine and shows Windows' own sign-in screen. |
+| `front` | 1 when the frame just released has a front layer. Write it before releasing the back. |
+| `roomRevision` | Prepare mode: 0 or more, moved on whenever the picture the next screen shows changes. |
+| `wakeSeen` | Host mode: the `wake` value you acted on. |
+| `tookOverTick` | Host mode: `GetTickCount64()` when you set state 2. |
+| `result`, `error` | An `HRESULT` and a sentence, for the log, when you fail. |
+| `room` | Printable ASCII, at most 63 characters: what is drawn now (host, preview) or next (prepare). It goes into AnimeLogon's log, and the still is named by its revision. |
+| `furniture` | Host mode: −1 (as AnimeLogon writes it) unless you draw the components handed to you at the wake. If you do, from the wake on: how much of them shows, in thousandths. Set it before state 2. |
+| `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
+
+## Frames
+
+- Two textures, **back** and **front**: `DXGI_FORMAT_B8G8R8A8_UNORM`, premultiplied alpha,
+  `width` × `height`, shared as NT handles with keyed mutexes. Open them with
+  `ID3D11Device1::OpenSharedResource1`.
+- **Back** is the whole picture, opaque. **Front** holds only what stands in front of the components
+  (characters, for example), transparent elsewhere. AnimeLogon draws the theme's components between
+  the two. A frame need not have a front.
+- To give a frame: `AcquireSync(0, 0)` on the back (do not wait: if AnimeLogon has not taken the last
+  frame, skip this one), draw. For a front: `AcquireSync(0, 0)` on it, draw, flush,
+  `ReleaseSync(1)`. Then set `Status::front` to 1 or 0, flush, `ReleaseSync(1)` on the back, and add
+  one to `Status::frames`. AnimeLogon takes key 1 without waiting, copies both, and releases key 0.
+- Set `state` to 1 with the first frame. Draw no faster than `fps`.
+
+## On the lock screen (host mode)
+
+1. **Cover.** AnimeLogon covers the screen with the still and starts the engine. The engine has 60
+   seconds for its first frame (time with the display off does not count); then frames cross-fade
+   in over the still. The theme's components come in with the first frame, as they would with any
+   wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
+   two seconds without a new one while the display is on is a failure. AnimeLogon's background music
+   does not play with a plugin's theme: the plugin's sound is its own.
+2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
+   `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
+   `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the
+   screen gives way as any theme's does. AnimeLogon's windows then fade out over yours as the theme's
+   wake transition says -- unless you took its components (below), in which case its window on the
+   primary display goes at once.
+
+   **The components at the wake.** Just before it sets `wake`, AnimeLogon draws the theme's
+   components as they stand -- the clock and whatever else the theme places on the primary display --
+   into the components texture (`Command::furniture`): `B8G8R8A8_UNORM`, premultiplied, transparent
+   elsewhere, the size of the other two, shared with a keyed mutex. AnimeLogon takes key 0, draws,
+   releases key 1. An engine whose picture stays up for a while after the wake, and that wants the
+   components to stay with it and leave with it rather than fade out over a picture that has stopped,
+   takes them: `AcquireSync(1, …)` when it sees `wake`, copies the texture, `ReleaseSync(0)`, draws
+   the copy into its own picture from that frame on, sets `Status::furniture` to how much of it shows
+   (1000, then down to 0 as its picture leaves), and only then sets `state` to 2. Leave it alone and
+   leave `Status::furniture` at −1 otherwise.
+3. **Password screen.** From then on the password screen is the engine's: what it draws there and
+   which input it takes. Windows' own sign-in controls are under its window. Keep `heartbeat`
+   moving.
+4. **Leaving.** Once the desktop is reached, leave with exit code 3. You may also leave with exit
+   code 3 at any moment after you took over, even while AnimeLogon's windows are still fading out
+   over yours: an engine that only plays its own wake and leaves the password screen to Windows does
+   that. Windows' own sign-in is then what is beneath. If nobody signs in and you go
+   back to the picture you showed before the wake, set `state` to 5 (idle), watch no input of your
+   own, and wait for `stop` (exit code 0): AnimeLogon covers the screen again and starts a new engine,
+   as for a new lock screen. An engine still running 15 seconds after the session is in use is
+   stopped.
+
+A run fails when the engine leaves before it took over (whatever the exit code) or afterwards with
+a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
+its heartbeat on the password screen. Before the wake, the lock screen then shows the still for the
+rest of that screen; on the password screen, Windows' own sign-in shows. Either way the screen counts
+as failed, and three failed screens in a row and the engine is not started again until another
+version is installed. A first frame that does not come within 60 seconds ends the engine too, but is not
+counted. How each run ended is shown in the settings app's list of plugins.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Told to stop before any wake, or idle and told to stop; in prepare mode, the still is written. |
+| 2 | No Direct3D device. |
+| 3 | Woken, and the screen has gone by; or left by choice at any moment after the takeover. |
+| 4 | The command line or the shared memory is unusable (contract, size). |
+| Any other | An abnormal end, counted as a failure. |
+
+## Prepare mode
+
+The still that covers a screen before the engine draws, the sign-in background and the other
+displays' pictures are made from a still of the room the next screen shows, so that the first frame
+matches them. Prepare mode draws it, while somebody uses the desktop and no engine has the password
+screen:
+
+- **Keep** (`advance` 0): the theme has no still yet for the plugin's version, its values and the
+  room picked (just installed, updated, or values changed). Draw the room already picked; pick one
+  if there is none.
+- **Advance** (`advance` 1): after a screen showed the plugin, once the desktop has been in use for
+  `<timing prepare_after_desktop_ms>` without a break. Pick the next screen's room and draw it. At
+  most once per screen.
+
+Write the still to `--still-out` as a 32-bit top-down BMP: a `BITMAPFILEHEADER`, a
+`BITMAPINFOHEADER` with `biWidth` = `width`, `biHeight` = −`height`, 32 bits, `BI_RGB`, then
+`width` × `height` BGRA pixels. Then set `room`, `roomRevision` and `state` 4, and leave with 0.
+Remember the room in `--state`, so that host mode draws it first. You have 60 seconds; a lock or a
+sign-out ends the engine at once.
+
+## Preview mode
+
+The settings app shows the plugin's theme with its frames: on the theme page, and in the lock screen
+preview, which also shows the sign-in screen after a wake.
+
+- `phase` 0 is the lock screen. `phase` 1 is the sign-in screen: draw the back transparent but for
+  what you show over the sign-in screen; the page draws a stand-in of Windows' sign-in screen under
+  it. `mock` gives where its controls are, in texture pixels: 0 the account picture, 1 the user name,
+  2 the password box, 3 **Sign-in options**, 4 the power and accessibility buttons. Frames drawn
+  before you saw a new phase are not shown.
+- The pointer arrives in `pointerX`, `pointerY` and `pointerDown`.
+- Values change while the engine runs (`sequence`). Nothing is kept: there is no `--state`.
+- It runs as the signed-in user, who can run but not change the files under `engine/`.
+
+## Parts
+
+A plugin's `<part>` elements ([plugin-format.md](plugin-format.md#parts)) are things you draw that the
+person places, and a theme may hold more than one of a part (`max`). `Command::parts` has a slot for
+each instance -- each part's first, then those added, part by part in the order `plugin.xml` lists
+them -- and `partCount` says how many:
+
+| Field | Meaning |
+|---|---|
+| `id` | The instance's name, printable ASCII ending in a zero byte: the `<part id>` for a part's first, `<part id>-2` and on for those added. Its own settings come in `values` under this name. |
+| `kind` | Which `<part>` it is, from 0 in the order `plugin.xml` lists them. |
+| `page` | The page it is on: 0 the lock screen, 1 the sign-in screen (as `phase`). |
+| `flags` | `kPartPlaced` (1): `box` is where the person put it. Without it, place the part as you would by yourself. |
+| `box` | When placed: where it goes, in texture pixels. It may run past the texture's edges. |
+
+- Draw a placed part in its box: its height is the part's height, and the box has the part's
+  `aspect`. What belongs to the part -- where it may be clicked, a caption under it -- goes with it.
+- Draw a part only on its page: a sign-in part once you have taken the screen over (host mode), or in
+  `phase` 1 (preview mode).
+- Each frame, before you release it, write in `Status::drawn` where you draw each part, slot for
+  slot, in texture pixels: its box, or where you put it yourself. Leave a zero width for a part you
+  do not draw now. The settings app marks the parts there, for the person to select and drag; until
+  you say where one is, it cannot be.
+- In host and prepare modes the slots are fixed for the run. In preview they change as the person
+  moves, adds or removes an instance (`sequence`), and a frame or two later they expect it where it
+  went. Place an instance you place yourself apart from the others of its part.
+
+## Values
+
+`Command::values` holds a `key=value` line, ending in `\n`, for every setting `plugin.xml` offers,
+in its order, whether or not its `when` holds: the theme's value where the setting takes it, its
+default otherwise. Then a line for each of each part instance's own settings, as
+`<instance>.<setting id>=<value>` (`character-2.who=owl`), in the order of the slots. A value saved under a renamed id (`<migrate>`) counts for the new one. A file
+setting is the full path of the file the person chose, as AnimeLogon keeps it; it is left out when
+nothing is chosen or the file is gone, and the plugin uses its own. In host and prepare modes the
+values are fixed for the run.
+
+```
+room-pier=on
+room-market=off
+voice=on
+voice-volume=80
+weather=rain
+caption-font=C:\ProgramData\AnimeLogon\files\5f0c…e1.ttf
+```

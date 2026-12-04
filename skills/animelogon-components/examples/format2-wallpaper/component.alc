@@ -1,0 +1,28 @@
+<meta format="2" name="Wallpaper controls" author="AnimeLogon" category="control"/>
+
+<!-- Another theme, its music quieter: for as long as the lock screen is up. Nothing is saved; the
+     next time the screen comes up it shows what the AnimeLogon app says. The music's mute button
+     and level show only when the theme has music to play. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<div anchor="top-right" size="3.5" margin="5" class="wallpaper" style:color={Settings.ink}>
+  <button on:click={Theme.previous()}>&#xE76B;</button>
+  <button on:click={Theme.next()}>&#xE76C;</button>
+  {#if Wallpaper.volume}
+    <button class="mute" on:click={Wallpaper.toggleMute()}>{Wallpaper.mute and "\u{E74F}" or "\u{E767}"}</button>
+    <input type="range" bind:value={Wallpaper.volume} class:muted={Wallpaper.mute}>
+  {/if}
+</div>
+
+<style>
+  .wallpaper { display: flex; align-items: center; gap: 0.2em; padding: 0.4em 0.6em; border-radius: 0.35em;
+               background: rgba(0, 0, 0, 0.25); backdrop-filter: blur(0.15em); }
+  button { font-family: "Segoe Fluent Icons"; font-size: 0.5em; opacity: 0.7; transition: opacity 0.15s, scale 0.1s; }
+  button:hover { opacity: 1; }
+  button:active { scale: 0.85; }
+  .mute { margin-left: 0.4em; }
+  input { width: 3em; height: 0.08em; background: rgba(255, 255, 255, 0.3); accent-color: currentColor; transition: opacity 0.2s; }
+  input.muted { opacity: 0.4; }
+</style>

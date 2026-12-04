@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "gpublur.h"
 #include "plan.h"
 #include "player.h"
+#include "press.h"
 
 class ComponentLayer;
 
@@ -36,8 +38,9 @@ public:
     Presenter(const Presenter &) = delete;
     Presenter &operator=(const Presenter &) = delete;
 
-    // The device, created while parked. Hardware, else WARP.
-    bool CreateDevice();
+    // The device, created while parked: on `adapter` (lockgpu.h) when one is given and it can make
+    // one, else on Windows' default card, else WARP.
+    bool CreateDevice(IDXGIAdapter1 *adapter = nullptr);
     void ReleaseDevice();
     ID3D11Device *device() const { return device_.Get(); }
     IMFDXGIDeviceManager *videoManager() const { return manager_.Get(); }
@@ -67,6 +70,24 @@ public:
     void SetComponentOpacity(float opacity) { componentOpacity_ = opacity; }
     // Draws the components on the target covering `monitor` alone. False if none covers it.
     bool MoveComponentsTo(const RECT &monitor);
+    // The primary window's components as Render draws them over its picture, onto `surface`
+    // (`width` x `height`, the primary display's pixels) instead: what a plugin's engine is handed
+    // when the screen is woken (plugins.h). False when that window shows none.
+    bool DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height);
+    // Takes the primary window off the screen and leaves the others: a plugin's engine has the
+    // primary display, with the components in its picture.
+    void HidePrimary();
+    // The component button under `at`, in desktop pixels, on a target that shows its components
+    // while they are not faded out; `display` is that target's display. None elsewhere.
+    std::optional<press::Hit> PressableAt(POINT at, RECT *display) const;
+    // Every component button and element with pointer events under `at`, as PressableAt looks, the
+    // topmost last, in desktop pixels.
+    std::vector<press::Hit> HoversAt(POINT at) const;
+    // Where the pointer is for what the components' markup reads as Pointer (ComponentLayer::
+    // SetPointerAt): at `at` in desktop pixels, or nowhere (null); `holding` is the instance whose
+    // element the pointer holds down, if any. Then what the components show is to be set again
+    // (ComponentLayer::SetPointer).
+    void PointerAt(const POINT *at, std::optional<size_t> holding);
 
     // How far the windows' content has gone on its way out when woken: grown by `scale` about the
     // middle of each target's canvas, and moved up by `rise` of the canvas's height (-1 is the
@@ -82,6 +103,9 @@ public:
     bool visible() const { return visible_; }
     // Puts the windows back at the top of the topmost band if something is above them.
     void KeepOnTop();
+    // Puts every window back over the display it was made for, at the top of the topmost band:
+    // when the displays went away and came back as they were, Windows may have moved them meanwhile.
+    void PutBack();
 
     // Seconds until the compositor's next frame, when it can say.
     bool SecondsToNextComposition(double *seconds) const;
@@ -93,12 +117,15 @@ public:
     bool LoadStill(const std::wstring &path);
     bool HasStill() const { return stillView_ != nullptr; }
 
-    // Image wallpapers, kept on the device by wallpaper id between appearances. Asking for one
-    // starts reading its image.bmp on another thread, unless the device already holds it and
-    // the file has not changed since; ImageStatus says when it is ready, and if it failed, why.
+    // Image wallpapers and scenes' stills, kept on the device between appearances by their file
+    // (plan::Wallpaper::path), which `id` names. Asking for one starts reading it on another thread,
+    // unless the device already holds it and the file has not changed since; ImageStatus says when
+    // it is ready, and if it failed, why.
     enum class ImageState { Reading, Ready, Failed };
-    void RequestImage(const std::wstring &id, const std::wstring &path);
-    bool LoadImageNow(const std::wstring &id, const std::wstring &path);
+    // `gain` and `offset` put the picture in another light as it is read (picture::Light): a plugin's
+    // still in the light its engine starts at (plan.h Wallpaper::coverGain).
+    void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
+    bool LoadImageNow(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
     // Lets go of the images no target asked for this time.
     void KeepImages(const std::set<std::wstring> &ids);
@@ -117,6 +144,9 @@ public:
         ID3D11ShaderResourceView *scene = nullptr;
         int sceneW = 0, sceneH = 0;
         float sceneMix = 0;
+        // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
+        // over the components.
+        ID3D11ShaderResourceView *front = nullptr;
     };
     // One picture per target. `dim` fades the picture to black, over the darkening of the
     // target's own brightness; `opacity` fades the window.
@@ -145,6 +175,7 @@ private:
         uint64_t bytes = 0;
         Texture texture;
         std::shared_ptr<ImageJob> job;  // while it is being read
+        float gain = 1.0f, offset = 0.0f;  // the light it was read in
         std::wstring why;               // why it failed
     };
 
@@ -164,6 +195,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for a plugin's front layer
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stillView_;
     UINT stillW_ = 0, stillH_ = 0;

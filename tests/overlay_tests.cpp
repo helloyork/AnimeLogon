@@ -5,11 +5,14 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/background.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
@@ -20,6 +23,7 @@
 #include "layout.h"
 #include "picture.h"
 #include "plan.h"
+#include "scenestills.h"
 #include "soundloop.h"
 
 using namespace animelogon;
@@ -60,7 +64,24 @@ public:
         if (id == kClockComponent) return ::animelogon::LoadComponent(id, component, why);
         return *why = L"no such component", false;
     }
+    // A plugin's queued room for a theme, by "<plugin id> <theme id>".
+    std::map<std::wstring, long> rooms;
+    bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
+        const auto it = rooms.find(pluginId + L" " + themeId);
+        if (it == rooms.end()) return false;
+        *revision = it->second;
+        return true;
+    }
 };
+
+// What a planned component draws: a format 1 one's drawing, a format 2 one's placement as it is now.
+skin::Resolved Drawn(const plan::Component &c) {
+    if (!c.format2) return c.drawing;
+    alc::Moment m;
+    GetLocalTime(&m.local);
+    m.format = StandardFormat(L"en-US");
+    return c.format2->Render(m);
+}
 
 WallpaperInfo Video(const std::wstring &id, bool sound) {
     WallpaperInfo w;
@@ -209,8 +230,8 @@ TEST(PlanThemeWallpapers) {
         CHECK(d.wallpaper.path == store.wallpapers.at(kImage).imagePath && d.wallpaper.fit == Scaling::Fit);
         CHECK(d.components.size() == 1 && d.components[0].key == L"theme " + kThemeT + L"/clock");
         // The theme's own set moved it.
-        CHECK(d.components.size() == 1 && d.components[0].drawing.panels.size() == 1 &&
-              d.components[0].drawing.panels[0].anchor == 6);
+        CHECK(d.components.size() == 1 && Drawn(d.components[0]).panels.size() == 1 &&
+              Drawn(d.components[0]).panels[0].anchor == 6);
     }
     // "none": black, and nothing to draw over it.
     s.theme = kThemeU;
@@ -236,8 +257,10 @@ TEST(PlanThemeWallpapers) {
     if (p.displays[0].components.size() == 2) {
         const plan::Component &a = p.displays[0].components[0], &b = p.displays[0].components[1];
         CHECK(a.instance == L"clock" && b.instance == L"corner" && a.component == L"clock" && b.component == L"clock");
-        CHECK(a.key != b.key && a.drawing.panels[0].anchor == 1 && b.drawing.panels[0].anchor == 8);
-        CHECK(a.drawing.panels[0].size == 10.0f && b.drawing.panels[0].size == 5.0f);
+        const skin::Resolved x = Drawn(a), y = Drawn(b);
+        CHECK(a.key != b.key && x.panels.size() == 1 && y.panels.size() == 1);
+        CHECK(!x.panels.empty() && !y.panels.empty() && x.panels[0].anchor == 1 && y.panels[0].anchor == 8);
+        CHECK(!x.panels.empty() && !y.panels.empty() && x.panels[0].size == 10.0f && y.panels[0].size == 5.0f);
     }
     // A hidden instance is not drawn.
     s.themeOverrides[kThemeV].instances[L"corner"].visible = false;
@@ -428,6 +451,20 @@ TEST(ReadImageTakesOnlyCanonicalBitmaps) {
     CHECK(secure::RemoveTree(dir) == ERROR_SUCCESS);
 }
 
+// A picture in another light, as a shader darkening by gain and bias writes it: rounded, held to
+// 0-255, alpha untouched; gain 1 and offset 0 leave it as it is.
+TEST(LightDarkensAsTheShaderDoes) {
+    picture::Image image;
+    image.width = 2, image.height = 1;
+    image.bgra = {0, 2, 100, 255, 255, 200, 4, 128};
+    picture::Image same = image;
+    picture::Light(&same, 1.0f, 0.0f);
+    CHECK(same.bgra == image.bgra);
+    picture::Light(&image, 0.8203f, -3.36f);
+    // 0 and 2 go below zero; 100 -> 78.67 -> 79; 255 -> 205.82 -> 206; 200 -> 160.7 -> 161; 4 -> -0.08 -> 0.
+    CHECK((image.bgra == std::vector<uint8_t>{0, 0, 79, 255, 206, 161, 0, 128}));
+}
+
 TEST(ComposePlacesAnImageAsTheShaderDoes) {
     // 2 x 1: red, blue.
     picture::Image image;
@@ -457,6 +494,85 @@ TEST(ComposePlacesAnImageAsTheShaderDoes) {
     // Drawn smaller than the window, it samples the window at the smaller grid.
     const std::vector<uint8_t> half = picture::Compose(image, layout::Map(2, 1, window, window, Scaling::Stretch), 4, 4, 2, 2);
     CHECK(half.size() == 2 * 2 * 3 && half[2] > half[0] && half[3] > half[5]);
+}
+
+// One background music plays: the primary display's theme's, its wallpaper's sound track unless the
+// theme or the user says otherwise.
+TEST(PlanPlaysThePrimaryDisplaysMusic) {
+    FakeStore store = Store();
+    const std::wstring withSound = L"dddddddddddddddd";
+    store.themes[withSound] = "<theme format=\"1\" name=\"D\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/></theme>";
+    Settings s;
+    s.theme = withSound;
+    plan::Plan p = plan::Build(s, Monitors(), store);
+    CHECK(p.music.soundTrack && p.music.path == store.wallpapers[kVideoX].audioPath && p.music.volume == 1.0f);
+    s.themeOverrides[withSound].musicVolume = 0.25f;
+    CHECK(plan::Build(s, Monitors(), store).music.volume == 0.25f);
+    s.themeOverrides[withSound].music = L"none";
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides.clear();
+    // A wallpaper without sound, or a file the library does not have, gives none.
+    s.theme = kThemeV;
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides[kThemeV].music = std::wstring(64, L'a');
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides.clear();
+    // Per monitor, only the primary display's theme counts.
+    s.monitorMode = MonitorMode::PerMonitor;
+    s.screens[L"00000000000000bb"] = withSound;
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.theme = withSound;
+    s.screens[L"00000000000000bb"] = kThemeV;
+    CHECK(plan::Build(s, Monitors(), store).music.soundTrack);
+}
+
+// A plugin is shown by its still until its engine draws (plugins.h), with the theme's values as they
+// are: the overlay checks them against plugin.xml when it starts the engine.
+TEST(PlanShowsAPluginByItsStill) {
+    FakeStore store = Store();
+    const std::wstring id = L"5555555555555555", dir = L"C:\\ProgramData\\AnimeLogon\\wallpapers\\" + id;
+    WallpaperInfo w;
+    w.id = id;
+    w.kind = WallpaperKind::Plugin;
+    w.width = 3840;
+    w.height = 2160;
+    w.pluginVersion = L"1.8.0";
+    w.pluginContract = 1;
+    w.pluginCoverGain = 0.8203f;
+    w.pluginCoverOffset = -3.36f;
+    w.pluginPath = dir + L"\\plugin.xml";
+    w.imagePath = dir + L"\\still.bmp";
+    store.wallpapers[id] = w;
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"5555555555555555\" fit=\"fill\"/></theme>";
+    const plan::Plan p =
+        plan::Build(ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.room-a = off\n"), Monitors(1), store);
+    const plan::Wallpaper &shown = p.displays[0].wallpaper;
+    CHECK(shown.source == plan::Source::Plugin && shown.id == id && shown.path == w.imagePath);
+    CHECK(shown.pluginDir == dir && shown.pluginVersion == L"1.8.0" && shown.sceneWidth == 3840 && shown.sceneHeight == 2160);
+    CHECK(shown.values.size() == 1 && shown.values.at(L"room-a") == L"off");
+    // The screen is covered with the still in the light its engine starts at (plugin.h <scene cover>).
+    CHECK(shown.coverGain == 0.8203f && shown.coverOffset == -3.36f);
+    CHECK(plan::Describe(p.displays[0]).find(L"plugin " + id) != std::wstring::npos);
+    // It never gives way to the built-in wallpaper as a video or an image that cannot be shown does:
+    // its still is what stays.
+    std::vector<plan::Wallpaper> wallpapers{shown};
+    CHECK(plan::ShowBuiltInInstead(&wallpapers, id).empty() && wallpapers[0].source == plan::Source::Plugin);
+    // The still its engine draws for the room it queued is named before it is there, and shown once it
+    // is; another room is another name.
+    const Settings settings = ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.room-a = off\n");
+    CHECK(shown.ownStill == PluginStillPath(kThemeT, id, L"1.8.0", 0, shown.values));
+    store.rooms[id + L" " + kThemeT] = 4;
+    struct Drawn : FakeStore {
+        std::wstring there;
+        bool HasPicture(const std::wstring &p) const override { return p == there; }
+    } drawn;
+    static_cast<FakeStore &>(drawn) = store;
+    drawn.there = PluginStillPath(kThemeT, id, L"1.8.0", 4, shown.values);
+    const plan::Wallpaper own = plan::Build(settings, Monitors(1), drawn).displays[0].wallpaper;
+    CHECK(own.ownStill == drawn.there && own.path == drawn.there);
+    drawn.rooms[id + L" " + kThemeT] = 5;
+    const plan::Wallpaper next = plan::Build(settings, Monitors(1), drawn).displays[0].wallpaper;
+    CHECK(next.ownStill != drawn.there && next.path == w.imagePath);
 }
 
 // A theme's brightness reaches the display it is on, from theme.xml or from settings.ini.
@@ -501,4 +617,75 @@ TEST(SoundTrackLoopsAtTheVideosLength) {
     // own length stands.
     CHECK(soundloop::LoopFrames(577536, 0.0, 48000) == 577536);
     CHECK(soundloop::LoopFrames(577536, 30.0, 48000) == 577536);
+}
+
+// A scene's still with its theme's values: where it is kept, one name per theme and values.
+TEST(SceneStillPathNamesOnePicturePerThemeAndValues) {
+    const std::wstring scene = L"4444444444444444";
+    const skin::Values tinted{{L"tint", L"#00ff00"}}, other{{L"tint", L"#0000ff"}};
+    const std::wstring path = SceneStillPath(kThemeT, scene, tinted);
+    const size_t at = path.rfind(L"\\stills\\" + kThemeT + L"-");
+    CHECK(at != std::wstring::npos && path.size() == at + 8 + kThemeT.size() + 1 + 16 + 4 && path.substr(path.size() - 4) == L".bmp");
+    CHECK(path == SceneStillPath(kThemeT, scene, tinted));
+    CHECK(path != SceneStillPath(kThemeT, scene, other) && path != SceneStillPath(kThemeT, L"5555555555555555", tinted));
+    const std::wstring u = SceneStillPath(kThemeU, scene, tinted);
+    CHECK(u.find(L"\\stills\\" + kThemeU + L"-") != std::wstring::npos && u.substr(u.size() - 21) == path.substr(path.size() - 21));
+    // The scene's own still.bmp has its defaults; nothing else is wanted then.
+    CHECK(SceneStillPath(kThemeT, scene, {}).empty());
+    CHECK(!SceneStillPath(kDefaultTheme, scene, tinted).empty());
+    CHECK(SceneStillPath(L"..\\x", scene, tinted).empty() && SceneStillPath(kThemeT, L"default", tinted).empty());
+}
+
+// A theme that gives its scene's settings values shows the scene's still drawn with them once the
+// overlay has drawn it, and still.bmp until then; the stills module draws the one not yet drawn.
+TEST(PlanTakesTheSceneStillDrawnWithTheThemesValues) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plan-scene-" + RandomHex(6) + L".xml";
+    const std::string xml = "<scene format=\"2\" name=\"S\"><settings><color id=\"tint\" label=\"Tint\" default=\"#ff0000\"/></settings>"
+        "<assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets><layer source=\"sky\" full=\"true\"/></scene>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+
+    struct Pictures : FakeStore {
+        std::set<std::wstring> drawn;
+        bool HasPicture(const std::wstring &p) const override { return drawn.count(p) != 0; }
+    } store;
+    static_cast<FakeStore &>(store) = Store();
+    const std::wstring scene = L"4444444444444444";
+    WallpaperInfo w;
+    w.id = scene;
+    w.kind = WallpaperKind::Scene;
+    w.width = 2560;
+    w.height = 1440;
+    w.scenePath = path;
+    w.imagePath = L"C:\\ProgramData\\AnimeLogon\\wallpapers\\" + scene + L"\\still.bmp";
+    store.wallpapers[scene] = w;
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>";
+
+    // Without values: still.bmp, and nothing to draw.
+    Settings plain = ParseSettings(L"theme = " + kThemeT + L"\n");
+    plan::Plan p = plan::Build(plain, Monitors(1), store);
+    CHECK(p.displays[0].wallpaper.source == plan::Source::Scene && p.displays[0].wallpaper.ownStill.empty());
+    CHECK(p.displays[0].wallpaper.path == w.imagePath && StillToDraw(p, {}) == nullptr);
+    // The scene's own default is no value: nothing to draw either.
+    p = plan::Build(ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.tint = #ff0000\n"), Monitors(1),
+                    store);
+    CHECK(p.displays[0].wallpaper.ownStill.empty() && p.displays[0].wallpaper.values.empty());
+
+    // With values: still.bmp until the still with them is drawn, then that.
+    Settings tinted = ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.tint = #00ff00\n");
+    p = plan::Build(tinted, Monitors(1), store);
+    const plan::Wallpaper &wanted = p.displays[0].wallpaper;
+    CHECK(wanted.ownStill == SceneStillPath(kThemeT, scene, {{L"tint", L"#00ff00"}}));
+    CHECK(wanted.path == w.imagePath && wanted.sceneWidth == 2560 && wanted.sceneHeight == 1440);
+    CHECK(StillToDraw(p, {}) == &wanted && StillToDraw(p, {wanted.ownStill}) == nullptr);
+    store.drawn.insert(wanted.ownStill);
+    p = plan::Build(tinted, Monitors(1), store);
+    CHECK(p.displays[0].wallpaper.path == p.displays[0].wallpaper.ownStill && StillToDraw(p, {}) == nullptr);
 }

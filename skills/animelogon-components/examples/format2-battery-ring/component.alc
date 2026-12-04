@@ -1,0 +1,38 @@
+<meta format="2" name="Battery ring" author="AnimeLogon" category="system"/>
+
+<!-- A ring that fills with the charge, red when low, and the percentage beside it: an SVG
+     circle's outline, dashed as far round as the charge. Nothing is drawn on a machine without a
+     battery. -->
+<settings>
+  <number id="low" label="Low below" default="20" min="5" max="50" step="5"/>
+</settings>
+
+{#if Battery.percent}
+  <div anchor="top-right" size="3.5" margin="5" class="plate">
+    {@const low = Battery.percent < Settings.low}
+    <p class="row">
+      <!-- A ring drawn as a circle's outline: pathLength 100 makes the dash a percentage. -->
+      <svg viewBox="0 0 24 24" class="ring">
+        <circle cx="12" cy="12" r="10.3" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="3.4"/>
+        <circle cx="12" cy="12" r="10.3" fill="none" stroke={low and "#FF6060" or "#7CE38B"} stroke-width="3.4"
+                stroke-linecap="round" pathLength="100" stroke-dasharray="{Battery.percent} 100" transform="rotate(-90 12 12)"/>
+      </svg>
+      <span class="percent">{Battery.percent}%</span>
+      {#if Battery.state == "charging"}
+        <span class="glyph">{Battery.glyph}</span>
+      {/if}
+    </p>
+    {#if Battery.remaining}
+      <p class="left">{Battery.remaining}</p>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .plate { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.3); }
+  .row { display: flex; align-items: center; gap: 0.35em; }
+  .ring { width: 1em; height: 1em; }
+  .percent { font-variant-numeric: tabular-nums; }
+  .glyph { font-family: "Segoe Fluent Icons"; font-size: 0.7em; }
+  .left { margin-top: 0.2rem; font-size: 0.6em; opacity: 0.75; }
+</style>

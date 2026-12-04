@@ -4,13 +4,27 @@
 // What is packed is the theme as the person sees it: settings.ini's overrides for it baked in
 // (theme::Edited), with any value its components do not take left out. Its wallpaper goes in as
 // a file unless it is built in: a video wallpaper as an MP4, an image wallpaper as a PNG of its
-// pixels. A video wallpaper without sound goes in as its video.mp4, unchanged; one with sound as
+// pixels; a web wallpaper as wallpaper.alweb, holding its web.pak and its settings with the theme's
+// values as their defaults (package.h). A video wallpaper without sound goes in as its video.mp4, unchanged; one with sound as
 // a new MP4 holding the same H.264 track and its audio.wav encoded as AAC (remux.h), since the
 // format has one wallpaper.mp4 and no separate place for the sound. Each imported component goes
-// in as components/<its id>.xml; the built-in clock as no file. No preview.png.
+// in as components/<its id>.xml; the built-in clock as no file. Music of the theme's own or the
+// user's (music.h) goes in as music.m4a, AAC encoded from the library's WAV (remux.h SoundOnly); the
+// wallpaper's sound track, or none, as no file. The greeting, when it has a sound (greeting.h), goes
+// in as theme.xml's <greeting>, on or off as it is, with its volume, each of its sounds as
+// greeting/<n>.wav, the library's WAV byte for byte (or the scene's own sound), named as the theme
+// page shows it; a sound longer than a greeting's may be is left out. Font files go in only when asked for (`fonts`, as a
+// theme published to the Steam Workshop carries them): fonts/<sha256>.<format> for each font file of
+// the library a component's value names; otherwise the values still name them, and a PC whose
+// library lacks one draws that text in the default font. Pictures a component's <picture> setting
+// names go in only when asked for (`pictures`: the person chose to carry them, each time a theme
+// naming any is exported or uploaded): pictures/<library id>.png, a PNG with straight alpha of the
+// library's pixels, for each the library has; without them, and for one the library lacks, those
+// settings go without a value, and a PC importing the theme shows no picture there. No preview.png.
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -24,14 +38,22 @@ namespace exporter {
 // A file an item is read from may be one written into `workDir`, an existing directory that the
 // caller removes once the archive is written.
 bool Build(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
-           const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error);
+           const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error,
+           bool fonts = false, bool pictures = false);
 
 // A new, empty directory for Build, %TEMP%\AnimeLogon-export-<12 hex digits>; empty if it cannot
 // be made.
 std::wstring NewWorkDir();
 
-// Build from the stores on disk, written to `path`.
+// Build from the stores on disk, written to `path`; with `pictures`, carrying the pictures its
+// components' <picture> settings name.
 bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const std::wstring &path,
-            std::wstring *error);
+            std::wstring *error, bool pictures = false);
+
+// The same from `store`, as the settings app's export runs it on a thread of its own, `pictures` being
+// what the person answered when asked whether to carry them. Once `cancel` is set it stops before the
+// archive is written and returns false with no error, writing nothing.
+bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
+            const std::wstring &path, std::wstring *error, bool pictures, const std::atomic<bool> &cancel);
 
 }  // namespace exporter

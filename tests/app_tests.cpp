@@ -2,19 +2,31 @@
 // in memory.
 #include "check.h"
 
+#include <algorithm>
+#include <cmath>
 #include <map>
 #include <string>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
+#include "animelogon/i18n.h"
+#include "animelogon/paths.h"
+#include "animelogon/plugin.h"
+#include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
+#include "feedcards.h"
+#include "format1_builtins.h"
 #include "importable.h"
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "pictures.h"
+#include "lockcontest.h"
 #include "staging.h"
 #include "traymenu.h"
 
@@ -27,6 +39,8 @@ const std::wstring kThemeU = L"bbbbbbbbbbbbbbbb";
 const std::wstring kWallpaperX = L"1111111111111111";
 const std::wstring kWallpaperY = L"2222222222222222";
 const std::wstring kBattery = L"0a7b0a7b0a7b0a7b";
+// The clock as 1.0 had it, in format 1: the component of most of these tests, as installed.
+const std::wstring kClock1 = L"c1c1c1c1c1c1c1c1";
 
 class FakeStore : public ThemeStore {
 public:
@@ -47,9 +61,17 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
-        if (id == kClockComponent) return *s = skin::Default(), true;
+        if (IsBuiltInComponent(id)) return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
+        // A format 2 component's component.alc, or a format 1 component's XML.
+        if (it->second.rfind("<meta", 0) == 0) {
+            auto c = std::make_shared<alc::Component>();
+            std::wstring error;
+            if (!alc::Parse(it->second, c.get(), why ? why : &error)) return false;
+            *s = skin::FromFormat2(std::move(c), L"");
+            return true;
+        }
         return skin::Parse(it->second, s, why);
     }
 };
@@ -60,8 +82,37 @@ public:
     std::wstring settings = L"theme = " + kThemeT + L"\r\n";
     mutable std::wstring written;
     mutable int writes = 0;
+    rotation::State rotationState;
+    std::map<std::wstring, files::File> files;  // the library's sound files
+    std::map<std::wstring, files::File> fonts;  // the library's font files, looked up by id only
+    std::map<std::wstring, plugin::Run> runs;   // how each plugin's program last ended (plugin-runs.ini)
+    std::map<std::wstring, files::File> media;  // the library's pictures and videos
+
+    std::map<std::wstring, plugin::Run> PluginRuns() const override { return runs; }
+    std::map<std::wstring, wallhealth::Entry> health;  // scene-health.ini
+    std::map<std::wstring, wallhealth::Entry> WallpaperHealth() const override { return health; }
+
+    bool LoadFile(const std::wstring &id, files::File *out) const override {
+        const auto it = files.find(id);
+        if (it == files.end()) return false;
+        *out = it->second;
+        return true;
+    }
+    bool LoadFont(const std::wstring &id, files::File *out) const override {
+        const auto it = fonts.find(id);
+        if (it == fonts.end()) return false;
+        *out = it->second;
+        return true;
+    }
+    bool LoadMedia(const std::wstring &id, files::File *out) const override {
+        const auto it = media.find(id);
+        if (it == media.end()) return false;
+        *out = it->second;
+        return true;
+    }
 
     const ThemeStore &Store() const override { return store; }
+    rotation::State ReadRotation() const override { return rotationState; }
     std::vector<ThemeEntry> Themes() const override {
         std::vector<ThemeEntry> list{{kDefaultTheme, L"默认", L"AnimeLogon", true}};
         for (const auto &[id, text] : store.themes) {
@@ -77,15 +128,27 @@ public:
     }
     std::vector<ComponentEntry> Components() const override {
         std::vector<ComponentEntry> list{{kClockComponent, L"时钟", L"AnimeLogon", true}};
-        for (const auto &[id, text] : store.components) list.push_back({id, L"Battery", L"", false});
+        for (const auto &[id, text] : store.components)
+            if (id != kClock1) list.push_back({id, L"Battery", L"", false});
         return list;
     }
     Settings ReadSettings() const override { return ParseSettings(settings); }
     bool WriteSettings(const std::wstring &text) const override {
         written = text;
         ++writes;
+        ++stamp;
         return true;
     }
+    // settings.ini there but not read (too large, held by another program): the defaults stand in.
+    bool unreadable = false;
+    bool TryReadSettings(Settings *out, std::wstring *why) const override {
+        if (unreadable && why) *why = L"settings.ini could not be read";
+        *out = unreadable ? Settings{} : ReadSettings();
+        return !unreadable;
+    }
+    // Moves on with each writing, this library's or another's (a test changing `settings`).
+    mutable uint64_t stamp = 1;
+    uint64_t SettingsStamp() const override { return stamp; }
 };
 
 WallpaperInfo Image(const std::wstring &id) {
@@ -97,16 +160,17 @@ WallpaperInfo Image(const std::wstring &id) {
     return w;
 }
 
-// Theme T: wallpaper X, the clock at the bottom left. Theme U: wallpaper Y, the clock as it comes.
+// Theme T: wallpaper X, 1.0's clock at the bottom left. Theme U: wallpaper Y, 1.0's clock as it comes.
 FakeStores Stores() {
     FakeStores s;
     s.store.wallpapers[kWallpaperX] = Image(kWallpaperX);
     s.store.wallpapers[kWallpaperY] = Image(kWallpaperY);
     s.store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"><set key=\"p1.anchor\" value=\"bottom-left\"/>"
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"><set key=\"p1.anchor\" value=\"bottom-left\"/>"
                               "</component></theme>";
     s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"/></theme>";
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"/></theme>";
+    s.store.components[kClock1] = ToUtf8(kFormat1Clock);
     s.store.components[kBattery] =
         "<component format=\"1\" name=\"Battery\"><settings><color id=\"accent\" label=\"A\" default=\"#FFFFFF\"/>"
         "</settings><panel anchor=\"top-right\" size=\"4\"><line><text value=\"{time}\" color=\"$accent\"/></line>"
@@ -130,46 +194,94 @@ std::wstring Set(const app::Library &l, const std::wstring &theme, const std::ws
 
 }  // namespace
 
+// The Component data page has a card for each component of the library's themes that declares <feed>,
+// a built-in one as an imported one, a hidden placement's too; then the other components with data
+// that declare it, by name.
+TEST(AppDataPageHasBuiltInComponentsCards) {
+    const std::wstring id = L"testcards";
+    CHECK(AddBuiltInForTests(id, "<meta format=\"2\" name=\"Cards\" category=\"tasks\"/>\n"
+                                 "<feed><list id=\"tasks\" label=\"Tasks\"><text id=\"title\" label=\"Task\"/></list></feed>\n"
+                                 "<div><p><span>{#each Feed.tasks as t}{t.title}{/each}</span></p></div>\n"));
+    struct Gone {
+        std::wstring id;
+        ~Gone() { RemoveBuiltInForTests(id); }
+    } gone{id};
+    auto stores = Stores();
+    const std::wstring other = L"0d0d0d0d0d0d0d0d", plain = L"0e0e0e0e0e0e0e0e";
+    stores.store.components[other] = "<meta format=\"2\" name=\"Another\"/>\n<feed><text id=\"x\" label=\"X\"/></feed>\n"
+                                     "<div><p><span>{Feed.x}</span></p></div>\n";
+    stores.store.components[plain] = "<meta format=\"2\" name=\"Plain\"/>\n<div><p><span>x</span></p></div>\n";
+    stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"notes\" ref=\"testcards\" visible=\"false\"/>"
+                                   "</theme>";
+    app::Library library(stores);
+    const app::feedcards::Cards shown = app::feedcards::Of(library, {plain, other, id, L"clock"});
+    CHECK(shown.cards.size() == 2 && shown.cards[0].component == id && shown.cards[1].component == other);
+    CHECK(shown.held.size() == 1 && shown.held[0].first == kThemeU && shown.held[0].second == std::vector<std::wstring>{id});
+}
+
 // While the page may move things, the panels of the open theme that hold a spectrum are left out of
 // its pictures (fully transparent, still in their places) and named, for the page to draw moving.
 TEST(AppLeavesSpectraOutForThePageToMove) {
     auto stores = Stores();
-    // The built-in spectrum, as an installed component (the stores here hold no built-in but the clock).
-    skin::Skin builtIn;
-    CHECK(BuiltInComponent(L"spectrum", &builtIn));
-    stores.store.components[L"0c7c0c7c0c7c0c7c"] = skin::Normalize(builtIn);
+    // A format 1 spectrum, as installed components (the stores here hold no built-in but the clock),
+    // and the built-in one, written in format 2.
+    stores.store.components[L"0c7c0c7c0c7c0c7c"] = ToUtf8(kFormat1Spectrum);
+    std::string builtIn;
+    CHECK(BuiltInSource(L"spectrum", &builtIn));
+    stores.store.components[L"0a7a0a7a0a7a0a7a"] = builtIn;
     stores.store.components[L"0b7b0b7b0b7b0b7b"] =
         "<component format=\"1\" name=\"Two\"><panel><line><text value=\"{time}\"/></line></panel>"
-        "<panel><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
+        "<panel anchor=\"bottom-left\"><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
                                    "<component id=\"clock\" ref=\"clock\"/><component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
                                    "<component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
-                                   "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/></theme>";
+                                   "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/>"
+                                   "<component id=\"glass\" ref=\"0a7a0a7a0a7a0a7a\"/></theme>";
     app::Library library(stores);
     const app::LiveSpectrum spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
-    CHECK(spectra.Panels(t) == (std::vector<std::wstring>{L"bars.p1", L"two.p2"}));
-    const theme::Theme without = spectra.Without(t);
-    auto set = [&](const std::wstring &instance, const std::wstring &key) {
-        for (const theme::Instance &i : without.components)
-            if (i.id == instance) {
-                const auto it = i.sets.find(key);
-                return it == i.sets.end() ? std::wstring() : it->second;
-            }
-        return std::wstring(L"?");
+    const std::vector<std::wstring> moving = spectra.Panels(t);
+    CHECK(moving == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
+    // The picture leaves them unseen, format 1 and 2 alike, but they keep their bounds, by which the
+    // page picks and drags them; the clock and the time of the second are drawn.
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    app::Pictures pictures(library);
+    Picture with, without;
+    std::vector<app::Bound> all, bounded;
+    CHECK(pictures.Theme(t, 960, 540, app::Draw::ComponentsOnly, &with, &all));
+    CHECK(pictures.Theme(t, 960, 540, app::Draw::ComponentsOnly, &without, &bounded, nullptr, L"", nullptr, L"", &moving));
+    auto box = [](const std::vector<app::Bound> &bounds, const std::wstring &instance, const std::wstring &key) {
+        for (const app::Bound &b : bounds)
+            if (b.instance == instance && b.key == key) return b.rect;
+        return D2D1::RectF(0, 0, 0, 0);
     };
-    CHECK(set(L"bars", L"p1.opacity") == L"0" && set(L"two", L"p2.opacity") == L"0");
-    CHECK(set(L"two", L"p1.opacity").empty() && set(L"clock", L"p1.opacity").empty() && set(L"hidden", L"p1.opacity").empty());
-    // The component takes the value, so the pictures leave the panel out.
-    skin::Skin s;
-    CHECK(library.LoadSkin(L"0c7c0c7c0c7c0c7c", &s) && skin::Accepts(s, L"p1.opacity", L"0"));
+    // Whether anything is drawn within a box.
+    auto drawn = [](const Picture &p, const D2D1_RECT_F &r) {
+        for (LONG y = std::max(0L, (LONG)r.top); y < std::min((LONG)p.height, (LONG)r.bottom); ++y)
+            for (LONG x = std::max(0L, (LONG)r.left); x < std::min((LONG)p.width, (LONG)r.right); ++x)
+                if (p.bgra[((size_t)y * p.width + x) * 4 + 3]) return true;
+        return false;
+    };
+    for (const auto &[instance, key] : std::vector<std::pair<std::wstring, std::wstring>>{{L"bars", L"p1"}, {L"two", L"p2"}, {L"glass", L"p1"}}) {
+        const D2D1_RECT_F a = box(all, instance, key), b = box(bounded, instance, key);
+        CHECK(b.right > b.left && b.bottom > b.top && a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom);
+        if (!(drawn(with, a) && !drawn(without, b)))
+            std::printf("  %ls.%ls: %g %g %g %g with %d without %d\n", instance.c_str(), key.c_str(), b.left, b.top, b.right, b.bottom,
+                        (int)drawn(with, a), (int)drawn(without, b));
+        CHECK(drawn(with, a) && !drawn(without, b));
+    }
+    CHECK(drawn(without, box(bounded, L"clock", L"p1")) && drawn(without, box(bounded, L"two", L"p1")));
+    if (SUCCEEDED(co)) CoUninitialize();
 }
 
 TEST(AppSceneEditsSaveUndoResetAndDescribeControls) {
     wchar_t temp[MAX_PATH]{}; GetTempPathW(MAX_PATH,temp);
     const std::wstring path=std::wstring(temp)+L"scene-values-"+RandomHex(6)+L".xml";
-    const std::string xml="<scene format=\"1\" name=\"T\"><setting id=\"tint\" kind=\"color\" label=\"Tint\" default=\"#ff0000\"/>"
-        "<base shader=\"sky.hlsl\"/><layer lottie=\"bird.json\"/></scene>";
+    const std::string xml="<scene format=\"2\" name=\"T\"><settings><group label=\"Look\">"
+        "<color id=\"tint\" label=\"Tint\" default=\"#ff0000\"/><toggle id=\"glow\" label=\"Glow\" default=\"off\"/>"
+        "<number id=\"amount\" label=\"Amount\" min=\"0\" max=\"1\" step=\"0.1\" default=\"0.5\" when=\"$glow\"/></group></settings>"
+        "<assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets><layer source=\"sky\" full=\"true\"/></scene>";
     HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     CHECK(file != INVALID_HANDLE_VALUE); if (file == INVALID_HANDLE_VALUE) return;
     DWORD n=0; CHECK(WriteFile(file,xml.data(),(DWORD)xml.size(),&n,nullptr) && n == xml.size()); CloseHandle(file);
@@ -177,20 +289,240 @@ TEST(AppSceneEditsSaveUndoResetAndDescribeControls) {
     auto stores=Stores(); auto &wp=stores.store.wallpapers[kWallpaperX]; wp.kind=WallpaperKind::Scene; wp.scenePath=path;
     app::Library library(stores); CHECK(library.Open(kThemeT));
     CHECK(library.SetValue(L"wallpaper",L"tint",L"#00ff00"));
-    CHECK(library.SetValue(L"wallpaper",L"p1.size",L"25"));
-    CHECK(!library.SetValue(L"wallpaper",L"p1.size",L"nan"));
+    CHECK(library.SetValue(L"wallpaper",L"glow",L"on"));
+    // Only a scene's own settings, with values they take; format 2 has no per-layer adjustments.
+    CHECK(!library.SetValue(L"wallpaper",L"p1.size",L"25") && !library.SetValue(L"wallpaper",L"amount",L"nan"));
     CHECK(library.Modifications(kThemeT) == 2 && library.Save());
-    CHECK(ParseSettings(stores.written).OverridesFor(kThemeT).wallpaperValues.at(L"tint") == L"#00ff00");
+    const auto saved = ParseSettings(stores.written).OverridesFor(kThemeT).wallpaperValues;
+    CHECK(saved.count(L"tint") && saved.at(L"tint") == L"#00ff00");
     CHECK(library.Undo() && library.settings().OverridesFor(kThemeT).wallpaperValues.size() == 1);
     CHECK(library.Redo() && library.settings().OverridesFor(kThemeT).wallpaperValues.size() == 2);
     json::Writer writer; library.WriteOpen(writer); json::Value opened;
     CHECK(json::Parse(writer.text(),&opened));
     CHECK(opened[L"wallpaper"][L"kind"].Str() == L"scene");
-    CHECK(opened[L"wallpaper"][L"scene"][L"settings"].size() == 1);
-    CHECK(opened[L"wallpaper"][L"scene"][L"parts"].size() == 1);
-    CHECK(library.ClearValues(L"wallpaper",{L"tint",L"p1.size"}) && library.Modifications(kThemeT) == 0);
+    const auto &settings=opened[L"wallpaper"][L"scene"][L"settings"];
+    CHECK(settings.size() == 3 && opened[L"wallpaper"][L"scene"][L"parts"].size() == 0);
+    // Grouped as the scene says, and shown only while what they depend on holds.
+    CHECK(settings[2][L"group"].Str() == L"Look" && settings[2][L"shown"].Bool());
+    CHECK(library.ClearValues(L"wallpaper",{L"tint",L"glow"}) && library.Modifications(kThemeT) == 0);
     CHECK(library.SetValue(L"wallpaper",L"tint",L"#00ff00"));
     CHECK(library.SetWallpaper(kWallpaperY) && library.settings().OverridesFor(kThemeT).wallpaperValues.empty());
+}
+
+TEST(AppScenePictureSettingsTakeLibraryPictures) {
+    wchar_t temp[MAX_PATH]{}; GetTempPathW(MAX_PATH,temp);
+    const std::wstring path=std::wstring(temp)+L"scene-picture-"+RandomHex(6)+L".xml";
+    const std::string xml="<scene format=\"2\" name=\"T\"><settings><image id=\"hero\" label=\"Hero\" default=\"pic\"/></settings>"
+        "<assets><image id=\"pic\" file=\"textures/pic.tex\"/></assets><layer source=\"$hero\"/></scene>";
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE); if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n=0; CHECK(WriteFile(file,xml.data(),(DWORD)xml.size(),&n,nullptr) && n == xml.size()); CloseHandle(file);
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+    auto stores=Stores(); auto &wp=stores.store.wallpapers[kWallpaperX]; wp.kind=WallpaperKind::Scene; wp.scenePath=path;
+    app::Library library(stores); CHECK(library.Open(kThemeT));
+    // A picture wallpaper from the library, or the scene's own picture; not a scene, nor what is not there.
+    CHECK(library.SetValue(L"wallpaper",L"hero",kWallpaperY));
+    CHECK(!library.SetValue(L"wallpaper",L"hero",kWallpaperX) && !library.SetValue(L"wallpaper",L"hero",L"3333333333333333"));
+    json::Writer writer; library.WriteOpen(writer); json::Value opened;
+    CHECK(json::Parse(writer.text(),&opened));
+    const auto &hero=opened[L"wallpaper"][L"scene"][L"settings"][0];
+    CHECK(hero[L"kind"].Str() == L"image" && hero[L"value"].Str() == kWallpaperY && hero[L"modified"].Bool());
+    CHECK(hero[L"options"][0][L"value"].Str() == L"pic");
+    bool offered = false;
+    for (size_t i = 0; i < hero[L"options"].size(); ++i) offered = offered || hero[L"options"][i][L"value"].Str() == kWallpaperY;
+    CHECK(offered);
+    CHECK(library.SetValue(L"wallpaper",L"hero",L"pic") && library.settings().OverridesFor(kThemeT).wallpaperValues.empty());
+}
+
+// A web wallpaper's settings (websettings.h) are offered as a scene's: a switch as on or off, a note as
+// words with nothing to set, a group's heading and labels in the window's language; a file the page
+// reads not yet. They take what settings.xml says they take, and its theme says whether it takes clicks.
+TEST(AppOffersAWebWallpapersSettings) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"web-settings-" + RandomHex(6) + L".xml";
+    const std::string xml =
+        "<web-settings format=\"1\"><group label=\"Look\" label.zh-Hans=\"外观\">"
+        "<toggle id=\"on\" name=\"on\" label=\"On\" default=\"true\"/>"
+        "<color id=\"tint\" name=\"tint\" label=\"Tint\" default=\"#0000FF\" when=\"on\"/></group>"
+        "<note label=\"Made for the lock screen\"/>"
+        "<number id=\"speed\" name=\"speed\" label=\"Speed\" min=\"0\" max=\"10\" step=\"0.5\" precision=\"1\" default=\"2.5\"/>"
+        "<file id=\"picture\" name=\"picture\" label=\"Picture\" accept=\"image\"/></web-settings>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Web;
+    wp.webSettingsPath = path;
+    wp.webPakPath = path;
+    const std::wstring picture(64, L'a'), clip(64, L'b'), song(64, L'c');
+    stores.media[picture] = files::File{picture, files::Kind::Image, L"sky.png"};
+    stores.media[picture].format = L"png";
+    stores.media[clip] = files::File{clip, files::Kind::Video, L"clip.webm"};
+    stores.media[clip].format = L"webm";
+    stores.files[song] = files::File{song, files::Kind::Audio, L"song.mp3", 30};
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    const auto values = [&] { return library.settings().OverridesFor(kThemeT).wallpaperValues; };
+
+    // A file setting for a picture names one the library keeps, or none for the page's own.
+    CHECK(library.SetValue(L"wallpaper", L"picture", picture) && values().at(L"picture") == picture);
+    CHECK(!library.SetValue(L"wallpaper", L"picture", clip) && !library.SetValue(L"wallpaper", L"picture", song));
+    CHECK(!library.SetValue(L"wallpaper", L"picture", std::wstring(64, L'd')));
+
+    // A switch as the page's controls write it; a colour with its alpha opaque; nothing else.
+    CHECK(library.SetValue(L"wallpaper", L"on", L"off") && values().at(L"on") == L"false");
+    CHECK(library.SetValue(L"wallpaper", L"tint", L"#ff8000ff") && values().at(L"tint") == L"#FF8000");
+    CHECK(!library.SetValue(L"wallpaper", L"tint", L"#ff800080") && !library.SetValue(L"wallpaper", L"speed", L"11"));
+    CHECK(!library.SetValue(L"wallpaper", L"note.2", L"x") && !library.SetValue(L"wallpaper", L"nobody", L"1"));
+    CHECK(library.SetValue(L"wallpaper", L"speed", L"2.5") && !values().count(L"speed"));  // the default is no value
+    CHECK(library.SetValue(L"wallpaper", L"speed", L"7.5") && values().at(L"speed") == L"7.5");
+    CHECK(library.ClearValues(L"wallpaper", {L"speed"}) && !values().count(L"speed"));
+
+    // Taking clicks: kept only while on.
+    CHECK(library.SetInteractive(true) && library.settings().OverridesFor(kThemeT).wallpaperInteractive == true);
+
+    i18n::UseText(i18n::Lang::ZhHans, "{}", "{}");
+    json::Writer writer;
+    library.WriteOpen(writer);
+    i18n::Use(i18n::Lang::ZhHans);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    const auto &scene = opened[L"wallpaper"][L"scene"];
+    CHECK(opened[L"wallpaper"][L"kind"].Str() == L"web" && scene[L"web"].Bool() && scene[L"interactive"].Bool());
+    const auto &settings = scene[L"settings"];
+    CHECK(settings.size() == 5);
+    if (settings.size() == 5) {
+        CHECK(settings[4][L"kind"].Str() == L"file" && settings[4][L"accept"].Str() == L"image" &&
+              settings[4][L"value"].Str() == picture && settings[4][L"fileName"].Str() == L"sky.png" && !settings[4][L"missing"].Bool());
+        CHECK(settings[0][L"kind"].Str() == L"toggle" && settings[0][L"value"].Str() == L"off" && settings[0][L"modified"].Bool());
+        CHECK(settings[0][L"group"].Str() == L"外观");
+        // Its switch is off: the colour is not shown, as its condition says.
+        CHECK(settings[1][L"kind"].Str() == L"color" && settings[1][L"value"].Str() == L"#FF8000" && !settings[1][L"shown"].Bool());
+        CHECK(settings[2][L"kind"].Str() == L"note" && settings[2][L"label"].Str() == L"Made for the lock screen" &&
+              settings[2][L"id"].Str() == L"note.2");
+        CHECK(settings[3][L"kind"].Str() == L"number" && settings[3][L"value"].Str() == L"2.5" && settings[3][L"step"].Num() == 0.5);
+    }
+    // In the library's list too, for the lock-screen preview.
+    json::Writer listed;
+    listed.BeginObject();
+    library.WriteLibrary(listed);
+    listed.EndObject();
+    json::Value lib;
+    CHECK(json::Parse(listed.text(), &lib));
+    bool interactive = false;
+    for (size_t i = 0; i < lib[L"themes"].size(); ++i)
+        if (lib[L"themes"][i][L"id"].Str() == kThemeT) interactive = lib[L"themes"][i][L"interactive"].Bool();
+    CHECK(interactive);
+    CHECK(library.SetInteractive(false) && !library.settings().OverridesFor(kThemeT).wallpaperInteractive.has_value());
+
+    // How it fared on the logon screen: nothing while it never failed, then how often and why, and
+    // whether it is stopped.
+    const auto health = [&] {
+        json::Writer w;
+        library.WriteOpen(w);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        return v[L"wallpaper"][L"health"];
+    };
+    CHECK(health().IsNull());
+    stores.health[kWallpaperX] = {1, false, L"2026-12-03T09:30:00", L"web.exe reached its memory limit"};
+    CHECK(health()[L"failures"].Num() == 1 && !health()[L"stopped"].Bool() && health()[L"when"].Str() == L"2026-12-03T09:30:00" &&
+          health()[L"why"].Str() == L"web.exe reached its memory limit");
+    stores.health[kWallpaperX].failures = 3;
+    CHECK(health()[L"stopped"].Bool());
+    stores.health[kWallpaperX].failures = 0;
+    CHECK(health().IsNull());
+    // A theme brought in to take clicks.
+    library.MakeInteractive(kThemeU);
+    CHECK(library.settings().OverridesFor(kThemeU).wallpaperInteractive == true);
+}
+
+// A plugin wallpaper's settings (plugin.h) are offered as a scene's, in the window's language, and
+// take what the plugin takes: its file settings a library file of their kind, or none for its own.
+TEST(AppOffersAPluginsSettings) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-settings-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\" key=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/><timing prepare_after_desktop_ms=\"15000\"/>"
+        "<settings><group label=\"Fangjian\"><tr lang=\"en\" label=\"Rooms\"/>"
+        "<toggle id=\"room-a\" label=\"Jia\" default=\"on\"><tr lang=\"en\" label=\"Room A\"/></toggle></group>"
+        "<toggle id=\"voice\" label=\"Yuyin\" default=\"off\"><tr lang=\"en\" label=\"Voice\" detail=\"Greetings\"/></toggle>"
+        "<number id=\"volume\" label=\"Yinliang\" min=\"0\" max=\"100\" step=\"1\" default=\"50\" when=\"$voice\"/>"
+        "<file id=\"music\" kind=\"audio\" label=\"Qumu\"/><file id=\"font\" kind=\"font\" label=\"Ziti\"/></settings>"
+        "<migrate><key from=\"old-volume\" to=\"volume\"/></migrate><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Plugin;
+    wp.pluginPath = path;
+    wp.pluginVersion = L"1.0.0";
+    const std::wstring sound(64, L'a'), font(64, L'b');
+    stores.files[sound] = files::File{sound, files::Kind::Audio, L"song.mp3", 30};
+    stores.fonts[font] = files::File{font, files::Kind::Font, L"hand.ttf", 0, L"Hand", L"ttf"};
+    // A value kept under the id an earlier version gave the setting.
+    stores.settings += L"theme." + kThemeT + L".wallpaper.old-volume = 80\r\n";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    const auto values = [&] { return library.settings().OverridesFor(kThemeT).wallpaperValues; };
+
+    // Values the settings take, and nothing else.
+    CHECK(library.SetValue(L"wallpaper", L"voice", L"on"));
+    CHECK(!library.SetValue(L"wallpaper", L"volume", L"200") && !library.SetValue(L"wallpaper", L"nobody", L"1"));
+    CHECK(!library.SetValue(L"wallpaper", L"p1.size", L"25"));
+    // A file setting names a library file of its kind.
+    CHECK(library.SetValue(L"wallpaper", L"music", sound) && !library.SetValue(L"wallpaper", L"music", font));
+    CHECK(library.SetValue(L"wallpaper", L"font", font) && !library.SetValue(L"wallpaper", L"font", sound));
+    CHECK(!library.SetValue(L"wallpaper", L"music", std::wstring(64, L'c')) && !library.SetValue(L"wallpaper", L"music", L"x"));
+
+    i18n::UseText(i18n::Lang::En, "{}", "{}");
+    json::Writer writer;
+    library.WriteOpen(writer);
+    i18n::Use(i18n::Lang::ZhHans);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    CHECK(opened[L"wallpaper"][L"kind"].Str() == L"plugin" && opened[L"wallpaper"][L"scene"][L"plugin"].Bool());
+    const auto &settings = opened[L"wallpaper"][L"scene"][L"settings"];
+    CHECK(settings.size() == 5);
+    // In the window's language where the plugin has one; the old id's value counts for the new one.
+    CHECK(settings[0][L"label"].Str() == L"Room A" && settings[0][L"group"].Str() == L"Rooms" && settings[0][L"value"].Str() == L"on");
+    CHECK(settings[1][L"label"].Str() == L"Voice" && settings[1][L"detail"].Str() == L"Greetings" && settings[1][L"modified"].Bool());
+    CHECK(settings[2][L"value"].Str() == L"80" && settings[2][L"modified"].Bool() && settings[2][L"shown"].Bool());
+    CHECK(settings[2][L"label"].Str() == L"Yinliang");
+    CHECK(settings[3][L"kind"].Str() == L"sound" && settings[3][L"files"].Bool() && settings[3][L"fileName"].Str() == L"song.mp3");
+    CHECK(settings[4][L"kind"].Str() == L"font" && settings[4][L"files"].Bool() && settings[4][L"value"].Str() == font);
+
+    // Setting the default keeps no value, under either id.
+    CHECK(library.SetValue(L"wallpaper", L"volume", L"50") && !values().count(L"volume") && !values().count(L"old-volume"));
+    CHECK(library.SetValue(L"wallpaper", L"music", L"") && !values().count(L"music"));
+    // The fonts list knows the theme shows the font file; once the file is gone, the plugin's own.
+    const auto users = library.FileUsers();
+    CHECK(users.count(font) && users.at(font) == std::vector<std::wstring>{kThemeT});
+    CHECK(library.ForgetFont(font) == 1 && !values().count(L"font"));
+    CHECK(library.ClearValues(L"wallpaper", {L"voice"}) && library.Modifications(kThemeT) == 0);
 }
 
 TEST(AppJsonReadsMessages) {
@@ -257,6 +589,123 @@ TEST(AppImportableTypesAreTheImportersOwn) {
     for (const wchar_t *e : kVideos) CHECK(!staging::LooksLikePicture(std::wstring(L"C:\\a.") + e));
 }
 
+// A theme's greeting follows its scene's suggestion until changed; only what differs is kept, a sound
+// added to a greeting that has none turns it on, and the page is told what the scene offers.
+TEST(AppLibraryGreetingFollowsTheSceneUntilChanged) {
+    wchar_t temp[MAX_PATH]{}; GetTempPathW(MAX_PATH,temp);
+    const std::wstring path=std::wstring(temp)+L"scene-greeting-"+RandomHex(6)+L".xml";
+    const std::string xml="<scene format=\"2\" name=\"T\"><assets><sound id=\"hello\" file=\"sounds/hello.wav\" label=\"Hello\"/>"
+        "<sound id=\"night\" file=\"sounds/night.wav\"/></assets><greeting sounds=\"hello\" volume=\"0.8\"/><fill/></scene>";
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE); if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n=0; CHECK(WriteFile(file,xml.data(),(DWORD)xml.size(),&n,nullptr) && n == xml.size()); CloseHandle(file);
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+    auto stores=Stores(); auto &wp=stores.store.wallpapers[kWallpaperX]; wp.kind=WallpaperKind::Scene; wp.scenePath=path;
+    app::Library library(stores); CHECK(library.Open(kThemeT));
+    auto g = library.Greeting(kThemeT);
+    CHECK(g.on && g.sounds.size() == 1 && g.sounds[0].label == L"Hello" && std::abs(g.volume - 0.8f) < 1e-6);
+    // Saying what the scene says keeps nothing.
+    CHECK(library.SetGreeting(true) && library.SetGreetingVolume(0.8f, 0) && library.Modifications(kThemeT) == 0);
+    CHECK(library.SetGreetingVolume(0.5f, 0) && library.AddGreetingSound(L"night") && library.Modifications(kThemeT) == 2);
+    g = library.Greeting(kThemeT);
+    CHECK(g.sounds.size() == 2 && g.sounds[1].ref == L"night");
+    CHECK(!library.SetGreetingSounds({L"hello", L"hello"}) && !library.SetGreetingSounds({L"../x"}));
+    CHECK(library.SetGreetingSounds({L"hello"}) && library.Modifications(kThemeT) == 1);
+    CHECK(library.Save());
+    const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
+    CHECK(saved.greetingVolume && !saved.greetingSounds && !saved.greeting);
+    json::Writer writer; library.WriteOpen(writer); json::Value opened;
+    CHECK(json::Parse(writer.text(),&opened));
+    const auto &greeting = opened[L"greeting"];
+    CHECK(greeting[L"on"].Bool() && greeting[L"volumeModified"].Bool() && greeting[L"sounds"].size() == 1);
+    CHECK(greeting[L"offered"].size() == 1 && greeting[L"offered"][0][L"ref"].Str() == L"night" && greeting[L"suggested"].Bool());
+    CHECK(library.ResetGreeting() && library.Modifications(kThemeT) == 0 && !library.ResetGreeting());
+    // Without a scene: off and empty, and the first sound added turns it on.
+    CHECK(library.SetWallpaper(kWallpaperY));
+    g = library.Greeting(kThemeT);
+    CHECK(!g.on && g.sounds.empty() && g.offered.empty());
+    CHECK(library.AddGreetingSound(L"night"));
+    const ThemeOverrides &o = library.settings().OverridesFor(kThemeT);
+    CHECK(o.greeting && *o.greeting && o.greetingSounds && o.greetingSounds->size() == 1);
+    // Undone in one step, both together.
+    CHECK(library.Undo() && !library.settings().OverridesFor(kThemeT).greeting);
+}
+
+// A theme's own greeting (theme.xml <greeting>, as an imported theme package gives it) is what the
+// theme page starts from and goes back to, over its scene's suggestion; its sounds count as named.
+TEST(AppLibraryGreetingFollowsTheThemesOwn) {
+    auto stores = Stores();
+    const std::wstring mine(64, L'c'), other(64, L'd');
+    stores.files[mine] = files::File{mine, files::Kind::Audio, L"Morning.wav", 2};
+    stores.files[other] = files::File{other, files::Kind::Audio, L"Night.wav", 3};
+    stores.store.themes[kThemeT] = "<theme format=\"2\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/>"
+                                   "<greeting volume=\"0.4\"><sound ref=\"" + ToUtf8(mine) + "\"/></greeting></theme>";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    auto g = library.Greeting(kThemeT);
+    CHECK(g.on && g.ownOn && g.sounds.size() == 1 && g.sounds[0].label == L"Morning.wav" && std::abs(g.volume - 0.4f) < 1e-6);
+    CHECK(library.NamedFiles().count(mine));
+    // Saying what the theme says keeps nothing; anything else is kept, and put back.
+    CHECK(library.SetGreeting(true) && library.SetGreetingVolume(0.4f, 0) && library.SetGreetingSounds({mine}) &&
+          library.Modifications(kThemeT) == 0);
+    CHECK(library.AddGreetingSound(other) && library.SetGreeting(false) && library.Modifications(kThemeT) == 2);
+    CHECK(!library.Greeting(kThemeT).Plays());
+    CHECK(library.ResetGreeting() && library.Modifications(kThemeT) == 0 && library.Greeting(kThemeT).Plays());
+    // A theme that leaves its greeting off starts off, its sounds listed; turning it on is the change.
+    stores.store.themes[kThemeU] = "<theme format=\"2\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<greeting on=\"false\"><sound ref=\"" + ToUtf8(other) + "\"/></greeting></theme>";
+    app::Library offLibrary(stores);
+    CHECK(offLibrary.Open(kThemeU));
+    g = offLibrary.Greeting(kThemeU);
+    CHECK(!g.on && !g.ownOn && g.sounds.size() == 1 && g.sounds[0].label == L"Night.wav" && !g.Plays());
+    CHECK(offLibrary.SetGreeting(true) && offLibrary.Modifications(kThemeU) == 1 && offLibrary.Greeting(kThemeU).Plays());
+    CHECK(offLibrary.SetGreeting(false) && offLibrary.Modifications(kThemeU) == 0);
+}
+
+// A theme's background music follows the theme until changed: only what differs is kept, only music
+// it can play is taken, and the page is told what plays and what the theme gives.
+TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
+    auto stores = Stores();
+    WallpaperInfo &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Video;
+    wp.hasAudio = true;
+    wp.audioPath = L"C:\\library\\wallpapers\\1111111111111111\\audio.wav";
+    const std::wstring mine(64, L'c');
+    files::File f;
+    f.id = mine;
+    f.name = L"Rain.mp3";
+    f.seconds = 95;
+    f.path = L"C:\\library\\files\\" + mine + L".wav";
+    stores.files[mine] = f;
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    CHECK(library.Music(kThemeT).source == music::Source::Video);
+    // Saying what the theme says keeps nothing.
+    CHECK(library.SetMusic(L"video") && library.SetMusicVolume(1.0f, 0) && library.Modifications(kThemeT) == 0);
+    CHECK(library.SetMusic(mine) && library.SetMusicVolume(0.25f, 0) && library.Modifications(kThemeT) == 2);
+    music::Music m = library.Music(kThemeT);
+    CHECK(m.source == music::Source::File && m.label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
+    CHECK(!library.SetMusic(L"music.mp3") && !library.SetMusic(std::wstring(64, L'd')) && !library.SetMusicVolume(1.5f, 0));
+    CHECK(library.Save());
+    const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
+    CHECK(saved.music && *saved.music == mine && saved.musicVolume && std::abs(*saved.musicVolume - 0.25f) < 1e-6);
+    json::Writer writer;
+    library.WriteOpen(writer);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    const auto &music = opened[L"music"];
+    CHECK(music[L"source"].Str() == L"file" && music[L"file"].Str() == mine && music[L"label"].Str() == L"Rain.mp3");
+    CHECK(music[L"modified"].Bool() && music[L"volumeModified"].Bool() && music[L"own"].Str() == L"video");
+    CHECK(music[L"videoHasSound"].Bool() && music[L"video"].Str() == kWallpaperX);
+    CHECK(music[L"crossfade"].Num() == 1.0 && !music[L"crossfadeModified"].Bool());
+    // A music file's crossfade, kept to tenths, and put back with the rest.
+    CHECK(library.SetMusicCrossfade(2.04f, 0) && std::abs(library.Music(kThemeT).crossfade - 2.0f) < 1e-6);
+    CHECK(!library.SetMusicCrossfade(6.0f, 0) && library.Modifications(kThemeT) == 3);
+    CHECK(library.ResetMusic() && library.Modifications(kThemeT) == 0 && !library.ResetMusic());
+    CHECK(library.SetMusic(L"none") && library.Music(kThemeT).source == music::Source::None);
+    CHECK(library.Undo() && library.Music(kThemeT).source == music::Source::Video);
+}
+
 TEST(AppLibraryKeepsOnlyRealChanges) {
     FakeStores s = Stores();
     app::Library l(s);
@@ -272,6 +721,35 @@ TEST(AppLibraryKeepsOnlyRealChanges) {
     // Numbers compare by value.
     CHECK(l.SetValue(L"clock", L"p1.offset-x", L"0.0"));
     CHECK(Own(l, kThemeT, L"clock").empty());
+}
+
+// A font file the user removes: every theme that showed it shows the default font, the theme's own
+// value covered by an empty one of the user's and the user's own value dropped, and the list of the
+// themes each font file is shown by follows.
+TEST(AppLibraryForgetsARemovedFont) {
+    const std::wstring font(64, L'c');
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"clock\" ref=\"clock\"><set key=\"font\" value=\"" + ToUtf8(font) +
+                              "\"/></component></theme>";
+    s.settings += L"theme." + kThemeT + L".clock.font = " + font + L"\r\n";
+    app::Library l(s);
+    std::map<std::wstring, std::vector<std::wstring>> users = l.FileUsers();
+    CHECK(users.size() == 1 && users[font] == std::vector<std::wstring>({kThemeT, kThemeU}));
+    CHECK(l.Open(kThemeT));
+    CHECK(l.ForgetFont(std::wstring(64, L'd')) == 0);
+    CHECK(l.ForgetFont(font) == 2);
+    CHECK(!Own(l, kThemeT, L"clock").count(L"font"));
+    CHECK(Own(l, kThemeU, L"clock").at(L"font").empty());
+    CHECK(l.Edited(kThemeU).Find(L"clock")->sets.at(L"font").empty());
+    CHECK(l.FileUsers().empty());
+    // Written so, and read back so.
+    CHECK(l.Save());
+    std::vector<std::wstring> problems;
+    const Settings back = ParseSettings(s.written, &problems);
+    CHECK(problems.empty() && back.OverridesFor(kThemeU).instances.at(L"clock").values.at(L"font").empty());
+    // On the open theme it is a step to undo, which shows the missing font again.
+    CHECK(l.Undo() && Own(l, kThemeT, L"clock").at(L"font") == font);
 }
 
 TEST(AppLibraryRefusesWhatTheComponentDoesNotTake) {
@@ -339,7 +817,7 @@ TEST(AppLibraryAddsHidesAndRemovesInstances) {
     CHECK(!l.RemoveInstance(L"clock"));  // the theme's own can only be hidden
     CHECK(l.RemoveInstance(second));
     CHECK(l.Edited(kThemeT).components.size() == 2);
-    for (int i = 0; i < 10; ++i) l.AddInstance(kClockComponent);
+    for (size_t i = 0; i < theme::kMaxInstances; ++i) l.AddInstance(kClockComponent);
     CHECK(l.Edited(kThemeT).components.size() == theme::kMaxInstances);
     CHECK(l.AddInstance(kClockComponent).empty());
 }
@@ -349,7 +827,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     // Theme V has components of its own: a clock in green, and two batteries.
     const std::wstring kThemeV = L"cccccccccccccccc";
     s.store.themes[kThemeV] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"default\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"><set key=\"color\" value=\"#00FF00\"/></component>"
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"><set key=\"color\" value=\"#00FF00\"/></component>"
                               "<component id=\"b1\" ref=\"0a7b0a7b0a7b0a7b\"/><component id=\"b2\" ref=\"0a7b0a7b0a7b0a7b\"/>"
                               "</theme>";
     // U has its own wallpaper and clock edits already.
@@ -379,7 +857,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     const theme::Theme v = l.Edited(kThemeV);
     CHECK(v.components.size() == 3);
     const theme::Instance *vc = v.Find(L"clock");
-    const skin::Skin clock = skin::Default();
+    const skin::Skin clock = Format1Clock();
     CHECK(vc && vc->sets.at(L"color") == skin::ValueOf(*clock.Find(L"color"), {}));
     CHECK(vc && vc->sets.at(L"p1.anchor") == L"bottom-left" && vc->sets.at(L"p1.offset-x") == L"3");
     const theme::Instance *b1 = v.Find(L"b1"), *b2 = v.Find(L"b2");
@@ -395,6 +873,98 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     CHECK(s.store.LoadTheme(kThemeV, &ownV, nullptr));
     const theme::Theme savedV = theme::Edited(ownV, saved.OverridesFor(kThemeV));
     CHECK(savedV.components.size() == 3 && savedV.Find(L"b2") && !savedV.Find(L"b2")->visible);
+}
+
+// The order a theme's components are drawn in: a component added goes over the others, the page
+// gives another order whole, and it is undone, saved, followed by removals and copies as any edit.
+TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
+    FakeStores s = Stores();
+    const std::wstring kOther = L"00aa00aa00aa00aa";
+    s.store.components[kOther] = s.store.components[kBattery];
+    app::Library l(s);
+    auto ids = [&](const std::wstring &theme) {
+        std::vector<std::wstring> v;
+        for (const theme::Instance &i : l.Edited(theme).components) v.push_back(i.id);
+        return v;
+    };
+    using Ids = std::vector<std::wstring>;
+    CHECK(!l.SetOrder({L"clock"}));  // nothing open
+    CHECK(l.Open(kThemeT));
+    // Added, over all the others: settings.ini keeps no order where it is the one they have anyway, and
+    // one where the new instance's id would put it under one added before.
+    const std::wstring battery = l.AddInstance(kBattery);
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
+    const std::wstring other = l.AddInstance(kOther);
+    CHECK(other < battery);
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery, other}) && l.settings().OverridesFor(kThemeT).order);
+    // Another order names each instance once, hidden ones too, and nothing else.
+    CHECK(l.SetVisible(battery, false));
+    CHECK(!l.SetOrder({other, L"clock"}));
+    CHECK(!l.SetOrder({other, L"clock", L"clock"}));
+    CHECK(!l.SetOrder({other, L"clock", L"nobody"}));
+    CHECK(!l.SetOrder({L"clock", battery, other}));  // the order they have
+    CHECK(l.SetOrder({other, L"clock", battery}));
+    CHECK(ids(kThemeT) == (Ids{other, L"clock", battery}));
+    CHECK(l.Undo() && ids(kThemeT) == (Ids{L"clock", battery, other}));
+    CHECK(l.Redo() && ids(kThemeT) == (Ids{other, L"clock", battery}));
+    // Removed, an instance leaves the order; back to the order they would have anyway, it is dropped.
+    CHECK(l.RemoveInstance(other));
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
+    CHECK(l.SetOrder({battery, L"clock"}));
+    // Saved and read back, as the logon screen reads it (ResolveTheme goes through theme::Edited).
+    CHECK(l.Save());
+    CHECK(s.written.find(L"theme." + kThemeT + L".order = " + battery + L",clock\r\n") != std::wstring::npos);
+    const Settings saved = ParseSettings(s.written);
+    theme::Theme own;
+    CHECK(s.store.LoadTheme(kThemeT, &own, nullptr));
+    const theme::Theme back = theme::Edited(own, saved.OverridesFor(kThemeT));
+    CHECK(back.components.size() == 2 && back.components[0].id == battery && back.components[1].id == L"clock");
+    // Given to another theme, the components keep their order there.
+    CHECK(l.CopyComponents({kThemeU}) == 1);
+    CHECK(ids(kThemeU) == (Ids{battery, L"clock"}));
+}
+
+// A countdown added to a theme -- the open one or another -- counts down to the next 1 January rather
+// than to its default date, which passes (components.h StartingValues); undone with the add. Other
+// components are added with nothing of their own.
+TEST(AppLibraryGivesAnAddedCountdownADayAhead) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(l.Open(kThemeT));
+    SYSTEMTIME before{}, after{};
+    GetLocalTime(&before);
+    const std::wstring id = l.AddInstance(L"countdown");
+    const std::wstring other = l.AddInstanceTo(kThemeU, L"countdown");
+    GetLocalTime(&after);
+    // The day may turn between the two readings of the clock.
+    auto ahead = [&](const std::wstring &target) {
+        return target == StartingValues(L"countdown", before).at(L"target") || target == StartingValues(L"countdown", after).at(L"target");
+    };
+    CHECK(id == L"countdown" && ahead(Set(l, kThemeT, id, L"target")));
+    CHECK(other == L"countdown" && ahead(Set(l, kThemeU, other, L"target")));
+    const theme::Theme edited = l.Edited(kThemeT);
+    const theme::Instance *added = edited.Find(id);
+    CHECK(added && added->sets.count(L"target") && ahead(added->sets.at(L"target")));
+    CHECK(Own(l, kThemeT, l.AddInstance(kBattery)).empty());
+    CHECK(Own(l, kThemeT, l.AddInstance(L"date_card")).empty());
+    CHECK(l.Undo() && l.Undo() && l.Undo() && !l.Edited(kThemeT).Find(id) && Own(l, kThemeT, id).empty());
+    // Saved with the rest.
+    CHECK(l.Redo() && l.Save());
+    const std::wstring written = Set(l, kThemeT, id, L"target");
+    CHECK(s.written.find(L"theme." + kThemeT + L"." + id + L".target = " + written + L"\r\n") != std::wstring::npos);
+}
+
+// A built-in component whose id has a "_" is placed as an instance whose id has a "-" there, as
+// instance ids take no "_".
+TEST(AppLibraryAddsBuiltInComponentsWhoseIdsHaveAnUnderscore) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(l.Open(kThemeT));
+    CHECK(l.AddInstance(L"date_card") == L"date-card");
+    CHECK(l.AddInstance(L"date_card") == L"date-card-2");
+    const theme::Theme t = l.Edited(kThemeT);
+    CHECK(t.Find(L"date-card") && t.Find(L"date-card")->ref == L"date_card");
+    CHECK(t.Find(L"date-card-2") && t.Find(L"date-card-2")->ref == L"date_card");
 }
 
 TEST(AppLibraryKeepsSettingsWithinTheirLimitWhenCopyingComponents) {
@@ -444,6 +1014,19 @@ TEST(AppLibraryWallpaperAndFit) {
     CHECK(l.SetBlur(2.84f, 0) && l.Edited(kThemeT).blur == 2.8f && l.settings().themeOverrides.at(kThemeT).blur == 2.8f);
     CHECK(!l.SetBlur(-0.5f, 0) && !l.SetBlur(5.5f, 0) && l.Edited(kThemeT).blur == 2.8f);
     CHECK(l.SetBlur(0.0f, 0) && !l.settings().themeOverrides.at(kThemeT).blur);
+    // The loop's crossfade: tenths kept, out of range refused, a cut kept as the user's, the theme's
+    // own second clearing the override; the page is told what it is and what the theme gives.
+    CHECK(l.SetCrossfade(1.26f, 0) && l.Edited(kThemeT).crossfade == 1.3f && l.settings().themeOverrides.at(kThemeT).crossfade == 1.3f);
+    CHECK(!l.SetCrossfade(-0.1f, 0) && !l.SetCrossfade(5.5f, 0) && l.Edited(kThemeT).crossfade == 1.3f);
+    {
+        json::Writer writer;
+        l.WriteOpen(writer);
+        json::Value opened;
+        CHECK(json::Parse(writer.text(), &opened));
+        CHECK(opened[L"crossfade"].Num() == 1.3 && opened[L"crossfadeModified"].Bool() && opened[L"ownCrossfade"].Num() == 1.0);
+    }
+    CHECK(l.SetCrossfade(0.0f, 0) && l.settings().themeOverrides.at(kThemeT).crossfade == 0.0f && l.Edited(kThemeT).crossfade == 0.0f);
+    CHECK(l.SetCrossfade(1.0f, 0) && !l.settings().themeOverrides.at(kThemeT).crossfade);
     CHECK(l.SetWallpaper(kNoWallpaper) && l.Edited(kThemeT).wallpaper == kNoWallpaper);
 }
 
@@ -479,9 +1062,36 @@ TEST(AppLibrarySharedSettings) {
     CHECK(!l.SetGlobal(L"components", L"maybe"));
     CHECK(!l.SetGlobal(L"screen.00000000000000aa", L"cccccccccccccccc"));
     CHECK(!l.SetGlobal(L"theme", kThemeU));  // not one of the shared settings
+    // How scenes are drawn: each value as settings.ini writes it, anything else refused.
+    CHECK(l.SetGlobal(L"render.quality", L"highest") && l.settings().render.quality == RenderQuality::Highest);
+    CHECK(!l.SetGlobal(L"render.quality", L"ultra"));
+    CHECK(l.SetGlobal(L"render.fps", L"display") && l.settings().render.fps == kFpsDisplay);
+    CHECK(l.SetGlobal(L"render.fpsBattery", L"24") && l.settings().render.fpsOnBattery == 24);
+    CHECK(l.SetGlobal(L"render.fpsSaver", L"still") && l.settings().render.fpsOnSaver == kFpsStill);
+    CHECK(!l.SetGlobal(L"render.fps", L"10") && !l.SetGlobal(L"render.fps", L"fast"));
+    CHECK(l.SetGlobal(L"render.videoMemory", L"1024") && l.settings().render.videoMemory == 1024);
+    CHECK(l.SetGlobal(L"render.videoMemory", L"auto") && l.settings().render.videoMemory == 0);
+    CHECK(!l.SetGlobal(L"render.videoMemory", L"64"));
+    CHECK(l.SetGlobal(L"render.particles", L"40") && l.settings().render.particles == 40);
+    CHECK(!l.SetGlobal(L"render.particles", L"5"));
+    // The graphics card: `auto` or a card's ids, even one this computer does not have.
+    CHECK(l.SetGlobal(L"render.gpu", L"10DE:2C02:16F11458") && l.settings().render.gpu == L"10de:2c02:16f11458");
+    CHECK(!l.SetGlobal(L"render.gpu", L"NVIDIA GeForce RTX 5080") && l.settings().render.gpu == L"10de:2c02:16f11458");
+    CHECK(l.SetGlobal(L"render.gpu", L"auto") && l.settings().render.gpu.empty());
+    json::Writer library;
+    library.BeginObject();
+    l.WriteLibrary(library);
+    library.EndObject();
+    json::Value v;
+    CHECK(json::Parse(library.text(), &v));
+    const json::Value &render = v[L"settings"][L"render"];
+    CHECK(render[L"quality"].Str() == L"highest" && render[L"fps"].Str() == L"display" && render[L"fpsBattery"].Str() == L"24");
+    CHECK(render[L"fpsSaver"].Str() == L"still" && render[L"videoMemory"].Num() == 0 && render[L"particles"].Num() == 40);
+    CHECK(render[L"gpu"].Str() == L"auto");
     CHECK(l.Save() && s.writes == 1);
     CHECK(s.written.find(L"clock_hours = 12") != std::wstring::npos);
     CHECK(s.written.find(L"audio_volume = 35") != std::wstring::npos);
+    CHECK(s.written.find(L"render_quality = highest\r\nrender_fps = display\r\nrender_fps_battery = 24\r\n") != std::wstring::npos);
 }
 
 TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
@@ -498,6 +1108,133 @@ TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
     CHECK(components == std::vector<std::wstring>{kBattery});
 }
 
+TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
+    // Theme V's theme.xml names the battery: it came with V, and goes with V.
+    FakeStores s = Stores();
+    s.store.themes[L"eeeeeeeeeeeeeeee"] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                          "<component id=\"b\" ref=\"0a7b0a7b0a7b0a7b\"/></theme>";
+    app::Library l(s);
+    CHECK(l.BroughtBy(kBattery) == L"eeeeeeeeeeeeeeee" && l.BroughtBy(kClockComponent).empty());
+    CHECK(l.ComponentUsers(kBattery) == std::vector<std::wstring>{L"eeeeeeeeeeeeeeee"});
+    // Added to theme T from the component library, T not open: no step to undo there, and deleting T
+    // never takes it, as T's theme.xml does not name it.
+    CHECK(!l.AddInstanceTo(kThemeT, kBattery).empty() && !l.AddInstanceTo(L"ffffffffffffffff", kBattery).size());
+    CHECK(l.Edited(kThemeT).components.size() == 2 && l.ComponentUsers(kBattery).size() == 2);
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(components.empty());
+    // T shows it too, so V keeps it while T does; without T's, V would take it.
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty());
+    l.Forget(kThemeT);
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components == std::vector<std::wstring>{kBattery});
+    // Installed on its own, it stays when the theme that names it goes, and settings.ini keeps that.
+    CHECK(l.MarkStandalone(kBattery) && !l.MarkStandalone(kBattery) && !l.MarkStandalone(kClockComponent));
+    components.clear();
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty() && l.BroughtBy(kBattery).empty());
+    CHECK(l.Save() && s.written.find(L"\r\nstandalone_components = " + kBattery + L"\r\n") != std::wstring::npos);
+    // The page is told where each component came from and which themes show it.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    bool seen = false;
+    for (const json::Value &c : v[L"components"].Items())
+        if (c[L"id"].Str() == kBattery) {
+            seen = true;
+            CHECK(c[L"source"].Str() == L"standalone" && c[L"users"].size() == 1 && c[L"capabilities"].size() == 0);
+        } else {
+            // The built-in clock, which the built-in theme shows.
+            CHECK(c[L"source"].Str() == L"builtin" && c[L"users"].size() >= 1);
+        }
+    CHECK(seen);
+    CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
+}
+
+TEST(AppLibraryBindsEachPluginToItsOneTheme) {
+    // Theme T is wallpaper X's, and X is a plugin: T is that plugin's theme.
+    FakeStores s = Stores();
+    s.store.wallpapers[kWallpaperX].kind = WallpaperKind::Plugin;
+    s.store.wallpapers[kWallpaperX].pluginVersion = L"1.0.0";
+    app::Library l(s);
+    CHECK(l.PluginOf(kThemeT) == kWallpaperX && l.PluginOf(kThemeU).empty() && l.PluginOf(L"default").empty());
+    CHECK(l.IsPlugin(kWallpaperX) && !l.IsPlugin(kWallpaperY) && !l.IsPlugin(kNoWallpaper));
+    // Its wallpaper stays the plugin.
+    CHECK(l.Open(kThemeT));
+    CHECK(!l.SetWallpaper(kWallpaperY) && !l.SetWallpaper(kNoWallpaper) && l.Edited(kThemeT).wallpaper == kWallpaperX);
+    // No other theme takes the plugin.
+    CHECK(l.Open(kThemeU));
+    CHECK(!l.SetWallpaper(kWallpaperX) && l.Edited(kThemeU).wallpaper == kWallpaperY);
+    CHECK(l.SetWallpaper(kNoWallpaper));
+    // Deleting the theme uninstalls the plugin, which no other theme names.
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(wallpapers == std::vector<std::wstring>{kWallpaperX});
+    // The page is told which theme is a plugin's, and the plugin is not among the wallpapers offered.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    bool tPlugin = false, uPlugin = true, offered = false;
+    for (const json::Value &t : v[L"themes"].Items()) {
+        if (t[L"id"].Str() == kThemeT) tPlugin = t[L"plugin"].Bool();
+        if (t[L"id"].Str() == kThemeU) uPlugin = t[L"plugin"].Bool();
+    }
+    for (const json::Value &wp : v[L"wallpapers"].Items())
+        if (wp[L"id"].Str() == kWallpaperX) offered = true;
+    CHECK(tPlugin && !uPlugin && !offered);
+}
+
+// The settings page's list of plugins: what each says of itself, the theme bound to it, how its
+// program last ended when that was this version, and the switch that keeps its program from running.
+TEST(AppLibraryListsAndTurnsOffPlugins) {
+    FakeStores s = Stores();
+    WallpaperInfo &x = s.store.wallpapers[kWallpaperX];
+    x.kind = WallpaperKind::Plugin;
+    x.pluginVersion = L"1.1.0";
+    x.importedAt = L"2026-11-28T09:30:00";
+    x.bytes = 12345;
+    s.runs[kWallpaperX] = {L"1.1.0", L"2026-11-28T10:00:00", L"exited", 1, L"the engine exited, code 5"};
+    // A plugin turned off before, and another no longer installed.
+    s.settings += L"disabled_plugins = " + kWallpaperX + L",cccccccccccccccc\r\n";
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    CHECK(l.settings().disabledPlugins == (List{kWallpaperX, L"cccccccccccccccc"}));
+    // The one no longer installed is dropped, once.
+    CHECK(l.DropRemovedPlugins() && !l.DropRemovedPlugins() && l.settings().disabledPlugins == List{kWallpaperX});
+    const auto listed = [&]() {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        CHECK(v[L"plugins"].size() == 1);
+        return v[L"plugins"][0];
+    };
+    json::Value p = listed();
+    CHECK(p[L"id"].Str() == kWallpaperX && p[L"version"].Str() == L"1.1.0" && p[L"installed"].Str() == L"2026-11-28T09:30:00");
+    CHECK(p[L"bytes"].Num() == 12345 && p[L"author"].Str().empty() && p[L"disabled"].Bool());
+    CHECK(p[L"themes"].size() == 1 && p[L"themes"][0].Str() == kThemeT);
+    CHECK(p[L"run"][L"how"].Str() == L"exited" && p[L"run"][L"failures"].Num() == 1 && p[L"run"][L"what"].Str() == L"the engine exited, code 5");
+    // Turned on and off again; only an installed plugin, and only true or false.
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"true") && l.settings().disabledPlugins.empty() && !listed()[L"disabled"].Bool());
+    CHECK(!l.SetGlobal(L"plugin." + kWallpaperY, L"false") && !l.SetGlobal(L"plugin.cccccccccccccccc", L"false"));
+    CHECK(!l.SetGlobal(L"plugin." + kWallpaperX, L"off"));
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"false") && l.SetGlobal(L"plugin." + kWallpaperX, L"false"));
+    CHECK(l.settings().disabledPlugins == List{kWallpaperX});
+    CHECK(l.Save() && s.written.find(L"\r\ndisabled_plugins = " + kWallpaperX + L"\r\n") != std::wstring::npos);
+    // A run of another version says nothing of this one.
+    s.runs[kWallpaperX].version = L"1.0.0";
+    CHECK(listed()[L"run"].IsNull());
+}
+
 TEST(AppLibraryDescribesTheOpenTheme) {
     FakeStores s = Stores();
     app::Library l(s);
@@ -508,7 +1245,7 @@ TEST(AppLibraryDescribesTheOpenTheme) {
     json::Value v;
     CHECK(json::Parse(w.text(), &v));
     CHECK(v[L"id"].Str() == kThemeT && v[L"name"].Str() == L"T" && v[L"canUndo"].Bool());
-    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == 7);
+    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == (double)theme::kMaxInstances - 1);
     const json::Value &clock = v[L"instances"][0];
     CHECK(clock[L"label"].Str() == L"时钟" && clock[L"base"].Bool() && clock[L"panels"].Num() == 1);
     bool positionFolded = false, colorFolded = true;
@@ -555,6 +1292,40 @@ const json::Value *Offered(const json::Value &instance, const std::wstring &key)
 }
 
 }  // namespace
+
+// A format 2 setting written in an option of a choice is told to the page with the choice it shows
+// under and the option it shows for; one in a switch with no option; the choice itself under nothing.
+// The built-in text and stacked clock components write theirs so.
+TEST(AppLibraryTellsThePageTheOptionASettingShowsFor) {
+    FakeStores s = Stores();
+    std::string text, stacked;
+    CHECK(BuiltInSource(L"text", &text) && BuiltInSource(L"clock_stacked", &stacked));
+    s.store.components[L"0a1a0a1a0a1a0a1a"] = text;
+    s.store.components[L"0b1b0b1b0b1b0b1b"] = stacked;
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"words\" ref=\"0a1a0a1a0a1a0a1a\"/><component id=\"time\" ref=\"0b1b0b1b0b1b0b1b\"/></theme>";
+    app::Library l(s);
+    l.Open(kThemeU);
+    json::Value v = Opened(l);
+    const json::Value *words = ById(v[L"instances"], L"id", L"words"), *time = ById(v[L"instances"], L"id", L"time");
+    CHECK(words && time);
+    if (!words || !time) return;
+    auto setting = [](const json::Value &instance, const wchar_t *id) { return ById(instance[L"settings"], L"id", id); };
+    auto under = [&](const json::Value &instance, const wchar_t *id, const wchar_t *parent, const wchar_t *option) {
+        const json::Value *s = setting(instance, id);
+        return s && (*s)[L"parent"].Str() == parent && (*s)[L"whileOption"].Str() == option && !(*s)[L"whileOff"].Bool();
+    };
+    CHECK(under(*words, L"stroke", L"look", L"outline"));
+    CHECK(under(*words, L"gradient", L"look", L"gradient") && under(*words, L"gradient_direction", L"look", L"gradient"));
+    CHECK(under(*words, L"layout.speed", L"layout.overflow", L"marquee") && under(*words, L"layout.leading", L"layout.overflow", L"wrap"));
+    CHECK(setting(*words, L"layout.speed") && (*setting(*words, L"layout.speed"))[L"groupId"].Str() == L"layout");
+    CHECK(setting(*words, L"look") && (*setting(*words, L"look"))[L"parent"].IsNull() && (*setting(*words, L"look"))[L"whileOption"].IsNull());
+    CHECK(setting(*words, L"plate_strength") && (*setting(*words, L"plate_strength"))[L"parent"].Str() == L"plate" &&
+          (*setting(*words, L"plate_strength"))[L"whileOption"].IsNull());
+    CHECK(under(*time, L"gradient", L"look", L"gradient") && under(*time, L"gradient_direction", L"look", L"gradient"));
+    // The outline's width serves two of the clock's styles, so it is under nothing.
+    CHECK(setting(*time, L"stroke") && (*setting(*time, L"stroke"))[L"parent"].IsNull());
+}
 
 // The clock's backdrop switch is a switch with a slider for how strong the backdrop is, which shows
 // while the switch is on and starts at the switch's own value; the backdrop's opacity is not offered
@@ -666,9 +1437,7 @@ TEST(AppLibraryMarksChangedOnlyWhatCanBePutBack) {
 TEST(AppLibraryOffersASettingInPlaceOfTheOneValueItFeeds) {
     const std::wstring kSpectrum = L"0c7c0c7c0c7c0c7c";
     FakeStores s = Stores();
-    skin::Skin builtIn;
-    CHECK(BuiltInComponent(L"spectrum", &builtIn));
-    s.store.components[kSpectrum] = skin::Normalize(builtIn);
+    s.store.components[kSpectrum] = ToUtf8(kFormat1Spectrum);
     s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
                               "<component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"><set key=\"p1.l1.a1.bands\" value=\"32\"/></component></theme>";
     app::Library l(s);
@@ -742,6 +1511,75 @@ TEST(AppLibraryOffersASettingInPlaceOfTheOneValueItFeeds) {
     CHECK(own.SetValue(id, L"fade", L"0.1") && Set(own, kThemeT, id, L"p1.l1.t2.opacity") == L"0.1");
 }
 
+// A placement of the built-in spectrum that 1.0 set under its format 1 keys -- in the theme's own
+// file and in settings.ini -- shows those values under its keys now. Setting one takes its old key
+// away, and putting it back leaves nothing of it behind.
+TEST(AppLibraryMovesTheSpectrumsOldKeys) {
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"bars\" ref=\"spectrum\"><set key=\"p1.l1.a1.gap\" value=\"0.5\"/></component></theme>";
+    s.settings += L"theme." + kThemeU + L".bars.p1.s1.opacity = 0.6\r\ntheme." + kThemeU + L".bars.p1.l1.a1.bass = middle\r\n";
+    app::Library l(s);
+    l.Open(kThemeU);
+    auto setting = [&](const std::wstring &id) {
+        const json::Value v = Opened(l);
+        const json::Value *bars = ById(v[L"instances"], L"id", L"bars");
+        const json::Value *st = bars ? ById((*bars)[L"settings"], L"id", id) : nullptr;
+        return st ? (*st)[L"value"].Str() + ((*st)[L"modified"].Bool() ? L" modified" : L"") : std::wstring(L"?");
+    };
+    CHECK(setting(L"spectrum.gap") == L"0.5");  // the theme's own, read under its key now
+    CHECK(setting(L"shadow.opacity") == L"0.6 modified" && setting(L"spectrum.bass") == L"middle modified");
+    CHECK(theme::Edited(l.Own(kThemeU), l.settings().OverridesFor(kThemeU)).Find(L"bars")->sets.count(L"spectrum.gap"));
+    // Set under its key now, the value's old key goes.
+    CHECK(l.SetValue(L"bars", L"shadow.opacity", L"0.4", 0));
+    CHECK(Set(l, kThemeU, L"bars", L"shadow.opacity") == L"0.4" && Set(l, kThemeU, L"bars", L"p1.s1.opacity").empty());
+    // Set back to the default, nothing stays: the old key does not come back in its place.
+    CHECK(l.SetValue(L"bars", L"spectrum.bass", L"left", 0));
+    CHECK(Set(l, kThemeU, L"bars", L"spectrum.bass").empty() && Set(l, kThemeU, L"bars", L"p1.l1.a1.bass").empty());
+    CHECK(setting(L"spectrum.bass") == L"left");
+    // Put back, the person's values are gone, old keys too.
+    CHECK(l.ClearValues(L"bars", {L"shadow.opacity"}, 0));
+    CHECK(Own(l, kThemeU, L"bars").empty() && setting(L"shadow.opacity") == L"0.25");
+}
+
+// The clock's values as 1.0 kept them, for the built-in theme's clock in settings.ini: shown under the
+// keys they are now, gone with them when set or put back, so that put back the clock is as it comes.
+TEST(AppLibraryMovesTheClocksOldKeys) {
+    FakeStores s = Stores();
+    for (const wchar_t *line : {L"position = top-left", L"size = 12", L"shade = on", L"p1.b.opacity = 0.5", L"p1.s1.color = #102030",
+                                L"p1.l1.t2.hang = false", L"p1.l2.gap = 0.35", L"p1.l2.t1.color = #FFD27F", L"p1.enter = rise"})
+        s.settings += std::wstring(L"theme.default.clock.") + line + L"\r\n";
+    app::Library l(s);
+    l.Open(kDefaultTheme);
+    const json::Value v = Opened(l);
+    auto setting = [&](const std::wstring &id) {
+        const json::Value page = Opened(l);
+        const json::Value *clock = ById(page[L"instances"], L"id", L"clock");
+        const json::Value *st = clock ? ById((*clock)[L"settings"], L"id", id) : nullptr;
+        return st ? (*st)[L"value"].Str() + ((*st)[L"modified"].Bool() ? L" modified" : L"") : std::wstring(L"?");
+    };
+    CHECK(setting(L"shade_strength") == L"0.5 modified" && setting(L"shadow.color") == L"#102030 modified");
+    CHECK(setting(L"ampm.hang") == L"false modified" && setting(L"date.gap") == L"0.35 modified");
+    CHECK(setting(L"date.color") == L"#FFD27F modified" && setting(L"animation.effect") == L"rise modified");
+    // The built-in theme's own shade is off and its shadow indigo; the person's are shown over them.
+    CHECK(setting(L"shade") == L"on modified");
+    const theme::Theme e = l.Edited(kDefaultTheme);
+    const theme::Instance *clock = e.Find(L"clock");
+    CHECK(clock && clock->sets.count(L"p1.anchor") && clock->sets.at(L"p1.anchor") == L"top-left" && clock->sets.count(L"p1.size"));
+    CHECK(clock && !clock->sets.count(L"position") && !clock->sets.count(L"p1.b.opacity") && !clock->sets.count(L"p1.l2.gap"));
+    // Set under its key now, the old one goes.
+    CHECK(l.SetValue(L"clock", L"date.gap", L"0.3", 0));
+    CHECK(Set(l, kDefaultTheme, L"clock", L"date.gap") == L"0.3" && Set(l, kDefaultTheme, L"clock", L"p1.l2.gap").empty());
+    // Put back, all of it goes, old keys too: the clock is as the built-in theme has it.
+    std::vector<std::wstring> keys;
+    for (const json::Value &st : (*ById(v[L"instances"], L"id", L"clock"))[L"settings"].Items()) keys.push_back(st[L"id"].Str());
+    keys.push_back(L"p1.anchor");
+    keys.push_back(L"p1.size");
+    CHECK(l.ClearValues(L"clock", keys, 0));
+    CHECK(Own(l, kDefaultTheme, L"clock").empty());
+    CHECK(setting(L"shade") == L"off" && setting(L"shadow.color") == L"#34285F");
+}
+
 TEST(AppLibraryRemembersTheRecentThemes) {
     FakeStores s = Stores();
     app::Library l(s);
@@ -767,6 +1605,138 @@ TEST(AppLibraryRemembersTheRecentThemes) {
     CHECK(l.SetGlobal(L"trayRecent", L"3") && l.settings().trayRecent == 3);
     CHECK(!l.SetGlobal(L"trayRecent", L"0") && !l.SetGlobal(L"trayRecent", L"11") && !l.SetGlobal(L"trayRecent", L"2.5"));
     CHECK(l.SetGlobal(L"tray", L"false") && !l.settings().tray);
+}
+
+TEST(AppLibraryRemembersTheFavourites) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    CHECK(l.settings().favorites.empty());
+    // Marked in turn, each once; only installed themes, and only true or false.
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"true") && l.SetGlobal(L"favorite." + kThemeT, L"true"));
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"true") && l.settings().favorites == (List{kThemeU, kThemeT}));
+    CHECK(!l.SetGlobal(L"favorite.eeeeeeeeeeeeeeee", L"true") && !l.SetGlobal(L"favorite." + kThemeT, L"yes"));
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"false") && l.settings().favorites == List{kThemeT});
+    // A theme no longer installed can still be unmarked.
+    CHECK(l.SetGlobal(L"favorite.eeeeeeeeeeeeeeee", L"false"));
+    CHECK(l.Save() && s.written.find(L"\r\nfavorites = " + kThemeT + L"\r\n") != std::wstring::npos);
+    // The page is told the installed ones.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    CHECK(v[L"settings"][L"favorites"].size() == 1 && v[L"settings"][L"favorites"][0].Str() == kThemeT);
+    // Renamed, a theme stays a favourite; removed, it is one no longer.
+    l.Move(kThemeT, L"dddddddddddddddd");
+    CHECK(l.settings().favorites == List{L"dddddddddddddddd"});
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().favorites.empty());
+}
+
+TEST(AppLibraryKeepsTheThemeList) {
+    FakeStores s = Stores();
+    using List = std::vector<std::wstring>;
+    s.settings = L"theme = " + kThemeT + L"\r\nrotation = true\r\nrotation_themes = " + kThemeT + L"," + kThemeU + L"\r\n";
+    // The logon screen has moved on to U: that is the theme in use.
+    s.rotationState.themes = {kThemeT, kThemeU};
+    s.rotationState.current = kThemeU;
+    s.rotationState.chosen = kThemeT;
+    app::Library l(s);
+    CHECK(l.Current() == kThemeU && l.Recent(5).front() == kThemeU);
+    // The list as the page sets it: installed themes only, each once.
+    CHECK(!l.SetGlobal(L"rotation.themes", kThemeT + L",cccccccccccccccc"));
+    CHECK(!l.SetGlobal(L"rotation.themes", kThemeT + L"," + kThemeT));
+    CHECK(l.SetGlobal(L"rotation.themes", kThemeU + L",default," + kThemeT) && l.settings().rotationThemes == (List{kThemeU, L"default", kThemeT}));
+    CHECK(l.SetGlobal(L"rotation.minutes", L"15") && !l.SetGlobal(L"rotation.minutes", L"4") && !l.SetGlobal(L"rotation.minutes", L"7.5"));
+    CHECK(l.SetGlobal(L"rotation.trigger", L"lock") && l.SetGlobal(L"rotation.order", L"shuffle") && !l.SetGlobal(L"rotation.order", L"random"));
+    // The theme chosen last, chosen again after the list moved on from it: shown at once, and
+    // settings.ini counts the choice for the logon screen.
+    app::Library k(s);
+    CHECK(k.Apply(kThemeT, L"") && k.settings().rotation && k.Current() == kThemeT && k.settings().themeChosen == 1);
+    // A listed theme chosen by hand: the list goes on from it.
+    CHECK(l.Apply(kDefaultTheme, L"") && l.settings().rotation && l.Current() == kDefaultTheme);
+    // Switched off: the theme it had got to stays.
+    app::Library m(s);
+    CHECK(m.SetGlobal(L"rotation.on", L"false") && !m.settings().rotation && m.settings().theme == kThemeU && m.Current() == kThemeU);
+    // A theme the list does not hold, chosen by hand: the list stops.
+    app::Library n(s);
+    CHECK(n.SetGlobal(L"rotation.themes", kThemeU) && n.Apply(kThemeT, L"") && !n.settings().rotation && n.Current() == kThemeT);
+    // Stopped, a theme the list holds starts it again from that theme, once it has two to move through.
+    CHECK(n.Apply(kThemeU, L"") && !n.settings().rotation && n.Current() == kThemeU);
+    CHECK(n.SetGlobal(L"rotation.themes", kThemeU + L",default") && n.Apply(kThemeT, L"") && !n.settings().rotation);
+    CHECK(n.Apply(L"default", L"") && n.settings().rotation && n.Current() == kDefaultTheme);
+    // Started again while a theme the list does not hold is in use, the list takes over at once.
+    CHECK(n.Apply(kThemeT, L"") && !n.settings().rotation);
+    CHECK(n.SetGlobal(L"rotation.on", L"true") && n.settings().rotation && n.settings().theme == kThemeU && n.Current() == kThemeU);
+    // Renamed and removed themes follow.
+    app::Library o(s);
+    o.Move(kThemeU, L"dddddddddddddddd");
+    CHECK(o.settings().rotationThemes == (List{kThemeT, L"dddddddddddddddd"}));
+    o.Forget(kThemeT);
+    CHECK(o.settings().rotationThemes == (List{L"dddddddddddddddd"}));
+    // What the page is told.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    const std::wstring text = w.text();
+    CHECK(text.find(L"\"current\":\"default\"") != std::wstring::npos);
+    CHECK(text.find(L"\"rotation\":{\"on\":true,\"trigger\":\"lock\",\"minutes\":15,\"order\":\"shuffle\"") != std::wstring::npos);
+}
+
+TEST(AppLibraryKeepsTheRotationsPeriods) {
+    FakeStores s = Stores();
+    using List = std::vector<std::wstring>;
+    s.settings = L"theme = " + kThemeT + L"\r\nrotation = true\r\nrotation_themes = " + kThemeT + L"\r\n";
+    app::Library l(s);
+    // Added with a time and no themes; the page counts periods from 1, as settings.ini does.
+    CHECK(l.SetGlobal(L"rotation.period.add", L"18:00-06:00") && l.settings().rotationPeriods.size() == 1);
+    CHECK(!l.SetGlobal(L"rotation.period.add", L"25:00-06:00") && l.settings().rotationPeriods.size() == 1);
+    CHECK(l.settings().rotationPeriods[0].themes.empty() && l.settings().rotationPeriods[0].trigger == RotationTrigger::Start);
+    CHECK(l.SetGlobal(L"rotation.period.1.themes", kThemeU + L",default") &&
+          l.settings().rotationPeriods[0].themes == (List{kThemeU, L"default"}));
+    CHECK(!l.SetGlobal(L"rotation.period.1.themes", L"cccccccccccccccc") && !l.SetGlobal(L"rotation.period.1.themes", kThemeU + L"," + kThemeU));
+    CHECK(l.SetGlobal(L"rotation.period.1.days", L"fri,sat") && l.settings().rotationPeriods[0].days == (1 << 4 | 1 << 5));
+    CHECK(!l.SetGlobal(L"rotation.period.1.days", L""));
+    CHECK(l.SetGlobal(L"rotation.period.1.trigger", L"interval") && l.SetGlobal(L"rotation.period.1.minutes", L"60") &&
+          l.SetGlobal(L"rotation.period.1.order", L"shuffle") && !l.SetGlobal(L"rotation.period.1.minutes", L"4"));
+    CHECK(l.SetGlobal(L"rotation.period.1.time", L"19:30-07:00") && l.settings().rotationPeriods[0].start == 19 * 60 + 30);
+    CHECK(!l.SetGlobal(L"rotation.period.2.time", L"08:00-09:00") && !l.SetGlobal(L"rotation.period.0.time", L"08:00-09:00"));
+    // Moved to the front: listed first, it holds where periods overlap.
+    CHECK(l.SetGlobal(L"rotation.period.add", L"08:00-12:00") && l.SetGlobal(L"rotation.period.2.move", L"1"));
+    CHECK(l.settings().rotationPeriods[0].start == 8 * 60 && l.settings().rotationPeriods[1].start == 19 * 60 + 30);
+    CHECK(!l.SetGlobal(L"rotation.period.1.move", L"3"));
+    // A period's theme chosen by hand keeps the rotation on.
+    CHECK(l.Apply(kThemeU, L"") && l.settings().rotation);
+    // The periods switched off are kept; on again, they are in force once more.
+    CHECK(l.SetGlobal(L"rotation.periods", L"false") && !l.settings().rotationPeriodsOn && l.settings().rotationPeriods.size() == 2);
+    {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        CHECK(w.text().find(L"\"periodsOn\":false") != std::wstring::npos && w.text().find(L"\"active\":0") != std::wstring::npos);
+    }
+    CHECK(!l.SetGlobal(L"rotation.periods", L"maybe") && l.SetGlobal(L"rotation.periods", L"true") && l.settings().rotationPeriodsOn);
+    // Written as settings.ini keeps it, and told to the page.
+    const Settings back = ParseSettings(SerializeSettings(l.settings()));
+    CHECK(back.rotationPeriods == l.settings().rotationPeriods);
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    CHECK(w.text().find(L"\"periods\":[{\"start\":\"08:00\",\"end\":\"12:00\",\"days\":127,\"themes\":[],\"trigger\":\"start\"") !=
+          std::wstring::npos);
+    CHECK(w.text().find(L"\"active\":") != std::wstring::npos && w.text().find(L"\"change\":{\"at\":") != std::wstring::npos);
+    // Renamed and removed themes follow; a removed period takes its place with it.
+    l.Move(kThemeU, L"dddddddddddddddd");
+    CHECK(l.settings().rotationPeriods[1].themes == (List{L"dddddddddddddddd", L"default"}));
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().rotationPeriods[1].themes == (List{L"default"}));
+    CHECK(l.SetGlobal(L"rotation.period.1.remove", L"") && l.settings().rotationPeriods.size() == 1 &&
+          l.settings().rotationPeriods[0].start == 19 * 60 + 30);
 }
 
 TEST(AppTrayMenuMarksWhatTheLogonScreenShows) {
@@ -834,4 +1804,235 @@ TEST(AppTellsDisplaysApartByNameAndPlace) {
     std::vector<MonitorInfo> unmarked = all;
     for (MonitorInfo &m : unmarked) m.primary = false;
     CHECK(app::PlaceOf(unmarked[0], unmarked) == app::Place::Main && app::PlaceOf(unmarked[1], unmarked) == app::Place::Left);
+}
+
+// A lock screen picture another program put in place of the theme's is set back at once; only a
+// program that keeps doing it is answered more slowly (app/src/lockcontest.h).
+TEST(AppSetsTheLockScreenPictureBackAtOnceUnlessItIsFought) {
+    using app::lockscreen::Contest;
+    Contest c;
+    // Once after each unlock, as Wallpaper Engine's lock screen override does: always at once.
+    for (ULONGLONG t = 0; t < 10 * 60000; t += 15000) {
+        CHECK(c.Allowed(t));
+        c.SetBack(t);
+    }
+    // Every second: the first few at once, then once every half minute.
+    Contest fought;
+    ULONGLONG t = 0, last = 0;
+    int at = 0;
+    for (; t < 30000; t += 1000)
+        if (fought.Allowed(t)) {
+            fought.SetBack(t);
+            last = t;
+            ++at;
+        }
+    CHECK(at == (int)Contest::kMost);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 - 1));
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2));
+    // Still fought: the pace stays slow.
+    fought.SetBack(last + Contest::kSpanMs / 2);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // A new picture of the theme's own starts afresh.
+    fought.Reset();
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // Left alone for a minute, it is answered at once again.
+    Contest calm;
+    for (ULONGLONG s = 0; s < 5000; s += 1000) calm.SetBack(s);
+    CHECK(!calm.Allowed(5000));
+    CHECK(calm.Allowed(4000 + Contest::kSpanMs));
+}
+
+// settings.ini there but not read -- larger than it may be, held by another program -- is never written
+// over with the defaults that stood in for it: saving is refused and the edit undone, until it is read.
+TEST(AppRefusesToSaveSettingsItCouldNotRead) {
+    FakeStores s = Stores();
+    s.unreadable = true;
+    app::Library l(s);
+    CHECK(!l.settingsRead() && l.settings().theme == L"default");
+    CHECK(l.Open(kThemeT) && l.SetValue(L"clock", L"p1.anchor", L"top") && l.CanUndo());
+    CHECK(!l.Save() && l.refusal() == app::Library::Refusal::Unreadable && s.writes == 0);
+    // Undone, and no step left that would bring it back.
+    CHECK(l.settings().OverridesFor(kThemeT).instances.empty() && !l.CanUndo() && !l.CanRedo());
+    CHECK(l.Apply(kThemeU, L"") && !l.Save() && l.settings().theme == L"default" && s.writes == 0);
+    // Readable again: read before anything is saved, and saved as before.
+    s.unreadable = false;
+    l.RereadSettings();
+    CHECK(l.settingsRead() && l.settings().theme == kThemeT);
+    CHECK(l.Apply(kThemeU, L"") && l.Save() && l.refusal() == app::Library::Refusal::None && s.writes == 1);
+    CHECK(ParseSettings(s.written).theme == kThemeU);
+}
+
+// settings.ini read once and then not -- grown too large, held by another program -- still shows what it
+// held: the theme on the logon screen and the recent themes are not the defaults that stood in for it.
+TEST(AppShowsWhatSettingsHeldWhileTheyCannotBeRead) {
+    FakeStores s = Stores();
+    s.settings = L"theme = " + kThemeT + L"\r\ntheme_chosen = 4\r\nrecent = " + kThemeT + L"," + kThemeU + L"\r\n";
+    app::Library l(s);
+    CHECK(l.settingsRead() && l.settings().theme == kThemeT);
+    s.unreadable = true;
+    ++s.stamp;
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.settingsRead() && l.settings().theme == kThemeT && l.settings().themeChosen == 4);
+    CHECK(l.settings().recent == (std::vector<std::wstring>{kThemeT, kThemeU}));
+    // Still not saved over, and what it held comes back after the refused change.
+    CHECK(l.Apply(kThemeU, L"") && !l.Save() && l.refusal() == app::Library::Refusal::Unreadable && s.writes == 0);
+    CHECK(l.settings().theme == kThemeT);
+}
+
+// Nor is it written past kMaxSettingsBytes, which nothing would read: the edit that would take it there
+// is undone; one that takes it back under is saved.
+TEST(AppRefusesToSaveSettingsPastTheirLimit) {
+    FakeStores s = Stores();
+    // Values for themes not installed, as settings.ini may keep: a little over the limit in all.
+    for (int t = 0; ToUtf8(SerializeSettings(ParseSettings(s.settings))).size() <= kMaxSettingsBytes; ++t)
+        for (int k = 0; k < 64; ++k)
+            s.settings += L"theme." + Format(L"%016x", t + 1) + L".clock.k" + std::to_wstring(k) + L" = " +
+                          std::wstring(100, L'v') + L"\r\n";
+    app::Library l(s);
+    CHECK(l.settingsRead() && l.Open(kThemeT) && l.SetValue(L"clock", L"p1.anchor", L"top"));
+    CHECK(!l.Save() && l.refusal() == app::Library::Refusal::TooLarge && s.writes == 0);
+    CHECK(l.settings().OverridesFor(kThemeT).instances.empty() && !l.CanUndo());
+    // The values of one of those themes forgotten, it fits again.
+    l.Forget(Format(L"%016x", 1));
+    CHECK(l.Save() && s.writes == 1 && ToUtf8(s.written).size() <= kMaxSettingsBytes);
+}
+
+// What another window, the icon in another session or the installer wrote is told by settings.ini's
+// stamp, and read again before this library saves over it; its own writing is not taken for theirs.
+TEST(AppReadsSettingsOthersWroteBeforeItSaves) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(!l.SettingsChanged());
+    CHECK(l.Apply(kThemeU, L"") && l.Save() && !l.SettingsChanged());
+    // Another session's window puts theme T on the logon screen.
+    s.settings = L"theme = " + kThemeT + L"\r\ntheme_chosen = 7\r\nrecent = " + kThemeT + L"\r\n";
+    ++s.stamp;
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.SettingsChanged() && l.settings().theme == kThemeT && l.settings().themeChosen == 7);
+    // What this one saves next keeps what that one chose.
+    CHECK(l.Open(kThemeU) && l.SetValue(L"clock", L"p1.anchor", L"bottom-right") && l.Save());
+    const Settings saved = ParseSettings(s.written);
+    CHECK(saved.theme == kThemeT && saved.themeChosen == 7 && saved.recent == std::vector<std::wstring>{kThemeT});
+    CHECK(Set(l, kThemeU, L"clock", L"p1.anchor") == L"bottom-right");
+    // Read again alone, after a prompt: the open theme and its steps stay.
+    s.settings = L"theme = " + kThemeU + L"\r\n";
+    ++s.stamp;
+    l.RereadSettings();
+    CHECK(l.settings().theme == kThemeU && !l.SettingsChanged() && l.open() == kThemeU && l.CanUndo());
+}
+
+// The same on disk, in a sandbox: settings.ini larger than it may be, or held by another program, is
+// not read and not written over; one rewritten by another program is told by its stamp.
+TEST(AppLeavesSettingsOnDiskItCouldNotRead) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"settings-read-" + RandomHex(6);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring box;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(box);
+        }
+    } leave{box};
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    const std::wstring path = paths::SettingsPath();
+    auto put = [&](const std::string &bytes) {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size());
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    };
+    auto read = [&] {
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(path, &bytes, 4 * kMaxSettingsBytes));
+        return std::string(bytes.begin(), bytes.end());
+    };
+    Settings s;
+    std::wstring why;
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Missing);
+    put("theme = default\r\n");
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Read);
+
+    // Larger than it may be: the defaults stand in, and the window and the icon save nothing.
+    const std::string big = "theme = default\r\nrecent = default\r\n" + std::string(kMaxSettingsBytes, '\n');
+    put(big);
+    CHECK(TryLoadSettings(false, &s, &why) == SettingsFile::Unreadable && why.find(L"larger") != std::wstring::npos);
+    {
+        app::Library l(app::DiskStores());
+        CHECK(!l.settingsRead() && l.Apply(L"default", L"") && !l.Save());
+        CHECK(l.refusal() == app::Library::Refusal::Unreadable && read() == big);
+    }
+
+    // Held by another program past the retries.
+    put("theme = default\r\n");
+    HANDLE held = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Unreadable);
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+
+    // Rewritten by another program, and by the window itself.
+    app::Library l(app::DiskStores());
+    CHECK(l.settingsRead() && !l.SettingsChanged());
+    CHECK(l.Apply(L"default", L"") && l.Save() && !l.SettingsChanged() && read().find("recent = default") != std::string::npos);
+    put("theme = default\r\ntheme_chosen = 9\r\n");
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.SettingsChanged() && l.settings().themeChosen == 9);
+}
+
+// A copy of a theme takes along what settings.ini alone keeps of its edits: its greeting, its
+// wallpaper's values and whether the wallpaper takes clicks.
+TEST(AppCopyOfAThemeKeepsWhatOnlySettingsHold) {
+    FakeStores s = Stores();
+    const std::wstring prefix = L"theme." + kThemeT + L".";
+    s.settings += prefix + L"greeting = false\r\n" + prefix + L"greeting-volume = 0.5\r\n" + prefix +
+                  L"wallpaper_interactive = true\r\n" + prefix + L"wallpaper.tint = #00ff00\r\n" + prefix +
+                  L"clock.p1.anchor = top\r\n";
+    app::Library l(s);
+    const ThemeOverrides edits = l.settings().OverridesFor(kThemeT);
+    const std::wstring copy = L"cccccccccccccccc";
+    CHECK(l.CarrySettingsOnly(edits, copy) && l.Save());
+    const ThemeOverrides got = ParseSettings(s.written).OverridesFor(copy);
+    CHECK(got.greeting == false && got.greetingVolume == 0.5f && got.wallpaperInteractive == true);
+    CHECK(got.wallpaperValues == (skin::Values{{L"tint", L"#00ff00"}}));
+    // The rest is in the copy's theme.xml (Edited), not kept twice.
+    CHECK(got.instances.empty() && !got.wallpaper);
+    // A theme with none of them gives nothing.
+    CHECK(!l.CarrySettingsOnly(l.settings().OverridesFor(kThemeU), L"dddddddddddddddd"));
+}
+
+// Values a component no longer takes -- kept under keys 1.0's built-in components had and theirs now do
+// not, or out of their range now -- change nothing: they do not make it modified, and resetting it, with
+// the keys the page clears, takes them away.
+TEST(AppInstanceIsNotModifiedByValuesItNoLongerTakes) {
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"clock\" ref=\"clock\"/></theme>";
+    const std::wstring prefix = L"theme." + kThemeU + L".clock.";
+    s.settings += prefix + L"p1.l1.t1.hang = true\r\n" + prefix + L"p1.l1.t1.size = 3\r\n";
+    app::Library l(s);
+    CHECK(l.Open(kThemeU));
+    auto clock = [&] {
+        const json::Value opened = Opened(l);
+        const json::Value *found = ById(opened[L"instances"], L"id", L"clock");
+        CHECK(found);
+        return found ? *found : json::Value{};
+    };
+    json::Value c = clock();
+    std::vector<std::wstring> stale;
+    for (const json::Value &k : c[L"stale"].Items()) stale.push_back(k.Str());
+    CHECK(!c[L"modified"].Bool() && stale == (std::vector<std::wstring>{L"p1.l1.t1.hang", L"time.size"}));
+    // A value it takes makes it modified; the others are still apart.
+    CHECK(l.SetValue(L"clock", L"color", L"#FF0000"));
+    c = clock();
+    CHECK(c[L"modified"].Bool() && c[L"stale"].size() == 2);
+    // The page's reset: its settings and parts, and the stale keys, which go with their old ones.
+    std::vector<std::wstring> keys = stale;
+    for (const json::Value &st : c[L"settings"].Items()) keys.push_back(st[L"id"].Str());
+    CHECK(l.ClearValues(L"clock", keys) && Own(l, kThemeU, L"clock").empty());
+    c = clock();
+    CHECK(!c[L"modified"].Bool() && c[L"stale"].size() == 0);
 }

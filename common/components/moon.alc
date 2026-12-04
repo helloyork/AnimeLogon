@@ -1,0 +1,679 @@
+<meta format="2" lang="zh-CN" description="按当天日期显示月相、照亮比例和下次满月日期。" name="月相" author="AnimeLogon" category="weather"/>
+<!-- Tonight's moon: its lit part drawn over a faint whole disc, then the phase's name, how much of it
+     is lit, and, if switched on, the date of the next full moon, in the clock's language (Simplified
+     and Traditional Chinese, Japanese, and English for any other). Seen from the southern hemisphere
+     the moon is lit from the other side, so there the drawing is mirrored. It needs no data but the
+     date and the time, so the start-up screen shows the same.
+
+     The phase is worked out from the date and the time: the Julian day, from the date by the usual
+     civil-calendar sum, less that of a new moon (2451550.1, January 2000), over the mean length of a
+     lunar month (29.530588853 days), its fraction being the moon's age in months: 0 new, 0.25 first
+     quarter, 0.5 full, 0.75 last quarter. The time is the computer's own rather than universal time,
+     so the age may be out by up to half a day, and the mean month by up to about half a day more:
+     close enough for a name and a percentage. The lit share of the disc is (1 - cos 2 pi age) / 2.
+     The new moon, the quarters and the full moon are moments, so each names the moon only within a
+     day of it; between them the moon is a crescent or gibbous, waxing or waning: eight names.
+
+     The lit part is one SVG path: half the disc's outline on the lit side, then back along the
+     terminator, half an ellipse as wide as the disc times |cos 2 pi age|, bulging towards the lit
+     side for a crescent and away from it for a gibbous moon.
+
+     AnimeLogon's own moon phase, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="name" label="月相名称" default="true"/>
+    <toggle id="lit" label="照亮比例" detail="月面被照亮部分所占的百分比。" default="true"/>
+    <toggle id="full" label="下次满月" detail="显示下一次满月的日期。" default="false"/>
+    <choice id="hemisphere" label="半球" detail="南半球所见月相的明暗方向与北半球左右相反。" default="north">
+      <option value="north" label="北半球"/>
+      <option value="south" label="南半球"/>
+    </choice>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="布局" default="column">
+      <option value="column" label="纵向"/>
+      <option value="row" label="横向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时文字自动居中；横向布局时文字自动左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="moon" label="月面">
+      <number id="size" label="直径" detail="相对于组件大小。" default="4.4" min="1" max="20" step="0.05" unit="em"/>
+      <choice id="shade" label="明暗" detail="立体时亮面边缘略暗，如球面受光。" default="flat">
+        <option value="flat" label="平面"/>
+        <option value="sphere" label="立体"/>
+      </choice>
+      <color id="color" label="亮面颜色" default={Settings.color}/>
+      <number id="opacity" label="亮面不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="dark" label="暗面颜色" default={Settings.color}/>
+      <number id="dark_opacity" label="暗面不透明度" detail="为 0 时不显示暗面。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="border" label="外框宽度" detail="月面外圈细线的宽度，相对于组件大小；为 0 时不显示外框。" default="0" min="0" max="0.5" step="0.005" unit="em" zero="none"/>
+      <number id="border_opacity" label="外框不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="glow" label="光晕" detail="亮面周围的柔光范围，相对于组件大小；为 0 时不显示光晕。" default="0" min="0" max="3" step="0.01" unit="em" zero="none"/>
+      <number id="gap" label="间距" detail="月面与文字之间的距离，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="name" label="月相名称" toggle={Settings.content.name}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="lit" label="照亮比例" toggle={Settings.content.lit}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="full" label="下次满月" toggle={Settings.content.full}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="1.18" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.77" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.68" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="1.36" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- The clock's language, as the phases' names and the other words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- The eight phases from the new moon, then the words before the lit share and the next full moon. -->
+{@const names = {t("新月"), t("蛾眉月"), t("上弦月"), t("盈凸月"), t("满月"), t("亏凸月"), t("下弦月"), t("残月")}}
+{@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
+
+<!-- Today's Julian day number, from the civil date; then the Julian date now, from midnight. -->
+{@const y = Time.year or 2000}
+{@const mo = Time.month or 1}
+{@const a = (14 - mo) // 12}
+{@const yy = y + 4800 - a}
+{@const mm = mo + 12 * a - 3}
+{@const jdn = (Time.day or 1) + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045}
+{@const jd = jdn - 0.5 + ((Time.hour or 0) * 60 + (Time.minute or 0)) / 1440}
+<!-- The moon's age as a share of a month, and the lit share of its disc. -->
+{@const month = 29.530588853}
+{@const age = ((jd - 2451550.1) / month) % 1}
+{@const lit = (1 - math.cos(2 * math.pi * age)) / 2}
+<!-- Its name: within a day of the nearest new moon, quarter or full moon (in quarters of a month:
+     0, 1, 2, 3), that one's (1, 3, 5, 7 of the eight names); otherwise the crescent or gibbous moon
+     of the quarter it is in (2, 4, 6, 8). -->
+{@const nearest = math.floor(age * 4 + 0.5) % 4}
+{@const apart = math.abs((age * 4 + 0.5) % 1 - 0.5) / 4 * month}
+{@const phase = apart < 1 and nearest * 2 + 1 or math.floor(age * 4) * 2 + 2}
+<!-- The next full moon: the day it falls on, its Julian day number turned back into a month and a
+     day (Richards' algorithm for the Gregorian calendar). -->
+{@const fullJdn = math.floor(jd + ((0.5 - age) % 1) * month + 0.5)}
+{@const f = fullJdn + 1401 + (((4 * fullJdn + 274277) // 146097) * 3) // 4 - 38}
+{@const e = 4 * f + 3}
+{@const h = 5 * ((e % 1461) // 4) + 2}
+{@const fullDay = (h % 153) // 5 + 1}
+{@const fullMonth = (h // 153 + 2) % 12 + 1}
+{@const fullDate = fullJdn == jdn and t("今天") or (zh or ja) and (fullMonth .. "月" .. fullDay .. "日") or (months[fullMonth] .. " " .. fullDay)}
+
+<!-- The lit part: from the top along the lit side's edge to the bottom, then back along the
+     terminator. Waxing, the right side is lit (seen from the north); the terminator lies on the lit
+     side of the middle for a crescent and on the other for a gibbous moon. -->
+{@const r = 48}
+{@const waxing = age < 0.5}
+{@const rx = r * math.abs(math.cos(2 * math.pi * age))}
+{@const crescent = age < 0.25 or age >= 0.75}
+{@const limb = waxing and 1 or 0}
+{@const back = (waxing == crescent) and 0 or 1}
+{@const shape = "M 0 " .. -r .. " A " .. r .. " " .. r .. " 0 0 " .. limb .. " 0 " .. r .. " A " .. rx .. " " .. r .. " 0 0 " .. back .. " 0 " .. -r .. " Z"}
+{@const row = Settings.layout.direction == "row"}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or (row and "left" or "center")}
+
+<div anchor="right"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:row={row}
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}; --gap: {Settings.moon.gap}rem">
+  <svg viewBox="-50 -50 100 100" class="moon"
+       style="width: {Settings.moon.size}rem; height: {Settings.moon.size}rem"
+       style:filter={Settings.moon.glow > 0 and ('drop-shadow(0 0 ' .. Settings.moon.glow .. 'rem ' .. (cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color) .. ')') or nil}>
+    <defs>
+      <!-- Lit as a sphere: full colour over most of the disc, a little darker towards its edge. -->
+      <radialGradient id="sphere" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" stop-color={(cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color)}/>
+        <stop offset="0.7" stop-color={(cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color)}/>
+        <stop offset="1" stop-color="color-mix(in srgb, {(cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color)} 72%, #000000)"/>
+      </radialGradient>
+    </defs>
+    <!-- Mirrored for the southern hemisphere. -->
+    <g transform={Settings.content.hemisphere == "south" and "scale(-1 1)" or nil}>
+      <circle cx="0" cy="0" r={r} fill={(cardInk and Settings.moon.dark == Settings.color and cardInk or Settings.moon.dark)} fill-opacity={Settings.moon.dark_opacity}/>
+      <path d={shape} fill={Settings.moon.shade == "sphere" and "url(#sphere)" or (cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color)} fill-opacity={Settings.moon.opacity}/>
+      {#if Settings.moon.border > 0}
+        <circle cx="0" cy="0" r={r + 1} fill="none" stroke={(cardInk and Settings.moon.color == Settings.color and cardInk or Settings.moon.color)} stroke-opacity={Settings.moon.border_opacity}
+                stroke-width={Settings.moon.border / Settings.moon.size * 100}/>
+      {/if}
+    </g>
+  </svg>
+  {#if Settings.content.name or Settings.content.lit or Settings.content.full}
+    <div class="words" style="text-align: {align}">
+      {#if Settings.content.name}
+        <div class="row">
+          <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+            style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {(cardInk and Settings.name.color == Settings.color and cardInk or Settings.name.color)}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{names[phase]}</span>
+        </div>
+      {/if}
+      {#if Settings.content.lit}
+        <div class="row" style="--line: {Settings.lit.gap}rem">
+          <span class="text" style:font-family={Settings.lit.font ~= '' and ('"' .. Settings.lit.font .. '"') or nil}
+            style="font-weight: {Settings.lit.weight}; font-size: {Settings.lit.size}rem; color: {(cardInk and Settings.lit.color == Settings.color and cardInk or Settings.lit.color)}; opacity: {Settings.lit.opacity}; letter-spacing: {Settings.lit.tracking}em; vertical-align: {Settings.lit.rise}rem; font-variant-numeric: {Settings.lit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.lit.style}; text-transform: {Settings.lit.case == 'upper' and 'uppercase' or Settings.lit.case == 'lower' and 'lowercase' or 'none'}">{t("照亮 {percent}%", {percent = round(lit * 100)})}</span>
+        </div>
+      {/if}
+      {#if Settings.content.full}
+        <div class="row" style="--line: {Settings.full.gap}rem">
+          <span class="text" style:font-family={Settings.full.font ~= '' and ('"' .. Settings.full.font .. '"') or nil}
+            style="font-weight: {Settings.full.weight}; font-size: {Settings.full.size}rem; color: {(cardInk and Settings.full.color == Settings.color and cardInk or Settings.full.color)}; opacity: {Settings.full.opacity}; letter-spacing: {Settings.full.tracking}em; vertical-align: {Settings.full.rise}rem; font-variant-numeric: {Settings.full.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.full.style}; text-transform: {Settings.full.case == 'upper' and 'uppercase' or Settings.full.case == 'lower' and 'lowercase' or 'none'}">{t("下次满月 {date}", {date = fullDate})}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The moon above its words, centred, or beside them, each in the middle of the other. */
+  .panel { display: flex; flex-direction: column; align-items: center; gap: var(--gap, 0); }
+  .panel.row { flex-direction: row; }
+  .moon { display: block; flex: none; }
+  .words { display: flex; flex-direction: column; }
+  /* A row is its text on one line: it has no words of its own, so nothing of its own sets how tall
+     it is or puts space between rows. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--line, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the moon and its words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="按当天日期显示月相、照亮比例和下次满月日期。">Shows today's moon phase, its lit share and the date of the next full moon.</string>
+  <string key="月相">Moon phase</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="月相名称">Phase name</string>
+  <string key="照亮比例">Lit share</string>
+  <string key="月面被照亮部分所占的百分比。">The share of the moon that is lit.</string>
+  <string key="下次满月">Next full moon</string>
+  <string key="显示下一次满月的日期。">Shows the date of the next full moon.</string>
+  <string key="半球">Hemisphere</string>
+  <string key="南半球所见月相的明暗方向与北半球左右相反。">In the Southern Hemisphere the moon's lit side is the opposite way round from the Northern Hemisphere.</string>
+  <string key="北半球">Northern Hemisphere</string>
+  <string key="南半球">Southern Hemisphere</string>
+  <string key="排版">Layout</string>
+  <string key="布局">Layout</string>
+  <string key="纵向">Vertical</string>
+  <string key="横向">Horizontal</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="纵向布局时文字自动居中；横向布局时文字自动左对齐。">In the vertical layout, Auto centers the text; in the horizontal layout, it aligns left.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="月面">Moon</string>
+  <string key="直径">Diameter</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="明暗">Shading</string>
+  <string key="立体时亮面边缘略暗，如球面受光。">When shaded, the lit side darkens slightly toward its edge, like a sphere in light.</string>
+  <string key="平面">Flat</string>
+  <string key="立体">Shaded</string>
+  <string key="亮面颜色">Lit side color</string>
+  <string key="亮面不透明度">Lit side opacity</string>
+  <string key="暗面颜色">Dark side color</string>
+  <string key="暗面不透明度">Dark side opacity</string>
+  <string key="为 0 时不显示暗面。">At 0 the dark side is not drawn.</string>
+  <string key="外框宽度">Frame width</string>
+  <string key="月面外圈细线的宽度，相对于组件大小；为 0 时不显示外框。">The width of the thin line around the moon, relative to the component's size; at 0 there is no frame.</string>
+  <string key="外框不透明度">Frame opacity</string>
+  <string key="光晕">Halo</string>
+  <string key="亮面周围的柔光范围，相对于组件大小；为 0 时不显示光晕。">How far the halo around the lit side reaches, relative to the component's size; at 0 there is no halo.</string>
+  <string key="间距">Gap</string>
+  <string key="月面与文字之间的距离，相对于组件大小。">Space between the moon and the text, relative to the component's size.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="行距">Line spacing</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="新月">New Moon</string>
+  <string key="蛾眉月">Waxing Crescent</string>
+  <string key="上弦月">First Quarter</string>
+  <string key="盈凸月">Waxing Gibbous</string>
+  <string key="满月">Full Moon</string>
+  <string key="亏凸月">Waning Gibbous</string>
+  <string key="下弦月">Last Quarter</string>
+  <string key="残月">Waning Crescent</string>
+  <string key="照亮 {percent}%">{percent}% lit</string>
+  <string key="下次满月 {date}">Next full moon {date}</string>
+  <string key="今天">today</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="按当天日期显示月相、照亮比例和下次满月日期。">その日の月相、照らされている割合、次の満月の日付を表示します。</string>
+  <string key="月相">月相</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="月相名称">月相の名前</string>
+  <string key="照亮比例">照らされている割合</string>
+  <string key="月面被照亮部分所占的百分比。">月面のうち照らされている部分の割合です。</string>
+  <string key="下次满月">次の満月</string>
+  <string key="显示下一次满月的日期。">次の満月の日付を表示します。</string>
+  <string key="半球">半球</string>
+  <string key="南半球所见月相的明暗方向与北半球左右相反。">南半球で見える月の明暗の向きは、北半球とは左右が逆になります。</string>
+  <string key="北半球">北半球</string>
+  <string key="南半球">南半球</string>
+  <string key="排版">レイアウト</string>
+  <string key="布局">レイアウト</string>
+  <string key="纵向">縦向き</string>
+  <string key="横向">横向き</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="纵向布局时文字自动居中；横向布局时文字自动左对齐。">縦向きでは自動で中央揃え、横向きでは自動で左揃えになります。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="月面">月面</string>
+  <string key="直径">直径</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="明暗">明暗</string>
+  <string key="立体时亮面边缘略暗，如球面受光。">立体にすると、明るい面の縁がわずかに暗くなり、光を受けた球体のように見えます。</string>
+  <string key="平面">平面</string>
+  <string key="立体">立体</string>
+  <string key="亮面颜色">明るい面の色</string>
+  <string key="亮面不透明度">明るい面の不透明度</string>
+  <string key="暗面颜色">暗い面の色</string>
+  <string key="暗面不透明度">暗い面の不透明度</string>
+  <string key="为 0 时不显示暗面。">0 にすると暗い面は表示されません。</string>
+  <string key="外框宽度">枠の幅</string>
+  <string key="月面外圈细线的宽度，相对于组件大小；为 0 时不显示外框。">月面の外周にある細い線の幅です。コンポーネントのサイズを基準とし、0 にすると枠は表示されません。</string>
+  <string key="外框不透明度">枠の不透明度</string>
+  <string key="光晕">ハロー</string>
+  <string key="亮面周围的柔光范围，相对于组件大小；为 0 时不显示光晕。">明るい面の周囲に広がるハローの範囲です。コンポーネントのサイズを基準とし、0 にするとハローは表示されません。</string>
+  <string key="间距">間隔</string>
+  <string key="月面与文字之间的距离，相对于组件大小。">月面とテキストの間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="行距">行間</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="新月">新月</string>
+  <string key="蛾眉月">三日月</string>
+  <string key="上弦月">上弦の月</string>
+  <string key="盈凸月">十三夜月</string>
+  <string key="满月">満月</string>
+  <string key="亏凸月">寝待月</string>
+  <string key="下弦月">下弦の月</string>
+  <string key="残月">有明月</string>
+  <string key="照亮 {percent}%">輝面比 {percent}%</string>
+  <string key="下次满月 {date}">次の満月 {date}</string>
+  <string key="今天">今日</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="按当天日期显示月相、照亮比例和下次满月日期。">依當天日期顯示月相、照亮比例和下次滿月日期。</string>
+  <string key="月相">月相</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="月相名称">月相名稱</string>
+  <string key="照亮比例">照亮比例</string>
+  <string key="月面被照亮部分所占的百分比。">月面被照亮部分所佔的百分比。</string>
+  <string key="下次满月">下次滿月</string>
+  <string key="显示下一次满月的日期。">顯示下一次滿月的日期。</string>
+  <string key="半球">半球</string>
+  <string key="南半球所见月相的明暗方向与北半球左右相反。">南半球所見月相的明暗方向與北半球左右相反。</string>
+  <string key="北半球">北半球</string>
+  <string key="南半球">南半球</string>
+  <string key="排版">版面配置</string>
+  <string key="布局">版面配置</string>
+  <string key="纵向">縱向</string>
+  <string key="横向">橫向</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="纵向布局时文字自动居中；横向布局时文字自动左对齐。">縱向版面配置時文字自動置中；橫向版面配置時文字自動靠左對齊。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="月面">月面</string>
+  <string key="直径">直徑</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="明暗">明暗</string>
+  <string key="立体时亮面边缘略暗，如球面受光。">立體時亮面邊緣略暗，如球面受光。</string>
+  <string key="平面">平面</string>
+  <string key="立体">立體</string>
+  <string key="亮面颜色">亮面顏色</string>
+  <string key="亮面不透明度">亮面不透明度</string>
+  <string key="暗面颜色">暗面顏色</string>
+  <string key="暗面不透明度">暗面不透明度</string>
+  <string key="为 0 时不显示暗面。">為 0 時不顯示暗面。</string>
+  <string key="外框宽度">外框寬度</string>
+  <string key="月面外圈细线的宽度，相对于组件大小；为 0 时不显示外框。">月面外圈細線的寬度，相對於元件大小；為 0 時不顯示外框。</string>
+  <string key="外框不透明度">外框不透明度</string>
+  <string key="光晕">光暈</string>
+  <string key="亮面周围的柔光范围，相对于组件大小；为 0 时不显示光晕。">亮面周圍的柔光範圍，相對於元件大小；為 0 時不顯示光暈。</string>
+  <string key="间距">間距</string>
+  <string key="月面与文字之间的距离，相对于组件大小。">月面與文字之間的距離，相對於元件大小。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="行距">行距</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="新月">新月</string>
+  <string key="蛾眉月">眉月</string>
+  <string key="上弦月">上弦月</string>
+  <string key="盈凸月">盈凸月</string>
+  <string key="满月">滿月</string>
+  <string key="亏凸月">虧凸月</string>
+  <string key="下弦月">下弦月</string>
+  <string key="残月">殘月</string>
+  <string key="照亮 {percent}%">照亮 {percent}%</string>
+  <string key="下次满月 {date}">下次滿月 {date}</string>
+  <string key="今天">今天</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>

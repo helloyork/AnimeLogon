@@ -1,0 +1,443 @@
+<meta format="2" lang="zh-CN" description="在锁屏界面上以滑块调节内置屏幕的亮度。" name="亮度" author="AnimeLogon" category="control"/>
+<!-- The built-in screen's brightness as a slider: a sun before it and the percentage after it.
+     Dragging the slider, or pressing anywhere along it, sets the brightness; the mouse wheel over it
+     turns it up or down a step at a time. On a computer without a built-in screen, such as a desktop
+     with monitors, there is no brightness to set and nothing shows. The brightness is the machine's,
+     so it shows on the sign-in screen at startup as on a lock screen. With Interactive lock screen
+     content turned off in AnimeLogon's settings, it is only a picture and every press wakes the lock
+     screen.
+
+     The percentage keeps the room "100%" takes, an invisible copy of it under the number, so that
+     the slider stays where it is while its value changes. The slider has no transition: it follows
+     the brightness as it is dragged.
+
+     AnimeLogon's own brightness control, written only with what any component may write, so that it
+     can be the start of one of your own. Its size and where it is are the panel's, which the theme
+     page always offers; everything else is a setting. Each text's font and colour follow the
+     component's until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="滑块已填充部分与圆钮的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="values" label="百分比" detail="在滑块后显示亮度百分比。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <number id="length" label="滑块长度" detail="相对于组件大小。" default="6" min="1" max="30" step="0.1" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="glyph" label="图标">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="4" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="图标与滑块之间的距离，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="slider" label="滑块">
+      <number id="thickness" label="粗细" detail="轨道的粗细；圆钮的直径为粗细的 2.5 倍。相对于组件大小。" default="0.18" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <color id="track" label="轨道颜色" detail="未填充部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" default="0.25" min="0" max="1" step="0.01" unit="percent"/>
+      <choice id="look" label="样式" detail="胶囊：粗轨道，已调部分直接填满，不画圆钮；粗细在 0.4 左右时最像。" default="knob">
+        <option value="knob" label="圆钮"/>
+        <option value="pill" label="胶囊"/>
+      </choice>
+    </group>
+    <group id="value" label="百分比" toggle={Settings.content.values}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="unit" label="百分号大小" detail="相对于数字的大小；为 0 时不显示百分号。" default="0.75" min="0" max="1" step="0.01" unit="times" zero="none"/>
+      <number id="space" label="前间距" detail="与滑块的间距，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="1.3" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.85" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.75" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="1.5" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <system allow="brightness" description="在锁屏界面上调节内置屏幕的亮度"/>
+</permissions>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+{#if System.brightness}
+  <div anchor="bottom-right"
+     size="2"
+     margin="18"
+     offset-y="-4"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: left; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+    <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+      style="font-size: {Settings.glyph.size}rem; color: {(cardInk and Settings.glyph.color == Settings.color and cardInk or Settings.glyph.color)}; opacity: {Settings.glyph.opacity}; margin-right: {Settings.glyph.space}rem">&#xE706;</span>
+    <input type="range" bind:value={System.brightness} step="0.02"
+        class:pill={Settings.slider.look == "pill"}
+        style:background={Settings.slider.look == "pill" and ('linear-gradient(to right, ' .. (cardInk and Settings.accent == Settings.color and cardInk or Settings.accent) .. ' ' .. round((System.brightness or 0) * 100) .. '%, color-mix(in srgb, ' .. (cardInk and Settings.slider.track == Settings.color and cardInk or Settings.slider.track) .. ' ' .. round(Settings.slider.track_opacity * 100) .. '%, transparent) 0)') or nil}
+      style="width: {Settings.layout.length}rem; height: max(1px, {Settings.slider.thickness}rem); border-radius: {Settings.slider.thickness / 2}rem; background: color-mix(in srgb, {(cardInk and Settings.slider.track == Settings.color and cardInk or Settings.slider.track)} {Settings.slider.track_opacity * 100}%, transparent); accent-color: {(cardInk and Settings.accent == Settings.color and cardInk or Settings.accent)}">
+    {#if Settings.content.values}
+      <span class="figure" style="margin-left: {Settings.value.space}rem">
+        <span class="text ghost" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+          style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; letter-spacing: {Settings.value.tracking}em; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+          >100{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+        <span class="text now" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+          style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {(cardInk and Settings.value.color == Settings.color and cardInk or Settings.value.color)}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+          >{round(System.brightness * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+      </span>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The sun, the slider and the percentage, in the middle of the line top to bottom. */
+  .panel { display: flex; align-items: center; white-space: nowrap; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; an icon font's capitals reach the top of its square, so an icon's box
+     is that square. A baseline offset moves it from where the line puts it. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  .glyph { flex: none; }
+  .unit { margin-left: 0.04em; }
+  input { flex: none; }
+  /* The percentage takes the room of an invisible "100%", the number over it from the left. */
+  .figure { position: relative; display: flex; flex: none; }
+  .ghost { opacity: 0; }
+  .now { position: absolute; left: 0; top: 0; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+  /* The pill: no knob, the part set filling the track (its background) from the left. */
+  input.pill { appearance: none; }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="在锁屏界面上以滑块调节内置屏幕的亮度。">A slider that adjusts the built-in display's brightness from the lock screen.</string>
+  <string key="亮度">Brightness</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="滑块已填充部分与圆钮的颜色。">The color of the filled part of the slider and its knob.</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="百分比">Percentage</string>
+  <string key="在滑块后显示亮度百分比。">Shows the brightness as a percentage after the slider.</string>
+  <string key="排版">Layout</string>
+  <string key="滑块长度">Slider length</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="图标">Icon</string>
+  <string key="相对大小">Relative size</string>
+  <string key="不透明度">Opacity</string>
+  <string key="间距">Gap</string>
+  <string key="图标与滑块之间的距离，相对于组件大小。">Distance between the icon and the slider, relative to the component's size.</string>
+  <string key="滑块">Slider</string>
+  <string key="粗细">Thickness</string>
+  <string key="轨道的粗细；圆钮的直径为粗细的 2.5 倍。相对于组件大小。">The track's thickness; the knob is 2.5 times as wide. Relative to the component's size.</string>
+  <string key="轨道颜色">Track color</string>
+  <string key="未填充部分。">The unfilled part.</string>
+  <string key="轨道不透明度">Track opacity</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="百分号大小">Percent sign size</string>
+  <string key="相对于数字的大小；为 0 时不显示百分号。">Relative to the figures' size; at 0 the percent sign is not shown.</string>
+  <string key="前间距">Space before</string>
+  <string key="与滑块的间距，相对于组件大小。">Space from the slider, relative to the component's size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="在锁屏界面上调节内置屏幕的亮度">Adjusts the built-in display's brightness from the lock screen</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+  <string key="样式">Style</string>
+  <string key="胶囊：粗轨道，已调部分直接填满，不画圆钮；粗细在 0.4 左右时最像。">Pill: a thick track filled as far as it is set, with no knob; it looks most like one at a thickness of about 0.4.</string>
+  <string key="圆钮">Knob</string>
+  <string key="胶囊">Pill</string>
+</strings>
+
+<strings lang="ja">
+  <string key="在锁屏界面上以滑块调节内置屏幕的亮度。">ロック画面のスライダーで、内蔵ディスプレイの明るさを調整します。</string>
+  <string key="亮度">明るさ</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="滑块已填充部分与圆钮的颜色。">スライダーの塗りつぶされた部分とつまみの色です。</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="百分比">パーセント</string>
+  <string key="在滑块后显示亮度百分比。">スライダーの後ろに明るさをパーセントで表示します。</string>
+  <string key="排版">レイアウト</string>
+  <string key="滑块长度">スライダーの長さ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="图标">アイコン</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="不透明度">不透明度</string>
+  <string key="间距">間隔</string>
+  <string key="图标与滑块之间的距离，相对于组件大小。">アイコンとスライダーの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="滑块">スライダー</string>
+  <string key="粗细">太さ</string>
+  <string key="轨道的粗细；圆钮的直径为粗细的 2.5 倍。相对于组件大小。">トラックの太さです。つまみの直径は太さの 2.5 倍です。コンポーネントのサイズを基準とします。</string>
+  <string key="轨道颜色">トラックの色</string>
+  <string key="未填充部分。">塗りつぶされていない部分です。</string>
+  <string key="轨道不透明度">トラックの不透明度</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="百分号大小">パーセント記号のサイズ</string>
+  <string key="相对于数字的大小；为 0 时不显示百分号。">数字のサイズを基準とします。0 にするとパーセント記号は表示されません。</string>
+  <string key="前间距">前の間隔</string>
+  <string key="与滑块的间距，相对于组件大小。">スライダーとの間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="在锁屏界面上调节内置屏幕的亮度">ロック画面から内蔵ディスプレイの明るさを調整します</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+  <string key="样式">スタイル</string>
+  <string key="胶囊：粗轨道，已调部分直接填满，不画圆钮；粗细在 0.4 左右时最像。">ピル: 太いトラックの設定済みの部分を塗りつぶし、つまみは表示しません。太さ 0.4 前後で最もそれらしくなります。</string>
+  <string key="圆钮">つまみ</string>
+  <string key="胶囊">ピル</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="在锁屏界面上以滑块调节内置屏幕的亮度。">在鎖定畫面上以滑桿調整內建顯示器的亮度。</string>
+  <string key="亮度">亮度</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="滑块已填充部分与圆钮的颜色。">滑桿已填滿部分與圓鈕的顏色。</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="百分比">百分比</string>
+  <string key="在滑块后显示亮度百分比。">在滑桿後顯示亮度百分比。</string>
+  <string key="排版">版面配置</string>
+  <string key="滑块长度">滑桿長度</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="图标">圖示</string>
+  <string key="相对大小">相對大小</string>
+  <string key="不透明度">不透明度</string>
+  <string key="间距">間距</string>
+  <string key="图标与滑块之间的距离，相对于组件大小。">圖示與滑桿之間的距離，相對於元件大小。</string>
+  <string key="滑块">滑桿</string>
+  <string key="粗细">粗細</string>
+  <string key="轨道的粗细；圆钮的直径为粗细的 2.5 倍。相对于组件大小。">軌道的粗細；圓鈕的直徑為粗細的 2.5 倍。相對於元件大小。</string>
+  <string key="轨道颜色">軌道顏色</string>
+  <string key="未填充部分。">未填滿部分。</string>
+  <string key="轨道不透明度">軌道不透明度</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="百分号大小">百分號大小</string>
+  <string key="相对于数字的大小；为 0 时不显示百分号。">相對於數字的大小；為 0 時不顯示百分號。</string>
+  <string key="前间距">前間距</string>
+  <string key="与滑块的间距，相对于组件大小。">與滑桿的間距，相對於元件大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="在锁屏界面上调节内置屏幕的亮度">在鎖定畫面上調整內建顯示器的亮度</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+  <string key="样式">樣式</string>
+  <string key="胶囊：粗轨道，已调部分直接填满，不画圆钮；粗细在 0.4 左右时最像。">膠囊：粗軌道，已調部分直接填滿，不畫圓鈕；粗細在 0.4 左右時最像。</string>
+  <string key="圆钮">圓鈕</string>
+  <string key="胶囊">膠囊</string>
+</strings>

@@ -1,0 +1,53 @@
+<meta format="2" name="Headlines" author="AnimeLogon" category="text"/>
+
+<!-- A news feed's latest headlines: AnimeLogon fetches the RSS feed while the computer is locked, at
+     most once an hour, and gives it to onNews, which keeps only what the panel shows, the feed's title
+     and its headlines, in <var>. The handler has the feed kept from before as the script starts, so
+     the start-up screen shows the headlines fetched last; so does a lock screen whose fetch failed. -->
+<settings>
+  <number id="rows" label="Headlines" default="5" min="1" max="10"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<permissions>
+  <http url="https://feeds.bbci.co.uk/news/*" description="Reads the BBC News headlines"/>
+</permissions>
+
+<fetch id="news" type="rss" url="https://feeds.bbci.co.uk/news/rss.xml" every="1h" max="10" handler={onNews}/>
+
+<var>
+  <text id="source"/>
+  <list id="headlines" max="10">
+    <text/>
+  </list>
+</var>
+
+<script lang="lua">
+  -- The feed as rss.decode reads it: {title, link, items = {{title, link, date, summary, image}...}}.
+  function onNews(feed)
+    source = feed.title or ""
+    local titles = {}
+    for i, item in ipairs(feed.items or {}) do
+      titles[i] = item.title or ""
+    end
+    headlines = titles
+  end
+</script>
+
+<div anchor="bottom-left" size="3" margin="6" class="news" style:color={Settings.ink}>
+  {#if headlines and #headlines > 0}
+    <p class="source">{source}</p>
+    {#each headlines as title, i}
+      {#if i <= Settings.rows}
+        <p class="headline">{title}</p>
+      {/if}
+    {/each}
+  {:else}
+    <p class="source">Headlines appear once the computer has been locked with the network on</p>
+  {/if}
+</div>
+
+<style>
+  .source { font-size: 0.5em; opacity: 0.7; }
+  .headline { font-size: 0.6em; max-width: 20rem; line-clamp: 2; }
+</style>

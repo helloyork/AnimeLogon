@@ -1,0 +1,671 @@
+<meta format="2" lang="zh-CN" description="显示当月月历，可标出周末与周数，并可设定一周的第一天。" name="月历" author="AnimeLogon" category="time"/>
+<!-- This month as a grid: the month and year above, the days of the week across the top, and the
+     dates in rows of seven, today on a round dot of the accent colour. Dates of the months before and
+     after fill the first and last rows, fainter, unless switched off; weekends may take a colour of
+     their own, and an ISO week number may lead each row. A week starts on Monday or Sunday; by
+     default as the clock's language does (Simplified Chinese on Monday; Traditional Chinese,
+     Japanese and English on Sunday). The title and the days of the week are the component's own
+     words, in the clock's language (Time.language), so the grid is the same whatever date style the
+     clock settings choose. It needs no data but the date, so the start-up screen shows the same.
+
+     The grid is worked out from today alone: the first of the month falls (Time.weekday - Time.day)
+     days of the week after Monday, the month has 28 to 31 days by the Gregorian rule for leap years,
+     and a row's week number is that of its Thursday, counted with days() from the first of January.
+     The grid has as many rows as the month needs, four to six.
+
+     AnimeLogon's own month calendar, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="今天的圆形背景颜色；打开周末着色时也是周末的颜色。" default="#FF453A"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="title" label="标题" detail="显示年份和月份。" default="true"/>
+    <toggle id="header" label="星期" detail="在日期上方显示星期。" default="true"/>
+    <toggle id="others" label="其他月份的日期" detail="在首行和末行显示上月和下月的日期。" default="true"/>
+    <toggle id="weeks" label="周数" detail="在每行前显示 ISO 周数。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="标题的对齐方式；自动时随组件位置。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <choice id="start" label="一周的第一天" detail="自动时按锁屏语言：简体中文从星期一开始，繁体中文、日文和英文从星期日开始。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="monday" label="星期一"/>
+      <option value="sunday" label="星期日"/>
+    </choice>
+    <toggle id="weekend" label="周末着色" detail="星期六和星期日使用「属性 › 周末」中的颜色。" default="true"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="title" label="标题" toggle={Settings.content.title}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="700" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.86" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="inset" label="缩进" detail="标题与日期网格边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="header" label="星期" toggle={Settings.content.header}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.5" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.55" min="-1" max="3" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="date" label="日期">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.64" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="other" label="其他月份不透明度" detail="上月和下月日期的不透明度，相对于本月日期。" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="gap" label="行距" detail="第一行日期与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="3" step="0.01" unit="em"/>
+      <number id="column" label="列宽" detail="每一列的宽度，相对于组件大小。" default="1.4" min="0.5" max="5" step="0.01" unit="em"/>
+      <number id="row" label="行高" detail="每一行日期的高度，相对于组件大小。" default="1.2" min="0.5" max="5" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="today" label="今天">
+      <color id="color" label="背景颜色" detail="今天的圆形背景。" default={Settings.accent}/>
+      <number id="opacity" label="背景不透明度" detail="为 0 时不显示圆形背景。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="size" label="直径" detail="圆形背景的直径，相对于组件大小。" default="1.06" min="0.2" max="5" step="0.01" unit="em"/>
+      <color id="ink" label="文字颜色" default="#FFFFFF"/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+    </group>
+    <group id="weekend" label="周末" toggle={Settings.layout.weekend}>
+      <color id="color" label="颜色" detail="星期六和星期日的日期与星期的颜色。" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="weeks" label="周数" toggle={Settings.content.weeks}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.46" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="1.18" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.77" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.68" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="1.36" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- The clock's language, as the title's and the days' words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Today. Time.weekday is 1 for Monday to 7 for Sunday. -->
+{@const y = Time.year or 2000}
+{@const m = Time.month or 1}
+{@const d = Time.day or 1}
+{@const leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0}
+{@const lastLeap = ((y - 1) % 4 == 0 and (y - 1) % 100 ~= 0) or (y - 1) % 400 == 0}
+{@const lengths = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}}
+{@const dim = lengths[m]}
+{@const before = m == 1 and 31 or lengths[m - 1]}
+<!-- The first day of the week: 1 Monday, 7 Sunday. A column's day of the week is counted on from it. -->
+{@const start = Settings.layout.start == "monday" and 1 or Settings.layout.start == "sunday" and 7 or (zh and not hant) and 1 or 7}
+<!-- The day of the week of the first of the month, and how many cells come before it. -->
+{@const first = ((Time.weekday or 1) - d) % 7 + 1}
+{@const lead = (first - start) % 7}
+{@const rows = math.ceil((lead + dim) / 7)}
+<!-- Day of the year of today, from days() to the first of January (0 on that day, negative after). -->
+{@const doy = 1 - (days(string.format("%04d-01-01", y)) or 0)}
+{@const diy = leap and 366 or 365}
+{@const lastDiy = lastLeap and 366 or 365}
+<!-- The column of each row's Thursday, whose week is the row's ISO week. -->
+{@const thursday = (4 - start) % 7}
+{@const heads = {t("一"), t("二"), t("三"), t("四"), t("五"), t("六"), t("日")}}
+{@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
+{@const title = (zh or ja) and (y .. "年" .. m .. "月") or (months[m] .. " " .. y)}
+{@const tint = Settings.layout.weekend}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or nil}
+
+<div anchor="left"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style:text-align={align}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}; --column: {Settings.date.column}rem; --row: {Settings.date.row}rem; --dot: {Settings.today.size}rem; --other: {Settings.date.other}; --weekend: {(cardInk and Settings.weekend.color == Settings.color and cardInk or Settings.weekend.color)}">
+  {#if Settings.content.title}
+    <div class="line" style="padding: 0 {Settings.title.inset}rem">
+      <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {(cardInk and Settings.title.color == Settings.color and cardInk or Settings.title.color)}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{title}</span>
+    </div>
+  {/if}
+  {#if Settings.content.header}
+    <!-- The days of the week, each over its column. -->
+    <div class="week heads" style:margin-top={Settings.content.title and (Settings.header.gap .. 'rem') or nil} style:font-family={Settings.header.font ~= '' and ('"' .. Settings.header.font .. '"') or nil}
+         style="font-weight: {Settings.header.weight}; font-size: {Settings.header.size}rem; color: {(cardInk and Settings.header.color == Settings.color and cardInk or Settings.header.color)}; letter-spacing: {Settings.header.tracking}em; font-style: {Settings.header.style}; text-transform: {Settings.header.case == 'upper' and 'uppercase' or Settings.header.case == 'lower' and 'lowercase' or 'none'}">
+      {#if Settings.content.weeks}<span class="cell"></span>{/if}
+      {#each {0, 1, 2, 3, 4, 5, 6} as c}
+        {@const w = (start - 1 + c) % 7 + 1}
+        <span class="cell" class:weekend={tint and w >= 6} style="opacity: {Settings.header.opacity * (tint and w >= 6 and Settings.weekend.opacity or 1)}"><span class="text">{heads[w]}</span></span>
+      {/each}
+    </div>
+  {/if}
+  <!-- The dates: n counts from the first of this month, below 1 in the month before and past its
+       length in the month after. -->
+  <div class="dates" style:margin-top={(Settings.content.title or Settings.content.header) and (Settings.date.gap .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+       style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {(cardInk and Settings.date.color == Settings.color and cardInk or Settings.date.color)}; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}">
+    {#each {0, 1, 2, 3, 4, 5} as r}
+      {#if r < rows}
+        <div class="week">
+          {#if Settings.content.weeks}
+            <!-- The row's Thursday, as a day of this year: before 1 it is in last year, past the
+                 year's length in next year. -->
+            {@const t = doy + (r * 7 + thursday - lead + 1) - d}
+            {@const td = t < 1 and t + lastDiy or t > diy and t - diy or t}
+            <span class="cell" style:font-family={Settings.weeks.font ~= '' and ('"' .. Settings.weeks.font .. '"') or nil}
+                  style="font-weight: {Settings.weeks.weight}; font-size: {Settings.weeks.size}rem; color: {(cardInk and Settings.weeks.color == Settings.color and cardInk or Settings.weeks.color)}; opacity: {Settings.weeks.opacity}; font-variant-numeric: {Settings.weeks.figures == 'tabular' and 'tabular-nums' or 'normal'}"><span class="text">{(td - 1) // 7 + 1}</span></span>
+          {/if}
+          {#each {0, 1, 2, 3, 4, 5, 6} as c}
+            {@const n = r * 7 + c - lead + 1}
+            {@const w = (start - 1 + c) % 7 + 1}
+            {@const other = n < 1 or n > dim}
+            <span class="cell" class:weekend={tint and w >= 6} style="opacity: {Settings.date.opacity * (tint and w >= 6 and Settings.weekend.opacity or 1)}">
+              {#if not other or Settings.content.others}
+                <span class="day" class:other={other}
+                      style:background={n == d and ('color-mix(in srgb, ' .. (cardInk and Settings.today.color == Settings.color and cardInk or Settings.today.color) .. ' ' .. round(Settings.today.opacity * 100) .. '%, transparent)') or nil}
+                      style:color={n == d and (cardInk and Settings.today.ink == Settings.color and cardInk or Settings.today.ink) or nil}
+                      style:font-weight={n == d and Settings.today.weight or nil}><span class="text">{n < 1 and before + n or n > dim and n - dim or n}</span></span>
+              {/if}
+            </span>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+</div>
+
+<style>
+  /* A line of words has none of its own, so nothing of its own sets how tall it is. */
+  .line { white-space: nowrap; font-size: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is, so that it stands in the middle of its cell. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* A week is a row of seven cells of one width, each holding its words in the middle. */
+  .week { display: flex; }
+  .dates .week { height: var(--row); }
+  .cell { display: flex; align-items: center; justify-content: center; width: var(--column); flex: none; }
+  .cell.weekend { color: var(--weekend); }
+  /* Each date stands on a round dot as large as today's, which only today fills. */
+  .day { display: flex; align-items: center; justify-content: center; width: var(--dot); height: var(--dot); border-radius: 50%; }
+  .day.other { opacity: var(--other); }
+
+  /* The shade: a soft glow fading out well past the calendar, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="显示当月月历，可标出周末与周数，并可设定一周的第一天。">Shows this month's calendar, with weekends and week numbers, and a choice of first weekday.</string>
+  <string key="月历">Calendar</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="今天的圆形背景颜色；打开周末着色时也是周末的颜色。">The color of the circle behind today's date; with weekend coloring on, also the weekend color.</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="标题">Title</string>
+  <string key="显示年份和月份。">Shows the year and the month.</string>
+  <string key="星期">Weekday</string>
+  <string key="在日期上方显示星期。">Shows the weekdays above the dates.</string>
+  <string key="其他月份的日期">Dates of other months</string>
+  <string key="在首行和末行显示上月和下月的日期。">Shows dates of the previous and next month in the first and last rows.</string>
+  <string key="周数">Week numbers</string>
+  <string key="在每行前显示 ISO 周数。">Shows the ISO week number before each row.</string>
+  <string key="排版">Layout</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="标题的对齐方式；自动时随组件位置。">How the title aligns; Auto follows the component's position.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="一周的第一天">First day of the week</string>
+  <string key="自动时按锁屏语言：简体中文从星期一开始，繁体中文、日文和英文从星期日开始。">Auto follows the lock screen language: Simplified Chinese starts on Monday; Traditional Chinese, Japanese and English start on Sunday.</string>
+  <string key="星期一">Monday</string>
+  <string key="星期日">Sunday</string>
+  <string key="周末着色">Weekend coloring</string>
+  <string key="星期六和星期日使用「属性 › 周末」中的颜色。">Saturdays and Sundays use the color in “Properties › Weekend”.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="缩进">Indent</string>
+  <string key="标题与日期网格边缘的距离，相对于组件大小。">Distance between the title and the edge of the date grid, relative to the component's size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="行距">Line spacing</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="日期">Date</string>
+  <string key="其他月份不透明度">Opacity of other months</string>
+  <string key="上月和下月日期的不透明度，相对于本月日期。">The opacity of the previous and next month's dates, relative to this month's dates.</string>
+  <string key="第一行日期与上一行的距离，相对于组件大小。">Distance between the first row of dates and the row above it, relative to the component's size.</string>
+  <string key="列宽">Column width</string>
+  <string key="每一列的宽度，相对于组件大小。">The width of each column, relative to the component's size.</string>
+  <string key="行高">Row height</string>
+  <string key="每一行日期的高度，相对于组件大小。">The height of each row of dates, relative to the component's size.</string>
+  <string key="今天">Today</string>
+  <string key="背景颜色">Background color</string>
+  <string key="今天的圆形背景。">The circle behind today's date.</string>
+  <string key="背景不透明度">Background opacity</string>
+  <string key="为 0 时不显示圆形背景。">At 0 no circle is drawn.</string>
+  <string key="直径">Diameter</string>
+  <string key="圆形背景的直径，相对于组件大小。">The diameter of the circle, relative to the component's size.</string>
+  <string key="文字颜色">Text color</string>
+  <string key="周末">Weekend</string>
+  <string key="星期六和星期日的日期与星期的颜色。">The color of the dates and weekday names of Saturdays and Sundays.</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="一">Mo</string>
+  <string key="二">Tu</string>
+  <string key="三">We</string>
+  <string key="四">Th</string>
+  <string key="五">Fr</string>
+  <string key="六">Sa</string>
+  <string key="日">Su</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="显示当月月历，可标出周末与周数，并可设定一周的第一天。">今月のカレンダーを表示します。週末の色分け、週番号の表示、週の開始日の指定ができます。</string>
+  <string key="月历">月間カレンダー</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="今天的圆形背景颜色；打开周末着色时也是周末的颜色。">今日の円形の背景の色です。週末の色分けがオンの場合は、週末の色にもなります。</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="标题">タイトル</string>
+  <string key="显示年份和月份。">年と月を表示します。</string>
+  <string key="星期">曜日</string>
+  <string key="在日期上方显示星期。">日付の上に曜日を表示します。</string>
+  <string key="其他月份的日期">前後の月の日付</string>
+  <string key="在首行和末行显示上月和下月的日期。">最初の行と最後の行に、前の月と次の月の日付を表示します。</string>
+  <string key="周数">週番号</string>
+  <string key="在每行前显示 ISO 周数。">各行の前に ISO 週番号を表示します。</string>
+  <string key="排版">レイアウト</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="标题的对齐方式；自动时随组件位置。">タイトルの配置です。[自動] ではコンポーネントの位置に合わせます。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="一周的第一天">週の最初の曜日</string>
+  <string key="自动时按锁屏语言：简体中文从星期一开始，繁体中文、日文和英文从星期日开始。">[自動] ではロック画面の言語に従います。簡体字中国語は月曜日、繁体字中国語・日本語・英語は日曜日から始まります。</string>
+  <string key="星期一">月曜日</string>
+  <string key="星期日">日曜日</string>
+  <string key="周末着色">週末の色分け</string>
+  <string key="星期六和星期日使用「属性 › 周末」中的颜色。">土曜日と日曜日には、[プロパティ] › [週末] の色を使用します。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="缩进">インデント</string>
+  <string key="标题与日期网格边缘的距离，相对于组件大小。">タイトルと日付グリッドの端との距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="行距">行間</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="日期">日付</string>
+  <string key="其他月份不透明度">前後の月の不透明度</string>
+  <string key="上月和下月日期的不透明度，相对于本月日期。">前の月と次の月の日付の不透明度です。今月の日付を基準とします。</string>
+  <string key="第一行日期与上一行的距离，相对于组件大小。">最初の日付の行とその上の行との距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="列宽">列の幅</string>
+  <string key="每一列的宽度，相对于组件大小。">各列の幅です。コンポーネントのサイズを基準とします。</string>
+  <string key="行高">行の高さ</string>
+  <string key="每一行日期的高度，相对于组件大小。">日付の各行の高さです。コンポーネントのサイズを基準とします。</string>
+  <string key="今天">今日</string>
+  <string key="背景颜色">背景色</string>
+  <string key="今天的圆形背景。">今日の円形の背景です。</string>
+  <string key="背景不透明度">背景の不透明度</string>
+  <string key="为 0 时不显示圆形背景。">0 にすると円形の背景は表示されません。</string>
+  <string key="直径">直径</string>
+  <string key="圆形背景的直径，相对于组件大小。">円形の背景の直径です。コンポーネントのサイズを基準とします。</string>
+  <string key="文字颜色">文字の色</string>
+  <string key="周末">週末</string>
+  <string key="星期六和星期日的日期与星期的颜色。">土曜日と日曜日の日付と曜日の色です。</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="一">月</string>
+  <string key="二">火</string>
+  <string key="三">水</string>
+  <string key="四">木</string>
+  <string key="五">金</string>
+  <string key="六">土</string>
+  <string key="日">日</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="显示当月月历，可标出周末与周数，并可设定一周的第一天。">顯示當月月曆，可標出週末與週數，並可設定一週的第一天。</string>
+  <string key="月历">月曆</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="今天的圆形背景颜色；打开周末着色时也是周末的颜色。">今天的圓形背景顏色；開啟週末著色時也是週末的顏色。</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="标题">標題</string>
+  <string key="显示年份和月份。">顯示年份和月份。</string>
+  <string key="星期">星期</string>
+  <string key="在日期上方显示星期。">在日期上方顯示星期。</string>
+  <string key="其他月份的日期">其他月份的日期</string>
+  <string key="在首行和末行显示上月和下月的日期。">在首行和末行顯示上月和下月的日期。</string>
+  <string key="周数">週數</string>
+  <string key="在每行前显示 ISO 周数。">在每行前顯示 ISO 週數。</string>
+  <string key="排版">版面配置</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="标题的对齐方式；自动时随组件位置。">標題的對齊方式；自動時隨元件位置。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="一周的第一天">一週的第一天</string>
+  <string key="自动时按锁屏语言：简体中文从星期一开始，繁体中文、日文和英文从星期日开始。">自動時依鎖定畫面語言：簡體中文從星期一開始，繁體中文、日文和英文從星期日開始。</string>
+  <string key="星期一">星期一</string>
+  <string key="星期日">星期日</string>
+  <string key="周末着色">週末著色</string>
+  <string key="星期六和星期日使用「属性 › 周末」中的颜色。">星期六和星期日使用「屬性 › 週末」中的顏色。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="缩进">縮排</string>
+  <string key="标题与日期网格边缘的距离，相对于组件大小。">標題與日期格線邊緣的距離，相對於元件大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="行距">行距</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="日期">日期</string>
+  <string key="其他月份不透明度">其他月份不透明度</string>
+  <string key="上月和下月日期的不透明度，相对于本月日期。">上月和下月日期的不透明度，相對於本月日期。</string>
+  <string key="第一行日期与上一行的距离，相对于组件大小。">第一行日期與上一行的距離，相對於元件大小。</string>
+  <string key="列宽">欄寬</string>
+  <string key="每一列的宽度，相对于组件大小。">每一欄的寬度，相對於元件大小。</string>
+  <string key="行高">列高</string>
+  <string key="每一行日期的高度，相对于组件大小。">每一列日期的高度，相對於元件大小。</string>
+  <string key="今天">今天</string>
+  <string key="背景颜色">背景顏色</string>
+  <string key="今天的圆形背景。">今天的圓形背景。</string>
+  <string key="背景不透明度">背景不透明度</string>
+  <string key="为 0 时不显示圆形背景。">為 0 時不顯示圓形背景。</string>
+  <string key="直径">直徑</string>
+  <string key="圆形背景的直径，相对于组件大小。">圓形背景的直徑，相對於元件大小。</string>
+  <string key="文字颜色">文字顏色</string>
+  <string key="周末">週末</string>
+  <string key="星期六和星期日的日期与星期的颜色。">星期六和星期日的日期與星期的顏色。</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="一">一</string>
+  <string key="二">二</string>
+  <string key="三">三</string>
+  <string key="四">四</string>
+  <string key="五">五</string>
+  <string key="六">六</string>
+  <string key="日">日</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>

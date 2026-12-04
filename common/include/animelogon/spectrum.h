@@ -8,6 +8,7 @@
 // (Bands). Nothing here knows about drawing; previews take a made-up frame (Sample).
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -21,6 +22,9 @@ struct Frame {
     bool sound = false;    // something above the noise floor
     double seconds = 0.0;  // when the samples were taken, on a steady clock
 };
+
+// The discrete Fourier transform, in place, radix 2: `re` and `im` hold n values, n a power of two.
+void Transform(std::vector<float> &re, std::vector<float> &im);
 
 // Takes the spectrum of a stretch of mono samples, about 85 ms of them: long enough to tell the
 // lowest bass notes apart, short enough to follow a beat.
@@ -77,6 +81,18 @@ private:
     double at_ = -1.0, heardAt_ = -1.0;
     float presence_ = 0.0f;
     bool moving_ = false;
+};
+
+// What a scene hears (audio.level, audio.bass, audio.mid, audio.treble): the whole range, below
+// 250 Hz, 250 Hz to 2 kHz, and above, each 0 to 1, rising and falling as a spectrum's bands do.
+class Sound {
+public:
+    void Follow(const Frame &frame);
+    void Reset() { bands_.Reset(); }
+    // Level, bass, middle and treble.
+    std::array<double, 4> Levels() const;
+private:
+    Bands bands_;
 };
 
 }  // namespace animelogon::spectrum

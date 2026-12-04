@@ -1,0 +1,711 @@
+<meta format="2" lang="zh-CN" description="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。" name="黑胶唱片" author="AnimeLogon" category="media" paused="pause"/>
+<!-- What plays in the signed-in person's session, as a vinyl record: a black disc with fine grooves,
+     the cover as the label in its middle (a plain label with a few printed lines where there is no
+     cover), and a tone arm over it; beside it (or under it), if switched on, the title and the artist.
+     While something plays the label turns, about 33 1/3 times a minute, and the arm rests on the
+     outer grooves; paused, the label stops where it is and the arm lifts just off the edge; with
+     nothing playing the arm lies back on its rest. The look is a setting: the record alone with its
+     arm, the record on a turntable's deck, or the record half out of its sleeve, which shows the
+     cover (the record slides out while it plays and back in when it stops; a sleeve has no arm).
+     With nothing playing, as on the sign-in screen at startup, where nothing ever plays, it shows
+     the record at rest with a plain label, or nothing if that is switched off.
+
+     How it turns, with only what moves cheaply: the grooves are rings, which look the same at any
+     angle, so the disc itself stands still, and only the label turns: a CSS animation of its rotate
+     alone, paused rather than taken away when the music pauses, so that it holds the angle it has.
+     The arm swings by a transition of its rotate alone. Neither is inside anything clipped, faded or
+     filtered, so the lock screen moves them as it puts each frame together, without laying out and
+     drawing the panel again. Where the energy saver pauses the components' animation, the whole
+     component holds still (paused="pause").
+
+     The arm and its base are drawn with SVG in a box 1.22 records wide and one record high, one unit
+     a hundredth of the record's diameter: the record's middle at 50,50, the arm's pivot at 110,14.
+     At 0 degrees the arm lies straight down beside the record; turned 24 degrees clockwise its
+     needle reaches 0.84 of the record's radius, turned 5 a little way past its edge.
+
+     AnimeLogon's own record, written only with what any component may write, so that it can be the
+     start of one of your own. Its size and where it is are the panel's, which the theme page always
+     offers; everything else is a setting. Each text's font and colour follow the component's until
+     set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="title" label="标题" default="true"/>
+    <toggle id="artist" label="艺术家" default="true"/>
+    <toggle id="arm" label="唱臂" detail="播放时唱臂落在唱片上，暂停时抬起，无播放内容时回到支架；封套样式不显示唱臂。" default="true"/>
+    <toggle id="rest" label="无播放内容时显示唱片" detail="没有正在播放的媒体时显示静止的唱片；关闭时不显示组件。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="look" label="样式" default="record">
+      <option value="record" label="唱片"/>
+      <option value="turntable" label="唱机">
+        <color id="deck" label="底座颜色" default="#1B1D22"/>
+        <number id="deck_opacity" label="底座不透明度" default="0.92" min="0" max="1" step="0.01" unit="percent"/>
+      </option>
+      <option value="sleeve" label="封套"/>
+    </choice>
+    <choice id="direction" label="布局" detail="文字位于唱片右侧或下方。" default="row">
+      <option value="row" label="横向"/>
+      <option value="column" label="纵向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时各行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <group id="spin" label="旋转">
+    <number id="rpm" label="转速" detail="播放时唱片每分钟旋转的圈数；为 0 时不旋转。" default="33.3" min="0" max="78" step="0.1" zero="none"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="record" label="唱片">
+      <number id="size" label="直径" detail="相对于组件大小。" default="2.8" min="1" max="12" step="0.05" unit="em"/>
+      <color id="color" label="颜色" default="#141518"/>
+      <number id="grooves" label="纹路" detail="唱片上同心细纹的明显程度；为 0 时不显示。" default="1" min="0" max="2" step="0.05" unit="times" zero="none"/>
+      <number id="sheen" label="反光" detail="唱片表面反光的不透明度；为 0 时不显示。" default="0.5" min="0" max="1" step="0.01" unit="percent" zero="none"/>
+      <number id="label" label="标签直径" detail="中心标签的直径，以唱片直径的比例计；有封面时标签显示封面。" default="0.4" min="0.2" max="0.7" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="唱片与文字之间的距离，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="arm" label="唱臂" toggle={Settings.content.arm}>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="thickness" label="粗细" detail="相对于默认粗细。" default="1" min="0.5" max="2" step="0.05" unit="times"/>
+    </group>
+    <group id="title" label="标题" toggle={Settings.content.title}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.37" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="4.4" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="artist" label="艺术家" toggle={Settings.content.artist}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.27" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.13" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="4.4" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.015"/>
+    <shadow id="halo" label="外围阴影" blur="0.2" opacity="0.22" y="0.05"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.36" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.22" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.2" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.5" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <media allow="read cover" description="显示正在播放的封面、标题和艺术家"/>
+</permissions>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- What plays: playing, paused (its title is still there), or nothing. -->
+{@const state = Media.state or "none"}
+{@const playing = state == "playing"}
+{@const known = (Media.title or '') ~= ''}
+{@const look = Settings.layout.look}
+{@const column = Settings.layout.direction == "column"}
+{@const align = column and (Settings.layout.align ~= "auto" and Settings.layout.align or "left") or "left"}
+<!-- The record's diameter in rem, and the player's box and the record's place in it, in records: the
+     record alone leaves room on its right for the arm; a turntable's deck is a little larger all
+     round; a sleeve is a record wide, the record coming out of its right side. -->
+{@const D = Settings.record.size}
+{@const armed = Settings.content.arm and look ~= "sleeve"}
+{@const W = look == "turntable" and 1.44 or look == "sleeve" and 1.62 or (armed and 1.22 or 1)}
+{@const H = look == "turntable" and 1.2 or 1}
+{@const X = look == "turntable" and 0.1 or look == "sleeve" and 0.62 or 0}
+{@const Y = look == "turntable" and 0.1 or 0}
+<!-- The arm's angle: on the grooves while it plays, just off the edge while paused, on its rest
+     otherwise. Out of its sleeve, the record slides back in a little while paused, further with
+     nothing playing. -->
+{@const angle = playing and 24 or known and 5 or 0}
+{@const slide = look == "sleeve" and (playing and 0 or known and -0.18 or -0.34) or 0}
+{@const spins = playing and Settings.spin.rpm > 0}
+<!-- The record's colours: its own, the light edge of each groove, and the thin lines between tracks;
+     the grooves stronger or fainter as set. -->
+{@const rc = (cardInk and Settings.record.color == Settings.color and cardInk or Settings.record.color)}
+{@const g = Settings.record.grooves}
+{@const ac = (cardInk and Settings.arm.color == Settings.color and cardInk or Settings.arm.color)}
+{@const ao = Settings.arm.opacity}
+{@const k = Settings.arm.thickness}
+{@const cover = look ~= "sleeve" and Media.cover or nil}
+
+{#if known or Settings.content.rest}
+  <div anchor="bottom-left"
+     size="6"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:column={column}
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --d: {D}rem; --space: {Settings.record.space}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+    <div class="player" style="width: {W * D}rem; height: {H * D}rem">
+      <!-- A turntable: its deck, the platter's rim round the record, and a light that shows it plays. -->
+      {#if look == "turntable"}
+        <span class="deck" style="background: color-mix(in srgb, {(cardInk and Settings.layout.deck == Settings.color and cardInk or Settings.layout.deck)} {round(Settings.layout.deck_opacity * 100)}%, transparent)"></span>
+        <span class="platter" style="left: {(X - 0.025) * D}rem; top: {(Y - 0.025) * D}rem"></span>
+        <span class="light" style="background: {playing and (cardInk and Settings.accent == Settings.color and cardInk or Settings.accent) or 'rgba(255, 255, 255, 0.16)'}"></span>
+      {/if}
+      <!-- The record: its grooves and sheen (its background, below), the label that turns, and the hole
+           in its middle. -->
+      <div class="record" class:sleeved={look == "sleeve"}
+           style="left: {X * D}rem; top: {Y * D}rem; translate: {slide * D}rem 0; --rc: {rc}; --groove: rgba(255, 255, 255, {0.06 * g}); --track: rgba(255, 255, 255, {0.1 * g}); --sheen: color-mix(in srgb, {rc} {round(100 - 16 * Settings.record.sheen)}%, #FFFFFF); --wax: {round(Settings.record.label * 100 + 7)}%; --wax-end: {round(Settings.record.label * 100 + 8)}%">
+        <div class="label" class:plain={cover == nil}
+             style="width: {Settings.record.label * 100}%; height: {Settings.record.label * 100}%; animation-duration: {60 / math.max(Settings.spin.rpm, 0.1)}s; animation-play-state: {spins and 'running' or 'paused'}; background: {cover and rc or (cardInk and Settings.accent == Settings.color and cardInk or Settings.accent)}">
+          {#if cover}
+            <img class="art" src={cover}/>
+          {:else}
+            <span class="ring"></span>
+            <span class="print" style="left: 30%; top: 22%; width: 40%; height: 6%"></span>
+            <span class="print" style="left: 37%; top: 32%; width: 26%; height: 4.5%"></span>
+            <span class="print" style="left: 24%; top: 68%; width: 52%; height: 4.5%"></span>
+          {/if}
+          <span class="hole"></span>
+        </div>
+      </div>
+      <!-- Out of its sleeve: the sleeve over the record, the cover on it, or a note on a faint square of
+           the accent colour. -->
+      {#if look == "sleeve"}
+        <div class="sleeve">
+          {#if Media.cover}
+            <img class="art" src={Media.cover}/>
+          {:else}
+            <span class="blank" style="background: color-mix(in srgb, {(cardInk and Settings.accent == Settings.color and cardInk or Settings.accent)} 15%, #101218)">
+              <span class="note" style="color: {(cardInk and Settings.accent == Settings.color and cardInk or Settings.accent)}; font-size: {D * 0.3}rem">&#xEC4F;</span>
+            </span>
+          {/if}
+        </div>
+      {/if}
+      <!-- The arm: its base (and on a deck its rest), which stay where they are, and over them the arm
+           itself, turning about its pivot. -->
+      {#if armed}
+        <svg viewBox="0 0 122 100" class="stand" style="left: {X * D}rem; top: {Y * D}rem">
+          <circle cx="110" cy="14" r="8" fill={ac} fill-opacity={0.16 * ao} stroke={ac} stroke-opacity={0.4 * ao} stroke-width="0.8"/>
+          {#if look == "turntable"}
+            <rect x="107" y="63" width="6" height="5" rx="1.4" fill={ac} fill-opacity={0.32 * ao}/>
+          {/if}
+        </svg>
+        <div class="arm" style="left: {X * D}rem; top: {Y * D}rem; rotate: {angle}deg">
+          <svg viewBox="0 0 122 100">
+            <rect x="105" y="0.8" width="10" height="9" rx="2.2" fill={ac} fill-opacity={0.75 * ao}/>
+            <path d="M110 6 L110 79 L106.6 87.8" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={2.2 * k} stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M107 90.4 L110.6 92.2" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={1 * k} stroke-linecap="round"/>
+            <path d="M106.9 87.4 L103.6 96.3" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={4.6 * k} stroke-linecap="round"/>
+            <circle cx="110" cy="14" r={4.2 * math.max(k, 1)} fill={ac} fill-opacity={ao}/>
+            <circle cx="110" cy="14" r="1.6" fill={rc}/>
+          </svg>
+        </div>
+      {/if}
+    </div>
+    {#if known and (Settings.content.title or Settings.content.artist)}
+      <div class="words" style:align-items={column and (align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start') or nil}>
+        {#if Settings.content.title}
+          <div class="row">
+            <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+            style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {(cardInk and Settings.title.color == Settings.color and cardInk or Settings.title.color)}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{Media.title}</span>
+          </div>
+        {/if}
+        {#if Settings.content.artist and (Media.artist or '') ~= ''}
+          <div class="row" style="--gap: {Settings.content.title and Settings.artist.gap or 0}rem">
+            <span class="text" class:capped={Settings.artist.max > 0} style:max-width={Settings.artist.max > 0 and (Settings.artist.max .. 'rem') or nil} style:font-family={Settings.artist.font ~= '' and ('"' .. Settings.artist.font .. '"') or nil}
+            style="font-weight: {Settings.artist.weight}; font-size: {Settings.artist.size}rem; color: {(cardInk and Settings.artist.color == Settings.color and cardInk or Settings.artist.color)}; opacity: {Settings.artist.opacity}; letter-spacing: {Settings.artist.tracking}em; vertical-align: {Settings.artist.rise}rem; font-variant-numeric: {Settings.artist.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.artist.style}; text-transform: {Settings.artist.case == 'upper' and 'uppercase' or Settings.artist.case == 'lower' and 'lowercase' or 'none'}">{Media.artist}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The player and, beside it (or under it), the words, in the middle of it top to bottom. */
+  .panel { display: flex; align-items: center; }
+  .panel.column { flex-direction: column; align-items: stretch; }
+  .player { position: relative; flex: none; }
+  .words { display: flex; flex-direction: column; align-items: flex-start; margin-left: var(--space); }
+  .column > .words { margin-left: 0; margin-top: var(--space); }
+
+  /* A turntable's deck, the whole player; the platter's rim just outside the record; the light in its
+     bottom right corner. */
+  .deck { position: absolute; inset: 0; border-radius: calc(var(--d) * 0.07); border: calc(var(--d) * 0.006) solid rgba(255, 255, 255, 0.08); }
+  .platter { position: absolute; width: calc(var(--d) * 1.05); height: calc(var(--d) * 1.05); border-radius: 50%;
+             background: #2B2E34; border: calc(var(--d) * 0.008) solid rgba(255, 255, 255, 0.22); box-sizing: border-box; }
+  .light { position: absolute; right: calc(var(--d) * 0.07); bottom: calc(var(--d) * 0.07); width: calc(var(--d) * 0.04); height: calc(var(--d) * 0.04); border-radius: 50%; }
+
+  /* The record: a disc a record across, as layers of gradients (the first written is the one on
+     top): a smooth ring round the label and a smooth rim; three lighter lines between tracks and the
+     fine light edges of the grooves, both see-through; under them the record's colour, lighter where
+     it catches the light from the upper left and the lower right, light that stays where it is as
+     the label turns. Out of its sleeve it slides as the music starts and stops. */
+  .record { position: absolute; width: var(--d); height: var(--d); border-radius: 50%;
+            background: radial-gradient(circle closest-side, var(--rc) var(--wax), transparent var(--wax-end)),
+                        radial-gradient(circle closest-side, transparent 95.5%, var(--rc) 96.5%),
+                        radial-gradient(circle closest-side, transparent 61%, var(--track) 61.8%, transparent 62.6%, transparent 76%, var(--track) 76.8%, transparent 77.6%, transparent 88%, var(--track) 88.8%, transparent 89.6%),
+                        repeating-radial-gradient(circle closest-side, rgba(255, 255, 255, 0) 0%, var(--groove) 1.4%, rgba(255, 255, 255, 0) 2.8%),
+                        conic-gradient(from 280deg, var(--rc) 0deg, var(--sheen) 35deg, var(--rc) 70deg, var(--rc) 180deg, var(--sheen) 215deg, var(--rc) 250deg, var(--rc) 360deg);
+            border: calc(var(--d) * 0.005) solid rgba(255, 255, 255, 0.14); box-sizing: border-box; }
+  .record.sleeved { transition: translate 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+  /* The label, in the middle, turning while it plays. */
+  .label { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 50%; animation: spin 1.8s linear infinite; }
+  .art { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+  .ring { position: absolute; inset: 9%; border-radius: 50%; border: calc(var(--d) * 0.004) solid rgba(0, 0, 0, 0.22); }
+  .print { position: absolute; border-radius: calc(var(--d) * 0.01); background: rgba(0, 0, 0, 0.22); }
+  .hole { position: absolute; left: 50%; top: 50%; width: 8%; height: 8%; translate: -50% -50%; border-radius: 50%; background: #050506;
+          border: calc(var(--d) * 0.003) solid rgba(255, 255, 255, 0.25); }
+  @keyframes spin { from { rotate: 0deg } to { rotate: 360deg } }
+
+  /* The sleeve: a record square, over the record, the cover on it. */
+  .sleeve { position: absolute; z-index: 1; left: 0; top: 0; width: var(--d); height: var(--d); border-radius: calc(var(--d) * 0.025);
+            box-shadow: calc(var(--d) * 0.015) 0 calc(var(--d) * 0.05) rgba(0, 0, 0, 0.45); }
+  .sleeve > .art { border-radius: inherit; }
+  .blank { position: absolute; inset: 0; border-radius: inherit; display: flex; align-items: center; justify-content: center; }
+  .note { font-family: "Segoe Fluent Icons"; }
+
+  /* The arm's base and rest, and the arm, in the box their drawing fills; the arm turns about its
+     pivot, swinging to each new angle. */
+  .stand { position: absolute; width: calc(var(--d) * 1.22); height: var(--d); }
+  .arm { position: absolute; width: calc(var(--d) * 1.22); height: var(--d); transform-origin: 90.164% 14%;
+         transition: rotate 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+  .arm > svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out past it all, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-12% - 0.3rem) calc(-8% - 0.3rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">Shows a translucent plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="标题">Title</string>
+  <string key="艺术家">Artist</string>
+  <string key="样式">Style</string>
+  <string key="布局">Layout</string>
+  <string key="横向">Horizontal</string>
+  <string key="纵向">Vertical</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="纵向布局时各行文字的对齐方式。">How the lines of text align in the vertical layout.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="直径">Diameter</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="间距">Gap</string>
+  <string key="不透明度">Opacity</string>
+  <string key="粗细">Thickness</string>
+  <string key="相对于默认粗细。">Relative to the default thickness.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="行距">Line spacing</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="显示内容">Content</string>
+  <string key="排版">Layout</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="黑胶唱片">Vinyl record</string>
+  <string key="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。">Shows the media that is playing as a spinning vinyl record, with the cover at its center.</string>
+  <string key="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。">The color of the record label when there is no cover, and of the play indicator light in the Turntable style.</string>
+  <string key="唱臂">Tonearm</string>
+  <string key="播放时唱臂落在唱片上，暂停时抬起，无播放内容时回到支架；封套样式不显示唱臂。">The tonearm rests on the record while playing, lifts when paused and returns to its rest when nothing is playing. The Sleeve style does not show it.</string>
+  <string key="无播放内容时显示唱片">Show the record when nothing is playing</string>
+  <string key="没有正在播放的媒体时显示静止的唱片；关闭时不显示组件。">Shows a still record when no media is playing; when off, the component is not shown.</string>
+  <string key="唱片">Record</string>
+  <string key="唱机">Turntable</string>
+  <string key="封套">Sleeve</string>
+  <string key="底座颜色">Base color</string>
+  <string key="底座不透明度">Base opacity</string>
+  <string key="文字位于唱片右侧或下方。">The text sits to the right of or below the record.</string>
+  <string key="转速">Rotation speed</string>
+  <string key="播放时唱片每分钟旋转的圈数；为 0 时不旋转。">The number of turns the record makes per minute while playing; at 0 it does not spin.</string>
+  <string key="纹路">Grooves</string>
+  <string key="唱片上同心细纹的明显程度；为 0 时不显示。">How visible the fine concentric lines on the record are; at 0 they are not shown.</string>
+  <string key="反光">Sheen</string>
+  <string key="唱片表面反光的不透明度；为 0 时不显示。">The opacity of the sheen on the record's surface; at 0 it is not shown.</string>
+  <string key="标签直径">Label diameter</string>
+  <string key="中心标签的直径，以唱片直径的比例计；有封面时标签显示封面。">The diameter of the center label, as a fraction of the record's diameter; when there is a cover, the label shows it.</string>
+  <string key="唱片与文字之间的距离，相对于组件大小。">The distance between the record and the text, relative to the component's size.</string>
+  <string key="旋转">Rotation</string>
+  <string key="显示正在播放的封面、标题和艺术家">Shows the cover, title and artist of what is playing</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明のプレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="标题">タイトル</string>
+  <string key="艺术家">アーティスト</string>
+  <string key="样式">スタイル</string>
+  <string key="布局">レイアウト</string>
+  <string key="横向">横向き</string>
+  <string key="纵向">縦向き</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="纵向布局时各行文字的对齐方式。">縦向きのレイアウトでの各行の配置です。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="直径">直径</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="间距">間隔</string>
+  <string key="不透明度">不透明度</string>
+  <string key="粗细">太さ</string>
+  <string key="相对于默认粗细。">既定の太さを基準とします。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="行距">行間</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="排版">レイアウト</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="黑胶唱片">レコード</string>
+  <string key="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。">再生中のメディアを回転するレコードで表示します。レコードの中心にはカバー画像を表示します。</string>
+  <string key="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。">カバー画像がないときのレコード ラベルの色と、ターンテーブル スタイルの再生インジケーターの色です。</string>
+  <string key="唱臂">トーンアーム</string>
+  <string key="播放时唱臂落在唱片上，暂停时抬起，无播放内容时回到支架；封套样式不显示唱臂。">再生中はトーンアームがレコードに乗り、一時停止中は持ち上がり、再生中のメディアがないときはアーム レストに戻ります。ジャケット スタイルでは表示されません。</string>
+  <string key="无播放内容时显示唱片">再生中のメディアがないときもレコードを表示</string>
+  <string key="没有正在播放的媒体时显示静止的唱片；关闭时不显示组件。">再生中のメディアがないときは静止したレコードを表示します。オフにするとコンポーネントは表示されません。</string>
+  <string key="唱片">レコード</string>
+  <string key="唱机">ターンテーブル</string>
+  <string key="封套">ジャケット</string>
+  <string key="底座颜色">ベースの色</string>
+  <string key="底座不透明度">ベースの不透明度</string>
+  <string key="文字位于唱片右侧或下方。">文字はレコードの右側または下に表示されます。</string>
+  <string key="转速">回転速度</string>
+  <string key="播放时唱片每分钟旋转的圈数；为 0 时不旋转。">再生中にレコードが 1 分間に回転する回数です。0 にすると回転しません。</string>
+  <string key="纹路">溝</string>
+  <string key="唱片上同心细纹的明显程度；为 0 时不显示。">レコード上の同心円状の細かい溝の見えやすさです。0 にすると表示されません。</string>
+  <string key="反光">光沢</string>
+  <string key="唱片表面反光的不透明度；为 0 时不显示。">レコードの表面の光沢の不透明度です。0 にすると表示されません。</string>
+  <string key="标签直径">ラベルの直径</string>
+  <string key="中心标签的直径，以唱片直径的比例计；有封面时标签显示封面。">中心ラベルの直径で、レコードの直径に対する比率です。カバー画像がある場合、ラベルにはカバー画像が表示されます。</string>
+  <string key="唱片与文字之间的距离，相对于组件大小。">レコードと文字の間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="旋转">回転</string>
+  <string key="显示正在播放的封面、标题和艺术家">再生中のカバー画像、タイトル、アーティストを表示</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="标题">標題</string>
+  <string key="艺术家">演出者</string>
+  <string key="样式">樣式</string>
+  <string key="布局">版面配置</string>
+  <string key="横向">橫向</string>
+  <string key="纵向">縱向</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="纵向布局时各行文字的对齐方式。">縱向版面配置時各行文字的對齊方式。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="直径">直徑</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="间距">間距</string>
+  <string key="不透明度">不透明度</string>
+  <string key="粗细">粗細</string>
+  <string key="相对于默认粗细。">相對於預設粗細。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="行距">行距</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="排版">版面配置</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="黑胶唱片">黑膠唱片</string>
+  <string key="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。">以旋轉的黑膠唱片顯示正在播放的媒體，唱片中心顯示封面。</string>
+  <string key="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。">無封面時唱片標籤的顏色，以及唱機樣式中播放指示燈的顏色。</string>
+  <string key="唱臂">唱臂</string>
+  <string key="播放时唱臂落在唱片上，暂停时抬起，无播放内容时回到支架；封套样式不显示唱臂。">播放時唱臂落在唱片上，暫停時抬起，無播放內容時回到支架；封套樣式不顯示唱臂。</string>
+  <string key="无播放内容时显示唱片">無播放內容時顯示唱片</string>
+  <string key="没有正在播放的媒体时显示静止的唱片；关闭时不显示组件。">沒有正在播放的媒體時顯示靜止的唱片；關閉時不顯示元件。</string>
+  <string key="唱片">唱片</string>
+  <string key="唱机">唱機</string>
+  <string key="封套">封套</string>
+  <string key="底座颜色">底座顏色</string>
+  <string key="底座不透明度">底座不透明度</string>
+  <string key="文字位于唱片右侧或下方。">文字位於唱片右側或下方。</string>
+  <string key="转速">轉速</string>
+  <string key="播放时唱片每分钟旋转的圈数；为 0 时不旋转。">播放時唱片每分鐘旋轉的圈數；為 0 時不旋轉。</string>
+  <string key="纹路">紋路</string>
+  <string key="唱片上同心细纹的明显程度；为 0 时不显示。">唱片上同心細紋的明顯程度；為 0 時不顯示。</string>
+  <string key="反光">反光</string>
+  <string key="唱片表面反光的不透明度；为 0 时不显示。">唱片表面反光的不透明度；為 0 時不顯示。</string>
+  <string key="标签直径">標籤直徑</string>
+  <string key="中心标签的直径，以唱片直径的比例计；有封面时标签显示封面。">中心標籤的直徑，以唱片直徑的比例計；有封面時標籤顯示封面。</string>
+  <string key="唱片与文字之间的距离，相对于组件大小。">唱片與文字之間的距離，相對於元件大小。</string>
+  <string key="旋转">旋轉</string>
+  <string key="显示正在播放的封面、标题和艺术家">顯示正在播放的封面、標題和演出者</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>

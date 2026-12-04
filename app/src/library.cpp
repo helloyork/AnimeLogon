@@ -7,10 +7,18 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/alctext.h"
+#include "animelogon/autocolor.h"
+#include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
+#include "animelogon/log.h"
+#include "animelogon/package.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
 using namespace animelogon;
@@ -26,6 +34,20 @@ public:
     std::vector<WallpaperInfo> Wallpapers() const override { return ListWallpapers(); }
     std::vector<ComponentEntry> Components() const override { return ListComponents(); }
     Settings ReadSettings() const override { return LoadSettings(false); }
+    bool TryReadSettings(Settings *out, std::wstring *why) const override {
+        return TryLoadSettings(false, out, why) != SettingsFile::Unreadable;
+    }
+    uint64_t SettingsStamp() const override {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (!GetFileAttributesExW(paths::SettingsPath().c_str(), GetFileExInfoStandard, &a)) return 0;
+        return (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^
+               (((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow);
+    }
+    rotation::State ReadRotation() const override {
+        rotation::State state;
+        rotation::Load(&state);
+        return state;
+    }
 
     // Rewritten in place, held exclusively so that the overlay never reads half of it.
     bool WriteSettings(const std::wstring &text) const override {
@@ -57,16 +79,19 @@ bool Number(const std::wstring &text, double *out) {
 double Percents(float brightness) { return std::round(brightness * 100.0) / 100.0; }
 // A blur as the page shows it, in tenths.
 double Tenths(float blur) { return std::round(blur * 10.0) / 10.0; }
+// A focal point's coordinate as the page takes it, in thousandths.
+double Thousandths(float v) { return std::round(v * 1000.0) / 1000.0; }
 
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
-    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur &&
-           o.wallpaperValues.empty() && o.instances.empty();
+    return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
+           !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
+           !o.order && !o.wallpaperInteractive && !o.still && o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
 std::wstring ValueFor(const skin::Skin &skin, const skin::Values &values, const std::wstring &key) {
-    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(*s, values);
+    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(skin, *s, values);
     for (const skin::Part &p : skin::Parts(skin))
         for (const skin::Adjustment &a : p.adjustments)
             if (a.key == key) return skin::Effective(skin, values, a);
@@ -101,8 +126,8 @@ bool Content(const skin::Skin &skin, const skin::Setting &setting) {
     return !keys.empty() && std::all_of(keys.begin(), keys.end(), [](const std::wstring &k) { return EndsWith(k, L".show"); });
 }
 
-// A switch that turns one value on and off: the clock's backdrop, a built-in component's plate, a
-// spectrum left out while nothing is heard. It feeds a single attribute that a slider sets, with 0
+// A format 1 switch that turns one value on and off: a backdrop, a plate, a spectrum left out while
+// nothing is heard. It feeds a single attribute that a slider sets, with 0
 // in one of its two states. The page shows the switch with that slider under it, which sets the
 // value while the switch is in its other state, so how strong the backdrop is can be chosen as
 // well as whether there is one. The value is offered there and nowhere else: not among the parts.
@@ -171,6 +196,18 @@ std::wstring StrengthLabel(const skin::Adjustment &a) {
     return i18n::Label(a.label);
 }
 
+// What a ready-made group is called on the page when its component gives it no label.
+std::wstring PresetLabel(alc::Preset preset) {
+    switch (preset) {
+    case alc::Preset::Animation: return i18n::Tr("inspector.enter");
+    case alc::Preset::Shadow: return i18n::Label(L"阴影");
+    case alc::Preset::Reflection: return i18n::Label(L"倒影");
+    case alc::Preset::Backdrop: return i18n::Label(L"背景遮罩");
+    case alc::Preset::TextEffects: return i18n::Label(L"文字效果");
+    default: return L"";
+    }
+}
+
 const wchar_t *KindName(skin::SettingKind kind) {
     switch (kind) {
     case skin::SettingKind::Toggle: return L"toggle";
@@ -179,6 +216,8 @@ const wchar_t *KindName(skin::SettingKind kind) {
     case skin::SettingKind::Font: return L"font";
     case skin::SettingKind::Date: return L"date";
     case skin::SettingKind::Colors: return L"colors";
+    case skin::SettingKind::Text: return L"text";
+    case skin::SettingKind::Picture: return L"picture";
     default: return L"choice";
     }
 }
@@ -197,9 +236,24 @@ const wchar_t *ControlName(skin::Control control) {
 using i18n::Label;
 using i18n::Tr;
 
-void WriteOptions(json::Writer &w, const std::vector<skin::Option> &options) {
+// A text of a component's own as the page shows it: a format 2 component's from its own tables in the
+// app's language, else AnimeLogon's translation of the words, else as written (alctext.h
+// InterfaceText); a format 1 component's through AnimeLogon's translations alone.
+std::wstring Said(const skin::Skin &skin, const std::wstring &text) {
+    return skin.format2 ? alc::InterfaceText(*skin.format2, text) : Label(text);
+}
+
+// A component's name as the library lists it, likewise; a format 1 component of somebody's as written.
+std::wstring ComponentName(const ComponentEntry &c) {
+    if (c.format2) return alc::InterfaceText(*c.format2, c.name);
+    return c.builtIn ? Label(c.name) : c.name;
+}
+
+// A setting's options, their labels as `skin` words them (Said), or AnimeLogon's own without one.
+void WriteOptions(json::Writer &w, const std::vector<skin::Option> &options, const skin::Skin *skin = nullptr) {
     w.Key(L"options").BeginArray();
-    for (const skin::Option &o : options) w.BeginObject().Member(L"value", o.value).Member(L"label", Label(o.label)).EndObject();
+    for (const skin::Option &o : options)
+        w.BeginObject().Member(L"value", o.value).Member(L"label", skin ? Said(*skin, o.label) : Label(o.label)).EndObject();
     w.EndArray();
 }
 
@@ -216,10 +270,30 @@ bool SameValue(const std::wstring &a, const std::wstring &b) {
     return _wcsicmp(a.c_str(), b.c_str()) == 0;
 }
 
+Settings WithoutPictures(const Settings &settings, const std::wstring &themeId, const ThemeStore &store) {
+    Settings out = settings;
+    theme::Theme own;
+    if (themeId == kDefaultTheme) own = theme::Default();
+    else if (!store.LoadTheme(themeId, &own, nullptr)) return out;
+    // Every value that names one, the theme's own as well as the person's: an empty value of the
+    // person's stands in front of the theme's.
+    for (const theme::Instance &i : theme::Edited(own, settings.OverridesFor(themeId)).components) {
+        skin::Skin skin;
+        if (!store.LoadComponent(i.ref, &skin, nullptr)) continue;
+        for (const skin::Setting &s : skin.settings) {
+            const auto value = i.sets.find(s.id);
+            if (s.kind == skin::SettingKind::Picture && value != i.sets.end() && !value->second.empty())
+                out.themeOverrides[themeId].instances[i.id].values[s.id] = L"";
+        }
+    }
+    return out;
+}
+
 Library::Library(const Stores &stores) : stores_(stores) { Reload(); }
 
 void Library::Reload() {
-    set_ = stores_.ReadSettings();
+    RereadSettings();
+    rotation_ = stores_.ReadRotation();
     themes_ = stores_.Themes();
     wallpapers_ = stores_.Wallpapers();
     components_ = stores_.Components();
@@ -235,7 +309,28 @@ const ThemeEntry *Library::Entry(const std::wstring &id) const {
     return nullptr;
 }
 
-std::wstring Library::Current() const { return Entry(set_.theme) ? set_.theme : std::wstring(kDefaultTheme); }
+std::wstring Library::Current() const {
+    const std::wstring shown = rotation::Shown(set_, rotation_);
+    return Entry(shown) ? shown : std::wstring(kDefaultTheme);
+}
+
+bool Library::IsPlugin(const std::wstring &ref) const {
+    const WallpaperInfo *w = IsWallpaperId(ref) ? Wallpaper(ref) : nullptr;
+    return w && w->kind == WallpaperKind::Plugin;
+}
+
+bool Library::DropRemovedPlugins() {
+    auto &off = set_.disabledPlugins;
+    const size_t before = off.size();
+    off.erase(std::remove_if(off.begin(), off.end(), [&](const std::wstring &id) { return !IsPlugin(id); }), off.end());
+    return off.size() != before;
+}
+
+std::wstring Library::PluginOf(const std::wstring &id) const {
+    if (id == kDefaultTheme || !Entry(id)) return L"";
+    const std::wstring ref = Own(id).wallpaper;
+    return IsPlugin(ref) ? ref : L"";
+}
 
 theme::Theme Library::Own(const std::wstring &id) const {
     const auto it = owns_.find(id);
@@ -250,8 +345,11 @@ theme::Theme Library::Edited(const std::wstring &id) const { return theme::Edite
 
 int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
-    int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
-            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (int)o.wallpaperValues.size();
+    int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
+            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
+            (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
+            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (o.wallpaperInteractive ? 1 : 0) + (o.still ? 1 : 0) +
+            (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -275,12 +373,95 @@ bool Library::LoadSkin(const std::wstring &component, skin::Skin *out) const {
     return true;
 }
 
-bool Library::Save() { return stores_.WriteSettings(SerializeSettings(set_)); }
-bool Library::LoadScene(const std::wstring &id, scene::Document *out) const {
+void Library::RereadSettings() {
+    // Its stamp first: a writing after it is then told apart from what is read here.
+    stamp_ = stores_.SettingsStamp();
+    std::wstring why;
+    const bool was = read_;
+    animelogon::Settings fresh;
+    read_ = stores_.TryReadSettings(&fresh, &why);
+    // A file that cannot be read now keeps what it held when last read or written here: the theme on
+    // the logon screen, the themes in turn, are still shown as the file has them, not as the defaults
+    // that stood in for it.
+    set_ = read_ ? std::move(fresh) : kept_;
+    // Said when it stops being read, not again at each try after.
+    if (!read_ && was) ALOG(L"%s -- the settings are not saved until it can be read", why.c_str());
+    kept_ = set_;
+}
+
+bool Library::SettingsChanged() const { return stores_.SettingsStamp() != stamp_; }
+
+bool Library::Save() {
+    refusal_ = Refusal::None;
+    std::wstring text;
+    if (!read_) {
+        refusal_ = Refusal::Unreadable;
+    } else {
+        text = SerializeSettings(set_);
+        if (ToUtf8(text).size() > kMaxSettingsBytes) refusal_ = Refusal::TooLarge;
+    }
+    if (refusal_ != Refusal::None) {
+        // What the file held when it was last read or written here comes back, and so nothing is lost
+        // from it: the edits since are undone. Steps to undo or redo held across them would bring them
+        // back, so there are none.
+        ALOG(L"settings.ini not saved: %s -- the change is undone",
+             refusal_ == Refusal::Unreadable ? L"it could not be read" : L"it would be larger than allowed");
+        set_ = kept_;
+        undo_.clear();
+        redo_.clear();
+        gesture_ = 0;
+        sharedVersion_ = ++version_;
+        return false;
+    }
+    if (!stores_.WriteSettings(text)) return false;
+    stamp_ = stores_.SettingsStamp();
+    kept_ = set_;
+    return true;
+}
+
+bool Library::CarrySettingsOnly(const ThemeOverrides &from, const std::wstring &to) {
+    if (!from.greeting && !from.greetingVolume && !from.greetingSounds && !from.wallpaperInteractive && !from.still &&
+        from.wallpaperValues.empty())
+        return false;
+    ThemeOverrides &o = set_.themeOverrides[to];
+    o.greeting = from.greeting;
+    o.greetingVolume = from.greetingVolume;
+    o.greetingSounds = from.greetingSounds;
+    o.wallpaperInteractive = from.wallpaperInteractive;
+    o.still = from.still;
+    o.wallpaperValues = from.wallpaperValues;
+    Touched(to);
+    return true;
+}
+
+bool Library::LoadScene(const std::wstring &id, scenegraph::Document *out) const {
     WallpaperInfo info; std::vector<uint8_t> bytes;
     return stores_.Store().LoadWallpaper(Edited(id).wallpaper,&info,nullptr) && info.kind == WallpaperKind::Scene &&
-        secure::ReadFileBytes(info.scenePath,&bytes,64*1024) &&
-        scene::Parse(std::string_view((const char *)bytes.data(),bytes.size()),out,nullptr);
+        !info.sceneLegacy && secure::ReadFileBytes(info.scenePath,&bytes,scenegraph::kMaxTextBytes) &&
+        scenegraph::Parse(std::string_view((const char *)bytes.data(),bytes.size()),scenegraph::Mode::Stored,out,nullptr);
+}
+
+bool Library::LoadPlugin(const std::wstring &id, plugin::Manifest *out, WallpaperInfo *where) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    if (!stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) || info.kind != WallpaperKind::Plugin ||
+        info.pluginPath.empty() || !secure::ReadFileBytes(info.pluginPath, &bytes, package::kMaxPluginManifestBytes) ||
+        !plugin::ParseManifest(std::string_view((const char *)bytes.data(), bytes.size()), out, &why))
+        return false;
+    if (where) *where = std::move(info);
+    return true;
+}
+
+bool Library::LoadWeb(const std::wstring &id, websettings::Document *out, WallpaperInfo *where) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    if (!stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) || info.kind != WallpaperKind::Web ||
+        info.webSettingsPath.empty() || !secure::ReadFileBytes(info.webSettingsPath, &bytes, websettings::kMaxBytes) ||
+        !websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), out, nullptr))
+        return false;
+    if (where) *where = std::move(info);
+    return true;
 }
 
 // --- the library -----------------------------------------------------------------------
@@ -292,7 +473,14 @@ bool Library::Apply(const std::wstring &id, const std::wstring &monitor) {
     Used(id);
     if (all) {
         set_.theme = id;
+        // Counted, so that the theme the rotation has moved on from can be chosen again.
+        ++set_.themeChosen;
         if (monitor == L"all") set_.screens.clear();
+        // Chosen by hand: the rotation shows it until its next move and goes on from there, or stops
+        // when none of its lists holds it. Stopped, a theme a list holds starts it again from that
+        // theme, when there is anything to move through.
+        if (!rotation::Holds(set_, id)) set_.rotation = false;
+        else if (!set_.rotation && rotation::Moves(set_)) set_.rotation = true;
     } else {
         set_.screens[monitor] = id;
     }
@@ -337,6 +525,9 @@ std::vector<std::wstring> Library::Recent(size_t count) const {
 
 void Library::Forget(const std::wstring &id) {
     set_.recent.erase(std::remove(set_.recent.begin(), set_.recent.end(), id), set_.recent.end());
+    set_.favorites.erase(std::remove(set_.favorites.begin(), set_.favorites.end(), id), set_.favorites.end());
+    set_.rotationThemes.erase(std::remove(set_.rotationThemes.begin(), set_.rotationThemes.end(), id), set_.rotationThemes.end());
+    for (RotationPeriod &p : set_.rotationPeriods) p.themes.erase(std::remove(p.themes.begin(), p.themes.end(), id), p.themes.end());
     set_.themeOverrides.erase(id);
     if (set_.theme == id) set_.theme = kDefaultTheme;
     for (auto it = set_.screens.begin(); it != set_.screens.end();) it = it->second == id ? set_.screens.erase(it) : std::next(it);
@@ -354,35 +545,49 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
         if (theme == from) theme = to;
     for (std::wstring &id : set_.recent)
         if (id == from) id = to;
+    for (std::wstring &id : set_.favorites)
+        if (id == from) id = to;
+    for (std::wstring &id : set_.rotationThemes)
+        if (id == from) id = to;
+    for (RotationPeriod &p : set_.rotationPeriods)
+        for (std::wstring &id : p.themes)
+            if (id == from) id = to;
     if (open_ == from) open_ = to;
     Touched(to);
 }
 
 void Library::OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                          std::vector<std::wstring> *components) const {
-    // What a theme names, in theme.xml and in its overrides.
-    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c) {
+    // What a theme names, in theme.xml and in its overrides. `brought` gets the components its
+    // theme.xml names, which came with it.
+    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
+                       std::set<std::wstring> *brought = nullptr) {
         theme::Theme own;
         if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
             if (t == kDefaultTheme) own = theme::Default();
             w->insert(own.wallpaper);
-            for (const theme::Instance &i : own.components) c->insert(i.ref);
+            for (const theme::Instance &i : own.components) {
+                c->insert(i.ref);
+                if (brought) brought->insert(i.ref);
+            }
         }
         const ThemeOverrides &o = set_.OverridesFor(t);
         if (o.wallpaper) w->insert(*o.wallpaper);
         for (const auto &[instance, io] : o.instances)
             if (io.ref) c->insert(*io.ref);
     };
-    std::set<std::wstring> mineW, mineC, otherW, otherC, others;
-    refs(id, &mineW, &mineC);
+    std::set<std::wstring> mineW, mineC, mineBrought, otherW, otherC, others;
+    refs(id, &mineW, &mineC, &mineBrought);
     for (const ThemeEntry &e : themes_) others.insert(e.id);
     for (const auto &[t, o] : set_.themeOverrides) others.insert(t);
     others.erase(id);
     for (const std::wstring &t : others) refs(t, &otherW, &otherC);
     for (const std::wstring &w : mineW)
         if (IsWallpaperId(w) && !otherW.count(w)) wallpapers->push_back(w);
-    for (const std::wstring &c : mineC)
-        if (IsComponentId(c) && !IsBuiltInComponent(c) && !otherC.count(c)) components->push_back(c);
+    // A component goes with the theme only when it came with it: its theme.xml names it and the
+    // person did not install it on their own. One added from the component library stays there.
+    for (const std::wstring &c : mineBrought)
+        if (IsComponentId(c) && !IsBuiltInComponent(c) && !IsStandalone(c) && !otherC.count(c)) components->push_back(c);
 }
 
 // --- the theme open on its page ------------------------------------------------------------
@@ -415,29 +620,281 @@ void Library::Step(int gesture) {
     redo_.clear();
 }
 
-void Library::Tidy() {
-    const auto it = set_.themeOverrides.find(open_);
+void Library::Tidy() { Tidy(open_); }
+
+void Library::Tidy(const std::wstring &id) {
+    const auto it = set_.themeOverrides.find(id);
     if (it != set_.themeOverrides.end()) {
         auto &instances = it->second.instances;
         for (auto i = instances.begin(); i != instances.end();) i = Empty(i->second) ? instances.erase(i) : std::next(i);
+        TidyOrder(id, &it->second);
         if (Empty(it->second)) set_.themeOverrides.erase(it);
     }
-    Touched(open_);
+    Touched(id);
+}
+
+void Library::TidyOrder(const std::wstring &id, ThemeOverrides *o) const {
+    if (!o->order) return;
+    // Written out whole, as they are drawn: an instance removed since leaves it, one it did not name
+    // is put where it is drawn now, over the rest.
+    const theme::Theme own = Own(id);
+    std::vector<std::wstring> drawn, plain;
+    for (const theme::Instance &i : theme::Edited(own, *o).components) drawn.push_back(i.id);
+    ThemeOverrides without = *o;
+    without.order.reset();
+    for (const theme::Instance &i : theme::Edited(own, without).components) plain.push_back(i.id);
+    if (drawn == plain) o->order.reset();
+    else o->order = std::move(drawn);
+}
+
+std::map<std::wstring, std::vector<std::wstring>> Library::FileUsers() const {
+    std::map<std::wstring, std::vector<std::wstring>> users;
+    for (const ThemeEntry &e : themes_) {
+        std::set<std::wstring> named;
+        for (const theme::Instance &i : Edited(e.id).components)
+            for (const auto &[key, value] : i.sets)
+                if (files::IsFileId(value)) named.insert(value);
+        // A plugin's file setting (plugin.h), which only the user's value sets.
+        for (const auto &[key, value] : set_.OverridesFor(e.id).wallpaperValues)
+            if (files::IsFileId(value)) named.insert(value);
+        for (const std::wstring &id : named) users[id].push_back(e.id);
+    }
+    return users;
+}
+
+std::vector<std::wstring> Library::PicturesOf(const std::wstring &id, const std::wstring &exceptInstance,
+                                              const std::wstring &exceptKey) const {
+    std::vector<std::wstring> named;
+    for (const theme::Instance &i : Edited(id).components) {
+        skin::Skin skin;
+        if (!LoadSkin(i.ref, &skin)) continue;
+        for (const skin::Setting &s : skin.settings) {
+            if (s.kind != skin::SettingKind::Picture || (i.id == exceptInstance && s.id == exceptKey)) continue;
+            const auto value = i.sets.find(s.id);
+            if (value != i.sets.end() && files::IsFileId(value->second) &&
+                std::find(named.begin(), named.end(), value->second) == named.end())
+                named.push_back(value->second);
+        }
+    }
+    return named;
+}
+
+bool Library::RoomForPicture(const std::wstring &instance, const std::wstring &key, const std::wstring &picture) const {
+    const std::vector<std::wstring> others = PicturesOf(open_, instance, key);
+    return std::find(others.begin(), others.end(), picture) != others.end() || others.size() < package::kMaxPictures;
+}
+
+size_t Library::PicturesKept(const std::wstring &id) const {
+    size_t kept = 0;
+    for (const std::wstring &picture : PicturesOf(id)) {
+        files::File f;
+        kept += stores_.LoadPicture(picture, &f) ? 1 : 0;
+    }
+    return kept;
+}
+
+std::set<std::wstring> Library::NamedFiles() const {
+    std::set<std::wstring> named;
+    auto add = [&named](const std::wstring &value) {
+        if (files::IsFileId(value)) named.insert(value);
+    };
+    for (const auto &[id, themes] : FileUsers()) named.insert(id);
+    for (const ThemeEntry &e : themes_) {
+        const theme::Theme own = Own(e.id);
+        add(own.music);
+        for (const theme::GreetingSound &s : own.greeting.sounds) add(s.ref);
+    }
+    for (const auto &[theme, o] : set_.themeOverrides) {
+        for (const auto &[instance, i] : o.instances)
+            for (const auto &[key, value] : i.values) add(value);
+        for (const auto &[key, value] : o.wallpaperValues) add(value);
+        if (o.greetingSounds)
+            for (const std::wstring &sound : *o.greetingSounds) add(sound);
+        if (o.music) add(*o.music);
+        if (o.still) add(*o.still);
+    }
+    return named;
+}
+
+namespace {
+
+// A file of the staging, written as the person; never one already there.
+bool WriteNew(const std::wstring &path, const void *bytes, size_t size) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes, (DWORD)size, &wrote, nullptr) && wrote == size;
+    CloseHandle(h);
+    return ok;
+}
+
+}  // namespace
+
+bool PictureBin::Keep(const std::wstring &id) {
+    files::File info;
+    std::vector<uint8_t> bitmap;
+    if (!files::LoadPictureInfo(id, &info) || !secure::ReadFileBytes(info.path, &bitmap, (size_t)files::kMaxPictureFileBytes) ||
+        !files::IsPictureFile(bitmap.data(), bitmap.size()) || Sha256Of(bitmap.data(), bitmap.size()) != id)
+        return false;
+    Drop(id);
+    if (kept_.size() >= kMaxKept) kept_.erase(kept_.begin());
+    kept_.push_back({id, std::move(bitmap), std::move(info)});
+    return true;
+}
+
+bool PictureBin::Has(const std::wstring &id) const {
+    return std::any_of(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; });
+}
+
+bool PictureBin::Stage(const std::wstring &id, const std::wstring &dir) const {
+    const auto it = std::find_if(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; });
+    if (it == kept_.end()) return false;
+    const std::string ini = files::Serialize(it->info);
+    return WriteNew(dir + L"\\picture.bmp", it->bitmap.data(), it->bitmap.size()) && WriteNew(dir + L"\\file.ini", ini.data(), ini.size());
+}
+
+void PictureBin::Drop(const std::wstring &id) {
+    kept_.erase(std::remove_if(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; }), kept_.end());
+}
+
+PictureMoves PicturesMoved(const std::set<std::wstring> &before, const std::set<std::wstring> &after,
+                           const std::function<bool(const std::wstring &)> &picture, const PictureBin &bin) {
+    PictureMoves moves;
+    for (const std::wstring &id : before)
+        if (!after.count(id) && picture(id)) moves.remove.push_back(id);
+    for (const std::wstring &id : after)
+        if (!before.count(id) && bin.Has(id) && !picture(id)) moves.restore.push_back(id);
+    return moves;
+}
+
+int Library::ForgetFont(const std::wstring &id) {
+    if (!files::IsFileId(id)) return 0;
+    int changed = 0;
+    for (const ThemeEntry &e : themes_) {
+        const theme::Theme edited = Edited(e.id);
+        bool touched = false;
+        for (const theme::Instance &i : edited.components) {
+            for (const auto &[key, value] : i.sets) {
+                if (value != id) continue;
+                // What the value would be without the user's: the theme's own, or the component's
+                // default. Where that is already the default font, the user's value just goes.
+                ThemeOverrides without = set_.OverridesFor(e.id);
+                without.instances[i.id].values.erase(key);
+                const theme::Theme base = theme::Edited(Own(e.id), without);
+                const theme::Instance *bi = base.Find(i.id);
+                skin::Skin skin;
+                const std::wstring was = LoadSkin(i.ref, &skin) ? ValueFor(skin, bi ? bi->sets : skin::Values{}, key) : id;
+                if (!touched && e.id == open_) Step(0);
+                touched = true;
+                skin::Values &values = set_.themeOverrides[e.id].instances[i.id].values;
+                if (SameValue(was, L"")) values.erase(key);
+                else values[key] = L"";
+            }
+        }
+        // A plugin's font setting goes back to the plugin's own font, which is its default.
+        if (const auto o = set_.themeOverrides.find(e.id); o != set_.themeOverrides.end()) {
+            skin::Values &values = o->second.wallpaperValues;
+            for (auto it = values.begin(); it != values.end();) {
+                if (!SameValue(it->second, id)) {
+                    ++it;
+                    continue;
+                }
+                if (!touched && e.id == open_) Step(0);
+                touched = true;
+                it = values.erase(it);
+            }
+        }
+        if (!touched) continue;
+        Tidy(e.id);
+        ++changed;
+    }
+    return changed;
 }
 
 bool Library::SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture) {
     if (open_.empty() || !IsTypedValueText(value)) return false;
+    if (plugin::Manifest m; instance == L"wallpaper" && LoadPlugin(open_, &m)) {
+        // One of its part instances' (plugin.h Instance): where it goes, kept as written with no default
+        // to fall back to (without all four the plugin places the part itself), or one of its own
+        // settings. Which part an added instance is, is AddPart's to say.
+        if (std::wstring id, what; plugin::IsPartKey(key, &id, &what)) {
+            if (what == L"part" || !plugin::AcceptsPartValue(m, key, value)) return false;
+            const std::vector<plugin::Instance> all = plugin::Instances(m, Overrides().wallpaperValues);
+            const auto in = std::find_if(all.begin(), all.end(), [&](const plugin::Instance &x) { return x.id == id; });
+            if (in == all.end()) return false;
+            Step(gesture);
+            auto &values = Overrides().wallpaperValues;
+            values[key] = value;
+            // A unique choice another instance of the part holds goes to that one in exchange, so that
+            // no two hold it and the person can swap them in one step.
+            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique) {
+                const std::wstring was = in->values.at(what);
+                for (const plugin::Instance &other : all)
+                    if (other.kind == in->kind && other.id != id && other.values.at(what) == value) values[other.id + L"." + what] = was;
+            }
+            Tidy();
+            return true;
+        }
+        const plugin::Setting *s = m.FindSetting(key);
+        if (!s || !plugin::Accepts(*s, value)) return false;
+        // A file setting names one of the library's files of its kind, or none for the plugin's own.
+        if (files::File f; !s->file.empty() && !value.empty() &&
+                           !(s->file == L"audio" ? stores_.LoadFile(value, &f) : stores_.LoadFont(value, &f)))
+            return false;
+        // A value kept under the id an earlier version gave the setting goes too: this one is newer.
+        auto without = set_.OverridesFor(open_).wallpaperValues;
+        without.erase(key);
+        for (const auto &[from, to] : m.migrate)
+            if (to == key) without.erase(from);
+        const std::wstring was = plugin::ValueOf(m, without, key);
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        for (const auto &[from, to] : m.migrate)
+            if (to == key) values.erase(from);
+        if (SameValue(was, value)) values.erase(key);
+        else values[key] = value;
+        Tidy();
+        return true;
+    }
+    if (websettings::Document d; instance == L"wallpaper" && LoadWeb(open_, &d)) {
+        // A web wallpaper's setting (websettings.h), as the page's controls write it: a switch "on" or
+        // "off", a colour with an opaque alpha.
+        const websettings::Setting *s = d.Find(key);
+        if (!s || s->kind == websettings::Kind::Note) return false;
+        std::wstring v = value;
+        if (s->kind == websettings::Kind::Toggle && (v == L"on" || v == L"off")) v = v == L"on" ? L"true" : L"false";
+        if (s->kind == websettings::Kind::Color) {
+            if (v.size() == 9 && (v.compare(7, 2, L"ff") == 0 || v.compare(7, 2, L"FF") == 0)) v.resize(7);
+            std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return (wchar_t)towupper(c); });
+        }
+        if (!websettings::Accepts(*s, v)) return false;
+        // A file setting names a file the library keeps for a page, of a kind it takes: a picture where
+        // it asks for one, a video or a sound where it asks for a video, any of them where it says
+        // nothing; or none, for the page's own.
+        if (files::File f; s->kind == websettings::Kind::File && !v.empty()) {
+            const bool media = stores_.LoadMedia(v, &f), sound = !media && stores_.LoadFile(v, &f);
+            if (!media && !sound) return false;
+            if (s->accept == L"image" && f.kind != files::Kind::Image) return false;
+            if (s->accept == L"video" && f.kind == files::Kind::Image) return false;
+        }
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        if (v == s->fallback) values.erase(key);
+        else values[key] = v;
+        Tidy();
+        return true;
+    }
     if (instance == L"wallpaper") {
-        scene::Document doc; if (!LoadScene(open_,&doc) || !scene::Accepts(doc,key,value)) return false;
+        scenegraph::Document doc; if (!LoadScene(open_,&doc) || !scenegraph::Accepts(doc,key,value)) return false;
+        // A picture setting takes the scene's own picture or one of the library's picture wallpapers.
+        if (const scenegraph::Setting *s = doc.FindSetting(key); s && s->image && value != s->base.fallback) {
+            const WallpaperInfo *chosen = Wallpaper(value);
+            if (!chosen || chosen->kind != WallpaperKind::Image) return false;
+        }
         auto without = set_.OverridesFor(open_).wallpaperValues; without.erase(key);
-        const auto was = scene::Effective(doc,without,key);
+        const auto was = scenegraph::ValueOf(doc,without,key);
         Step(gesture); auto &values = Overrides().wallpaperValues;
         if (SameValue(was,value)) values.erase(key); else values[key] = value;
-        if (doc.controls.Find(key)) for (size_t n = 0; n < doc.layers.size(); ++n) {
-            const auto p = L"p"+std::to_wstring(n+1);
-            if (doc.layers[n].opacity == L"$"+key) values.erase(p+L".opacity");
-            if (doc.layers[n].when == L"$"+key) values.erase(p+L".visible");
-        }
         Tidy(); return true;
     }
     const theme::Theme edited = Edited(open_);
@@ -457,15 +914,19 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
                 return SetValue(instance, only->key, value, gesture);
         }
     if (!skin::Accepts(skin, key, value)) return false;
-    // What the theme gives `key` without this edit.
+    // What the theme gives `key` without this edit. A built-in component's value kept under the key
+    // it had before format 2 (OldKeys) is this edit's too: it goes with it.
+    const std::vector<std::wstring> old = OldKeys(i->ref, key);
     ThemeOverrides without = set_.OverridesFor(open_);
     without.instances[instance].values.erase(key);
+    for (const std::wstring &k : old) without.instances[instance].values.erase(k);
     const theme::Theme base = theme::Edited(Own(open_), without);
     const theme::Instance *bi = base.Find(instance);
     const std::wstring was = ValueFor(skin, bi ? bi->sets : skin::Values{}, key);
 
     Step(gesture);
     skin::Values &values = Overrides().instances[instance].values;
+    for (const std::wstring &k : old) values.erase(k);
     if (SameValue(was, value)) values.erase(key);
     else values[key] = value;
     if (skin.Find(key))
@@ -474,10 +935,50 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
     return true;
 }
 
+std::wstring Library::AddPart(const std::wstring &part) {
+    plugin::Manifest m;
+    if (open_.empty() || !LoadPlugin(open_, &m)) return {};
+    std::wstring id;
+    std::map<std::wstring, std::wstring> start;
+    if (!plugin::NextInstance(m, Overrides().wallpaperValues, part, &id, &start)) return {};
+    Step(0);
+    auto &values = Overrides().wallpaperValues;
+    // Nothing left over from an instance of the same id removed before.
+    for (auto it = values.begin(); it != values.end();) it = it->first.rfind(id + L".", 0) == 0 ? values.erase(it) : std::next(it);
+    values[id + L".part"] = part;
+    for (const auto &[setting, value] : start) values[id + L"." + setting] = value;
+    Tidy();
+    return id;
+}
+
+bool Library::RemovePart(const std::wstring &instance) {
+    plugin::Manifest m;
+    if (open_.empty() || !LoadPlugin(open_, &m)) return false;
+    const std::vector<plugin::Instance> all = plugin::Instances(m, Overrides().wallpaperValues);
+    if (std::none_of(all.begin(), all.end(), [&](const plugin::Instance &x) { return x.id == instance && x.added; })) return false;
+    Step(0);
+    auto &values = Overrides().wallpaperValues;
+    for (auto it = values.begin(); it != values.end();) it = it->first.rfind(instance + L".", 0) == 0 ? values.erase(it) : std::next(it);
+    Tidy();
+    return true;
+}
+
 bool Library::ClearValues(const std::wstring &instance, const std::vector<std::wstring> &keys, int gesture) {
     if (open_.empty()) return false;
+    if (plugin::Manifest m; instance == L"wallpaper" && LoadPlugin(open_, &m)) {
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        for (const auto &key : keys) {
+            values.erase(key);
+            for (const auto &[from, to] : m.migrate)
+                if (to == key) values.erase(from);
+        }
+        Tidy();
+        return true;
+    }
     if (instance == L"wallpaper") {
-        scene::Document doc; if (!LoadScene(open_,&doc)) return false;
+        scenegraph::Document doc;
+        if (websettings::Document d; !LoadScene(open_, &doc) && !LoadWeb(open_, &d)) return false;
         Step(gesture); for (const auto &key : keys) Overrides().wallpaperValues.erase(key);
         Tidy(); return true;
     }
@@ -492,6 +993,7 @@ bool Library::ClearValues(const std::wstring &instance, const std::vector<std::w
     if (it != instances.end()) {
         for (const std::wstring &key : keys) {
             it->second.values.erase(key);
+            for (const std::wstring &k : OldKeys(i->ref, key)) it->second.values.erase(k);
             // Putting back a panel's position also puts back the setting that placed it.
             if (!loaded || skin.Find(key)) continue;
             for (const skin::Setting &s : skin.settings) {
@@ -520,23 +1022,85 @@ bool Library::SetVisible(const std::wstring &instance, bool visible) {
 }
 
 std::wstring Library::AddInstance(const std::wstring &component) {
+    return open_.empty() ? L"" : AddInstanceTo(open_, component);
+}
+
+std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component) {
     skin::Skin skin;
-    if (open_.empty() || !LoadSkin(component, &skin)) return L"";
-    const theme::Theme own = Own(open_), edited = Edited(open_);
+    if (!Entry(target) || !LoadSkin(component, &skin)) return L"";
+    const theme::Theme own = Own(target), edited = Edited(target);
     if (edited.components.size() >= theme::kMaxInstances) return L"";
-    // An instance id names the component where it can; an imported one goes by its id's start.
-    const std::wstring stem = theme::IsInstanceId(component) ? component : L"c" + component.substr(0, 8);
-    const ThemeOverrides &o = set_.OverridesFor(open_);
+    // An instance id names the component where it can, a built-in one's "_" written "-" (instance ids
+    // take no "_"); an imported one goes by its id's start.
+    std::wstring stem = component;
+    std::replace(stem.begin(), stem.end(), L'_', L'-');
+    if (!theme::IsInstanceId(stem)) stem = L"c" + component.substr(0, 8);
+    const ThemeOverrides &o = set_.OverridesFor(target);
     auto taken = [&](const std::wstring &id) {
         return own.Find(id) || edited.Find(id) || o.instances.count(id) || id == L"wallpaper" || id == L"fit";
     };
     std::wstring id = stem;
     for (int n = 2; taken(id) && n < 100; ++n) id = stem + L"-" + std::to_wstring(n);
     if (taken(id) || !theme::IsInstanceId(id)) return L"";
-    Step(0);
-    Overrides().instances[id].ref = component;
-    Tidy();
+    // On the open theme's page it is a step to undo; added to another theme, it is not.
+    if (target == open_) Step(0);
+    ThemeOverrides &mine = set_.themeOverrides[target];
+    mine.instances[id].ref = component;
+    // What it starts with over its defaults, as of today: a countdown's date still ahead.
+    SYSTEMTIME today{};
+    GetLocalTime(&today);
+    for (const auto &[key, value] : StartingValues(component, today))
+        if (skin::Accepts(skin, key, value)) mine.instances[id].values[key] = value;
+    // Over all the others. Tidy drops the order again where it is the one they have anyway.
+    std::vector<std::wstring> order;
+    for (const theme::Instance &i : edited.components) order.push_back(i.id);
+    order.push_back(id);
+    mine.order = std::move(order);
+    Tidy(target);
     return id;
+}
+
+bool Library::MarkStandalone(const std::wstring &component) {
+    if (!IsComponentId(component) || IsBuiltInComponent(component)) return false;
+    auto &list = set_.standaloneComponents;
+    if (std::find(list.begin(), list.end(), component) != list.end()) return false;
+    if (list.size() >= kStandaloneComponentsMax) return false;
+    list.push_back(component);
+    return true;
+}
+
+bool Library::ForgetComponent(const std::wstring &component) {
+    auto &list = set_.standaloneComponents;
+    const auto gone = std::remove(list.begin(), list.end(), component);
+    if (gone == list.end()) return false;
+    list.erase(gone, list.end());
+    return true;
+}
+
+bool Library::IsStandalone(const std::wstring &component) const {
+    const auto &list = set_.standaloneComponents;
+    return std::find(list.begin(), list.end(), component) != list.end();
+}
+
+std::vector<std::wstring> Library::ComponentUsers(const std::wstring &component) const {
+    std::vector<std::wstring> users;
+    for (const ThemeEntry &e : themes_)
+        for (const theme::Instance &i : Edited(e.id).components)
+            if (i.ref == component) {
+                users.push_back(e.id);
+                break;
+            }
+    return users;
+}
+
+std::wstring Library::BroughtBy(const std::wstring &component) const {
+    if (IsBuiltInComponent(component) || IsStandalone(component)) return L"";
+    for (const ThemeEntry &e : themes_) {
+        if (e.builtIn) continue;
+        for (const theme::Instance &i : Own(e.id).components)
+            if (i.ref == component) return e.id;
+    }
+    return L"";
 }
 
 bool Library::RemoveInstance(const std::wstring &instance) {
@@ -549,6 +1113,20 @@ bool Library::RemoveInstance(const std::wstring &instance) {
     return true;
 }
 
+bool Library::SetOrder(const std::vector<std::wstring> &ids) {
+    if (open_.empty()) return false;
+    const theme::Theme edited = Edited(open_);
+    std::vector<std::wstring> now;
+    for (const theme::Instance &i : edited.components) now.push_back(i.id);
+    if (ids.size() != now.size() || ids == now) return false;
+    for (size_t n = 0; n < ids.size(); ++n)
+        if (!edited.Find(ids[n]) || std::find(ids.begin(), ids.begin() + n, ids[n]) != ids.begin() + n) return false;
+    Step(0);
+    Overrides().order = ids;
+    Tidy();
+    return true;
+}
+
 // A target's own instances (its theme.xml) cannot be removed, only hidden, and hidden ones still
 // count towards the 8. So each wanted instance takes the place of one of the target's own where one
 // is left -- the same instance id and component first, then the same component, then any -- and
@@ -556,11 +1134,12 @@ bool Library::RemoveInstance(const std::wstring &instance) {
 // than 8, as neither side has more. An instance given another component starts without its
 // theme's values. One that keeps its component keeps them under the overrides, so a value the
 // target's theme sets and the source does not is overridden with the value the source shows.
-// Added instances come after the target's own (theme::Edited): where components overlap, the
-// order they are drawn in may differ from the source's.
+// They are drawn in the source's order, over the target's own that are left over and hidden.
 ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vector<theme::Instance> &want) const {
     ThemeOverrides o = set_.OverridesFor(target);
     o.instances.clear();
+    o.order.reset();
+    std::vector<std::wstring> order;
     const theme::Theme own = Own(target);
     const size_t count = own.components.size();
     std::vector<int> placed(want.size(), -1);
@@ -594,9 +1173,11 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
             if (!source.visible) io.visible = false;
             io.values = source.sets;
             o.instances[id] = std::move(io);
+            order.push_back(id);
             continue;
         }
         const theme::Instance &mine = own.components[placed[w]];
+        order.push_back(mine.id);
         const bool swapped = source.ref != mine.ref;
         if (swapped) io.ref = source.ref;
         if (source.visible != mine.visible) io.visible = source.visible;
@@ -616,8 +1197,15 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
         }
         if (!Empty(io)) o.instances[mine.id] = std::move(io);
     }
-    for (size_t i = 0; i < count; ++i)
-        if (!taken[i] && own.components[i].visible) o.instances[own.components[i].id].visible = false;
+    std::vector<std::wstring> under;
+    for (size_t i = 0; i < count; ++i) {
+        if (taken[i]) continue;
+        if (own.components[i].visible) o.instances[own.components[i].id].visible = false;
+        under.push_back(own.components[i].id);
+    }
+    order.insert(order.begin(), under.begin(), under.end());
+    o.order = std::move(order);
+    TidyOrder(target, &o);
     return o;
 }
 
@@ -645,11 +1233,58 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
     return (int)changed.size();
 }
 
-bool Library::SetWallpaper(const std::wstring &ref) {
+bool Library::SetWallpaper(const std::wstring &ref, const Rechosen *rechosen) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
+    // A plugin's theme keeps its plugin, and no other theme takes one (PluginOf).
+    if (!PluginOf(open_).empty() || IsPlugin(ref)) return false;
     Step(0);
-    if (ref != Edited(open_).wallpaper) Overrides().wallpaperValues.clear();
-    if (ref == Own(open_).wallpaper) Overrides().wallpaper.reset();
+    const theme::Theme own = Own(open_);
+    // The values chosen for the old wallpaper that the person has not changed follow the new one: a
+    // value the person never set, or set to just what was chosen (as an earlier change of wallpaper
+    // sets it). One the new wallpaper wants nothing for goes back to what the component shows with
+    // nothing chosen. A value the theme's author gave -- one its theme.xml has other than would be
+    // chosen for its own wallpaper -- stays as it is.
+    const theme::Theme before = Edited(open_);
+    if (rechosen)
+        for (const auto &[instance, picks] : rechosen->instances) {
+            const theme::Instance *base = own.Find(instance);
+            const theme::Instance *shown = before.Find(instance);
+            skin::Skin skin;
+            if (!shown || !LoadSkin(shown->ref, &skin)) continue;
+            // Another component in its place: the theme's values were for the one it replaced. A built-in
+            // component's values under the keys it had before format 2 are read, and kept, under its
+            // keys now (Migrated), so what is chosen here is not hidden behind an old key.
+            const skin::Values theirs = base && base->ref == shown->ref ? Migrated(base->ref, base->sets) : skin::Values{};
+            if (const auto io = Overrides().instances.find(instance); io != Overrides().instances.end())
+                io->second.values = Migrated(shown->ref, io->second.values);
+            std::set<std::wstring> keys;
+            for (const auto &[key, value] : picks.was) keys.insert(key);
+            for (const auto &[key, value] : picks.now) keys.insert(key);
+            auto chosen = [](const skin::Values &v, const std::wstring &key) {
+                const auto it = v.find(key);
+                return it == v.end() ? std::wstring() : it->second;
+            };
+            for (const std::wstring &key : keys) {
+                const std::wstring themeGives = ValueFor(skin, theirs, key);
+                const std::wstring nothing = ValueFor(skin, autocolor::Untouched(skin, theirs), key);
+                const auto written = theirs.find(key);
+                const std::wstring ownPick = chosen(picks.own, key), was = chosen(picks.was, key), now = chosen(picks.now, key);
+                if (written != theirs.end() && (ownPick.empty() || !SameValue(written->second, ownPick))) continue;
+                skin::Values &mine = Overrides().instances[instance].values;
+                const auto given = mine.find(key);
+                if (given != mine.end() && !SameValue(given->second, !was.empty() ? was : nothing)) continue;
+                const std::wstring wanted = !now.empty() ? now : nothing;
+                if (wanted.empty() || SameValue(wanted, themeGives)) mine.erase(key);
+                else mine[key] = wanted;
+            }
+        }
+    if (ref != before.wallpaper) {
+        Overrides().wallpaperValues.clear();
+        // The theme's focal point is a point of its own wallpaper; another one starts in the middle.
+        if (ref == own.wallpaper || own.focus == Focus{}) Overrides().focus.reset();
+        else Overrides().focus = Focus{};
+    }
+    if (ref == own.wallpaper) Overrides().wallpaper.reset();
     else Overrides().wallpaper = ref;
     Tidy();
     return true;
@@ -660,6 +1295,18 @@ bool Library::SetFit(Scaling fit) {
     Step(0);
     if (fit == Own(open_).fit) Overrides().fit.reset();
     else Overrides().fit = fit;
+    Tidy();
+    return true;
+}
+
+bool Library::SetFocus(Focus focus, int gesture) {
+    if (open_.empty() || !(focus.x >= 0.0f && focus.x <= 1.0f && focus.y >= 0.0f && focus.y <= 1.0f)) return false;
+    Step(gesture);
+    // Kept to thousandths, as settings.ini writes it.
+    focus = {std::round(focus.x * 1000.0f) / 1000.0f, std::round(focus.y * 1000.0f) / 1000.0f};
+    const Focus own = Own(open_).focus;
+    if (std::fabs(focus.x - own.x) < 0.0005f && std::fabs(focus.y - own.y) < 0.0005f) Overrides().focus.reset();
+    else Overrides().focus = focus;
     Tidy();
     return true;
 }
@@ -700,6 +1347,175 @@ bool Library::SetBlur(float blur, int gesture) {
     blur = std::round(blur * 10.0f) / 10.0f;
     if (std::fabs(blur - Own(open_).blur) < 0.001f) Overrides().blur.reset();
     else Overrides().blur = blur;
+    Tidy();
+    return true;
+}
+
+bool Library::SetCrossfade(float seconds, int gesture) {
+    if (open_.empty() || !(seconds >= 0.0f && seconds <= kCrossfadeMax)) return false;
+    Step(gesture);
+    seconds = std::round(seconds * 10.0f) / 10.0f;
+    if (std::fabs(seconds - Own(open_).crossfade) < 0.001f) Overrides().crossfade.reset();
+    else Overrides().crossfade = seconds;
+    Tidy();
+    return true;
+}
+
+bool Library::SetStill(const std::wstring &fileId) {
+    if (open_.empty() || (!fileId.empty() && !files::IsFileId(fileId))) return false;
+    Step(0);
+    if (fileId.empty()) Overrides().still.reset();
+    else Overrides().still = fileId;
+    Tidy();
+    return true;
+}
+
+bool Library::SetInteractive(bool on) {
+    if (open_.empty()) return false;
+    Step(0);
+    if (on) Overrides().wallpaperInteractive = true;
+    else Overrides().wallpaperInteractive.reset();
+    Tidy();
+    return true;
+}
+
+void Library::MakeInteractive(const std::wstring &id) {
+    if (Entry(id)) set_.themeOverrides[id].wallpaperInteractive = true;
+}
+
+animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    scenegraph::Document scene;
+    // The theme's own greeting stays as its theme.xml gives it: Edited does not apply the greeting's
+    // overrides, which Resolve does.
+    const theme::Theme edited = Edited(id);
+    const bool hasScene = stores_.Store().LoadWallpaper(edited.wallpaper, &info, nullptr) &&
+                          info.kind == WallpaperKind::Scene && !info.sceneLegacy &&
+                          secure::ReadFileBytes(info.scenePath, &bytes, scenegraph::kMaxTextBytes) &&
+                          scenegraph::Parse(std::string_view((const char *)bytes.data(), bytes.size()), scenegraph::Mode::Stored,
+                                            &scene, nullptr);
+    const std::wstring dir = hasScene ? info.scenePath.substr(0, info.scenePath.find_last_of(L'\\')) : L"";
+    const auto it = set_.themeOverrides.find(id);
+    greeting::Greeting g = greeting::Resolve(hasScene ? &scene : nullptr, dir, it == set_.themeOverrides.end() ? nullptr : &it->second,
+                                             [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); },
+                                             &edited.greeting);
+    for (greeting::Sound &s : g.offered) s.seconds = greeting::SecondsOf(s.path);
+    for (greeting::Sound &s : g.sounds)
+        if (s.scene) s.seconds = greeting::SecondsOf(s.path);
+    return g;
+}
+
+bool Library::SetGreeting(bool on) {
+    if (open_.empty()) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(0);
+    if (on == g.ownOn) Overrides().greeting.reset();
+    else Overrides().greeting = on;
+    Tidy();
+    return true;
+}
+
+bool Library::SetGreetingVolume(float volume, int gesture) {
+    if (open_.empty() || !(volume >= 0.0f && volume <= 1.0f)) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(gesture);
+    volume = std::round(volume * 100.0f) / 100.0f;
+    if (std::fabs(volume - g.ownVolume) < 0.001f) Overrides().greetingVolume.reset();
+    else Overrides().greetingVolume = volume;
+    Tidy();
+    return true;
+}
+
+bool Library::SetGreetingSounds(const std::vector<std::wstring> &refs) {
+    if (open_.empty() || refs.size() > kGreetingSoundsMax) return false;
+    for (size_t i = 0; i < refs.size(); ++i)
+        if (!IsGreetingSoundRef(refs[i]) || std::find(refs.begin(), refs.begin() + i, refs[i]) != refs.begin() + i) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(0);
+    if (refs == g.ownSounds) Overrides().greetingSounds.reset();
+    else Overrides().greetingSounds = refs;
+    Tidy();
+    return true;
+}
+
+bool Library::AddGreetingSound(const std::wstring &ref) {
+    if (open_.empty() || !IsGreetingSoundRef(ref)) return false;
+    const greeting::Greeting g = Greeting(open_);
+    std::vector<std::wstring> refs;
+    for (const greeting::Sound &s : g.sounds) refs.push_back(s.ref);
+    if (std::find(refs.begin(), refs.end(), ref) != refs.end()) return true;
+    if (refs.size() >= kGreetingSoundsMax) return false;
+    refs.push_back(ref);
+    Step(0);
+    if (refs == g.ownSounds) Overrides().greetingSounds.reset();
+    else Overrides().greetingSounds = refs;
+    if (!g.on && g.sounds.empty()) {
+        if (g.ownOn) Overrides().greeting.reset();
+        else Overrides().greeting = true;
+    }
+    Tidy();
+    return true;
+}
+
+bool Library::ResetGreeting() {
+    if (open_.empty()) return false;
+    const ThemeOverrides &o = set_.OverridesFor(open_);
+    if (!o.greeting && !o.greetingVolume && !o.greetingSounds) return false;
+    Step(0);
+    Overrides().greeting.reset();
+    Overrides().greetingVolume.reset();
+    Overrides().greetingSounds.reset();
+    Tidy();
+    return true;
+}
+
+animelogon::music::Music Library::Music(const std::wstring &id) const {
+    WallpaperInfo info;
+    const bool wallpaper = stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr);
+    const auto it = set_.themeOverrides.find(id);
+    return music::Resolve(Own(id), it == set_.themeOverrides.end() ? nullptr : &it->second, wallpaper ? &info : nullptr,
+                          [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); });
+}
+
+bool Library::SetMusic(const std::wstring &ref) {
+    files::File f;
+    if (open_.empty() || !IsMusicRef(ref) || (files::IsFileId(ref) && !stores_.LoadFile(ref, &f))) return false;
+    Step(0);
+    if (ref == Own(open_).music) Overrides().music.reset();
+    else Overrides().music = ref;
+    Tidy();
+    return true;
+}
+
+bool Library::SetMusicVolume(float volume, int gesture) {
+    if (open_.empty() || !(volume >= 0.0f && volume <= 1.0f)) return false;
+    Step(gesture);
+    volume = std::round(volume * 100.0f) / 100.0f;
+    if (std::fabs(volume - Own(open_).musicVolume) < 0.001f) Overrides().musicVolume.reset();
+    else Overrides().musicVolume = volume;
+    Tidy();
+    return true;
+}
+
+bool Library::SetMusicCrossfade(float seconds, int gesture) {
+    if (open_.empty() || !(seconds >= 0.0f && seconds <= kCrossfadeMax)) return false;
+    Step(gesture);
+    seconds = std::round(seconds * 10.0f) / 10.0f;
+    if (std::fabs(seconds - Own(open_).musicCrossfade) < 0.001f) Overrides().musicCrossfade.reset();
+    else Overrides().musicCrossfade = seconds;
+    Tidy();
+    return true;
+}
+
+bool Library::ResetMusic() {
+    if (open_.empty()) return false;
+    const ThemeOverrides &o = set_.OverridesFor(open_);
+    if (!o.music && !o.musicVolume && !o.musicCrossfade) return false;
+    Step(0);
+    Overrides().music.reset();
+    Overrides().musicVolume.reset();
+    Overrides().musicCrossfade.reset();
     Tidy();
     return true;
 }
@@ -750,6 +1566,30 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         *field = (int)std::lround(v);
         return true;
     };
+    // A list of the rotation: installed themes, comma-separated, each once.
+    auto themeList = [this](const std::wstring &text, std::vector<std::wstring> *field) {
+        std::vector<std::wstring> ids;
+        for (size_t at = 0; at <= text.size() && !text.empty();) {
+            size_t comma = text.find(L',', at);
+            if (comma == std::wstring::npos) comma = text.size();
+            const std::wstring id = text.substr(at, comma - at);
+            at = comma + 1;
+            if (!Entry(id) || std::find(ids.begin(), ids.end(), id) != ids.end() || ids.size() >= kRotationMax) return false;
+            ids.push_back(id);
+        }
+        *field = ids;
+        return true;
+    };
+    // How a list of the rotation moves on: its trigger, its interval in minutes or its order.
+    auto rule = [](const std::wstring &what, const std::wstring &text, RotationTrigger *trigger, int *minutes,
+                   RotationOrder *order) {
+        if (what == L"trigger") return Parse(text, trigger);
+        if (what == L"order") return Parse(text, order);
+        double v = 0;
+        if (!Number(text, &v) || v != std::floor(v) || v < kRotationMinutesMin || v > kRotationMinutesMax) return false;
+        *minutes = (int)v;
+        return true;
+    };
     bool ok = false, pictures = false;
     if (key == L"clock.hours") {
         ClockHours h;
@@ -776,6 +1616,19 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         if ((ok = Parse(value, &d))) set_.otherDisplays = d;
     } else if (key == L"media") {
         ok = flag(&set_.media);
+    } else if (key == L"componentInput") {
+        ok = flag(&set_.componentInput);
+    } else if (key == L"componentNetwork") {
+        ok = flag(&set_.componentNetwork);
+    } else if (key == L"restartSignIn") {
+        ok = flag(&set_.restartSignIn);
+    } else if (key == L"keepDisplayOn") {
+        KeepDisplayOn k;
+        if ((ok = Parse(value, &k))) set_.keepDisplayOn = k;
+    } else if (key == L"passwordReturn") {
+        double v = 0;
+        if ((ok = Number(value, &v) && v == std::floor(v) && (v == 0 || (v >= kPasswordReturnMin && v <= kPasswordReturnMax))))
+            set_.passwordReturn = (int)v;
     } else if (key == L"monitorMode") {
         for (MonitorMode m : {MonitorMode::Duplicate, MonitorMode::Span, MonitorMode::PerMonitor})
             if (value == ToString(m)) set_.monitorMode = m, ok = true;
@@ -784,12 +1637,63 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = !monitor.empty() && IsTypedValueText(monitor) && (value.empty() || Entry(value));
         if (ok && value.empty()) set_.screens.erase(monitor);
         else if (ok) Used(value), set_.screens[monitor] = value;
+    } else if (key.rfind(L"favorite.", 0) == 0) {
+        // favorite.<theme>: true marks an installed theme as a favourite, false unmarks it.
+        const std::wstring id = key.substr(9);
+        auto &f = set_.favorites;
+        const auto at = std::find(f.begin(), f.end(), id);
+        bool on = false;
+        if ((ok = flag(&on) && (!on || Entry(id)) && (!on || at != f.end() || f.size() < kFavoritesMax))) {
+            if (!on && at != f.end()) f.erase(at);
+            else if (on && at == f.end()) f.push_back(id);
+        }
+    } else if (key.rfind(L"plugin.", 0) == 0) {
+        // plugin.<id>: false keeps an installed plugin's program from being started, true lets it run
+        // again (settings.h `disabled_plugins`).
+        const std::wstring id = key.substr(7);
+        auto &off = set_.disabledPlugins;
+        const auto at = std::find(off.begin(), off.end(), id);
+        bool on = true;
+        if ((ok = flag(&on) && IsPlugin(id) && (on || at != off.end() || off.size() < kDisabledPluginsMax))) {
+            if (on && at != off.end()) off.erase(at);
+            else if (!on && at == off.end()) off.push_back(id);
+        }
     } else if (key == L"tray") {
         ok = flag(&set_.tray);
     } else if (key == L"trayRecent") {
         double v = 0;
         if ((ok = Number(value, &v) && v == std::floor(v) && v >= kTrayRecentMin && v <= kTrayRecentMax))
             set_.trayRecent = (int)v;
+    } else if (key == L"render.quality") {
+        ok = Parse(value, &set_.render.quality);
+        pictures = true;
+    } else if (key == L"render.fps") {
+        ok = ParseRenderFps(value, &set_.render.fps);
+    } else if (key == L"render.fpsBattery") {
+        ok = ParseRenderFps(value, &set_.render.fpsOnBattery);
+    } else if (key == L"render.fpsSaver") {
+        ok = ParseRenderFps(value, &set_.render.fpsOnSaver);
+    } else if (key == L"render.componentFps") {
+        ok = ParseComponentFps(value, &set_.render.componentFps);
+    } else if (key == L"render.componentFpsBattery") {
+        ok = ParseComponentFps(value, &set_.render.componentFpsOnBattery);
+    } else if (key == L"render.componentFpsSaver") {
+        ok = ParseRenderFps(value, &set_.render.componentFpsOnSaver);
+    } else if (key == L"render.videoMemory") {
+        double v = 0;
+        if (value == L"auto") set_.render.videoMemory = 0, ok = true;
+        else if ((ok = Number(value, &v) && v == std::floor(v) && v >= kVideoMemoryMin && v <= kVideoMemoryMax))
+            set_.render.videoMemory = (int)v;
+    } else if (key == L"render.gpu") {
+        // `auto`, or a card's id (gpu.h); one this computer does not have is kept, as settings.ini keeps it.
+        std::wstring id = value;
+        for (wchar_t &c : id) c = (wchar_t)towlower(c);
+        if (value == L"auto") set_.render.gpu.clear(), ok = true;
+        else if ((ok = gpu::IsId(id))) set_.render.gpu = id;
+    } else if (key == L"render.particles") {
+        double v = 0;
+        if ((ok = Number(value, &v) && v == std::floor(v) && v >= kParticlesMin && v <= kParticlesMax))
+            set_.render.particles = (int)v;
     } else if (key == L"audio.enabled") {
         ok = flag(&set_.audio.enabled);
     } else if (key == L"audio.device") {
@@ -799,11 +1703,78 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
     } else if (key == L"audio.volume") {
         ok = percent(&set_.audio.volume);
     } else if (key == L"audio.video") {
-        ok = flag(&set_.audio.videoTrack.enabled);
+        ok = flag(&set_.audio.music.enabled);
     } else if (key == L"audio.videoVolume") {
-        ok = percent(&set_.audio.videoTrack.volume);
+        ok = percent(&set_.audio.music.volume);
     } else if (key == L"audio.videoYield") {
-        ok = flag(&set_.audio.videoYields);
+        ok = flag(&set_.audio.musicYields);
+    } else if (key == L"audio.greeting") {
+        ok = flag(&set_.audio.greeting.enabled);
+    } else if (key == L"audio.greetingVolume") {
+        ok = percent(&set_.audio.greeting.volume);
+    } else if (key == L"audio.components") {
+        ok = flag(&set_.audio.components.enabled);
+    } else if (key == L"audio.componentsVolume") {
+        ok = percent(&set_.audio.components.volume);
+    } else if (key == L"rotation.on") {
+        // Off: what the list had got to stays on the logon screen. On again while a theme no list
+        // holds is in use: the list in force takes over at once, from the theme it had got to.
+        const std::wstring shown = rotation::Shown(set_, rotation_);
+        if ((ok = flag(&set_.rotation)) && !set_.rotation && Entry(shown)) set_.theme = shown;
+        if (ok && set_.rotation && !rotation::Holds(set_, set_.theme)) {
+            const rotation::Lists lists = rotation::Playable(set_, [&](const std::wstring &id) { return Entry(id) != nullptr; });
+            const size_t n = rotation::InForce(set_, rotation::ClockNow().local);
+            const std::vector<std::wstring> &list = n < lists.size() && !lists[n].empty() ? lists[n] : lists[0];
+            if (!list.empty())
+                set_.theme = std::find(list.begin(), list.end(), rotation_.current) != list.end() ? rotation_.current : list.front();
+        }
+    } else if (key == L"rotation.periods") {
+        ok = flag(&set_.rotationPeriodsOn);
+    } else if (key == L"rotation.themes") {
+        ok = themeList(value, &set_.rotationThemes);
+    } else if (key == L"rotation.trigger") {
+        ok = rule(L"trigger", value, &set_.rotationTrigger, &set_.rotationMinutes, &set_.rotationOrder);
+    } else if (key == L"rotation.minutes") {
+        ok = rule(L"minutes", value, &set_.rotationTrigger, &set_.rotationMinutes, &set_.rotationOrder);
+    } else if (key == L"rotation.order") {
+        ok = rule(L"order", value, &set_.rotationTrigger, &set_.rotationMinutes, &set_.rotationOrder);
+    } else if (key == L"rotation.period.add") {
+        // A new period at the end, with its time (HH:MM-HH:MM) and no themes yet: it holds no time
+        // until it has some.
+        RotationPeriod p;
+        if ((ok = set_.rotationPeriods.size() < kRotationPeriodMax && ParsePeriodTime(value, &p.start, &p.end)))
+            set_.rotationPeriods.push_back(p);
+    } else if (key.rfind(L"rotation.period.", 0) == 0) {
+        // rotation.period.<n>.<field>, n from 1 as in settings.ini.
+        const std::wstring rest = key.substr(16);
+        const size_t dot = rest.find(L'.');
+        double n = 0;
+        if (dot == std::wstring::npos || !Number(rest.substr(0, dot), &n) || n != std::floor(n) || n < 1 ||
+            n > (double)set_.rotationPeriods.size())
+            return false;
+        const size_t i = (size_t)n - 1;
+        RotationPeriod &p = set_.rotationPeriods[i];
+        const std::wstring field = rest.substr(dot + 1);
+        if (field == L"time") {
+            ok = ParsePeriodTime(value, &p.start, &p.end);
+        } else if (field == L"days") {
+            ok = ParsePeriodDays(value, &p.days);
+        } else if (field == L"themes") {
+            ok = themeList(value, &p.themes);
+        } else if (field == L"trigger" || field == L"minutes" || field == L"order") {
+            ok = rule(field, value, &p.trigger, &p.minutes, &p.order);
+        } else if (field == L"remove") {
+            set_.rotationPeriods.erase(set_.rotationPeriods.begin() + (ptrdiff_t)i);
+            ok = true;
+        } else if (field == L"move") {
+            // To another place in the order, counted as after the move; the first listed holds.
+            double to = 0;
+            if ((ok = Number(value, &to) && to == std::floor(to) && to >= 1 && to <= (double)set_.rotationPeriods.size())) {
+                const RotationPeriod moving = p;
+                set_.rotationPeriods.erase(set_.rotationPeriods.begin() + (ptrdiff_t)i);
+                set_.rotationPeriods.insert(set_.rotationPeriods.begin() + (ptrdiff_t)to - 1, moving);
+            }
+        }
     }
     if (ok && pictures) sharedVersion_ = ++version_;
     return ok;
@@ -817,6 +1788,25 @@ const WallpaperInfo *Library::Wallpaper(const std::wstring &id) const {
     return nullptr;
 }
 
+// An installed plugin's manifest, as its plugin.xml says. False when it cannot be read.
+static bool PluginManifest(const WallpaperInfo &w, plugin::Manifest *m) {
+    std::vector<uint8_t> raw;
+    std::wstring why;
+    return !w.pluginPath.empty() && secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes) &&
+           plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), m, &why);
+}
+
+// A plugin's name in the window's language, as its plugin.xml gives it; wallpaper.ini keeps one name
+// only, which is what is shown when the manifest cannot be read.
+static std::wstring PluginName(const WallpaperInfo &w) {
+    plugin::Manifest m;
+    if (PluginManifest(w, &m)) {
+        const std::wstring name = m.Name(i18n::Tag(i18n::Current()));
+        if (!name.empty()) return name;
+    }
+    return w.name;
+}
+
 std::wstring Library::WallpaperName(const std::wstring &ref) const {
     if (ref == kDefaultWallpaper) return i18n::Tr("wallpaper.default");
     if (ref == kNoWallpaper) return i18n::Tr("wallpaper.none");
@@ -824,6 +1814,10 @@ std::wstring Library::WallpaperName(const std::wstring &ref) const {
     if (!w) return i18n::Tr("wallpaper.missing");
     // The bundled wallpaper's name is AnimeLogon's own, so it follows the window's language.
     if (ref == kBundledWallpaper) return i18n::Tr("wallpaper.bundled");
+    if (w->kind == WallpaperKind::Plugin) {
+        const std::wstring name = PluginName(*w);
+        if (!name.empty()) return name;
+    }
     return !w->name.empty() ? w->name : !w->sourceName.empty() ? w->sourceName : ref;
 }
 
@@ -835,8 +1829,11 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     if (!w) return Tr("wallpaper.meta.missing");
     const std::wstring size = Format(L"%d×%d", w->width, w->height);
     if (w->kind == WallpaperKind::Image) return Tr("wallpaper.meta.image", {{L"size", size}});
+    if (w->kind == WallpaperKind::Plugin) return Tr("wallpaper.meta.plugin", {{L"version", w->pluginVersion}});
+    if (w->kind == WallpaperKind::Web) return Tr("wallpaper.meta.web", {{L"size", size}});
     if (w->kind == WallpaperKind::Scene)
-        return Tr("wallpaper.meta.scene", {{L"size", size}}) + (w->sceneFps == 0 ? Tr("wallpaper.meta.still") : L"") +
+        return Tr("wallpaper.meta.scene", {{L"size", size}}) +
+               (w->sceneLegacy ? Tr("wallpaper.meta.legacy") : w->sceneFps == 0 ? Tr("wallpaper.meta.still") : L"") +
                (w->hasAudio ? Tr("wallpaper.meta.audio") : L"");
     const double fps = w->frameRateDen ? (double)w->frameRateNum / w->frameRateDen : 0.0;
     const long long seconds = (w->durationMs + 500) / 1000;
@@ -850,13 +1847,18 @@ static const wchar_t *WallpaperKindName(const Library &library, const std::wstri
     if (ref == kDefaultWallpaper) return L"builtin";
     if (ref == kNoWallpaper) return L"none";
     for (const WallpaperInfo &w : library.wallpapers())
-        if (w.id == ref) return w.kind == WallpaperKind::Scene ? L"scene" : w.kind == WallpaperKind::Image ? L"image" : L"video";
+        if (w.id == ref)
+            return w.kind == WallpaperKind::Scene    ? L"scene"
+                   : w.kind == WallpaperKind::Image  ? L"image"
+                   : w.kind == WallpaperKind::Plugin ? L"plugin"
+                   : w.kind == WallpaperKind::Web    ? L"web"
+                                                     : L"video";
     return L"missing";
 }
 
 std::wstring Library::InstanceLabel(const theme::Theme &edited, const theme::Instance &i) const {
     skin::Skin skin;
-    std::wstring name = LoadSkin(i.ref, &skin) ? i18n::Label(skin.name) : i18n::Tr("component.missing");
+    std::wstring name = LoadSkin(i.ref, &skin) ? Said(skin, skin.name) : i18n::Tr("component.missing");
     if (name.empty()) name = i18n::Tr("component.unnamed");
     size_t peers = 0, index = 0;
     for (const theme::Instance &other : edited.components) {
@@ -869,6 +1871,48 @@ std::wstring Library::InstanceLabel(const theme::Theme &edited, const theme::Ins
 
 void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"current", Current());
+    // The font files the library keeps, which a font setting names by their id (files.h), each with
+    // the themes that show it. They come with a theme package as well as one at a time and go when
+    // the user removes them, so they are listed afresh each time.
+    const std::map<std::wstring, std::vector<std::wstring>> users = FileUsers();
+    w.Key(L"fontFiles").BeginArray();
+    for (const files::File &f : stores_.Fonts()) {
+        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name);
+        w.Member(L"format", f.format).Member(L"bytes", (double)f.bytes);
+        w.Key(L"users").BeginArray();
+        if (const auto it = users.find(f.id); it != users.end())
+            for (const std::wstring &theme : it->second) w.String(theme);
+        w.EndArray().EndObject();
+    }
+    w.EndArray();
+    // The installed plugins (plugin.h), each the wallpaper of its own id, for the settings page's list:
+    // what each says of itself (none of it verified), when it was installed, the theme that is bound
+    // to it (PluginOf), whether it is turned off, and how its program last ended on the logon screen
+    // when that was this version.
+    const std::map<std::wstring, plugin::Run> runs = stores_.PluginRuns();
+    w.Key(L"plugins").BeginArray();
+    for (const WallpaperInfo &info : wallpapers_)
+        if (info.kind == WallpaperKind::Plugin) {
+            plugin::Manifest m;
+            const bool read = PluginManifest(info, &m);
+            w.BeginObject().Member(L"id", info.id).Member(L"name", WallpaperName(info.id)).Member(L"version", info.pluginVersion);
+            w.Member(L"author", read ? m.author : std::wstring()).Member(L"installed", info.importedAt);
+            w.Key(L"bytes").Number((double)info.bytes);
+            w.Key(L"themes").BeginArray();
+            for (const ThemeEntry &e : themes_)
+                if (PluginOf(e.id) == info.id) w.String(e.id);
+            w.EndArray();
+            const auto &off = set_.disabledPlugins;
+            w.Member(L"disabled", std::find(off.begin(), off.end(), info.id) != off.end());
+            const auto run = runs.find(info.id);
+            if (run != runs.end() && run->second.version == info.pluginVersion) {
+                const plugin::Run &r = run->second;
+                w.Key(L"run").BeginObject().Member(L"when", r.when).Member(L"how", r.how).Member(L"what", r.what);
+                w.Member(L"failures", r.failures).EndObject();
+            }
+            w.EndObject();
+        }
+    w.EndArray();
 
     w.Key(L"settings").BeginObject();
     w.Member(L"theme", set_.theme).Member(L"monitorMode", ToString(set_.monitorMode));
@@ -877,16 +1921,81 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
-    w.Member(L"media", set_.media);
+    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"componentNetwork", set_.componentNetwork).Member(L"restartSignIn", set_.restartSignIn);
+    w.Member(L"keepDisplayOn", ToString(set_.keepDisplayOn)).Member(L"passwordReturn", set_.passwordReturn);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
+    // The favourites that are installed, in the order they were marked.
+    w.Key(L"favorites").BeginArray();
+    for (const std::wstring &id : set_.favorites)
+        if (Entry(id)) w.String(id);
+    w.EndArray();
+    // How the wallpaper and the components are drawn: frame rates as settings.ini writes them, the
+    // wallpaper's then the components', video memory in MB (0 for auto), and the graphics card (`auto`
+    // or its id, gpu.h).
+    w.Key(L"render").BeginObject();
+    w.Member(L"quality", ToString(set_.render.quality)).Member(L"fps", RenderFpsText(set_.render.fps));
+    w.Member(L"fpsBattery", RenderFpsText(set_.render.fpsOnBattery)).Member(L"fpsSaver", RenderFpsText(set_.render.fpsOnSaver));
+    w.Member(L"componentFps", RenderFpsText(set_.render.componentFps));
+    w.Member(L"componentFpsBattery", RenderFpsText(set_.render.componentFpsOnBattery));
+    w.Member(L"componentFpsSaver", RenderFpsText(set_.render.componentFpsOnSaver));
+    w.Member(L"videoMemory", set_.render.videoMemory).Member(L"particles", set_.render.particles);
+    w.Member(L"gpu", set_.render.gpu.empty() ? std::wstring(L"auto") : set_.render.gpu);
+    w.EndObject();
+    w.Key(L"rotation").BeginObject();
+    w.Member(L"on", set_.rotation).Member(L"trigger", ToString(set_.rotationTrigger));
+    w.Member(L"minutes", set_.rotationMinutes).Member(L"order", ToString(set_.rotationOrder));
+    w.Member(L"periodsOn", set_.rotationPeriodsOn);
+    const rotation::Lists lists = rotation::Playable(set_, [&](const std::wstring &id) { return Entry(id) != nullptr; });
+    w.Key(L"themes").BeginArray();
+    for (const std::wstring &id : lists[0]) w.String(id);
+    w.EndArray();
+    // The themes that come after the one in use within the list in force, in their order, as far as
+    // it is known.
+    w.Key(L"upcoming").BeginArray();
+    for (const std::wstring &id : rotation::Upcoming(set_, lists, rotation_)) w.String(id);
+    w.EndArray();
+    // When it moves on next by its interval, in milliseconds since 1970 (UTC), or 0 when it is not
+    // counting time.
+    constexpr uint64_t kEpoch = 116444736000000000ull;
+    auto ms = [](uint64_t ticks) { return ticks > kEpoch ? (double)((ticks - kEpoch) / 10000) : 0.0; };
+    w.Key(L"next").Number(ms(rotation::NextAt(set_, rotation_)));
+    // The time periods, each with its own list (installed themes only) and the way it moves on.
+    w.Key(L"periods").BeginArray();
+    for (size_t i = 0; i < set_.rotationPeriods.size(); ++i) {
+        const RotationPeriod &p = set_.rotationPeriods[i];
+        const std::wstring time = PeriodTimeText(p.start, p.end);
+        w.BeginObject();
+        w.Member(L"start", time.substr(0, 5)).Member(L"end", time.substr(6)).Member(L"days", (int)p.days);
+        w.Key(L"themes").BeginArray();
+        for (const std::wstring &id : lists[i + 1]) w.String(id);
+        w.EndArray();
+        w.Member(L"trigger", ToString(p.trigger)).Member(L"minutes", p.minutes).Member(L"order", ToString(p.order));
+        w.EndObject();
+    }
+    w.EndArray();
+    // Which list holds the time now (0 the main list, n the n-th period), and the next change: when,
+    // which list then, and the theme it brings when that is known.
+    const rotation::Clock clock = rotation::ClockNow();
+    w.Member(L"active", (int)rotation::InForce(set_, clock.local));
+    size_t then = 0;
+    const uint64_t change = rotation::NextChange(set_, clock.local, &then);
+    w.Key(L"change").BeginObject();
+    w.Key(L"at").Number(change ? ms(change - (clock.local - clock.utc)) : 0.0);
+    w.Member(L"list", (int)then);
+    const std::wstring brings = change ? rotation::NextIn(set_, lists, rotation_, then) : std::wstring();
+    w.Member(L"theme", brings.empty() && change && lists[then].empty() ? set_.theme : brings);
+    w.EndObject();
+    w.EndObject();
     w.Key(L"clock").BeginObject();
     w.Member(L"hours", ToString(set_.clock.hours)).Member(L"ampm", set_.clock.ampm);
     w.Member(L"date", ToString(set_.clock.date)).Member(L"language", set_.clock.locale);
     w.EndObject();
     w.Key(L"audio").BeginObject();
     w.Member(L"enabled", set_.audio.enabled).Member(L"device", set_.audio.device).Member(L"volume", set_.audio.volume);
-    w.Member(L"video", set_.audio.videoTrack.enabled).Member(L"videoVolume", set_.audio.videoTrack.volume);
-    w.Member(L"videoYield", set_.audio.videoYields);
+    w.Member(L"video", set_.audio.music.enabled).Member(L"videoVolume", set_.audio.music.volume);
+    w.Member(L"videoYield", set_.audio.musicYields);
+    w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
+    w.Member(L"components", set_.audio.components.enabled).Member(L"componentsVolume", set_.audio.components.volume);
     w.EndObject();
     w.EndObject();
 
@@ -904,10 +2013,29 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
+        w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
+        w.Member(L"plugin", !PluginOf(e.id).empty());
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
+        w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
         const auto *wallpaper=Wallpaper(edited.wallpaper);
-        w.Member(L"sceneStatic",wallpaper && wallpaper->kind == WallpaperKind::Scene && wallpaper->sceneFps == 0);
+        const bool tooSlow = wallpaper && wallpaper->sceneFps == 0 && set_.render.quality == RenderQuality::Auto;
+        w.Member(L"sceneStatic",wallpaper && wallpaper->kind == WallpaperKind::Scene && (tooSlow || wallpaper->sceneLegacy));
+        // A web wallpaper the theme lets take clicks on the logon screen.
+        w.Member(L"interactive", wallpaper && wallpaper->kind == WallpaperKind::Web &&
+                                     set_.OverridesFor(e.id).wallpaperInteractive.value_or(false));
+        // Its music, for the lock-screen preview to play as the logon screen does: a library file, or
+        // a video wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings'
+        // volumes, the preview's own switch standing in for Play sound. A page's or a plugin's sound
+        // is their own, which the preview plays through them.
+        {
+            const music::Music m = Music(e.id);
+            AudioSettings heard = set_.audio;
+            heard.enabled = true;
+            const bool track = m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Video;
+            w.Member(L"music", m.source == music::Source::File ? m.file : track ? L"video:" + edited.wallpaper : std::wstring());
+            w.Key(L"musicGain").Number((double)MusicGain(heard, m.volume));
+        }
         w.Member(L"summary", summary.empty() ? i18n::Tr("theme.summary.none") : summary);
         w.Member(L"modifications", Modifications(e.id)).Key(L"revision").Int(Revision(e.id));
         w.EndObject();
@@ -920,15 +2048,40 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"meta", WallpaperMeta(ref)).EndObject();
     };
     wallpaper(kDefaultWallpaper);
+    // A plugin is its own theme's wallpaper alone, so it is not offered to choose.
     for (const WallpaperInfo &info : wallpapers_)
-        if (!info.builtIn) wallpaper(info.id);
+        if (!info.builtIn && info.kind != WallpaperKind::Plugin) wallpaper(info.id);
     wallpaper(kNoWallpaper);
     w.EndArray();
 
+    // The component library's entries: where each came from, which themes show it, and what it can
+    // do beyond showing things (the same lines the confirmation before installing lists).
     w.Key(L"components").BeginArray();
     for (const ComponentEntry &c : components_) {
-        w.BeginObject().Member(L"id", c.id).Member(L"name", c.builtIn ? i18n::Label(c.name) : c.name).Member(L"author", c.author);
-        w.Member(L"builtIn", c.builtIn).EndObject();
+        // Its name and what it is in the app's language: from its own tables, AnimeLogon's words else.
+        w.BeginObject().Member(L"id", c.id).Member(L"name", ComponentName(c)).Member(L"author", c.author);
+        w.Member(L"description", c.format2 ? alc::InterfaceText(*c.format2, c.format2->description) : L"");
+        w.Member(L"builtIn", c.builtIn).Member(L"category", c.category).Member(L"preview", !c.preview.empty());
+        // Its place in the default order: a built-in component's rank, -1 for the rest.
+        w.Key(L"rank").Int(DefaultLibraryRank(c.id));
+        // A FILETIME as JavaScript's milliseconds since 1970.
+        w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
+        const std::wstring by = BroughtBy(c.id);
+        const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
+        const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
+        w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        w.Key(L"users").BeginArray();
+        for (const std::wstring &t : ComponentUsers(c.id)) w.String(t);
+        w.EndArray();
+        w.Key(L"capabilities").BeginArray();
+        if (!c.builtIn && c.format2)
+            for (const alc::Capability &cap : alc::CapabilitiesOf(*c.format2, [&c](const std::wstring &t) { return alc::InterfaceText(*c.format2, t); })) {
+                w.BeginObject().Member(L"id", FromUtf8(cap.id)).Key(L"details").BeginArray();
+                for (const std::wstring &d : cap.details) w.String(d);
+                w.EndArray().EndObject();
+            }
+        w.EndArray();
+        w.EndObject();
     }
     w.EndArray();
 }
@@ -951,40 +2104,238 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
-    scene::Document doc;
+    // A scene or web wallpaper the logon screen stopped after it failed there: how many locks in a row,
+    // the last one's time and reason. At wallhealth::kMaxFailures it shows only its still picture
+    // until it is tried again (--retry-wallpaper) or another wallpaper takes its place.
+    if (wp && (wp->kind == WallpaperKind::Web || wp->kind == WallpaperKind::Scene)) {
+        const std::map<std::wstring, wallhealth::Entry> health = stores_.WallpaperHealth();
+        if (const auto it = health.find(wp->id); it != health.end() && it->second.failures > 0) {
+            w.Key(L"health").BeginObject().Member(L"failures", it->second.failures).Member(L"stopped", it->second.failures >= wallhealth::kMaxFailures);
+            w.Member(L"when", it->second.when).Member(L"why", it->second.why).EndObject();
+        }
+    }
+    // Its own size in pixels, which the page places it by (the focal point's marker).
+    w.Member(L"width", wp ? wp->width : 0).Member(L"height", wp ? wp->height : 0);
+    scenegraph::Document doc;
     if (LoadScene(open_,&doc)) {
         w.Key(L"scene").BeginObject().Member(L"id",L"wallpaper").Member(L"label",i18n::Tr("inspector.wallpaper"));
-        w.Member(L"static",wp && wp->sceneFps == 0);
-        w.Member(L"panels",(int)doc.layers.size());
+        w.Member(L"static",wp && wp->sceneFps == 0 && set_.render.quality == RenderQuality::Auto);
+        w.Member(L"panels",0);
         w.Key(L"settings").BeginArray();
-        for (const auto &s : doc.controls.settings) {
-            w.BeginObject().Member(L"id",s.id).Member(L"kind",KindName(s.kind)).Member(L"label",i18n::Label(s.label));
-            w.Member(L"detail",i18n::Label(s.detail)).Member(L"value",scene::Effective(doc,o.wallpaperValues,s.id));
+        for (const auto &setting : doc.settings) {
+            // A picture setting's value is the scene's own picture (its default) or a picture wallpaper's id.
+            const skin::Setting &s = setting.base;
+            w.BeginObject().Member(L"id",s.id).Member(L"kind",setting.image ? L"image" : KindName(s.kind)).Member(L"label",i18n::Label(s.label));
+            w.Member(L"detail",i18n::Label(s.detail)).Member(L"value",scenegraph::ValueOf(doc,o.wallpaperValues,s.id));
             w.Member(L"modified",o.wallpaperValues.count(s.id)>0).Member(L"min",s.min).Member(L"max",s.max).Member(L"step",s.step);
-            WriteOptions(w,s.options); w.EndObject();
+            w.Member(L"group",i18n::Label(setting.group)).Member(L"shown",scenegraph::Shown(doc,o.wallpaperValues,setting));
+            if (!setting.image) {
+                WriteOptions(w,s.options);
+            } else {
+                // The scene's own picture, then the library's picture wallpapers.
+                w.Key(L"options").BeginArray();
+                w.BeginObject().Member(L"value",s.fallback).Member(L"label",i18n::Tr("inspector.scene_picture.own")).EndObject();
+                for (const WallpaperInfo &info : wallpapers_)
+                    if (info.kind == WallpaperKind::Image) w.BeginObject().Member(L"value",info.id).Member(L"label",WallpaperName(info.id)).EndObject();
+                w.EndArray();
+            }
+            w.EndObject();
         }
+        // Format 2 has no per-layer adjustments: everything a user changes is a setting.
         w.EndArray().Key(L"parts").BeginArray();
-        for (const auto &p : scene::Parts(doc)) {
-            bool modified = false; for (const auto &a : p.adjustments) modified |= o.wallpaperValues.count(a.key)>0;
-            w.BeginObject().Member(L"key",p.key).Member(L"label",i18n::Label(p.label)).Member(L"modified",modified);
-            w.Key(L"adjustments").BeginArray();
-            for (const auto &a : p.adjustments) {
-                w.BeginObject().Member(L"key",a.key).Member(L"label",i18n::Label(a.label)).Member(L"detail",i18n::Label(a.detail));
-                w.Member(L"control",ControlName(a.control)).Member(L"min",a.min).Member(L"max",a.max).Member(L"step",a.step);
-                w.Member(L"value",scene::Effective(doc,o.wallpaperValues,a.key)).Member(L"modified",o.wallpaperValues.count(a.key)>0);
-                WriteOptions(w,a.options); w.EndObject();
+        w.EndArray().EndObject();
+    } else if (plugin::Manifest m; LoadPlugin(open_, &m)) {
+        // A plugin's settings (plugin.h) as a scene's are shown, in the window's language.
+        const std::wstring lang = i18n::Tag(i18n::Current());
+        const skin::Values &given = o.wallpaperValues;
+        const auto migrated = plugin::Migrated(m, given);
+        w.Key(L"scene").BeginObject().Member(L"id", L"wallpaper").Member(L"label", i18n::Tr("inspector.wallpaper"));
+        w.Member(L"static", false).Member(L"panels", 0).Member(L"plugin", true);
+        w.Key(L"settings").BeginArray();
+        for (const plugin::Setting &setting : m.settings) {
+            const skin::Setting &s = setting.base;
+            const plugin::Text text = plugin::TextOf(setting, lang);
+            const std::wstring value = plugin::ValueOf(m, given, s.id);
+            // A font file setting shows as a font that only the library's font files can be; a sound
+            // as the file chosen, or the plugin's own.
+            const wchar_t *kind = setting.file == L"audio" ? L"sound" : setting.file == L"font" ? L"font" : KindName(s.kind);
+            w.BeginObject().Member(L"id", s.id).Member(L"kind", kind).Member(L"label", text.label).Member(L"detail", text.detail);
+            w.Member(L"value", value).Member(L"modified", migrated.count(s.id) > 0);
+            w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
+            w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
+            if (!setting.file.empty()) w.Member(L"files", true);
+            // Its picture, which the page asks the window for (host.cpp plugin-image/).
+            if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);
+            if (setting.file == L"audio" && !value.empty()) {
+                files::File f;
+                const bool there = stores_.LoadFile(value, &f);
+                w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+            }
+            w.Key(L"options").BeginArray();
+            for (const skin::Option &option : s.options)
+                w.BeginObject().Member(L"value", option.value).Member(L"label", plugin::OptionOf(setting, option, lang)).EndObject();
+            w.EndArray().EndObject();
+        }
+        // Its part instances (plugin.h Instance), each on its page, moved and sized on the stage as a
+        // panel is: their placement as a panel's adjustments, empty while the plugin places the
+        // instance itself; their own settings; and the parts there is room to add another of.
+        w.EndArray().Key(L"parts").BeginArray();
+        const std::vector<plugin::Instance> instances = plugin::Instances(m, given);
+        for (const plugin::Instance &in : instances) {
+            const plugin::Part &part = *in.part;
+            const bool placed = plugin::Placed(m, given, in.id);
+            // Named by its part and, where it has one, the value of its unique choice: which character.
+            std::wstring label = plugin::LabelOf(part, lang);
+            for (const plugin::Setting &s : part.settings)
+                if (s.unique)
+                    for (const skin::Option &option : s.base.options)
+                        if (option.value == in.values.at(s.base.id)) label += L" \u00b7 " + plugin::OptionOf(s, option, lang);
+            w.BeginObject().Member(L"key", in.id).Member(L"label", label).Member(L"modified", placed);
+            w.Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").Member(L"aspect", part.aspect);
+            w.Member(L"auto", !placed).Member(L"removable", in.added);
+            w.Key(L"settings").BeginArray();
+            for (const plugin::Setting &setting : part.settings) {
+                const skin::Setting &s = setting.base;
+                const plugin::Text text = plugin::TextOf(setting, lang);
+                const std::wstring key = in.id + L"." + s.id;
+                w.BeginObject().Member(L"id", key).Member(L"kind", KindName(s.kind)).Member(L"label", text.label).Member(L"detail", text.detail);
+                w.Member(L"value", in.values.at(s.id)).Member(L"modified", given.count(key) > 0 && !in.added);
+                w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step).Member(L"group", L"").Member(L"shown", true);
+                w.Key(L"options").BeginArray();
+                for (const skin::Option &option : s.options)
+                    w.BeginObject().Member(L"value", option.value).Member(L"label", plugin::OptionOf(setting, option, lang)).EndObject();
+                w.EndArray().EndObject();
+            }
+            w.EndArray().Key(L"adjustments").BeginArray();
+            auto value = [&](const wchar_t *what) {
+                const auto it = given.find(in.id + L"." + what);
+                return placed && it != given.end() ? it->second : std::wstring();
+            };
+            w.BeginObject().Member(L"key", in.id + L".anchor").Member(L"label", i18n::Tr("inspector.part.anchor"));
+            w.Member(L"detail", L"").Member(L"control", L"choice").Member(L"min", 0.0).Member(L"max", 0.0).Member(L"step", 0.0);
+            w.Member(L"value", value(L"anchor")).Member(L"modified", placed).Key(L"options").BeginArray();
+            for (const wchar_t *a : plugin::kAnchors) w.BeginObject().Member(L"value", a).Member(L"label", a).EndObject();
+            w.EndArray().EndObject();
+            const struct {
+                const wchar_t *what;
+                const char *label;
+                double min, max, step;
+            } numbers[] = {{L"offset-x", "inspector.part.offset_x", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
+                           {L"offset-y", "inspector.part.offset_y", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
+                           {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.5}};
+            for (const auto &n : numbers) {
+                w.BeginObject().Member(L"key", in.id + L"." + n.what).Member(L"label", i18n::Tr(n.label)).Member(L"detail", L"");
+                w.Member(L"control", L"slider").Member(L"min", n.min).Member(L"max", n.max).Member(L"step", n.step);
+                w.Member(L"value", value(n.what)).Member(L"modified", placed).Key(L"options").BeginArray().EndArray().EndObject();
             }
             w.EndArray().EndObject();
         }
+        w.EndArray().Key(L"addable").BeginArray();
+        for (const plugin::Part &part : m.parts)
+            if (plugin::NextInstance(m, given, part.id, nullptr, nullptr))
+                w.BeginObject().Member(L"part", part.id).Member(L"label", plugin::LabelOf(part, lang))
+                    .Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").EndObject();
+        w.EndArray().EndObject();
+    } else if (websettings::Document d; LoadWeb(open_, &d)) {
+        // A web wallpaper's settings (websettings.h) as a scene's are shown, in the window's language:
+        // a switch as on or off, a note as words with nothing to set. And whether its theme lets it
+        // take clicks on the logon screen.
+        namespace ws = websettings;
+        const i18n::Lang lang = i18n::Current();
+        const skin::Values &given = o.wallpaperValues;
+        w.Key(L"scene").BeginObject().Member(L"id", L"wallpaper").Member(L"label", i18n::Tr("inspector.wallpaper"));
+        w.Member(L"static", false).Member(L"panels", 0).Member(L"web", true);
+        w.Member(L"interactive", o.wallpaperInteractive.value_or(false));
+        // Whether its still is one the person chose from the preview, not the page's first frame.
+        w.Member(L"chosenStill", o.still.has_value());
+        w.Key(L"settings").BeginArray();
+        for (size_t k = 0; k < d.settings.size(); ++k) {
+            const ws::Setting &s = d.settings[k];
+            const std::wstring label = s.label.In(lang);
+            const std::wstring value = ws::ValueOf(s, given);
+            const wchar_t *kind = s.kind == ws::Kind::Toggle   ? L"toggle"
+                                  : s.kind == ws::Kind::Number ? L"number"
+                                  : s.kind == ws::Kind::Color  ? L"color"
+                                  : s.kind == ws::Kind::Text   ? L"text"
+                                  : s.kind == ws::Kind::Note   ? L"note"
+                                  : s.kind == ws::Kind::File   ? L"file"
+                                                               : L"choice";
+            const double step = s.step > 0 ? s.step : std::pow(10.0, -s.precision);
+            w.BeginObject().Member(L"id", s.kind == ws::Kind::Note ? L"note." + std::to_wstring(k) : s.id).Member(L"kind", kind);
+            w.Member(L"label", label.empty() ? s.name : label).Member(L"detail", L"");
+            w.Member(L"value", s.kind == ws::Kind::Toggle ? (value == L"true" ? L"on" : L"off") : value);
+            w.Member(L"modified", !s.id.empty() && given.count(s.id) > 0);
+            w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", step);
+            w.Member(L"group", s.group >= 0 && (size_t)s.group < d.groups.size() ? d.groups[(size_t)s.group].label.In(lang) : L"");
+            w.Member(L"shown", ws::Shown(d, given, s));
+            // A file setting: what it takes, and the file chosen by its name, or missing.
+            if (s.kind == ws::Kind::File) {
+                w.Member(L"accept", s.accept);
+                if (files::File f; !value.empty()) {
+                    const bool there = stores_.LoadMedia(value, &f) || stores_.LoadFile(value, &f);
+                    w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+                }
+            }
+            w.Key(L"options").BeginArray();
+            for (const ws::Option &option : s.options) {
+                const std::wstring shown = option.label.In(lang);
+                w.BeginObject().Member(L"value", option.value).Member(L"label", shown.empty() ? option.value : shown).EndObject();
+            }
+            w.EndArray().EndObject();
+        }
+        w.EndArray().Key(L"parts").BeginArray();
         w.EndArray().EndObject();
     }
     w.EndObject();
+    // The greeting played at the desktop: what it is now, what the scene suggests, and the scene's
+    // sounds it does not play yet, which the page offers to add.
+    {
+        const greeting::Greeting g = Greeting(open_);
+        auto sound = [&](const greeting::Sound &s) {
+            w.BeginObject().Member(L"ref", s.ref).Member(L"label", s.label).Member(L"seconds", std::round(s.seconds * 10.0) / 10.0);
+            w.Member(L"scene", s.scene).EndObject();
+        };
+        w.Key(L"greeting").BeginObject();
+        w.Member(L"on", g.on).Member(L"onModified", o.greeting.has_value());
+        w.Member(L"volume", Percents(g.volume)).Member(L"ownVolume", Percents(g.ownVolume)).Member(L"volumeModified", o.greetingVolume.has_value());
+        w.Member(L"soundsModified", o.greetingSounds.has_value()).Member(L"suggested", !g.ownSounds.empty());
+        w.Key(L"sounds").BeginArray();
+        for (const greeting::Sound &s : g.sounds) sound(s);
+        w.EndArray().Key(L"offered").BeginArray();
+        for (const greeting::Sound &s : g.offered)
+            if (std::none_of(g.sounds.begin(), g.sounds.end(), [&](const greeting::Sound &x) { return x.ref == s.ref; })) sound(s);
+        w.EndArray().EndObject();
+    }
+    // The background music: what plays now and why, what the theme itself gives, and whether the
+    // wallpaper has a sound track to offer.
+    {
+        const music::Music m = Music(open_);
+        auto source = [](music::Source s) {
+            return s == music::Source::File ? L"file" : s == music::Source::Video ? L"video" : L"none";
+        };
+        w.Key(L"music").BeginObject();
+        w.Member(L"source", source(m.source)).Member(L"chosen", m.chosen).Member(L"modified", o.music.has_value());
+        w.Member(L"file", m.file).Member(L"label", m.label).Member(L"seconds", std::round(m.seconds * 10.0) / 10.0);
+        w.Member(L"own", m.own).Member(L"ownLabel", m.ownLabel).Member(L"ownSeconds", std::round(m.ownSeconds * 10.0) / 10.0);
+        w.Member(L"volume", Percents(m.volume)).Member(L"ownVolume", Percents(m.ownVolume));
+        w.Member(L"volumeModified", o.musicVolume.has_value());
+        w.Member(L"crossfade", Tenths(m.crossfade)).Member(L"ownCrossfade", Tenths(m.ownCrossfade));
+        w.Member(L"crossfadeModified", o.musicCrossfade.has_value());
+        w.Member(L"videoHasSound", m.videoHasSound).Member(L"video", m.videoHasSound ? edited.wallpaper : L"");
+        w.EndObject();
+    }
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
+    w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
+    w.Member(L"focusModified", o.focus.has_value());
+    w.Key(L"ownFocus").BeginArray().Number(Thousandths(own.focus.x)).Number(Thousandths(own.focus.y)).EndArray();
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));
+    w.Member(L"plugin", !PluginOf(open_).empty());
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());
     w.Member(L"ownBrightness", Percents(own.brightness));
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));
+    w.Member(L"crossfade", Tenths(edited.crossfade)).Member(L"crossfadeModified", o.crossfade.has_value());
+    w.Member(L"ownCrossfade", Tenths(own.crossfade));
     w.Member(L"wake", ToString(edited.wake)).Member(L"wakeModified", o.wake.has_value());
     w.Member(L"wakeSeconds", (double)edited.wakeSeconds).Member(L"wakeSecondsModified", o.wakeSeconds.has_value());
     w.Member(L"ownWake", ToString(own.wake)).Member(L"ownWakeSeconds", (double)own.wakeSeconds);
@@ -995,13 +2346,26 @@ void Library::WriteOpen(json::Writer &w) const {
         skin::Skin skin;
         const bool loaded = LoadSkin(i.ref, &skin);
         const auto io = o.instances.find(i.id);
-        const skin::Values none;
-        const skin::Values &mine = io != o.instances.end() ? io->second.values : none;
+        // What the person set, a built-in component's old keys read as its keys now (Migrated).
+        const skin::Values mine = io != o.instances.end() ? Migrated(i.ref, io->second.values) : skin::Values{};
+        // Of those, the values the component does not take: kept under keys it no longer has (1.0's
+        // built-in components had keys theirs now do not), or out of its range now, they change nothing
+        // (ResolveTheme leaves them out). They do not make it modified, and resetting it takes them away
+        // (the page adds them to the keys it clears).
+        std::vector<std::wstring> stale;
+        if (loaded)
+            for (const auto &[key, value] : mine)
+                if (!skin::Accepts(skin, key, value)) stale.push_back(key);
         w.BeginObject();
         w.Member(L"id", i.id).Member(L"ref", i.ref).Member(L"label", InstanceLabel(edited, i));
         w.Member(L"base", own.Find(i.id) != nullptr).Member(L"visible", i.visible).Member(L"missing", !loaded);
-        w.Member(L"modified", !mine.empty()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Member(L"modified", mine.size() > stale.size()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Key(L"stale").BeginArray();
+        for (const std::wstring &key : stale) w.String(key);
+        w.EndArray();
         w.Member(L"author", loaded ? skin.author : L"");
+        // A format 2 component that keeps data on the Feed page, which its panel links to.
+        w.Member(L"feed", loaded && skin.format2 && !skin.format2->feed.empty());
         // What it shows besides the clock: the battery, what is playing, a countdown.
         w.Key(L"sources").BeginArray();
         if (loaded)
@@ -1010,7 +2374,8 @@ void Library::WriteOpen(json::Writer &w) const {
         if (loaded) {
             const std::vector<skin::Part> parts = skin::Parts(skin);
             int panels = 0;
-            for (const skin::Part &p : parts) panels += p.key.find(L'.') == std::wstring::npos;
+            // Panels are p1, p2...; a format 2 component's reflection is its own part, not a panel.
+            for (const skin::Part &p : parts) panels += p.key.find(L'.') == std::wstring::npos && p.key[0] == L'p' && p.key.size() > 1 && iswdigit(p.key[1]);
             w.Member(L"panels", panels);
 
             // An adjustment shows as changed when a setting that places its panel is overridden:
@@ -1042,19 +2407,42 @@ void Library::WriteOpen(json::Writer &w) const {
             for (const skin::Setting &s : skin.settings) {
                 const skin::Adjustment *only = StandsFor(skin, parts, s);
                 w.BeginObject();
-                w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", i18n::Label(s.label));
-                w.Member(L"detail", i18n::Label(s.detail)).Member(L"folded", Folded(skin, s.id));
+                // A format 2 place is kept as text ("lat,lon"); the page searches for it by name.
+                const alc::Setting *declared = skin.format2 ? skin.format2->FindSetting(s.id) : nullptr;
+                const bool place = declared && declared->kind == alc::SettingKind::Place;
+                w.Member(L"id", s.id).Member(L"kind", place ? L"place" : KindName(s.kind)).Member(L"label", Said(skin, s.label));
+                w.Member(L"detail", Said(skin, s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
+                // A format 2 setting's place on the page (alc.h): its group, the switch or the choice it
+                // shows under and in which state (the option chosen), and the setting whose value it
+                // takes until set.
+                if (!s.group.empty()) w.Member(L"groupId", s.group);
+                if (!s.parent.empty()) w.Member(L"parent", s.parent).Member(L"whileOff", s.whileOff);
+                if (!s.whileOption.empty()) w.Member(L"whileOption", s.whileOption);
+                if (!s.unit.empty()) w.Member(L"unit", s.unit);
+                if (s.zeroNone) w.Member(L"zeroNone", true);
+                if (!s.follows.empty()) {
+                    const skin::Setting *f = skin.Find(s.follows);
+                    w.Member(L"follows", s.follows).Member(L"followsLabel", f ? Said(skin, f->label) : s.follows);
+                }
                 if (!only) {
-                    w.Member(L"value", skin::ValueOf(s, i.sets)).Member(L"modified", mine.count(s.id) > 0);
+                    const std::wstring value = skin::ValueOf(skin, s, i.sets);
+                    w.Member(L"value", value).Member(L"modified", mine.count(s.id) > 0);
                     w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
-                    WriteOptions(w, s.options);
+                    // A picture chosen: what the library says of it, or that it is missing.
+                    if (s.kind == skin::SettingKind::Picture && !value.empty()) {
+                        files::File f;
+                        const bool there = stores_.LoadPicture(value, &f);
+                        w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+                        if (there) w.Member(L"width", f.width).Member(L"height", f.height);
+                    }
+                    WriteOptions(w, s.options, &skin);
                 } else {
                     // The value in effect: set by hand or by the theme, else the setting's. Putting
                     // the setting back puts back both (the page's reset clears `adjusts` too).
                     withSetting.insert(only->key);
                     w.Member(L"adjusts", only->key);
-                    w.Member(L"value", i.sets.count(only->key) ? skin::Effective(skin, i.sets, *only) : skin::ValueOf(s, i.sets));
+                    w.Member(L"value", i.sets.count(only->key) ? skin::Effective(skin, i.sets, *only) : skin::ValueOf(skin, s, i.sets));
                     w.Member(L"modified", mine.count(s.id) > 0 || mine.count(only->key) > 0);
                     const bool number = s.kind == skin::SettingKind::Number;
                     w.Member(L"min", number ? std::min(s.min, only->min) : s.min);
@@ -1064,7 +2452,7 @@ void Library::WriteOpen(json::Writer &w) const {
                     for (const skin::Option &more : only->options)
                         if (std::none_of(options.begin(), options.end(), [&](const skin::Option &x) { return x.value == more.value; }))
                             options.push_back(more);
-                    WriteOptions(w, options);
+                    WriteOptions(w, options, &skin);
                 }
                 Strength strength;
                 if (StrengthOf(skin, parts, s, &strength)) {
@@ -1081,6 +2469,21 @@ void Library::WriteOpen(json::Writer &w) const {
             }
             w.EndArray();
 
+            // A format 2 component's groups, in the order written: cards of their own, or rows of
+            // the Properties card that open to a page. A ready-made group without a label of its
+            // own is called what it is.
+            if (skin.format2) {
+                w.Key(L"groups").BeginArray();
+                for (const alc::Group &g : skin.format2->groups) {
+                    bool modified = false;
+                    for (const skin::Setting &s : skin.settings) modified = modified || (s.group == g.id && mine.count(s.id));
+                    w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? Said(skin, g.label) : PresetLabel(g.preset));
+                    w.Member(L"preset", alc::PresetName(g.preset)).Member(L"properties", g.properties);
+                    w.Member(L"toggle", g.toggle).Member(L"modified", modified).EndObject();
+                }
+                w.EndArray();
+            }
+
             w.Key(L"parts").BeginArray();
             for (const skin::Part &whole : parts) {
                 skin::Part p = whole;
@@ -1092,7 +2495,7 @@ void Library::WriteOpen(json::Writer &w) const {
                 if (p.adjustments.empty()) continue;
                 bool modified = false;
                 for (const skin::Adjustment &a : p.adjustments) modified = modified || mine.count(a.key) || fedModified.count(a.key);
-                w.BeginObject().Member(L"key", p.key).Member(L"label", i18n::Label(p.label)).Member(L"modified", modified);
+                w.BeginObject().Member(L"key", p.key).Member(L"label", Said(skin, p.label)).Member(L"modified", modified);
                 w.Key(L"adjustments").BeginArray();
                 for (const skin::Adjustment &a : p.adjustments) {
                     w.BeginObject();

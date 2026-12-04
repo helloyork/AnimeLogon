@@ -9,6 +9,7 @@
 #include "check.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <codecapi.h>
 #include <d3d11.h>
 #include <mfapi.h>
@@ -134,15 +135,21 @@ ComPtr<IMFSample> SampleOf(const uint8_t *bytes, size_t size, LONGLONG time, LON
 
 // `frames` frames of the quadrants at `w` x `h`, as H.264 in an MP4, by Media Foundation's sink
 // writer -- the encoder the settings app's transcoder uses.
-bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh) {
+bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh,
+              bool fullRange = false) {
     ComPtr<IMFAttributes> attrs;
     MFCreateAttributes(&attrs, 1);
     attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
     ComPtr<IMFSinkWriter> writer;
     DWORD video = 0;
+    const ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_H264, w, h, profile), raw = VideoType(MFVideoFormat_NV12, w, h);
+    if (fullRange) {
+        coded->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+        raw->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+    }
     if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
-        FAILED(writer->AddStream(VideoType(MFVideoFormat_H264, w, h, profile).Get(), &video)) ||
-        FAILED(writer->SetInputMediaType(video, VideoType(MFVideoFormat_NV12, w, h).Get(), nullptr)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) ||
+        FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
         FAILED(writer->BeginWriting()))
         return false;
     std::vector<uint8_t> picture((size_t)w * h * 3 / 2);
@@ -156,6 +163,31 @@ bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT3
             uv[(size_t)y * w + x * 2 + 1] = c.v;
         }
     for (UINT32 f = 0; f < frames; ++f) {
+        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        ComPtr<IMFSample> frame = SampleOf(picture.data(), picture.size(), at, next - at);
+        if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
+    }
+    return SUCCEEDED(writer->Finalize());
+}
+
+// A clip whose frames say which they are: frame f is one flat grey of luma kCountBase + f * kCountStep,
+// so a frame read back names its number however the encoder rounded it.
+constexpr int kCountBase = 30, kCountStep = 6;
+
+bool MakeCountingClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames) {
+    ComPtr<IMFAttributes> attrs;
+    MFCreateAttributes(&attrs, 1);
+    attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    ComPtr<IMFSinkWriter> writer;
+    DWORD video = 0;
+    if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
+        FAILED(writer->AddStream(VideoType(MFVideoFormat_H264, w, h, kHigh).Get(), &video)) ||
+        FAILED(writer->SetInputMediaType(video, VideoType(MFVideoFormat_NV12, w, h).Get(), nullptr)) ||
+        FAILED(writer->BeginWriting()))
+        return false;
+    std::vector<uint8_t> picture((size_t)w * h * 3 / 2, 128);
+    for (UINT32 f = 0; f < frames; ++f) {
+        std::fill(picture.begin(), picture.begin() + (size_t)w * h, (uint8_t)(kCountBase + f * kCountStep));
         const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
         ComPtr<IMFSample> frame = SampleOf(picture.data(), picture.size(), at, next - at);
         if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
@@ -559,6 +591,80 @@ bool FailsWhenTheSizeChanges(const std::wstring &clip, ID3D11Device *device, IMF
     return true;
 }
 
+// The number of the frame a counting clip's luma plane shows (MakeCountingClip), read in its middle.
+int FrameNumber(ID3D11Device *device, ID3D11ShaderResourceView *luma, float uMax, float vMax) {
+    Plane p;
+    if (!ReadBack(device, luma, &p)) return -1;
+    const UINT x = (UINT)(p.width * uMax / 2), y = (UINT)(p.height * vMax / 2);
+    return (int)std::lround((p.at(x, y, 0) - kCountBase) / (double)kCountStep);
+}
+
+// Plays a counting clip of 30 frames, crossfading over 6, a frame at a time through three seams: each
+// time round is 24 frames, and under the first 6 of every one but the first, frames 24 to 29 of the
+// time round before show, fading from all of the picture to a sixth of it. Returns false if the
+// decoder stopped (see Abandon).
+bool CrossfadesTheLoop(const std::wstring &clip, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+    constexpr int kFrames = 30, kFade = 6, kPeriod = kFrames - kFade;
+    auto player = std::make_unique<VideoPlayer>();
+    const bool opened = player->Open(clip, device, manager, 0.2);
+    CHECK(opened);
+    if (!opened) return true;
+    const double step = player->frameSeconds();
+    CHECK(std::fabs(player->crossfadeSeconds() - kFade * step) < 1e-6);
+    const int frames = kPeriod * 3 + kFade + 2;
+    int wrong = 0, blended = 0, late = 0;
+    for (int i = 0; i < frames; ++i) {
+        const double t = i * step;
+        const int into = i % kPeriod;
+        const bool overlap = i >= kPeriod && into < kFade;
+        // The frame due, and in an overlap the outgoing frame due under it. This clock moves on as
+        // soon as both are there, far faster than the clip's own 30 frames a second, and the two
+        // decoders go at their own pace: the end's, which after its seek for every time round decodes
+        // again from the key frame before the overlap, can be a frame or more behind the start's, its
+        // newest frame of the overlap standing in meanwhile (FrameAt). On a slow decoder -- the Basic
+        // Render Driver's on a GitHub runner -- it is. At the clip's own pace it has a whole time
+        // round for that.
+        VideoPlayer::Frame f;
+        bool fresh = false, there = false, waited = false;
+        for (const ULONGLONG until = GetTickCount64() + 15000; GetTickCount64() < until && !player->failed();) {
+            if (player->FrameAt(t, &f, &fresh) && std::fabs(f.time - t) < step * 0.5) {
+                if (!overlap || (f.from > 0.0f && std::fabs(f.fromTime - t) < step * 0.5)) {
+                    there = true;
+                    break;
+                }
+                if (f.from > 0.0f) waited = true;
+            }
+            Sleep(1);
+        }
+        if (waited) ++late;
+        if (!there && player->failed()) {
+            std::printf("  the player failed: %ls\n", player->failure().c_str());
+            Failed("the crossfading clip did not play");
+            return true;
+        }
+        if (!there) return Abandon(std::move(player), "the crossfading clip", i, frames);
+        const int shows = FrameNumber(device, f.luma, f.uMax, f.vMax);
+        if (shows != into && ++wrong <= 6) std::printf("  at frame %d: frame %d shows, not %d\n", i, shows, into);
+        if (overlap) {
+            ++blended;
+            const int under = FrameNumber(device, f.fromLuma, f.fromUMax, f.fromVMax);
+            const double weight = 1.0 - (double)into / kFade;
+            if ((under != kPeriod + into || std::fabs(f.from - weight) > 1e-3) && ++wrong <= 6)
+                std::printf("  at frame %d: frame %d under it at %.3f, not %d at %.3f\n", i, under, f.from,
+                            kPeriod + into, weight);
+        } else if (f.from != 0.0f && ++wrong <= 6) {
+            std::printf("  at frame %d: something under it at %.3f\n", i, f.from);
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(blended == kFade * 3);
+    std::printf("  %s decoding: %d frames, three seams crossfaded over %d frames each",
+                player->hardware() ? "hardware" : "software", frames, kFade);
+    if (late) std::printf(", the end's decoder behind at %d of them", late);
+    std::printf("\n");
+    return true;
+}
+
 }  // namespace
 
 TEST(PlayerDecodes1080pInSoftwareAndLoops) {
@@ -639,6 +745,84 @@ TEST(PlayerStillDecodesOnTheHardwarePath) {
     CHECK(MakeClip(a, 640, 360, 15, kBaseline) && MakeClip(b, 320, 240, 15, kBaseline));
     CHECK(ReadTrack(a, &first) && ReadTrack(b, &second) && Splice(spliced, first, second));
     if (!FailsWhenTheSizeChanges(spliced, device.Get(), manager.Get(), 15)) return Stalled(media, device.Get(), true);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// Held, the player keeps the frame on show while it decodes on (FrameAt `hold`): twelve frames' time
+// held -- more than it has slots to queue -- and let go, it shows the frame due then at once, not the
+// few it could have queued while held. Returns false if the decoder stopped (see Abandon).
+bool HoldsItsPicture(const std::wstring &clip, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+    auto player = std::make_unique<VideoPlayer>();
+    const bool opened = player->Open(clip, device, manager);
+    CHECK(opened);
+    if (!opened) return true;
+    const double step = player->frameSeconds();
+    VideoPlayer::Frame f;
+    bool fresh = false, there = false;
+    for (const ULONGLONG until = GetTickCount64() + 15000; !there && GetTickCount64() < until && !player->failed(); Sleep(1))
+        there = player->FrameAt(0.0, &f, &fresh);
+    if (!there) return Abandon(std::move(player), "the held clip", 0, 1);
+    CHECK(FrameNumber(device, f.luma, f.uMax, f.vMax) == 0);
+    int moved = 0, wrong = 0;
+    for (int i = 1; i <= 12; ++i) {
+        // A tenth of a second at each frame's time, asked as the overlay asks, on every tick.
+        for (const ULONGLONG until = GetTickCount64() + 100; GetTickCount64() < until; Sleep(1))
+            if (player->FrameAt(i * step, &f, &fresh, true) && fresh) ++moved;
+        if (FrameNumber(device, f.luma, f.uMax, f.vMax) != 0) ++wrong;
+    }
+    CHECK(moved == 0 && wrong == 0);
+    CHECK(player->FrameAt(12 * step, &f, &fresh) && fresh);
+    const int shows = FrameNumber(device, f.luma, f.uMax, f.vMax);
+    if (shows != 12) std::printf("  let go at frame 12, frame %d shows\n", shows);
+    CHECK(shows == 12);
+    return true;
+}
+
+TEST(PlayerHoldsItsPictureWhileItDecodesOn) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    if (!media.mf || !MakeDevice(false, &device)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 320, 240, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!HoldsItsPicture(clip, device.Get(), nullptr)) return Stalled(media, device.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A loop that crossfades: the end of each time round, played by a second decoder, under the start
+// of the next (looping.h), in software and on the hardware path.
+TEST(PlayerCrossfadesItsLoopInSoftware) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    if (!media.mf || !MakeDevice(false, &device)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 320, 240, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!CrossfadesTheLoop(clip, device.Get(), nullptr)) return Stalled(media, device.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+TEST(PlayerCrossfadesItsLoopOnTheHardwarePath) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!media.mf || !MakeDevice(true, &device) || FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(device.Get(), token)))
+        return Skipped("no hardware device with video support");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 640, 360, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!CrossfadesTheLoop(clip, device.Get(), manager.Get())) return Stalled(media, device.Get(), true);
     animelogon::secure::RemoveTree(scratch);
 }
 
@@ -742,6 +926,33 @@ TEST(BundledWallpaperIsWhatInstallExeDescribes) {
 
 // The settings app's transcoder (config/src/transcode.h): the decisions it makes, which need no
 // codec.
+TEST(TranscoderReadsTheFrameRateFromTheFramesTimestamps) {
+    // 60 frames a second in a WebM's whole milliseconds: 0, 17, 33, 50, 67, 83, 100... (100 ns units).
+    std::vector<LONGLONG> webm;
+    for (int i = 0; i < 120; ++i) webm.push_back((LONGLONG)std::lround(i * 1000.0 / 60) * 10000);
+    UINT32 num = 0, den = 0;
+    CHECK(transcode::FrameRateFromTimes(webm, &num, &den) && num == 60 && den == 1);
+    // What the reader made up for it, 30, is wrong; 59.94 against 60 is not.
+    CHECK(transcode::RatesDiffer(30, 1, 60, 1));
+    CHECK(!transcode::RatesDiffer(60000, 1001, 60, 1));
+    CHECK(transcode::RatesDiffer(0, 0, 60, 1));
+    // NTSC film in coded order, B-frames ahead of the pictures they come between.
+    std::vector<LONGLONG> film;
+    for (int i = 0; i < 48; ++i) film.push_back((LONGLONG)std::llround(i * 10000000.0 * 1001 / 24000));
+    for (size_t i = 1; i + 1 < film.size(); i += 3) std::swap(film[i], film[i + 1]);
+    CHECK(transcode::FrameRateFromTimes(film, &num, &den) && num == 24000 && den == 1001);
+    // A pause of a second in a 30 fps recording is left out of the rate.
+    std::vector<LONGLONG> paused;
+    for (int i = 0; i < 60; ++i) paused.push_back(i * 333333LL + (i >= 30 ? 10000000LL : 0));
+    CHECK(transcode::FrameRateFromTimes(paused, &num, &den) && num == 30 && den == 1);
+    // An odd rate stays as it is, in thousandths.
+    std::vector<LONGLONG> odd;
+    for (int i = 0; i < 40; ++i) odd.push_back((LONGLONG)std::llround(i * 1e7 / 37.5));
+    CHECK(transcode::FrameRateFromTimes(odd, &num, &den) && num == 37500 && den == 1000);
+    // Too few frames to say.
+    CHECK(!transcode::FrameRateFromTimes({0, 166667, 333333}, &num, &den));
+}
+
 TEST(TranscoderChoosesItsPathAndSettings) {
     using transcode::Path;
     // 0.12 bits per pixel per frame, within 4..60 Mbit/s.
@@ -824,6 +1035,280 @@ TEST(TranscodedVideoPlaysInThePlayer) {
         if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1920, 1080))
             return Stalled(media, gpu.Get(), true);
     }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A clip already in H.264 the logon screen plays is copied rather than encoded again: from Media
+// Foundation's encoder at the High profile, with pictures reordered, and at Baseline. What is written
+// plays in the overlay's player, in software and on the hardware path, with every quadrant in place
+// and as long a loop as the source.
+TEST(CopiedVideoPlaysInThePlayer) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp, gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const bool hardwareDecoding = MakeDevice(true, &gpu) && SUCCEEDED(MFCreateDXGIDeviceManager(&token, &manager)) &&
+                                  SUCCEEDED(manager->ResetDevice(gpu.Get(), token));
+    const std::wstring scratch = ScratchDir();
+    for (const UINT32 profile : {kHigh, kBaseline}) {
+        const bool high = profile == kHigh;
+        const std::wstring clip = scratch + (high ? L"\\high.mp4" : L"\\baseline.mp4");
+        if (!MakeClip(clip, 1280, 720, 20, profile)) {
+            animelogon::secure::RemoveTree(scratch);
+            return Skipped("Media Foundation cannot encode H.264 here");
+        }
+        const std::wstring out = scratch + (high ? L"\\high" : L"\\baseline");
+        transcode::Source source;
+        source.path = clip;
+        std::atomic<bool> cancel{false};
+        const transcode::Result r = transcode::Run(source, out, L"Quadrants", cancel, nullptr);
+        CHECK(r.ok && r.copied && !r.hardware);
+        if (!r.ok) {
+            std::printf("  %s: %ls\n", high ? "High" : "Baseline", r.error.c_str());
+            continue;
+        }
+        CHECK(r.info.width == 1280 && r.info.height == 720 && r.info.frameRateNum == 30 && r.info.frameRateDen == 1);
+        CHECK(r.info.durationMs >= 666 && r.info.durationMs <= 667);
+        const std::wstring play = scratch + (high ? L"\\play-high" : L"\\play-baseline");
+        CreateDirectoryW(play.c_str(), nullptr);
+        CHECK(CopyFileW((out + L"\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+        std::printf("  copied from %s:\n", high ? "High" : "Baseline");
+        if (!PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+        if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1280, 720))
+            return Stalled(media, gpu.Get(), true);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// `frames` frames of the quadrants as 10-bit AV1, by a graphics card's AV1 encoder if this machine
+// has one that takes 10-bit frames; false otherwise.
+bool MakeTenBitClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, IMFDXGIDeviceManager *manager) {
+    ComPtr<IMFAttributes> attrs;
+    MFCreateAttributes(&attrs, 3);
+    attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    if (manager) attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager);
+    ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_AV1, w, h), raw = VideoType(MFVideoFormat_P010, w, h);
+    coded->SetUINT32(MF_MT_AVG_BITRATE, w * h * 4);
+    raw->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 2);
+    ComPtr<IMFSinkWriter> writer;
+    DWORD video = 0;
+    if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) || FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
+        FAILED(writer->BeginWriting()))
+        return false;
+    // P010: each sample's 10 bits at the top of 16, luma then interleaved chroma.
+    std::vector<uint16_t> picture((size_t)w * h * 3 / 2);
+    for (UINT32 y = 0; y < h; ++y)
+        for (UINT32 x = 0; x < w; ++x) picture[(size_t)y * w + x] = (uint16_t)(ColourAt(w, h, x, y).y << 8);
+    uint16_t *uv = picture.data() + (size_t)w * h;
+    for (UINT32 y = 0; y < h / 2; ++y)
+        for (UINT32 x = 0; x < w / 2; ++x) {
+            const Yuv &c = ColourAt(w, h, x * 2, y * 2);
+            uv[(size_t)y * w + x * 2] = (uint16_t)(c.u << 8);
+            uv[(size_t)y * w + x * 2 + 1] = (uint16_t)(c.v << 8);
+        }
+    for (UINT32 f = 0; f < frames; ++f) {
+        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        ComPtr<IMFSample> frame = SampleOf((const uint8_t *)picture.data(), picture.size() * 2, at, next - at);
+        if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
+    }
+    return SUCCEEDED(writer->Finalize());
+}
+
+// A 10-bit video converted on the graphics card: its frames come from the decoder as P010 and go to
+// the H.264 encoder as NV12 through the card's video processor, not back to the processor's path.
+// What is written plays in the overlay's player with every quadrant in place.
+TEST(TenBitVideoIsConvertedOnTheGraphicsCard) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    if (transcode::HardwareEncoders().empty()) return Skipped("no graphics card's H.264 encoder");
+    ComPtr<ID3D11Device> gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!MakeDevice(true, &gpu) || FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(gpu.Get(), token)))
+        return Skipped("no hardware device with video support");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\ten-bit.mp4";
+    if (!MakeTenBitClip(clip, 1280, 720, 20, manager.Get())) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("no graphics card's AV1 encoder for 10-bit frames to make the clip with");
+    }
+    transcode::Source source;
+    source.path = clip;
+    transcode::Options options;
+    options.path = transcode::Path::Hardware;  // failing rather than falling back to the processor
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\out", L"Ten bits", cancel, nullptr, options);
+    CHECK(r.ok && r.hardware);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(r.info.width == 1280 && r.info.height == 720);
+    const std::wstring play = scratch + L"\\play";
+    CreateDirectoryW(play.c_str(), nullptr);
+    CHECK(CopyFileW((scratch + L"\\out\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+    if (r.ok && !PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A video whose samples span 0-255 says so to the player, which draws it so, before and after its
+// picture is copied for the logon screen; one in the usual 16-235 does not.
+TEST(PlayerKnowsAFullRangeVideo) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir();
+    auto rangeOf = [&](const std::wstring &clip) {
+        VideoPlayer player;
+        int range = -1;
+        if (!player.Open(clip, warp.Get(), nullptr)) return range;
+        Play(player, 1, 10.0, [&](int, const VideoPlayer::Frame &f) { range = f.fullRange ? 1 : 0; });
+        return range;
+    };
+    const std::wstring full = scratch + L"\\full.mp4", limited = scratch + L"\\limited.mp4";
+    if (!MakeClip(full, 640, 360, 10, kHigh, true) || !MakeClip(limited, 640, 360, 10)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    const int fullRange = rangeOf(full);
+    if (fullRange == 0) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation's encoder does not mark the clip as full range");
+    }
+    CHECK(fullRange == 1);
+    CHECK(rangeOf(limited) == 0);
+    transcode::Source source;
+    source.path = full;
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\copied", L"Full", cancel, nullptr);
+    CHECK(r.ok && r.copied);
+    CHECK(rangeOf(scratch + L"\\copied\\video.mp4") == 1);
+    // Encoded again, on the processor and on the graphics card where there is one.
+    for (const transcode::Path path : {transcode::Path::Cpu, transcode::Path::Hardware}) {
+        if (path == transcode::Path::Hardware && transcode::HardwareEncoders().empty()) break;
+        const bool card = path == transcode::Path::Hardware;
+        transcode::Options options;
+        options.path = path;
+        const std::wstring out = scratch + (card ? L"\\card" : L"\\processor");
+        const transcode::Result e = transcode::Run(source, out, L"Full", cancel, nullptr, options);
+        CHECK(e.ok && !e.copied && e.hardware == card);
+        const int range = rangeOf(out + L"\\video.mp4");
+        if (range != 1) std::printf("  encoded on the %s: range %d\n", card ? "graphics card" : "processor", range);
+        CHECK(range == 1);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// The settings app converts in a child process at below-normal priority: started from this program
+// here, with the video named by its path and then read where it lies through an inherited handle,
+// as a theme package's is. Its result comes back as the conversion's own would, and a cancel stops it.
+TEST(ConversionRunsApartAtBelowNormalPriority) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    if (!media.mf) return Skipped("no Media Foundation");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\source.mp4";
+    if (!MakeClip(clip, 640, 360, 60)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    // The priority class of this process's child, while it runs.
+    auto childPriority = [] {
+        DWORD found = 0;
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W e{sizeof(e)};
+        for (BOOL more = Process32FirstW(snap, &e); more && !found; more = Process32NextW(snap, &e)) {
+            if (e.th32ParentProcessID != GetCurrentProcessId()) continue;
+            if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)) {
+                found = GetPriorityClass(p);
+                CloseHandle(p);
+            }
+        }
+        CloseHandle(snap);
+        return found;
+    };
+    for (const bool inPlace : {false, true}) {
+        const std::wstring out = scratch + (inPlace ? L"\\in-place" : L"\\by-path");
+        transcode::Source source;
+        source.path = clip;
+        HANDLE file = INVALID_HANDLE_VALUE;
+        if (inPlace) {
+            file = CreateFileW(clip.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            LARGE_INTEGER size{};
+            GetFileSizeEx(file, &size);
+            source.file = file;
+            source.size = (uint64_t)size.QuadPart;
+            source.name = L"packed.mp4";
+        }
+        std::atomic<bool> cancel{false};
+        double last = -1;
+        bool forwards = true;
+        DWORD priority = 0;
+        const transcode::Result r = transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) {
+            forwards = forwards && f >= last;
+            last = f;
+            if (!priority) priority = childPriority();
+        }, self);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        CHECK(r.ok);
+        if (!r.ok) std::printf("  %s: %ls\n", inPlace ? "in place" : "by path", r.error.c_str());
+        CHECK(forwards && last == 1.0);
+        CHECK(priority == BELOW_NORMAL_PRIORITY_CLASS);
+        CHECK(r.info.width == 640 && r.info.height == 360 && r.info.name == L"Quadrants");
+        CHECK(r.info.sourceName == (inPlace ? L"packed.mp4" : L"source.mp4"));
+        CHECK(GetFileAttributesW((out + L"\\video.mp4").c_str()) != INVALID_FILE_ATTRIBUTES);
+    }
+    const std::wstring out = scratch + L"\\cancelled";
+    transcode::Source source;
+    source.path = clip;
+    // Cancelled before it starts: the copy of a clip this short would be done before a cancel on the way
+    // reached it.
+    std::atomic<bool> cancel{true};
+    const transcode::Result r = transcode::RunApart(source, out, L"Quadrants", cancel, nullptr, self);
+    CHECK(!r.ok && !r.error.empty());
+    CHECK(GetFileAttributesW((out + L"\\wallpaper.ini").c_str()) == INVALID_FILE_ATTRIBUTES);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A graphics card's driver can end the child inside its encoder (an AMD driver divides by zero when
+// the session has no display), where the child cannot fall back to the processor itself: a second
+// child converts on the processor, and the import still succeeds.
+TEST(ConversionThatCrashesIsDoneAgainOnTheProcessor) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    if (!media.mf) return Skipped("no Media Foundation");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\source.mp4";
+    if (!MakeClip(clip, 640, 360, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const std::wstring out = scratch + L"\\out";
+    transcode::Source source;
+    source.path = clip;
+    std::atomic<bool> cancel{false};
+    std::vector<double> seen;
+    SetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", L"1");
+    const transcode::Result r =
+        transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) { seen.push_back(f); }, self);
+    SetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", nullptr);
+    CHECK(r.ok);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    // Encoded on the processor: the second child never copies, nor uses the graphics card.
+    CHECK(!r.copied && !r.hardware);
+    CHECK(r.info.width == 640 && r.info.height == 360 && r.info.name == L"Quadrants");
+    CHECK(!seen.empty() && seen.front() == 0.0 && seen.back() == 1.0);
+    CHECK(GetFileAttributesW((out + L"\\video.mp4").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((out + L"\\video.mp4.encoded.mp4").c_str()) == INVALID_FILE_ATTRIBUTES);
     animelogon::secure::RemoveTree(scratch);
 }
 

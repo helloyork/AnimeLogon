@@ -1,0 +1,83 @@
+<meta format="2" name="Flip cards" author="AnimeLogon"/>
+
+<!-- Quotes the person writes on the Feed page, one card at a time: the arrows flip through them,
+     pressing the card opens or closes its note, and space does the same once. The card it was on
+     comes back at the next lock screen (<var>). A frontend script is only worth it when what the
+     interface does next depends on more than a button can say; here the page count follows the
+     store. Only one key press each time the lock screen comes up goes to any component. -->
+
+<feed>
+  <list id="cards" label="Cards" max="50">
+    <text id="quote" label="Quote" max="200" required="true"/>
+    <text id="note" label="Note" max="400"/>
+  </list>
+</feed>
+
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<!-- The card it was on comes back next time: a variable of this placement, read and set by name. -->
+<var>
+  <number id="card" default="1" min="1"/>
+</var>
+
+<!-- Space turns the card over: one key press each time the screen comes up. -->
+<permissions>
+  <keys key="space" action={toggle()} description="Turns the card over"/>
+</permissions>
+
+<script lang="lua">
+  -- The markup reads these globals by name.
+  open = false
+  total = #(Feed.cards or {})
+
+  local function settle()
+    total = #(Feed.cards or {})
+    if total == 0 then card = 1 elseif card > total then card = total end
+  end
+
+  function flip(by)        -- on:press={flip(1)} and on:press={flip(-1)}
+    if total == 0 then return end
+    card = (card - 1 + by) % total + 1
+    open = false
+  end
+
+  function toggle()        -- on:press={toggle()}
+    open = not open
+  end
+
+  onChange(settle)          -- the Feed page changed the cards
+  settle()
+</script>
+
+<div anchor="top-right" size="4" margin="6" class="cards" style:color={Settings.ink}>
+  {#if total and total > 0}
+    {@const c = Feed.cards[card]}
+    <p class="row">
+      <button class="turn" on:click={flip(-1)}>‹</button>
+      <button class="quote" on:click={toggle()}>{c and c.quote}</button>
+      <button class="turn" on:click={flip(1)}>›</button>
+    </p>
+    {#if open and c and c.note}
+      <p class="note" transition:fade>{c.note}</p>
+    {/if}
+    <p class="count">{card} / {total}</p>
+  {:else}
+    <p class="empty">Write cards on the AnimeLogon app's data page</p>
+  {/if}
+</div>
+
+<style>
+  .cards { filter: drop-shadow(0 0 0.1em rgba(0, 0, 0, 0.35)); }
+  .row { display: flex; align-items: center; gap: 0.2em; }
+  button { transition: opacity 0.15s, scale 0.15s; }
+  .turn { opacity: 0.6; }
+  .turn:hover { opacity: 1; }
+  .turn:active { scale: 0.9; }
+  .quote:active { scale: 0.97; }
+  .quote { font-size: 0.5em; max-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note { margin-top: 0.15rem; font-size: 0.3em; max-width: 10rem; opacity: 0.8; line-clamp: 3; }
+  .count { margin-top: 0.1rem; font-size: 0.24em; opacity: 0.5; }
+  .empty { font-size: 0.3em; opacity: 0.6; }
+</style>

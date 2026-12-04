@@ -12,6 +12,8 @@
 #include <cstring>
 #include <vector>
 
+#include "mp4box.h"
+
 // mfplat.dll is delay-loaded by the settings app; see app/CMakeLists.txt.
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -113,23 +115,7 @@ Status Refuse(std::wstring *why, const wchar_t *text, Status status = Status::Fa
 
 // --- MP4 boxes ----------------------------------------------------------------------------------
 
-constexpr uint32_t Tag(const char (&s)[5]) {
-    return (uint32_t)(uint8_t)s[0] << 24 | (uint32_t)(uint8_t)s[1] << 16 | (uint32_t)(uint8_t)s[2] << 8 |
-           (uint32_t)(uint8_t)s[3];
-}
-
-uint32_t Be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-uint64_t Be64(const uint8_t *p) { return (uint64_t)Be32(p) << 32 | Be32(p + 4); }
-void PutBe32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-void PutBe64(uint8_t *p, uint64_t v) {
-    PutBe32(p, (uint32_t)(v >> 32));
-    PutBe32(p + 4, (uint32_t)v);
-}
+using namespace mp4box;
 
 struct Box {
     uint32_t type = 0;
@@ -197,31 +183,6 @@ bool ZeroTimes(uint8_t *data, const Box &b, uint64_t v0Bytes, uint64_t v1Bytes) 
 constexpr uint64_t kMvhdBytes[2] = {100, 112};
 constexpr uint64_t kTkhdBytes[2] = {84, 96};
 constexpr uint64_t kMdhdBytes[2] = {24, 36};
-
-// Builds boxes front to back; Open/Close bracket a box, and Close fills in its size.
-class Builder {
-public:
-    std::vector<uint8_t> out;
-    void U8(uint32_t v) { out.push_back((uint8_t)v); }
-    void U16(uint32_t v) { U8(v >> 8), U8(v); }
-    void U24(uint32_t v) { U8(v >> 16), U16(v & 0xFFFF); }
-    void U32(uint32_t v) { U16(v >> 16), U16(v & 0xFFFF); }
-    void Zeros(size_t n) { out.insert(out.end(), n, 0); }
-    void Bytes(const void *p, size_t n) { out.insert(out.end(), (const uint8_t *)p, (const uint8_t *)p + n); }
-    size_t Open(const char (&type)[5]) {
-        const size_t at = out.size();
-        U32(0);
-        Bytes(type, 4);
-        return at;
-    }
-    // A full box: version 0 and these flags.
-    size_t OpenFull(const char (&type)[5], uint32_t flags) {
-        const size_t at = Open(type);
-        U32(flags & 0xFFFFFF);
-        return at;
-    }
-    void Close(size_t at) { PutBe32(out.data() + at, (uint32_t)(out.size() - at)); }
-};
 
 // --- video.mp4 ----------------------------------------------------------------------------------
 
@@ -578,7 +539,7 @@ std::vector<uint8_t> SoundTrak(const Aac &aac, uint32_t trackId, uint64_t movieD
     b.U16(0), b.U16(0);  // layer, alternate group
     b.U16(0x0100);       // full volume
     b.U16(0);
-    for (uint32_t m : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) b.U32(m);  // identity
+    for (uint32_t m : kIdentity) b.U32(m);
     b.U32(0), b.U32(0);  // no picture
     b.Close(tkhd);
 
@@ -703,7 +664,65 @@ Status Write(const InputFile &source, Video &v, const Aac &aac, const std::wstri
     return Status::Ok;
 }
 
+// The M4A of a sound alone: an M4A brand, then the access units as one chunk, then a movie whose one
+// track is the sound, in the sound's own timescale.
+Status WriteSoundOnly(const Aac &aac, const std::wstring &path, std::wstring *why) {
+    const uint64_t duration = (uint64_t)aac.sizes.size() * kAacFrameLength;
+    if (duration > 0xFFFFFFFF) return Refuse(why, L"the sound is too long for an M4A's 32-bit duration");
+    Builder ftyp;
+    const size_t f = ftyp.Open("ftyp");
+    ftyp.Bytes("M4A ", 4);
+    ftyp.U32(0);
+    ftyp.Bytes("M4A mp42isom", 12);
+    ftyp.Close(f);
+    const uint64_t mdatBytes = 8 + aac.bytes.size();
+    const uint64_t chunkAt = ftyp.out.size() + 8;
+    Builder mvhd;
+    const size_t m = mvhd.OpenFull("mvhd", 0);
+    mvhd.U32(0), mvhd.U32(0);  // created, modified
+    mvhd.U32(kRate);
+    mvhd.U32((uint32_t)duration);
+    mvhd.U32(0x00010000);  // rate 1.0
+    mvhd.U16(0x0100);      // volume 1.0
+    mvhd.Zeros(10);
+    for (uint32_t v : kIdentity) mvhd.U32(v);
+    mvhd.Zeros(24);  // pre-defined
+    mvhd.U32(2);     // next_track_ID
+    mvhd.Close(m);
+    const std::vector<uint8_t> sound = SoundTrak(aac, 1, duration, chunkAt);
+    const uint64_t moovBytes = 8 + mvhd.out.size() + sound.size();
+    if (ftyp.out.size() + mdatBytes + moovBytes > 0xFFFFFFFF) return Refuse(why, L"the sound comes to 4 GB or more", Status::TooLarge);
+    uint8_t mdat[8], moov[8];
+    PutBe32(mdat, (uint32_t)mdatBytes);
+    memcpy(mdat + 4, "mdat", 4);
+    PutBe32(moov, (uint32_t)moovBytes);
+    memcpy(moov + 4, "moov", 4);
+    OutputFile out(path);
+    if (!out.Opened() || !out.Write(ftyp.out) || !out.Write(mdat, sizeof(mdat)) || !out.Write(aac.bytes) ||
+        !out.Write(moov, sizeof(moov)) || !out.Write(mvhd.out) || !out.Write(sound) || !out.Finish())
+        return Refuse(why, L"cannot write the M4A");
+    return Status::Ok;
+}
+
 }  // namespace
+
+Status SoundOnly(const std::wstring &audioWav, const std::wstring &outM4a, std::wstring *why) {
+    DeleteFileW(outM4a.c_str());
+    InputFile wav;
+    if (!wav.Open(audioWav)) return Refuse(why, L"the sound cannot be opened");
+    uint8_t header[kWavHeaderBytes];
+    const uint64_t pcmBytes = wav.ReadAt(0, header, sizeof(header)) ? PcmBytes(header, wav.Size()) : 0;
+    if (!pcmBytes) return Refuse(why, L"the sound is not 48 kHz 16-bit stereo PCM");
+    if (!MediaFoundationPresent()) return Refuse(why, L"Media Foundation is not installed", Status::NoMediaFoundation);
+    const ComScope com;
+    if (!com.Usable()) return Refuse(why, L"COM cannot be initialised");
+    const MfScope mf;
+    if (!mf.ok) return Refuse(why, L"Media Foundation does not start", Status::NoMediaFoundation);
+    Aac aac;
+    const Status encoded = EncodeAac(wav, pcmBytes, &aac, why);
+    if (encoded != Status::Ok) return encoded;
+    return WriteSoundOnly(aac, outM4a, why);
+}
 
 Status WithSound(const std::wstring &videoMp4, const std::wstring &audioWav, const std::wstring &outMp4,
                  std::wstring *why) {

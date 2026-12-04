@@ -12,14 +12,19 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
 
 #include "animelogon/instance.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
+#include "animelogon/sandbox.h"
 
+#include "backendservice.h"
+#include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
+#include "namespaces.h"
 #include "overlayexit.h"
 #include "sessionrecord.h"
 #include "winlogonwatch.h"
@@ -36,8 +41,15 @@ HANDLE g_goingDownEvent = nullptr;
 HANDLE g_dismissedEvent = nullptr;
 // Set by the service handler after a resume from sleep or hibernation, handled by Supervise.
 std::atomic<bool> g_resumed{false};
-// Set once the settings app or uninstaller has asked for the sign-in background setting back.
+// Set once the settings app or uninstaller has asked for the sign-in background back.
 std::atomic<bool> g_restored{false};
+// The handler's request to put it back, carried out by Supervise (which owns the agent), and its
+// answer. Manual reset.
+HANDLE g_restoreAsked = nullptr;
+HANDLE g_restoreDone = nullptr;
+// How long the handler waits for that, and how long the person's own restore is given.
+constexpr DWORD kRestoreWaitMs = 25000;
+constexpr DWORD kPersonRestoreMs = 15000;
 constexpr ULONGLONG kSignInCheckMs = 60000;
 // More time passed by the clock than the machine was awake: it slept or hibernated in between.
 constexpr ULONGLONG kAsleepMs = 5000;
@@ -99,6 +111,62 @@ DWORD FindWinlogon(DWORD session) {
     return found;
 }
 
+// Puts back the lock screen picture of everyone signed in -- at the console or not -- which only
+// each of them can do: animelogon.exe --restore-lock-screen in their own session
+// (app/src/lockscreen.h), all at once, waited for. Accounts not signed in come back when they next
+// sign in: the icon does it after AnimeLogon is switched off, a one-time step after it is removed
+// (animelogon/lockrestore.h).
+void RestorePersonLockScreen() {
+    struct Started {
+        DWORD session;
+        HANDLE process;
+    };
+    std::vector<Started> started;
+    PWTS_SESSION_INFOW sessions = nullptr;
+    DWORD count = 0;
+    if (WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &sessions, &count)) {
+        for (DWORD i = 0; i < count; ++i) {
+            const DWORD session = sessions[i].SessionId;
+            HANDLE token = nullptr;
+            if (session == 0 || !WTSQueryUserToken(session, &token)) continue;  // nobody signed in to it
+            LPVOID env = nullptr;
+            CreateEnvironmentBlock(&env, token, FALSE);
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.lpDesktop = const_cast<wchar_t *>(L"WinSta0\\Default");
+            std::wstring cmd = L"\"" + animelogon::paths::ModuleDir() + L"animelogon.exe\" --restore-lock-screen";
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessAsUserW(token, nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                     CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                started.push_back({session, pi.hProcess});
+            } else {
+                ALOG(L"launcher: cannot start the lock screen picture's restore in session %lu (%lu)", session, GetLastError());
+            }
+            if (env) DestroyEnvironmentBlock(env);
+            CloseHandle(token);
+        }
+        WTSFreeMemory(sessions);
+    }
+    const ULONGLONG until = GetTickCount64() + kPersonRestoreMs;
+    for (const Started &s : started) {
+        const ULONGLONG now = GetTickCount64();
+        DWORD code = STILL_ACTIVE;
+        if (WaitForSingleObject(s.process, now < until ? (DWORD)(until - now) : 0) == WAIT_OBJECT_0)
+            GetExitCodeProcess(s.process, &code);
+        ALOG(L"launcher: the lock screen picture of the person in session %lu %s (%lu)", s.session,
+             code == 0 ? L"is put back" : code == STILL_ACTIVE ? L"was still being put back" : L"could not be put back", code);
+        CloseHandle(s.process);
+    }
+}
+
+// Everything the sign-in background took from Windows and from the person at the console.
+void RestoreSignIn() {
+    const DWORD e = animelogon::machine::RestoreSignInBackground();
+    ALOG(L"launcher: sign-in background setting restored (%lu)", e);
+    RestorePersonLockScreen();
+}
+
 // Somebody is signed in to `session`.
 bool SignedIn(DWORD session) {
     if (session == 0xFFFFFFFF) return false;
@@ -146,6 +214,14 @@ HANDLE SpawnOverlay(DWORD session, bool dismissed, bool hadUser) {
     return child;
 }
 
+// Deletes the sandbox profiles SYSTEM's processes left behind (sandbox::SweepLeftovers): an overlay
+// ended from outside -- here when the console moves, by its watchdog or a crash, by a shutdown --
+// leaves those of its components' and wallpapers' sandboxes. Profiles of processes still running
+// (this service's own backends, a new overlay) stay.
+void SweepSandboxes(const wchar_t *when) {
+    if (const int n = animelogon::sandbox::SweepLeftovers()) ALOG(L"launcher: %d sandbox profiles left behind deleted %s", n, when);
+}
+
 // Keeps one overlay alive in the console session. Returns when the stop event is set.
 void Supervise() {
     animelogon::instance::Guard guard;
@@ -153,6 +229,7 @@ void Supervise() {
         ALOG(L"launcher: another supervisor is already running -- exiting");
         return;
     }
+    SweepSandboxes(L"at start");
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
     ULONGLONG nextTry = 0;
@@ -164,6 +241,25 @@ void Supervise() {
     // What the signed-in person's session reports for the components: what is playing.
     LiveData live;
     live.Start();
+    // The components' own data: the one place that writes it, for the Feed page and later the rest.
+    ComponentData componentData;
+    // Format 2 components' backends: on the start-up screen run here, on a lock screen through the
+    // locked person's agent. They hear of what the Feed page writes.
+    BackendService backends;
+    componentData.Observe([&backends](const std::wstring &component, const animelogon::componentdata::Write &write,
+                                      const animelogon::expr::Value &after) { backends.Changed(component, write, after); });
+    componentData.ObserveSecrets([&backends](const std::wstring &component) { backends.SecretsChanged(component); });
+    componentData.Start();
+    // Namespaces: programs in signed-in sessions calling components' backends and listening to them
+    // (animelogon.exe call / listen). A call goes to the component's backend while it runs; the events
+    // backends send wait here for listeners.
+    Namespaces namespaces([&backends](const std::wstring &component, const std::wstring &handler, const std::wstring &text) {
+        return backends.CallFromOutside(component, handler, text);
+    });
+    backends.UseNamespaces([&namespaces](const std::wstring &component, const std::wstring &event, const std::wstring &text,
+                                         const std::wstring &user, std::wstring *why) { return namespaces.Emit(component, event, text, user, why); });
+    backends.Start(&componentData);
+    namespaces.Start();
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -267,6 +363,7 @@ void Supervise() {
             CloseHandle(child);
             child = nullptr;
             nextTry = 0;
+            SweepSandboxes(L"after the overlay of the session left behind was ended");
         }
         if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
             const ULONGLONG lived = now - spawnedAt;
@@ -281,6 +378,7 @@ void Supervise() {
                  overlayexit::Describe(verdict));
             CloseHandle(child);
             child = nullptr;
+            SweepSandboxes(L"after the overlay exited");
             // A child that exits quickly and repeatedly is a broken build: back off.
             backoff = lived < 3000 ? (backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 1000) : 0;
             nextTry = now + backoff;
@@ -297,6 +395,14 @@ void Supervise() {
             spawnedAt = now;
             if (!child) nextTry = now + (backoff = backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 2000);
         }
+        // Asked to put the sign-in background back: the agent goes first, or it would set its
+        // picture again.
+        if (g_restoreAsked && WaitForSingleObject(g_restoreAsked, 0) == WAIT_OBJECT_0) {
+            ResetEvent(g_restoreAsked);
+            live.Hold();
+            RestoreSignIn();
+            SetEvent(g_restoreDone);
+        }
         live.Tick(session);
         if (now - flushedAt >= 250) {
             winlogon.Flush();
@@ -305,6 +411,9 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
+    namespaces.Stop();
+    backends.Stop();
+    componentData.Stop();
     winlogon.Stop();
     if (sessionWinlogon) CloseHandle(sessionWinlogon);
 
@@ -312,8 +421,10 @@ void Supervise() {
         // Ask the overlay to leave, then wait briefly before ending it.
         WaitForSingleObject(child, 2000);
         if (WaitForSingleObject(child, 0) != WAIT_OBJECT_0) TerminateProcess(child, 0);
+        WaitForSingleObject(child, 2000);
         CloseHandle(child);
     }
+    SweepSandboxes(L"at stop");
 }
 
 DWORD WINAPI HandlerEx(DWORD control, DWORD eventType, LPVOID, LPVOID) {
@@ -341,8 +452,14 @@ DWORD WINAPI HandlerEx(DWORD control, DWORD eventType, LPVOID, LPVOID) {
         return NO_ERROR;
     case animelogon::machine::kServiceControlRestore: {
         g_restored = true;
-        const DWORD e = animelogon::machine::RestoreSignInBackground();
-        ALOG(L"launcher: sign-in background setting restored (%lu)", e);
+        if (!g_restoreAsked || !g_restoreDone) {
+            RestoreSignIn();
+            return NO_ERROR;
+        }
+        ResetEvent(g_restoreDone);
+        SetEvent(g_restoreAsked);
+        if (WaitForSingleObject(g_restoreDone, kRestoreWaitMs) != WAIT_OBJECT_0)
+            ALOG(L"launcher: the sign-in background was not put back within %lu s", kRestoreWaitMs / 1000);
         return NO_ERROR;
     }
     default:
@@ -356,14 +473,16 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     g_status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     // Started only to put the sign-in background setting back, which needs SYSTEM.
     if (argc >= 2 && _wcsicmp(argv[1], animelogon::machine::kServiceRestoreArg) == 0) {
-        SetState(SERVICE_START_PENDING, 3000);
-        const DWORD e = animelogon::machine::RestoreSignInBackground();
-        ALOG(L"launcher: started to restore the sign-in background setting (%lu)", e);
+        SetState(SERVICE_START_PENDING, kPersonRestoreMs + 5000);
+        ALOG(L"launcher: started to restore the sign-in background");
+        RestoreSignIn();
         SetState(SERVICE_STOPPED);
         return;
     }
     SetState(SERVICE_START_PENDING, 3000);
     CreateEvents();
+    g_restoreAsked = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g_restoreDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     SetState(SERVICE_RUNNING);
     Supervise();
     if (g_stopEvent) {

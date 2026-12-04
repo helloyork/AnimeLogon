@@ -1,17 +1,23 @@
 #include "check.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
+#include "animelogon/gpu.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
+#include "transcode.h"
 
 using namespace animelogon;
 
@@ -47,25 +53,41 @@ TEST(SettingsRoundTrip) {
     s.audio.enabled = true;
     s.audio.device = L"{0.0.0.00000000}.{guid}";
     s.audio.volume = 55;
-    s.audio.videoTrack.enabled = false;
-    s.audio.videoTrack.volume = 30;
-    s.audio.videoYields = false;
+    s.audio.music.enabled = false;
+    s.audio.music.volume = 30;
+    s.audio.musicYields = false;
+    s.componentInput = false;
+    s.restartSignIn = false;
+    s.disabledPlugins = {L"00000000c0ffee01", L"00000000c0ffee02"};
+    s.standaloneComponents = {L"0123456789abcdef", L"fedcba9876543210"};
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
+    CHECK(t.disabledPlugins == s.disabledPlugins && Settings{}.disabledPlugins.empty());
+    CHECK(t.standaloneComponents == s.standaloneComponents && Settings{}.standaloneComponents.empty());
+    // Only imported components' ids, each once.
+    CHECK(ParseSettings(L"standalone_components = 0123456789abcdef,default,clock,0123456789abcdef\r\n", &problems).standaloneComponents ==
+          std::vector<std::wstring>{L"0123456789abcdef"});
+    problems.clear();
+    // Only plugin ids, each once.
+    const Settings u = ParseSettings(L"disabled_plugins = 00000000c0ffee01, nope,00000000c0ffee01\r\n", &problems);
+    CHECK(u.disabledPlugins == std::vector<std::wstring>{L"00000000c0ffee01"} && !problems.empty());
     CHECK(t.monitorMode == MonitorMode::PerMonitor);
+    CHECK(!t.componentInput && Settings{}.componentInput);
+    // On unless it is turned off.
+    CHECK(!t.restartSignIn && Settings{}.restartSignIn && ParseSettings(L"", &problems).restartSignIn);
     CHECK(t.theme == s.theme);
     CHECK(t.screens.size() == 1 && t.screens.at(L"00000000000000aa") == L"fedcba9876543210");
     CHECK(t.audio.enabled && t.audio.device == s.audio.device && t.audio.volume == 55);
-    CHECK(!t.audio.videoTrack.enabled && t.audio.videoTrack.volume == 30);
-    CHECK(!t.audio.videoYields);
+    CHECK(!t.audio.music.enabled && t.audio.music.volume == 30);
+    CHECK(!t.audio.musicYields);
 }
 
 TEST(SettingsDefaultsAreConservative) {
     const Settings s = ParseSettings(L"");
     CHECK(!s.audio.enabled);
     // The video's sound gives way to other sound unless told otherwise.
-    CHECK(s.audio.videoYields);
+    CHECK(s.audio.musicYields);
     CHECK(s.monitorMode == MonitorMode::Duplicate);
     CHECK(s.theme == L"default" && s.screens.empty());
 }
@@ -254,6 +276,49 @@ TEST(LanguagesComeFromWindowsLocaleNames) {
     CHECK(i18n::FromTag(L"zh-hant", &l) && l == Lang::ZhHant && !i18n::FromTag(L"zh", &l));
 }
 
+TEST(FollowingWindowsOutranksTheInstallersLanguage) {
+    using i18n::Lang;
+    Lang l = Lang::En;
+    // The person's language wins; with none, the installer's for the machine.
+    CHECK(i18n::Resolve(L"ja", L"zh-Hans", &l) && l == Lang::Ja);
+    CHECK(i18n::Resolve(L"", L"zh-Hans", &l) && l == Lang::ZhHans);
+    // Following Windows is a choice of its own: the installer's language no longer applies.
+    CHECK(!i18n::Resolve(i18n::kFollowWindows, L"zh-Hans", &l));
+    CHECK(!i18n::Resolve(L"", L"", &l));
+    CHECK(!i18n::Resolve(L"nonsense", L"", &l));
+    // The settings page shows the language in use as chosen, and "follow Windows" only when it is so.
+    CHECK(i18n::ShownChoice(L"", L"zh-Hans") == L"zh-Hans");
+    CHECK(i18n::ShownChoice(L"en", L"zh-Hans") == L"en");
+    CHECK(i18n::ShownChoice(i18n::kFollowWindows, L"zh-Hans").empty());
+    CHECK(i18n::ShownChoice(L"", L"").empty());
+}
+
+TEST(TheInstallersLanguageKeptByAnUninstallIsReadBack) {
+    // In a sandbox, whose data folder stands in for %ProgramData%\AnimeLogon.
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"kept-language-" + std::to_wstring(GetCurrentProcessId());
+    paths::UseSandbox(box + L"\\");
+    const std::wstring file = i18n::KeptMachineChoicePath();
+    CHECK(file == box + L"\\ProgramData\\AnimeLogon\\installer-language.txt");
+    CHECK(i18n::KeptMachineChoice().empty());  // none kept
+    paths::CreateDirectories(paths::DataDir());
+    auto keep = [&](const char *text) {
+        HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        DWORD wrote = 0;
+        WriteFile(h, text, (DWORD)strlen(text), &wrote, nullptr);
+        CloseHandle(h);
+    };
+    keep("ja");
+    CHECK(i18n::KeptMachineChoice() == L"ja");
+    keep("zh-hant\r\n");
+    CHECK(i18n::KeptMachineChoice() == L"zh-Hant");
+    keep("ko");
+    CHECK(i18n::KeptMachineChoice().empty());  // not a language AnimeLogon has
+    paths::UseSandbox(L"");
+    secure::RemoveTree(box);
+}
+
 TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
     i18n::UseText(i18n::Lang::En, R"({"a": "One {n} of {total}", "esc": "q\"é\n"})",
                   u8R"({"a": "第 {n} 个", "only.zh": "仅中文", "label.面板 {n}": "面板 {n}", "label.颜色": "颜色"})");
@@ -272,6 +337,19 @@ TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
 }
 
 int main(int argc, char **argv) {
+    // The transcoder's child process, which the tests start from this program (transcode.h).
+    if (argc >= 2 && !std::strcmp(argv[1], "--transcode")) {
+        int n = 0;
+        wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &n);
+        std::vector<std::wstring> args;
+        for (int i = 2; wide && i < n; ++i) args.push_back(wide[i]);
+        if (wide) LocalFree(wide);
+        // ConversionThatCrashesIsDoneAgainOnTheProcessor: a child that dies as a driver's integer
+        // division by zero would, unless it was asked to convert on the processor.
+        if (GetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", nullptr, 0) && (args.empty() || args.back() != L"cpu"))
+            TerminateProcess(GetCurrentProcess(), 0xC0000094);
+        return transcode::RunChild(args);
+    }
     // --dump-background <file>: writes the PNG, for looking at it.
     if (argc == 3 && !std::strcmp(argv[1], "--dump-background")) {
         const std::vector<uint8_t> png = background::Render();
@@ -284,6 +362,149 @@ int main(int argc, char **argv) {
     // The strings in the language the expectations are written in, whatever this machine shows.
     i18n::Use(i18n::Lang::ZhHans);
     return check::RunAll();
+}
+
+TEST(SettingsKeepHowScenesAreDrawn) {
+    const Settings d = ParseSettings(L"theme = default\r\n");
+    CHECK(d.render.quality == RenderQuality::Auto && d.render.fps == kRenderFps && d.render.videoMemory == 0);
+    CHECK(d.render.fpsOnBattery == kRenderFpsBattery && d.render.fpsOnSaver == kFpsStill && d.render.particles == 100);
+    Settings s;
+    s.render = {RenderQuality::Highest, kFpsDisplay, 144, 24, 2048, 40};
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(SerializeSettings(s), &problems);
+    CHECK(problems.empty());
+    CHECK(t.render.quality == RenderQuality::Highest && t.render.fps == kFpsDisplay && t.render.videoMemory == 2048);
+    CHECK(t.render.fpsOnBattery == 144 && t.render.fpsOnSaver == 24 && t.render.particles == 40);
+    CHECK(SerializeSettings(s).find(L"render_fps = display\r\n") != std::wstring::npos);
+    CHECK(SerializeSettings(Settings{}).find(L"render_fps_saver = still\r\n") != std::wstring::npos);
+    // Each power state has its own cap; energy saver wins, then the battery.
+    CHECK(FrameRateNow(s.render, false, false) == kFpsDisplay && FrameRateNow(s.render, true, false) == 144);
+    CHECK(FrameRateNow(s.render, true, true) == 24 && FrameRateNow(s.render, false, true) == 24);
+    // Values out of range or unknown keep the defaults and are reported.
+    const Settings bad = ParseSettings(L"theme = default\r\nrender_quality = ultra\r\nrender_fps = 10\r\n"
+                                       L"render_video_memory = 64\r\nrender_particles = 0\r\nrender_fps_battery = half\r\n"
+                                       L"render_fps_saver = 241\r\n", &problems);
+    CHECK(problems.size() == 6 && bad.render.quality == RenderQuality::Auto && bad.render.fps == kRenderFps);
+    CHECK(bad.render.videoMemory == 0 && bad.render.particles == 100);
+    CHECK(bad.render.fpsOnBattery == kRenderFpsBattery && bad.render.fpsOnSaver == kFpsStill);
+}
+
+TEST(SettingsNameTheGraphicsCardByItsIds) {
+    CHECK(ParseSettings(L"theme = default\r\n").render.gpu.empty());
+    CHECK(SerializeSettings(Settings{}).find(L"render_gpu = auto\r\n") != std::wstring::npos);
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(L"theme = default\r\nrender_gpu = 10DE:2C02:16F11458\r\n", &problems);
+    CHECK(problems.empty() && t.render.gpu == L"10de:2c02:16f11458");
+    CHECK(SerializeSettings(t).find(L"render_gpu = 10de:2c02:16f11458\r\n") != std::wstring::npos);
+    CHECK(ParseSettings(L"theme = default\r\nrender_gpu = auto\r\n").render.gpu.empty());
+    // A card's name, or ids of another shape, are not taken: the card stays automatic.
+    const Settings bad = ParseSettings(L"theme = default\r\nrender_gpu = NVIDIA GeForce RTX 5080\r\nrender_gpu = 10de-2c02-16f11458\r\n", &problems);
+    CHECK(problems.size() == 2 && bad.render.gpu.empty());
+}
+
+TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
+    using gpu::Preference;
+    // One entry's data: `name=value;` after one another, as Windows writes them.
+    CHECK(gpu::ParsePreference(L"GpuPreference=2;") == Preference::HighPerformance);
+    CHECK(gpu::ParsePreference(L"AutoHDREnable=2097;GpuPreference=1;") == Preference::PowerSaving);
+    CHECK(gpu::ParsePreference(L"GpuPreference=2") == Preference::HighPerformance);
+    CHECK(gpu::ParsePreference(L"GpuPreference=0;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"GpuPreference=7;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"AutoHDREnable=2097;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"XGpuPreference=2;") == Preference::None);
+    for (const Preference p : {Preference::None, Preference::PowerSaving, Preference::HighPerformance}) {
+        Preference q = Preference::None;
+        CHECK(gpu::Parse(gpu::ToString(p), &q) && q == p);
+    }
+    // A card's id: PCI vendor, device and subsystem.
+    DXGI_ADAPTER_DESC1 d{};
+    d.VendorId = 0x10DE, d.DeviceId = 0x2C02, d.SubSysId = 0x16F11458;
+    CHECK(gpu::IdOf(d) == L"10de:2c02:16f11458" && gpu::IsId(gpu::IdOf(d)));
+    CHECK(!gpu::IsId(L"10de:2c02") && !gpu::IsId(L"10DE:2C02:16F11458") && !gpu::IsId(L"10de-2c02-16f11458"));
+
+    // The entries are named by the program's full path: the lock screen's first, then the settings
+    // app's; one that keeps only other settings says nothing about the card.
+    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu";
+    RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+    HKEY hive = nullptr, entries = nullptr;
+    CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, scratch.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &hive, nullptr) == ERROR_SUCCESS);
+    CHECK(gpu::WindowsPreference(hive) == Preference::None);
+    CHECK(RegCreateKeyExW(hive, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &entries, nullptr) == ERROR_SUCCESS);
+    auto put = [&](const wchar_t *program, const std::wstring &data) {
+        const std::wstring name = paths::ModuleDir() + program;  // ModuleDir ends with a backslash
+        RegSetValueExW(entries, name.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE *>(data.c_str()), (DWORD)((data.size() + 1) * sizeof(wchar_t)));
+    };
+    put(L"animelogon.exe", L"GpuPreference=2;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    put(L"overlay.exe", L"AutoHDREnable=2097;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    put(L"overlay.exe", L"GpuPreference=1;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    RegCloseKey(entries);
+    RegCloseKey(hive);
+    RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+
+    // A card this computer does not have is passed over for what Windows' settings ask.
+    std::wstring why;
+    gpu::Pick(L"ffff:ffff:ffffffff", Preference::None, &why);
+    CHECK(why.find(L"is not in this computer") != std::wstring::npos);
+    // Every card listed is found again by its id.
+    for (const gpu::Card &c : gpu::Cards()) {
+        CHECK(gpu::IsId(c.id) && !c.name.empty());
+        CHECK(gpu::NameOf(gpu::Pick(c.id, Preference::None).Get()) == c.name);
+    }
+}
+
+TEST(SettingsKeepTheComponentsFrameRatesApartFromTheWallpapers) {
+    const Settings d = ParseSettings(L"theme = default\r\n");
+    CHECK(d.render.componentFps == kRenderFps && d.render.componentFpsOnBattery == kRenderFpsBattery);
+    CHECK(d.render.componentFpsOnSaver == kFpsStill);
+    Settings s;
+    s.render.fps = 15;
+    s.render.componentFps = 120;
+    s.render.componentFpsOnBattery = kFpsDisplay;
+    s.render.componentFpsOnSaver = 24;
+    std::vector<std::wstring> problems;
+    const std::wstring text = SerializeSettings(s);
+    const Settings t = ParseSettings(text, &problems);
+    CHECK(problems.empty());
+    CHECK(t.render.fps == 15 && t.render.componentFps == 120 && t.render.componentFpsOnBattery == kFpsDisplay);
+    CHECK(t.render.componentFpsOnSaver == 24);
+    CHECK(text.find(L"render_component_fps = 120\r\nrender_component_fps_battery = display\r\nrender_component_fps_saver = 24\r\n") !=
+          std::wstring::npos);
+    // Only energy saver's may pause animation: `still` on mains or the battery keeps the default.
+    const Settings bad = ParseSettings(L"theme = default\r\nrender_component_fps = still\r\nrender_component_fps_battery = still\r\n"
+                                       L"render_component_fps_saver = still\r\n", &problems);
+    CHECK(problems.size() == 2 && bad.render.componentFps == kRenderFps && bad.render.componentFpsOnBattery == kRenderFpsBattery);
+    CHECK(bad.render.componentFpsOnSaver == kFpsStill);
+    int fps = 0;
+    CHECK(ParseComponentFps(L"45", &fps) && fps == 45 && !ParseComponentFps(L"still", &fps) && ParseRenderFps(L"still", &fps));
+}
+
+TEST(AComponentKeepsTheCapItsPausedSays) {
+    RenderSettings r;
+    r.componentFps = 60;
+    r.componentFpsOnBattery = 30;
+    r.componentFpsOnSaver = kFpsStill;
+    using alc::Paused;
+    // Off energy saver every component keeps the power source's cap, whatever it says.
+    for (Paused p : {Paused::None, Paused::Pause, Paused::BatteryRate}) {
+        CHECK(ComponentFrameRateNow(r, false, false, p) == 60);
+        CHECK(ComponentFrameRateNow(r, true, false, p) == 30);
+    }
+    // Energy saver pausing animation: none keeps the power source's, pause holds still,
+    // use-battery-fps keeps the battery's even plugged in.
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::None) == 60);
+    CHECK(ComponentFrameRateNow(r, true, true, Paused::None) == 30);
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::Pause) == kFpsStill);
+    CHECK(ComponentFrameRateNow(r, true, true, Paused::Pause) == kFpsStill);
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::BatteryRate) == 30);
+    // Energy saver with a number: every component keeps it.
+    r.componentFpsOnSaver = 15;
+    for (Paused p : {Paused::None, Paused::Pause, Paused::BatteryRate}) CHECK(ComponentFrameRateNow(r, false, true, p) == 15);
+    // The wallpaper's caps are its own.
+    r.fpsOnSaver = 24;
+    CHECK(FrameRateNow(r, false, true) == 24);
 }
 
 TEST(SettingsKeepTheTrayAndTheRecentThemes) {

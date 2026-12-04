@@ -2,9 +2,17 @@
 
 #include <windows.h>
 
+#include <cwchar>
+#include <list>
 #include <map>
 #include <mutex>
 
+#include <algorithm>
+
+#include "animelogon/alc.h"
+#include "animelogon/package.h"
+#include "animelogon/sha256.h"
+#include "animelogon/library.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -14,187 +22,64 @@ namespace {
 
 constexpr size_t kMaxComponentBytes = 64 * 1024;
 
-// The built-in components below, like the clock in skin.cpp, are templates for components of
-// one's own: their XML may also be used under the MIT License, as in
+// The built-in components: common/components/<id>.alc, built in by common/CMakeLists.txt as the
+// files' bytes, and read and drawn as any imported component.alc is. They are templates for
+// components of one's own: their sources may also be used under the MIT License, as in
 // skills/animelogon-components/LICENSE, so what is made from them need not use the MPL.
-const wchar_t *const kPositions = LR"(
-      <option value="top-left" label="左上"/>
-      <option value="top" label="上方居中"/>
-      <option value="top-right" label="右上"/>
-      <option value="left" label="左侧居中"/>
-      <option value="center" label="居中"/>
-      <option value="right" label="右侧居中"/>
-      <option value="bottom-left" label="左下"/>
-      <option value="bottom" label="下方居中"/>
-      <option value="bottom-right" label="右下"/>
-    )";
-
-// What a built-in component draws its words with, so that the three read as one family beside
-// the clock: a tight shadow that lifts the strokes off a light wallpaper and a wide, faint one
-// that darkens just around them. A backdrop is there for those who want a plate behind them; it
-// is off until its switch says otherwise.
-const wchar_t *const kFinish = LR"(
-    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
-    <shadow label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
-    <backdrop label="背景底板" opacity="$plate" shape="plate" radius="0.45" padding-x="0.7" padding-y="0.5" color="#101218"/>)";
-
-// The switch that puts a plate behind a component; its default is off.
-const wchar_t *const kPlate =
-    LR"(<toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="off" on="0.4" off="0"/>)";
-
-// The battery: its icon and charge, and while on battery roughly how long it will last; while
-// plugged in, optionally that it is charging. On a machine with no battery, nothing -- or a plug
-// and 交流电源, when that is switched on; nothing when Windows cannot tell where the power comes
-// from. The texts keep the places they had before (p1.l1.t1 is still the icon), with the newer
-// ones after them, so adjustments made to the older ones still find them.
-std::string BatteryText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="电量" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top-right">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="电量数字的字号，以屏幕高度的百分比计。" default="2.6" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="icon" label="电池图标" detail="在电量前显示电池图标，图标随电量和充电状态变化。" default="on" on="true" off="false"/>
-    <toggle id="remaining" label="剩余时间" detail="使用电池供电时，显示预计剩余使用时间。" default="on" on="true" off="false"/>
-    <toggle id="status" label="充电状态" detail="接通电源时显示「正在充电」或「已接通电源」。" default="off" on="true" off="false"/>
-    <toggle id="mains" label="无电池时显示电源状态" detail="在没有电池的设备上显示「交流电源」。" default="off" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5" when="power.source">
-    <line>
-      <text label="电池图标" value="{battery.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="1.2" rise="-0.24"/>
-      <text label="电量" value="{battery.percent}%" when="battery.percent" font="$font" weight="semibold" color="$color" space="0.32" figures="tabular"/>
-      <text label="剩余时间" value="{battery.remaining.long}" when="battery.state=discharging" show="$remaining" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
-      <text label="电源图标" value="&#xE95F;" when="battery.state=none" show="$mains" font="Segoe Fluent Icons" color="$color" size="0.85" rise="-0.12"/>
-      <text label="电源状态" value="{power.status}" when="battery.state=none" show="$mains" font="$font" weight="semibold" color="$color" space="0.32"/>
-      <text label="充电状态" value="{battery.status}" when="power.source=mains" show="$status" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
-// What is playing in the signed-in person's session, on their own lock screen only. When nothing
-// is, nothing -- as Windows' own media controls go -- unless 未在播放 is switched on. Every line
-// starts at the same edge: the title, the artist, and the progress line led by the play or pause
-// icon. A long title or artist is cut short with an ellipsis rather than shrinking the rest. The
-// icon before the title, which this component once showed, is still there for those who turn it
-// on; it hangs to the left so that the lines below stay under the title.
-std::string MediaText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="正在播放" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-left">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="标题文字的字号，以屏幕高度的百分比计。" default="2.4" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="icon" label="播放状态图标" detail="在进度条前显示播放或暂停图标。" default="on" on="true" off="false"/>
-    <toggle id="artist" label="艺术家" default="on" on="true" off="false"/>
-    <toggle id="album" label="专辑" detail="显示在艺术家之后。" default="off" on="true" off="false"/>
-    <toggle id="progress" label="进度条" default="on" on="true" off="false"/>
-    <toggle id="time" label="播放时间" detail="在进度条之后显示当前位置和总时长。" default="on" on="true" off="false"/>
-    <toggle id="idle" label="无播放内容时显示提示" detail="没有正在播放的媒体时显示「未在播放」。" default="off" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5">
-    <line>
-      <text label="标题前图标" value="{media.glyph}" show="false" font="Segoe Fluent Icons" color="$color" size="0.62" opacity="0.9" hang="true" rise="0.03"/>
-      <text label="标题" value="{media.title}" font="$font" weight="semibold" color="$color" space="0.45" max="15"/>
-      <text label="提示图标" value="&#xEC4F;" when="!media.title" show="$idle" font="Segoe Fluent Icons" color="$color" opacity="0.7" size="0.7" rise="0.03"/>
-      <text label="播放状态" value="{media.status}" when="!media.title" show="$idle" font="$font" color="$color" opacity="0.7" space="0.35"/>
-    </line>
-    <line gap="0.32" when="media.artist">
-      <text label="艺术家" value="{media.artist}" show="$artist" font="$font" color="$color" opacity="0.8" size="0.78" max="16"/>
-      <text label="专辑" value="  ·  {media.album}" when="media.album" show="$album" font="$font" color="$color" opacity="0.6" size="0.78" max="14"/>
-    </line>
-    <line gap="0.55" when="media.progress">
-      <text label="播放状态图标" value="{media.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="0.5" opacity="0.9" rise="-0.06"/>
-      <bar label="进度条" value="{media.progress}" show="$progress" length="8" thickness="0.09" color="$color" track="$color" track-opacity="0.3" space="0.4"/>
-      <text label="当前位置" value="{media.position}" show="$time" font="$font" color="$color" opacity="0.85" size="0.6" space="0.5" figures="tabular"/>
-      <text label="总时长" value=" / {media.duration}" when="media.duration" show="$time" font="$font" color="$color" opacity="0.6" size="0.6" figures="tabular"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
-// The days to a date of the person's choosing, and on the day itself, that it is today. The words
-// around the number are in the clock's language.
-std::string CountdownText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="倒计时" author="AnimeLogon">
-  <settings>
-    <date id="target" label="日期" detail="倒计时的目标日期，过期后不再显示。" default="2027-01-01"/>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-right">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="天数文字的字号，以屏幕高度的百分比计。" default="5" min="2" max="15" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="words" label="前缀与单位" detail="在天数前后显示「还有」和「天」。" default="on" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5" until="$target" when="until.state!=past">
-    <line when="until.state=ahead">
-      <text label="前缀「还有」" value="{until.prefix}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32"/>
-      <text value="{until.days}" font="$font" weight="semibold" color="$color" space="0.12" tracking="-0.01"/>
-      <text label="单位「天」" value="{until.unit}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32" space="0.12"/>
-    </line>
-    <line when="until.state=today">
-      <text label="当日文字「今天」" value="{until.today}" font="$font" weight="semibold" color="$color" size="0.5"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
-// The sound the output device is playing, as a wide band of bars at the bottom of the screen:
-// what is playing in the signed-in person's session while their screen is locked, and the
-// wallpaper's own sound track when it has one. At rest, while nothing is heard, the bars lie low.
-std::string SpectrumText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="音频频谱" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="频谱的高度，以屏幕高度的百分比计。" default="6" min="2" max="30" step="0.1"/>
-    <number id="width" label="宽度" detail="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。" default="13" min="2" max="80" step="0.1"/>
-    <choice id="mode" label="样式" default="bars">
-      <option value="bars" label="柱形"/>
-      <option value="line" label="曲线"/>
-      <option value="area" label="填充曲线"/>
-    </choice>
-    <choice id="direction" label="方向" detail="频段自基线伸展的方向；双向时自中线向两侧伸展。" default="up">
-      <option value="up" label="向上"/>
-      <option value="down" label="向下"/>
-      <option value="both" label="双向"/>
-    </choice>
-    <number id="bands" label="频段数量" default="64" min="8" max="128" step="1"/>
-    <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
-    <choice id="gradient" label="渐变方向" detail="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。" default="horizontal">
-      <option value="horizontal" label="水平"/>
-      <option value="vertical" label="垂直"/>
-      <option value="level" label="按高度"/>
-    </choice>
-    <number id="flow" label="颜色流动" detail="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。" default="0" min="0" max="30" step="0.5"/>
-    <number id="sensitivity" label="灵敏度" detail="数值越大，较轻的声音也会使频段升得越高。" default="1" min="0.1" max="5" step="0.05"/>
-    <number id="smoothing" label="平滑度" detail="数值越大，频段的升降越平缓。" default="0.5" min="0" max="0.95" step="0.01"/>
-    <toggle id="hide" label="无声音时隐藏" detail="没有声音播放时，频谱淡出。" default="off" on="0" off="1"/>
-  </settings>
-  <panel anchor="$position" size="$size" margin="5">
-    <line>
-      <spectrum label="频谱" length="$width" bands="$bands" mode="$mode" direction="$direction" colors="$colors" gradient="$gradient" flow="$flow" sensitivity="$sensitivity" smoothing="$smoothing" idle-opacity="$hide" gap="0.35" radius="0.5" floor="0.05"/>
-    </line>
-    <shadow label="阴影" blur="0.06" opacity="0.25" y="0.02"/>
-  </panel>
-</component>
-)");
-}
-
-struct BuiltIn {
+struct BuiltInFile {
     const wchar_t *id;
-    std::string (*text)();
+    const unsigned char *bytes;
+    size_t size;
 };
-const BuiltIn kBuiltIns[] = {
-    {L"battery", BatteryText}, {L"media", MediaText}, {L"countdown", CountdownText}, {L"spectrum", SpectrumText}};
+#include "animelogon/builtin_components.inc"
+
+// The order the component library lists the built-in ones in: by category (time, weather, media,
+// tasks, system, text, picture, control), each category's best known first.
+const wchar_t *const kBuiltInOrder[] = {kClockComponent,
+                                        L"clock_compact", L"clock_analog", L"clock_flip", L"clock_stacked", L"clock_words",
+                                        L"date_card", L"calendar", L"countdown", L"anniversary", L"progress", L"lunar", L"world_clock",
+                                        L"moon", L"sun",
+                                        L"media", L"media_card", L"media_controls", L"vinyl", L"spectrum", L"spectrum_ring",
+                                        L"next_event", L"notifications", L"todo", L"note",
+                                        L"battery", L"battery_ring", L"system_monitor", L"performance",
+                                        L"network", L"status_bar", L"keyboard", L"user",
+                                        L"greeting", L"text", L"contact", L"quote",
+                                        L"photo", L"hud", L"gradient",
+                                        L"volume", L"brightness"};
+
+// The built-in components the tests add (AddBuiltInForTests): their ids and sources, and the files made
+// of them, at addresses that do not move while they are there.
+std::list<std::pair<std::wstring, std::string>> &TestSources() {
+    static std::list<std::pair<std::wstring, std::string>> sources;
+    return sources;
+}
+std::list<BuiltInFile> &TestFiles() {
+    static std::list<BuiltInFile> files;
+    return files;
+}
+
+// The built-in components as read, by id: each is read once.
+std::mutex g_parsedLock;
+std::map<std::wstring, std::shared_ptr<const alc::Component>> g_parsed;
+
+const BuiltInFile *BuiltInAlc(const std::wstring &id) {
+    for (const BuiltInFile &f : kBuiltInFiles)
+        if (id == f.id) return &f;
+    for (const BuiltInFile &f : TestFiles())
+        if (id == f.id) return &f;
+    return nullptr;
+}
+
+// The built-in components' ids, in the library's order, then those the tests add.
+std::vector<std::wstring> &BuiltInIds() {
+    static std::vector<std::wstring> ids = [] {
+        std::vector<std::wstring> out;
+        for (const wchar_t *id : kBuiltInOrder)
+            if (BuiltInAlc(id)) out.push_back(id);
+        return out;
+    }();
+    return ids;
+}
 
 bool IsHexId(const std::wstring &id) {
     if (id.size() != 16) return false;
@@ -209,9 +94,20 @@ bool IsDirectory(const std::wstring &path) {
 }
 
 bool LoadStored(const std::wstring &id, skin::Skin *component, std::wstring *why) {
-    const std::wstring path = ComponentFilePath(id);
     std::vector<uint8_t> bytes;
     std::wstring reason;
+    // A format 2 component's folder holds component.alc in place of component.xml.
+    const std::wstring alcPath = ComponentAlcPath(id);
+    if (GetFileAttributesW(alcPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (!secure::IsTrusted(alcPath, &reason)) return *why = L"component.alc " + reason, false;
+        if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return *why = L"component.alc could not be read", false;
+        auto parsed = std::make_shared<alc::Component>();
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), &reason, alc::ImportsFrom(ComponentDir(id), true)))
+            return *why = L"component.alc " + reason, false;
+        *component = skin::FromFormat2(std::move(parsed), ComponentDir(id));
+        return true;
+    }
+    const std::wstring path = ComponentFilePath(id);
     if (!secure::IsTrusted(path, &reason)) return *why = L"component.xml " + reason, false;
     if (!secure::ReadFileBytes(path, &bytes, kMaxComponentBytes)) return *why = L"component.xml could not be read", false;
     skin::Skin parsed;
@@ -229,44 +125,280 @@ bool IsBuiltInComponent(const std::wstring &id) {
     return false;
 }
 
-const std::vector<std::wstring> &BuiltInComponents() {
-    static const std::vector<std::wstring> ids = [] {
-        std::vector<std::wstring> out{kClockComponent};
-        for (const BuiltIn &b : kBuiltIns) out.push_back(b.id);
-        return out;
-    }();
-    return ids;
+const std::vector<std::wstring> &BuiltInComponents() { return BuiltInIds(); }
+
+int DefaultLibraryRank(const std::wstring &id) {
+    const std::vector<std::wstring> &ids = BuiltInIds();
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (ids[i] == id) return (int)i;
+    return -1;
+}
+
+bool BuiltInSource(const std::wstring &id, std::string *utf8) {
+    const BuiltInFile *f = BuiltInAlc(id);
+    if (!f) return false;
+    utf8->assign((const char *)f->bytes, f->size);
+    return true;
+}
+
+bool AddBuiltInForTests(const std::wstring &id, std::string source) {
+    if (id.empty() || IsComponentId(id)) return false;
+    TestSources().emplace_back(id, std::move(source));
+    const auto &[name, text] = TestSources().back();
+    TestFiles().push_back({name.c_str(), (const unsigned char *)text.data(), text.size()});
+    BuiltInIds().push_back(id);
+    return true;
+}
+
+void RemoveBuiltInForTests(const std::wstring &id) {
+    auto &sources = TestSources();
+    if (std::none_of(sources.begin(), sources.end(), [&](const auto &s) { return s.first == id; })) return;
+    auto &ids = BuiltInIds();
+    ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+    TestFiles().remove_if([&](const BuiltInFile &f) { return id == f.id; });
+    TestSources().remove_if([&](const auto &s) { return s.first == id; });
+    std::lock_guard<std::mutex> hold(g_parsedLock);
+    g_parsed.erase(id);
 }
 
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
-    if (id == kClockComponent) {
-        *component = skin::Default();
-        return true;
-    }
-    for (const BuiltIn &b : kBuiltIns)
-        if (id == b.id) {
-            static std::map<std::wstring, skin::Skin> parsed;
-            static std::mutex lock;
-            std::lock_guard<std::mutex> hold(lock);
-            auto it = parsed.find(id);
-            if (it == parsed.end()) {
-                skin::Skin s;
-                if (!skin::Parse(b.text(), &s, nullptr)) return false;
-                it = parsed.emplace(id, std::move(s)).first;
-            }
-            *component = it->second;
-            return true;
+    const BuiltInFile *alc = BuiltInAlc(id);
+    if (!alc) return false;
+    std::shared_ptr<const alc::Component> c;
+    {
+        std::lock_guard<std::mutex> hold(g_parsedLock);
+        auto it = g_parsed.find(id);
+        if (it == g_parsed.end()) {
+            // It imports nothing.
+            auto read = std::make_shared<alc::Component>();
+            if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), read.get(), nullptr)) return false;
+            it = g_parsed.emplace(id, std::move(read)).first;
         }
-    return false;
+        c = it->second;
+    }
+    // Its folder is its data folder in the library, which holds no assets: where the settings app's
+    // previews find its store (skin::UsePreviewStores), as they find an imported component's.
+    *component = skin::FromFormat2(std::move(c), ComponentDir(id));
+    component->builtIn = true;
+    return true;
+}
+
+namespace {
+
+using Moves = std::vector<std::pair<std::wstring, std::wstring>>;
+
+// What every built-in panel had in format 1 and is a panel's key, a setting or a ready-made group now:
+// the panel's place and size as settings, its opacity, how it came in.
+void PanelMoves(Moves *out) {
+    out->insert(out->end(), {{L"position", L"p1.anchor"},          {L"size", L"p1.size"},
+                             {L"p1.opacity", L"opacity"},          {L"p1.enter", L"animation.effect"},
+                             {L"p1.enter-delay", L"animation.delay"}, {L"p1.enter-duration", L"animation.duration"}});
+}
+
+// A format 1 text's adjustments (pN.lN.tN.*), as the settings of the group it is now. A text's show,
+// its space before it, whether it hangs and its line's gap (pN.lN.gap), only where the group has them.
+void TextMoves(Moves *out, const std::wstring &text, const std::wstring &group, bool show, bool space, bool hang = false,
+               bool gap = false) {
+    for (const wchar_t *a : {L"font", L"weight", L"size", L"color", L"opacity", L"tracking", L"rise", L"max", L"figures", L"style", L"case"})
+        out->emplace_back(text + L"." + a, group + L"." + a);
+    if (show) out->emplace_back(text + L".show", group + L".show");
+    if (space) out->emplace_back(text + L".space", group + L".space");
+    if (hang) out->emplace_back(text + L".hang", group + L".hang");
+    if (gap) out->emplace_back(text.substr(0, text.rfind(L'.')) + L".gap", group + L".gap");
+}
+
+// What a built-in component that had the look of the three beside the clock kept: its plate's switch
+// and strength, the plate's look, its two shadows, how its lines align.
+void FinishMoves(Moves *out) {
+    out->insert(out->end(), {{L"p1.align", L"layout.align"}, {L"p1.b.opacity", L"plate_strength"}, {L"p1.b.shape", L"backdrop.shape"},
+                             {L"p1.b.color", L"backdrop.color"}, {L"p1.b.radius", L"backdrop.radius"},
+                             {L"p1.b.padding-x", L"backdrop.padding_x"}, {L"p1.b.padding-y", L"backdrop.padding_y"}});
+}
+
+// A format 1 shadow's adjustments (pN.sM.*), as a ready-made shadow's settings.
+void ShadowMoves(Moves *out, const std::wstring &shadow, const std::wstring &group) {
+    for (const wchar_t *a : {L"opacity", L"blur", L"x", L"y", L"color"}) out->emplace_back(shadow + L"." + a, group + L"." + a);
+}
+
+}  // namespace
+
+const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id) {
+    static const std::vector<std::pair<std::wstring, std::wstring>> none;
+    // The clock: its shade's strength the setting under the switch, the shade's look a group, its
+    // three texts groups of the Properties card, the AM/PM marker's hang and the date line's gap on
+    // their texts' pages, its shadow a ready-made one.
+    static const Moves clock = [] {
+        Moves out;
+        PanelMoves(&out);
+        out.insert(out.end(), {{L"p1.align", L"layout.align"}, {L"p1.b.opacity", L"shade_strength"}, {L"p1.b.shape", L"backdrop.shape"},
+                               {L"p1.b.color", L"backdrop.color"}, {L"p1.b.radius", L"backdrop.radius"},
+                               {L"p1.b.padding-x", L"backdrop.padding_x"}, {L"p1.b.padding-y", L"backdrop.padding_y"}});
+        TextMoves(&out, L"p1.l1.t1", L"time", true, false);
+        TextMoves(&out, L"p1.l1.t2", L"ampm", true, true, true);
+        TextMoves(&out, L"p1.l2.t1", L"date", true, false, false, true);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        return out;
+    }();
+    // The countdown: its texts are groups of the Properties card, its plate's switch a setting with
+    // its strength under it, the look of the plate a group, its two shadows ready-made ones.
+    static const Moves countdown = [] {
+        Moves out;
+        PanelMoves(&out);
+        FinishMoves(&out);
+        out.insert(out.end(), {{L"words", L"content.words"}, {L"p1.l2.gap", L"layout.gap"}});
+        TextMoves(&out, L"p1.l1.t1", L"prefix", false, false);
+        TextMoves(&out, L"p1.l1.t2", L"days", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"unit", false, true);
+        TextMoves(&out, L"p1.l2.t1", L"today", true, false);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
+    // The battery: the switches of what it shows are the Content card's, its texts groups.
+    static const Moves battery = [] {
+        Moves out;
+        PanelMoves(&out);
+        FinishMoves(&out);
+        for (const wchar_t *c : {L"icon", L"remaining", L"status", L"mains"}) out.emplace_back(c, std::wstring(L"content.") + c);
+        TextMoves(&out, L"p1.l1.t1", L"glyph", false, false);
+        TextMoves(&out, L"p1.l1.t2", L"percent", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"remaining", false, true);
+        TextMoves(&out, L"p1.l1.t4", L"plug", false, true);
+        TextMoves(&out, L"p1.l1.t5", L"power", false, true);
+        TextMoves(&out, L"p1.l1.t6", L"charging", false, true);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
+    // What is playing: likewise, and its progress bar a group of its own.
+    static const Moves media = [] {
+        Moves out;
+        PanelMoves(&out);
+        FinishMoves(&out);
+        for (const wchar_t *c : {L"icon", L"artist", L"album", L"progress", L"time", L"idle"}) out.emplace_back(c, std::wstring(L"content.") + c);
+        TextMoves(&out, L"p1.l1.t1", L"title_icon", true, false, true);
+        TextMoves(&out, L"p1.l1.t2", L"title", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"idle_icon", false, true);
+        TextMoves(&out, L"p1.l1.t4", L"idle_status", false, true);
+        TextMoves(&out, L"p1.l2.t1", L"artist", false, false, false, true);
+        TextMoves(&out, L"p1.l2.t2", L"album", false, true);
+        TextMoves(&out, L"p1.l3.t1", L"state_icon", false, false, false, true);
+        for (const wchar_t *a : {L"length", L"thickness", L"radius", L"space", L"color", L"opacity", L"track"})
+            out.emplace_back(std::wstring(L"p1.l3.r1.") + a, std::wstring(L"bar.") + a);
+        out.emplace_back(L"p1.l3.r1.track-opacity", L"bar.track_opacity");
+        TextMoves(&out, L"p1.l3.t2", L"position", false, true);
+        TextMoves(&out, L"p1.l3.t3", L"duration", false, true);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
+    static const std::vector<std::pair<std::wstring, std::wstring>> spectrum = [] {
+        std::vector<std::pair<std::wstring, std::wstring>> out = {
+            {L"position", L"p1.anchor"},          {L"size", L"p1.size"},
+            {L"p1.opacity", L"opacity"},          {L"p1.l1.a1.length", L"width"},
+            {L"p1.l1.a1.idle-opacity", L"idle_opacity"},
+            {L"p1.enter", L"animation.effect"},   {L"p1.enter-delay", L"animation.delay"},
+            {L"p1.enter-duration", L"animation.duration"},
+        };
+        // What a setting stood for, which an adjustment of the spectrum could also set.
+        for (const wchar_t *a : {L"mode", L"direction", L"bands", L"colors", L"gradient", L"flow", L"sensitivity", L"smoothing"})
+            out.emplace_back(std::wstring(L"p1.l1.a1.") + a, a);
+        for (const wchar_t *a : {L"show", L"bass", L"height", L"gap", L"radius", L"stroke", L"floor", L"opacity", L"peak", L"low", L"high"})
+            out.emplace_back(std::wstring(L"p1.l1.a1.") + a, std::wstring(L"spectrum.") + a);
+        for (const wchar_t *a : {L"opacity", L"blur", L"x", L"y", L"color"})
+            out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
+        return out;
+    }();
+    return id == kClockComponent ? clock
+           : id == L"spectrum"   ? spectrum
+           : id == L"countdown"  ? countdown
+           : id == L"battery"    ? battery
+           : id == L"media"      ? media
+                                 : none;
+}
+
+namespace {
+
+// A panel's place and size were its settings `position` and `size` in format 1, and its adjustments
+// p1.anchor and p1.size could be set over them, as they are kept now. Where both were kept, the
+// adjustment is what 1.0 showed, and it stays.
+bool YieldsTo(const std::wstring &from, const std::wstring &to) {
+    return (from == L"position" && to == L"p1.anchor") || (from == L"size" && to == L"p1.size");
+}
+
+}  // namespace
+
+skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
+    const auto &moves = BuiltInMigration(id);
+    if (moves.empty()) return values;
+    skin::Values out = values;
+    for (const auto &[from, to] : moves)
+        if (const auto it = values.find(from); it != values.end()) {
+            if (!YieldsTo(from, to) || !values.count(to)) out[to] = it->second;
+            if (from != to) out.erase(from);
+        }
+    return out;
+}
+
+std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &key) {
+    std::vector<std::wstring> out;
+    for (const auto &[from, to] : BuiltInMigration(id))
+        if (to == key && from != key) out.push_back(from);
+    return out;
+}
+
+skin::Values StartingValues(const std::wstring &id, const SYSTEMTIME &today) {
+    // 1 January of the year after today's is the first 1 January after it: today's own has been.
+    if (id == L"countdown" && today.wYear >= 1 && today.wYear < 9999) {
+        wchar_t date[16];
+        swprintf_s(date, L"%04u-01-01", (unsigned)today.wYear + 1);
+        return {{L"target", date}};
+    }
+    return {};
 }
 
 bool IsComponentId(const std::wstring &id) { return IsBuiltInComponent(id) || IsHexId(id); }
 
 std::wstring NewComponentId() { return RandomHex(8); }
 
-std::wstring ComponentsDir() { return paths::DataDir() + L"\\components"; }
+std::wstring ComponentsDir() { return library::Dir() + L"\\components"; }
 std::wstring ComponentDir(const std::wstring &id) { return ComponentsDir() + L"\\" + id; }
 std::wstring ComponentFilePath(const std::wstring &id) { return ComponentDir(id) + L"\\component.xml"; }
+std::wstring ComponentAlcPath(const std::wstring &id) { return ComponentDir(id) + L"\\component.alc"; }
+
+bool ComponentSource(const std::wstring &id, bool trusted, std::string *expanded, alc::Component *parsed, std::wstring *why) {
+    alc::Component c;
+    std::wstring reason;
+    std::string builtIn;
+    if (BuiltInSource(id, &builtIn)) {
+        if (!alc::Parse(builtIn, &c, &reason, {}, expanded)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+    } else {
+        if (!IsHexId(id)) {
+            if (why) *why = L"not a component id";
+            return false;
+        }
+        const std::wstring path = ComponentAlcPath(id);
+        std::vector<uint8_t> bytes;
+        if (trusted && !secure::IsTrusted(path, &reason)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+        if (!secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) {
+            if (why) *why = L"component.alc could not be read";
+            return false;
+        }
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &reason, alc::ImportsFrom(ComponentDir(id), trusted),
+                        expanded)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+    }
+    if (parsed) *parsed = std::move(c);
+    return true;
+}
 
 bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) {
     if (BuiltInComponent(id, component)) return true;
@@ -278,11 +410,21 @@ bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *
     return false;
 }
 
+bool IsComponentCategory(const std::wstring &word) {
+    for (const wchar_t *c : kComponentCategories)
+        if (word == c) return true;
+    return false;
+}
+
 std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
-        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true});
+        if (BuiltInComponent(id, &s)) {
+            ComponentEntry e{id, s.name, s.author, true, s.format2->category};
+            e.format2 = s.format2;
+            out.push_back(std::move(e));
+        }
     }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);
@@ -294,10 +436,108 @@ std::vector<ComponentEntry> ListComponents() {
             continue;
         skin::Skin s;
         std::wstring why;
-        if (LoadStored(id, &s, &why)) out.push_back({id, s.name, s.author, false});
+        if (!LoadStored(id, &s, &why)) continue;
+        ComponentEntry e{id, s.name, s.author, false};
+        if (s.format2) {
+            if (IsComponentCategory(s.format2->category)) e.category = s.format2->category;
+            e.preview = s.format2->preview;
+            e.format2 = s.format2;
+        }
+        e.installed = (uint64_t)fd.ftCreationTime.dwHighDateTime << 32 | fd.ftCreationTime.dwLowDateTime;
+        out.push_back(std::move(e));
     } while (FindNextFileW(find, &fd));
     FindClose(find);
     return out;
+}
+
+bool Format2Files(const std::wstring &dir, std::vector<std::wstring> *names, size_t maxFiles) {
+    names->clear();
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring name = fd.cFileName;
+                if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !alc::IsImportName(name)) continue;
+                if (names->size() >= maxFiles) {
+                    FindClose(find);
+                    return false;
+                }
+                names->push_back(name);
+            } while (FindNextFileW(find, &fd));
+            FindClose(find);
+        }
+    }
+    std::vector<std::wstring> pending{L"assets", L"lib"};
+    while (!pending.empty()) {
+        const std::wstring rel = pending.back();
+        pending.pop_back();
+        std::wstring native = rel;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\" + native + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
+                                       nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring child = rel + L"/" + name;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (child.size() < 200 && rel.compare(0, 6, L"assets") == 0) pending.push_back(child);
+                continue;
+            }
+            bool fits = alc::IsAssetPath(child);
+            if (!fits && rel == L"lib") {
+                std::string narrow;
+                for (wchar_t c : child) narrow.push_back(c >= 0x20 && c <= 0x7E ? (char)c : '?');
+                package::Kind kind;
+                fits = package::Classify(narrow, &kind) && kind == package::Kind::Part;
+            }
+            if (!fits) continue;
+            if (names->size() >= maxFiles) {
+                FindClose(find);
+                return false;
+            }
+            names->push_back(child);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    std::sort(names->begin(), names->end());
+    return true;
+}
+
+std::string Format2Key(const std::vector<uint8_t> &source, std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files) {
+    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    Sha256 hash;
+    // Each part with its length first, so no two different sets of files run together the same.
+    auto part = [&hash](const void *bytes, size_t size) {
+        const uint64_t n = size;
+        hash.Update(&n, sizeof n);
+        hash.Update(bytes, size);
+    };
+    part(source.data(), source.size());
+    for (const auto &[name, bytes] : files) {
+        const std::string utf8 = ToUtf8(name);
+        part(utf8.data(), utf8.size());
+        part(bytes.data(), bytes.size());
+    }
+    const std::wstring hex = hash.Finish();
+    return hex.empty() ? std::string() : "format 2 " + ToUtf8(hex);
+}
+
+std::string Format2KeyOf(const std::wstring &dir) {
+    std::vector<uint8_t> source;
+    std::vector<std::wstring> names;
+    if (!secure::ReadFileBytes(dir + L"\\component.alc", &source, alc::kMaxBytes) || !Format2Files(dir, &names)) return "";
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    for (const std::wstring &name : names) {
+        std::wstring native = name;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        std::vector<uint8_t> bytes;
+        if (!secure::ReadFileBytes(dir + L"\\" + native, &bytes, package::kMaxPartBytes)) return "";
+        files.emplace_back(name, std::move(bytes));
+    }
+    return Format2Key(source, std::move(files));
 }
 
 }  // namespace animelogon

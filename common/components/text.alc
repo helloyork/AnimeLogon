@@ -1,0 +1,542 @@
+<meta format="2" lang="zh-CN" description="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。" name="文字" author="AnimeLogon" category="text" paused="pause"/>
+<!-- Words of the person's own, large: a title and, if written, a smaller subtitle under it. The title
+     may be solid, outlined (an outline round letters left empty) or filled with a gradient of the
+     person's colours (background-clip: text). Words wider than the most width set are cut short with
+     an ellipsis, scroll round in their width (text-overflow: -al-marquee), or wrap onto more lines,
+     as set; with no most width they stay on one line. With no title nothing is shown, the subtitle
+     included. What it shows is the person's own words, the same on the sign-in screen at startup as
+     on a lock screen.
+
+     AnimeLogon's own text component, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <!-- Each style's own settings are written in its option: the page shows them while it is chosen. -->
+  <choice id="look" label="样式" detail="作用于标题。" default="solid">
+    <option value="solid" label="常规"/>
+    <option value="outline" label="空心描边">
+      <number id="stroke" label="描边宽度" detail="用于空心描边样式；相对于标题的字号。" default="0.025" min="0.005" max="0.1" step="0.005" unit="em"/>
+    </option>
+    <option value="gradient" label="渐变">
+      <colors id="gradient" label="渐变" detail="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#FFD6A5 0%, #FF8FAB 50%, #C6B9FF 100%"/>
+      <choice id="gradient_direction" label="渐变方向" detail="用于渐变样式。" default="right">
+        <option value="right" label="从左到右"/>
+        <option value="down" label="从上到下"/>
+        <option value="diagonal" label="从左上到右下"/>
+      </choice>
+    </option>
+  </choice>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <text id="title" label="标题" detail="留空时不显示此组件。" default="" max="128"/>
+    <text id="subtitle" label="副标题" detail="显示在标题下方；留空时不显示。" default="" max="128"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式；自动时居中。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="max" label="最大宽度" detail="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。" default="12" min="0" max="30" step="0.1" unit="em" zero="none"/>
+    <!-- How fast words scroll and how far apart wrapped lines are: each in the option it is for. -->
+    <choice id="overflow" label="超出最大宽度时" default="cut">
+      <option value="cut" label="以省略号截断"/>
+      <option value="marquee" label="滚动显示">
+        <number id="speed" label="滚动速度" detail="用于滚动显示：每秒移动的距离，相对于文字的字号。" default="1.5" min="0.2" max="10" step="0.1" unit="em"/>
+      </option>
+      <option value="wrap" label="自动换行">
+        <number id="leading" label="行高" detail="用于自动换行：各行之间的距离，相对于文字的字号。" default="1.25" min="0.8" max="3" step="0.05" unit="times"/>
+      </option>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="title" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="subtitle" label="副标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.42" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与标题的距离，相对于组件大小。" default="0.42" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.012"/>
+    <shadow id="halo" label="外围阴影" blur="0.18" opacity="0.2" y="0.03"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#000000"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.4" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.24" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.5" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- The person's words; without a title nothing is shown. -->
+{@const title = Settings.content.title or ""}
+{@const subtitle = Settings.content.subtitle or ""}
+<!-- How the title is drawn: solid, outlined, or its own background cut to its letters (a gradient). -->
+{@const outline = Settings.look == "outline"}
+{@const gradient = Settings.look == "gradient"}
+{@const angle = Settings.gradient_direction == "down" and "180deg" or Settings.gradient_direction == "diagonal" and "135deg" or "90deg"}
+<!-- What happens past the most width: cut short, scrolled or wrapped; nothing without one. -->
+{@const max = Settings.layout.max}
+{@const mode = max > 0 and Settings.layout.overflow or "none"}
+
+{#if title ~= ""}
+  <div anchor="center"
+     size="6"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'center'}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --max: {max}rem; --speed: {Settings.layout.speed}em; --leading: {Settings.layout.leading}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+    <div class="row">
+      <span class="text" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'}
+        class:hollow={outline} class:clear={gradient} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style:color={not (outline or gradient) and (cardInk and Settings.title.color == Settings.color and cardInk or Settings.title.color) or nil}
+        style:background={gradient and ('linear-gradient(' .. angle .. ', ' .. Settings.gradient .. ')') or nil}
+        style:background-clip={gradient and 'text' or nil}
+        style="--ink: {(cardInk and Settings.title.color == Settings.color and cardInk or Settings.title.color)}; font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{title}</span>
+    </div>
+    {#if subtitle ~= ""}
+      <div class="row" style="--gap: {Settings.subtitle.gap}rem">
+        <span class="text" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'} style:font-family={Settings.subtitle.font ~= '' and ('"' .. Settings.subtitle.font .. '"') or nil}
+          style="font-weight: {Settings.subtitle.weight}; font-size: {Settings.subtitle.size}rem; color: {(cardInk and Settings.subtitle.color == Settings.color and cardInk or Settings.subtitle.color)}; opacity: {Settings.subtitle.opacity}; letter-spacing: {Settings.subtitle.tracking}em; vertical-align: {Settings.subtitle.rise}rem; font-variant-numeric: {Settings.subtitle.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.subtitle.style}; text-transform: {Settings.subtitle.case == 'upper' and 'uppercase' or Settings.subtitle.case == 'lower' and 'lowercase' or 'none'}">{subtitle}</span>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Past the most width: cut short with an ellipsis, what it clips reaching a little past its box so
+     that letters reaching above their capitals, below the baseline or past their advance are not
+     cut; or scrolled round in it, pausing where the words begin; or wrapped onto more lines, each
+     as far below the last as the line height says. */
+  .capped { max-width: var(--max); overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  .marquee { max-width: var(--max); overflow: hidden; text-overflow: -al-marquee; -al-marquee-speed: var(--speed); }
+  .wrap { max-width: var(--max); white-space: normal; overflow-wrap: break-word; line-height: var(--leading); }
+  /* An outlined title: only an outline round the letters, in their colour (--ink), as wide as the
+     outline setting says (--stroke, in em of the title). A gradient title: transparent, so that its
+     background shows in its letters -- a background reaching above its capitals and below its
+     baseline (padding taken back by as much margin, so that nothing moves), since its box ends at
+     them and a background is painted only in its box: without that, letters' descenders ("g",
+     "置"'s bottom stroke) are left out. */
+  .hollow { color: transparent; -webkit-text-stroke: var(--stroke) var(--ink); }
+  .clear { color: transparent; padding: 0.3em 0; margin: -0.3em 0; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 0.8rem) calc(-25% - 0.8rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。">Shows a title with an optional subtitle, which can be a gradient, outlined or scrolling.</string>
+  <string key="文字">Text</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="样式">Style</string>
+  <string key="作用于标题。">Applies to the title.</string>
+  <string key="常规">Regular</string>
+  <string key="空心描边">Outline only</string>
+  <string key="渐变">Gradient</string>
+  <string key="描边宽度">Outline width</string>
+  <string key="用于空心描边样式；相对于标题的字号。">For the Outlined style; relative to the title's font size.</string>
+  <string key="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。">For the Gradient style: the gradient's colors and their positions; a single color is a solid color.</string>
+  <string key="渐变方向">Gradient direction</string>
+  <string key="用于渐变样式。">For the gradient style.</string>
+  <string key="从左到右">Left to right</string>
+  <string key="从上到下">Top to bottom</string>
+  <string key="从左上到右下">Top left to bottom right</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">Shows a translucent plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="标题">Title</string>
+  <string key="留空时不显示此组件。">Left empty, this component is not shown.</string>
+  <string key="副标题">Subtitle</string>
+  <string key="显示在标题下方；留空时不显示。">Shown under the title; left empty, it is not shown.</string>
+  <string key="排版">Layout</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="多行文字的对齐方式；自动时居中。">How lines of text align with each other; Auto centers them.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。">The maximum width of the title and subtitle; 0 means no limit. Relative to the component's size.</string>
+  <string key="超出最大宽度时">When wider than the maximum width</string>
+  <string key="以省略号截断">Cut with an ellipsis</string>
+  <string key="滚动显示">Scroll</string>
+  <string key="自动换行">Wrap</string>
+  <string key="滚动速度">Scroll speed</string>
+  <string key="用于滚动显示：每秒移动的距离，相对于文字的字号。">For Scroll: how far the text moves per second, relative to its font size.</string>
+  <string key="行高">Line height</string>
+  <string key="用于自动换行：各行之间的距离，相对于文字的字号。">For wrapped text: space between the lines, relative to the font size.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="渐变样式中不使用。">Not used in the Gradient style.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="行距">Line spacing</string>
+  <string key="与标题的距离，相对于组件大小。">Distance from the title, relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">Space between the text and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。">タイトルと任意のサブタイトルを表示し、グラデーション、縁取り、スクロールを使えます。</string>
+  <string key="文字">テキスト</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="样式">スタイル</string>
+  <string key="作用于标题。">タイトルに適用されます。</string>
+  <string key="常规">標準</string>
+  <string key="空心描边">中抜きの縁取り</string>
+  <string key="渐变">グラデーション</string>
+  <string key="描边宽度">縁取りの幅</string>
+  <string key="用于空心描边样式；相对于标题的字号。">中抜きの縁取りスタイル用です。タイトルのフォント サイズを基準とします。</string>
+  <string key="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。">グラデーション スタイルで使用します。グラデーションの各色とその位置です。色が 1 つの場合は単色になります。</string>
+  <string key="渐变方向">グラデーションの方向</string>
+  <string key="用于渐变样式。">グラデーション スタイルで使用します。</string>
+  <string key="从左到右">左から右</string>
+  <string key="从上到下">上から下</string>
+  <string key="从左上到右下">左上から右下</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明のプレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="标题">タイトル</string>
+  <string key="留空时不显示此组件。">空にすると、このコンポーネントは表示されません。</string>
+  <string key="副标题">サブタイトル</string>
+  <string key="显示在标题下方；留空时不显示。">タイトルの下に表示されます。空にすると表示されません。</string>
+  <string key="排版">レイアウト</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="多行文字的对齐方式；自动时居中。">複数行のテキストの配置です。自動の場合は中央揃えになります。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。">タイトルとサブタイトルの最大幅です。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="超出最大宽度时">最大幅を超えるとき</string>
+  <string key="以省略号截断">省略記号で切り詰める</string>
+  <string key="滚动显示">スクロール表示</string>
+  <string key="自动换行">折り返す</string>
+  <string key="滚动速度">スクロール速度</string>
+  <string key="用于滚动显示：每秒移动的距离，相对于文字的字号。">スクロール表示用です。1 秒あたりに移動する距離で、文字のフォント サイズを基準とします。</string>
+  <string key="行高">行の高さ</string>
+  <string key="用于自动换行：各行之间的距离，相对于文字的字号。">自動で折り返すとき用です。各行の間隔で、文字のフォント サイズを基準とします。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="渐变样式中不使用。">グラデーション スタイルでは使用されません。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="行距">行間</string>
+  <string key="与标题的距离，相对于组件大小。">タイトルとの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">テキストからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。">顯示一段標題文字和可選的副標題，可用漸層、描邊或捲動。</string>
+  <string key="文字">文字</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="样式">樣式</string>
+  <string key="作用于标题。">作用於標題。</string>
+  <string key="常规">標準</string>
+  <string key="空心描边">空心描邊</string>
+  <string key="渐变">漸層</string>
+  <string key="描边宽度">描邊寬度</string>
+  <string key="用于空心描边样式；相对于标题的字号。">用於空心描邊樣式；相對於標題的字型大小。</string>
+  <string key="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。">用於漸層樣式：漸層的各個顏色及其位置；只有一個顏色時為純色。</string>
+  <string key="渐变方向">漸層方向</string>
+  <string key="用于渐变样式。">用於漸層樣式。</string>
+  <string key="从左到右">由左到右</string>
+  <string key="从上到下">由上到下</string>
+  <string key="从左上到右下">由左上到右下</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="标题">標題</string>
+  <string key="留空时不显示此组件。">留空時不顯示此元件。</string>
+  <string key="副标题">副標題</string>
+  <string key="显示在标题下方；留空时不显示。">顯示在標題下方；留空時不顯示。</string>
+  <string key="排版">版面配置</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="多行文字的对齐方式；自动时居中。">多行文字的對齊方式；自動時置中。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。">標題和副標題的最大寬度；為 0 時不限制。相對於元件大小。</string>
+  <string key="超出最大宽度时">超出最大寬度時</string>
+  <string key="以省略号截断">以省略號截斷</string>
+  <string key="滚动显示">捲動顯示</string>
+  <string key="自动换行">自動換行</string>
+  <string key="滚动速度">捲動速度</string>
+  <string key="用于滚动显示：每秒移动的距离，相对于文字的字号。">用於捲動顯示：每秒移動的距離，相對於文字的字型大小。</string>
+  <string key="行高">行高</string>
+  <string key="用于自动换行：各行之间的距离，相对于文字的字号。">用於自動換行：各行之間的距離，相對於文字的字型大小。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="渐变样式中不使用。">漸層樣式中不使用。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="行距">行距</string>
+  <string key="与标题的距离，相对于组件大小。">與標題的距離，相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">文字到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>

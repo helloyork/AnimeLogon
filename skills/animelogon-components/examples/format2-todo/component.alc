@@ -1,0 +1,57 @@
+<meta format="2" name="Today" author="AnimeLogon" category="tasks"/>
+
+<!-- Today's tasks, written on the AnimeLogon app's Component data page (its Feed): a list the
+     person adds to, ticks, puts in order and deletes from there. The component has no backend, so
+     the lock screen only shows the list; ticking happens on the page.
+
+     The store is one copy for the whole computer: every person's lock screen and the start-up
+     screen read the same tasks. This component chooses to show the list only once somebody has
+     locked the computer, and on the start-up screen only how many tasks are on it. -->
+<settings>
+  <number id="rows" label="Tasks shown" default="6" min="1" max="20"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<feed>
+  <note text="Write what you want to get done today. The lock screen shows the list; the start-up screen shows only how many tasks there are."/>
+  <list id="tasks" label="Tasks" max="100">
+    <text id="title" label="Task" max="200" required="true"/>
+    <toggle id="done" label="Done"/>
+    <item title="Hand in the report" done="true"/>
+    <item title="Buy groceries"/>
+    <item title="Call home"/>
+  </list>
+</feed>
+
+<div anchor="top-left" size="4" margin="6" class="list" style:color={Settings.ink}>
+  {#if Session.state == "locked"}
+    <p class="heading">TODAY</p>
+    {#each Feed.tasks as t, i}
+      {#if i <= Settings.rows}
+        <p class="task" class:done={t.done}>
+          <span class="box">{t.done and "\u{E73A}" or "\u{E739}"}</span>
+          <span class="title">{t.title}</span>
+        </p>
+      {/if}
+    {:else}
+      <p class="empty">Nothing on the list yet</p>
+    {/each}
+    {#if Feed.tasks and #Feed.tasks > Settings.rows}
+      <p class="more">and {(#Feed.tasks - Settings.rows)} more</p>
+    {/if}
+  {:else if Feed.tasks and #Feed.tasks > 0}
+    <p class="count">{(#Feed.tasks)} {(#Feed.tasks == 1) and "task" or "tasks"} today</p>
+  {/if}
+</div>
+
+<style>
+  .heading { font-weight: 600; font-size: 0.55em; opacity: 0.7; }
+  .task { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.25rem; }
+  .box { font-family: "Segoe Fluent Icons"; font-size: 0.5em; opacity: 0.85; }
+  .title { font-size: 0.62em; max-width: 14rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .done .box, .done .title { opacity: 0.45; }
+  .done .title { text-decoration: line-through; }
+  .empty { margin-top: 0.25rem; font-size: 0.5em; opacity: 0.6; }
+  .more { margin-top: 0.2rem; font-size: 0.45em; opacity: 0.6; }
+  .count { font-size: 0.6em; opacity: 0.8; }
+</style>

@@ -1,0 +1,478 @@
+<meta format="2" lang="zh-CN" description="以指针显示时间的表盘，可选刻度样式、数字与秒针走法。" name="指针时钟" author="AnimeLogon" category="time"/>
+<!-- An analogue clock: a round dial with hour and minute hands, an optional second hand in the accent
+     colour, and the date under the dial if switched on. The dial's markers are a setting: none, four
+     or twelve hour markers, minute marks, or Arabic or Roman numerals. The dial may have a face of its
+     own, solid or frosted, which is the component's backdrop: a wallpaper's automatic colours turn it
+     off where the wallpaper is light and calm.
+
+     The markers are drawn with SVG in a square 100 units across, the middle at 0,0. The numerals and
+     the hands are elements placed absolutely about the dial's middle: a hand stands with its foot at
+     the middle and turns about it. Each hand's angle counts on through the whole day (the minute hand
+     goes 24 times round), so that easing to each new angle never runs backwards at the top of the
+     hour; only at midnight, when the count starts again, do the hands go there without easing.
+
+     AnimeLogon's own analogue clock, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. -->
+
+<settings>
+  <font id="font" label="字体" detail="用于表盘数字和日期。列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="秒针和中心圆点的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="表盘底板" detail="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="seconds" label="秒针" default="false"/>
+    <toggle id="date" label="日期" detail="在表盘下方显示日期，格式与时钟设置相同。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="marks" label="刻度样式" default="hours">
+      <option value="none" label="无"/>
+      <option value="quarters" label="四个时标"/>
+      <option value="hours" label="十二个时标"/>
+      <option value="minutes" label="分钟刻度"/>
+      <option value="arabic" label="阿拉伯数字"/>
+      <option value="roman" label="罗马数字"/>
+    </choice>
+    <choice id="sweep" label="秒针运动方式" detail="平滑运动时组件持续重绘。" default="tick">
+      <option value="tick" label="跳秒"/>
+      <option value="sweep" label="平滑"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="dial" label="表盘">
+      <number id="size" label="直径" detail="相对于组件大小。" default="4" min="1" max="12" step="0.05" unit="em"/>
+      <choice id="face" label="底板样式" detail="底板在「表盘底板」打开时显示。" default="glass">
+        <option value="solid" label="实色"/>
+        <option value="glass" label="毛玻璃"/>
+      </choice>
+      <color id="face_color" label="底板颜色" default="#101218"/>
+      <number id="blur" label="模糊" detail="毛玻璃底板对下方画面的模糊程度。相对于组件大小。" default="0.35" min="0" max="2" step="0.01" unit="em"/>
+      <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
+      <color id="border_color" label="边框颜色" default={Settings.color}/>
+      <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="marks" label="刻度">
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="thickness" label="粗细" detail="相对于默认粗细。" default="1" min="0.25" max="3" step="0.05" unit="times"/>
+      <number id="length" label="长度" detail="相对于默认长度。" default="1" min="0.25" max="3" step="0.05" unit="times"/>
+      <font id="font" label="数字字体" detail="用于阿拉伯数字和罗马数字。" default={Settings.font}/>
+      <number id="weight" label="数字字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="numeral_size" label="数字大小" detail="相对于表盘直径。" default="0.12" min="0.04" max="0.3" step="0.005" unit="times"/>
+    </group>
+    <group id="hands" label="指针">
+      <color id="color" label="颜色" detail="时针和分针的颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="thickness" label="粗细" detail="相对于默认粗细。" default="1" min="0.25" max="3" step="0.05" unit="times"/>
+      <choice id="cap" label="端点" default="round">
+        <option value="round" label="圆头"/>
+        <option value="butt" label="平头"/>
+      </choice>
+    </group>
+    <group id="date" label="日期" toggle={Settings.content.date}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与表盘的距离，相对于组件大小。" default="0.4" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.015"/>
+    <shadow id="halo" label="外围阴影" blur="0.25" opacity="0" y="0.05"/>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- Seconds into the day, and the hands' angles counted on through it. -->
+{@const secs = Settings.content.seconds and Time.second or 0}
+{@const minutes = (Time.hour or 0) * 60 + (Time.minute or 0)}
+{@const hourAngle = minutes * 0.5 + secs / 120}
+{@const minuteAngle = minutes * 6 + secs / 10}
+{@const secondAngle = (minutes * 60 + secs) * 6}
+{@const midnight = minutes == 0 and secs == 0}
+<!-- The dial's units: D is its diameter in rem; one SVG unit is D / 100. -->
+{@const D = Settings.dial.size}
+{@const k = Settings.hands.thickness}
+{@const roundCap = Settings.hands.cap == "round"}
+{@const marks = Settings.layout.marks}
+{@const roman = {"XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI"}}
+
+<div anchor="right"
+     size="4.5"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     style="opacity: {Settings.opacity}; --d: {D}rem">
+  <!-- The face: the dial's backdrop, behind everything, solid or frosted. -->
+  <span class="face" class:glass={Settings.plate and Settings.dial.face == "glass"}
+        style="opacity: {Settings.plate and Settings.plate_strength or 0}; background: {Settings.dial.face == "glass" and ('color-mix(in srgb, ' .. Settings.dial.face_color .. ' 40%, transparent)') or Settings.dial.face_color}"
+        style:backdrop-filter={Settings.plate and Settings.dial.face == "glass" and ('blur(' .. Settings.dial.blur .. 'rem) saturate(1.7)') or nil}></span>
+  <div class="dial">
+    {#if Settings.dial.border > 0}
+      <span class="rim" style="border: {Settings.dial.border}rem solid color-mix(in srgb, {Settings.dial.border_color} {round(Settings.dial.border_opacity * 100)}%, transparent)"></span>
+    {/if}
+    <!-- The markers: hour markers as short bars, minute marks finer, four markers longer. -->
+    {#if marks == "quarters" or marks == "hours" or marks == "minutes"}
+      <svg viewBox="-50 -50 100 100" class="marks" style="opacity: {Settings.marks.opacity}">
+        {#each {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11} as h}
+          {#if marks ~= "quarters" or h % 3 == 0}
+            {@const a = h * math.pi / 6}
+            {@const long = (h % 3 == 0 and 9 or 6) * Settings.marks.length}
+            <line x1={46 * math.sin(a)} y1={-46 * math.cos(a)} x2={(46 - long) * math.sin(a)} y2={-(46 - long) * math.cos(a)}
+                  stroke={Settings.marks.color} stroke-width={(h % 3 == 0 and 2.4 or 1.6) * Settings.marks.thickness} stroke-linecap={roundCap and "round" or "butt"}/>
+          {/if}
+          {#if marks == "minutes"}
+            {#each {1, 2, 3, 4} as m}
+              {@const b = (h * 5 + m) * math.pi / 30}
+              <line x1={46 * math.sin(b)} y1={-46 * math.cos(b)} x2={(46 - 2.6 * Settings.marks.length) * math.sin(b)} y2={-(46 - 2.6 * Settings.marks.length) * math.cos(b)}
+                    stroke={Settings.marks.color} stroke-width={0.7 * Settings.marks.thickness} stroke-opacity="0.7"/>
+            {/each}
+          {/if}
+        {/each}
+      </svg>
+    {/if}
+    <!-- Numerals: each centred on its place round the dial. -->
+    {#if marks == "arabic" or marks == "roman"}
+      {#each {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11} as h}
+        {@const a = h * math.pi / 6}
+        <span class="numeral" style:font-family={Settings.marks.font ~= '' and ('"' .. Settings.marks.font .. '"') or nil}
+              style="left: {D / 2 + 0.37 * D * math.sin(a)}rem; top: {D / 2 - 0.37 * D * math.cos(a)}rem; font-size: {Settings.marks.numeral_size * D}rem; font-weight: {Settings.marks.weight}; color: {Settings.marks.color}; opacity: {Settings.marks.opacity}"
+              >{marks == "roman" and roman[h + 1] or (h == 0 and 12 or h)}</span>
+      {/each}
+    {/if}
+    <!-- The hands, their feet at the middle; the second hand reaches a little past it. -->
+    <span class="hand" class:still={midnight} class:round={roundCap}
+          style="width: {0.032 * D * k}rem; height: {0.27 * D}rem; margin-left: {-0.016 * D * k}rem; background: {Settings.hands.color}; opacity: {Settings.hands.opacity}; rotate: {hourAngle}deg"></span>
+    <span class="hand" class:still={midnight} class:round={roundCap}
+          style="width: {0.022 * D * k}rem; height: {0.4 * D}rem; margin-left: {-0.011 * D * k}rem; background: {Settings.hands.color}; opacity: {Settings.hands.opacity}; rotate: {minuteAngle}deg"></span>
+    {#if Settings.content.seconds}
+      <span class="hand second" class:still={midnight} class:sweep={Settings.layout.sweep == "sweep"}
+            style="width: {0.009 * D * k}rem; height: {0.5 * D}rem; margin-left: {-0.0045 * D * k}rem; margin-bottom: {-0.08 * D}rem; transform-origin: 50% {100 - 16}%; background: {Settings.accent}; rotate: {secondAngle}deg"></span>
+    {/if}
+    <span class="pin" style="width: {0.05 * D * math.max(k, 1)}rem; height: {0.05 * D * math.max(k, 1)}rem; background: {Settings.content.seconds and Settings.accent or Settings.hands.color}"></span>
+  </div>
+  {#if Settings.content.date and (Time.date or '') ~= ''}
+    <div class="row" style="--gap: {Settings.date.gap}rem">
+      <span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+        style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{Time.date}</span>
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The dial above, the date centred under it. */
+  .panel { position: relative; display: flex; flex-direction: column; align-items: center; }
+  /* The face is the panel's own backdrop: round, as large as the dial, at the top in the middle. */
+  .face { position: absolute; z-index: -1; left: 50%; top: 0; width: var(--d); height: var(--d); margin-left: calc(-0.5 * var(--d));
+          border-radius: 50%; }
+  .dial { position: relative; width: var(--d); height: var(--d); }
+  .rim { position: absolute; inset: 0; border-radius: 50%; }
+  .marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .numeral { position: absolute; translate: -50% -50%; white-space: nowrap; line-height: 1; font-variant-numeric: lining-nums; }
+  /* A hand stands on the dial's middle and turns about its foot; it eases to each new angle, a
+     little past and back, as a quartz hand does. */
+  .hand { position: absolute; left: 50%; bottom: 50%; transform-origin: 50% 100%;
+          transition: rotate 0.3s cubic-bezier(0.3, 1.5, 0.6, 1); }
+  .hand.round { border-radius: 999rem; }
+  .hand.second { transition: rotate 0.18s cubic-bezier(0.3, 1.8, 0.6, 1); }
+  .hand.second.sweep { transition: rotate 1s linear; }
+  .hand.still { transition: none; }
+  .pin { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 50%; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* The glass face's light edge and the soft shadow under it. */
+  .face.glass { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.55vh 2.4vh color-mix(in srgb, #000000 30%, transparent); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="以指针显示时间的表盘，可选刻度样式、数字与秒针走法。">An analog dial with hands, with a choice of markers, numerals and second hand motion.</string>
+  <string key="指针时钟">Analog clock</string>
+  <string key="字体">Font</string>
+  <string key="用于表盘数字和日期。列出为所有用户安装的字体和导入的字体文件。">Used for the dial numerals and the date. Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="秒针和中心圆点的颜色。">The color of the second hand and the center dot.</string>
+  <string key="表盘底板">Dial plate</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">Shows a round plate behind the dial for legibility on light wallpapers; its style is set in “Properties › Dial”.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="秒针">Second hand</string>
+  <string key="日期">Date</string>
+  <string key="在表盘下方显示日期，格式与时钟设置相同。">Shows the date below the dial, in the format of the clock settings.</string>
+  <string key="排版">Layout</string>
+  <string key="刻度样式">Marker style</string>
+  <string key="无">None</string>
+  <string key="四个时标">Four hour markers</string>
+  <string key="十二个时标">Twelve hour markers</string>
+  <string key="分钟刻度">Minute ticks</string>
+  <string key="阿拉伯数字">Arabic numerals</string>
+  <string key="罗马数字">Roman numerals</string>
+  <string key="秒针运动方式">Second hand motion</string>
+  <string key="平滑运动时组件持续重绘。">With smooth motion, the component is redrawn continuously.</string>
+  <string key="跳秒">Ticking</string>
+  <string key="平滑">Smooth</string>
+  <string key="表盘">Dial</string>
+  <string key="直径">Diameter</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="底板样式">Plate style</string>
+  <string key="底板在「表盘底板」打开时显示。">The plate is shown when “Dial plate” is on.</string>
+  <string key="实色">Solid</string>
+  <string key="毛玻璃">Frosted glass</string>
+  <string key="底板颜色">Plate color</string>
+  <string key="模糊">Blur</string>
+  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">How strongly the frosted plate blurs the picture beneath it. Relative to the component's size.</string>
+  <string key="边框宽度">Border width</string>
+  <string key="为 0 时不显示边框。相对于组件大小。">At 0 no border is drawn. Relative to the component's size.</string>
+  <string key="边框颜色">Border color</string>
+  <string key="边框不透明度">Border opacity</string>
+  <string key="刻度">Ticks</string>
+  <string key="不透明度">Opacity</string>
+  <string key="粗细">Thickness</string>
+  <string key="相对于默认粗细。">Relative to the default thickness.</string>
+  <string key="长度">Length</string>
+  <string key="相对于默认长度。">Relative to the default length.</string>
+  <string key="数字字体">Numeral font</string>
+  <string key="用于阿拉伯数字和罗马数字。">Used for Arabic and Roman numerals.</string>
+  <string key="数字字重">Numeral weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="数字大小">Numeral size</string>
+  <string key="相对于表盘直径。">Relative to the dial's diameter.</string>
+  <string key="指针">Hands</string>
+  <string key="时针和分针的颜色。">The color of the hour and minute hands.</string>
+  <string key="端点">Ends</string>
+  <string key="圆头">Round</string>
+  <string key="平头">Flat</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="字重">Weight</string>
+  <string key="相对大小">Relative size</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="行距">Line spacing</string>
+  <string key="与表盘的距离，相对于组件大小。">Distance from the dial, relative to the component's size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+</strings>
+
+<strings lang="ja">
+  <string key="以指针显示时间的表盘，可选刻度样式、数字与秒针走法。">針で時刻を示すアナログ時計です。目盛り、数字、秒針の動きを選べます。</string>
+  <string key="指针时钟">アナログ時計</string>
+  <string key="字体">フォント</string>
+  <string key="用于表盘数字和日期。列出为所有用户安装的字体和导入的字体文件。">文字盤の数字と日付に使用します。すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="秒针和中心圆点的颜色。">秒針と中心の点の色です。</string>
+  <string key="表盘底板">文字盤プレート</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">文字盤の背後に円形のプレートを表示し、明るい壁紙での読みやすさを高めます。スタイルは [プロパティ] › [文字盤] で設定します。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="秒针">秒針</string>
+  <string key="日期">日付</string>
+  <string key="在表盘下方显示日期，格式与时钟设置相同。">文字盤の下に日付を表示します。形式は時計の設定と同じです。</string>
+  <string key="排版">レイアウト</string>
+  <string key="刻度样式">目盛りのスタイル</string>
+  <string key="无">なし</string>
+  <string key="四个时标">4 つの時刻目盛り</string>
+  <string key="十二个时标">12 の時刻目盛り</string>
+  <string key="分钟刻度">分目盛り</string>
+  <string key="阿拉伯数字">アラビア数字</string>
+  <string key="罗马数字">ローマ数字</string>
+  <string key="秒针运动方式">秒針の動き</string>
+  <string key="平滑运动时组件持续重绘。">なめらかな動きの場合、コンポーネントは継続的に再描画されます。</string>
+  <string key="跳秒">1 秒ごと</string>
+  <string key="平滑">なめらか</string>
+  <string key="表盘">文字盤</string>
+  <string key="直径">直径</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="底板样式">プレートのスタイル</string>
+  <string key="底板在「表盘底板」打开时显示。">「文字盤プレート」がオンのときにプレートが表示されます。</string>
+  <string key="实色">単色</string>
+  <string key="毛玻璃">すりガラス</string>
+  <string key="底板颜色">プレートの色</string>
+  <string key="模糊">ぼかし</string>
+  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">すりガラスのプレートが下の画面をぼかす強さです。コンポーネントのサイズを基準とします。</string>
+  <string key="边框宽度">枠線の幅</string>
+  <string key="为 0 时不显示边框。相对于组件大小。">0 にすると枠線は表示されません。コンポーネントのサイズを基準とします。</string>
+  <string key="边框颜色">枠線の色</string>
+  <string key="边框不透明度">枠線の不透明度</string>
+  <string key="刻度">目盛り</string>
+  <string key="不透明度">不透明度</string>
+  <string key="粗细">太さ</string>
+  <string key="相对于默认粗细。">既定の太さを基準とします。</string>
+  <string key="长度">長さ</string>
+  <string key="相对于默认长度。">既定の長さを基準とします。</string>
+  <string key="数字字体">数字のフォント</string>
+  <string key="用于阿拉伯数字和罗马数字。">アラビア数字とローマ数字に使用します。</string>
+  <string key="数字字重">数字の太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="数字大小">数字のサイズ</string>
+  <string key="相对于表盘直径。">文字盤の直径を基準とします。</string>
+  <string key="指针">針</string>
+  <string key="时针和分针的颜色。">時針と分針の色です。</string>
+  <string key="端点">端の形</string>
+  <string key="圆头">丸い端</string>
+  <string key="平头">フラット</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="字重">太さ</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="行距">行間</string>
+  <string key="与表盘的距离，相对于组件大小。">文字盤との距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="以指针显示时间的表盘，可选刻度样式、数字与秒针走法。">以指針顯示時間的錶盤，可選刻度樣式、數字與秒針走法。</string>
+  <string key="指针时钟">指針時鐘</string>
+  <string key="字体">字型</string>
+  <string key="用于表盘数字和日期。列出为所有用户安装的字体和导入的字体文件。">用於錶盤數字和日期。列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="秒针和中心圆点的颜色。">秒針和中心圓點的顏色。</string>
+  <string key="表盘底板">錶盤底板</string>
+  <string key="在表盘下方显示圆形底板，提高在浅色壁纸上的可读性；样式在「属性 › 表盘」中设置。">在錶盤下方顯示圓形底板，提高在淺色桌布上的可讀性；樣式在「屬性 › 錶盤」中設定。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="秒针">秒針</string>
+  <string key="日期">日期</string>
+  <string key="在表盘下方显示日期，格式与时钟设置相同。">在錶盤下方顯示日期，格式與時鐘設定相同。</string>
+  <string key="排版">版面配置</string>
+  <string key="刻度样式">刻度樣式</string>
+  <string key="无">無</string>
+  <string key="四个时标">四個時標</string>
+  <string key="十二个时标">十二個時標</string>
+  <string key="分钟刻度">分鐘刻度</string>
+  <string key="阿拉伯数字">阿拉伯數字</string>
+  <string key="罗马数字">羅馬數字</string>
+  <string key="秒针运动方式">秒針運動方式</string>
+  <string key="平滑运动时组件持续重绘。">平滑運動時元件持續重繪。</string>
+  <string key="跳秒">跳秒</string>
+  <string key="平滑">平滑</string>
+  <string key="表盘">錶盤</string>
+  <string key="直径">直徑</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="底板样式">底板樣式</string>
+  <string key="底板在「表盘底板」打开时显示。">底板在「錶盤底板」開啟時顯示。</string>
+  <string key="实色">實色</string>
+  <string key="毛玻璃">毛玻璃</string>
+  <string key="底板颜色">底板顏色</string>
+  <string key="模糊">模糊</string>
+  <string key="毛玻璃底板对下方画面的模糊程度。相对于组件大小。">毛玻璃底板對下方畫面的模糊程度。相對於元件大小。</string>
+  <string key="边框宽度">邊框寬度</string>
+  <string key="为 0 时不显示边框。相对于组件大小。">為 0 時不顯示邊框。相對於元件大小。</string>
+  <string key="边框颜色">邊框顏色</string>
+  <string key="边框不透明度">邊框不透明度</string>
+  <string key="刻度">刻度</string>
+  <string key="不透明度">不透明度</string>
+  <string key="粗细">粗細</string>
+  <string key="相对于默认粗细。">相對於預設粗細。</string>
+  <string key="长度">長度</string>
+  <string key="相对于默认长度。">相對於預設長度。</string>
+  <string key="数字字体">數字字型</string>
+  <string key="用于阿拉伯数字和罗马数字。">用於阿拉伯數字和羅馬數字。</string>
+  <string key="数字字重">數字粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="数字大小">數字大小</string>
+  <string key="相对于表盘直径。">相對於錶盤直徑。</string>
+  <string key="指针">指針</string>
+  <string key="时针和分针的颜色。">時針和分針的顏色。</string>
+  <string key="端点">端點</string>
+  <string key="圆头">圓頭</string>
+  <string key="平头">平頭</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="字重">粗細</string>
+  <string key="相对大小">相對大小</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="行距">行距</string>
+  <string key="与表盘的距离，相对于组件大小。">與錶盤的距離，相對於元件大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+</strings>

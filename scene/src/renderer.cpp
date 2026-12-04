@@ -1,342 +1,909 @@
 #include "renderer.h"
+#include "effects.h"
 #include "lottie.h"
-#include <d3dcompiler.h>
+#include "particles.h"
+#include "texencode.h"
 #include <d3d11shader.h>
+#include <dxgi.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
+#include <functional>
+#include <list>
+#include <map>
 #include "animelogon/bitmap.h"
-#include "animelogon/image.h"
+#include "animelogon/skin.h"
 #include "animelogon/text.h"
+#include "animelogon/texture.h"
+// The renderer's own shaders (shaders/*.hlsl), compiled when the program is built.
+#include "scene_draw_ps.h"
+#include "scene_draw_vs.h"
+#include "scene_fullscreen_vs.h"
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
+namespace sg = scenegraph;
 namespace {
-constexpr char header[] = R"(
-cbuffer Scene : register(b0) {
-    float time; float2 resolution; float dayfraction;
-    float battery; float playback; float playbackState; float reserved;
-    float4 param[16];
+constexpr double kPi = 3.14159265358979323846;
+
+struct DrawConstants {
+    float toCanvas0[4]{}, toCanvas1[4]{}, fromCanvas0[4]{}, fromCanvas1[4]{};
+    float canvas[4]{};
+    float sourceRect[4]{1, 1, 0, 0}, maskRect[4]{1, 1, 0, 0};
+    float maskMap[4]{1, 1, 0, 0};
+    float color[4]{};
+    float stops[8][4]{};
+    float stopAt[8]{};
+    float opacity = 1, mode = 0, useMask = 0, stopCount = 0;
+    float gradient = 0, premultiplied = 1, whole = 0, unused = 0;
 };
-Texture2D<float4> image0 : register(t0);
-Texture2D<float4> image1 : register(t1);
-Texture2D<float4> image2 : register(t2);
-Texture2D<float4> image3 : register(t3);
-Texture2D<float4> below : register(t4);
-SamplerState linearClamp : register(s0);
-)";
-constexpr char vertex[] = R"(
-// TEXCOORD must occupy the same signature register as the scene pixel shader.
-struct V { float2 uv : TEXCOORD0; float4 position : SV_Position; };
-V main(uint id : SV_VertexID) {
-    V v; v.uv = float2((id << 1) & 2, id & 2);
-    v.position = float4(v.uv * float2(2,-2) + float2(-1,1),0,1); return v;
-})";
-constexpr char compose[] = R"(
-cbuffer Blit : register(b0) {
-    float4 rect; float4 sampleRect; float opacity; float blend; float premultiplied; float base;
+enum Mode { kTexture = 0, kColor = 1, kGradient = 2, kLayer = 3 };
+
+// x' = a x + c y + e, y' = b x + d y + f.
+struct Affine {
+    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
 };
-Texture2D<float4> bottom : register(t0);
-Texture2D<float4> layer : register(t1);
-SamplerState linearClamp : register(s0);
-float4 main(float2 uv : TEXCOORD0) : SV_Target {
-    float4 dst = base > .5 ? float4(0,0,0,1) : bottom.Sample(linearClamp,uv);
-    float2 q = (uv - rect.xy) / rect.zw;
-    if (any(q < 0) || any(q > 1)) return dst;
-    q = q * sampleRect.zw + sampleRect.xy;
-    if (any(q < 0) || any(q > 1)) return dst;
-    float4 src = saturate(layer.Sample(linearClamp,q));
-    src.rgb *= premultiplied > .5 ? 1 : src.a;
-    src *= opacity;
-    float3 rgb = src.rgb + dst.rgb * (1-src.a);
-    if (blend > .5 && blend < 1.5) rgb = dst.rgb + src.rgb;
-    else if (blend > 1.5 && blend < 2.5) rgb = dst.rgb + src.rgb - dst.rgb * src.rgb;
-    else if (blend > 2.5) rgb = dst.rgb * (1-src.a+src.rgb);
-    return float4(rgb,1);
-})";
-struct Constants {
-    float time = 0, resolution[2]{}, day = 0;
-    float battery = -1, playback = 0, playing = 0, reserved = 0;
-    float param[16][4]{};
-};
-struct Blit {
-    float rect[4]{0,0,1,1}, sampleRect[4]{0,0,1,1};
-    float opacity = 1, blend = 0, premul = 0, base = 0;
-};
-struct Texture {
-    ComPtr<ID3D11Texture2D> texture;
-    ComPtr<ID3D11ShaderResourceView> view;
-    ComPtr<ID3D11RenderTargetView> target;
-    int width = 0, height = 0;
-};
+Affine operator*(const Affine &m, const Affine &n) {
+    return {m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b, m.a * n.c + m.c * n.d, m.b * n.c + m.d * n.d,
+            m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f};
+}
+Affine Move(double x, double y) { return {1, 0, 0, 1, x, y}; }
+Affine Scale(double x, double y) { return {x, 0, 0, y, 0, 0}; }
+Affine Turn(double degrees) {
+    const double r = degrees * kPi / 180, c = std::cos(r), s = std::sin(r);
+    return {c, s, -s, c, 0, 0};
+}
+Affine Inverse(const Affine &m) {
+    const double det = m.a * m.d - m.b * m.c;
+    if (std::abs(det) < 1e-12) return {0, 0, 0, 0, -1, -1};
+    const double a = m.d / det, b = -m.b / det, c = -m.c / det, d = m.a / det;
+    return {a, b, c, d, -(a * m.e + c * m.f), -(b * m.e + d * m.f)};
+}
+
+using Size = sg::Size;
+
 bool Fail(std::wstring *why, const std::wstring &s) { if (why) *why = s; return false; }
-bool Compile(std::string_view source, const char *profile, ComPtr<ID3DBlob> *blob, std::wstring *why) {
-    ComPtr<ID3DBlob> error;
-    const HRESULT hr = D3DCompile(source.data(), source.size(), "scene", nullptr, nullptr, "main", profile,
-                                  D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob->ReleaseAndGetAddressOf(), &error);
-    if (FAILED(hr)) return Fail(why, error ? FromUtf8(std::string_view((const char *)error->GetBufferPointer(), std::min<size_t>(error->GetBufferSize(), 1024))) : L"shader compilation failed");
-    return true;
+// One frame's timing queries: the graphics card's timestamps around its work, and an event for
+// when the work is finished. Any of them may be missing on a card that does not give it.
+struct Timing {
+    ComPtr<ID3D11Query> disjoint, begin, end, done;
+    bool issued = false;
+};
+// The graphics card's time for a frame it has finished, in milliseconds. S_FALSE while the card
+// is still at it (or never answers); S_OK with `*ms` when it is known; E_FAIL when the frame
+// finished but cannot be timed: no timestamps, or the card's clock changed while it drew, as
+// power management on laptops and integrated cards does.
+HRESULT GpuTime(ID3D11DeviceContext *context, const Timing &t, UINT flags, float *ms) {
+    if (!t.disjoint || !t.begin || !t.end) return E_FAIL;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+    const HRESULT hr = context->GetData(t.disjoint.Get(), &clock, sizeof(clock), flags);
+    if (hr != S_OK) return hr == S_FALSE ? S_FALSE : E_FAIL;
+    UINT64 begin = 0, end = 0;
+    if (clock.Disjoint || !clock.Frequency || context->GetData(t.begin.Get(), &begin, sizeof(begin), flags) != S_OK ||
+        context->GetData(t.end.Get(), &end, sizeof(end), flags) != S_OK || end < begin)
+        return E_FAIL;
+    *ms = (float)((end - begin) * 1000.0 / clock.Frequency);
+    return S_OK;
 }
-bool ShaderContract(const void *bytes, size_t size, std::wstring *why) {
-    ComPtr<ID3D11ShaderReflection> r;
-    D3D11_SHADER_DESC d{};
-    if (FAILED(D3DReflect(bytes, size, IID_PPV_ARGS(&r))) || FAILED(r->GetDesc(&d)) ||
-        D3D11_SHVER_GET_TYPE(d.Version) != D3D11_SHVER_PIXEL_SHADER || D3D11_SHVER_GET_MAJOR(d.Version) != 5 ||
-        D3D11_SHVER_GET_MINOR(d.Version) != 0 || d.OutputParameters != 1 || d.InputParameters > 1)
-        return Fail(why, L"shader must use the scene ps_5_0 contract");
-    D3D11_SIGNATURE_PARAMETER_DESC p{};
-    r->GetOutputParameterDesc(0, &p);
-    if (p.SystemValueType != D3D_NAME_TARGET || p.SemanticIndex != 0 || p.Mask != 15 || p.ComponentType != D3D_REGISTER_COMPONENT_FLOAT32)
-        return Fail(why, L"main must return float4 SV_Target");
-    if (d.InputParameters) {
-        r->GetInputParameterDesc(0, &p);
-        if (strcmp(p.SemanticName, "TEXCOORD") || p.SemanticIndex || p.Mask != 3 || p.ComponentType != D3D_REGISTER_COMPONENT_FLOAT32)
-            return Fail(why, L"main must accept float2 TEXCOORD0");
-    }
-    for (UINT i = 0; i < d.BoundResources; ++i) {
-        D3D11_SHADER_INPUT_BIND_DESC b{}; r->GetResourceBindingDesc(i, &b);
-        bool good = b.BindCount == 1;
-        if (b.Type == D3D_SIT_CBUFFER) {
-            D3D11_SHADER_BUFFER_DESC c{};
-            good = good && b.BindPoint == 0 && !strcmp(b.Name, "Scene") &&
-                SUCCEEDED(r->GetConstantBufferByName("Scene")->GetDesc(&c)) && c.Size == sizeof(Constants);
-        } else if (b.Type == D3D_SIT_TEXTURE) {
-            const char *names[] = {"image0", "image1", "image2", "image3", "below"};
-            good = good && b.BindPoint < 5 && b.Dimension == D3D_SRV_DIMENSION_TEXTURE2D && !strcmp(b.Name, names[b.BindPoint]);
-        } else if (b.Type == D3D_SIT_SAMPLER) good = good && b.BindPoint == 0 && !strcmp(b.Name, "linearClamp");
-        else good = false;
-        if (!good) return Fail(why, L"shader uses resources outside the scene contract");
-    }
-    return true;
+std::array<float, 4> At(const std::map<std::wstring, std::array<float, 4>> &values, const wchar_t *key) {
+    const auto it = values.find(key);
+    return it == values.end() ? std::array<float, 4>{} : it->second;
 }
-}
+}  // namespace
+
 struct Renderer::State {
-    Document d; Files normalized;
-    std::vector<std::array<float,4>> bounds;
+    struct Texture {
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11ShaderResourceView> view;
+        ComPtr<ID3D11RenderTargetView> target;
+        int width = 0, height = 0;
+        float u = 1, v = 1;          // the used part, as a fraction of the texture
+        double usedW = 0, usedH = 0;  // the picture's own size in points
+        // The part of the picture's box the used part covers (x, y, width, height as fractions of
+        // it): less than all of it for a picture whose transparent margins were cut away.
+        float crop[4]{0, 0, 1, 1};
+        bool premultiplied = true;
+        bool cover = false;  // a picture the user chose: cropped to cover the box it is drawn in
+    };
+    struct Source {
+        const File *file = nullptr;
+        texture::Info info;
+        std::vector<texture::Level> levels;
+        uint32_t skip = 0;
+        Texture *into = nullptr;
+    };
+    sg::Document d;
+    Files files;
     int width = 0, height = 0;
-    ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> blit;
-    ComPtr<ID3D11Buffer> constants, blitConstants;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11VertexShader> drawVs, fullScreenVs;
+    ComPtr<ID3D11PixelShader> drawPs;
+    ComPtr<ID3D11Buffer> drawConstants, shaderConstants;
     ComPtr<ID3D11SamplerState> sampler;
-    std::array<Texture, 4> images;
-    Texture canvas[2], video;
-    std::map<const Layer *, Texture> effects;
-    std::map<const Layer *, std::unique_ptr<Lottie>> lotties;
+    ComPtr<ID3D11BlendState> blends[4];
+    ComPtr<ID3D11BlendState> opaque;
+    // Mirrored nodes (a negative scale) turn their quad over, so nothing is culled.
+    ComPtr<ID3D11RasterizerState> raster;
+    std::map<std::wstring, Texture> pictures;               // images, masks and video first frames by asset id
+    std::map<std::wstring, std::vector<Texture>> sequences;  // frame sequences
+    std::map<std::wstring, Texture> chosen;                  // pictures the user chose, by <image> setting id
+    std::list<std::pair<std::wstring, File>> chosenFiles;    // their textures as texture files, by setting id
+    std::map<std::wstring, std::unique_ptr<Lottie>> lotties;
     std::map<std::wstring, ComPtr<ID3D11PixelShader>> shaders;
-    ComPtr<ID3D11Query> disjoint, begin, end;
-    bool Make(Texture *t, int w, int h, const uint8_t *pixels = nullptr) {
-        if (t->width == w && t->height == h && t->texture && !pixels) return true;
+    std::map<const sg::Node *, Texture> drawn;  // Lottie and shader layers, drawn for this frame
+    std::vector<Surface> layers;                 // offscreen targets for isolated groups, one per depth
+    // A node with effects is drawn into its own picture, its box with a margin around it for what
+    // the effects move outward, and the effects run over that. The picture is kept while nothing
+    // it depends on changes, so a still node with effects costs one composite a frame.
+    struct Effected {
+        Surface picture;
+        std::string key;
+        int width = 0, height = 0, margin = 0;
+    };
+    std::map<const sg::Node *, Effected> effected;
+    Surface scratch;
+    EffectChain chain;
+    std::map<std::wstring, MaskView> masks;
+    RenderQuality quality = RenderQuality::Auto;
+    int soft = 2;  // the coarsest resolution divisor blurs, glows and rays work at this frame
+    ParticleDrawer particles;
+    int particlePercent = 100;  // the user's particle density setting
+    double density = 1;         // the share of particles born this frame, the low quality halving it
+    Texture videoPicture;
+    Texture canvas;
+    ComPtr<ID3D11Texture2D> videoTexture;
+    ComPtr<ID3D11ShaderResourceView> videoView;
+    std::wstring videoId;
+    uint64_t textureBytes = 0;
+    uint32_t reduced = 0;
+    std::string lastKey;
+    // Frames are timed in turn through a few sets of queries, so the main loop reads a frame's
+    // time back a few frames later instead of waiting for the card.
+    std::array<Timing, 4> timings;
+    size_t timing = 0;  // the set the next frame uses; the oldest one issued
+    float gpuMs = 0;    // the card's time for the newest frame read back
+    const Inputs *in = nullptr;
+
+    bool Make(Texture *t, int w, int h) {
+        if (t->width == w && t->height == h && t->texture) return true;
         *t = Texture{};
-        D3D11_TEXTURE2D_DESC desc{}; desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = 1;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = 1;
         desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        D3D11_SUBRESOURCE_DATA data{pixels, (UINT)w * 4, 0};
-        if (FAILED(device->CreateTexture2D(&desc, pixels ? &data : nullptr, &t->texture)) ||
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &t->texture)) ||
             FAILED(device->CreateShaderResourceView(t->texture.Get(), nullptr, &t->view)) ||
             FAILED(device->CreateRenderTargetView(t->texture.Get(), nullptr, &t->target))) return false;
-        t->width = w; t->height = h; return true;
+        t->width = w; t->height = h; t->usedW = w; t->usedH = h;
+        return true;
     }
-    bool Bitmap(Texture *t, const File &f, std::wstring *why) {
-        int w = 0, h = 0;
-        return (bitmap::ReadSize(f.bytes.data(), f.bytes.size(), f.bytes.size(), &w, &h) &&
-            Make(t, w, h, f.bytes.data() + bitmap::kHeaderBytes)) || Fail(why, L"invalid canonical scene image");
+    // The top-left w x h of a surface, as a target to draw into and a picture to read.
+    static Texture View(const Surface &s, int w, int h) {
+        Texture t;
+        t.texture = s.texture; t.view = s.view; t.target = s.target;
+        t.width = w; t.height = h; t.u = (float)w / s.width; t.v = (float)h / s.height;
+        t.usedW = w; t.usedH = h;
+        return t;
     }
-    void DrawTo(const Texture &target, ID3D11PixelShader *shader, ID3D11Buffer *cb, const std::vector<ID3D11ShaderResourceView *> &views) {
-        D3D11_VIEWPORT vp{0,0,(float)target.width,(float)target.height,0,1};
+    static uint64_t BytesFrom(const Source &s) {
+        uint64_t n = 0;
+        for (size_t i = s.skip; i < s.levels.size(); ++i) n += s.levels[i].bytes;
+        return n;
+    }
+    bool Create(const Source &s, std::wstring *why) {
+        const auto &top = s.levels[s.skip];
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = top.width; desc.Height = top.height;
+        desc.MipLevels = (UINT)(s.levels.size() - s.skip); desc.ArraySize = 1;
+        desc.Format = s.info.format == texture::Format::Bc7 ? DXGI_FORMAT_BC7_UNORM :
+                      s.info.format == texture::Format::Bc4 ? DXGI_FORMAT_BC4_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1; desc.Usage = D3D11_USAGE_IMMUTABLE; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        std::vector<D3D11_SUBRESOURCE_DATA> data;
+        for (size_t i = s.skip; i < s.levels.size(); ++i)
+            data.push_back({s.file->bytes.data() + s.levels[i].offset, s.levels[i].rowPitch, (UINT)s.levels[i].bytes});
+        Texture &t = *s.into;
+        if (FAILED(device->CreateTexture2D(&desc, data.data(), &t.texture)) ||
+            FAILED(device->CreateShaderResourceView(t.texture.Get(), nullptr, &t.view)))
+            return Fail(why, L"cannot create a scene texture");
+        t.width = top.width; t.height = top.height;
+        t.u = (float)s.info.usedWidth / s.info.width; t.v = (float)s.info.usedHeight / s.info.height;
+        // A scene lays a picture out by its own size, however much of it the texture keeps.
+        t.usedW = s.info.PictureWidth(); t.usedH = s.info.PictureHeight();
+        if (!s.info.Whole()) {
+            t.crop[0] = (float)((double)s.info.cropX / t.usedW); t.crop[1] = (float)((double)s.info.cropY / t.usedH);
+            t.crop[2] = (float)((double)s.info.cropWidth / t.usedW); t.crop[3] = (float)((double)s.info.cropHeight / t.usedH);
+        }
+        t.premultiplied = s.info.premultiplied || s.info.format == texture::Format::Bc4;
+        return true;
+    }
+    // Every texture, with the finest levels of the largest ones left out until they fit the limit.
+    bool Textures(int videoMemory, std::wstring *why) {
+        std::vector<Source> sources;
+        auto add = [&](const std::wstring &name, Texture *into) {
+            Source s;
+            s.file = sg::Find(files, name);
+            s.into = into;
+            if (!s.file || !texture::Read(s.file->bytes.data(), s.file->bytes.size(), &s.info, &s.levels, why))
+                return Fail(why, L"missing or invalid texture " + name);
+            sources.push_back(std::move(s));
+            return true;
+        };
+        // A picture the user chose for an <image> setting comes as a bitmap: made a texture here, in
+        // the sandbox, and counted with the rest. It is kept uncompressed: compressing a 4K picture
+        // takes half a second on a fast card and more on integrated graphics, time a lock screen
+        // waiting for the scene's first frame does not have.
+        for (const auto &setting : d.settings) {
+            const File *f = setting.image ? sg::Find(files, sg::ChosenName(setting.base.id)) : nullptr;
+            int w = 0, h = 0;
+            if (!f || !bitmap::ReadSize(f->bytes.data(), f->bytes.size(), f->bytes.size(), &w, &h)) continue;
+            std::vector<uint8_t> tex;
+            std::wstring encodeWhy;
+            if (!EncodeTexture(device.Get(), f->bytes.data() + bitmap::kHeaderBytes, (uint32_t)w, (uint32_t)h, (size_t)w * 4,
+                               TextureKind::Exact, &tex, &encodeWhy)) continue;
+            chosenFiles.push_back({setting.base.id, File{sg::ChosenName(setting.base.id), std::move(tex)}});
+        }
+        for (const auto &[id, cf] : chosenFiles) {
+            Source s;
+            s.file = &cf;
+            s.into = &chosen[id];
+            if (!texture::Read(cf.bytes.data(), cf.bytes.size(), &s.info, &s.levels, why)) return false;
+            sources.push_back(std::move(s));
+        }
+        for (const auto &a : d.assets) {
+            if (a.kind == sg::AssetKind::Image || a.kind == sg::AssetKind::Mask) {
+                if (!add(L"textures/" + a.id + L".tex", &pictures[a.id])) return false;
+            } else if (a.kind == sg::AssetKind::Video) {
+                if (!add(sg::PosterName(a), &pictures[a.id])) return false;
+                videoId = a.id;
+            } else if (a.kind == sg::AssetKind::Frames) {
+                auto &list = sequences[a.id];
+                list.resize(a.files.size());
+                for (size_t i = 0; i < a.files.size(); ++i)
+                    if (!add(L"textures/" + a.id + L"-" + std::to_wstring(i) + L".tex", &list[i])) return false;
+            }
+        }
+        uint64_t limit = (uint64_t)videoMemory << 20;
+        if (!videoMemory) {
+            ComPtr<IDXGIDevice> dxgi;
+            ComPtr<IDXGIAdapter> adapter;
+            DXGI_ADAPTER_DESC desc{};
+            const bool modest = SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+                SUCCEEDED(adapter->GetDesc(&desc)) && desc.DedicatedVideoMemory < (2ull << 30);
+            limit = (modest ? 256ull : 512ull) << 20;
+        }
+        uint64_t total = 0;
+        for (const auto &s : sources) total += BytesFrom(s);
+        while (total > limit) {
+            Source *largest = nullptr;
+            for (auto &s : sources) {
+                // A block-compressed texture's finest level must stay a whole number of blocks.
+                if (s.skip + 1 >= s.levels.size() || s.levels[s.skip + 1].width % 4 || s.levels[s.skip + 1].height % 4) continue;
+                if (!largest || BytesFrom(s) > BytesFrom(*largest)) largest = &s;
+            }
+            if (!largest) break;
+            total -= largest->levels[largest->skip].bytes;
+            ++largest->skip;
+            ++reduced;
+        }
+        textureBytes = total;
+        for (const auto &s : sources) if (!Create(s, why)) return false;
+        for (auto &[id, t] : chosen) t.cover = true;
+        return true;
+    }
+
+    // A layer's own content size: its picture's, its frame sequence's first frame's, its Lottie's.
+    Size Own(const sg::Placed &p) const {
+        if (const auto it = pictures.find(p.source); it != pictures.end()) return {it->second.usedW, it->second.usedH};
+        if (const auto it = sequences.find(p.source); it != sequences.end() && !it->second.empty())
+            return {it->second[0].usedW, it->second[0].usedH};
+        if (const auto it = lotties.find(p.source); it != lotties.end()) return {it->second->Width(), it->second->Height()};
+        return {};
+    }
+    const sg::OwnSize ownSize = [this](const sg::Placed &p) { return Own(p); };
+    // The layout rules (scenegraph.h), which the importer also reckons how large pictures appear by.
+    Size Natural(const sg::Placed &p, Size parent) const { return sg::Natural(p, parent, ownSize); }
+    Size BoxOf(const sg::Placed &p, double w, double h, Size parent) const { return sg::BoxOf(p, w, h, parent, ownSize); }
+    // Where a node's box goes in its parent: placed by its anchor (or centred when it fills the
+    // parent), then scaled and turned about its pivot.
+    Affine Place(const sg::Placed &p, Size box, Size parent, double unit) const {
+        double left, top;
+        if (p.full) { left = (parent.w - box.w) / 2; top = (parent.h - box.h) / 2; }
+        else { left = p.x * unit - (p.anchor % 3) * .5 * box.w; top = p.y * unit - (p.anchor / 3) * .5 * box.h; }
+        const double px = p.pivotX * box.w, py = p.pivotY * box.h;
+        return Move(left + px, top + py) * Turn(p.rotation) * Scale(p.scaleX, p.scaleY) * Move(-px, -py);
+    }
+
+    void Bind(const Texture &target) {
+        D3D11_VIEWPORT vp{0, 0, (float)target.width, (float)target.height, 0, 1};
         context->RSSetViewports(1, &vp);
-        ID3D11RenderTargetView *rtv = target.target.Get(); context->OMSetRenderTargets(1, &rtv, nullptr);
-        context->IASetInputLayout(nullptr); context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetShader(vs.Get(), nullptr, 0); context->PSSetShader(shader, nullptr, 0);
+        ID3D11RenderTargetView *rtv = target.target.Get();
+        context->OMSetRenderTargets(1, &rtv, nullptr);
+        context->RSSetState(raster.Get());
+    }
+    void Quad(const Texture &target, const DrawConstants &c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask) {
+        context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
+        Bind(target);
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        context->VSSetShader(drawVs.Get(), nullptr, 0);
+        context->PSSetShader(drawPs.Get(), nullptr, 0);
+        ID3D11Buffer *cb = drawConstants.Get();
+        context->VSSetConstantBuffers(0, 1, &cb);
         context->PSSetConstantBuffers(0, 1, &cb);
-        ID3D11SamplerState *s = sampler.Get(); context->PSSetSamplers(0, 1, &s);
-        context->PSSetShaderResources(0, (UINT)views.size(), views.data());
-        context->Draw(3, 0);
-        ID3D11ShaderResourceView *none[5]{}; context->PSSetShaderResources(0, 5, none);
-        context->OMSetRenderTargets(0, nullptr, nullptr);
+        ID3D11SamplerState *s = sampler.Get();
+        context->PSSetSamplers(0, 1, &s);
+        ID3D11ShaderResourceView *views[2]{picture, mask};
+        context->PSSetShaderResources(0, 2, views);
+        const float factor[4]{};
+        context->OMSetBlendState(blends[(int)blend].Get(), factor, 0xFFFFFFFF);
+        context->Draw(4, 0);
+        ID3D11ShaderResourceView *none[2]{};
+        context->PSSetShaderResources(0, 2, none);
     }
-    void Composite(const Texture &dst, const Texture *bottom, const Texture &layer, const Blit &b) {
-        context->UpdateSubresource(blitConstants.Get(), 0, nullptr, &b, 0, 0);
-        DrawTo(dst, blit.Get(), blitConstants.Get(), {bottom ? bottom->view.Get() : nullptr, layer.view.Get()});
+    static void Corners(DrawConstants *c, const Affine &q, const Texture &target) {
+        const float t0[4]{(float)q.a, (float)q.c, (float)q.e, 0}, t1[4]{(float)q.b, (float)q.d, (float)q.f, 0};
+        std::copy(t0, t0 + 4, c->toCanvas0); std::copy(t1, t1 + 4, c->toCanvas1);
+        c->canvas[0] = (float)target.width; c->canvas[1] = (float)target.height;
     }
-    bool LayerFrame(const Layer &l, const Inputs &in, const Texture *below, Texture **out, float scale, std::wstring *why, const Layer *placed = nullptr) {
-        if (l.kind == Kind::Image) {
-            for (size_t i = 0; i < d.images.size(); ++i) if (d.images[i].id == l.image) { *out = &images[i]; return true; }
+    void Mask(DrawConstants *c, const std::wstring &mask, ID3D11ShaderResourceView **view) {
+        const auto it = mask.empty() ? pictures.end() : pictures.find(mask);
+        if (it == pictures.end()) return;
+        c->useMask = 1; c->maskRect[0] = it->second.u; c->maskRect[1] = it->second.v;
+        *view = it->second.view.Get();
+    }
+    // Whether a quad lands on the target at all.
+    static bool Visible(const Affine &q, const Texture &target) {
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        const double corners[4][2]{{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+        for (const auto &corner : corners) {
+            const double u = corner[0], v = corner[1];
+            const double x = q.a * u + q.c * v + q.e, y = q.b * u + q.d * v + q.f;
+            x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y);
         }
-        if (l.kind == Kind::Video) { *out = &video; return true; }
-        const Layer &layout = placed ? *placed : l;
-        const int h = std::max(1, (int)(height * scale * (layout.full ? 1 : layout.height / 100)));
-        const float aspect = l.kind == Kind::Lottie && !layout.full ? lotties.at(&l)->Aspect() : (float)width/height;
-        const int w = std::max(1, (int)(h * aspect));
-        auto &effect = effects[&l];
-        if (!Make(&effect, w, h)) return Fail(why, L"cannot allocate the effect texture");
-        if (l.kind == Kind::Lottie) {
-            auto &animation = *lotties.at(&l);
-            if (!animation.Draw(d,l,in,w,h,why)) return false;
-            context->UpdateSubresource(effect.texture.Get(),0,nullptr,animation.Pixels(),w*4,0);
-            *out = &effect; return true;
+        return x1 > 0 && y1 > 0 && x0 < target.width && y0 < target.height;
+    }
+    // The pixel size a box covers on the canvas, for what is drawn on the processor or by a shader.
+    static std::pair<int, int> Pixels(const Affine &q, const Texture &target) {
+        const double w = std::hypot(q.a, q.b), h = std::hypot(q.c, q.d);
+        const double cap = 2.0 * std::max(target.width, target.height);
+        return {(int)std::clamp(std::ceil(w), 1.0, std::min(cap, 4096.0)), (int)std::clamp(std::ceil(h), 1.0, std::min(cap, 4096.0))};
+    }
+
+    // What a layer shows: a texture view and its used part, drawing a Lottie or shader layer first.
+    bool LayerPicture(const sg::Placed &p, const Affine &q, const Texture &target, const Texture **out, std::wstring *why) {
+        // Bound to an <image> setting the user chose a picture for: that picture.
+        if (const auto *raw = p.node->Find(L"source"); raw && raw->size() > 1 && (*raw)[0] == L'$')
+            if (const auto it = chosen.find(raw->substr(1)); it != chosen.end() && it->second.view) { *out = &it->second; return true; }
+        if (p.source == videoId && videoView) {
+            videoPicture.view = videoView; videoPicture.u = videoPicture.v = 1; videoPicture.premultiplied = true;
+            *out = &videoPicture;
+            return true;
         }
-        Constants c; c.time = in.time; c.resolution[0] = (float)w; c.resolution[1] = (float)h;
-        c.day = in.day; c.battery = in.battery; c.playback = in.progress; c.playing = in.playing;
-        for (const auto &p : l.params) {
-            const auto v = Value(d, in.values, p.value); const size_t n = wcstoul(p.id.c_str(), nullptr, 10);
-            std::copy(v.begin(), v.end(), c.param[n]);
+        if (const auto it = pictures.find(p.source); it != pictures.end()) { *out = &it->second; return true; }
+        if (const auto it = sequences.find(p.source); it != sequences.end()) {
+            *out = &it->second[std::clamp<size_t>((size_t)std::max(0, p.frame), 0, it->second.size() - 1)];
+            return true;
         }
-        context->UpdateSubresource(constants.Get(), 0, nullptr, &c, 0, 0);
-        DrawTo(effect, shaders.at(l.file).Get(), constants.Get(),
-            {images[0].view.Get(), images[1].view.Get(), images[2].view.Get(), images[3].view.Get(), l.readsBelow && below ? below->view.Get() : nullptr});
-        *out = &effect; return true;
+        const auto [w, h] = Pixels(q, target);
+        if (const auto it = lotties.find(p.source); it != lotties.end()) {
+            std::map<std::wstring, std::array<float, 4>> slots;
+            for (const auto &[k, v] : p.values) if (k.rfind(L"slot.", 0) == 0) slots[k.substr(5)] = v;
+            bool changed = false;
+            Texture &t = drawn[p.node];
+            const bool fresh = t.width != w || t.height != h;
+            if (!it->second->Draw(slots, p.localTime, w, h, &changed, why)) return false;
+            if (fresh) {
+                t = Texture{};
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width = w; desc.Height = h; desc.MipLevels = desc.ArraySize = 1;
+                desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                if (FAILED(device->CreateTexture2D(&desc, nullptr, &t.texture)) ||
+                    FAILED(device->CreateShaderResourceView(t.texture.Get(), nullptr, &t.view))) return Fail(why, L"cannot allocate a Lottie texture");
+                t.width = w; t.height = h; t.premultiplied = true;
+            }
+            if (changed || fresh) context->UpdateSubresource(t.texture.Get(), 0, nullptr, it->second->Pixels(), w * 4, 0);
+            *out = &t;
+            return true;
+        }
+        if (const auto it = shaders.find(p.source); it != shaders.end()) {
+            Texture &t = drawn[p.node];
+            if (!Make(&t, w, h)) return Fail(why, L"cannot allocate a shader layer");
+            t.premultiplied = false;
+            const ShaderConstants c = ShaderInputs(in->data, p.localTime, w, h, p.values, L"param.");
+            context->UpdateSubresource(shaderConstants.Get(), 0, nullptr, &c, 0, 0);
+            Bind(t);
+            const float factor[4]{};
+            context->OMSetBlendState(opaque.Get(), factor, 0xFFFFFFFF);
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(fullScreenVs.Get(), nullptr, 0);
+            context->PSSetShader(it->second.Get(), nullptr, 0);
+            ID3D11Buffer *cb = shaderConstants.Get();
+            context->PSSetConstantBuffers(0, 1, &cb);
+            ID3D11SamplerState *s = sampler.Get();
+            context->PSSetSamplers(0, 1, &s);
+            context->Draw(3, 0);
+            *out = &t;
+            return true;
+        }
+        *out = nullptr;  // a picture the user chose from the library, not yet handed to the renderer
+        return true;
+    }
+
+    // Draws `p` onto `target`; `parent` maps the node's parent units onto the canvas.
+    bool DrawNode(const sg::Placed &p, const Affine &parent, Size parentBox, double unit, size_t depth, const Texture &target, std::wstring *why) {
+        if (p.opacity <= 0) return true;
+        const Size box = BoxOf(p, p.width * unit, p.height * unit, parentBox);
+        if (box.w <= 0 || box.h <= 0) return true;
+        const Affine m = parent * Place(p, box, parentBox, unit);
+        if (!p.effects.empty()) return DrawEffected(p, m, box, parentBox, depth, target, why);
+        return DrawContent(p, m, box, parentBox, depth, target, {p.opacity, p.blend, &p.mask}, why);
+    }
+
+    // How a node's content lands on what is below it.
+    struct Look {
+        float opacity = 1;
+        sg::Blend blend = sg::Blend::Normal;
+        const std::wstring *mask = nullptr;
+        bool Plain() const { return opacity >= 1 && blend == sg::Blend::Normal && (!mask || mask->empty()); }
+    };
+
+    // Draws what `p` shows, its box (box.w x box.h in its own units) carried onto `target` by `m`.
+    bool DrawContent(const sg::Placed &p, const Affine &m, Size box, Size parentBox, size_t depth, const Texture &target, const Look &look,
+                     std::wstring *why) {
+        const Affine q = m * Scale(box.w, box.h);
+        const std::wstring none;
+        const std::wstring &maskId = look.mask ? *look.mask : none;
+        if (p.node->kind == sg::NodeKind::Group) {
+            const Size content = Natural(p, parentBox);
+            const Affine inner = m * Scale(box.w / content.w, box.h / content.h);
+            if (look.Plain()) {
+                for (const auto &c : p.children) if (!DrawNode(c, inner, content, 1, depth, target, why)) return false;
+                return true;
+            }
+            if (depth >= layers.size()) return Fail(why, L"groups are nested too deeply");
+            if (!layers[depth].Fit(device.Get(), target.width, target.height)) return Fail(why, L"cannot allocate a group layer");
+            const Texture layer = View(layers[depth], target.width, target.height);
+            const float clear[4]{};
+            context->ClearRenderTargetView(layer.target.Get(), clear);
+            for (const auto &c : p.children) if (!DrawNode(c, inner, content, 1, depth + 1, layer, why)) return false;
+            DrawConstants c;
+            Corners(&c, q, target);
+            const Affine from = Inverse(q);
+            const float f0[4]{(float)from.a, (float)from.c, (float)from.e, 0}, f1[4]{(float)from.b, (float)from.d, (float)from.f, 0};
+            std::copy(f0, f0 + 4, c.fromCanvas0); std::copy(f1, f1 + 4, c.fromCanvas1);
+            c.whole = 1; c.mode = kLayer; c.opacity = look.opacity;
+            c.sourceRect[0] = layer.u; c.sourceRect[1] = layer.v;
+            ID3D11ShaderResourceView *mask = nullptr;
+            Mask(&c, maskId, &mask);
+            Quad(target, c, look.blend, layer.view.Get(), mask);
+            return true;
+        }
+        if (p.node->kind == sg::NodeKind::Particles) {
+            // Particles fly out of their box, so they are not culled by it; each is blended on its own.
+            std::vector<ParticlePicture> frames;
+            auto wear = [&](const Texture &t) {
+                frames.push_back({t.view.Get(), t.u, t.v, t.premultiplied, {t.crop[0], t.crop[1], t.crop[2], t.crop[3]}});
+            };
+            if (const auto it = pictures.find(p.source); it != pictures.end()) wear(it->second);
+            else if (const auto seq = sequences.find(p.source); seq != sequences.end())
+                for (const auto &t : seq->second) wear(t);
+            ParticleTarget pt;
+            pt.target = target.target.Get(); pt.width = target.width; pt.height = target.height;
+            pt.a = m.a; pt.b = m.b; pt.c = m.c; pt.d = m.d; pt.e = m.e; pt.f = m.f;
+            pt.boxWidth = box.w; pt.boxHeight = box.h;
+            pt.blend = blends[(int)look.blend].Get(); pt.opacity = look.opacity;
+            if (const auto it = maskId.empty() ? pictures.end() : pictures.find(maskId); it != pictures.end()) {
+                pt.mask = it->second.view.Get(); pt.maskU = it->second.u; pt.maskV = it->second.v;
+            }
+            particles.Draw(p, frames, pt, in->data.time, density);
+            return true;
+        }
+        if (!Visible(q, target)) return true;
+        DrawConstants c;
+        Corners(&c, q, target);
+        c.opacity = look.opacity;
+        ID3D11ShaderResourceView *picture = nullptr, *mask = nullptr;
+        Mask(&c, maskId, &mask);
+        if (p.node->kind == sg::NodeKind::Fill) {
+            const auto colors = p.text.find(L"colors");
+            std::vector<skin::Stop> stops;
+            if (colors != p.text.end() && !colors->second.empty() && skin::ParseStops(colors->second, &stops) && !stops.empty()) {
+                c.mode = kGradient;
+                c.stopCount = (float)std::min<size_t>(8, stops.size());
+                for (size_t i = 0; i < stops.size() && i < 8; ++i) {
+                    const uint32_t v = stops[i].color;
+                    const float a = (v >> 24) / 255.f;
+                    c.stops[i][0] = ((v >> 16) & 255) / 255.f * a; c.stops[i][1] = ((v >> 8) & 255) / 255.f * a;
+                    c.stops[i][2] = (v & 255) / 255.f * a; c.stops[i][3] = a;
+                    c.stopAt[i] = stops[i].at;
+                }
+                const auto g = p.text.find(L"gradient");
+                c.gradient = g != p.text.end() && g->second == L"horizontal" ? 1.f : 0.f;
+            } else {
+                const auto v = At(p.values, L"color");
+                c.mode = kColor;
+                c.color[0] = v[0] * v[3]; c.color[1] = v[1] * v[3]; c.color[2] = v[2] * v[3]; c.color[3] = v[3];
+            }
+        } else {
+            const Texture *t = nullptr;
+            if (!LayerPicture(p, q, target, &t, why)) return false;
+            if (!t || !t->view) return true;
+            c.mode = kTexture;
+            c.sourceRect[0] = t->u; c.sourceRect[1] = t->v;
+            if (t->cover && t->usedW > 0 && t->usedH > 0) {
+                // The middle of the picture, as much of it as covers the box's shape.
+                const double boxAspect = std::hypot(q.a, q.b) / std::max(1e-9, std::hypot(q.c, q.d)), own = t->usedW / t->usedH;
+                if (own > boxAspect) {
+                    const double k = boxAspect / own;
+                    c.sourceRect[2] = (float)((1 - k) / 2 * t->u); c.sourceRect[0] = (float)(t->u * k);
+                } else {
+                    const double k = own / boxAspect;
+                    c.sourceRect[3] = (float)((1 - k) / 2 * t->v); c.sourceRect[1] = (float)(t->v * k);
+                }
+            }
+            c.premultiplied = t->premultiplied ? 1.f : 0.f;
+            picture = t->view.Get();
+            if (t->crop[0] > 0 || t->crop[1] > 0 || t->crop[2] < 1 || t->crop[3] < 1) {
+                // A picture whose transparent margins were cut away when it was imported: the quad
+                // covers only the part that is left, and a mask still lies over the whole box.
+                Corners(&c, q * Move(t->crop[0], t->crop[1]) * Scale(t->crop[2], t->crop[3]), target);
+                const float map[4]{t->crop[2], t->crop[3], t->crop[0], t->crop[1]};
+                std::copy(map, map + 4, c.maskMap);
+            }
+        }
+        Quad(target, c, look.blend, picture, mask);
+        return true;
+    }
+
+    // A node with effects: its content drawn into its own picture at the size its box covers on the
+    // canvas, the effects run over that, and the result composited by the node's transform, opacity,
+    // blend and mask. Effects work in the node's own frame, so a turned node's bend still hangs from
+    // its own top.
+    bool DrawEffected(const sg::Placed &p, const Affine &m, Size box, Size parentBox, size_t depth, const Texture &target, std::wstring *why) {
+        const auto [W, H] = Pixels(m * Scale(box.w, box.h), target);
+        Effected &e = effected[p.node];
+        // A node that fills the screen repeats its edges instead (EffectBox::extend). The margin only
+        // grows while the box keeps its size, so a parameter moving with time does not resize the
+        // picture every frame.
+        if (e.width != W || e.height != H) e.margin = 0;
+        e.margin = std::max(e.margin, p.full ? 0 : EffectChain::Margin(p.effects, W, H));
+        const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
+        const double mx = (double)M / W, my = (double)M / H;
+        const Affine padded = m * Move(-mx * box.w, -my * box.h) * Scale((1 + 2 * mx) * box.w, (1 + 2 * my) * box.h);
+        if (!Visible(padded, target)) return true;
+        std::string key;
+        LocalKey(p, W, H, M, &key);
+        if (key != e.key || !e.picture.texture) {
+            e.key.clear();
+            if (!e.picture.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect picture");
+            const Texture picture = View(e.picture, w, h);
+            const float clear[4]{};
+            context->ClearRenderTargetView(picture.target.Get(), clear);
+            if (!DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why)) return false;
+            Surface *result = nullptr;
+            if (!chain.Run(p.effects, {W, H, M, p.full}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;
+            if (result != &e.picture) {
+                const D3D11_BOX all{0, 0, 0, (UINT)w, (UINT)h, 1};
+                context->CopySubresourceRegion(e.picture.texture.Get(), 0, 0, 0, 0, result->texture.Get(), 0, &all);
+            }
+            e.key = std::move(key);
+            e.width = W; e.height = H;
+        }
+        DrawConstants c;
+        Corners(&c, padded, target);
+        c.mode = kTexture; c.opacity = p.opacity;
+        c.sourceRect[0] = (float)w / e.picture.width; c.sourceRect[1] = (float)h / e.picture.height;
+        const float map[4]{(float)(1 + 2 * mx), (float)(1 + 2 * my), (float)-mx, (float)-my};
+        std::copy(map, map + 4, c.maskMap);
+        ID3D11ShaderResourceView *mask = nullptr;
+        Mask(&c, p.mask, &mask);
+        Quad(target, c, p.blend, e.picture.view.Get(), mask);
+        return true;
+    }
+
+    // What a node's effected picture depends on: everything Key() covers except where the node is
+    // placed and how it is composited, which only change the final quad.
+    void LocalKey(const sg::Placed &p, int w, int h, int margin, std::string *key) const {
+        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
+        const int size[]{w, h, margin};
+        put(size, sizeof(size));
+        put(&p.node, sizeof(p.node));
+        put(&p.frame, sizeof(p.frame));
+        key->append(ToUtf8(p.source)); key->push_back(0);
+        for (const auto &[k, v] : p.values) {
+            if (k == L"x" || k == L"y" || k == L"width" || k == L"height" || k == L"rotation" || k == L"scale" || k == L"scale-x" ||
+                k == L"scale-y" || k == L"opacity")
+                continue;
+            key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4);
+        }
+        for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
+        if (lotties.count(p.source) || shaders.count(p.source)) put(&p.localTime, sizeof(p.localTime));
+        if (p.source == videoId) put(&in->videoSequence, sizeof(in->videoSequence));
+        ParticlesKey(p, key);
+        EffectsKey(p, key);
+        for (const auto &c : p.children) Key(c, key);
+    }
+    // Particles move all the time, and how many there are follows the density setting.
+    void ParticlesKey(const sg::Placed &p, std::string *key) const {
+        if (p.node->kind != sg::NodeKind::Particles) return;
+        key->append((const char *)&in->data.time, sizeof(in->data.time));
+        key->append((const char *)&density, sizeof(density));
+    }
+    // A node's effects: their parameters and masks, the time when they move by themselves, and the
+    // inputs when an author's shader can read them.
+    void EffectsKey(const sg::Placed &p, std::string *key) const {
+        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
+        bool moves = false, reads = false;
+        for (const auto &e : p.effects) {
+            put(&e.effect, sizeof(e.effect));
+            key->append(ToUtf8(e.mask)); key->push_back(0);
+            for (const auto &[k, v] : e.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
+            moves = moves || sg::EffectMoves(*e.effect);
+            reads = reads || !e.effect->source.empty();
+        }
+        if (moves) put(&in->data.time, sizeof(in->data.time));
+        if (reads) {
+            const auto &data = in->data;
+            const double numbers[]{data.day, data.wake, data.battery, data.progress, (double)data.month, data.audio[0], data.audio[1], data.audio[2], data.audio[3]};
+            put(numbers, sizeof(numbers));
+            key->append(ToUtf8(data.mediaState)); key->push_back(0);
+        }
+        if (!p.effects.empty()) put(&soft, sizeof(soft));
+    }
+
+    // A short summary of everything a frame depends on: when it is the same as the last frame's,
+    // the canvas already holds the picture.
+    void Key(const sg::Placed &p, std::string *key) const {
+        auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
+        const float numbers[]{p.x, p.y, p.width, p.height, p.pivotX, p.pivotY, p.rotation, p.scaleX, p.scaleY, p.opacity};
+        put(numbers, sizeof(numbers));
+        put(&p.frame, sizeof(p.frame));
+        put(&p.node, sizeof(p.node));
+        key->append(ToUtf8(p.source)); key->push_back(0);
+        key->append(ToUtf8(p.mask)); key->push_back(0);
+        for (const auto &[k, v] : p.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
+        // Words as well as numbers: a blend, a fit or colour stops chosen by a setting.
+        for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
+        if (lotties.count(p.source) || shaders.count(p.source) || p.source == videoId) put(&p.localTime, sizeof(p.localTime));
+        ParticlesKey(p, key);
+        EffectsKey(p, key);
+        for (const auto &c : p.children) Key(c, key);
+        key->push_back(1);
     }
 };
+
 Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
-const Files &Renderer::Normalized() const { return s_->normalized; }
-const std::vector<std::array<float,4>> &Renderer::Bounds() const { return s_->bounds; }
+uint64_t Renderer::TextureBytes() const { return s_ ? s_->textureBytes : 0; }
+uint32_t Renderer::ReducedLevels() const { return s_ ? s_->reduced : 0; }
+void Renderer::SetQuality(RenderQuality quality) { if (s_) s_->quality = quality; }
+void Renderer::SetParticles(int percent) { if (s_) s_->particlePercent = std::clamp(percent, 0, 100); }
 float Renderer::TrialSeconds() const {
     float seconds = 4;
-    for (const auto &[layer,animation] : s_->lotties) seconds = std::max(seconds,animation->Duration());
-    return std::min(120.f,seconds);
+    for (const auto &[id, animation] : s_->lotties) seconds = std::max(seconds, animation->Duration());
+    return std::min(120.f, seconds);
 }
-bool Renderer::Open(ID3D11Device *device, Files files, bool importing, int width, int height, std::wstring *why) {
-    auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
+
+bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int height, int videoMemory, std::wstring *why) {
+    auto s = std::make_unique<State>();
+    s->device = device;
+    device->GetImmediateContext(&s->context);
     s->width = width; s->height = height;
-    const auto *xml = Find(files, L"scene.xml");
-    if (!xml || !Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), &s->d, why)) return false;
-    auto &d = s->d;
-    if (importing) {
-        if (d.base.kind == Kind::Video) {
-            const auto *poster = Find(files, L"images/video.bmp");
-            if (!poster) return Fail(why, L"video first frame is missing");
-            s->normalized.push_back(*poster);
+    s->files = files;
+    const auto *xml = sg::Find(s->files, L"scene.xml");
+    if (!xml || !sg::Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), sg::Mode::Stored, &s->d, why)) return false;
+    if (!s->Textures(videoMemory, why)) return false;
+    for (const auto &a : s->d.assets) {
+        if (a.kind == sg::AssetKind::Lottie) {
+            const auto *f = sg::Find(s->files, L"lottie/" + a.id + L".json");
+            auto animation = std::make_unique<Lottie>();
+            if (!f || !animation->Open(f->bytes, why)) return Fail(why, why && !why->empty() ? *why : L"missing Lottie " + a.id);
+            s->lotties[a.id] = std::move(animation);
+        } else if (a.kind == sg::AssetKind::LayerShader || a.kind == sg::AssetKind::EffectShader) {
+            const auto *f = sg::Find(s->files, sg::CompiledName(a));
+            if (!f || !CheckShader(f->bytes.data(), f->bytes.size(), why) ||
+                FAILED(device->CreatePixelShader(f->bytes.data(), f->bytes.size(), nullptr, &s->shaders[a.id])))
+                return Fail(why, L"cannot create the scene shader " + a.id);
         }
-        for (size_t i = 0; i < d.images.size(); ++i) {
-            const auto *f = Find(files, d.images[i].file);
-            image::Picture picture;
-            if (!f || image::NormalizeBytes(f->bytes.data(), f->bytes.size(), &picture, why) != image::Status::Ok) return Fail(why, L"cannot normalize a scene image");
-            const std::wstring name = L"images/i" + std::to_wstring(i) + L".bmp";
-            s->normalized.push_back({name, bitmap::Build(picture.width, picture.height, picture.bgra.data(), picture.bgra.size())});
-            for (auto &e : d.xml.children) if (e.name == L"image" && e.Find(L"id") && *e.Find(L"id") == d.images[i].id)
-                for (auto &a : e.attributes) if (a.first == L"src") a.second = name;
-            d.images[i].file = name;
-        }
-        std::map<std::wstring, std::wstring> renamed;
-        auto normalizeLayer = [&](Layer &l) {
-            if (l.kind != Kind::Shader && l.kind != Kind::Lottie) return true;
-            if (auto it = renamed.find(l.file); it != renamed.end()) { l.file = it->second; return true; }
-            const auto *f = Find(files, l.file);
-            if (!f) return Fail(why, L"missing scene asset " + l.file);
-            const std::wstring name = (l.kind == Kind::Shader ? L"shaders/s" : L"lottie/l") + std::to_wstring(renamed.size()) + (l.kind == Kind::Shader ? L".hlsl" : L".json");
-            if (f->bytes.size() > (l.kind == Kind::Shader ? kMaxShaderBytes : kMaxLottieBytes)) return Fail(why, L"scene asset is too large");
-            s->normalized.push_back({name, f->bytes});
-            if (l.kind == Kind::Shader) {
-                const std::string source = std::string(header) + std::string((const char *)f->bytes.data(), f->bytes.size());
-                ComPtr<ID3DBlob> blob;
-                if (!Compile(source, "ps_5_0", &blob, why) || !ShaderContract(blob->GetBufferPointer(), blob->GetBufferSize(), why)) return false;
-                const auto *p = (const uint8_t *)blob->GetBufferPointer();
-                s->normalized.push_back({BytecodeName(name), {p, p + blob->GetBufferSize()}});
-            }
-            renamed[l.file] = name; l.file = name; return true;
-        };
-        if (!normalizeLayer(d.base)) return false;
-        for (auto &l : d.layers) if (!normalizeLayer(l)) return false;
-        for (auto &e : d.xml.children) if (e.name == L"base" || e.name == L"layer")
-            for (auto &a : e.attributes) {
-                if ((a.first == L"shader" || a.first == L"lottie") && renamed.count(a.second)) a.second = renamed.at(a.second);
-                else if (a.first == L"video") a.second = L"video.mp4";
-            }
-        if (d.base.kind == Kind::Video) d.base.file = L"video.mp4";
-        const std::string normalized = Normalize(d);
-        s->normalized.push_back({L"scene.xml", {(const uint8_t *)normalized.data(), (const uint8_t *)normalized.data() + normalized.size()}});
-        files = s->normalized;
-    } else s->normalized = files;
-    for (size_t i = 0; i < d.images.size(); ++i) {
-        const auto *f = Find(files, d.images[i].file);
-        if (!f || !s->Bitmap(&s->images[i], *f, why)) return false;
     }
-    auto shader = [&](const Layer &l) {
-        if (l.kind != Kind::Shader || s->shaders.count(l.file)) return true;
-        const auto *f = Find(files, BytecodeName(l.file));
-        if (!f || !ShaderContract(f->bytes.data(), f->bytes.size(), why) ||
-            FAILED(device->CreatePixelShader(f->bytes.data(), f->bytes.size(), nullptr, &s->shaders[l.file]))) return Fail(why, L"cannot create the scene shader");
+    // A Lottie layer's <slot>s must be slots the file has.
+    std::function<bool(const sg::Node &)> slots = [&](const sg::Node &n) {
+        if (const auto *src = n.Find(L"source"); src && s->lotties.count(*src))
+            for (const auto &[id, value] : n.params)
+                if (!s->lotties.at(*src)->HasSlot(id)) return Fail(why, L"the Lottie animation has no slot " + id);
+        for (const auto &c : n.children) if (!slots(c)) return false;
         return true;
     };
-    if (!shader(d.base)) return false;
-    for (const auto &l : d.layers) if (!shader(l)) return false;
-    for (const auto &l : d.layers) if (l.kind == Kind::Lottie) {
-        const auto *f = Find(files,l.file); auto animation = std::make_unique<Lottie>();
-        if (!f || !animation->Open(*f,d,l,why)) return false;
-        s->lotties[&l] = std::move(animation);
+    for (const auto &n : s->d.nodes) if (!slots(n)) return false;
+    if (!s->chain.Open(device, why) || !s->particles.Open(device, why)) return false;
+    for (const auto &a : s->d.assets)
+        if (a.kind == sg::AssetKind::Mask) {
+            const auto &t = s->pictures[a.id];
+            s->masks[a.id] = {t.view.Get(), t.u, t.v};
+        }
+    // Already compiled, so a scene's first frame never waits for the shader compiler.
+    if (FAILED(device->CreateVertexShader(g_scene_draw_vs, sizeof(g_scene_draw_vs), nullptr, &s->drawVs)) ||
+        FAILED(device->CreatePixelShader(g_scene_draw_ps, sizeof(g_scene_draw_ps), nullptr, &s->drawPs)) ||
+        FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &s->fullScreenVs)))
+        return Fail(why, L"cannot create the scene renderer's shaders");
+    D3D11_BUFFER_DESC cb{};
+    cb.Usage = D3D11_USAGE_DEFAULT; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cb.ByteWidth = sizeof(DrawConstants);
+    if (FAILED(device->CreateBuffer(&cb, nullptr, &s->drawConstants))) return Fail(why, L"cannot create scene constants");
+    cb.ByteWidth = sizeof(ShaderConstants);
+    if (FAILED(device->CreateBuffer(&cb, nullptr, &s->shaderConstants))) return Fail(why, L"cannot create scene constants");
+    D3D11_SAMPLER_DESC samp{};
+    samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    samp.AddressU = samp.AddressV = samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp.MaxLOD = D3D11_FLOAT32_MAX;
+    if (FAILED(device->CreateSamplerState(&samp, &s->sampler))) return Fail(why, L"cannot create the scene sampler");
+    // Premultiplied colours: normal is "over"; add keeps what is below and adds light; screen is
+    // 1 - (1 - a)(1 - b); multiply darkens what is below by the picture, through its coverage.
+    struct BlendSpec { D3D11_BLEND src, dst, srcAlpha, dstAlpha; };
+    const BlendSpec specs[4]{
+        {D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+        {D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE},
+        {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+        {D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+    };
+    for (int i = 0; i < 4; ++i) {
+        D3D11_BLEND_DESC bd{};
+        auto &rt = bd.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = specs[i].src; rt.DestBlend = specs[i].dst; rt.BlendOp = D3D11_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = specs[i].srcAlpha; rt.DestBlendAlpha = specs[i].dstAlpha; rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(device->CreateBlendState(&bd, &s->blends[i]))) return Fail(why, L"cannot create the scene blend states");
     }
-    if (d.base.kind == Kind::Video) {
-        const auto *f = Find(files, L"images/video.bmp");
-        if (!f || !s->Bitmap(&s->video, *f, why)) return false;
+    D3D11_BLEND_DESC bd{};
+    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(device->CreateBlendState(&bd, &s->opaque))) return Fail(why, L"cannot create the scene blend states");
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+    if (FAILED(device->CreateRasterizerState(&rd, &s->raster))) return Fail(why, L"cannot create the scene rasterizer state");
+    s->layers.resize(sg::kMaxNesting + 2);
+    // Timing is a measure, not a need: a card that cannot make these queries still draws.
+    for (Timing &t : s->timings) {
+        const D3D11_QUERY_DESC clock{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, stamp{D3D11_QUERY_TIMESTAMP, 0}, event{D3D11_QUERY_EVENT, 0};
+        ComPtr<ID3D11Query> disjoint, begin, end;
+        if (SUCCEEDED(device->CreateQuery(&clock, &disjoint)) && SUCCEEDED(device->CreateQuery(&stamp, &begin)) &&
+            SUCCEEDED(device->CreateQuery(&stamp, &end))) {
+            t.disjoint = disjoint; t.begin = begin; t.end = end;
+        }
+        device->CreateQuery(&event, &t.done);
     }
-    ComPtr<ID3DBlob> v, p;
-    if (!Compile(vertex, "vs_5_0", &v, why) || !Compile(compose, "ps_5_0", &p, why) ||
-        FAILED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &s->vs)) ||
-        FAILED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &s->blit))) return false;
-    D3D11_BUFFER_DESC cb{}; cb.Usage = D3D11_USAGE_DEFAULT; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    cb.ByteWidth = sizeof(Constants); if (FAILED(device->CreateBuffer(&cb, nullptr, &s->constants))) return false;
-    cb.ByteWidth = sizeof(Blit); if (FAILED(device->CreateBuffer(&cb, nullptr, &s->blitConstants))) return false;
-    D3D11_SAMPLER_DESC samp{}; samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    samp.AddressU = samp.AddressV = samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; samp.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(device->CreateSamplerState(&samp, &s->sampler))) return false;
-    D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-    if (FAILED(device->CreateQuery(&query, &s->disjoint))) return Fail(why, L"GPU timing is unavailable");
-    query.Query = D3D11_QUERY_TIMESTAMP;
-    if (FAILED(device->CreateQuery(&query, &s->begin)) || FAILED(device->CreateQuery(&query, &s->end))) return false;
-    s_ = std::move(s); return true;
+    s_ = std::move(s);
+    return true;
 }
-bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why) {
+
+bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why,
+                    bool wait) {
+    if (!s_) return Fail(why, L"the scene is not open");
     auto &s = *s_;
     const auto start = std::chrono::steady_clock::now();
-    if (!s.Make(&s.canvas[0], s.width, s.height) || !s.Make(&s.canvas[1], s.width, s.height)) return Fail(why, L"cannot allocate scene canvases");
-    if (video) {
-        if (!s.Make(&s.video, s.width, s.height)) return false;
-        s.context->CopyResource(s.video.texture.Get(), video);
+    // Read back what earlier frames took, oldest first, without waiting: the card finishes frames
+    // in order, so the first one still at work ends the reading.
+    for (size_t i = 0; i < s.timings.size(); ++i) {
+        Timing &t = s.timings[(s.timing + i) % s.timings.size()];
+        if (!t.issued) continue;
+        float gpu = 0;
+        const HRESULT hr = GpuTime(s.context.Get(), t, D3D11_ASYNC_GETDATA_DONOTFLUSH, &gpu);
+        if (hr == S_FALSE) break;
+        t.issued = false;
+        if (hr == S_OK) s.gpuMs = gpu;
     }
-    s.context->Begin(s.disjoint.Get()); s.context->End(s.begin.Get());
-    Texture *layer = nullptr;
-    if (!s.LayerFrame(s.d.base, in, nullptr, &layer, scale, why)) return false;
-    Blit b; b.base = 1;
-    if (s.d.base.kind == Kind::Image || s.d.base.kind == Kind::Video) {
-        const float imageAspect = (float)layer->width / layer->height, canvasAspect = (float)s.width / s.height;
-        if (s.d.base.fit == Scaling::Fill) {
-            if (imageAspect > canvasAspect) { b.sampleRect[2] = canvasAspect / imageAspect; b.sampleRect[0] = (1-b.sampleRect[2]) / 2; }
-            else { b.sampleRect[3] = imageAspect / canvasAspect; b.sampleRect[1] = (1-b.sampleRect[3]) / 2; }
-        } else if (s.d.base.fit == Scaling::Fit) {
-            if (imageAspect > canvasAspect) { b.rect[3] = canvasAspect / imageAspect; b.rect[1] = (1-b.rect[3]) / 2; }
-            else { b.rect[2] = imageAspect / canvasAspect; b.rect[0] = (1-b.rect[2]) / 2; }
+    // A set still at work is issued again; its frame goes untimed.
+    Timing &timing = s.timings[s.timing];
+    s.timing = (s.timing + 1) % s.timings.size();
+    const bool stamps = timing.disjoint && timing.begin && timing.end;
+    s.in = &in;
+    if (video != s.videoTexture.Get()) {
+        s.videoTexture = video;
+        s.videoView.Reset();
+        if (video && FAILED(s.device->CreateShaderResourceView(video, nullptr, &s.videoView))) return Fail(why, L"cannot read the video input");
+    }
+    const int cw = std::max(1, (int)std::lround(s.width * std::clamp(scale, .25f, 1.f)));
+    const int ch = std::max(1, (int)std::lround(s.height * std::clamp(scale, .25f, 1.f)));
+    if (s.canvas.width != cw || s.canvas.height != ch) {
+        // Effect pictures were sized for the old canvas.
+        s.effected.clear();
+        s.scratch = Surface{};
+        s.chain.Trim();
+    }
+    if (!s.Make(&s.canvas, cw, ch)) return Fail(why, L"cannot allocate the scene canvas");
+    // Blurs, glows and rays are soft enough to work at a lower resolution and look the same: half
+    // of it at the high quality, a quarter at medium and low, and full at the highest. The automatic
+    // quality works at half until it lowers the canvas, then at a quarter.
+    switch (s.quality) {
+    case RenderQuality::Highest: s.soft = 1; break;
+    case RenderQuality::High: s.soft = 2; break;
+    case RenderQuality::Medium: case RenderQuality::Low: s.soft = 4; break;
+    default: s.soft = scale >= 1 ? 2 : 4; break;
+    }
+    s.density = s.particlePercent / 100.0 * (s.quality == RenderQuality::Low ? .5 : 1);
+    if (stamps) {
+        s.context->Begin(timing.disjoint.Get());
+        s.context->End(timing.begin.Get());
+    }
+    const sg::Frame frame = sg::Evaluate(s.d, in.values, in.data);
+    std::string key;
+    key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
+    key.append((const char *)&in.videoSequence, sizeof(in.videoSequence));
+    const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation};
+    key.append((const char *)camera, sizeof(camera));
+    for (const auto &p : frame.nodes) s.Key(p, &key);
+    if (key != s.lastKey) {
+        s.lastKey = key;
+        const float black[4]{0, 0, 0, 1};
+        s.context->ClearRenderTargetView(s.canvas.target.Get(), black);
+        // The stage covers the canvas, cut evenly at the sides or top and bottom.
+        const double W = s.d.width, H = s.d.height;
+        const double unit = std::max(cw / W, ch / H);
+        const Affine stage = Move((cw - W * unit) / 2, (ch - H * unit) / 2) * Scale(unit, unit);
+        for (const auto &p : frame.nodes) {
+            if (p.space == sg::Space::Screen) {
+                // Pinned to the display: the anchor's corner of the screen, moved by x and y in percent of
+                // its height, at the stage's scale.
+                sg::Placed q = p;
+                q.x = (float)((p.anchor % 3) * .5 * cw + p.x * ch / 100.0) / (float)unit;
+                q.y = (float)((p.anchor / 3) * .5 * ch + p.y * ch / 100.0) / (float)unit;
+                if (!s.DrawNode(q, Scale(unit, unit), {cw / unit, ch / unit}, 1, 0, s.canvas, why)) return false;
+                continue;
+            }
+            // The camera moves each node by its depth: far ones barely, near ones fully.
+            const double d = p.depth;
+            const Affine cameraMove = Move(W / 2, H / 2) * Turn(frame.cameraRotation * d) *
+                Scale(1 + (frame.cameraScale - 1) * d, 1 + (frame.cameraScale - 1) * d) * Move(-W / 2, -H / 2) *
+                Move(-frame.cameraX * d, -frame.cameraY * d);
+            if (!s.DrawNode(p, stage * cameraMove, {W, H}, 1, 0, s.canvas, why)) return false;
         }
     }
-    s.Composite(s.canvas[0], nullptr, *layer, b);
-    int current = 0;
-    s.bounds.assign(s.d.layers.size(),{});
-    for (size_t i = 0; i < s.d.layers.size(); ++i) {
-        const auto &l = s.d.layers[i]; const auto layout = Placed(s.d,in.values,i);
-        if (Value(s.d, in.values, layout.when)[0] == 0) continue;
-        if (!s.LayerFrame(l, in, &s.canvas[current], &layer, scale, why,&layout)) return false;
-        b = Blit{}; b.opacity = std::clamp(Value(s.d, in.values, layout.opacity)[0], 0.f, 1.f); b.blend = (float)l.blend;
-        b.premul = l.kind == Kind::Lottie ? 1.f : 0.f;
-        if (!layout.full) {
-            b.rect[3] = layout.height / 100; b.rect[2] = b.rect[3] * ((float)layer->width / layer->height) / ((float)s.width / s.height);
-            b.rect[0] = (layout.anchor % 3) * .5f * (1-b.rect[2]) + layout.x / 100;
-            b.rect[1] = (layout.anchor / 3) * .5f * (1-b.rect[3]) + layout.y / 100;
-        }
-        std::copy(std::begin(b.rect),std::end(b.rect),s.bounds[i].begin());
-        s.Composite(s.canvas[1-current], &s.canvas[current], *layer, b); current = 1-current;
+    D3D11_TEXTURE2D_DESC od{};
+    output->GetDesc(&od);
+    if ((int)od.Width == cw && (int)od.Height == ch) s.context->CopyResource(output, s.canvas.texture.Get());
+    else {
+        // The canvas drawn at a lower resolution, stretched over the output.
+        ComPtr<ID3D11RenderTargetView> rtv;
+        if (FAILED(s.device->CreateRenderTargetView(output, nullptr, &rtv))) return Fail(why, L"cannot draw the scene output");
+        State::Texture target;
+        target.target = rtv; target.width = (int)od.Width; target.height = (int)od.Height;
+        DrawConstants c;
+        c.canvas[0] = (float)od.Width; c.canvas[1] = (float)od.Height;
+        c.whole = 1; c.mode = kLayer; c.opacity = 1;
+        s.Quad(target, c, sg::Blend::Normal, s.canvas.view.Get(), nullptr);
     }
-    s.context->CopyResource(output, s.canvas[current].texture.Get());
-    s.context->End(s.end.Get()); s.context->End(s.disjoint.Get()); s.context->Flush();
-    const float cpu = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now()-start).count();
-    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{}; UINT64 begin = 0, end = 0;
-    const ULONGLONG deadline = GetTickCount64() + 1500;
-    while (s.context->GetData(s.disjoint.Get(), &disjoint, sizeof(disjoint), 0) == S_FALSE && GetTickCount64() < deadline) Sleep(1);
-    if (s.context->GetData(s.disjoint.Get(), &disjoint, sizeof(disjoint), 0) != S_OK || disjoint.Disjoint || !disjoint.Frequency ||
-        s.context->GetData(s.begin.Get(), &begin, sizeof(begin), 0) != S_OK || s.context->GetData(s.end.Get(), &end, sizeof(end), 0) != S_OK)
-        return Fail(why, L"GPU frame timing failed");
-    *ms = std::max(cpu, (float)((end-begin) * 1000.0 / disjoint.Frequency));
+    ID3D11RenderTargetView *none = nullptr;
+    s.context->OMSetRenderTargets(1, &none, nullptr);
+    if (stamps) {
+        s.context->End(timing.end.Get());
+        s.context->End(timing.disjoint.Get());
+    }
+    if (timing.done) s.context->End(timing.done.Get());
+    timing.issued = stamps;
+    s.context->Flush();
+    auto since = [&] { return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    const float cpu = since();
+    float measured = cpu;
+    if (wait && timing.done) {
+        // Until the card has finished this frame, within a second and a half. The time until then
+        // bounds the frame's cost from above, for a card whose timestamps cannot tell it.
+        const ULONGLONG deadline = GetTickCount64() + 1500;
+        HRESULT hr;
+        while ((hr = s.context->GetData(timing.done.Get(), nullptr, 0, 0)) == S_FALSE && GetTickCount64() < deadline) Sleep(0);
+        if (hr == S_OK) {
+            measured = since();
+            float gpu = 0;
+            if (stamps && GpuTime(s.context.Get(), timing, 0, &gpu) == S_OK) { measured = gpu; s.gpuMs = gpu; }
+            timing.issued = false;
+        }
+    } else if (!wait) {
+        measured = s.gpuMs;
+    }
+    *ms = std::max(cpu, measured);
     return true;
 }
 }  // namespace animelogon::scene

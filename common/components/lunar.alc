@@ -1,0 +1,1154 @@
+<meta format="2" lang="zh-CN" description="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。" name="农历" author="AnimeLogon" category="time"/>
+<!-- Today in the Chinese lunar calendar: the lunar month and day ("农历十月十二"), and under it the
+     year's stem, branch and animal ("乙巳蛇年") and the solar term -- its name on the day it falls
+     ("今日小雪"), otherwise the next one and the days to it ("距小雪还有 3 天"). On the traditional
+     festivals (the Spring Festival, the Lantern Festival, the Dragon Boat Festival, Qixi, the
+     Mid-Autumn Festival, the Double Ninth, Laba and New Year's Eve) the festival's name follows the
+     date, on a label of the accent colour. Every word comes from the tables at the end in the lock
+     screen language, so each language writes the date its own way: Japanese 旧暦十月十二日, English
+     "Lunar 10/12".
+
+     The date is worked out by the interface script below, which runs on the sign-in screen at startup
+     and on the lock screen alike, when the screen comes up and again each minute, and keeps what it
+     worked out in the placement's variable `today`: so the next screen shows it at once. The markup
+     shows `today` only for the day it was worked out for; one kept from an earlier day shows nothing
+     until the script has worked out today, a moment after the screen comes up. Before the script has
+     ever run -- always so in the settings app's previews and the component library, which do not run
+     scripts -- the markup shows a sample day instead, so that its look can be seen there. Outside the
+     tables (before 31 January 1900 or after 28 January 2101) nothing is shown.
+
+     The lunar months come from a table of each year's months (from 1901, as .NET's Chinese lunisolar
+     calendar has them, where the Hong Kong Observatory's tables differ -- 2057, 2089 and 2097 -- as
+     the Observatory has them). The solar terms are the days the Sun's apparent longitude reaches each
+     multiple of 15 degrees, in China Standard Time (UTC+8), worked out with VSOP87; from 1929 they
+     agree with the Observatory's tables, before then those follow the almanacs of the time and differ
+     by a day for a few terms that fall close to midnight. The year's stem and branch change with the
+     lunar new year.
+
+     AnimeLogon's own lunar calendar, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="节日标签的背景颜色，以及节气当天节气名称的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="festival" label="传统节日" detail="在春节、元宵节、端午节、七夕节、中秋节、重阳节、腊八节和除夕当天，于日期后显示节日名称。" default="true">
+      <toggle id="highlight" label="突出显示节日" detail="节日名称显示在强调色标签中。" default="true"/>
+    </toggle>
+    <toggle id="term" label="节气" detail="在节气当天显示该节气。" default="true"/>
+    <toggle id="next" label="下一个节气" detail="在其他日期显示下一个节气及剩余天数。" default="true"/>
+    <toggle id="year" label="干支纪年" detail="显示农历年的干支与生肖，例如「乙巳蛇年」；以春节为一年之始。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式；自动时左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="date" label="农历日期">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="festival" label="节日" toggle={Settings.content.festival}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.5" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="ink" label="标签文字颜色" detail="突出显示时节日名称的颜色。" default="#101218"/>
+      <color id="color" label="文字颜色" detail="不突出显示时节日名称的颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与日期的间距，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+      <number id="radius" label="标签圆角" detail="相对于组件大小。" default="0.2" min="0" max="1" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="info" label="节气与纪年">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" detail="节气当天的节气名称始终不透明。" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.42" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="1.08" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.71" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.62" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="1.25" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- What the script worked out for today, kept for the placement from one screen to the next: the
+     Gregorian date it is for (YYYY-MM-DD); the lunar year, month and day, whether the month is a leap
+     month and whether the day is the last of the year; the solar term of the day (1 Minor Cold .. 24
+     the Winter Solstice; 0 none), and the next one with the days to it. Outside the tables it holds
+     the date alone. -->
+<var>
+  <record id="today">
+    <text id="date" max="10"/>
+    <number id="year"/>
+    <number id="month"/>
+    <number id="day"/>
+    <toggle id="leap"/>
+    <toggle id="eve"/>
+    <number id="term"/>
+    <number id="next"/>
+    <number id="days"/>
+  </record>
+</var>
+
+<script lang="lua">
+  -- Each lunar year from 1900 to 2100: bit k is set where its (k+1)-th month, counted with the leap
+  -- month where it falls, has 30 days rather than 29; bits 13 to 16 are the month the leap month
+  -- follows (0: none); from bit 17, the day of the Gregorian year its first day falls on (0: 1 January).
+  local YEARS = {
+    0x3D16D2, 0x620752, 0x4C0EA5, 0x38B64A, 0x5C064B, 0x440A9B, 0x309556, 0x56056A,  -- 1900
+    0x400B59, 0x2A5752, 0x500752, 0x3ADB25, 0x600B25, 0x480A4B, 0x32B4AB, 0x5802AD,  -- 1908
+    0x42056B, 0x2C4B69, 0x520DA9, 0x3EFD92, 0x640E92, 0x4C0D25, 0x36BA4D, 0x5C0A56,  -- 1916
+    0x4602B6, 0x2E95B5, 0x5606D4, 0x400EA9, 0x2C5E92, 0x500E92, 0x3ACD26, 0x5E052B,  -- 1924
+    0x480A57, 0x32B2B6, 0x580B5A, 0x4406D4, 0x2E6EC9, 0x520749, 0x3CF693, 0x620A93,  -- 1932
+    0x4C052B, 0x34CA5B, 0x5A0AAD, 0x46056A, 0x309B55, 0x560BA4, 0x400B49, 0x2A5A93,  -- 1940
+    0x500A95, 0x38F52D, 0x5E0536, 0x480AAD, 0x34B5AA, 0x5805B2, 0x420DA5, 0x2E7D4A,  -- 1948
+    0x540D4A, 0x3D0A95, 0x600A97, 0x4C0556, 0x36CAB5, 0x5A0AD5, 0x4606D2, 0x308EA5,  -- 1956
+    0x560EA5, 0x40064A, 0x286C97, 0x4E0A9B, 0x3AF55A, 0x5E056A, 0x480B69, 0x34B752,  -- 1964
+    0x5A0B52, 0x420B25, 0x2C964B, 0x520A4B, 0x3D14AB, 0x6002AD, 0x4A056D, 0x36CB69,  -- 1972
+    0x5C0DA9, 0x460D92, 0x309D25, 0x560D25, 0x415A4D, 0x640A56, 0x4E02B6, 0x38C5B5,  -- 1980
+    0x5E06D5, 0x480EA9, 0x34BE92, 0x5A0E92, 0x440D26, 0x2C6A56, 0x500A57, 0x3D14D6,  -- 1988
+    0x62035A, 0x4A06D5, 0x36B6C9, 0x5C0749, 0x460693, 0x2E952B, 0x54052B, 0x3E0A5B,  -- 1996
+    0x2A555A, 0x4E056A, 0x38FB55, 0x600BA4, 0x4A0B49, 0x32BA93, 0x580A95, 0x42052D,  -- 2004
+    0x2C8AAD, 0x500AB5, 0x3D35AA, 0x6205D2, 0x4C0DA5, 0x36DD4A, 0x5C0D4A, 0x460C95,  -- 2012
+    0x30952E, 0x540556, 0x3E0AB5, 0x2A55B2, 0x5006D2, 0x38CEA5, 0x5E0725, 0x48064B,  -- 2020
+    0x32AC97, 0x560CAB, 0x42055A, 0x2C6AD6, 0x520B69, 0x3D7752, 0x620B52, 0x4C0B25,  -- 2028
+    0x36DA4B, 0x5A0A4B, 0x4404AB, 0x2EA55B, 0x5405AD, 0x3E0B6A, 0x2A5B52, 0x500D92,  -- 2036
+    0x3AFD25, 0x5E0D25, 0x480A55, 0x32B4AD, 0x5804B6, 0x4005B5, 0x2C6DAA, 0x520EC9,  -- 2044
+    0x3F1E92, 0x620E92, 0x4C0D26, 0x36CA56, 0x5A0A57, 0x440556, 0x2E86D5, 0x540755,  -- 2052
+    0x400749, 0x286E93, 0x4E0693, 0x38F52B, 0x5E052B, 0x460A5B, 0x32B55A, 0x58056A,  -- 2060
+    0x420B65, 0x2C974A, 0x520B4A, 0x3D1A95, 0x620A95, 0x4A052D, 0x34CAAD, 0x5A0AB5,  -- 2068
+    0x4605AA, 0x2E8BA5, 0x540DA5, 0x400D4A, 0x2A7C95, 0x4E0C96, 0x38F94E, 0x5E0556,  -- 2076
+    0x480AB5, 0x32B5B2, 0x5806D2, 0x420EA5, 0x2E8E4A, 0x50068B, 0x3B0C97, 0x6004AB,  -- 2084
+    0x4A055B, 0x34CAD6, 0x5A0B6A, 0x460752, 0x309725, 0x540B45, 0x3E0A8B, 0x28549B,  -- 2092
+    0x4E04AB,  -- 2100
+  }
+
+  -- Each Gregorian year from 1900 to 2101: its 24 solar terms from Minor Cold to the Winter Solstice,
+  -- two to a month, each a digit: how many days after TERM_BASE's day of its month it falls on.
+  local TERM_BASE = {4, 19, 3, 18, 4, 19, 4, 19, 4, 20, 4, 20, 6, 22, 6, 22, 6, 22, 7, 22, 6, 21, 6, 21}
+  local TERMS = {
+    "211122112122112121222211", "221122122222212222222221", "222122222232222222222222", "222233223232223232222222",  -- 1900
+    "322222112122112121222211", "221122122222212222222221", "222122222222222222222222", "222233223232223232222222",  -- 1904
+    "322222112122112121222211", "221122122222212222222221", "222122222222222222222222", "222233223232223232222222",  -- 1908
+    "322222112122112121222111", "211122122222212221222221", "221122122222222222222222", "222223222232222232222222",  -- 1912
+    "222222112122112121122111", "211122122122212221222221", "221122122222222222222221", "222223222232222232222222",  -- 1916
+    "222222112122112121122111", "211122112122212221222211", "221122122222222222222221", "222122222232222232222222",  -- 1920
+    "222222112122112121122111", "211122112122212221222211", "221122122222212222222221", "222122222232222232222222",  -- 1924
+    "222222112122112121111111", "211122112122112121222211", "221122122222212222222221", "222122222232222222222222",  -- 1928
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1932
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1936
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1940
+    "222222111121112121111111", "211122112122112121122111", "211122122222212221222221", "221122122222222222222222",  -- 1944
+    "222212111121111121111111", "111122112122112121122111", "211122112122212221222221", "221122122222222222222222",  -- 1948
+    "222212111121111121111111", "111122112122112121122111", "211122112122212221222211", "221122122222212222222221",  -- 1952
+    "222211111121111121111111", "111122112122112121122111", "211122112122112121222211", "221122122222212222222221",  -- 1956
+    "222111111121111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1960
+    "222111111121111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1964
+    "222111111111111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1968
+    "222111111111111111111111", "111122111121112121111111", "211122112122112121222211", "221122122222212221222221",  -- 1972
+    "222111011111111111111111", "111122111121111121111111", "211122112122112121122211", "221122122122212221222221",  -- 1976
+    "222111011111111111111111", "111122111121111121111111", "211122112122112121122111", "211122112122212221222221",  -- 1980
+    "221111011111101111111111", "111112111121111121111111", "111122112122112121122111", "211122112122112221222211",  -- 1984
+    "221111011111101111111110", "111111111121111111111111", "111122112121112121122111", "211122112122112121222211",  -- 1988
+    "221111011111101111111110", "111011111121111111111111", "111122112121112121111111", "211122112122112121222211",  -- 1992
+    "221111011111101111111110", "111011111111111111111111", "111122112121112121111111", "211122112122112121222211",  -- 1996
+    "221111011111101111111110", "111011111111111111111111", "111122112121112121111111", "211122112122112121222211",  -- 2000
+    "221111011111101111111110", "111011111111111111111111", "111122111121111121111111", "211122112122112121222211",  -- 2004
+    "221111011111101110111110", "111011011111111111111111", "111122111121111121111111", "211122112122112121122211",  -- 2008
+    "221111011011101110111110", "111011011111101111111111", "111122111121111121111111", "211122112122112121122111",  -- 2012
+    "211111001011101110111110", "110011011111101111111111", "111112111121111121111111", "111122112121112121122111",  -- 2016
+    "211111001011001010111110", "110011011111101111111110", "111111111121111111111111", "111122112121112121122111",  -- 2020
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122112121112121111111",  -- 2024
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122112121112121111111",  -- 2028
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122111121111121111111",  -- 2032
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122111121111121111111",  -- 2036
+    "211111001011001010111100", "110011011011101110111110", "111011011111111111111111", "111122111121111121111111",  -- 2040
+    "211111001011001010011100", "110011001011101110111110", "111011011111101111111111", "111122111121111121111111",  -- 2044
+    "211111001010001010011000", "100011001011001010111110", "110011011111101111111111", "111111111121111111111111",  -- 2048
+    "111111001010001010011000", "100011001011001010111110", "110011011111101111111111", "111111111111111111111111",  -- 2052
+    "111111001010001010011000", "100011001011001010111100", "110011011111101111111110", "111111111111111111111111",  -- 2056
+    "111111001010001010000000", "100011001011001010111100", "110011011111101111111110", "111011111111111111111111",  -- 2060
+    "111111001010001010000000", "100011001011001010111100", "110011011111101111111110", "111011111111111111111111",  -- 2064
+    "111111000010000010000000", "100011001011001010111100", "110011011011101110111110", "111011111111111111111111",  -- 2068
+    "111111000010000010000000", "100011001011001010011100", "110011011011101110111110", "111011011111101111111111",  -- 2072
+    "111111000010000010000000", "100011001011001010011100", "110011001011001110111110", "111011011111101111111111",  -- 2076
+    "111111000010000010000000", "100011001010001010011000", "110011001011001010111110", "110011011111101111111111",  -- 2080
+    "111100000010000000000000", "000011001010001010011000", "100011001011001010111110", "110011011111101111111111",  -- 2084
+    "111100000000000000000000", "000011001010001010011000", "100011001011001010111100", "110011011111101111111110",  -- 2088
+    "111100000000000000000000", "000011001010001010000000", "100011001011001010111100", "110011011111101111111110",  -- 2092
+    "111000000000000000000000", "000011001010000010000000", "100011001011001010111100", "110011011111101111111110",  -- 2096
+    "111011111111111111111111", "111122111121111121111111",  -- 2100
+  }
+
+  -- The day number of a Gregorian date (its Julian day number), to count the days between two dates.
+  local function dayNumber(y, m, d)
+    local a = (14 - m) // 12
+    local yy, mm = y + 4800 - a, m + 12 * a - 3
+    return d + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045
+  end
+
+  -- The lunar date of the Gregorian date y-m-d: {year, month, day, leap, length (of the month), last
+  -- (the last day of the year)}, or nil outside the table. A date before the lunar new year of its
+  -- Gregorian year is in the lunar year before.
+  function lunarDate(y, m, d)
+    local today = dayNumber(y, m, d)
+    for year = y, y - 1, -1 do
+      local code = YEARS[year - 1899]
+      if code then
+        local offset = today - dayNumber(year, 1, 1) - (code >> 17)
+        if offset >= 0 then
+          local leap = (code >> 13) & 15
+          local count = leap > 0 and 13 or 12
+          for k = 0, count - 1 do
+            local length = 29 + ((code >> k) & 1)
+            if offset < length then
+              -- The months up to the leap one keep their place; the leap month is numbered as the month it
+              -- follows, and those after it one less than their place.
+              local month = (leap > 0 and k >= leap) and k or k + 1
+              return {year = year, month = month, day = offset + 1, leap = leap > 0 and k == leap, length = length,
+                      last = k == count - 1 and offset == length - 1}
+            end
+            offset = offset - length
+          end
+          return nil
+        end
+      end
+    end
+    return nil
+  end
+
+  -- The day of the month solar term i (1 Minor Cold .. 24 the Winter Solstice) falls on in Gregorian year
+  -- y, in month (i + 1) // 2; nil outside the table.
+  local function termDay(y, i)
+    local row = TERMS[y - 1899]
+    return row and TERM_BASE[i] + tonumber(row:sub(i, i)) or nil
+  end
+
+  -- The solar term of the Gregorian date y-m-d (0 for none), and the next one after it with the days to it.
+  -- Each month has two terms, so the next one is this month's second or next month's first.
+  function solarTerm(y, m, d)
+    local today = dayNumber(y, m, d)
+    local term, following, wait = 0, nil, nil
+    for step = 0, 2 do
+      local year, month = y, m + (step == 2 and 1 or 0)
+      if month > 12 then year, month = y + 1, 1 end
+      local i = (month - 1) * 2 + (step == 2 and 1 or step + 1)
+      local day = termDay(year, i)
+      if day then
+        local at = dayNumber(year, month, day)
+        if at == today then
+          term = i
+        elseif at > today and not following then
+          following, wait = i, at - today
+        end
+      end
+    end
+    return term, following, wait
+  end
+
+  -- Works out today, once a day: when the screen comes up (whatever was kept), and again the first minute
+  -- after midnight.
+  local worked
+  local function refresh()
+    local now = os.date("*t")
+    local date = string.format("%04d-%02d-%02d", now.year, now.month, now.day)
+    if worked == date then return end
+    worked = date
+    local lunar = lunarDate(now.year, now.month, now.day)
+    if not lunar then
+      today = {date = date}
+      return
+    end
+    local term, following, wait = solarTerm(now.year, now.month, now.day)
+    today = {date = date, year = lunar.year, month = lunar.month, day = lunar.day, leap = lunar.leap, eve = lunar.last,
+             term = term, next = following, days = wait}
+  end
+
+  refresh()
+  every(60, refresh)
+</script>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+
+<!-- Today's date as the script writes it, to tell what it worked out for today from a day kept since an
+     earlier screen. -->
+{@const now = string.format("%04d-%02d-%02d", Time.year or 0, Time.month or 0, Time.day or 0)}
+<!-- What the script worked out; before it has ever run, a sample day: the thirteenth of the tenth month
+     of 乙巳, nine days before Minor Snow. -->
+{@const l = today or {date = now, year = 2025, month = 10, day = 13, leap = false, eve = false, term = 0, next = 22, days = 9}}
+{@const shown = l.date == now and (l.year or 0) > 0}
+<!-- The words, from the tables at the end: the months (the eleventh and twelfth by their names, 冬月 and
+     腊月), the days, the 24 solar terms from Minor Cold, the heavenly stems, the earthly branches and
+     their animals. -->
+{@const months = {"正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"}}
+{@const days = {"初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+                "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+                "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"}}
+{@const terms = {"小寒", "大寒", "立春", "雨水", "惊蛰", "春分", "清明", "谷雨", "立夏", "小满", "芒种", "夏至",
+                 "小暑", "大暑", "立秋", "处暑", "白露", "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至"}}
+{@const stems = {"甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"}}
+{@const branches = {"子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"}}
+{@const animals = {"鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪"}}
+<!-- The date: the month (a leap month marked as such) and the day, which each language's table orders
+     and writes its own way. -->
+{@const month = t(months[l.month or 1])}
+{@const date = t("农历{month}{day}", {month = l.leap and t("闰{month}", {month = month}) or month, day = t(days[l.day or 1])})}
+<!-- The festival of the day: New Year's Eve on the last day of the year, the rest on their lunar dates,
+     never in a leap month. -->
+{@const festival = Settings.content.festival and (l.eve and "除夕" or not l.leap and (l.month == 1 and l.day == 1 and "春节"
+                   or l.month == 1 and l.day == 15 and "元宵节" or l.month == 5 and l.day == 5 and "端午节"
+                   or l.month == 7 and l.day == 7 and "七夕节" or l.month == 8 and l.day == 15 and "中秋节"
+                   or l.month == 9 and l.day == 9 and "重阳节" or l.month == 12 and l.day == 8 and "腊八节")) or nil}
+<!-- The year's stem and branch, 甲子 being 4 (as 1984): its animal is its branch's. -->
+{@const cycle = (l.year or 4) - 4}
+{@const year = Settings.content.year and t("{ganzhi}{animal}年", {ganzhi = stems[cycle % 10 + 1] .. branches[cycle % 12 + 1], animal = t(animals[cycle % 12 + 1])}) or nil}
+<!-- The solar term: its name on its day; otherwise the next one, tomorrow or in so many days. -->
+{@const onTerm = Settings.content.term and (l.term or 0) > 0}
+{@const term = onTerm and t("今日{term}", {term = t(terms[l.term])})
+               or Settings.content.next and (l.term or 0) == 0 and l.next and l.days
+                  and (l.days == 1 and t("明日{term}", {term = t(terms[l.next])}) or t("距{term}还有 {count} 天", {term = t(terms[l.next]), count = l.days}))
+               or nil}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
+
+{#if shown}
+<div anchor="top-left"
+     size="2.4"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style:align-items={align == "center" and "center" or align == "right" and "flex-end" or "flex-start"}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+  <div class="line">
+    <span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+      style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {(cardInk and Settings.date.color == Settings.color and cardInk or Settings.date.color)}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{date}</span>
+    {#if festival}
+      <!-- On a label of the accent colour, or as words of its own colour. -->
+      <span class="festival" class:label={Settings.content.highlight} style:font-family={Settings.festival.font ~= '' and ('"' .. Settings.festival.font .. '"') or nil}
+        style:background={Settings.content.highlight and (cardInk and Settings.accent == Settings.color and cardInk or Settings.accent) or nil}
+        style="font-weight: {Settings.festival.weight}; font-size: {Settings.festival.size}rem; color: {Settings.content.highlight and (cardInk and Settings.festival.ink == Settings.color and cardInk or Settings.festival.ink) or (cardInk and Settings.festival.color == Settings.color and cardInk or Settings.festival.color)}; opacity: {Settings.festival.opacity}; letter-spacing: {Settings.festival.tracking}em; margin-left: {Settings.festival.space}rem; border-radius: {Settings.festival.radius}rem; font-style: {Settings.festival.style}; text-transform: {Settings.festival.case == 'upper' and 'uppercase' or Settings.festival.case == 'lower' and 'lowercase' or 'none'}"><span class="text">{t(festival)}</span></span>
+    {/if}
+  </div>
+  {#if year or term}
+    <div class="line" style:font-family={Settings.info.font ~= '' and ('"' .. Settings.info.font .. '"') or nil}
+         style="margin-top: {Settings.info.gap}rem; font-weight: {Settings.info.weight}; letter-spacing: {Settings.info.tracking}em; font-variant-numeric: {Settings.info.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.info.style}; text-transform: {Settings.info.case == 'upper' and 'uppercase' or Settings.info.case == 'lower' and 'lowercase' or 'none'}">
+      <!-- The year, a dot, and the term: on its day in the accent colour, never faint. -->
+      {#if year}
+        <span class="text" class:capped={Settings.info.max > 0} style:max-width={Settings.info.max > 0 and (Settings.info.max .. 'rem') or nil}
+          style="font-size: {Settings.info.size}rem; color: {(cardInk and Settings.info.color == Settings.color and cardInk or Settings.info.color)}; opacity: {Settings.info.opacity}; vertical-align: {Settings.info.rise}rem">{year .. (term and " · " or "")}</span>
+      {/if}
+      {#if term}
+        <span class="text" style="font-size: {Settings.info.size}rem; color: {onTerm and (cardInk and Settings.accent == Settings.color and cardInk or Settings.accent) or (cardInk and Settings.info.color == Settings.color and cardInk or Settings.info.color)}; opacity: {onTerm and 1 or Settings.info.opacity}; vertical-align: {Settings.info.rise}rem">{term}</span>
+      {/if}
+    </div>
+  {/if}
+</div>
+{/if}
+
+<style>
+  /* The date above what goes with it, each line as wide as its words, set by the alignment. */
+  .panel { display: flex; flex-direction: column; }
+  /* A line's parts side by side, in the middle of each other. */
+  .line { display: flex; align-items: center; white-space: nowrap; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* The festival: as words, or on a label a little larger than them. */
+  .festival { display: inline-block; flex: none; }
+  .festival.label { padding: 0.32em 0.5em; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
+  }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
+</style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="文字颜色">Text color</string>
+  <string key="前间距">Space before</string>
+  <string key="与日期的间距，相对于组件大小。">Space from the date, relative to the component's size.</string>
+  <string key="行距">Line spacing</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="显示内容">Content</string>
+  <string key="排版">Layout</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="农历">Lunar calendar</string>
+  <string key="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。">Shows today's lunar date, the 24 solar terms and traditional festivals, with an optional stem-branch year.</string>
+  <string key="节日标签的背景颜色，以及节气当天节气名称的颜色。">The background color of the festival label, and the color of the solar term name on its day.</string>
+  <string key="传统节日">Traditional festivals</string>
+  <string key="在春节、元宵节、端午节、七夕节、中秋节、重阳节、腊八节和除夕当天，于日期后显示节日名称。">Shows the festival's name after the date on Spring Festival, Lantern Festival, Dragon Boat Festival, Qixi Festival, Mid-Autumn Festival, Double Ninth Festival, Laba Festival and New Year's Eve.</string>
+  <string key="突出显示节日">Highlight festivals</string>
+  <string key="节日名称显示在强调色标签中。">The festival name is shown in a label in the accent color.</string>
+  <string key="节气">Solar terms</string>
+  <string key="在节气当天显示该节气。">Shows the solar term on its day.</string>
+  <string key="下一个节气">Next solar term</string>
+  <string key="在其他日期显示下一个节气及剩余天数。">Shows the next solar term and the days remaining on other days.</string>
+  <string key="干支纪年">Stem-branch year</string>
+  <string key="显示农历年的干支与生肖，例如「乙巳蛇年」；以春节为一年之始。">Shows the lunar year's zodiac animal, such as “Year of the Snake”; the year begins at Spring Festival.</string>
+  <string key="多行文字的对齐方式；自动时左对齐。">How multiple lines of text align; Auto aligns left.</string>
+  <string key="标签文字颜色">Label text color</string>
+  <string key="突出显示时节日名称的颜色。">The color of the festival name when it is highlighted.</string>
+  <string key="不突出显示时节日名称的颜色。">The color of the festival name when it is not highlighted.</string>
+  <string key="标签圆角">Label corner radius</string>
+  <string key="节气当天的节气名称始终不透明。">The solar term name on its day is always fully opaque.</string>
+  <string key="农历日期">Lunar date</string>
+  <string key="节日">Festival</string>
+  <string key="节气与纪年">Solar terms and year</string>
+  <string key="农历{month}{day}">Lunar {month}/{day}</string>
+  <string key="闰{month}">leap {month}</string>
+  <string key="{ganzhi}{animal}年">Year of the {animal}</string>
+  <string key="今日{term}">{term} today</string>
+  <string key="明日{term}">{term} tomorrow</string>
+  <string key="距{term}还有 {count} 天" one="{term} in {count} day">{term} in {count} days</string>
+  <string key="正月">1</string>
+  <string key="二月">2</string>
+  <string key="三月">3</string>
+  <string key="四月">4</string>
+  <string key="五月">5</string>
+  <string key="六月">6</string>
+  <string key="七月">7</string>
+  <string key="八月">8</string>
+  <string key="九月">9</string>
+  <string key="十月">10</string>
+  <string key="冬月">11</string>
+  <string key="腊月">12</string>
+  <string key="初一">1</string>
+  <string key="初二">2</string>
+  <string key="初三">3</string>
+  <string key="初四">4</string>
+  <string key="初五">5</string>
+  <string key="初六">6</string>
+  <string key="初七">7</string>
+  <string key="初八">8</string>
+  <string key="初九">9</string>
+  <string key="初十">10</string>
+  <string key="十一">11</string>
+  <string key="十二">12</string>
+  <string key="十三">13</string>
+  <string key="十四">14</string>
+  <string key="十五">15</string>
+  <string key="十六">16</string>
+  <string key="十七">17</string>
+  <string key="十八">18</string>
+  <string key="十九">19</string>
+  <string key="二十">20</string>
+  <string key="廿一">21</string>
+  <string key="廿二">22</string>
+  <string key="廿三">23</string>
+  <string key="廿四">24</string>
+  <string key="廿五">25</string>
+  <string key="廿六">26</string>
+  <string key="廿七">27</string>
+  <string key="廿八">28</string>
+  <string key="廿九">29</string>
+  <string key="三十">30</string>
+  <string key="小寒">Minor Cold</string>
+  <string key="大寒">Major Cold</string>
+  <string key="立春">Start of Spring</string>
+  <string key="雨水">Rain Water</string>
+  <string key="惊蛰">Awakening of Insects</string>
+  <string key="春分">Spring Equinox</string>
+  <string key="清明">Pure Brightness</string>
+  <string key="谷雨">Grain Rain</string>
+  <string key="立夏">Start of Summer</string>
+  <string key="小满">Grain Buds</string>
+  <string key="芒种">Grain in Ear</string>
+  <string key="夏至">Summer Solstice</string>
+  <string key="小暑">Minor Heat</string>
+  <string key="大暑">Major Heat</string>
+  <string key="立秋">Start of Autumn</string>
+  <string key="处暑">End of Heat</string>
+  <string key="白露">White Dew</string>
+  <string key="秋分">Autumn Equinox</string>
+  <string key="寒露">Cold Dew</string>
+  <string key="霜降">Frost's Descent</string>
+  <string key="立冬">Start of Winter</string>
+  <string key="小雪">Minor Snow</string>
+  <string key="大雪">Major Snow</string>
+  <string key="冬至">Winter Solstice</string>
+  <string key="鼠">Rat</string>
+  <string key="牛">Ox</string>
+  <string key="虎">Tiger</string>
+  <string key="兔">Rabbit</string>
+  <string key="龙">Dragon</string>
+  <string key="蛇">Snake</string>
+  <string key="马">Horse</string>
+  <string key="羊">Goat</string>
+  <string key="猴">Monkey</string>
+  <string key="鸡">Rooster</string>
+  <string key="狗">Dog</string>
+  <string key="猪">Pig</string>
+  <string key="春节">Spring Festival</string>
+  <string key="元宵节">Lantern Festival</string>
+  <string key="端午节">Dragon Boat Festival</string>
+  <string key="七夕节">Qixi Festival</string>
+  <string key="中秋节">Mid-Autumn Festival</string>
+  <string key="重阳节">Double Ninth Festival</string>
+  <string key="腊八节">Laba Festival</string>
+  <string key="除夕">New Year's Eve</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
+</strings>
+
+<strings lang="ja">
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="文字颜色">文字の色</string>
+  <string key="前间距">前の間隔</string>
+  <string key="与日期的间距，相对于组件大小。">日付との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="行距">行間</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="排版">レイアウト</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="农历">旧暦</string>
+  <string key="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。">今日の旧暦の日付、二十四節気、伝統的な祝日を表示します。干支の年も表示できます。</string>
+  <string key="节日标签的背景颜色，以及节气当天节气名称的颜色。">祝日ラベルの背景色と、節気の当日に表示される節気名の色です。</string>
+  <string key="传统节日">伝統的な祝日</string>
+  <string key="在春节、元宵节、端午节、七夕节、中秋节、重阳节、腊八节和除夕当天，于日期后显示节日名称。">春節、元宵節、端午節、七夕、中秋節、重陽節、臘八節、除夕の当日に、日付の後ろに祝日名を表示します。</string>
+  <string key="突出显示节日">祝日を強調表示</string>
+  <string key="节日名称显示在强调色标签中。">祝日名をアクセント カラーのラベルで表示します。</string>
+  <string key="节气">節気</string>
+  <string key="在节气当天显示该节气。">節気の当日に、その節気を表示します。</string>
+  <string key="下一个节气">次の節気</string>
+  <string key="在其他日期显示下一个节气及剩余天数。">それ以外の日には、次の節気と残りの日数を表示します。</string>
+  <string key="干支纪年">干支の年</string>
+  <string key="显示农历年的干支与生肖，例如「乙巳蛇年」；以春节为一年之始。">旧暦の年の干支を表示します（例：「乙巳年」）。年は春節から始まります。</string>
+  <string key="多行文字的对齐方式；自动时左对齐。">複数行のテキストの配置です。自動の場合は左揃えになります。</string>
+  <string key="标签文字颜色">ラベルの文字色</string>
+  <string key="突出显示时节日名称的颜色。">強調表示するときの祝日名の色です。</string>
+  <string key="不突出显示时节日名称的颜色。">強調表示しないときの祝日名の色です。</string>
+  <string key="标签圆角">ラベルの角の丸み</string>
+  <string key="节气当天的节气名称始终不透明。">節気の当日の節気名は常に不透明です。</string>
+  <string key="农历日期">旧暦の日付</string>
+  <string key="节日">祝日</string>
+  <string key="节气与纪年">節気と干支</string>
+  <string key="农历{month}{day}">旧暦{month}{day}</string>
+  <string key="闰{month}">閏{month}</string>
+  <string key="{ganzhi}{animal}年">{ganzhi}年</string>
+  <string key="今日{term}">今日は{term}</string>
+  <string key="明日{term}">明日は{term}</string>
+  <string key="距{term}还有 {count} 天">{term}まであと {count} 日</string>
+  <string key="正月">一月</string>
+  <string key="二月">二月</string>
+  <string key="三月">三月</string>
+  <string key="四月">四月</string>
+  <string key="五月">五月</string>
+  <string key="六月">六月</string>
+  <string key="七月">七月</string>
+  <string key="八月">八月</string>
+  <string key="九月">九月</string>
+  <string key="十月">十月</string>
+  <string key="冬月">十一月</string>
+  <string key="腊月">十二月</string>
+  <string key="初一">一日</string>
+  <string key="初二">二日</string>
+  <string key="初三">三日</string>
+  <string key="初四">四日</string>
+  <string key="初五">五日</string>
+  <string key="初六">六日</string>
+  <string key="初七">七日</string>
+  <string key="初八">八日</string>
+  <string key="初九">九日</string>
+  <string key="初十">十日</string>
+  <string key="十一">十一日</string>
+  <string key="十二">十二日</string>
+  <string key="十三">十三日</string>
+  <string key="十四">十四日</string>
+  <string key="十五">十五日</string>
+  <string key="十六">十六日</string>
+  <string key="十七">十七日</string>
+  <string key="十八">十八日</string>
+  <string key="十九">十九日</string>
+  <string key="二十">二十日</string>
+  <string key="廿一">二十一日</string>
+  <string key="廿二">二十二日</string>
+  <string key="廿三">二十三日</string>
+  <string key="廿四">二十四日</string>
+  <string key="廿五">二十五日</string>
+  <string key="廿六">二十六日</string>
+  <string key="廿七">二十七日</string>
+  <string key="廿八">二十八日</string>
+  <string key="廿九">二十九日</string>
+  <string key="三十">三十日</string>
+  <string key="小寒">小寒</string>
+  <string key="大寒">大寒</string>
+  <string key="立春">立春</string>
+  <string key="雨水">雨水</string>
+  <string key="惊蛰">啓蟄</string>
+  <string key="春分">春分</string>
+  <string key="清明">清明</string>
+  <string key="谷雨">穀雨</string>
+  <string key="立夏">立夏</string>
+  <string key="小满">小満</string>
+  <string key="芒种">芒種</string>
+  <string key="夏至">夏至</string>
+  <string key="小暑">小暑</string>
+  <string key="大暑">大暑</string>
+  <string key="立秋">立秋</string>
+  <string key="处暑">処暑</string>
+  <string key="白露">白露</string>
+  <string key="秋分">秋分</string>
+  <string key="寒露">寒露</string>
+  <string key="霜降">霜降</string>
+  <string key="立冬">立冬</string>
+  <string key="小雪">小雪</string>
+  <string key="大雪">大雪</string>
+  <string key="冬至">冬至</string>
+  <string key="鼠">ネズミ</string>
+  <string key="牛">ウシ</string>
+  <string key="虎">トラ</string>
+  <string key="兔">ウサギ</string>
+  <string key="龙">タツ</string>
+  <string key="蛇">ヘビ</string>
+  <string key="马">ウマ</string>
+  <string key="羊">ヒツジ</string>
+  <string key="猴">サル</string>
+  <string key="鸡">ニワトリ</string>
+  <string key="狗">イヌ</string>
+  <string key="猪">イノシシ</string>
+  <string key="春节">春節</string>
+  <string key="元宵节">元宵節</string>
+  <string key="端午节">端午節</string>
+  <string key="七夕节">七夕</string>
+  <string key="中秋节">中秋節</string>
+  <string key="重阳节">重陽節</string>
+  <string key="腊八节">臘八節</string>
+  <string key="除夕">除夕</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="文字颜色">文字顏色</string>
+  <string key="前间距">前間距</string>
+  <string key="与日期的间距，相对于组件大小。">與日期的間距，相對於元件大小。</string>
+  <string key="行距">行距</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="排版">版面配置</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="农历">農曆</string>
+  <string key="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。">顯示當天的農曆日期、二十四節氣與傳統節日，可附帶干支紀年。</string>
+  <string key="节日标签的背景颜色，以及节气当天节气名称的颜色。">節日標籤的背景顏色，以及節氣當天節氣名稱的顏色。</string>
+  <string key="传统节日">傳統節日</string>
+  <string key="在春节、元宵节、端午节、七夕节、中秋节、重阳节、腊八节和除夕当天，于日期后显示节日名称。">在春節、元宵節、端午節、七夕、中秋節、重陽節、臘八節和除夕當天，於日期後顯示節日名稱。</string>
+  <string key="突出显示节日">突出顯示節日</string>
+  <string key="节日名称显示在强调色标签中。">節日名稱顯示在強調色標籤中。</string>
+  <string key="节气">節氣</string>
+  <string key="在节气当天显示该节气。">在節氣當天顯示該節氣。</string>
+  <string key="下一个节气">下一個節氣</string>
+  <string key="在其他日期显示下一个节气及剩余天数。">在其他日期顯示下一個節氣及剩餘天數。</string>
+  <string key="干支纪年">干支紀年</string>
+  <string key="显示农历年的干支与生肖，例如「乙巳蛇年」；以春节为一年之始。">顯示農曆年的干支與生肖，例如「乙巳蛇年」；以春節為一年之始。</string>
+  <string key="多行文字的对齐方式；自动时左对齐。">多行文字的對齊方式；自動時靠左對齊。</string>
+  <string key="标签文字颜色">標籤文字顏色</string>
+  <string key="突出显示时节日名称的颜色。">突出顯示時節日名稱的顏色。</string>
+  <string key="不突出显示时节日名称的颜色。">不突出顯示時節日名稱的顏色。</string>
+  <string key="标签圆角">標籤圓角</string>
+  <string key="节气当天的节气名称始终不透明。">節氣當天的節氣名稱始終不透明。</string>
+  <string key="农历日期">農曆日期</string>
+  <string key="节日">節日</string>
+  <string key="节气与纪年">節氣與紀年</string>
+  <string key="农历{month}{day}">農曆{month}{day}</string>
+  <string key="闰{month}">閏{month}</string>
+  <string key="{ganzhi}{animal}年">{ganzhi}{animal}年</string>
+  <string key="今日{term}">今日{term}</string>
+  <string key="明日{term}">明日{term}</string>
+  <string key="距{term}还有 {count} 天">距{term}還有 {count} 天</string>
+  <string key="正月">正月</string>
+  <string key="二月">二月</string>
+  <string key="三月">三月</string>
+  <string key="四月">四月</string>
+  <string key="五月">五月</string>
+  <string key="六月">六月</string>
+  <string key="七月">七月</string>
+  <string key="八月">八月</string>
+  <string key="九月">九月</string>
+  <string key="十月">十月</string>
+  <string key="冬月">冬月</string>
+  <string key="腊月">臘月</string>
+  <string key="初一">初一</string>
+  <string key="初二">初二</string>
+  <string key="初三">初三</string>
+  <string key="初四">初四</string>
+  <string key="初五">初五</string>
+  <string key="初六">初六</string>
+  <string key="初七">初七</string>
+  <string key="初八">初八</string>
+  <string key="初九">初九</string>
+  <string key="初十">初十</string>
+  <string key="十一">十一</string>
+  <string key="十二">十二</string>
+  <string key="十三">十三</string>
+  <string key="十四">十四</string>
+  <string key="十五">十五</string>
+  <string key="十六">十六</string>
+  <string key="十七">十七</string>
+  <string key="十八">十八</string>
+  <string key="十九">十九</string>
+  <string key="二十">二十</string>
+  <string key="廿一">廿一</string>
+  <string key="廿二">廿二</string>
+  <string key="廿三">廿三</string>
+  <string key="廿四">廿四</string>
+  <string key="廿五">廿五</string>
+  <string key="廿六">廿六</string>
+  <string key="廿七">廿七</string>
+  <string key="廿八">廿八</string>
+  <string key="廿九">廿九</string>
+  <string key="三十">三十</string>
+  <string key="小寒">小寒</string>
+  <string key="大寒">大寒</string>
+  <string key="立春">立春</string>
+  <string key="雨水">雨水</string>
+  <string key="惊蛰">驚蟄</string>
+  <string key="春分">春分</string>
+  <string key="清明">清明</string>
+  <string key="谷雨">穀雨</string>
+  <string key="立夏">立夏</string>
+  <string key="小满">小滿</string>
+  <string key="芒种">芒種</string>
+  <string key="夏至">夏至</string>
+  <string key="小暑">小暑</string>
+  <string key="大暑">大暑</string>
+  <string key="立秋">立秋</string>
+  <string key="处暑">處暑</string>
+  <string key="白露">白露</string>
+  <string key="秋分">秋分</string>
+  <string key="寒露">寒露</string>
+  <string key="霜降">霜降</string>
+  <string key="立冬">立冬</string>
+  <string key="小雪">小雪</string>
+  <string key="大雪">大雪</string>
+  <string key="冬至">冬至</string>
+  <string key="鼠">鼠</string>
+  <string key="牛">牛</string>
+  <string key="虎">虎</string>
+  <string key="兔">兔</string>
+  <string key="龙">龍</string>
+  <string key="蛇">蛇</string>
+  <string key="马">馬</string>
+  <string key="羊">羊</string>
+  <string key="猴">猴</string>
+  <string key="鸡">雞</string>
+  <string key="狗">狗</string>
+  <string key="猪">豬</string>
+  <string key="春节">春節</string>
+  <string key="元宵节">元宵節</string>
+  <string key="端午节">端午節</string>
+  <string key="七夕节">七夕</string>
+  <string key="中秋节">中秋節</string>
+  <string key="重阳节">重陽節</string>
+  <string key="腊八节">臘八節</string>
+  <string key="除夕">除夕</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
+</strings>
+
+<strings lang="ko">
+  <string key="农历{month}{day}">음력 {month} {day}</string>
+  <string key="闰{month}">윤{month}</string>
+  <string key="{ganzhi}{animal}年">{animal}의 해</string>
+  <string key="今日{term}">오늘은 {term}</string>
+  <string key="明日{term}">내일은 {term}</string>
+  <string key="距{term}还有 {count} 天">{term}까지 {count}일</string>
+  <string key="正月">1월</string>
+  <string key="二月">2월</string>
+  <string key="三月">3월</string>
+  <string key="四月">4월</string>
+  <string key="五月">5월</string>
+  <string key="六月">6월</string>
+  <string key="七月">7월</string>
+  <string key="八月">8월</string>
+  <string key="九月">9월</string>
+  <string key="十月">10월</string>
+  <string key="冬月">11월</string>
+  <string key="腊月">12월</string>
+  <string key="初一">1일</string>
+  <string key="初二">2일</string>
+  <string key="初三">3일</string>
+  <string key="初四">4일</string>
+  <string key="初五">5일</string>
+  <string key="初六">6일</string>
+  <string key="初七">7일</string>
+  <string key="初八">8일</string>
+  <string key="初九">9일</string>
+  <string key="初十">10일</string>
+  <string key="十一">11일</string>
+  <string key="十二">12일</string>
+  <string key="十三">13일</string>
+  <string key="十四">14일</string>
+  <string key="十五">15일</string>
+  <string key="十六">16일</string>
+  <string key="十七">17일</string>
+  <string key="十八">18일</string>
+  <string key="十九">19일</string>
+  <string key="二十">20일</string>
+  <string key="廿一">21일</string>
+  <string key="廿二">22일</string>
+  <string key="廿三">23일</string>
+  <string key="廿四">24일</string>
+  <string key="廿五">25일</string>
+  <string key="廿六">26일</string>
+  <string key="廿七">27일</string>
+  <string key="廿八">28일</string>
+  <string key="廿九">29일</string>
+  <string key="三十">30일</string>
+  <string key="小寒">소한</string>
+  <string key="大寒">대한</string>
+  <string key="立春">입춘</string>
+  <string key="雨水">우수</string>
+  <string key="惊蛰">경칩</string>
+  <string key="春分">춘분</string>
+  <string key="清明">청명</string>
+  <string key="谷雨">곡우</string>
+  <string key="立夏">입하</string>
+  <string key="小满">소만</string>
+  <string key="芒种">망종</string>
+  <string key="夏至">하지</string>
+  <string key="小暑">소서</string>
+  <string key="大暑">대서</string>
+  <string key="立秋">입추</string>
+  <string key="处暑">처서</string>
+  <string key="白露">백로</string>
+  <string key="秋分">추분</string>
+  <string key="寒露">한로</string>
+  <string key="霜降">상강</string>
+  <string key="立冬">입동</string>
+  <string key="小雪">소설</string>
+  <string key="大雪">대설</string>
+  <string key="冬至">동지</string>
+  <string key="鼠">쥐</string>
+  <string key="牛">소</string>
+  <string key="虎">호랑이</string>
+  <string key="兔">토끼</string>
+  <string key="龙">용</string>
+  <string key="蛇">뱀</string>
+  <string key="马">말</string>
+  <string key="羊">양</string>
+  <string key="猴">원숭이</string>
+  <string key="鸡">닭</string>
+  <string key="狗">개</string>
+  <string key="猪">돼지</string>
+  <string key="春节">설날</string>
+  <string key="元宵节">정월 대보름</string>
+  <string key="端午节">단오</string>
+  <string key="七夕节">칠석</string>
+  <string key="中秋节">추석</string>
+  <string key="重阳节">중양절</string>
+  <string key="腊八节">납팔절</string>
+  <string key="除夕">섣달그믐</string>
+</strings>

@@ -1,0 +1,34 @@
+<meta format="2" name="Corner clock" author="AnimeLogon" category="time"/>
+
+<!-- The time with optional seconds, the AM/PM marker beside it, and the date. -->
+<settings>
+  <toggle id="seconds" label="Show seconds" default="false"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+  <choice id="corner" label="Corner" default="bottom-left">
+    <option value="bottom-left" label="Bottom left"/>
+    <option value="top-left" label="Top left"/>
+    <option value="top-right" label="Top right"/>
+    <option value="bottom-right" label="Bottom right"/>
+  </choice>
+</settings>
+
+<div anchor={Settings.corner} size="9" enter="rise" class="clock" style:color={Settings.ink}>
+  <p class="row">
+    <span class="time">{Time.text}</span>
+    {#if Settings.seconds}
+      <span class="seconds">{string.format("%02d", Time.second)}</span>
+    {/if}
+    <span class="ampm">{Time.ampm}</span>
+  </p>
+  <p class="date">{Time.date}</p>
+</div>
+
+<style>
+  .clock { filter: drop-shadow(0 0.03em 0.12em rgba(0, 0, 0, 0.35)); }
+  /* The time, its seconds and AM/PM on one baseline. */
+  .row { display: flex; align-items: baseline; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .seconds { margin-left: 0.15rem; font-size: 0.4em; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .ampm { margin-left: 0.2rem; font-size: 0.32em; }
+  .date { margin-top: 0.15rem; font-size: 0.32em; opacity: 0.9; }
+</style>

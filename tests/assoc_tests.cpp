@@ -99,6 +99,42 @@ TEST(InstallRegistersAltheme) {
     CHECK(c.keys.count(L".alscene") == 0);
 }
 
+TEST(InstallRegistersAlpluginBesideAltheme) {
+    MemoryClasses c;
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u4e3b\u9898\u5305") == ERROR_SUCCESS);
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u63d2\u4ef6", assoc::kPlugin) == ERROR_SUCCESS);
+    // Its own ProgID, opened by the same program the same way: the settings app installs it.
+    CHECK(Value(c, L"AnimeLogon.Plugin") == L"AnimeLogon \u63d2\u4ef6");
+    CHECK(Value(c, L"AnimeLogon.Plugin\\DefaultIcon") == L"\"C:\\Program Files\\AnimeLogon\\animelogon.exe\",0");
+    CHECK(Value(c, L"AnimeLogon.Plugin\\shell\\open\\command") ==
+          L"\"C:\\Program Files\\AnimeLogon\\animelogon.exe\" \"%1\"");
+    CHECK(Value(c, L".alplugin") == L"AnimeLogon.Plugin");
+    CHECK(Value(c, L".alplugin\\OpenWithProgids", L"AnimeLogon.Plugin") == L"");
+    CHECK(assoc::IsDefault(c, assoc::kPlugin) && assoc::IsDefault(c));
+    // Each type's entries are its own: registering one again, or taking it away, leaves the other.
+    CHECK(Value(c, L".altheme") == L"AnimeLogon.Theme");
+    CHECK(assoc::Unregister(c, assoc::kPlugin) == ERROR_SUCCESS);
+    CHECK(c.keys.count(L".alplugin") == 0 && c.keys.count(L"animelogon.plugin") == 0);
+    CHECK(assoc::IsDefault(c));
+    CHECK(assoc::Unregister(c) == ERROR_SUCCESS);
+    CHECK(c.keys.empty());
+}
+
+TEST(InstallRegistersAlcompBesideAltheme) {
+    MemoryClasses c;
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u4e3b\u9898\u5305") == ERROR_SUCCESS);
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u7ec4\u4ef6\u5305", assoc::kComponent) == ERROR_SUCCESS);
+    // Opened by the settings app as a theme package is, which imports it into the component library.
+    CHECK(Value(c, L"AnimeLogon.Component") == L"AnimeLogon \u7ec4\u4ef6\u5305");
+    CHECK(Value(c, L"AnimeLogon.Component\\shell\\open\\command") ==
+          L"\"C:\\Program Files\\AnimeLogon\\animelogon.exe\" \"%1\"");
+    CHECK(Value(c, L".alcomp") == L"AnimeLogon.Component");
+    CHECK(assoc::IsDefault(c, assoc::kComponent) && assoc::IsDefault(c));
+    CHECK(assoc::Unregister(c, assoc::kComponent) == ERROR_SUCCESS);
+    CHECK(c.keys.count(L".alcomp") == 0 && c.keys.count(L"animelogon.component") == 0);
+    CHECK(assoc::IsDefault(c));
+}
+
 TEST(UninstallTakesAwayWhatInstallWrote) {
     MemoryClasses c;
     assoc::Register(c, kDir, L"AnimeLogon Theme Package");
@@ -221,6 +257,15 @@ TEST(AppReadsAFileToImportOnItsCommandLine) {
     CHECK(app::IsPackagePath(L"C:\\x\\Rain.altheme") && app::IsPackagePath(L"\\\\server\\share\\RAIN.ALTHEME"));
     CHECK(!app::IsPackagePath(L"C:\\x\\Rain.altheme.zip") && !app::IsPackagePath(L"C:\\x\\Rain.alscene") &&
           !app::IsPackagePath(L".altheme") && !app::IsPackagePath(L""));
+    // A plugin is opened the same way, and told apart by its extension.
+    CHECK(Read({L"C:\\Users\\a\\Downloads\\Room.alplugin"}, &a) == app::Role::App && a.open == L"C:\\Users\\a\\Downloads\\Room.alplugin");
+    CHECK(app::IsPluginPath(a.open) && !app::IsPackagePath(a.open) && app::IsPluginPath(L"D:\\ROOM.ALPLUGIN"));
+    CHECK(!app::IsPluginPath(L"C:\\x\\Rain.altheme") && !app::IsPluginPath(L"C:\\x\\Room.alplugin.zip") && !app::IsPluginPath(L".alplugin"));
+    // So is a component package.
+    CHECK(Read({L"C:\\Users\\a\\Downloads\\Todo.alcomp"}, &a) == app::Role::App && app::IsComponentPackagePath(a.open));
+    CHECK(!app::IsPackagePath(a.open) && !app::IsPluginPath(a.open) && app::IsComponentPackagePath(L"D:\\TODO.ALCOMP"));
+    CHECK(!app::IsComponentPackagePath(L"C:\\x\\Rain.altheme") && !app::IsComponentPackagePath(L"C:\\x\\clock.xml") &&
+          !app::IsComponentPackagePath(L".alcomp"));
     // One file only; not with the icon, nor at a setting.
     CHECK(Read({L"D:\\a.altheme", L"D:\\b.altheme"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--tray", L"D:\\a.altheme"}, &a) == app::Role::Unrecognized);
@@ -233,6 +278,8 @@ TEST(AppTellsItsRolesApartAsBefore) {
     app::Arguments a;
     CHECK(Read({}, &a) == app::Role::App && a.open.empty() && !a.sandbox);
     CHECK(Read({L"--agent"}, &a) == app::Role::Agent);
+    CHECK(Read({L"--restore-lock-screen"}, &a) == app::Role::RestoreLockScreen);
+    CHECK(Read({L"--restore-lock-screen", L"--agent"}, &a) == app::Role::Helper);  // the helper refuses it
     CHECK(Read({L"--commit-package", L"D:\\x"}, &a) == app::Role::Helper);
     CHECK(Read({L"--switch-on"}, &a) == app::Role::Helper);
     CHECK(Read({L"--agent", L"--tray"}, &a) == app::Role::Helper);  // the helper refuses it
@@ -243,4 +290,12 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--tray", L"--tray"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--sandbox", L"D:\\box", L"--commit-package", L"D:\\x"}, &a) == app::Role::Unrecognized);
     CHECK(app::IsShowTarget(L"") && app::IsShowTarget(L"lock") && !app::IsShowTarget(L"library"));
+    // The window opening itself again with an administrator's rights, at the locked Feed page.
+    CHECK(Read({L"--show", L"feed"}, &a) == app::Role::App && a.show == L"feed" && !a.after);
+    CHECK(Read({L"--show", L"feed", L"--after", L"4242"}, &a) == app::Role::App && a.show == L"feed" && a.after == 4242);
+    CHECK(Read({L"--after", L"4242", L"--sandbox", L"D:\\box"}, &a) == app::Role::App && a.after == 4242);
+    CHECK(Read({L"--after", L"0"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after", L"12x"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after", L"1", L"--after", L"2"}, &a) == app::Role::Unrecognized);
 }

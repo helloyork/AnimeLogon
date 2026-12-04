@@ -22,9 +22,10 @@ defaults:
     shell: pwsh
 
 jobs:
-  # The public formats against the reader that enforces them: the component skill's examples are
-  # accepted and its attribute reference is the one the reader generates (tools/CMakeLists.txt).
-  # Only the checker is built, so this answers in a few minutes, before the full builds below.
+  # The public formats against the readers that enforce them: the component, scene and plugin
+  # skills' examples are accepted and the attribute references are the ones the readers generate
+  # (tools/CMakeLists.txt). Only the checkers are built, so this answers in a few minutes, before the
+  # full builds below.
   interfaces:
     name: interfaces
     runs-on: windows-latest
@@ -40,19 +41,19 @@ jobs:
       - name: Configure
         run: cmake --preset x64
 
-      - name: Build the checker
-        run: cmake --build --preset x64-release --target component_check
+      - name: Build the checkers
+        run: cmake --build --preset x64-release --target parser alc scene_check plugin_check
 
-      - name: Check the component format's examples and reference
-        run: ctest --preset x64-release --tests-regex "^component_"
+      - name: Check the component, scene and plugin formats' examples and references
+        run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_"
 
-  # ARM64 is cross-built on an x64 runner, so its tests are built but not run. Its programs go to
-  # the x64 job, whose install.exe carries them as a release's does.
+  # ARM64 is cross-built on an x64 runner, so its tests are built but not run. Its programs and its
+  # web wallpaper runtime go to the x64 job, whose install.exe carries them as a release's does.
   arm64:
     name: arm64
     runs-on: windows-latest
-    # A build takes a few minutes; anything stuck is ended well before GitHub's six hours.
-    timeout-minutes: 30
+    # A build takes up to half an hour; anything stuck is ended well before GitHub's six hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -63,8 +64,15 @@ jobs:
           cache: npm
           cache-dependency-path: app/web/package-lock.json
 
+      # The CEF runtime web wallpapers run on (cmake/CefRuntime.cmake), some 160 MB, kept between
+      # runs until the version or hash pinned there changes.
+      - uses: actions/cache@v6
+        with:
+          path: cef-downloads
+          key: cef-arm64-${{ hashFiles('cmake/CefRuntime.cmake') }}
+
       - name: Configure
-        run: cmake --preset arm64 -DANIMELOGON_BUILD=${{ github.run_number }}
+        run: cmake --preset arm64 -DANIMELOGON_BUILD=${{ github.run_number }} -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
 
       - name: Build
         run: cmake --build --preset arm64-release
@@ -78,8 +86,13 @@ jobs:
             build/arm64/bin/Release/launcher.exe
             build/arm64/bin/Release/animelogon.exe
             build/arm64/bin/Release/scene.exe
+            build/arm64/bin/Release/backend.exe
+            build/arm64/bin/Release/fetcher.exe
+            build/arm64/bin/Release/frontend.exe
+            build/arm64/bin/Release/parser.exe
             build/arm64/bin/Release/WebView2Loader.dll
             build/arm64/bin/Release/uninstall.exe
+            build/arm64/bin/Release/web/
           retention-days: 1
           if-no-files-found: error
 
@@ -89,8 +102,8 @@ jobs:
     name: x64
     needs: arm64
     runs-on: windows-latest
-    # A build and test take a few minutes; anything stuck is ended well before GitHub's six hours.
-    timeout-minutes: 30
+    # A build and test take up to half an hour; anything stuck is ended well before GitHub's six hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -105,8 +118,13 @@ jobs:
           name: arm64-programs
           path: arm64-programs
 
+      - uses: actions/cache@v6
+        with:
+          path: cef-downloads
+          key: cef-x64-${{ hashFiles('cmake/CefRuntime.cmake') }}
+
       - name: Configure
-        run: cmake --preset x64 -DANIMELOGON_BUILD=${{ github.run_number }} "-DANIMELOGON_ARM64_PAYLOAD_DIR=$((Resolve-Path arm64-programs).Path)"
+        run: cmake --preset x64 -DANIMELOGON_BUILD=${{ github.run_number }} "-DANIMELOGON_ARM64_PAYLOAD_DIR=$((Resolve-Path arm64-programs).Path)" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
 
       - name: Build
         run: cmake --build --preset x64-release

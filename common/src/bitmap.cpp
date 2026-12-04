@@ -1,5 +1,6 @@
 #include "animelogon/bitmap.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace animelogon::bitmap {
@@ -54,6 +55,17 @@ std::vector<uint8_t> Build(int width, int height, const uint8_t *bgra, size_t bg
     std::memcpy(out.data(), header, kHeaderBytes);
     std::memcpy(out.data() + kHeaderBytes, bgra, bgraBytes);
     for (size_t at = kHeaderBytes + 3; at < out.size(); at += 4) out[at] = 255;
+    return out;
+}
+
+std::vector<uint8_t> BuildPremultiplied(int width, int height, const uint8_t *bgra, size_t bgraBytes) {
+    uint8_t header[kHeaderBytes];
+    if (!bgra || !MakeHeader(width, height, header) || bgraBytes != PixelBytes(width, height)) return {};
+    std::vector<uint8_t> out(kHeaderBytes + bgraBytes);
+    std::memcpy(out.data(), header, kHeaderBytes);
+    std::memcpy(out.data() + kHeaderBytes, bgra, bgraBytes);
+    for (size_t at = kHeaderBytes; at + 3 < out.size(); at += 4)
+        for (int c = 0; c < 3; ++c) out[at + c] = std::min(out[at + c], out[at + 3]);
     return out;
 }
 

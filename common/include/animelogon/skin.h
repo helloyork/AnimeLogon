@@ -15,13 +15,31 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "animelogon/css.h"
 #include "animelogon/data.h"
+#include "animelogon/expr.h"
 #include "animelogon/xml.h"
+
+namespace animelogon {
+struct ClockStyle;
+struct RegionalFormat;
+}
+namespace animelogon::alc {
+struct Component;
+class Images;
+}
+namespace animelogon::expr {
+class Value;
+}
 
 namespace animelogon::skin {
 
@@ -33,9 +51,15 @@ constexpr size_t kMaxShadows = 4;                      // shadows of one panel, 
 constexpr size_t kMaxLabel = 40, kMaxDetail = 80;      // characters of a name or label; of a detail
 constexpr size_t kMaxTemplate = 256;                   // characters of a text's value
 constexpr size_t kMaxSettingId = 32;                   // characters of a setting id
+// Format 2's <chart>: the most values it draws (the newest are kept), and the markers for a range
+// it works out itself and for a missing value (a gap in a line).
+constexpr size_t kMaxSeries = 512;
+constexpr float kChartAuto = -3.0e38f, kChartGap = 3.0e38f;
 
 // Colors: a list of colours at places along a gradient (Stop, ParseStops).
-enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors };
+// Text: a line of words (a format 2 component's text or place setting).
+// Picture: a picture the library keeps, by its id (files.h), or none (a format 2 <picture> setting).
+enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors, Text, Picture };
 
 struct Option {
     std::wstring value, label;
@@ -46,12 +70,40 @@ struct Setting {
     std::wstring id, label, detail, fallback;  // `fallback` is the default value
     std::vector<Option> options;       // Choice; a Toggle has "on" then "off"
     double min = 0, max = 100, step = 1;  // Number
+    // A format 2 setting's place in its component's page and its default (alc::Setting): the group it
+    // is in, the switch or the choice it is under and in which state it shows (the switch off, or the
+    // option of the choice chosen), and the setting it follows.
+    std::wstring group, parent, follows;
+    bool whileOff = false;
+    std::wstring whileOption;
+    // A format 2 number's unit and whether it says None at 0, for the page (alc::Setting).
+    std::wstring unit;
+    bool zeroNone = false;
 };
 
 struct Skin {
     std::wstring name, author;
     std::vector<Setting> settings;
     xml::Element document;
+    // A format 2 component (alc.h) in place of the document. `settings` then offers its settings
+    // to the settings app in format 1's kinds (FromFormat2), while Accepts checks values by its own;
+    // the logon screen evaluates it (alcrender.h), and Resolve evaluates it once, at the moment it
+    // is called and with the clock settings it is given, for previews. `folder` is where it is
+    // installed, for its images and its own data
+    // (UsePreviewStores); a built-in component's is its data folder in the library, which holds no
+    // images (components.h).
+    std::shared_ptr<const alc::Component> format2;
+    std::wstring folder;
+    // Resolve draws a format 2 component with its Feed modules' samples (alc::SampleStore) in place
+    // of its store: the component library's pictures, which show it as if it were filled in.
+    bool sampled = false;
+    // Resolve draws a format 2 <picture> setting with none chosen with the sample picture
+    // (alc::kSamplePicture, data::SamplePhoto): the component library's card and the theme page's
+    // stage, and nowhere else. A picture chosen is read from the library (files.h LoadPicture) either way.
+    bool samples = false;
+    // One of AnimeLogon's own components (components.h): a wallpaper's automatic colours leave its
+    // card as it is (autocolor.h).
+    bool builtIn = false;
 
     const Setting *Find(const std::wstring &id) const;
 };
@@ -60,15 +112,25 @@ struct Skin {
 using Values = std::map<std::wstring, std::wstring>;
 
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
+// A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
+// kinds (a text or a place as Text, a switch with "on" and "off", a picture as Picture), and the
+// component itself.
+Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wstring &folder);
+// Where previews find a format 2 component's own data: given the folder it is installed in, its
+// store block (componentdata.h) as the AnimeLogon service keeps it, or null for an empty one. The
+// settings app sets this; elsewhere -- the lock screen, which reads stores itself, the elevated
+// helper, a preview made to be shared -- previews show an empty store. Resolve draws with it, and
+// FromFormat2 adds a choice's options from the store (alc::OptionsFrom) with it.
+void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std::wstring &folder)> source);
 // The skin as it is stored: parsed and written again, so nothing unchecked survives. The root
 // element is always written as <component>.
 std::string Normalize(const Skin &skin);
-// The skin that comes with AnimeLogon.
-const Skin &Default();
-std::string DefaultText();
 
 bool IsValue(const Setting &setting, const std::wstring &value);
 std::wstring ValueOf(const Setting &setting, const Values &values);
+// The same, with a format 2 setting that follows another (alc::EffectiveText) taking that one's value
+// while it has none of its own.
+std::wstring ValueOf(const Skin &skin, const Setting &setting, const Values &values);
 // The shape of a setting id. "ref" and "visible" have this shape but no component may use
 // them: settings.ini gives them to the component instance itself.
 bool IsSettingId(const std::wstring &id);
@@ -110,6 +172,47 @@ bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &valu
 // The adjustments of attributes that take their value from `setting`.
 std::vector<std::wstring> AdjustmentsOf(const Skin &skin, const std::wstring &setting);
 
+// One setting of a format 2 ready-made group (alc::Preset): `id` is its id in the group
+// (padding_x), and the rest is what the settings app offers for the attribute it is drawn as, as
+// format 1 offers it for that element (a panel's enter for an animation's effect).
+struct PresetField {
+    std::wstring id, label, detail, fallback;
+    Control control = Control::Slider;
+    double min = 0, max = 1, step = 0.01;
+    std::vector<Option> options;
+    // How the page shows a number, as a setting's unit and zero="none" say (alc.h); empty for the
+    // unit the same value has on a format 1 panel.
+    std::wstring unit;
+    bool zeroNone = false;
+};
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop or
+// texteffects -- in the order offered; empty for any other word.
+std::vector<PresetField> PresetFields(const std::wstring &preset);
+
+// --- a component's reflection ------------------------------------------------------------
+//
+// A format 2 panel can be mirrored across one edge of its box, like a picture standing on glass:
+// the mirror image starts at `gap` em beyond the edge, as strong as `opacity` there, and fades out
+// over `length` of the panel's extent across that edge. `angle` folds it about the edge in
+// perspective, as far as 75 degrees: towards the viewer (positive, like the other wall at a corner)
+// or away (negative, like a floor going back). `blur` softens it, em. A panel that names a
+// <reflection/> ready-made group in its `extend` (alc.h) is drawn with that group's values.
+enum class Edge { None, Bottom, Top, Left, Right };
+struct Reflection {
+    Edge edge = Edge::None;
+    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, blur = 0.0f;
+    bool operator==(const Reflection &o) const {
+        return edge == o.edge && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle && blur == o.blur;
+    }
+    bool operator!=(const Reflection &o) const { return !(*this == o); }
+};
+// Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
+// the rest are numbers in their ranges.
+bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
+// Sets one attribute of `r` from a value IsReflectionValue takes; false, and `r` unchanged, if it
+// does not take it.
+bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstring &value);
+
 // --- the skin with its settings applied --------------------------------------------------
 
 enum class Align { Auto, Left, Center, Right };
@@ -121,11 +224,12 @@ enum class Case { None, Upper, Lower };
 // rounded corners around it.
 enum class Shape { Glow, Plate };
 
-// How a spectrum draws its bands: as bars, as a line through their tops, or as the area under
-// that line.
-enum class Mode { Bars, Line, Area };
+// How a spectrum draws its bands: as bars, as a line through their tops, as the area under
+// that line, or (format 2's alone) as bars round a circle.
+enum class Mode { Bars, Line, Area, Ring };
 // Which way the bands reach from where they start: up from the bottom, down from the top, or
-// both ways from the middle.
+// both ways from the middle. In a ring, up is outwards from its inner circle and down inwards
+// from its outer one.
 enum class Direction { Up, Down, Both };
 // Where the bass is: at the left end, at the right, or in the middle with the treble at both ends.
 enum class Bass { Left, Right, Middle };
@@ -142,6 +246,74 @@ struct Stop {
 // "#RRGGBB[AA] P%, ...": one to eight colours, each at a place from 0% to 100%, the places in
 // order. The value of a Colors setting and of a spectrum's `colors`.
 bool ParseStops(const std::wstring &text, std::vector<Stop> *out);
+
+// --- format 2's motion ------------------------------------------------------------------------
+//
+// A format 2 element may be turned, scaled and moved where the layout puts it, without moving
+// anything else; may come in and go out with a transition when a block shows or hides it; and may
+// change over time, easing toward each new value of an attribute (tween, spring) or playing
+// keyframes (<animate>). Format 1's elements have none of this: their `key` is empty.
+
+// How an attribute eases toward each new value: over `seconds`, easing out, or as a spring.
+struct Motion {
+    std::wstring attribute;  // as written, e.g. sweep
+    bool spring = false;
+    float seconds = 0.3f;                  // a tween's
+    float stiffness = 0.15f, damping = 0.8f;  // a spring's
+};
+
+enum class Easing { Linear, Ease, In, Out, InOut };
+
+// <animate>: an attribute played through `values` (two or more, as the attribute is written:
+// numbers or colours), evenly spaced in time, over `duration` seconds after `delay`, `repeat`
+// times (0: for ever), each time forwards, or with `alternate` forwards then backwards. After the
+// last time the last value holds.
+struct Animation {
+    std::wstring attribute;
+    std::vector<std::wstring> values;
+    float duration = 1.0f, delay = 0.0f;
+    int repeat = 1;
+    bool alternate = false;
+    Easing easing = Easing::Ease;
+};
+
+// How an element comes in or goes out when a block shows or hides it, after the screen first shows
+// it: faded, rising a little, or growing a little, over `duration` seconds after `delay`. `None`:
+// at once.
+struct Transition {
+    Enter kind = Enter::None;
+    float duration = 0.3f, delay = 0.0f;
+};
+
+// What a format 2 panel, line or element carries besides its look.
+struct Live {
+    std::wstring key;  // the same element from one evaluation to the next; empty in format 1
+    float rotate = 0.0f;         // degrees, clockwise, about `origin`
+    float scale = 1.0f;          // about `origin`
+    float dx = 0.0f, dy = 0.0f;  // em
+    // The point of its box it turns and scales about, 0..8 row by row from the top left as anchors
+    // are (4: the middle); in a free panel also the point `x` and `y` put where they say.
+    int origin = 4;
+    float x = 0.0f, y = 0.0f;  // em from a free panel's top left; elsewhere unused
+    float fade = 1.0f;         // times its opacity, while it comes in or goes out
+    std::vector<Motion> motions;
+    std::vector<Animation> animations;
+    Transition in, out;
+    // Going out: the moment (SkinView's clock, seconds) it began to, kept drawn until it is gone.
+    double leaving = -1.0;
+
+    bool Transformed() const { return rotate != 0.0f || scale != 1.0f || dx != 0.0f || dy != 0.0f; }
+};
+
+// What a format 2 panel's ink is laid over what is under it with: CSS's blend modes, in
+// css::BlendMode's order (a top-level <div>'s mix-blend-mode); the earlier markup's `blend` takes
+// the first four.
+enum class Blend {
+    Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight,
+    Difference, Exclusion, Hue, Saturation, Color, Luminosity
+};
+// How an image fills its box: whole inside it, covering it (cut at the sides), or stretched to it.
+enum class Fit { Contain, Cover, Fill };
 
 // A <spectrum>'s own attributes. Its length, corner radius, opacity and the space before it are a
 // Text's, as a bar's are.
@@ -161,6 +333,7 @@ struct Spectrum {
     float flow = 0.0f;  // seconds for the colours to slide once along the gradient and back; 0 still
     float idleOpacity = 1.0f;  // while nothing is heard, times the opacity
     float peak = 0.0f;         // the opacity of a mark held above each bar, times the opacity
+    float inner = 0.5f;        // a ring's inner circle, as a share of its outer one (its box's)
 };
 
 // A text, a bar or a spectrum: what a line holds, in order.
@@ -187,9 +360,82 @@ struct Text {
     float radius = 0.5f;                     // of the thickness: 0.5 rounds the ends fully
     uint32_t track = 0xFFFFFFFF;             // the part not yet filled
     float trackOpacity = 0.25f;
+    // Format 2's <slider> is a bar that can be dragged (Button::binds): `bar` is set too. `thumb` is
+    // the diameter in em of a round knob, in its colour, at the end of what is filled; 0: none.
+    bool slider = false;
+    float thumb = 0.0f;
 
     bool spectrum = false;  // a spectrum: `audio`, and length, radius, opacity and space
     Spectrum audio;
+
+    // Format 2 evaluates its texts before they are drawn: `value` is then the words themselves,
+    // never filled in, and a bar's fraction is `fraction` (negative: none, so nothing is drawn).
+    bool literal = false;
+    float fraction = -1.0f;
+    bool strike = false;  // a line through the words
+
+    // Format 2's images and shapes, laid out in the line like a bar. An image's `value` is the
+    // asset it shows (assets/...), `size` its height and `length` its width in em (0: as wide as
+    // its proportions make it), `radius` its corners in em; it is fitted inside that box. A
+    // shape's `figure` is rect, ellipse, ring, arc or line, in a box `length` wide and `size`
+    // tall; `color` and `opacity` fill it, `stroke` outlines it; a ring or an arc runs from
+    // `start` degrees (0 at the top, clockwise) through `sweep`, `thickness` em wide.
+    bool image = false;
+    bool shape = false;
+    std::wstring figure;
+    uint32_t stroke = 0xFFFFFFFF;
+    float strokeWidth = 0.0f, strokeOpacity = 1.0f;  // em; 0: no outline
+    float start = 0.0f, sweep = 360.0f;
+
+    // An image: how it fills its box, and whether it is cut to the ellipse inside the box. An
+    // animated one plays `segment` (ParseSegment; empty: all of it) round and round, or with `loop`
+    // false once, holding its last frame; it starts again when the segment changes.
+    Fit fit = Fit::Contain;
+    bool ellipse = false;
+    std::wstring segment;
+    bool loop = true;
+    // A path shape (figure "path"): SVG path data, drawn from `viewbox` (x, y, width, height; all
+    // zero: the path's own bounds) fitted inside the box, its proportions kept.
+    std::wstring path;
+    float viewbox[4]{};
+    std::vector<float> dash;  // em: dash, gap, dash ... along an outline; empty: solid
+    std::vector<Stop> fill;   // a gradient filling a shape in place of `color`, along `angle`
+    float angle = 90.0f;      // degrees: 0 points up, 90 to the right
+
+    // A <chart> (`chart`, with `shape` set and figure "chart"): `series`, oldest first, drawn as a
+    // `plot` -- line, area or bar -- in its box, from `low` up to `high` (kChartAuto: the series'
+    // own smallest and largest). It has `slots` places (0: as many as the series has values), the
+    // series standing at the right so a history that is still filling grows from the right; a bar
+    // leaves `gap` of its place empty, rounded by `radius` em. `smooth` curves a line through its
+    // points; an area is filled at `fillOpacity` of its opacity under a line `strokeWidth` em wide.
+    // A value of kChartGap breaks a line.
+    bool chart = false;
+    std::wstring plot;
+    std::vector<float> series;
+    float low = kChartAuto, high = kChartAuto;
+    int slots = 0;
+    float gap = 0.2f, fillOpacity = 0.3f;
+    bool smooth = false;
+
+    // Format 2 words: wrapped to `max` em on at most `lines` lines (the last cut short with an
+    // ellipsis), or with `scroll` a single line wider than `max` scrolling round at `speed` em a
+    // second. An outline `outline` em wide outside the letters, and a glow `glow` em around them.
+    int lines = 1;
+    bool scroll = false;
+    float speed = 2.0f;
+    float outline = 0.0f, outlineOpacity = 1.0f;
+    uint32_t outlineColor = 0xFF000000;
+    float glow = 0.0f, glowOpacity = 0.8f;
+    uint32_t glowColor = 0xFFFFFFFF;
+    // Words that are one number easing toward each new value (tween or spring around the whole of
+    // them): the number, and how many decimals it is written with.
+    bool counts = false;
+    double number = 0.0;
+    int decimals = 0;
+
+    Live live;
+    // Format 2: the <button> it is part of, by its place in Resolved::buttons; -1 for none.
+    int button = -1;
 };
 
 struct Line {
@@ -197,12 +443,112 @@ struct Line {
     std::optional<data::Condition> when;
     bool shown = true;
     std::vector<Text> texts;
+    float opacity = 1.0f;  // format 2: of everything on the line
+    // In a free panel: the line only carries one element written straight in the panel, whose own
+    // x, y and origin place it.
+    bool wraps = false;
+    Live live;
+    // In a free panel: the <button> the line is, written straight in the panel and placed by its
+    // own x and y (Resolved::buttons); -1 for none.
+    int button = -1;
 };
 
 struct Shadow {
     float blur = 0.1f, opacity = 0.3f, x = 0.0f, y = 0.0f;  // em
     uint32_t color = 0xFF000000;
 };
+
+// --- format 2's boxes ------------------------------------------------------------------------
+//
+// A format 2 component written with HTML elements and CSS (alc.h) is evaluated into one tree of
+// boxes for each panel: every element with its computed style (css.h), the words between them, and
+// what the replaced elements show. The component renderer lays the tree out (render/boxlayout.h)
+// and paints it (render/boxpaint.h).
+
+// An SVG's drawing: its shapes in its own units (the viewBox), as evaluated.
+struct SvgShape {
+    enum class Kind : uint8_t { Group, Path, Circle, Ellipse, Rect, Line, Polyline, Polygon };
+    Kind kind = Kind::Path;
+    std::wstring d;          // Path: SVG path data
+    float a[6]{};            // Circle cx cy r; Ellipse cx cy rx ry; Rect x y width height rx ry; Line x1 y1 x2 y2
+    std::vector<float> points;  // Polyline, Polygon: x y x y ...
+    float transform[6]{1, 0, 0, 1, 0, 0};  // its transform attribute, as a 2D matrix a b c d e f
+    float pathLength = 0.0f;  // 0: the shape's own length
+    css::Style style;         // fill, stroke and the rest, inherited down the SVG
+    std::vector<SvgShape> children;  // Group
+};
+bool operator==(const SvgShape &a, const SvgShape &b);
+
+struct SvgGradient {
+    std::wstring id;
+    bool radial = false;
+    bool userSpace = false;  // gradientUnits="userSpaceOnUse": its coordinates are the SVG's units
+    float x1 = 0, y1 = 0, x2 = 1, y2 = 0;              // linear, from (x1, y1) to (x2, y2)
+    float cx = 0.5f, cy = 0.5f, r = 0.5f, fx = 0.5f, fy = 0.5f;  // radial
+    std::vector<std::pair<float, css::Color>> stops;  // offset 0..1, colour with its opacity
+};
+bool operator==(const SvgGradient &a, const SvgGradient &b);
+
+struct Svg {
+    float viewBox[4]{};  // x y width height; all zero: none, the shapes' own bounds are used
+    std::vector<SvgShape> shapes;
+    std::vector<SvgGradient> gradients;
+};
+bool operator==(const Svg &a, const Svg &b);
+
+// One keyframe of an animation as it applies to one element: where it is, how it moves on from
+// there, and the element's style with the keyframe's declarations applied.
+struct BoxKeyframe {
+    float offset = 0.0f;
+    css::Timing timing;
+    css::Style style;
+};
+// An animation an element plays (css::Animation), with the properties its keyframes set.
+struct BoxAnimation {
+    css::Animation animation;
+    std::vector<std::wstring> properties;
+    std::vector<BoxKeyframe> frames;  // by offset, with 0 and 1 filled in from the element's own style
+};
+
+struct Box {
+    enum class Kind : uint8_t { Element, Text, Break };
+    Kind kind = Kind::Element;
+    // Element: div, p, span, b, strong, i, em, s, small, img, button, input, svg, spectrum, chart;
+    // ::before and ::after for the boxes those make.
+    std::wstring tag;
+    // Element: its computed style. Text and Break: their parent's.
+    css::Style style;
+    // Text: the words, white space as the markup has it (the layout treats it as white-space says).
+    std::wstring text;
+    std::vector<Box> children;
+    // img, spectrum, chart: what they draw, read as format 2's <image>, <spectrum> and <chart> are
+    // (an image's `value` is its asset or picture). Not set for other elements.
+    std::optional<Text> item;
+    // svg: its drawing.
+    std::shared_ptr<const Svg> svg;
+    // input type="range": how full it is, 0..1; negative while the value is not known.
+    float fraction = -1.0f;
+    // What it carries besides its look: its key, the attributes that ease, its way in and out.
+    Live live;
+    // Its <button> or <input>, by its place in Resolved::buttons; -1 for none. An element with
+    // pointer events of its own (on:pointerdown and the rest) has one too, and `pointer` says so:
+    // the box itself is where it is pressed and hovered, while what it holds is not part of it.
+    int button = -1;
+    bool pointer = false;
+    // The animations it plays (animation-name), resolved against its own style.
+    std::vector<BoxAnimation> animations;
+    // A text whose words are one number in tween() or spring(): the number, and its decimals.
+    bool counts = false;
+    double number = 0.0;
+    int decimals = 0;
+};
+bool operator==(const Box &a, const Box &b);
+inline bool operator!=(const Box &a, const Box &b) { return !(a == b); }
+// Whether two trees of boxes are the same but for how the element boxes whose keys `apart` holds are
+// turned, moved, scaled and faded (transform, translate, rotate, scale, transform-origin, opacity): a
+// renderer that draws such elements apart from the rest of their panel moves them as it puts the
+// panel together, so that a change in these alone changes nothing it has drawn.
+bool SameBoxesApart(const Box &a, const Box &b, const std::set<std::wstring> &apart);
 
 struct Panel {
     int anchor = 1;        // 0..8, row by row from the top left
@@ -223,25 +569,200 @@ struct Panel {
     Enter enter = Enter::Fade;
     float enterDelay = 0.0f;     // seconds after the wallpaper is up
     float enterDuration = 0.4f;  // seconds
+
+    // Format 2. A free panel puts each of its lines where its `x` and `y` say (Live), rather than
+    // one under another; its box is `width` by `height` em from its top left, or with either 0
+    // what its lines cover. `glass` blurs what is under a plate backdrop, em; `blend` lays the
+    // panel over what is under it.
+    bool free = false;
+    float width = 0.0f, height = 0.0f;
+    // Format 2: degrees the whole panel is turned clockwise about the middle of its box, which a
+    // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
+    // not turned, so turning it never moves it.
+    float rotate = 0.0f;
+    float glass = 0.0f;
+    Blend blend = Blend::Normal;
+    Live live;
+    // Format 2: which <panel> of the markup it came from, from 1 (alc::Component::panels), so its
+    // bounds carry the key the theme page sets it by. 0: the panel's place among those drawn.
+    int part = 0;
+    // Format 2: its reflection, from the <reflection/> ready-made group it extends (alc.h).
+    Reflection reflection;
+    // Format 2 written with HTML elements and CSS: the panel's top-level <div>, its boxes and all
+    // they hold. `lines` is then empty; the panel's own fields above say only where it is placed
+    // (anchor, size, margin, offsets, entrance) and what its ready-made groups draw.
+    std::shared_ptr<const Box> root;
 };
+
+// Format 2: what pressing a <button> does. The elements it holds say which button they are part of
+// (Text::button, Line::button); where they are drawn is where it can be pressed.
+// A call of the component's backend that a <button> makes when it is pressed, held or wheeled
+// over (on:press={service.finish(i)}): the function after "service." and its arguments, as they were
+// when the placement was last evaluated, so as the person sees it. Empty `function`: none.
+// With `script`, it is a function of the component's frontend script instead (on:press={next()}),
+// named as the script names it.
+struct Call {
+    std::wstring function;
+    std::vector<expr::Value> args;
+    bool script = false;
+    bool operator==(const Call &o) const;
+    bool operator!=(const Call &o) const { return !(*this == o); }
+};
+
+struct Button {
+    std::wstring key;  // the <button>'s Live key, so the same button is known from one evaluation to the next
+    // The actions (alc::IsAction) for a press, a long press and the wheel; empty for none.
+    std::wstring action, longpress, wheelUp, wheelDown;
+    // A <slider>: the value it sets (alc::IsBindable), empty for a button. Pressing it or dragging
+    // along it sets that value from where the pointer is along it; the wheel moves it by `step`,
+    // a share of its length.
+    std::wstring binds;
+    float step = 0.02f;
+    // A sound asset (alc::IsSoundPath) played each time it does one of its actions; empty for none.
+    std::wstring sound;
+    // What it calls of the component's backend instead of an action, for each of the four.
+    Call callPress, callLongpress, callWheelUp, callWheelDown;
+    // Its pointer events, as written on any element with HTML markup (on:pointerdown, on:pointerup,
+    // on:pointerenter, on:pointerleave): an action or a call each, as for the four above. A call made
+    // for a pointer event is given one more argument after its own, where the pointer is on the
+    // element as shares of its box: a table { x = ..., y = ... } (press.h).
+    std::wstring pointerDown, pointerUp, pointerEnter, pointerLeave;
+    Call callPointerDown, callPointerUp, callPointerEnter, callPointerLeave;
+    // Whether a press on it is the component's rather than a wake: always for a <button> and a
+    // slider; for another element with pointer events, only when it has on:pointerdown or
+    // on:pointerup. One with on:pointerenter and on:pointerleave alone is hovered, never pressed.
+    bool presses = true;
+};
+
+// A format 2 component's <sound> as evaluated: it plays as it comes into the component, from one
+// evaluation to the next, not when the screen first shows it.
+struct Sound {
+    std::wstring key;    // the element's Live key, so the same sound is known from one evaluation to the next
+    std::wstring asset;  // alc::IsSoundPath
+    float volume = 1.0f;
+    bool operator==(const Sound &o) const { return key == o.key && asset == o.asset && volume == o.volume; }
+};
+constexpr size_t kMaxSounds = 16;  // in one evaluation of one component
 
 struct Resolved {
     std::vector<Panel> panels;
+    std::vector<Button> buttons;
+    std::vector<Sound> sounds;
+    // A format 2 component's images (alcrender.h), for the images its panels show.
+    std::shared_ptr<const alc::Images> images;
+    // The pictures from data its images show (alc::IsDataPicture), by the value their src has.
+    std::map<std::wstring, data::Picture> pictures;
 };
 
 Resolved Resolve(const Skin &skin, const Values &values);
-// Whether a panel holds a spectrum, so the logon screen has to listen to its output device.
+// The same, with a format 2 component evaluated as the logon screen evaluates it: with the clock
+// settings `style`, in the signed-in person's regional format `format` as Windows has it (FormatFor
+// puts it in the clock settings' language, as SkinView::Set does). What it writes of the time and
+// the date, the words t() gives and Locale, and anything it picks by Time.language follow them.
+// Without them, Resolve evaluates it with the clock settings as they come and this computer's own
+// format: a picture that does not show the clock settings someone chose. Format 1 fills in its
+// words where it is drawn, from the style and format given there, and resolves the same either way.
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format);
+// The same, with a format 2 component reading `data` in place of the made-up data previews show, and
+// `user` as the name of the person signed in (Session.user): as that person's own lock screen would
+// show it now -- the settings app's lock-screen preview. Format 1 reads its data where it is drawn,
+// and resolves the same either way.
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format,
+                 const data::Snapshot &data, const std::wstring &user);
+bool operator==(const Resolved &a, const Resolved &b);
+bool SamePanel(const Panel &a, const Panel &b);
+inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }
+// Whether a panel holds a spectrum (in its lines, or a <spectrum> anywhere among its boxes), so the
+// logon screen has to listen to its output device.
+bool Listens(const Panel &panel);
 bool Listens(const Resolved &skin);
+// How opaque what a panel draws behind its words is: format 1's backdrop; in a panel written with
+// HTML elements, the most opaque box its top-level <div> paints below its content (positioned at a
+// negative z-index), such as a plate or glow drawn by ::before.
+float Backdrop(const Panel &panel);
 
 // The data a text may name.
 bool IsDataName(const std::wstring &name);
 // The sources of the data the component shows or tests, besides the clock, in data::Source order.
 std::vector<data::Source> SourcesOf(const Skin &skin);
 
+// --- format 2's elements --------------------------------------------------------------------
+//
+// A format 2 component (alc.h) is evaluated into the same panels, lines and texts. Its panel,
+// line, text, bar, spectrum, shadow and backdrop take the attributes format 1's do, written and
+// read the same way, except those format 2 says otherwise: the words are inside <text>, blocks
+// decide what is shown, and settings are read in expressions, so there is no label, when, show,
+// until or text value; a bar's value is a number from 0 to 1; and a text may be struck through.
+
+// Whether `element` takes `attribute` in format 2.
+bool TakesAttribute(const std::wstring &element, const std::wstring &attribute);
+// Whether `value` is one that attribute can be.
+bool IsAttributeValue(const std::wstring &element, const std::wstring &attribute, const std::wstring &value);
+
+// An element's attributes once evaluated, by name. Values the attribute cannot be are passed
+// over, so the attribute keeps its default.
+using Evaluated = std::vector<std::pair<std::wstring, std::wstring>>;
+void ReadPanel(const Evaluated &attributes, Panel *panel);  // the panel's own attributes only
+void ReadLine(const Evaluated &attributes, Line *line);     // the line's own attributes only
+// A text, bar or spectrum (`element`), its value left to the caller.
+void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text);
+// A <chart>'s values: numbers apart by spaces or commas, "-" for a missing one, one to kMaxSeries.
+bool ParseSeries(const std::wstring &text, std::vector<float> *out);
+// What part of an animated image an <image> plays (its `segment`): the whole of it (empty), a part
+// it names (a Lottie animation's marker), its frames `from` to `to` counted from 0 ("12-30", or
+// "4" for one), or the frames showing from `from` to `to` seconds into it ("0.5s-1.25s", or "2s").
+// A value that reads as frames or seconds is taken as such, never as a name.
+struct Segment {
+    enum class Kind { Whole, Name, Frames, Seconds } kind = Kind::Whole;
+    std::wstring name;
+    double from = 0.0, to = 0.0;
+};
+constexpr double kMaxSegmentFrame = 99999.0, kMaxSegmentSeconds = 3600.0;
+// False for a value that is none of these: a name must be alc::IsSegmentName, numbers within the
+// limits above, the second no less than the first.
+bool ParseSegment(const std::wstring &value, Segment *out);
+void ReadShadow(const Evaluated &attributes, Shadow *shadow);
+void ReadBackdrop(const Evaluated &attributes, Panel *panel);
+// <animate>'s own attributes (`attribute`, `values` or `from` and `to`, `duration`, `delay`,
+// `repeat`, `direction`, `easing`), evaluated, for an element of `element`. False when it has no
+// attribute that element can animate, or fewer than two values that attribute can be.
+bool ReadAnimation(const std::wstring &element, const Evaluated &attributes, Animation *out);
+// Whether `attribute` of a format 2 `element` is drawn from a number or a colour that can ease
+// (tween, spring) or be animated: 1 a number, 2 a colour, 0 neither.
+int Animatable(const std::wstring &element, const std::wstring &attribute);
+// The element a Text is (text, bar, spectrum, image or shape).
+const wchar_t *ElementOf(const Text &text);
+
+// The number or colour `attribute` of an element is drawn from, to ease or animate it: null when it
+// is not one (Animatable). A <backdrop>'s attributes are its panel's.
+float *NumberOf(Panel &panel, const std::wstring &element, const std::wstring &attribute);
+float *NumberOf(Line &line, const std::wstring &attribute);
+float *NumberOf(Text &text, const std::wstring &attribute);
+uint32_t *ColorOf(Panel &panel, const std::wstring &element, const std::wstring &attribute);
+uint32_t *ColorOf(Text &text, const std::wstring &attribute);
+// One of `values` as Animatable says the attribute takes it.
+bool NumberValue(const std::wstring &value, float *out);
+bool ColorValue(const std::wstring &value, uint32_t *out);
+// SVG path data (M L H V C S Q T A Z, absolute and relative) as the drawing commands it says, in
+// absolute coordinates: move, line, cubic (three points), close. False when it does not read or
+// holds more than 2048 commands.
+struct PathStep {
+    enum class Kind { Move, Line, Cubic, Close } kind = Kind::Move;
+    float x[3]{}, y[3]{};
+};
+bool ParsePath(const std::wstring &data, std::vector<PathStep> *out);
+// An SVG transform attribute (matrix, translate, scale, rotate with its optional centre, skewX,
+// skewY, apart by spaces or commas) as one 2D matrix a b c d e f: x' = a x + c y + e,
+// y' = b x + d y + f. False when it does not read.
+bool ParseSvgTransform(const std::wstring &text, float out[6]);
+// A list of numbers apart by spaces or commas, as SVG writes points and viewBox; false when anything
+// else is in it or it holds more than `most`.
+bool ParseNumbers(const std::wstring &text, std::vector<float> *out, size_t most = 4096);
+
 // --- the format, described ---------------------------------------------------------------
 //
 // Every attribute each element may carry, as Parse checks it, for documentation and tools
-// (tools/component_check). Reading a component does not go through this.
+// (parser/src/reference.cpp). Reading a component does not go through this.
 
 struct AttributeInfo {
     std::wstring element, name;  // e.g. text, weight

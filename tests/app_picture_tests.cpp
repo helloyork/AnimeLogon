@@ -15,19 +15,27 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
+#include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
+#include "animelogon/data.h"
 #include "animelogon/monitors.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
+#include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "format1_builtins.h"
 #include "library.h"
 #include "pictures.h"
 #include "wall.h"
@@ -52,9 +60,7 @@ public:
     }
     bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *) const override {
-        if (id != kClockComponent) return false;
-        *s = skin::Default();
-        return true;
+        return id == kClockComponent && BuiltInComponent(id, s);
     }
 };
 
@@ -130,6 +136,54 @@ bool SolidClip(const std::wstring &path) {
         if (FAILED(writer->WriteSample(stream, sample.Get()))) return false;
     }
     return SUCCEEDED(writer->Finalize());
+}
+
+// The theme of OneThemeStores showing `video` as its wallpaper, given in the settings.
+class VideoThemeStores : public OneThemeStores {
+public:
+    explicit VideoThemeStores(const std::wstring &video) {
+        WallpaperInfo w;
+        w.id = kVideo;
+        w.kind = WallpaperKind::Video;
+        w.videoPath = video;
+        w.width = 320;
+        w.height = 180;
+        wallpapers.push_back(w);
+    }
+    Settings ReadSettings() const override {
+        return ParseSettings(L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper = " + kVideo + L"\r\n");
+    }
+    static constexpr const wchar_t *kVideo = L"dddddddddddddddd";
+};
+
+// The files in `dir`, by name.
+std::vector<std::wstring> FilesIn(const std::wstring &dir) {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW f{};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return names;
+    do
+        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(f.cFileName);
+    while (FindNextFileW(h, &f));
+    FindClose(h);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing.
+std::wstring OneFileIn(const std::wstring &dir, const std::wstring &was = L"") {
+    for (int tries = 0; tries < 500; ++tries) {
+        const std::vector<std::wstring> names = FilesIn(dir);
+        if (names.size() == 1 && names[0] != was) return names[0];
+        Sleep(20);
+    }
+    return L"";
+}
+
+// Orange, as SolidClip's frames are, in the middle of the picture.
+bool Orange(const Picture &p) {
+    const uint8_t *mid = &p.bgra[((size_t)(p.height / 2) * p.width + p.width / 2) * 4];
+    return mid[2] > 180 && mid[0] < 90;
 }
 
 }  // namespace
@@ -225,6 +279,95 @@ TEST(AppPicturesShowAVideoWallpapersFirstFrame) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+TEST(AppPicturesKeepAVideosFirstFrameForTheNextStart) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool mf = SUCCEEDED(MFStartup(MF_VERSION));
+    wchar_t temp[MAX_PATH] = L"";
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId());
+    const std::wstring path = std::wstring(temp) + L"animelogon-kept-" + tag + L".mp4";
+    const std::wstring cache = std::wstring(temp) + L"animelogon-kept-" + tag;
+    secure::RemoveTree(cache);
+    if (!mf || !SolidClip(path)) {
+        std::printf("  skipped: Media Foundation cannot encode H.264 here\n");
+    } else {
+        VideoThemeStores stores(path);
+        auto shown = [&](Picture *p) {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            return pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, p);
+        };
+        // The theme's wallpaper is read as soon as the stills are preloaded, before anything asks for
+        // it, and its first frame is kept: one file, named by the wallpaper.
+        std::wstring kept;
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            kept = OneFileIn(cache);
+            CHECK(kept.rfind(std::wstring(VideoThemeStores::kVideo) + L"-", 0) == 0 && kept.size() > 4 &&
+                  kept.substr(kept.size() - 4) == L".png");
+            Picture p;
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+
+        // The next start reads it from there rather than from the video: a blue picture put in its
+        // place is what shows.
+        Picture blue;
+        blue.width = 320;
+        blue.height = 180;
+        blue.bgra.assign((size_t)320 * 180 * 4, 0xFF);
+        for (size_t i = 0; i < blue.bgra.size(); i += 4) blue.bgra[i + 1] = 0x20, blue.bgra[i + 2] = 0x20;
+        CHECK(SavePicture(cache + L"\\" + kept, blue));
+        Picture p;
+        CHECK(shown(&p) && p.bgra[0] > 180 && p.bgra[2] < 90);
+
+        // A video written again is read again, and kept in place of what was kept of it.
+        HANDLE video = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        FILETIME written{};
+        CHECK(video != INVALID_HANDLE_VALUE && GetFileTime(video, nullptr, nullptr, &written));
+        ULARGE_INTEGER later{{written.dwLowDateTime, written.dwHighDateTime}};
+        later.QuadPart += 10ull * 10000000;
+        written = {later.LowPart, later.HighPart};
+        CHECK(SetFileTime(video, nullptr, nullptr, &written));
+        CloseHandle(video);
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+            const std::wstring again = OneFileIn(cache, kept);
+            CHECK(!again.empty() && again.rfind(std::wstring(VideoThemeStores::kVideo) + L"-", 0) == 0);
+            kept = again;
+        }
+
+        // What was kept of a wallpaper no longer installed goes; the installed one's stays.
+        CHECK(CopyFileW((cache + L"\\" + kept).c_str(), (cache + L"\\eeeeeeeeeeeeeeee-1-1.png").c_str(), FALSE));
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            CHECK(OneFileIn(cache) == kept);
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+
+        // Without a directory to keep them in, the stills are only read.
+        secure::RemoveTree(cache);
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, L"");
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+        CHECK(GetFileAttributesW(cache.c_str()) == INVALID_FILE_ATTRIBUTES);
+    }
+    secure::RemoveTree(cache);
+    DeleteFileW(path.c_str());
+    if (mf) MFShutdown();
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 TEST(AppPicturesLayerIsTheComponentsAlone) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     OneThemeStores stores;
@@ -253,6 +396,350 @@ TEST(AppPicturesLayerIsTheComponentsAlone) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// The component library's picture of the countdown shows its days, drawn with the date a countdown
+// added today starts with (components.h StartingValues), which is always ahead; on a fixed day long
+// after its default date, CountdownStartsWithADayAhead.
+TEST(AppPicturesShowTheCountdown) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct BuiltIns : ThemeStore {
+        bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *) const override {
+            return id == kDefaultTheme && (*t = theme::Default(), true);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct BuiltInStores : app::Stores {
+        BuiltIns store;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+        std::vector<ComponentEntry> Components() const override { return {{L"countdown", L"倒计时", L"AnimeLogon", true}}; }
+        Settings ReadSettings() const override { return {}; }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    Picture p;
+    CHECK(pictures.Component(L"countdown", 480, 270, &p));
+    const RECT drawn = app::Visible(p.bgra.data(), p.width, p.height);
+    CHECK(!IsRectEmpty(&drawn));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The settings app's pictures of a theme -- the library's, the theme page's stage, the lock-screen
+// preview's -- draw the built-in clock and the quote of the day as the logon screen draws them with
+// the same clock settings, whatever this computer's own regional format is: 24-hour in Chinese,
+// 12-hour in Japanese with the long date, 12-hour in English with neither the marker nor a date. The
+// logon screen evaluates a format 2 component where it draws it, with the clock settings and the
+// signed-in person's format; so must the pictures.
+TEST(AppPicturesDrawTheClockAsTheClockSettingsSay) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const std::wstring id = L"c2c2c2c2c2c2c2c2";
+    struct ClockStore : ThemeStore {
+        std::wstring id;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            if (theme != id) return false;
+            return theme::Parse("<theme format=\"1\" name=\"C\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                                "<component id=\"clock\" ref=\"clock\"/>"
+                                "<component id=\"quote\" ref=\"quote\"><set key=\"p1.anchor\" value=\"bottom\"/></component>"
+                                "</theme>",
+                                theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct ClockStores : app::Stores {
+        ClockStore store;
+        std::wstring settings;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {store.id, L"C", L"", false}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+        std::vector<ComponentEntry> Components() const override {
+            return {{kClockComponent, L"时钟", L"AnimeLogon", true}, {L"quote", L"每日一句", L"AnimeLogon", true}};
+        }
+        Settings ReadSettings() const override { return ParseSettings(settings); }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    stores.store.id = id;
+    struct Case {
+        const char *name;
+        const wchar_t *clock;  // settings.ini's clock keys
+    };
+    const Case cases[] = {
+        {"24-hour, Chinese", L"clock_hours = 24\r\nclock_language = zh-CN\r\n"},
+        {"12-hour, Japanese, long date", L"clock_hours = 12\r\nclock_date = long\r\nclock_language = ja-JP\r\n"},
+        {"12-hour, English, no marker, no date", L"clock_hours = 12\r\nclock_ampm = false\r\nclock_date = none\r\nclock_language = en-US\r\n"},
+    };
+    constexpr UINT W = 640, H = 360;
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    const app::LockMoment lockMoment{sample, L""};
+    stores.settings = L"theme = " + id + L"\r\n";
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    std::vector<Picture> drawn;
+    for (const Case &c : cases) {
+        stores.settings = L"theme = " + id + L"\r\n" + c.clock;
+        library.Reload();
+        const theme::Theme t = library.Edited(id);
+        CHECK(t.components.size() == 2);
+        // As the logon screen draws the same placements: each evaluated where it is drawn, at `now`,
+        // with the clock settings and this person's regional format.
+        auto locked = [&](const SYSTEMTIME &now, Picture *out) {
+            SkinPreview preview;
+            Picture part;
+            part.width = W;
+            part.height = H;
+            part.bgra.assign((size_t)W * H * 4, 0);
+            for (const theme::Instance &i : t.components) {
+                skin::Skin s;
+                if (!library.LoadSkin(i.ref, &s) || !s.format2) return false;
+                skin::Values values;
+                for (const auto &[key, value] : i.sets)
+                    if (skin::Accepts(s, key, value)) values[key] = value;
+                Picture next;
+                if (!preview.Render(part, std::make_shared<const alc::Instance>(s.format2, values), true, library.settings().clock,
+                                    app::UserFormat(), now, &next, nullptr, true, &sample))
+                    return false;
+                part = std::move(next);
+            }
+            *out = std::move(part);
+            return true;
+        };
+        // The picture reads the clock itself: compared with the logon screen's at a time of the same
+        // minute, drawing again should the minute turn while it is drawn.
+        Picture shown, lock;
+        bool compared = false;
+        for (int attempt = 0; attempt < 3 && !compared; ++attempt) {
+            SYSTEMTIME before{}, after{};
+            GetLocalTime(&before);
+            CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lockMoment));
+            GetLocalTime(&after);
+            if (before.wMinute != after.wMinute || before.wHour != after.wHour || before.wDay != after.wDay) continue;
+            CHECK(locked(before, &lock));
+            compared = true;
+        }
+        CHECK(compared && shown.bgra.size() == (size_t)W * H * 4 && lock.bgra.size() == shown.bgra.size());
+        size_t apart = 0;
+        for (size_t k = 0; k + 3 < shown.bgra.size() && k + 3 < lock.bgra.size(); k += 4) {
+            bool differs = false;
+            for (size_t ch = 0; ch < 4; ++ch) differs = differs || std::abs((int)shown.bgra[k + ch] - (int)lock.bgra[k + ch]) > 12;
+            apart += differs;
+        }
+        if (apart) std::printf("  %s: %zu pixels apart from the logon screen's\n", c.name, apart);
+        CHECK(apart == 0);
+        drawn.push_back(std::move(shown));
+    }
+    // And the settings make a difference: no two of these pictures are the same.
+    CHECK(drawn.size() == 3 && drawn[0].bgra != drawn[1].bgra && drawn[1].bgra != drawn[2].bgra && drawn[0].bgra != drawn[2].bgra);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+namespace {
+
+// A library of one theme, `id`, made of built-in components, with the built-in wallpaper.
+struct BuiltInThemeStores : app::Stores {
+    struct Store : ThemeStore {
+        std::wstring id;
+        std::string xml;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            return theme == id && theme::Parse(xml, theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    } store;
+    BuiltInThemeStores(const std::wstring &id, std::string xml) {
+        store.id = id;
+        store.xml = std::move(xml);
+    }
+    const ThemeStore &Store() const override { return store; }
+    std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {store.id, L"T", L"", false}}; }
+    std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+    std::vector<ComponentEntry> Components() const override {
+        std::vector<ComponentEntry> all;
+        for (const std::wstring &c : BuiltInComponents()) all.push_back({c, c, L"AnimeLogon", true});
+        return all;
+    }
+    Settings ReadSettings() const override { return ParseSettings(L"theme = " + store.id + L"\r\n"); }
+    bool WriteSettings(const std::wstring &) const override { return true; }
+};
+
+uint64_t UtcNow() {
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    return (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime;
+}
+
+// The pixels of two pictures of one size that tell apart, beyond rounding.
+size_t PixelsApart(const Picture &a, const Picture &b) {
+    if (a.bgra.size() != b.bgra.size()) return SIZE_MAX;
+    size_t apart = 0;
+    for (size_t k = 0; k + 3 < a.bgra.size(); k += 4) {
+        bool differs = false;
+        for (size_t ch = 0; ch < 4; ++ch) differs = differs || std::abs((int)a.bgra[k + ch] - (int)b.bgra[k + ch]) > 12;
+        apart += differs;
+    }
+    return apart;
+}
+
+// The pixels something is drawn on, over nothing.
+size_t PixelsDrawn(const Picture &p) {
+    size_t drawn = 0;
+    for (size_t k = 3; k < p.bgra.size(); k += 4) drawn += p.bgra[k] > 12;
+    return drawn;
+}
+
+// What the lock-screen preview's data is made of on a machine that gave only these: the battery,
+// what plays (nothing, unless the test says), its cover, the keyboard and the account picture --
+// what Host::LockData reads before the machine's own counters and network come in.
+constexpr unsigned kReadAtOnce = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
+
+}  // namespace
+
+// The lock-screen preview draws format 2 components -- every built-in one is -- with the data this
+// computer gives (Host::LockData), as the person's own lock screen would: a battery at 42 % and a
+// song of its own are drawn as the logon screen draws the same placements with the same data, and
+// not as previews make them up.
+TEST(AppLockPreviewDrawsFormat2ComponentsWithThisComputersData) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    BuiltInThemeStores stores(L"c3c3c3c3c3c3c3c3",
+                              "<theme format=\"1\" name=\"L\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                              "<component id=\"battery\" ref=\"battery\"/>"
+                              "<component id=\"media\" ref=\"media\"><set key=\"p1.anchor\" value=\"bottom\"/></component>"
+                              "</theme>");
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    const theme::Theme t = library.Edited(stores.store.id);
+    CHECK(t.components.size() == 2);
+    const uint64_t now = UtcNow();
+    // A battery at 42 % with an hour left, and a song paused partway through (paused, so that where
+    // it has got to does not move while the pictures are drawn).
+    data::Snapshot read;
+    read.battery = {data::BatteryState::Discharging, 42, 3600};
+    read.media.state = data::MediaState::Paused;
+    read.media.title = L"Lock Data Song";
+    read.media.artist = L"The Testers";
+    read.media.app = L"Player";
+    read.media.position = 61.0;
+    read.media.duration = 180.0;
+    read.media.at = now;
+    const app::LockMoment lock{app::LockSnapshot(read, kReadAtOnce, now), L""};
+    CHECK(lock.data.battery.percent == 42 && lock.data.media.title == L"Lock Data Song");
+
+    constexpr UINT W = 640, H = 360;
+    Picture shown, sampled;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lock));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &sampled));
+    // As the logon screen draws the same placements, each evaluated where it is drawn with the data.
+    Picture logon;
+    logon.width = W;
+    logon.height = H;
+    logon.bgra.assign((size_t)W * H * 4, 0);
+    SYSTEMTIME local{};
+    GetLocalTime(&local);
+    SkinPreview preview;
+    for (const theme::Instance &i : t.components) {
+        skin::Skin s;
+        CHECK(library.LoadSkin(i.ref, &s) && s.format2);
+        if (!s.format2) continue;
+        skin::Values values;
+        for (const auto &[key, value] : i.sets)
+            if (skin::Accepts(s, key, value)) values[key] = value;
+        Picture next;
+        CHECK(preview.Render(logon, std::make_shared<const alc::Instance>(s.format2, values), true, library.settings().clock,
+                             app::UserFormat(), local, &next, nullptr, true, &lock.data));
+        logon = std::move(next);
+    }
+    const size_t fromLogon = PixelsApart(shown, logon), fromSample = PixelsApart(shown, sampled);
+    if (fromLogon) std::printf("  %zu pixels apart from the logon screen's\n", fromLogon);
+    CHECK(fromLogon == 0);
+    CHECK(fromSample > 0 && fromSample != SIZE_MAX);
+    // Each component shows its own: drawn alone, each differs from its made-up self.
+    for (const wchar_t *part : {L"battery.p1", L"media.p1"}) {
+        Picture mine, made;
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &mine, nullptr, nullptr, part, &lock));
+        CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &made, nullptr, nullptr, part));
+        CHECK(PixelsDrawn(mine) > 0 && PixelsApart(mine, made) > 0);
+    }
+    // And the battery is what it reads: another level, another picture.
+    app::LockMoment other = lock;
+    other.data.battery.percent = 9;
+    Picture low;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &low, nullptr, nullptr, L"battery.p1", &other));
+    Picture at42;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &at42, nullptr, nullptr, L"battery.p1", &lock));
+    CHECK(PixelsApart(low, at42) > 0);
+    // The person signed in is the lock screen's: the account component writes their name.
+    skin::Skin user;
+    CHECK(BuiltInComponent(L"user", &user));
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    CHECK(skin::Resolve(user, {}, ClockStyle{}, us, lock.data, L"Lock Tester") != skin::Resolve(user, {}, ClockStyle{}, us, lock.data, L""));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// What this computer has not given the lock-screen preview -- the machine's counters and network
+// before they are first read, and the notifications, calendar and focus, which it never reads -- is
+// as previews make it up rather than nothing: components that read it still show something, the
+// same as anywhere else. What it did give is its own, nothing playing included.
+TEST(AppLockPreviewKeepsTheSamplesForWhatThisComputerDidNotGive) {
+    const uint64_t now = UtcNow();
+    const data::Snapshot sample = data::Sample(now);
+    data::Snapshot read;
+    read.battery = {data::BatteryState::Plugged, 100, -1, true};
+    const data::Snapshot s = app::LockSnapshot(read, kReadAtOnce, now);
+    CHECK(s.battery.percent == 100 && s.battery.mains);
+    CHECK(s.media.state == data::MediaState::None && !s.cover.has());  // nothing plays, as read
+    CHECK(s.keyboard.caps == -1 && !s.picture.has());
+    CHECK(s.machine.cpu == sample.machine.cpu && s.machine.cpuHistory == sample.machine.cpuHistory && s.machine.bootAt == sample.machine.bootAt);
+    CHECK(s.network.state == data::NetworkState::Internet && s.network.name == sample.network.name);
+    CHECK(s.notifications.count == sample.notifications.count && s.notifications.latest.size() == sample.notifications.latest.size());
+    CHECK(s.calendar.has && s.calendar.title == sample.calendar.title && s.calendar.start == sample.calendar.start);
+    CHECK(s.focus.active == sample.focus.active && s.focus.dnd == sample.focus.dnd);
+    CHECK(s.system.volume == sample.system.volume && s.wallpaper.volume == sample.wallpaper.volume);
+    // Once read, the machine's own: the counters with kMachinePart, when Windows started with
+    // kBootPart, the network with kNetworkPart -- an empty network included.
+    read.machine.cpu = 0.5f;
+    read.machine.cpuHistory = {0.4f, 0.5f};
+    read.machine.bootAt = now - 3600ull * 10000000ull;
+    read.machine.restart = true;
+    const data::Snapshot counters = app::LockSnapshot(read, kReadAtOnce | data::kMachinePart | data::kNetworkPart, now);
+    CHECK(counters.machine.cpu == 0.5f && counters.machine.cpuHistory.size() == 2);
+    CHECK(counters.machine.bootAt == sample.machine.bootAt && !counters.machine.restart);
+    CHECK(counters.network.state == data::NetworkState::None && counters.network.name.empty());
+    const data::Snapshot boot = app::LockSnapshot(read, kReadAtOnce | data::kBootPart, now);
+    CHECK(boot.machine.bootAt == read.machine.bootAt && boot.machine.restart && boot.machine.cpu == sample.machine.cpu);
+
+    // Drawn: the network, the notifications and the next event, none of which this computer gave,
+    // look as previews make them up -- not as they would with nothing to read.
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    BuiltInThemeStores stores(L"c4c4c4c4c4c4c4c4",
+                              "<theme format=\"1\" name=\"S\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                              "<component id=\"network\" ref=\"network\"><set key=\"p1.anchor\" value=\"top-left\"/></component>"
+                              "<component id=\"notifications\" ref=\"notifications\"><set key=\"p1.anchor\" value=\"left\"/></component>"
+                              "<component id=\"event\" ref=\"next_event\"><set key=\"p1.anchor\" value=\"bottom-right\"/></component>"
+                              "</theme>");
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    const theme::Theme t = library.Edited(stores.store.id);
+    CHECK(t.components.size() == 3);
+    constexpr UINT W = 640, H = 360;
+    const app::LockMoment lock{app::LockSnapshot(read, kReadAtOnce, UtcNow()), L""};
+    const app::LockMoment bare{read, L""};
+    Picture shown, sampled, empty;
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &lock));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &sampled));
+    CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &empty, nullptr, nullptr, L"", &bare));
+    const size_t apart = PixelsApart(shown, sampled);
+    if (apart) std::printf("  %zu pixels apart from the made-up picture\n", apart);
+    CHECK(apart == 0 && PixelsDrawn(shown) > 0);
+    // Which is what the samples are for: with only what was read, they would show less, or nothing.
+    CHECK(PixelsApart(shown, empty) > 0);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // A panel says which of its points is held at its anchor. A centred 12-hour clock is held by the
 // middle of its figures, with the AM/PM marker hanging to their right, and by the baseline of
 // its last line at the bottom; the settings app snaps a dragged panel by these points.
@@ -276,7 +763,7 @@ TEST(SkinPanelsSayThePointTheyAreHeldBy) {
     for (const wchar_t *anchor : {L"top", L"bottom-right", L"left"}) {
         Picture out;
         std::vector<SkinView::Bound> bounds;
-        CHECK(preview.Render(background, skin::Resolve(skin::Default(), {{L"p1.anchor", anchor}}), ClockStyle{}, us, now,
+        CHECK(preview.Render(background, skin::Resolve(Format1Clock(), {{L"p1.anchor", anchor}}), ClockStyle{}, us, now,
                              &out, &bounds));
         const auto p1 = std::find_if(bounds.begin(), bounds.end(), [](const SkinView::Bound &b) { return b.key == L"p1"; });
         CHECK(p1 != bounds.end());
@@ -300,7 +787,7 @@ TEST(SkinPanelsSayThePointTheyAreHeldBy) {
     {
         Picture out;
         std::vector<SkinView::Bound> bounds;
-        CHECK(preview.Render(background, skin::Resolve(skin::Default(), {{L"p1.anchor", L"top"}, {L"p1.l1.t2.hang", L"false"}}),
+        CHECK(preview.Render(background, skin::Resolve(Format1Clock(), {{L"p1.anchor", L"top"}, {L"p1.l1.t2.hang", L"false"}}),
                              ClockStyle{}, us, now, &out, &bounds));
         const auto at = [&](const wchar_t *key) {
             return std::find_if(bounds.begin(), bounds.end(), [&](const SkinView::Bound &b) { return b.key == key; });
@@ -433,7 +920,7 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
         CHECK(p1 != bounds.end());
         return p1 == bounds.end() ? SkinView::Bound{} : *p1;
     };
-    const skin::Skin clock = skin::Default();
+    const skin::Skin clock = Format1Clock();
     auto wide = [](const SkinView::Bound &b) { return b.rect.right - b.rect.left; };
     auto tall = [](const SkinView::Bound &b) { return b.rect.bottom - b.rect.top; };
     // Offsets well past an edge leave a quarter of the clock on the display, the rest past it.
@@ -458,7 +945,7 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
     skin::Skin bands;
     CHECK(BuiltInComponent(L"spectrum", &bands));
     Picture out;
-    const SkinView::Bound cut = place(bands, {{L"p1.offset-y", L"8"}, {L"p1.s1.opacity", L"0"}}, &out);
+    const SkinView::Bound cut = place(bands, {{L"p1.offset-y", L"8"}, {L"shadow.opacity", L"0"}}, &out);
     CHECK(cut.rect.top < 360.0f && cut.rect.bottom > 360.0f + tall(cut) / 4);
     bool reaches = false;
     for (int x = std::max(0, (int)cut.rect.left); x < std::min(640, (int)cut.rect.right) && !reaches; ++x) {
@@ -543,21 +1030,29 @@ TEST(AppPicturesBlurEachDisplayOfAWallOnItsOwn) {
     std::vector<uint8_t> blurred = picture;
     app::BlurWallpaper(blurred.data(), W, H, 2.8f, wall);
 
-    // Each display's part is exactly that part blurred alone by the main display's sigma.
+    // Each display's part is that part blurred by the main display's sigma together with the wall
+    // around it as far as the blur reaches (blur.h Reach), then cut back to the part.
     const float sigma = blur::Sigma(2.8f, 216);
     for (const app::Screen &screen : wall) {
         const UINT w = (UINT)(screen.rect.right - screen.rect.left), h = (UINT)(screen.rect.bottom - screen.rect.top);
-        std::vector<uint8_t> alone((size_t)w * h * 4);
-        for (UINT y = 0; y < h; ++y)
-            memcpy(&alone[(size_t)y * w * 4], &picture[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4], (size_t)w * 4);
-        blur::Apply(alone.data(), (int)w, (int)h, 4, sigma);
+        const blur::Margins m = blur::Reach({0, 0, (int)W, (int)H},
+                                            {(int)screen.rect.left, (int)screen.rect.top, (int)screen.rect.right, (int)screen.rect.bottom}, sigma);
+        CHECK(m.Any());
+        const UINT ww = w + m.left + m.right, wh = h + m.top + m.bottom;
+        std::vector<uint8_t> around((size_t)ww * wh * 4);
+        for (UINT y = 0; y < wh; ++y)
+            memcpy(&around[(size_t)y * ww * 4], &picture[(((size_t)screen.rect.top - m.top + y) * W + screen.rect.left - m.left) * 4], (size_t)ww * 4);
+        blur::Apply(around.data(), (int)ww, (int)wh, 4, sigma);
         bool same = true;
         for (UINT y = 0; y < h && same; ++y)
-            same = memcmp(&alone[(size_t)y * w * 4], &blurred[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4], (size_t)w * 4) == 0;
+            same = memcmp(&around[(((size_t)y + m.top) * ww + m.left) * 4], &blurred[(((size_t)screen.rect.top + y) * W + screen.rect.left) * 4],
+                          (size_t)w * 4) == 0;
         CHECK(same);
     }
-    // At the seam, the main display's last column stays white and the side display's first black.
-    CHECK(blurred[((size_t)150 * W + 383) * 4] == 255 && blurred[((size_t)150 * W + 384) * 4] == 0);
+    // Across the seam, white into black, the blur runs on: no hard edge between the main display's last
+    // column and the side display's first, both on the way from white to black.
+    const uint8_t mainSide = blurred[((size_t)150 * W + 383) * 4], sideSide = blurred[((size_t)150 * W + 384) * 4];
+    CHECK(mainSide < 250 && sideSide > 5 && mainSide - sideSide < 24);
     // The side display's mark spreads as far as the main display's sigma takes it, not its own.
     std::vector<uint8_t> ownHeight((size_t)256 * 205 * 4);
     for (UINT y = 0; y < 205; ++y)
@@ -598,4 +1093,99 @@ TEST(AppPicturesBlurTheWallpaperAloneAtTheThemesBlur) {
                     brightest = std::max(brightest, everything.bgra[((size_t)y * everything.width + x) * 4 + 2]);
     CHECK(brightest > 200);
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A scene theme that gives the scene's settings values is pictured as the logon screen shows it: from
+// still.bmp until the lock screen has drawn the still with those values, then from that still; and
+// the window hears when it comes, to fetch the theme's pictures again.
+TEST(AppPicturesASceneThemeFromTheStillDrawnWithItsValues) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"own-still-" + RandomHex(6);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring box;
+        HRESULT co;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(box);
+            if (SUCCEEDED(co)) CoUninitialize();
+        }
+    } leave{box, co};
+
+    const std::wstring scene = L"4444444444444444";
+    auto write = [](const std::wstring &path, const std::vector<uint8_t> &bytes) {
+        paths::CreateDirectories(path.substr(0, path.find_last_of(L'\\')));
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD n = 0;
+        const bool ok = h != INVALID_HANDLE_VALUE && WriteFile(h, bytes.data(), (DWORD)bytes.size(), &n, nullptr) && n == bytes.size();
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        return ok;
+    };
+    auto solid = [](uint8_t b, uint8_t g, uint8_t r) {
+        std::vector<uint8_t> bgra((size_t)64 * 36 * 4);
+        for (size_t i = 0; i < bgra.size(); i += 4) { bgra[i] = b; bgra[i + 1] = g; bgra[i + 2] = r; bgra[i + 3] = 255; }
+        return bitmap::Build(64, 36, bgra.data(), bgra.size());
+    };
+    const std::string xml = "<scene format=\"2\" name=\"S\"><settings><color id=\"tint\" label=\"Tint\" default=\"#ff0000\"/></settings>"
+        "<assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets><layer source=\"sky\" full=\"true\"/></scene>";
+    WallpaperInfo w;
+    w.id = scene;
+    w.kind = WallpaperKind::Scene;
+    w.width = 64;
+    w.height = 36;
+    w.scenePath = WallpaperDir(scene) + L"\\scene.xml";
+    w.imagePath = WallpaperDir(scene) + L"\\still.bmp";
+    CHECK(write(w.scenePath, std::vector<uint8_t>(xml.begin(), xml.end())));
+    CHECK(write(w.imagePath, solid(0, 0, 255)));  // red: the scene's defaults
+
+    struct SceneStore : ThemeStore {
+        WallpaperInfo wallpaper;
+        bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *why) const override {
+            if (id == kDefaultTheme) return *t = theme::Default(), true;
+            if (id != kTheme) return false;
+            return theme::Parse("<theme format=\"1\" name=\"S\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>",
+                                theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &id, WallpaperInfo *info, std::wstring *) const override {
+            if (id != wallpaper.id) return false;
+            *info = wallpaper;
+            return true;
+        }
+        bool LoadComponent(const std::wstring &, skin::Skin *, std::wstring *) const override { return false; }
+    };
+    struct SceneStores : app::Stores {
+        SceneStore store;
+        std::wstring settings;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {kTheme, L"S", L"", false}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {store.wallpaper}; }
+        std::vector<ComponentEntry> Components() const override { return {}; }
+        Settings ReadSettings() const override { return ParseSettings(settings); }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    stores.store.wallpaper = w;
+    stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.tint = #00ff00\r\n";
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    auto red = [](const Picture &p) { return p.width == 64 && p.bgra.size() >= 4 && p.bgra[2] > 200 && p.bgra[0] < 50; };
+    auto blue = [](const Picture &p) { return p.width == 64 && p.bgra.size() >= 4 && p.bgra[0] > 200 && p.bgra[2] < 50; };
+
+    Picture p;
+    CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && red(p));
+    CHECK(pictures.Drawn().empty());
+    // The lock screen draws it.
+    const std::wstring own = SceneStillPath(kTheme, scene, {{L"tint", L"#00ff00"}});
+    CHECK(!own.empty() && write(own, solid(255, 0, 0)));
+    CHECK(pictures.Drawn() == std::vector<std::wstring>{kTheme} && pictures.Drawn().empty());
+    CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && blue(p));
+    CHECK(pictures.Theme(library.Edited(kTheme), 64, 36, app::Draw::WallpaperOnly, &p, nullptr, nullptr, L"", nullptr, kTheme) && blue(p));
+    // A picture of the wallpaper alone, not of the theme, is the scene as it comes.
+    CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p) && red(p));
+
+    // The scene's own default is no value: still.bmp, and nothing to wait for.
+    stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.tint = #ff0000\r\n";
+    library.Reload();
+    CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && red(p) && pictures.Drawn().empty());
 }

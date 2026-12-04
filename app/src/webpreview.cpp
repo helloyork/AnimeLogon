@@ -1,0 +1,328 @@
+#include "webpreview.h"
+
+#include <windows.h>
+#include <dxgi.h>
+
+#include <xaudio2.h>
+
+#include <algorithm>
+#include <atomic>
+#include <thread>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/gpu.h"
+#include "animelogon/i18n.h"
+#include "animelogon/log.h"
+#include "animelogon/secure.h"
+#include "animelogon/text.h"
+#include "staging.h"
+
+using Microsoft::WRL::ComPtr;
+using namespace animelogon;
+namespace ws = animelogon::websettings;
+
+namespace app {
+
+namespace {
+
+// How long web.exe's main thread may stay silent: Chromium's first start on a machine takes a while.
+constexpr unsigned kHeartbeatMs = 5000;
+// How long the page has to draw its first frame before the preview shows the still instead.
+constexpr unsigned long long kFirstFrameMs = 20000;
+
+// The page's sound goes out in pieces of 20 ms, at most kBuffers - 1 of them waiting to play.
+constexpr size_t kChunkFrames = 960;
+constexpr int kBuffers = 8;
+
+}  // namespace
+
+// The page's sound on its way out: XAudio2 on the default device, fed by a thread of its own with
+// what web.exe has played since it last looked, as the logon screen's audio system is fed
+// (overlay/src/audio.h PlayStream). Chromium mixes at 48 kHz; anything else is dropped.
+struct WebPreview::Sound {
+    ComPtr<IXAudio2> engine;
+    IXAudio2MasteringVoice *master = nullptr;
+    IXAudio2SourceVoice *voice = nullptr;
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    float volume = 0;
+
+    ~Sound() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+        if (voice) voice->DestroyVoice();
+        if (master) master->DestroyVoice();
+    }
+};
+
+WebPreview::WebPreview() = default;
+WebPreview::~WebPreview() { Close(); }
+
+void WebPreview::ForgetRemoved() {
+    // Nothing is taken for removed while the library cannot be seen at all.
+    if (GetFileAttributesW(WallpapersDir().c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    const std::wstring dir = UserPageStorageDir();
+    WIN32_FIND_DATAW f{};
+    const HANDLE h = FindFirstFileW((dir + L"\\*.json").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> gone;
+    do {
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const std::wstring name = f.cFileName;
+        const std::wstring id = name.size() > 5 ? name.substr(0, name.size() - 5) : std::wstring();
+        if (!IsWallpaperId(id) || GetFileAttributesW(WallpaperDir(id).c_str()) == INVALID_FILE_ATTRIBUTES)
+            gone.push_back(dir + L"\\" + name);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+    for (const std::wstring &path : gone) DeleteFileW(path.c_str());
+    if (!gone.empty()) ALOG(L"web: forgot what %zu removed wallpaper(s) stored in previews", gone.size());
+}
+
+bool WebPreview::Hear(float volume, std::wstring *why) {
+    if (volume <= 0 || !host_ || failed_) {
+        Quiet();
+        return true;
+    }
+    if (sound_) {
+        if (sound_->volume != volume) sound_->voice->SetVolume(sound_->volume = volume);
+        return true;
+    }
+    auto sound = std::make_unique<Sound>();
+    WAVEFORMATEX format{};
+    format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    format.nChannels = 2;
+    format.nSamplesPerSec = 48000;
+    format.wBitsPerSample = 32;
+    format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
+    format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+    // From System32 only, as the greeting's player takes it (greeting.cpp); it stays loaded.
+    HMODULE dll = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using CreateFn = HRESULT(WINAPI *)(IXAudio2 **, UINT32, XAUDIO2_PROCESSOR);
+    const auto create = dll ? reinterpret_cast<CreateFn>(GetProcAddress(dll, "XAudio2Create")) : nullptr;
+    if (!create || FAILED(create(&sound->engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(sound->engine->CreateMasteringVoice(&sound->master)) ||
+        FAILED(sound->engine->CreateSourceVoice(&sound->voice, &format)) || FAILED(sound->voice->SetVolume(volume)) ||
+        FAILED(sound->voice->Start()))
+        return *why = L"no sound output", false;
+    sound->volume = volume;
+    // From now on: what the page played while nobody listened, up to its ring's length, would keep
+    // its sound that much behind its picture.
+    host_->Discard();
+    web::Host *host = host_.get();
+    Sound *s = sound.get();
+    sound->thread = std::thread([host, s] {
+        std::vector<float> buffers[kBuffers];
+        int next = 0;
+        while (!s->stop) {
+            XAUDIO2_VOICE_STATE state{};
+            s->voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            for (UINT32 queued = state.BuffersQueued; queued + 1 < (UINT32)kBuffers; ++queued) {
+                if (host->Rate() != 48000) {
+                    host->Discard();
+                    break;
+                }
+                std::vector<float> &b = buffers[next];
+                b.resize(kChunkFrames * 2);
+                const size_t frames = host->Audio(b.data(), kChunkFrames);
+                if (!frames) break;
+                XAUDIO2_BUFFER buffer{};
+                buffer.AudioBytes = (UINT32)(frames * 2 * sizeof(float));
+                buffer.pAudioData = (const BYTE *)b.data();
+                if (FAILED(s->voice->SubmitSourceBuffer(&buffer))) break;
+                next = (next + 1) % kBuffers;
+            }
+            Sleep(10);
+        }
+    });
+    sound_ = std::move(sound);
+    return true;
+}
+
+// Stops the page's sound; the thread that fed it is gone before this returns, so web.exe's host may go.
+void WebPreview::Quiet() { sound_.reset(); }
+
+bool WebPreview::Listens() const { return host_ && !failed_ && host_->Listens(); }
+
+void WebPreview::SetMedia(const std::string &json) {
+    if (host_) host_->SetMedia(json);
+}
+
+bool WebPreview::Still(std::vector<uint8_t> *bitmap, std::wstring *why) const {
+    if (!host_ || failed_ || host_->Frames() <= 0) return false;
+    *bitmap = host_->Bitmap(why);
+    return !bitmap->empty();
+}
+
+void WebPreview::SetPaused(bool paused) {
+    if (!host_) return;
+    // Asked again while paused, it lets the page be frozen once it has been for long enough.
+    if (paused && paused_) host_->Tend(GetTickCount64());
+    if (paused == paused_) return;
+    paused_ = paused;
+    host_->SetPaused(paused);
+    if (paused) Quiet();
+}
+
+void WebPreview::Listen(const float *left, const float *right, size_t count, float rate) {
+    float levels[web::kSpectrumBands];
+    if (Listens() && hearing_.Hear(left, right, count, rate, GetTickCount64(), levels)) host_->Spectrum(levels);
+}
+
+bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &document, const ws::Values &values, int width,
+                      int height, float scale, std::wstring *why) {
+    Close();
+    if (wallpaper.kind != WallpaperKind::Web || wallpaper.webPakPath.empty()) return *why = L"not a web wallpaper", false;
+    // A device of its own, as the import's trial has, on the graphics card the lock screen draws on
+    // (gpu.h), else Windows' default: Windows' software device cannot share textures with the sandbox.
+    if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
+        D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                          D3D11_SDK_VERSION, &device_, nullptr, nullptr);
+    if (!device_ && FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                             nullptr, 0, D3D11_SDK_VERSION, &device_, nullptr, nullptr)))
+        return *why = L"no graphics device", false;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC description{};
+    if (FAILED(device_.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+        device_.Reset();
+        return *why = L"only the Basic Render Driver", false;
+    }
+    // The run's own directory, on the install drive where there is room for it there, as the import's.
+    scratch_ = staging::NewImportDir(true);
+    if (scratch_.empty()) {
+        device_.Reset();
+        return *why = L"no directory to run in", false;
+    }
+    web::Options options;
+    options.pak = wallpaper.webPakPath;
+    options.page = ToUtf8(wallpaper.webEntry);
+    options.properties = ws::Properties(document, values, web::PageFileUrl);
+    options.files = web::PageFiles(document, values);
+    options.scratch = scratch_;
+    options.width = width;
+    options.height = height;
+    options.scale = scale;
+    options.fps = kFps;
+    const i18n::Lang lang = i18n::Current();
+    options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
+    options.language = web::PageLanguage(lang);
+    // What the page stored in this account's previews before: the lock screen keeps its own.
+    storage_ = std::make_unique<web::PageStorage>(UserPageStoragePath(wallpaper.id), false);
+    options.storage = storage_->Load();
+    host_ = std::make_unique<web::Host>();
+    if (!host_->Start(device_.Get(), options, why)) {
+        Close();
+        return false;
+    }
+    document_ = document;
+    values_ = values;
+    files_ = options.files;
+    width_ = width;
+    height_ = height;
+    scale_ = scale;
+    started_ = GetTickCount64();
+    sent_ = -1;
+    down_ = inside_ = failed_ = false;
+    return true;
+}
+
+void WebPreview::Close() {
+    Quiet();
+    hearing_ = web::Hearing();  // a page opened next hears from silence up
+    paused_ = false;
+    if (!host_ && scratch_.empty()) return;
+    // Ending web.exe waits for its processes; the window does not. What the page stored as it closed
+    // is kept.
+    std::thread([host = std::move(host_), storage = std::move(storage_), device = std::move(device_),
+                 scratch = std::move(scratch_)]() mutable {
+        if (host) host->Stop();
+        if (host && storage) storage->Tend(*host, GetTickCount64());
+        storage.reset();
+        host.reset();
+        device.Reset();
+        if (!scratch.empty()) secure::RemoveTree(scratch);
+    }).detach();
+    host_.reset();
+    storage_.reset();
+    device_.Reset();
+    scratch_.clear();
+}
+
+bool WebPreview::SetValues(const ws::Values &values) {
+    if (!host_ || values == values_) return true;
+    if (web::PageFiles(document_, values) != files_) return false;
+    // Only the properties whose value changed, as Wallpaper Engine gives a page a change.
+    ws::Document changed;
+    for (const ws::Setting &s : document_.settings)
+        if (s.kind != ws::Kind::Note && ws::ValueOf(s, values) != ws::ValueOf(s, values_)) changed.settings.push_back(s);
+    values_ = values;
+    if (!changed.settings.empty()) host_->SetProperties(ws::Properties(changed, values, web::PageFileUrl));
+    return true;
+}
+
+void WebPreview::Point(float x, float y, bool down) {
+    if (!host_ || failed_) return;
+    if (x < 0 || y < 0 || x > 1 || y > 1) {
+        if (down_) host_->Pointer(web::kPointerUp, -1, -1);
+        if (inside_) host_->Pointer(web::kPointerLeave, 0, 0);
+        inside_ = down_ = false;
+        return;
+    }
+    const float cx = x * width_ / scale_, cy = y * height_ / scale_;
+    inside_ = true;
+    host_->Pointer(web::kPointerMove, cx, cy);
+    if (down != down_) host_->Pointer(down ? web::kPointerDown : web::kPointerUp, cx, cy);
+    down_ = down;
+}
+
+bool WebPreview::Frame(std::vector<uint8_t> *bitmap, bool *fresh, std::wstring *why) {
+    int width = 0, height = 0;
+    std::vector<uint8_t> pixels;
+    if (!Pixels(&pixels, &width, &height, fresh, why)) return false;
+    if (*fresh) *bitmap = bitmap::Build(width, height, pixels.data(), pixels.size());
+    return !*fresh || !bitmap->empty();
+}
+
+bool WebPreview::Pixels(std::vector<uint8_t> *bgra, int *width, int *height, bool *fresh, std::wstring *why) {
+    *fresh = false;
+    if (!host_ || failed_) return false;
+    host_->Poll();
+    if (storage_) storage_->Tend(*host_, GetTickCount64());
+    const LONG frames = host_->Frames();
+    if (frames <= 0) return false;
+    if (frames == sent_) return true;
+    if (!host_->Pixels(bgra, why)) return false;
+    *width = host_->width();
+    *height = host_->height();
+    sent_ = frames;
+    *fresh = true;
+    return true;
+}
+
+bool WebPreview::Failed(std::wstring *why) {
+    if (failed_) return *why = why_, true;
+    if (!host_) return *why = L"web.exe is not running", true;
+    std::wstring said;
+    if (host_->Failed(&said, kHeartbeatMs) != web::Failure::None) {
+        failed_ = true;
+    } else if (!host_->Drawing() && GetTickCount64() - started_ > kFirstFrameMs) {
+        failed_ = true;
+        said = L"the page drew nothing in time";
+    }
+    if (failed_) why_ = *why = said;
+    return failed_;
+}
+
+std::vector<float> WebPreview::Regions() const {
+    std::vector<float> out;
+    if (!host_ || width_ <= 0 || height_ <= 0) return out;
+    for (const web::Region &r : host_->Regions()) {
+        out.push_back(r.x * scale_ / width_);
+        out.push_back(r.y * scale_ / height_);
+        out.push_back((r.x + r.width) * scale_ / width_);
+        out.push_back((r.y + r.height) * scale_ / height_);
+    }
+    return out;
+}
+
+}  // namespace app

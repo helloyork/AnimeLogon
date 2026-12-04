@@ -17,6 +17,8 @@ struct Constants {
     float sigma;
     int direction[2];
     float scale[2];
+    float offset[2];
+    float unused[2];
 };
 static_assert(sizeof(Constants) % 16 == 0, "constant buffer size");
 
@@ -56,19 +58,20 @@ bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
            SUCCEEDED(device_->CreateShaderResourceView(s->texture.Get(), nullptr, &s->srv));
 }
 
-ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma) {
+ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins) {
     now_ = nullptr;
     if (!device_ || !width || !height || !(sigma > 0.0f)) return nullptr;
     const int factor = animelogon::blur::Factor(sigma);
-    const auto key = std::make_tuple(width, height, factor);
+    const UINT pictureW = width + (UINT)(margins.left + margins.right), pictureH = height + (UINT)(margins.top + margins.bottom);
+    const auto key = std::make_tuple(pictureW, pictureH, factor);
     auto it = surfaces_.find(key);
     if (it == surfaces_.end()) {
         Surfaces s;
-        s.cellsW = (width + factor - 1) / factor;
-        s.cellsH = (height + factor - 1) / factor;
-        // The picture as the window would show it; the cells in half floats, so that a smooth dark
-        // gradient spread over few cells does not come back up in bands.
-        if (!Make(&s.picture, width, height, DXGI_FORMAT_B8G8R8A8_UNORM) ||
+        s.cellsW = (pictureW + factor - 1) / factor;
+        s.cellsH = (pictureH + factor - 1) / factor;
+        // The picture as the window would show it, with what lies past it; the cells in half floats,
+        // so that a smooth dark gradient spread over few cells does not come back up in bands.
+        if (!Make(&s.picture, pictureW, pictureH, DXGI_FORMAT_B8G8R8A8_UNORM) ||
             !Make(&s.cells, s.cellsW, s.cellsH, DXGI_FORMAT_R16G16B16A16_FLOAT) ||
             !Make(&s.across, s.cellsW, s.cellsH, DXGI_FORMAT_R16G16B16A16_FLOAT))
             return nullptr;
@@ -77,6 +80,9 @@ ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma) {
     now_ = &it->second;
     width_ = width;
     height_ = height;
+    pictureW_ = pictureW;
+    pictureH_ = pictureH;
+    margins_ = margins;
     factor_ = factor;
     sigma_ = sigma;
     return now_->picture.rtv.Get();
@@ -108,8 +114,8 @@ bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) 
     context->PSSetSamplers(0, 1, samplers);
 
     Constants c{};
-    c.size[0] = (int)width_;
-    c.size[1] = (int)height_;
+    c.size[0] = (int)pictureW_;
+    c.size[1] = (int)pictureH_;
     c.factor = factor_;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
     Pass(context, box_.Get(), s.picture.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
@@ -128,6 +134,8 @@ bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) 
 
     c.scale[0] = 1.0f / ((float)factor_ * (float)s.cellsW);
     c.scale[1] = 1.0f / ((float)factor_ * (float)s.cellsH);
+    c.offset[0] = (float)margins_.left;
+    c.offset[1] = (float)margins_.top;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
     Pass(context, up_.Get(), s.cells.srv.Get(), target, width_, height_);
     return true;

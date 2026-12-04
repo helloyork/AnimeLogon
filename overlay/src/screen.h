@@ -20,6 +20,7 @@ bool InputDesktopIsSecure();
 struct Session {
     bool console = false;   // this process's session is the console session
     bool signedIn = false;
+    std::wstring user;  // the signed-in account's name
     bool locked = false;
     // The session's connect state (WTS_CONNECTSTATE_CLASS). A lock screen is a session that is
     // Active; the logon screen at boot or after a sign-out is one that is Connected. Windows
@@ -49,6 +50,10 @@ CredentialChoice ChooseCredentialDisplay(const std::vector<RECT> &logonUi, const
 // The display Windows' password box is on, if LogonUI has a window up; `why` (optional) says
 // how it was told, for the log.
 bool CredentialMonitor(RECT *monitor, const wchar_t **why = nullptr);
+
+// LogonUI's topmost visible window on this desktop (the one the password is typed into while the
+// password box is up), or null.
+HWND LogonWindow();
 
 // Windows' shutdown screen is on this desktop.
 bool ShutdownUnderway();

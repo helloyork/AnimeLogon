@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(AnimeLogon VERSION 1.0.0 LANGUAGES CXX RC)
+project(AnimeLogon VERSION 1.1.0 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "AnimeLogon builds with MSVC.")
@@ -29,6 +29,10 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT ProgramDatabase)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus>")
+# MSBuild runs separate targets at once but compiles the files of one target one after another, so
+# a large target (the CEF wrapper, the tests) would hold the build to a single core. /MP has the
+# compiler take a target's files in parallel; it also serializes the shared PDB writes (/FS).
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
                         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # Execution levels come from res/*.manifest, so the linker must not add its own.
@@ -38,14 +42,24 @@ configure_file(res/version.h.in ${PROJECT_BINARY_DIR}/include/animelogon/version
 
 add_subdirectory(vendor/webview2)
 add_subdirectory(vendor/thorvg)
+add_subdirectory(vendor/directxtex)
+add_subdirectory(vendor/lua)
+add_subdirectory(vendor/yoga)
+add_subdirectory(vendor/cef)
 
 include(cmake/AnimeLogon.cmake)
+include(cmake/CefRuntime.cmake)
 
 add_subdirectory(common)
+add_subdirectory(backend)
+add_subdirectory(frontend)
 add_subdirectory(scene)
+add_subdirectory(web)
 add_subdirectory(render)
 add_subdirectory(overlay)
 add_subdirectory(app)
+add_subdirectory(parser)
+add_subdirectory(alc)
 add_subdirectory(steam)
 add_subdirectory(installer)
 
