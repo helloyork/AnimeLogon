@@ -11,6 +11,7 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <theme format="2" name="Evening" author="Your name">
+  <credit name="Evening over the Bay [4K]" workshop="3012345678"/>
   <wallpaper ref="wallpaper.mp4" fit="fill" focus="0.3,0.4" brightness="0.8" blur="0" crossfade="0"/>
   <wake style="slide" duration="0.6"/>
   <music ref="music.m4a" volume="0.7" crossfade="2"/>
@@ -27,7 +28,7 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, `<greeting>`, a wallpaper `focus`, a wallpaper
+- `<theme format name author?>`: `format` is `2` for a theme with `<credit>`, `<music>`, `<greeting>`, a wallpaper `focus`, a wallpaper
   `crossfade` other than the default or more than 8 components. Write `2` as well, as AnimeLogon does when
   it exports a theme, for a theme AnimeLogon 1.0 cannot read: one with a web wallpaper, a format 2
   component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
@@ -35,6 +36,13 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
   format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
   any of these they call damaged. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
+- `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
+  wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its
+  Steam Workshop item id, a whole number without leading zeros. `author` on `<theme>` is then the
+  name of whoever made it. AnimeLogon fills all three in when it imports a wallpaper from Wallpaper
+  Engine, asking Steam for the author's name; the person can change or clear them in the settings app
+  (the theme's Credits… command). The settings app shows them, with a link to the Workshop page;
+  the logon screen does not. AnimeLogon 1.1 and earlier do not read a theme with `<credit>`.
 - `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `wallpaper.alweb` for a web wallpaper in the package (AnimeLogon 1.1 and later,

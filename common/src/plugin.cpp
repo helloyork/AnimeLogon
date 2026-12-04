@@ -262,8 +262,10 @@ private:
         if (!list.attributes.empty()) return Fail(list, L"<settings> takes no attributes");
         for (const xml::Element &e : list.children) {
             if (e.name == L"group") {
-                const std::wstring *label = e.Find(L"label");
-                if (e.attributes.size() != 1 || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"a group has only a label");
+                const std::wstring *label = e.Find(L"label"), *menu = e.Find(L"menu");
+                if (e.attributes.size() != 1u + (menu ? 1u : 0u) || !label || !IsLabel(*label, kMaxLabel))
+                    return Fail(e, L"a group has a label, and menu if it is a page of its own");
+                if (menu && *menu != L"yes" && *menu != L"no") return Fail(e, L"menu is yes or no");
                 std::map<std::wstring, Text> texts;
                 for (const xml::Element &c : e.children)
                     if (c.name == L"tr" && !Translation(c, &texts, false)) return false;
@@ -273,6 +275,7 @@ private:
                     if (c.name == L"tr") continue;
                     if (c.name == L"group") return Fail(c, L"groups do not nest");
                     if (!Setting(c, *label, labels)) return false;
+                    m_.settings.back().menu = menu && *menu == L"yes";
                 }
             } else if (!Setting(e, L"", {})) {
                 return false;
@@ -385,12 +388,12 @@ private:
         return true;
     }
 
-    // "$id", "!$id" or "$id=value", naming another toggle or choice.
+    // "$id", "!$id", "$id=value" or "!$id=value", naming another toggle or choice.
     bool When(const plugin::Setting &s) {
         std::wstring w = s.when;
         const bool negated = !w.empty() && w[0] == L'!';
         if (negated) w.erase(0, 1);
-        if (w.size() < 2 || w[0] != L'$') return FailText(L"setting " + s.base.id + L": when is $id, !$id or $id=value");
+        if (w.size() < 2 || w[0] != L'$') return FailText(L"setting " + s.base.id + L": when is $id, !$id, $id=value or !$id=value");
         const size_t eq = w.find(L'=');
         const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
         const plugin::Setting *other = m_.FindSetting(id);
@@ -399,7 +402,7 @@ private:
             return FailText(L"setting " + s.base.id + L": when must name another toggle or choice");
         if (eq != std::wstring::npos) {
             const std::wstring value = w.substr(eq + 1);
-            if (negated || std::none_of(other->base.options.begin(), other->base.options.end(),
+            if (std::none_of(other->base.options.begin(), other->base.options.end(),
                                         [&](const skin::Option &o) { return o.value == value; }))
                 return FailText(L"setting " + s.base.id + L": when compares with a value of " + id);
         }
@@ -860,17 +863,23 @@ std::wstring ValueOf(const Manifest &m, const std::map<std::wstring, std::wstrin
 }
 
 bool Shown(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Setting &s) {
-    if (s.when.empty()) return true;
-    std::wstring w = s.when;
-    const bool negated = w[0] == L'!';
-    if (negated) w.erase(0, 1);
-    if (w.size() < 2 || w[0] != L'$') return true;
-    const size_t eq = w.find(L'=');
-    const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
-    const std::wstring value = ValueOf(m, theme, id);
-    // As a scene reads its own (scenegraph.h): "$id" holds while that value is "on".
-    const bool holds = eq == std::wstring::npos ? value == L"on" : value == w.substr(eq + 1);
-    return negated ? !holds : holds;
+    // Along the settings each names in turn: a setting another hides hides those that follow it. As
+    // many steps as there are settings, so names that go round in a ring end.
+    const Setting *at = &s;
+    for (size_t step = 0; at && !at->when.empty() && step <= m.settings.size(); ++step) {
+        std::wstring w = at->when;
+        const bool negated = w[0] == L'!';
+        if (negated) w.erase(0, 1);
+        if (w.size() < 2 || w[0] != L'$') return true;
+        const size_t eq = w.find(L'=');
+        const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
+        const std::wstring value = ValueOf(m, theme, id);
+        // As a scene reads its own (scenegraph.h): "$id" holds while that value is "on".
+        const bool holds = eq == std::wstring::npos ? value == L"on" : value == w.substr(eq + 1);
+        if (negated == holds) return false;
+        at = m.FindSetting(id);
+    }
+    return true;
 }
 
 Text TextOf(const Setting &s, std::wstring_view language) {

@@ -289,10 +289,18 @@ TEST(PluginManifestRefuses) {
     CHECK(refuses("label=\"Voice\"", "label=\"" + std::string(49, 'v') + "\""));
     CHECK(refuses("to=\"volume\"", "to=\"nothing\""));
     CHECK(refuses("<group label=\"Rooms\">", "<group label=\"Rooms\"><group label=\"Inner\"/>"));
-    std::string many = "  <settings>\n";
-    for (int i = 0; i < 33; ++i) many += "    <toggle id=\"t" + std::to_string(i) + "\" label=\"T\" default=\"on\"/>\n";
-    many += "  </settings>\n  <migrate/>\n";
-    CHECK(refuses(kSettings, many));
+    // As many settings as plugin::kMaxSettings, and no more.
+    const auto toggles = [](int n) {
+        std::string list = "  <settings>\n";
+        for (int i = 0; i < n; ++i) list += "    <toggle id=\"t" + std::to_string(i) + "\" label=\"T\" default=\"on\"/>\n";
+        return list + "  </settings>\n  <migrate/>\n";
+    };
+    CHECK(refuses(kSettings, toggles((int)plugin::kMaxSettings + 1)));
+    plugin::Manifest full;
+    std::wstring why;
+    std::string x = FakePlugin().Manifest();
+    x.replace(x.find(kSettings), std::string(kSettings).size(), toggles((int)plugin::kMaxSettings));
+    CHECK(plugin::kMaxSettings == 64 && plugin::ParseManifest(x, &full, &why) && full.settings.size() == 64);
 }
 
 const char *kCharacter =
@@ -734,6 +742,58 @@ TEST(PluginManifestTakesAColour) {
     FakePlugin p;
     p.parts = "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\">" + colour + "</part>\n";
     CHECK(refused(p.Manifest()));
+}
+
+TEST(PluginManifestGroupIsAPageOfItsOwn) {
+    const auto with = [](std::string x, const std::string &from, const std::string &to) {
+        const size_t at = x.find(from);
+        if (at != std::string::npos) x.replace(at, from.size(), to);
+        return x;
+    };
+    // A group that is a page of its own, with a setting shown while a choice holds another value.
+    const std::string menu =
+        "    <group label=\"Caption\" menu=\"yes\"><tr lang=\"ja\" label=\"Jimaku\"/>\n"
+        "      <choice id=\"fill\" label=\"Fill\" default=\"color\" when=\"$voice\">"
+        "<option value=\"color\" label=\"Solid\"/><option value=\"glass\" label=\"Glass\"/></choice>\n"
+        "      <number id=\"blur\" label=\"Blur\" min=\"0\" max=\"2\" default=\"1\" when=\"!$fill=color\"/>\n"
+        "    </group>\n";
+    const std::string x = with(FakePlugin().Manifest(), "    <file id=\"music\"", menu + "    <file id=\"music\"");
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(x, &m, &why));
+    const plugin::Setting *fill = m.FindSetting(L"fill"), *blur = m.FindSetting(L"blur"), *a = m.FindSetting(L"room-a"),
+                          *voice = m.FindSetting(L"voice");
+    CHECK(fill && blur && a && voice);
+    if (!fill || !blur || !a || !voice) return;
+    CHECK(fill->menu && blur->menu && !a->menu && !voice->menu);
+    CHECK(plugin::GroupOf(*blur, L"ja") == L"Jimaku" && plugin::GroupOf(*blur, L"en") == L"Caption");
+    // "!$fill=color" while the fill is another; and only while the fill is shown itself, which it is
+    // while the voice is on.
+    CHECK(!plugin::Shown(m, {{L"voice", L"on"}}, *blur));
+    CHECK(plugin::Shown(m, {{L"voice", L"on"}, {L"fill", L"glass"}}, *blur));
+    CHECK(!plugin::Shown(m, {{L"fill", L"glass"}}, *blur) && !plugin::Shown(m, {{L"fill", L"glass"}}, *fill));
+    CHECK(plugin::Shown(m, {{L"voice", L"on"}}, *fill));
+    // The group is only how the page shows them: the program has their values as any other's.
+    CHECK(plugin::EngineValues(m, {{L"fill", L"glass"}}).find("fill=glass\nblur=1\n") != std::string::npos);
+
+    const auto refused = [](const std::string &y) {
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(y, &r, &w) && !w.empty();
+    };
+    CHECK(!refused(with(x, "menu=\"yes\"", "menu=\"no\"")));
+    CHECK(refused(with(x, "menu=\"yes\"", "menu=\"maybe\"")));
+    CHECK(refused(with(x, "menu=\"yes\"", "menu=\"yes\" id=\"caption\"")));
+    CHECK(refused(with(x, "label=\"Caption\" ", "")));
+    CHECK(refused(with(x, "when=\"!$fill=color\"", "when=\"!$fill=clear\"")));
+    // Settings that name each other in a ring are read, and shown or not without going round forever.
+    const std::string ring = with(with(x, "default=\"color\" when=\"$voice\"", "default=\"color\" when=\"$lang=en\""),
+                                  "default=\"zh\" when=\"$voice\"", "default=\"zh\" when=\"!$fill=color\"");
+    plugin::Manifest r;
+    CHECK(plugin::ParseManifest(ring, &r, &why));
+    const plugin::Setting *lang = r.FindSetting(L"lang");
+    CHECK(lang && !plugin::Shown(r, {}, *lang));
+    if (lang) CHECK(plugin::Shown(r, {{L"lang", L"en"}, {L"fill", L"glass"}}, *lang));
 }
 
 TEST(PluginSettingsAsTheThemePageShowsThem) {

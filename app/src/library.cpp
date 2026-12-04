@@ -2011,6 +2011,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.BeginObject();
         // A built-in theme's name is AnimeLogon's own, so it is shown in the language; a person's is theirs.
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
+        // Where its wallpaper comes from, as theme.xml says it: what the person or the import wrote there.
+        w.Key(L"credit").BeginObject().Member(L"name", edited.credit.name).Member(L"workshop", edited.credit.workshop).EndObject();
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
         w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
@@ -2163,6 +2165,7 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"value", value).Member(L"modified", migrated.count(s.id) > 0);
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
             w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
+            if (setting.menu) w.Member(L"menu", true);
             if (!setting.file.empty()) w.Member(L"files", true);
             // Its picture, which the page asks the window for (host.cpp plugin-image/).
             if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);

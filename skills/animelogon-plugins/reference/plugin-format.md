@@ -123,7 +123,10 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
     <option value="clear" label="Clear"/>
     <option value="rain" label="Rain"><tr lang="zh-Hans" label="雨"/></option>
   </choice>
-  <color id="caption-ink" label="Caption colour" default="#FFFFFFF5" when="$voice"/>
+  <group label="Caption" menu="yes">
+    <color id="caption-ink" label="Colour" default="#FFFFFFF5" when="$voice"/>
+    <number id="caption-glow" label="Glow" min="0" max="1" step="0.05" default="0.5" when="!$weather=rain"/>
+  </group>
   <file id="music" kind="audio" label="Background music" when="!$voice"/>
   <file id="caption-font" kind="font" label="Caption font" when="$weather=rain"/>
 </settings>
@@ -131,18 +134,19 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
 
 | Element | Attributes | Value |
 |---|---|---|
-| `<group label>` | `label` 1–48 characters | A heading over the settings in it. Groups do not nest; a group holds settings and `<tr>`. |
+| `<group label menu?>` | `label` 1–48 characters; `menu` `yes` or `no` | A heading over the settings in it. Groups do not nest; a group holds settings and `<tr>`. With `menu="yes"` the group is a page of its own: the theme page shows a row with its label that opens a page of just its settings, as a component's backdrop opens, and lists the row while any setting in it is shown. `menu` is new after AnimeLogon 1.1.0, which refuses a plugin that has one. |
 | `<toggle id label detail? default when? image?>` | `default` `on` or `off`; `image` a listed PNG or JPEG | `on` or `off`. With `image`, the theme page shows it as a tile with that picture, ticked while on, and toggles with pictures next to each other as one grid: for a choice of rooms, say. |
 | `<number id label detail? min max step? default when?>` | `min` < `max`; `step` > 0; `min` ≤ `default` ≤ `max` | A decimal number from `min` to `max`. |
 | `<choice id label detail? default when?>` | holds `<option value label/>`, 1–32 of them; `default` one of their values | One of the options' `value`s (1–64 printable characters, each once). |
 | `<color id label detail? default when?>` | `default` `#RRGGBB` or `#RRGGBBAA` | `#RRGGBB`, or `#RRGGBBAA` with the opacity last (`00` clear, `FF` opaque), in hexadecimal digits of either case. The theme page shows a colour field with an opacity slider. New after AnimeLogon 1.1.0, which refuses a plugin that has one. |
 | `<file id kind label detail? when?>` | `kind` `audio` or `font`; no `default` | A file the person chooses in the settings app, or nothing, which leaves the plugin its own. |
 
-- At most 32 settings. `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
+- At most 64 settings (32 up to AnimeLogon 1.1.0). `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
   printable characters, `detail` up to 120.
 - `when` shows a setting only while another holds: `$id` (that toggle is on), `!$id` (it is off),
-  `$id=value` (that choice, or toggle, has that value). It names another toggle or choice, not a
-  colour or file setting.
+  `$id=value` (that choice, or toggle, has that value), `!$id=value` (it has another; new after
+  AnimeLogon 1.1.0). It names another toggle or choice, not a colour or file setting. A setting
+  whose `when` names a setting that is not shown is not shown either.
 - `<tr lang label detail?/>`, once per language, inside a group, a setting or an option, gives its
   text in another language (`detail` only in a setting). Without one, the text as written is shown.
 - A file setting: the person picks an audio or font file. AnimeLogon converts audio to 48 kHz

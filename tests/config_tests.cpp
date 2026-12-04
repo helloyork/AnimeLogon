@@ -722,6 +722,26 @@ TEST(ImportPictureStagesATheme) {
     CHECK(named.ok && named.name == L"【4K60】阿罗娜 & 普拉娜");
     CHECK(theme::Parse(Text(ReadAll(dir3 + L"\\theme.xml")), theme::Form::Package, &th, nullptr) && th.name == named.name);
     CHECK(staging::Media(source, ImportDir(scratch), cancel, nullptr, std::wstring(50, L'b')).name == std::wstring(40, L'b'));
+    // A Wallpaper Engine wallpaper's author, title and Workshop item become the theme's author and
+    // credit, each made to fit, and go in with it; the title in full, though the name is cut.
+    const std::wstring title = L"Perfect Wallpaper-完美壁纸【落樱粒子+多风格动态音频响应+自定义+幻灯片+视频壁纸】-steam独此一家";
+    const std::wstring dir4 = ImportDir(scratch);
+    const staging::Origin origin{L" 来杀我呀~\n", {title, L"884307090"}};
+    CHECK(staging::Media(source, dir4, cancel, nullptr, title, origin).ok);
+    CHECK(theme::Parse(Text(ReadAll(dir4 + L"\\theme.xml")), theme::Form::Package, &th, nullptr) && th.name.size() == 40 &&
+          th.author == L"来杀我呀~" && th.credit.name == title && th.credit.workshop == L"884307090");
+    store::PackageResult credited;
+    CHECK(store::CommitPackage(t, dir4, &credited) == commit::kOk);
+    CHECK(theme::Parse(Text(ReadAll(store::In(t, ThemeFilePath(credited.themeId)))), theme::Form::Installed, &th, nullptr) &&
+          th.author == L"来杀我呀~" && th.credit.name == title && th.credit.workshop == L"884307090");
+    // Too long is cut, and what is not an item id is left out.
+    const std::wstring dir5 = ImportDir(scratch);
+    CHECK(staging::Media(source, dir5, cancel, nullptr, L"", {std::wstring(50, L'c'), {std::wstring(140, L'd'), L"0123"}}).ok);
+    CHECK(theme::Parse(Text(ReadAll(dir5 + L"\\theme.xml")), theme::Form::Package, &th, nullptr) && th.author == std::wstring(40, L'c') &&
+          th.credit.name == std::wstring(128, L'd') && th.credit.workshop.empty());
+    // Without one, as before: no author and no credit, and the theme says format 1.
+    const std::string plain = Text(ReadAll(dir3 + L"\\theme.xml"));
+    CHECK(plain.find("<credit") == std::string::npos && plain.find("author=") == std::string::npos);
     CHECK(staging::Wallpaper(source, ImportDir(scratch), cancel, nullptr, L"Harbour").name == L"Harbour");
     // Not a picture, by its extension and by its bytes.
     WriteAll(scratch + L"\\notes.png", std::string("hello"));

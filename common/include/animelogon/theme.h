@@ -2,6 +2,7 @@
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
+//     <credit name="Seaside at Dusk [4K]" workshop="3012345678"/>
 //     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" focus="0.3,0.4" brightness="0.7" blur="1.5" crossfade="1"/>
 //     <wake style="slide" duration="0.8"/>
 //     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6" crossfade="2"/>
@@ -14,6 +15,13 @@
 //     </component>
 //   </theme>
 //
+// - <credit name? workshop?>, at most once, with at least one of them: where the theme's wallpaper
+//   comes from, as its author put it out. `name`, 1 to 128 characters, what the work is called there
+//   (a Steam Workshop title is at most 128); `workshop`, the Steam Workshop item it is, by its id (a
+//   whole number from 1 to 18446744073709551615, without leading zeros), which names one item whatever
+//   app it is for. The theme's `author` is then the work's author's name. Wallpaper Engine's
+//   wallpapers come in with all three; the person may change or clear them, as the theme's name, so
+//   none of it is checked against Steam. Only in format 2.
 // - <wallpaper ref fit focus? brightness? blur? crossfade?>, exactly once. `fit` is fill, fit or
 //   stretch; `focus`, "x,y" with each from 0 to 1, the point of the wallpaper that fill keeps in
 //   view (settings.h Focus, placement.h), its middle without it; only in format 2. `brightness`,
@@ -44,14 +52,14 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
+// - `format` is 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
 //   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads.
 //   Normalize also writes 2 for anything else AnimeLogon 1.0 cannot read: a web wallpaper, a format 2
 //   component, a built-in component other than its five (clock, battery, media, countdown, spectrum),
 //   or a <set> key that is neither a setting id nor an adjustment key of a format 1 component as 1.0
-//   knew them. Parse takes either format with any of these. `name` (1 to 40 characters) and `author` (0 to
-//   40) are shown only in the settings app, never on the logon screen.
+//   knew them. Parse takes either format with any of these. `name` (1 to 40 characters), `author` (0 to
+//   40) and <credit> are shown only in the settings app, never on the logon screen.
 // - The file is at most 64 KB, and so is its normalised form; unknown elements and attributes
 //   are refused.
 //
@@ -108,8 +116,28 @@ struct Greeting {
 constexpr size_t kMaxGreetingSounds = kGreetingSoundsMax;
 constexpr size_t kMaxGreetingName = 128;
 
+// What <credit> says: both empty for a theme without it.
+struct Credit {
+    std::wstring name;      // what the work is called where it comes from, 0 to kMaxCreditName characters
+    std::wstring workshop;  // its Steam Workshop item id in decimal, or empty
+    bool Empty() const { return name.empty() && workshop.empty(); }
+    bool operator==(const Credit &o) const { return name == o.name && workshop == o.workshop; }
+    bool operator!=(const Credit &o) const { return !(*this == o); }
+};
+constexpr size_t kMaxLabel = 40;         // a theme's name, and its author's
+constexpr size_t kMaxCreditName = 128;  // a Steam Workshop title's longest
+// A theme's name or author: 1 to kMaxLabel characters, none of them control characters.
+bool IsLabel(const std::wstring &text);
+// A credit's name: 1 to kMaxCreditName characters, none of them control characters.
+bool IsCreditName(const std::wstring &text);
+// A Steam Workshop item id: a whole number from 1 to 2^64 - 1 in decimal, without leading zeros.
+bool IsWorkshopId(const std::wstring &text);
+// Whether `credit` can be written: empty, or each part of it that is given as the above say.
+bool IsCredit(const Credit &credit);
+
 struct Theme {
     std::wstring name, author;
+    Credit credit;  // where its wallpaper comes from, with `author` naming who made it there
     std::wstring wallpaper = L"default";  // the wallpaper's ref
     Scaling fit = Scaling::Fill;
     Focus focus;  // what fill keeps in view; the middle unless the theme says otherwise

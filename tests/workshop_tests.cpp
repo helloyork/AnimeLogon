@@ -84,6 +84,16 @@ TEST(WorkshopTakesVideoProjectsOnly) {
     CHECK(!ReadProject("{\"type\":\"video\"}", L"d", &item, &project) && project);
     // Not JSON at all.
     CHECK(!ReadProject("{\"type\":", L"d", &item, &project) && !project);
+
+    // The Workshop item a project names, as a string or a number; nothing else is one.
+    const auto withId = [](const char *id) { return "{\"type\":\"video\",\"file\":\"a.mp4\",\"workshopid\":" + std::string(id) + "}"; };
+    CHECK(ReadProject(withId("\"3637178742\""), L"d", &item, &project) && item.workshop == L"3637178742");
+    CHECK(ReadProject(withId("3735959787"), L"d", &item, &project) && item.workshop == L"3735959787");
+    for (const char *id : {"\"\"", "0", "\"0123\"", "-5", "1.5", "\"12a\"", "null", "{}"})
+        CHECK(ReadProject(withId(id), L"d", &item, &project) && item.workshop.empty());
+    CHECK(ReadProject(Project("video", "a.mp4", "x"), L"d", &item, &project) && item.workshop.empty());
+    Item web;
+    CHECK(ReadWebProject("{\"type\":\"web\",\"workshopid\":\"884307090\"}", L"d", &web) && web.workshop == L"884307090");
 }
 
 TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
@@ -122,11 +132,13 @@ TEST(WorkshopScansSteamLibrariesForVideoWallpapers) {
     CHECK(found.videos.size() == 2);
     CHECK(found.webs.size() == 1 && found.webs[0].web && found.webs[0].page == L"web/index.html" && found.webs[0].title == L"Delta" &&
           found.webs[0].preview == L"preview.gif" && found.webs[0].id == L"0/555" && found.webs[0].video.empty());
+    // A download is the Workshop item its directory is named by; a project of one's own names none here.
+    CHECK(found.webs.size() == 1 && found.webs[0].workshop == L"555");
     if (found.videos.size() == 2) {
         // In title order, whatever the case.
         const Item &a = found.videos[0], &b = found.videos[1];
-        CHECK(a.title == L"alpha" && a.id == L"1/my video" && a.folder == 1 && a.preview.empty());
-        CHECK(b.title == L"Beta" && b.id == L"0/111" && b.video == L"b.mp4" && b.preview == L"preview.jpg");
+        CHECK(a.title == L"alpha" && a.id == L"1/my video" && a.folder == 1 && a.preview.empty() && a.workshop.empty());
+        CHECK(b.title == L"Beta" && b.id == L"0/111" && b.video == L"b.mp4" && b.preview == L"preview.jpg" && b.workshop == L"111");
         CHECK(b.bytes == 18);
     }
     animelogon::secure::RemoveTree(lib);

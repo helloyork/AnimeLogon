@@ -212,6 +212,42 @@ TEST(ThemeNewerFormat) {
     CHECK(!newer);
 }
 
+TEST(ThemeCreditsWhereItsWallpaperComesFrom) {
+    const std::string two = "format=\"2\" name=\"t\" author=\"清梦\"";
+    theme::Theme t;
+    CHECK(theme::Parse(Theme("<credit name=\"Mirror Sky\" workshop=\"3847536123\"/>" + kWallpaper, two), theme::Form::Installed, &t, nullptr));
+    CHECK(t.author == L"清梦" && t.credit.name == L"Mirror Sky" && t.credit.workshop == L"3847536123");
+    // Written where it was, and only by a theme that says format 2; in package form alike.
+    const std::string normal = theme::Normalize(t);
+    CHECK(normal.find("format=\"2\"") != std::string::npos &&
+          normal.find("<credit name=\"Mirror Sky\" workshop=\"3847536123\"/>") != std::string::npos);
+    theme::Theme again;
+    CHECK(theme::Parse(normal, theme::Form::Package, &again, nullptr) && again.credit == t.credit && again.author == t.author);
+    CHECK(theme::ToPackage(&again, L"wallpaper.mp4", {}, nullptr) && again.credit == t.credit);
+    // Either part alone.
+    CHECK(theme::Parse(Theme("<credit workshop=\"1\"/>" + kWallpaper, two), theme::Form::Installed, &t, nullptr) && t.credit.name.empty());
+    CHECK(theme::Parse(Theme("<credit name=\"" + std::string(128, 'n') + "\"/>" + kWallpaper, two), theme::Form::Installed, &t, nullptr) &&
+          t.credit.workshop.empty());
+    // Refused: format 1, twice, empty, with children, unknown attributes, a name too long or with a control
+    // character, and an id that is not one.
+    CHECK(!Parses(Theme("<credit workshop=\"1\"/>" + kWallpaper)));
+    CHECK(!Parses(Theme("<credit workshop=\"1\"/><credit workshop=\"2\"/>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit/>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit workshop=\"1\"><set key=\"a\" value=\"b\"/></credit>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit workshop=\"1\" url=\"https://example.com/\"/>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit name=\"" + std::string(129, 'n') + "\"/>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit name=\"\"/>" + kWallpaper, two)));
+    CHECK(!Parses(Theme("<credit name=\"a&#9;b\"/>" + kWallpaper, two)));
+    for (const char *id : {"0", "012", "-1", "1.5", "1e9", " 1", "18446744073709551616", "99999999999999999999", "123456789012345678901"})
+        CHECK(!Parses(Theme(std::string("<credit workshop=\"") + id + "\"/>" + kWallpaper, two)));
+    CHECK(Parses(Theme("<credit workshop=\"18446744073709551615\"/>" + kWallpaper, two)));
+    CHECK(theme::IsWorkshopId(L"884307090") && !theme::IsWorkshopId(L"") && !theme::IsWorkshopId(L"\uFF11"));
+    CHECK(theme::IsCredit({}) && theme::IsCredit({L"", L"5"}) && !theme::IsCredit({L"", L"05"}) && !theme::IsCredit({L"a\n", L""}));
+    // A theme without one says format 1 as before, and writes no <credit>.
+    CHECK(theme::Parse(Theme(kWallpaper), theme::Form::Installed, &t, nullptr) && t.credit.Empty());
+    CHECK(theme::Normalize(t).find("<credit") == std::string::npos && theme::Normalize(t).find("format=\"1\"") != std::string::npos);
+}
+
 TEST(ThemePackageForm) {
     const std::string text = Theme(
         "<wallpaper ref=\"wallpaper.webp\" fit=\"stretch\"/>"

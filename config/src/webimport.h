@@ -37,13 +37,14 @@ bool ReadWebProject(std::string_view json, WebProject *out, std::wstring *type, 
 // web.pak, settings.xml and still.bmp, and dir\theme.xml names it as wallpaper.alweb, with the clock
 // coloured for the still as Media colours it. `folder` is a Wallpaper Engine project
 // (`fromWallpaperEngine`) or a folder the person picked, with a project.json or an index.html. `name`
-// names the theme, as Media's does; otherwise the project's title, or the folder's name.
+// names the theme, as Media's does; otherwise the project's title, or the folder's name. `origin` gives
+// it its author and credit, as Media's does.
 // Result::warning says when the page carries video or sound that web.exe cannot play (H.264, HEVC,
 // AAC), or when the still picture is not the page because it drew nothing in time. dir\wallpaper\ is
 // on the same drive as dir, which should be one from NewImportDir(true): web.pak is as large as the
 // folder. Needs COM on the calling thread (for the still's colours).
 Result Web(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,
-           const Progress &progress, const std::wstring &name = L"");
+           const Progress &progress, const std::wstring &name = L"", const Origin &origin = {});
 // A web wallpaper a theme package carries (`entry`, its wallpaper.alweb, package.h), staged as Web
 // stages a folder's, in dir\wallpaper\: its web.pak as it is, its settings as the package's
 // settings.xml gives them, and its still drawn afresh. The page is the one the pack's project.json
@@ -54,7 +55,8 @@ Result WebFromPackage(const animelogon::package::Reader &reader, const animelogo
                       const std::wstring &name, const std::atomic<bool> &cancel, const Progress &progress);
 // The same whether or not the settings app takes web wallpapers yet (kTakesWeb): for tests and tools.
 Result WebForTests(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir,
-                   const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &name = L"");
+                   const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &name = L"",
+                   const Origin &origin = {});
 
 // How many of the files under `folder` (as webpak::Pack listed them) are video or sound in a format
 // web.exe cannot play: MP4 and QuickTime files with H.264, HEVC or AAC tracks, and ADTS .aac files.
