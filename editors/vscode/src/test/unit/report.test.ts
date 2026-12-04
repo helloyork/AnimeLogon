@@ -142,6 +142,7 @@ test("a check's result for the Projects view: accepted, with warnings, or what i
     resultSummary({ ok: false, items: [{ kind: 'plugin', diagnostics: [{ severity: 'error', message: 'a' }, { severity: 'error', message: 'b' }] }] }),
     '2 errors',
   );
+  assert.equal(resultSummary({ ok: false, items: [] }), 'refused');
 });
 
 test("a plugin's problem without a file goes on plugin.xml, and one on its theme's file on that file", () => {

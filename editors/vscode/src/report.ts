@@ -173,6 +173,6 @@ export function countProblems(report: AlcReport): string {
  */
 export function resultSummary(report: AlcReport): string {
   const problems = countProblems(report);
-  if (!report.ok) return problems;
+  if (!report.ok) return problems === 'no problems' ? 'refused' : problems;
   return problems === 'no problems' ? 'accepted' : `accepted, ${problems}`;
 }
