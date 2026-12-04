@@ -323,3 +323,6 @@ target_sources(animelogon_tests PRIVATE picture_setting_tests.cpp)
 # The settings app's side of it: how many pictures a theme may show, the page's small copy of one, an
 # export with or without them as the person answered, and a theme's preview shared without them.
 target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
+# Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
+# and refused where a component may not read them or writes one out.
+target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)

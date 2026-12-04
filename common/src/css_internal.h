@@ -3,6 +3,7 @@
 // css_properties.cpp holds the properties, css.cpp reads sheets, matches selectors and cascades.
 #pragma once
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,6 +44,11 @@ struct Context {
     Length parentFontSize = Length::Rem(1);
     const Style *parent = nullptr;
     bool svg = false;  // an SVG element: plain numbers are user units where lengths are taken
+    // Read at import (IsValue): a url() of one expression, url(kPlaceholder), is taken as it will be
+    // once filled in. Computed, it never is.
+    bool import = false;
+    // The pictures from data a url() may name, computed (Sources::pictures); none at import.
+    const std::set<std::wstring> *pictures = nullptr;
 };
 
 // A cursor over one value's tokens (a declaration's value, or a function's arguments).

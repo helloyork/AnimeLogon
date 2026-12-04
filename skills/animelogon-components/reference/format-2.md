@@ -643,6 +643,21 @@ The cover and the account picture are at most 512 pixels on their longer side. T
 </style>
 ```
 
+A picture from data can also be a CSS background image, written `url({Media.cover})` in an element's `style`:
+
+```svelte
+<div class="art" style="--art: url({Media.cover or 'assets/note.svg'})"></div>
+
+<style>
+  .art { width: 6em; height: 6em; border-radius: 0.5em; background: var(--art) center / cover; }
+</style>
+```
+
+- `url()` holds one expression, which gives the picture. It needs the same permissions as an `<img>`: reading `Media.cover`, for example, needs `<media allow="cover">`.
+- Write it in `background` or `background-image` directly, or, as above, in a custom property that a rule of the sheet reads with `var()`.
+- Only an expression gives a picture from data. A value such as `url(media.cover#…)` written out in the sheet, in a `style` or in a custom property, or an expression joined with other text inside `url()`, is refused at import.
+- When the expression is `nil`, the whole `style` does not apply, as with any other expression. Put the picture in a custom property of its own and the element's other styles in the sheet, and without a picture the element only has no background; or give a picture in its place with `or`, as above.
+
 <a id="graphics-animated"></a>
 
 ### Animated images and Lottie animations
@@ -1348,7 +1363,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
-| `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
+| `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src` or a CSS background image's `url()`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
 
 A `<picture>` keeps the id of the picture AnimeLogon keeps for it: the settings app decodes the file the person chooses (its first frame, turned upright by its EXIF orientation, its transparency kept, its longer side at most 2048 pixels) and the lock screen draws those pixels. Neither your markup nor your scripts ever see the picture itself, only the string; a `<fetch>` may not name a `<picture>`. While none is chosen it is `nil` on the lock screen, at startup, in the lock-screen preview and on the theme library's pictures; the component library and the preview on the theme page show a sample picture there (a sky over hills, drawn by AnimeLogon), so that the component can be seen and placed before a picture is chosen. Write `{#if Settings.photo}` around what needs one.
 
@@ -1794,7 +1809,7 @@ What plays, from Windows' media controls in the session of the person who locked
 | `positionText`, `durationText` | Where it is and how long it is as `m:ss` or `h:mm:ss`. |
 | `glyph` | A solid play or pause icon character. |
 | `status` | Words saying it is playing, paused or not playing. |
-| `cover` | The cover, for an `<img>`'s `src`, while its app gives one. |
+| `cover` | The cover, for an `<img>`'s `src` or a CSS background image's `url()`, while its app gives one. |
 
 <a id="runtime-data-session"></a>
 
@@ -1804,7 +1819,7 @@ What plays, from Windows' media controls in the session of the person who locked
 |---|---|
 | `Session.state` | `locked`: a signed-in person has locked the computer; `startup`: the sign-in screen at startup, nobody signed in. |
 | `Session.user` | The account name of the person who locked the computer, while `locked`. |
-| `User.picture` | That person's account picture, for an `<img>`'s `src`. Needs `<user allow="picture">`. |
+| `User.picture` | That person's account picture, for an `<img>`'s `src` or a CSS background image's `url()`. Needs `<user allow="picture">`. |
 
 <a id="runtime-data-system"></a>
 
@@ -2320,7 +2335,7 @@ Outside `<var>`, a `<fetch>`'s `id` is not a name: the markup cannot read `news`
 | `xml` | What `xml.decode` gives; see [Decoding text](#network-decode). |
 | `rss` | `{title, link, items}`, each item `{title, link, date, summary, image}`, summaries cut to 300 characters. |
 | `ics` | `{name, events}`, each event `{summary, location, start, finish, allDay}`, recurring events expanded. |
-| `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src`. |
+| `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src` or a CSS background image's `url()`. |
 
 - `<header name="…" value="…"/>` children send headers, at most 8. Headers AnimeLogon sends itself, such as `Host`, `Content-Length` and `Connection`, are refused.
 - A component has at most 16 `<fetch>`es, those in `<var>` among them.
