@@ -229,12 +229,12 @@
         },
         {
           "command": "animelogon.check",
-          "when": "view == animelogon.projects && viewItem =~ /^animelogon.(component|theme|plugin)$/",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
           "group": "inline@2"
         },
         {
           "command": "animelogon.pack",
-          "when": "view == animelogon.projects && viewItem =~ /^animelogon.(component|theme|plugin)$/",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
           "group": "inline@3"
         },
         {
@@ -249,17 +249,17 @@
         },
         {
           "command": "animelogon.check",
-          "when": "view == animelogon.projects && viewItem =~ /^animelogon.(component|theme|plugin)$/",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
           "group": "animelogon@3"
         },
         {
           "command": "animelogon.pack",
-          "when": "view == animelogon.projects && viewItem =~ /^animelogon.(component|theme|plugin)$/",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
           "group": "animelogon@4"
         },
         {
           "command": "animelogon.app",
-          "when": "view == animelogon.projects && viewItem =~ /^animelogon.(component|theme)$/",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme)$/",
           "group": "animelogon@5"
         },
         {
