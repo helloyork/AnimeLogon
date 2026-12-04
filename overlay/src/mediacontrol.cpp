@@ -18,8 +18,11 @@ uint64_t NowTicks() {
 
 void MediaControl::Do(const std::wstring &words, const al::alc::MediaAction &action) {
     std::lock_guard<std::mutex> hold(lock_);
-    expect_ = mediaexpect::After(action, shown_, live_, NowTicks());
-    const std::string bytes = al::ToUtf8(words);
+    // A play/pause press goes as what it meant of what is shown (mediaexpect::Intent).
+    const al::alc::MediaAction meant = mediaexpect::Intent(action, shown_);
+    expect_ = mediaexpect::After(meant, shown_, live_, NowTicks());
+    const wchar_t *intent = mediaexpect::Words(meant);
+    const std::string bytes = al::ToUtf8(intent && meant.what != action.what ? std::wstring(intent) : words);
     if (bytes.size() > al::live::kMaxActionBytes) return;
     // A place dragged to is sent once the drag rests; anything else at once.
     if (action.what == al::alc::MediaAction::What::Progress && !action.relative) {

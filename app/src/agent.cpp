@@ -9,6 +9,7 @@
 #include <mutex>
 #include <thread>
 #include <atomic>
+#include <vector>
 
 #pragma warning(push)
 #pragma warning(disable : 4265 4946 5205)
@@ -516,25 +517,43 @@ int RunAgent() {
                 sessionSent = false;
             }
         }
-        // Until the next tick, what the lock screen asks: carried out, then what plays is read again
+        // Until the next tick, what the lock screen asks: everything it has asked by now, carried out in
+        // order -- but a play or pause a later one makes moot (alc::MediaActionsToCarry), so presses
+        // faster than the app answers end where the last one left it -- then what plays is read again
         // at once, so the lock screen shows what it did.
         for (DWORD waited = 0; waited < kTickMs; waited += kListenMs) {
-            const std::wstring asked = pipe.Take();
-            alc::MediaAction action;
-            if (asked.empty() || !alc::ParseMediaAction(asked, &action)) {
-                if (!asked.empty()) ALOG(L"agent: the service passed down something that is not an action -- left");
+            std::vector<std::wstring> words;
+            std::vector<alc::MediaAction> actions;
+            for (std::wstring asked = pipe.Take(); !asked.empty(); asked = pipe.Take()) {
+                alc::MediaAction action;
+                if (!alc::ParseMediaAction(asked, &action)) {
+                    ALOG(L"agent: the service passed down something that is not an action -- left");
+                    continue;
+                }
+                words.push_back(asked);
+                actions.push_back(action);
+            }
+            if (actions.empty()) {
                 Sleep(kListenMs);
                 continue;
             }
-            bool done = false;
-            try {
-                if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                done = Carry(manager, action);
-            } catch (const winrt::hresult_error &e) {
-                ALOG(L"agent: %s could not be carried out (0x%08X)", asked.c_str(), (unsigned)e.code());
-                manager = nullptr;
+            const std::vector<size_t> carried = alc::MediaActionsToCarry(actions);
+            for (size_t i = 0, upto = 0; i < actions.size(); ++i) {
+                if (upto >= carried.size() || carried[upto] != i) {
+                    ALOG(L"agent: the lock screen asked for %s -- a later press asks otherwise, so it is passed over", words[i].c_str());
+                    continue;
+                }
+                ++upto;
+                bool done = false;
+                try {
+                    if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                    done = Carry(manager, actions[i]);
+                } catch (const winrt::hresult_error &e) {
+                    ALOG(L"agent: %s could not be carried out (0x%08X)", words[i].c_str(), (unsigned)e.code());
+                    manager = nullptr;
+                }
+                ALOG(L"agent: the lock screen asked for %s -- %s", words[i].c_str(), done ? L"done" : L"nothing plays that takes it");
             }
-            ALOG(L"agent: the lock screen asked for %s -- %s", asked.c_str(), done ? L"done" : L"nothing plays that takes it");
             break;
         }
     }

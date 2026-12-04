@@ -89,3 +89,49 @@ TEST(MediaAskedIsShownUntilItAnswers) {
     stream.duration = 0.0;
     CHECK(!mediaexpect::After(Parsed(L"media.progress.set:10"), stream, stream, kT0).asked);
 }
+
+// Play/pause pressed again and again faster than what plays answers: each press goes as what it
+// meant of what is shown -- a pause, then a play, then a pause -- and what is shown stays the last
+// press's while the reports of the earlier ones come in, until one says it, or a few seconds pass.
+// The agent then carries out only the last of the plays and pauses still waiting.
+TEST(MediaPressedQuicklyEndsWhereTheLastPressLeftIt) {
+    const data::Media playing = Track(MediaState::Playing);
+    MediaAction meant = mediaexpect::Intent(Parsed(L"media.toggle"), playing);
+    CHECK(meant.what == MediaAction::What::Pause && std::wstring(mediaexpect::Words(meant)) == L"media.pause");
+    const mediaexpect::Expect first = mediaexpect::After(meant, playing, playing, kT0 + kSecond);
+    data::Media shown = mediaexpect::Show(playing, first, kT0 + kSecond);
+    CHECK(shown.state == MediaState::Paused);
+    // Pressed again before the app answered: a play.
+    meant = mediaexpect::Intent(Parsed(L"media.toggle"), shown);
+    CHECK(meant.what == MediaAction::What::Play && std::wstring(mediaexpect::Words(meant)) == L"media.play");
+    const mediaexpect::Expect second = mediaexpect::After(meant, shown, playing, kT0 + kSecond + kSecond / 5);
+    // The first press's answer comes in, paused: still shown playing, as the last press asked.
+    data::Media paused = playing;
+    paused.state = MediaState::Paused;
+    paused.position = 51.0;
+    paused.at = kT0 + kSecond + kSecond / 2;
+    CHECK(mediaexpect::Show(paused, second, kT0 + kSecond + kSecond / 2).state == MediaState::Playing);
+    // The second's answer, playing: shown as reported.
+    data::Media again = playing;
+    again.position = 51.0;
+    again.at = kT0 + 2 * kSecond;
+    CHECK(mediaexpect::Same(mediaexpect::Show(again, second, kT0 + 2 * kSecond), again));
+    // A press the app never answers: the report again after a few seconds.
+    CHECK(mediaexpect::Same(mediaexpect::Show(paused, second, kT0 + 6 * kSecond), paused));
+    // Another track ends it at once.
+    data::Media other = paused;
+    other.title = L"Another";
+    CHECK(mediaexpect::Same(mediaexpect::Show(other, second, kT0 + 2 * kSecond), other));
+    // A toggle of nothing known stays a toggle.
+    CHECK(mediaexpect::Intent(Parsed(L"media.toggle"), data::Media{}).what == MediaAction::What::Toggle);
+    CHECK(mediaexpect::Words(Parsed(L"media.next")) == nullptr);
+
+    // Waiting together: pause, play, next, pause, toggle, toggle -- the two plays and pauses before the
+    // last are moot; skips and toggles are all carried out.
+    std::vector<MediaAction> asked;
+    for (const wchar_t *w : {L"media.pause", L"media.play", L"media.next", L"media.pause", L"media.toggle", L"media.toggle"})
+        asked.push_back(Parsed(w));
+    CHECK(alc::MediaActionsToCarry(asked) == (std::vector<size_t>{2, 3, 4, 5}));
+    CHECK(alc::MediaActionsToCarry({Parsed(L"media.play")}) == std::vector<size_t>{0});
+    CHECK(alc::MediaActionsToCarry({}).empty());
+}

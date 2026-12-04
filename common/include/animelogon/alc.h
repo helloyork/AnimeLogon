@@ -720,6 +720,10 @@ struct MediaAction {
     bool relative = false;  // Progress: a step rather than a place
 };
 bool ParseMediaAction(const std::wstring &action, MediaAction *out);
+// Of media actions asked one after another and not yet carried out, which to carry out, by index:
+// all of them, but a play or pause that a later play or pause makes moot. A toggle is kept: two of
+// them undo each other only if both are carried out.
+std::vector<size_t> MediaActionsToCarry(const std::vector<MediaAction> &asked);
 // Where a seek or progress action takes playback that is at `position` seconds of a track
 // `duration` seconds long (0: not known), in seconds; -1 when it moves nothing: another action, or
 // a progress action on a track of no known length.

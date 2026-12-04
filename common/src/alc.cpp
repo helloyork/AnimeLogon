@@ -255,6 +255,18 @@ bool ParseMediaAction(const std::wstring &action, MediaAction *out) {
     return ok;
 }
 
+std::vector<size_t> MediaActionsToCarry(const std::vector<MediaAction> &asked) {
+    using What = MediaAction::What;
+    auto state = [](const MediaAction &a) { return a.what == What::Play || a.what == What::Pause; };
+    std::vector<size_t> carried;
+    for (size_t i = 0; i < asked.size(); ++i) {
+        bool moot = false;
+        for (size_t j = i + 1; state(asked[i]) && j < asked.size() && !moot; ++j) moot = state(asked[j]);
+        if (!moot) carried.push_back(i);
+    }
+    return carried;
+}
+
 double SeekTo(const MediaAction &a, double position, double duration) {
     position = std::max(0.0, position);
     double to = -1.0;
