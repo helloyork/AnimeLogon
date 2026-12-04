@@ -226,10 +226,14 @@ chosen.
   while the display is dark, the person's performance settings hold the wallpaper still, or nobody
   looks at the settings app's preview. Half a second later the page is frozen: nothing in it runs,
   not its timers, sound or video, until it is shown again and goes on from where it stopped.
-- `window.wallpaperRegisterAudioListener(callback)`: 128 levels from 0 to 1, the first 64 the left
-  channel, of what the lock screen plays, about thirty times a second; in the settings app's previews,
-  of what the computer plays. As in Wallpaper Engine the callback keeps coming while nothing plays,
-  with zeros; so it does while the wallpaper's still is drawn, which hears nothing.
+- `window.wallpaperRegisterAudioListener(callback)`: 128 levels, the first 64 the left channel and
+  the rest the right, of what the lock screen plays, every 31 ms; in the settings app's previews, of
+  what the computer plays. They are made as Wallpaper Engine makes them, measured against it: each
+  level as loud as the sound is at that moment, nothing carried over from the call before, twice as
+  high for a sound twice as loud, and exactly 0 in silence. Like Wallpaper Engine's they are not held
+  under 1: the bass reads about 0.5 for a tone at -12 dBFS, the treble over 10 for the same tone, and
+  nothing above about 15 kHz is heard. As in Wallpaper Engine the callback keeps coming while nothing
+  plays, with zeros; so it does while the wallpaper's still is drawn, which hears nothing.
 - Wallpaper Engine's media listeners, on the lock screen and in its preview in the settings app while
   **Settings › Media** is on: the status listener is told `{ enabled: true }`, then the properties
   (title, artist, album), the thumbnail (the cover as a PNG `data:` URL, at most 256 pixels a side,

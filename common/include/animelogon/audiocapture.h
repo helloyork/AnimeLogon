@@ -44,6 +44,10 @@ public:
     // The latest samples, oldest first -- as many as spectrum::Analyzer takes at the device's rate
     // -- and that rate. False until the device is open.
     bool Latest(std::vector<float> *samples, float *rate);
+    // The latest `count` samples of the left and the right channel apart (a mono device's one channel
+    // is both), oldest first, and their rate: what a web wallpaper's page hears (webhost.h Hearing).
+    // False until the device is open.
+    bool Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate);
 
 private:
     struct Shared;

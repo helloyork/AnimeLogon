@@ -158,18 +158,27 @@ private:
     bool closingStored_ = false;
 };
 
-// What a page's audio listener is given of a sound heard (Host::Spectrum): one channel's bands,
-// followed as the lock screen's spectra follow theirs, in both halves of the kSpectrumBands levels.
-// The logon screen gives it what the lock screen hears, the settings app's previews what this
-// computer plays, so that a page moves alike in both.
+// What a page's audio listener is given of a sound heard (Host::Spectrum), made as Wallpaper Engine
+// makes it, measured against Wallpaper Engine itself (hearing.inc): the left channel's 64 levels, then
+// the right's, from the latest kHearingSamples samples of each, transformed with no window; each level
+// the largest of the bins it answers to, times their weights; linear in amplitude -- half as loud,
+// half the level -- and well above 1 in the treble, where Wallpaper Engine's are too; nothing smoothed
+// from one call to the next; and about 32 times a second. The components' spectra and the scenes hear
+// the same sound their own way (spectrum.h). The logon screen gives it what the lock screen hears, the
+// settings app's previews what this computer plays, so that a page moves alike in both.
+constexpr size_t kHearingSamples = 2048;
 class Hearing {
 public:
-    // Follows `frame`; true, with the levels in `levels` (kSpectrumBands of them), when they are to be
-    // given now: at most about thirty times a second, as Wallpaper Engine calls a page's listener.
-    bool Hear(const spectrum::Frame &frame, unsigned long long now, float *levels);
+    // The levels of `left` and `right`, each the latest `count` samples at `rate` Hz, oldest first
+    // (fewer than kHearingSamples are read with silence before them); true, with them in `levels`
+    // (kSpectrumBands), when they are to be given now: at most every 31 ms, as Wallpaper Engine gives
+    // them.
+    bool Hear(const float *left, const float *right, size_t count, float rate, unsigned long long now, float *levels);
+    // One channel's 64 levels.
+    void Levels(const float *samples, size_t count, float rate, float *levels);
 
 private:
-    spectrum::Bands bands_;
+    std::vector<float> re_, im_;
     unsigned long long givenAt_ = 0;
     bool given_ = false;
 };

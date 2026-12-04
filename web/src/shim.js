@@ -125,9 +125,9 @@
     try { if (l && typeof l[name] === 'function') l[name](value); } catch (e) { console.error(e); }
   }
 
-  // Wallpaper Engine's audio listener: 128 levels between 0 and 1, the first 64 the left channel,
-  // about thirty times a second and zeros when nothing is heard (web.exe's Tend). The first one
-  // tells AnimeLogon to listen to what plays.
+  // Wallpaper Engine's audio listener: 128 levels, the first 64 the left channel and the rest the
+  // right, made as Wallpaper Engine makes them (webhost.h Hearing), every 31 ms and zeros when
+  // nothing is heard (web.exe's Tend). The first one tells AnimeLogon to listen to what plays.
   window.wallpaperRegisterAudioListener = function (callback) {
     if (typeof callback !== 'function') return;
     if (!audioListeners.length) say(token + 'listens');

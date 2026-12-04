@@ -371,8 +371,8 @@ void Tend() {
     static LONG pointerSeen = 0, spectrumSeen = 0, paused = 0, fps = 0;
     static bool pressed = false;  // the left button, as the parent's pointer events have it
     static ULONGLONG spectrumAt = 0, givenAt = 0;
-    // How long the parent may give no levels before the page hears silence instead: well over its
-    // thirty times a second, so that silence never comes between two levels it gives.
+    // How long the parent may give no levels before the page hears silence instead: well over the
+    // 31 ms between two it gives, so that silence never comes between them.
     constexpr ULONGLONG kSilenceAfterMs = 250;
     const ULONGLONG now = GetTickCount64();
     if (now - beat >= 250) {
@@ -423,15 +423,15 @@ void Tend() {
                 break;
             }
         }
-        // The audio levels at most thirty times a second. Wallpaper Engine calls a page's audio
-        // listener that often whether anything plays or not, with zeros in silence, and pages count
+        // The audio levels at most every 31 ms. Wallpaper Engine calls a page's audio listener that
+        // often whether anything plays or not, with zeros in silence, and pages count
         // on it: one that was never called can take it for music playing and draw nothing until it
         // is. So where the parent gives no levels (the stills drawn at import and on the desktop) or
         // has stopped giving them a while (a preview no longer looked at), a listening page hears
         // silence.
         float levels[ipc::kSpectrumBands];
         bool give = false;
-        if (now - spectrumAt >= 33) {
+        if (now - spectrumAt >= 31) {
             if (ReadLocked(&g_block->spectrumSequence, &spectrumSeen,
                            [&] { std::copy(g_block->spectrum, g_block->spectrum + ipc::kSpectrumBands, levels); })) {
                 givenAt = now;
@@ -446,7 +446,8 @@ void Tend() {
             std::string js = "window.__animelogon_spectrum&&__animelogon_spectrum([";
             char number[24];
             for (uint32_t i = 0; i < ipc::kSpectrumBands; ++i) {
-                const float v = std::isfinite(levels[i]) ? std::clamp(levels[i], 0.f, 1.f) : 0.f;
+                // Not held under 1: Wallpaper Engine's go well above it in the treble (web::Hearing).
+                const float v = std::isfinite(levels[i]) ? std::max(levels[i], 0.f) : 0.f;
                 snprintf(number, sizeof(number), i ? ",%.4g" : "%.4g", v);
                 js += number;
             }

@@ -1645,7 +1645,11 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     if (!entry->failed) entry->web->SetPaused(false);
     // A page that listens to what plays hears what this computer plays, as the spectra in the
     // previews do and as the logon screen gives it what it hears.
-    if (!entry->failed && entry->web->Listens()) entry->web->Listen(spectra_.Heard());
+    if (!entry->failed && entry->web->Listens()) {
+        float rate = 0.0f;
+        if (!spectra_.Channels(web::kHearingSamples, &heardLeft_, &heardRight_, &rate)) heardLeft_.clear(), heardRight_.clear();
+        entry->web->Listen(heardLeft_.data(), heardRight_.data(), heardLeft_.size(), rate);
+    }
     // What plays, for its media listeners: in the lock-screen preview (`for=lock`) as the logon
     // screen tells it, while the settings' Media switch is on; not given in the theme page's.
     if (!entry->failed) {

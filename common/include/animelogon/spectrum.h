@@ -23,6 +23,9 @@ struct Frame {
     double seconds = 0.0;  // when the samples were taken, on a steady clock
 };
 
+// The discrete Fourier transform, in place, radix 2: `re` and `im` hold n values, n a power of two.
+void Transform(std::vector<float> &re, std::vector<float> &im);
+
 // Takes the spectrum of a stretch of mono samples, about 85 ms of them: long enough to tell the
 // lowest bass notes apart, short enough to follow a beat.
 class Analyzer {

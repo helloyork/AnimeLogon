@@ -72,9 +72,10 @@ public:
     bool Sounds(const std::wstring &id) const;
     size_t Audio(const std::wstring &id, float *out, size_t frames);
     // Whether a page listens to what plays (Wallpaper Engine's audio listener); then the levels of
-    // what is heard, at most about thirty times a second.
+    // what is heard, at most every 31 ms.
     bool Listens() const;
-    void Hear(const animelogon::spectrum::Frame &frame);
+    // What the lock screen hears, the latest `count` samples of each channel at `rate` (web::Hearing).
+    void Hear(const float *left, const float *right, size_t count, float rate);
     // What plays, for the pages' media listeners (web::Playing), given to each page and to those that
     // start later.
     void SetMedia(const std::string &json);

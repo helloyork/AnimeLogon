@@ -278,8 +278,9 @@ window.animelogon.setClickableRegions([{x: 0, y: 0, width: 80, height: 45}]);
 }
 
 // A page that listens to what plays hears what the preview is given (Listen) -- in the settings app,
-// what this computer plays -- one channel in both halves of its levels, and silence while it is given
-// nothing. The page is red until it hears anything, green for silence, blue for a sound.
+// what this computer plays -- the left channel in the first half of its levels and the right in the
+// second, and silence while it is given nothing. The page is red until it hears anything, green for
+// silence, blue for a sound on the left alone.
 TEST(WebPreviewPageHearsWhatItIsGiven) {
     if (!PreviewReady()) return;
     wchar_t temp[MAX_PATH]{};
@@ -288,9 +289,9 @@ TEST(WebPreviewPageHearsWhatItIsGiven) {
     CHECK(Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#f00}</style></head>
 <body><script>
 wallpaperRegisterAudioListener(function (levels) {
-  var silent = levels.every(function (v) { return v === 0; }), mirrored = true, loud = false;
-  for (var i = 0; i < 64; ++i) { mirrored = mirrored && levels[i] === levels[i + 64]; loud = loud || levels[i] > 0.1; }
-  document.body.style.background = levels.length !== 128 ? '#ff0' : silent ? '#0f0' : mirrored && loud ? '#00f' : '#f0f';
+  var silent = levels.every(function (v) { return v === 0; }), right = false, loud = false;
+  for (var i = 0; i < 64; ++i) { right = right || levels[i + 64] !== 0; loud = loud || levels[i] > 0.5; }
+  document.body.style.background = levels.length !== 128 ? '#ff0' : silent ? '#0f0' : loud && !right ? '#00f' : '#f0f';
 });
 </script></body></html>)"));
     std::wstring why;
@@ -312,11 +313,9 @@ wallpaperRegisterAudioListener(function (levels) {
     CHECK(Until(preview, 0, 255, 0, "silence"));
     CHECK(preview.Listens());
     // Given a sound as it goes on, frame after frame: the page hears it.
-    spectrum::Frame frame = spectrum::Sample();
-    auto play = [&] {
-        frame.seconds = GetTickCount64() / 1000.0;
-        preview.Listen(frame);
-    };
+    std::vector<float> left(2048), right(2048, 0.0f);
+    for (size_t i = 0; i < left.size(); ++i) left[i] = 0.25f * (float)std::sin(2.0 * 3.14159265358979 * 1000.0 * (double)i / 48000.0);
+    auto play = [&] { preview.Listen(left.data(), right.data(), left.size(), 48000.0f); };
     CHECK(Until(preview, 255, 0, 0, "the sound", play));
     // No longer given anything: silence again.
     CHECK(Until(preview, 0, 255, 0, "silence after it"));

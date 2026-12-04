@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -443,7 +444,9 @@ addEventListener('load', function () {
         }
         CHECK(heard >= 4800);
         CHECK(webs.Listens());
-        webs.Hear(spectrum::Sample());
+        std::vector<float> tone(web::kHearingSamples);
+        for (size_t i = 0; i < tone.size(); ++i) tone[i] = 0.25f * (float)std::sin(2.0 * 3.14159265358979323846 * 1000.0 * (double)i / 48000.0);
+        webs.Hear(tone.data(), tone.data(), tone.size(), 48000.0f);
 
         // No pointer until the settings let it have one; then a press goes to the page only if its
         // theme lets it take clicks (it declares no regions: all of it).

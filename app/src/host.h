@@ -411,6 +411,7 @@ private:
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};
+    std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
     std::vector<std::wstring> previewSpectra_;
     std::vector<animelogon::MonitorInfo> monitors_;
 

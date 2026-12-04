@@ -93,6 +93,12 @@ const spectrum::Frame &LiveSpectrum::Heard() {
     return heard_;
 }
 
+bool LiveSpectrum::Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate) {
+    asked_ = GetTickCount64();
+    if (!capture_.Listening()) capture_.Start();  // this person's default output
+    return capture_.Channels(count, left, right, rate);
+}
+
 void LiveSpectrum::Idle() {
     const ULONGLONG now = GetTickCount64();
     if (capture_.Listening() && now - asked_ > kListenMs) capture_.Stop();

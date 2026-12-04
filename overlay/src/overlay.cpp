@@ -1709,6 +1709,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     animelogon::spectrum::Frame heard;
     animelogon::spectrum::Sound sceneSound;
     std::vector<float> samples, ownSound;
+    std::vector<float> heardLeft, heardRight;  // what a web wallpaper's page hears, the channels apart
     bool readingTrack = false;  // said once in the log
     // The output device chosen in the settings while it is there, else the signed-in person's.
     const auto listenTo = [chosen = settings.audio.device] { return AudioSystem::ListeningDevice(chosen); };
@@ -2252,7 +2253,21 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             }
             if (componentsListen) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
-            if (webs.Listens()) webs.Hear(heard);
+            // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing); the
+            // sound track read in place of the device is one channel, heard on both sides.
+            if (webs.Listens()) {
+                float channelsRate = 0.0f;
+                if (own) {
+                    const size_t take = std::min(ownSound.size(), animelogon::web::kHearingSamples);
+                    heardLeft.assign(ownSound.end() - take, ownSound.end());
+                    heardRight = heardLeft;
+                    channelsRate = ownRate;
+                } else if (!device || !capture.Channels(animelogon::web::kHearingSamples, &heardLeft, &heardRight, &channelsRate)) {
+                    heardLeft.clear();
+                    heardRight.clear();
+                }
+                webs.Hear(heardLeft.data(), heardRight.data(), heardLeft.size(), channelsRate);
+            }
         }
 
         // Once its sound track plays, the video follows the track's clock instead.

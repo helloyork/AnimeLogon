@@ -26,7 +26,17 @@ constexpr float kPeakFall = 0.9f;
 // Changes smaller than this would not move a pixel on any display.
 constexpr float kStill = 0.002f;
 
-// In place, radix 2: `re` and `im` hold n values, n a power of two.
+// The bands' edges in Hz, given the frame: from low to high, both kept below half the sample
+// rate, and high above low.
+void Edges(const Frame &frame, const Shape &shape, float *low, float *high) {
+    const float nyquist = frame.binHz * (float)(frame.power.empty() ? 0 : frame.power.size() - 1);
+    *low = std::clamp(shape.low, 10.0f, std::max(10.0f, nyquist / 2.0f));
+    *high = std::clamp(shape.high, *low * 1.5f, std::max(*low * 1.5f, nyquist));
+}
+
+}  // namespace
+
+// spectrum.h
 void Transform(std::vector<float> &re, std::vector<float> &im) {
     const size_t n = re.size();
     for (size_t i = 1, j = 0; i < n; ++i) {
@@ -57,16 +67,6 @@ void Transform(std::vector<float> &re, std::vector<float> &im) {
         }
     }
 }
-
-// The bands' edges in Hz, given the frame: from low to high, both kept below half the sample
-// rate, and high above low.
-void Edges(const Frame &frame, const Shape &shape, float *low, float *high) {
-    const float nyquist = frame.binHz * (float)(frame.power.empty() ? 0 : frame.power.size() - 1);
-    *low = std::clamp(shape.low, 10.0f, std::max(10.0f, nyquist / 2.0f));
-    *high = std::clamp(shape.high, *low * 1.5f, std::max(*low * 1.5f, nyquist));
-}
-
-}  // namespace
 
 size_t Analyzer::SizeFor(float rate) {
     size_t n = 1024;

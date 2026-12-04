@@ -665,16 +665,45 @@ void Host::Discard() {
 int Host::Rate() const { return s_ ? s_->block->audioRate : 0; }
 bool Host::Listens() const { return s_ && s_->block->listens; }
 
-bool Hearing::Hear(const spectrum::Frame &frame, unsigned long long now, float *levels) {
-    spectrum::Shape shape;
-    shape.bands = (int)kSpectrumBands / 2;
-    bands_.Follow(frame, shape);
-    if (given_ && now - givenAt_ < 33) return false;
+namespace {
+
+struct Weight {
+    int bin;       // of a 2048-point transform at 48 kHz
+    float weight;  // for an amplitude of 1
+};
+const std::vector<Weight> kHeard[kSpectrumBands / 2] = {
+#include "hearing.inc"
+};
+
+}  // namespace
+
+void Hearing::Levels(const float *samples, size_t count, float rate, float *levels) {
+    constexpr size_t n = kHearingSamples;
+    re_.assign(n, 0.0f);
+    im_.assign(n, 0.0f);
+    const size_t take = std::min(count, n);
+    for (size_t i = 0; i < take; ++i) re_[n - take + i] = samples[count - take + i];
+    spectrum::Transform(re_, im_);
+    // A full-scale sine's bin reads 1. A device at another rate than 48 kHz has its bins elsewhere:
+    // each weight goes to the bin nearest its frequency.
+    const float amplitude = 2.0f / (float)n, rebin = rate > 0.0f ? 48000.0f / rate : 1.0f;
+    for (size_t b = 0; b < kSpectrumBands / 2; ++b) {
+        float level = 0.0f;
+        for (const Weight &w : kHeard[b]) {
+            const size_t k = (size_t)std::lround((float)w.bin * rebin);
+            if (k == 0 || k > n / 2) continue;
+            level = std::max(level, w.weight * std::sqrt(re_[k] * re_[k] + im_[k] * im_[k]) * amplitude);
+        }
+        levels[b] = level;
+    }
+}
+
+bool Hearing::Hear(const float *left, const float *right, size_t count, float rate, unsigned long long now, float *levels) {
+    if (given_ && now - givenAt_ < 31) return false;
     given_ = true;
     givenAt_ = now;
-    // What is heard is one channel: both of the page's halves get it.
-    const std::vector<float> &l = bands_.levels();
-    for (size_t i = 0; i < kSpectrumBands / 2; ++i) levels[i] = levels[i + kSpectrumBands / 2] = i < l.size() ? l[i] : 0.0f;
+    Levels(left, count, rate, levels);
+    Levels(right, count, rate, levels + kSpectrumBands / 2);
     return true;
 }
 

@@ -204,33 +204,57 @@ TEST(WebExeWarmsItsRuntimeAndEnds) {
     CloseHandle(job);
 }
 
-// What a page hears of a sound, on the logon screen and in the settings app's previews alike: one
-// channel's bands in both halves of its levels, rising as a spectrum's bands rise, given at most about
-// thirty times a second.
-TEST(WebPageHearsOneChannelInBothHalvesAtMostThirtyTimesASecond) {
-    web::Hearing hearing;
+// A sine of `hz` at `db` decibels below full scale, `count` samples at `rate`.
+std::vector<float> Tone(float hz, float db, size_t count, float rate) {
+    std::vector<float> out(count);
+    const double amplitude = std::pow(10.0, db / 20.0);
+    for (size_t i = 0; i < count; ++i) out[i] = (float)(amplitude * std::sin(2.0 * 3.14159265358979323846 * hz * (double)i / rate));
+    return out;
+}
+
+// What a page hears of a sound, on the logon screen and in the settings app's previews alike, as
+// Wallpaper Engine gives it: the left channel's 64 levels then the right's, each as loud as the sound
+// is now with nothing carried over, and given at most every 31 ms.
+TEST(WebPageHearsEachChannelAsWallpaperEngineGivesIt) {
+    constexpr size_t half = web::kSpectrumBands / 2;
     float levels[web::kSpectrumBands];
-    spectrum::Frame frame = spectrum::Sample();
-    // The first frame starts the bands: nothing has risen yet, and that is given at once.
-    frame.seconds = 10.0;
-    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
-    CHECK(hearing.Hear(frame, 1000, levels));
-    CHECK(std::all_of(levels, levels + web::kSpectrumBands, [](float v) { return v >= 0.0f && v < 0.05f; }));
-    // Followed but not given within 33 ms of the last given.
-    frame.seconds = 10.02;
-    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
-    CHECK(!hearing.Hear(frame, 1032, levels));
-    CHECK(levels[0] == -1.0f);
-    // Given after: risen toward the sound, the right half as the left.
-    frame.seconds = 10.2;
-    CHECK(hearing.Hear(frame, 1033, levels));
-    bool risen = false, mirrored = true, inRange = true;
-    for (size_t i = 0; i < web::kSpectrumBands / 2; ++i) {
-        risen = risen || levels[i] > 0.1f;
-        mirrored = mirrored && levels[i] == levels[i + web::kSpectrumBands / 2];
-        inRange = inRange && levels[i] >= 0.0f && levels[i] <= 1.0f;
+    const std::vector<float> silence(web::kHearingSamples, 0.0f);
+    // A tone the test played Wallpaper Engine, at -12 dBFS: the level it lit most, and how much. The
+    // same tone here lights the same level about as much -- the table reads songs as loud as
+    // Wallpaper Engine does, which puts single tones a little above it.
+    struct Measured { float hz; size_t band; float level; };
+    for (const Measured m : {Measured{93.75f, 3, 0.608f}, Measured{1000.0f, 32, 1.312f}, Measured{2000.0f, 38, 2.912f},
+                             Measured{8000.0f, 54, 10.046f}, Measured{13000.0f, 62, 11.859f}}) {
+        web::Hearing hearing;
+        const std::vector<float> tone = Tone(m.hz, -12.0f, 48000, 48000.0f);
+        CHECK(hearing.Hear(tone.data(), silence.data(), web::kHearingSamples, 48000.0f, 1000, levels));
+        const size_t loudest = (size_t)(std::max_element(levels, levels + half) - levels);
+        std::printf("  %.0f Hz: level %zu %.3f, Wallpaper Engine's %zu %.3f\n", m.hz, loudest, levels[loudest], m.band, m.level);
+        CHECK(loudest == m.band);
+        CHECK(levels[loudest] > m.level * 0.8f && levels[loudest] < m.level * 1.25f);
+        // Only the left channel played: the right half hears nothing.
+        CHECK(std::all_of(levels + half, levels + web::kSpectrumBands, [](float v) { return v == 0.0f; }));
     }
-    CHECK(risen && mirrored && inRange);
+    // As loud as the sound: half the amplitude, half the level, and the right channel on its own.
+    web::Hearing hearing;
+    const std::vector<float> loud = Tone(1000.0f, -12.0f, 4800, 48000.0f), quiet = Tone(1000.0f, -18.0206f, 4800, 48000.0f);
+    CHECK(hearing.Hear(loud.data(), quiet.data(), loud.size(), 48000.0f, 1000, levels));
+    CHECK(std::fabs(levels[half + 32] * 2.0f - levels[32]) < levels[32] * 0.001f);
+    // Silence is nothing at all, at once: no level falls slowly from what it was.
+    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
+    CHECK(!hearing.Hear(silence.data(), silence.data(), silence.size(), 48000.0f, 1030, levels));
+    CHECK(levels[0] == -1.0f);
+    CHECK(hearing.Hear(silence.data(), silence.data(), silence.size(), 48000.0f, 1031, levels));
+    CHECK(std::all_of(levels, levels + web::kSpectrumBands, [](float v) { return v == 0.0f; }));
+    // Nothing to hear at all -- no device -- is silence too.
+    std::fill(levels, levels + web::kSpectrumBands, -1.0f);
+    CHECK(hearing.Hear(nullptr, nullptr, 0, 0.0f, 1062, levels));
+    CHECK(std::all_of(levels, levels + web::kSpectrumBands, [](float v) { return v == 0.0f; }));
+    // A device at 44.1 kHz: a tone lights the level it would at 48 kHz.
+    const std::vector<float> cd = Tone(2000.0f, -12.0f, 4410, 44100.0f);
+    CHECK(hearing.Hear(cd.data(), cd.data(), cd.size(), 44100.0f, 1100, levels));
+    CHECK(std::max_element(levels, levels + half) - levels == 38);
+    CHECK(levels[38] > 2.912f * 0.8f && levels[38] < 2.912f * 1.25f && levels[half + 38] == levels[38]);
 }
 
 // The sound ring as the parent reads it, whatever web.exe says it has written: web.exe runs pages,
@@ -397,9 +421,10 @@ addEventListener('load', function () {
 }
 
 // A page that listens to what plays hears silence when the parent gives no levels, as Wallpaper
-// Engine gives it about thirty times a second while nothing plays; the levels the parent gives come
-// with no silence between them, and once it stops giving them the page hears silence again. The page
-// is red until it hears anything, green for silence, blue for the parent's levels.
+// Engine gives it every 31 ms while nothing plays; the levels the parent gives come with no silence
+// between them, as they were given -- above 1 too, as Wallpaper Engine's treble is -- and once it
+// stops giving them the page hears silence again. The page is red until it hears anything, green for
+// silence, blue for the parent's levels.
 TEST(WebWallpaperHearsSilenceWhenItsParentGivesNoLevels) {
     ComPtr<ID3D11Device> device;
     if (!SandboxReady(&device)) return;
@@ -408,7 +433,7 @@ TEST(WebWallpaperHearsSilenceWhenItsParentGivesNoLevels) {
 <body><script>
 wallpaperRegisterAudioListener(function (levels) {
   var silent = levels.length === 128 && levels.every(function (v) { return v === 0; });
-  var given = levels.length === 128 && levels.every(function (v) { return v > 0.4 && v < 0.6; });
+  var given = levels.length === 128 && levels.every(function (v, i) { return i < 64 ? v === 0.5 : v === 7.25; });
   document.body.style.background = silent ? '#0f0' : given ? '#00f' : '#ff0';
 });
 </script></body></html>)");
@@ -427,7 +452,8 @@ wallpaperRegisterAudioListener(function (levels) {
     CHECK(host.Listens());
     // Levels given every 20 ms: the page has them, and for a second no silence comes between them.
     float levels[web::kSpectrumBands];
-    std::fill(levels, levels + web::kSpectrumBands, 0.5f);
+    std::fill(levels, levels + web::kSpectrumBands / 2, 0.5f);
+    std::fill(levels + web::kSpectrumBands / 2, levels + web::kSpectrumBands, 7.25f);
     ULONGLONG givenAt = 0;
     auto give = [&] {
         if (GetTickCount64() - givenAt < 20) return;

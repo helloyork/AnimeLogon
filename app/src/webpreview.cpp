@@ -162,9 +162,9 @@ void WebPreview::SetPaused(bool paused) {
     if (paused) Quiet();
 }
 
-void WebPreview::Listen(const spectrum::Frame &frame) {
+void WebPreview::Listen(const float *left, const float *right, size_t count, float rate) {
     float levels[web::kSpectrumBands];
-    if (Listens() && hearing_.Hear(frame, GetTickCount64(), levels)) host_->Spectrum(levels);
+    if (Listens() && hearing_.Hear(left, right, count, rate, GetTickCount64(), levels)) host_->Spectrum(levels);
 }
 
 bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &document, const ws::Values &values, int width,

@@ -34,9 +34,12 @@ public:
                size_t panel, UINT width, UINT height, const animelogon::data::Snapshot &data,
                animelogon::Picture *out, RECT *where);
 
-    // What this computer plays now, for a web wallpaper's page that listens (webpreview.h): asking
-    // for it keeps the default output listened to, as asking for a frame does. Silence until it opens.
+    // What this computer plays now, as the spectra hear it: asking for it keeps the default output
+    // listened to, as asking for a frame does. Silence until it opens.
     const animelogon::spectrum::Frame &Heard();
+    // The same sound's latest `count` samples, the left and the right channel apart, and their rate,
+    // for a web wallpaper's page (web::Hearing). False until the output is open: silence.
+    bool Channels(size_t count, std::vector<float> *left, std::vector<float> *right, float *rate);
 
     // Stops listening once no frame has been asked for in a while, and lets go of panels no longer
     // drawn. Called every half second or so.

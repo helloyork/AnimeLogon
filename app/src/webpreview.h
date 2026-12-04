@@ -62,10 +62,11 @@ public:
     // logon screen would play it); 0 stops it. False, saying why, when there is no output to play on.
     bool Hear(float volume, std::wstring *why);
     // Whether the page listens to what plays (Wallpaper Engine's audio listener); then Listen gives it
-    // the levels of `frame`, what this computer plays (livespectrum.h), at most about thirty times a
-    // second, as the logon screen gives it what it hears. While it is given nothing it hears silence.
+    // the levels of what this computer plays (livespectrum.h), the latest `count` samples of each
+    // channel at `rate`, as the logon screen gives it what it hears (web::Hearing). While it is given
+    // nothing it hears silence.
     bool Listens() const;
-    void Listen(const animelogon::spectrum::Frame &frame);
+    void Listen(const float *left, const float *right, size_t count, float rate);
     // Paused while nobody looks at the preview, as the logon screen pauses a page on a dark display:
     // the page is told (Wallpaper Engine's setPaused), Chromium stops drawing it, and its sound stops.
     // Asked again while paused (the window's timer does), the page is frozen once it has been paused

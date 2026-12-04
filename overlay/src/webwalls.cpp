@@ -307,9 +307,9 @@ bool WebWalls::Listens() const {
     return std::any_of(runs_.begin(), runs_.end(), [](const Run &r) { return r.host && r.active && !r.failed && r.host->Listens(); });
 }
 
-void WebWalls::Hear(const spectrum::Frame &frame) {
+void WebWalls::Hear(const float *left, const float *right, size_t count, float rate) {
     float levels[web::kSpectrumBands];
-    if (!hearing_.Hear(frame, GetTickCount64(), levels)) return;
+    if (!hearing_.Hear(left, right, count, rate, GetTickCount64(), levels)) return;
     for (Run &r : runs_)
         if (r.host && r.active && !r.failed && r.host->Listens()) r.host->Spectrum(levels);
 }

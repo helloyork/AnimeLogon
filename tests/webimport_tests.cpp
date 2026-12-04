@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -726,16 +727,30 @@ TEST(WallpaperEnginesWebWallpapersShowMoveAndHear) {
         // first second, a frame every quarter of a second, half of them in a beat: how much one differs
         // from the one before, on average, is how much the page moves. A page that follows the sound
         // moves more in the music than in either silence (the first may still be its opening).
+        // The beat sounds like music, as loud as a loud moment of a song is to Wallpaper Engine (its
+        // levels then average about 0.18, half the bands lit): a bass note, a chord over four octaves
+        // and some noise, the same in both channels.
+        constexpr double kPi = 3.14159265358979323846;
+        auto beat = [&](double t) {
+            double v = 0.4 * std::sin(2.0 * kPi * 55.0 * t);
+            for (const double hz : {110.0, 220.0, 277.2, 329.6, 440.0, 554.4, 659.3, 880.0, 1318.5, 1760.0, 2637.0, 3520.0})
+                v += 0.05 * std::sin(2.0 * kPi * hz * t);
+            uint32_t h = (uint32_t)std::llround(t * 48000.0) * 2654435761u;
+            h ^= h >> 15;
+            h *= 2246822519u;
+            h ^= h >> 13;
+            return v + 0.0866 * ((double)h / 2147483648.0 - 1.0);
+        };
         web::Hearing hearing;
-        spectrum::Frame silence = spectrum::Sample();
-        std::fill(silence.power.begin(), silence.power.end(), 0.0f);
-        silence.sound = false;
         const ULONGLONG first = GetTickCount64();
+        std::vector<float> sound(web::kHearingSamples);
         auto play = [&](ULONGLONG now) {
-            spectrum::Frame f = (now - first) % 500 < 120 ? spectrum::Sample() : silence;
-            f.seconds = now / 1000.0;
+            for (size_t i = 0; i < sound.size(); ++i) {
+                const double t = (double)(now - first) / 1000.0 - (double)(sound.size() - 1 - i) / 48000.0;
+                sound[i] = t >= 0.0 && std::fmod(t, 0.5) < 0.12 ? (float)beat(t) : 0.0f;
+            }
             float levels[web::kSpectrumBands];
-            if (hearing.Hear(f, now, levels)) host.Spectrum(levels);
+            if (hearing.Hear(sound.data(), sound.data(), sound.size(), 48000.0f, now, levels)) host.Spectrum(levels);
         };
         std::vector<uint8_t> quiet, loud;
         double loudest = -1.0;
