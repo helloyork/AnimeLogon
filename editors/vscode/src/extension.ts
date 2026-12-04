@@ -2,13 +2,13 @@
 // installed AnimeLogon's checker through `alc check --json` whenever a project's file is opened or
 // saved, and alc's preview, screenshot, packing and app sandbox as commands. alc does all the
 // format work (it hands it to AnimeLogon's parser.exe); the extension only runs it and shows what
-// it says.
+// it says. alc is installed apart, by its PowerShell script; the extension offers to run it.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { parseDoctor, Status, statusOf } from './doctor';
 import { foldingRanges } from './folding';
-import { AlcProgram, commandLine, invocation, locateAlc } from './locate';
+import { AlcProgram, commandLine, installCommand, locateAlc, Mirror, powerShellArguments, readMirror } from './locate';
 import { findProject, Project, ProjectFs } from './project';
 import { AlcReport, countProblems, packReport, parseCheck, parsePack, Problem, problemsByFile } from './report';
 import { Exit, RunResult, runAlc } from './run';
@@ -29,6 +29,8 @@ const reported = new Map<string, Set<string>>();
 let warned = false;
 // The alc dev terminal of each project, by its root in lower case.
 const previews = new Map<string, vscode.Terminal>();
+// The terminals installing or updating alc: when one closes, alc is looked for again.
+const setups = new Set<vscode.Terminal>();
 
 // --- the disk -------------------------------------------------------------------------------------
 
@@ -68,26 +70,33 @@ const key = (root: string) => root.toLowerCase();
 
 // --- alc ------------------------------------------------------------------------------------------
 
-function alcFor(project: Project | undefined): AlcProgram | undefined {
+const settings = () => vscode.workspace.getConfiguration('animelogon');
+
+// Looked for each time: an alc installed while VS Code runs is used at once.
+function findAlc(): AlcProgram | undefined {
   return locateAlc({
-    setting: vscode.workspace.getConfiguration('animelogon').get<string>('alcPath', ''),
-    projectRoot: project?.root,
-    trusted: vscode.workspace.isTrusted,
-    extensionDir,
-    arch: process.arch,
+    setting: settings().get<string>('alcPath', ''),
+    localAppData: process.env.LOCALAPPDATA ?? '',
     pathVariable: process.env.PATH ?? process.env.Path ?? '',
     isFile,
   });
 }
 
-function noAlc(): string {
-  return 'The extension found no alc: none came with it, and there is none in the project or on the PATH. Set animelogon.alcPath, or install alc (npm i -g @animelogon/alc).';
+function mirror(): Mirror {
+  return readMirror(settings().get<string>('alcMirror', ''));
 }
 
+// What every alc the extension runs gets in its environment: the mirror it downloads from.
+function alcEnvironment(): Record<string, string> {
+  const m = mirror();
+  return m.url ? { ALC_MIRROR: m.url } : {};
+}
+
+const NO_ALC = 'alc is not installed: the extension runs it to check, preview and pack components.';
+
 async function run(program: AlcProgram, args: string[], cwd: string, timeoutMs: number): Promise<RunResult> {
-  const call = invocation(program.path, args, process.env.ComSpec || 'cmd.exe');
-  output.appendLine(`> ${commandLine(call)}`);
-  const result = await runAlc(program, args, cwd, timeoutMs);
+  output.appendLine(`> ${commandLine(program.path, args)}`);
+  const result = await runAlc(program, args, cwd, timeoutMs, alcEnvironment());
   if (result.failure) output.appendLine(`  ${result.failure}`);
   else output.appendLine(`  exit ${result.code}`);
   return result;
@@ -105,6 +114,69 @@ function firstLine(text: string): string {
 // What alc said when it did not do what it was asked, for a message.
 function whyNot(result: RunResult): string {
   return result.failure ?? (firstLine(result.stderr) || firstLine(result.stdout) || `alc ended with exit code ${result.code}`);
+}
+
+// --- installing and updating alc ------------------------------------------------------------------
+
+function powerShell(): string {
+  return path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+// Installs alc with its script, in a terminal that stays open at a prompt to show what it printed;
+// from the mirror when one is set, else from GitHub.
+async function installCommandRun(): Promise<void> {
+  const m = mirror();
+  if (m.problem) {
+    const picked = await vscode.window.showErrorMessage(`alc was not installed: ${m.problem}`, 'Open Settings');
+    if (picked) await vscode.commands.executeCommand('workbench.action.openSettings', 'animelogon.alcMirror');
+    return;
+  }
+  const command = installCommand(m.url);
+  output.appendLine(`> powershell ${command}`);
+  const terminal = vscode.window.createTerminal({
+    name: 'Install alc',
+    shellPath: powerShell(),
+    shellArgs: powerShellArguments(command),
+    iconPath: new vscode.ThemeIcon('cloud-download'),
+  });
+  setups.add(terminal);
+  terminal.show();
+}
+
+// `alc update` in a terminal, from the mirror when one is set.
+async function updateCommandRun(): Promise<void> {
+  const program = findAlc();
+  if (!program) return offerInstall(NO_ALC);
+  const m = mirror();
+  if (m.problem) {
+    const picked = await vscode.window.showErrorMessage(`alc was not updated: ${m.problem}`, 'Open Settings');
+    if (picked) await vscode.commands.executeCommand('workbench.action.openSettings', 'animelogon.alcMirror');
+    return;
+  }
+  output.appendLine(`> ${commandLine(program.path, ['update'])}`);
+  const terminal = vscode.window.createTerminal({
+    name: 'alc update',
+    shellPath: program.path,
+    shellArgs: ['update'],
+    env: alcEnvironment(),
+    iconPath: new vscode.ThemeIcon('cloud-download'),
+  });
+  setups.add(terminal);
+  terminal.show();
+}
+
+// A message that alc is missing, with the button that installs it. Not waited for: a notification
+// stays until it is closed.
+function offerInstall(words: string): void {
+  void vscode.window.showWarningMessage(words, 'Install alc').then((picked) => {
+    if (picked) void vscode.commands.executeCommand('animelogon.installAlc');
+  });
+}
+
+// After alc was installed or updated: the status bar and the open projects again.
+function lookAgain(): void {
+  void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri));
+  for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
 }
 
 // --- problems -------------------------------------------------------------------------------------
@@ -146,14 +218,15 @@ function show(project: Project, report: AlcReport): void {
   reported.set(key(project.root), now);
 }
 
-// alc could not check (no parser, not found, took too long): the problems shown stay as they were,
-// the status bar says why, and one notification in a session says so.
-async function couldNotCheck(project: Project, result: RunResult): Promise<void> {
+// alc could not check (not installed, no parser, took too long): the problems shown stay as they
+// were, the status bar says why, and one notification in a session says so.
+async function couldNotCheck(project: Project, result: RunResult, noAlc = false): Promise<void> {
   output.appendLine(`  alc could not check ${project.root}: ${whyNot(result)}`);
   if (result.stderr.trim()) output.appendLine(result.stderr.trimEnd());
   await refreshStatus(project);
   if (warned) return;
   warned = true;
+  if (noAlc) return offerInstall(NO_ALC);
   const notInstalled = status?.state === 'not-installed';
   const words =
     result.code === Exit.NoParser
@@ -171,19 +244,19 @@ async function couldNotCheck(project: Project, result: RunResult): Promise<void>
 async function check(root: string): Promise<void> {
   const project = findProject(root, projectFs);
   if (!project) return;
-  const program = alcFor(project);
-  if (!program) return couldNotCheck(project, { stdout: '', stderr: '', failure: noAlc() });
+  const program = findAlc();
+  if (!program) return couldNotCheck(project, { stdout: '', stderr: '', failure: NO_ALC }, true);
   const result = await run(program, ['check', '--json', project.root], project.root, 60_000);
   const report = parseCheck(result.stdout);
   if (!report) return couldNotCheck(project, result);
   show(project, report);
   output.appendLine(`  ${project.root}: ${countProblems(report)}`);
   vscode.window.setStatusBarMessage(`$(${report.ok ? 'check' : 'error'}) alc check ${path.basename(project.root)}: ${countProblems(report)}`, 5000);
-  if (status && status.state !== 'ok') void refreshStatus(project);
+  if (!status || status.state !== 'ok') void refreshStatus(project);
 }
 
 function requestCheck(doc: vscode.TextDocument): void {
-  if (doc.uri.scheme !== 'file' || !vscode.workspace.getConfiguration('animelogon').get<boolean>('checkOnSave', true)) return;
+  if (doc.uri.scheme !== 'file' || !settings().get<boolean>('checkOnSave', true)) return;
   const project = projectOf(doc.uri);
   if (project) scheduler.request(project.root);
 }
@@ -191,17 +264,17 @@ function requestCheck(doc: vscode.TextDocument): void {
 // --- the status bar -------------------------------------------------------------------------------
 
 async function refreshStatus(project?: Project): Promise<void> {
-  const program = alcFor(project);
+  const program = findAlc();
   const cwd = project?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionDir;
   if (!program) {
-    status = statusOf(undefined, noAlc());
+    status = statusOf(undefined, NO_ALC);
   } else {
-    const result = await runAlc(program, ['doctor', '--json'], cwd, 30_000);
-    const doctor = parseDoctor(result.stdout);
-    status = statusOf(doctor, result.failure ?? firstLine(result.stderr));
+    const result = await runAlc(program, ['doctor', '--json'], cwd, 30_000, alcEnvironment());
+    status = statusOf(parseDoctor(result.stdout), result.failure ?? firstLine(result.stderr));
   }
   statusItem.text = `$(${status.state === 'ok' ? 'check' : 'warning'}) ${status.text}`;
   statusItem.tooltip = status.tooltip;
+  statusItem.command = status.state === 'no-alc' ? 'animelogon.installAlc' : 'animelogon.doctor';
   updateStatusVisibility();
 }
 
@@ -251,9 +324,9 @@ async function projectFor(arg: unknown, need?: 'component'): Promise<Project | u
   return project;
 }
 
-function programFor(project: Project): AlcProgram | undefined {
-  const program = alcFor(project);
-  if (!program) void vscode.window.showErrorMessage(noAlc(), 'Open Settings').then((p) => p && vscode.commands.executeCommand('workbench.action.openSettings', 'animelogon.alcPath'));
+function programFor(): AlcProgram | undefined {
+  const program = findAlc();
+  if (!program) offerInstall(NO_ALC);
   return program;
 }
 
@@ -271,20 +344,20 @@ async function checkCommand(arg: unknown): Promise<void> {
 
 async function previewCommand(arg: unknown): Promise<void> {
   const project = await projectFor(arg, 'component');
-  const program = project && programFor(project);
+  const program = project && programFor();
   if (!project || !program) return;
   // One session a project: a session running is shown; a terminal whose session ended goes.
   const running = previews.get(key(project.root));
   if (running && running.exitStatus === undefined) return running.show();
   running?.dispose();
   // A terminal of its own, so that Ctrl+C ends the session as it does at a prompt.
-  const call = invocation(program.path, ['dev', project.root], process.env.ComSpec || 'cmd.exe');
-  output.appendLine(`> ${commandLine(call)}`);
+  output.appendLine(`> ${commandLine(program.path, ['dev', project.root])}`);
   const terminal = vscode.window.createTerminal({
     name: `alc dev: ${path.basename(project.root)}`,
-    shellPath: call.file,
-    shellArgs: call.verbatim ? call.args.join(' ') : call.args,
+    shellPath: program.path,
+    shellArgs: ['dev', project.root],
     cwd: project.root,
+    env: alcEnvironment(),
     iconPath: new vscode.ThemeIcon('open-preview'),
   });
   previews.set(key(project.root), terminal);
@@ -293,7 +366,7 @@ async function previewCommand(arg: unknown): Promise<void> {
 
 async function shotCommand(arg: unknown): Promise<void> {
   const project = await projectFor(arg, 'component');
-  const program = project && programFor(project);
+  const program = project && programFor();
   if (!project || !program) return;
   const out = path.join(project.root, '.alc', 'build', 'shot.png');
   const result = await vscode.window.withProgress(
@@ -306,7 +379,7 @@ async function shotCommand(arg: unknown): Promise<void> {
 
 async function packCommand(arg: unknown): Promise<void> {
   const project = await projectFor(arg);
-  const program = project && programFor(project);
+  const program = project && programFor();
   if (!project || !program) return;
   const result = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `alc pack: packing ${path.basename(project.root)}` },
@@ -332,7 +405,7 @@ async function packCommand(arg: unknown): Promise<void> {
 
 async function appCommand(arg: unknown): Promise<void> {
   const project = await projectFor(arg);
-  const program = project && programFor(project);
+  const program = project && programFor();
   if (!project || !program) return;
   const result = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `alc app: packing ${path.basename(project.root)} for the AnimeLogon app` },
@@ -344,12 +417,16 @@ async function appCommand(arg: unknown): Promise<void> {
 
 async function doctorCommand(arg: unknown): Promise<void> {
   const project = projectOf(arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document.uri);
-  const program = alcFor(project);
+  const program = findAlc();
   output.show(true);
   if (!program) {
-    output.appendLine(noAlc());
+    output.appendLine(`${NO_ALC} Install it with AnimeLogon: Install alc, or in PowerShell: ${installCommand(mirror().url)}`);
   } else {
-    output.appendLine(`alc: ${program.path} (${program.from === 'setting' ? 'animelogon.alcPath' : program.from === 'project' ? "the project's node_modules" : program.from === 'extension' ? 'came with the extension' : 'on the PATH'})`);
+    const from = { setting: 'animelogon.alcPath', installed: 'installed by its script', PATH: 'on the PATH' }[program.from];
+    output.appendLine(`alc: ${program.path} (${from})`);
+    const m = mirror();
+    if (m.url) output.appendLine(`mirror: ${m.url} (animelogon.alcMirror, given to alc as ALC_MIRROR)`);
+    if (m.problem) output.appendLine(`mirror: none used: ${m.problem}`);
     const cwd = project?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? extensionDir;
     const result = await run(program, ['doctor'], cwd, 30_000);
     if (result.stdout.trim()) output.appendLine(result.stdout.trimEnd());
@@ -360,7 +437,12 @@ async function doctorCommand(arg: unknown): Promise<void> {
 
 // --- activation -----------------------------------------------------------------------------------
 
-export function activate(context: vscode.ExtensionContext): void {
+/** What the extension gives other extensions and its integration test: the status bar's state. */
+export interface Api {
+  status(): Status | undefined;
+}
+
+export function activate(context: vscode.ExtensionContext): Api {
   extensionDir = context.extensionPath;
   output = vscode.window.createOutputChannel('AnimeLogon');
   problems = vscode.languages.createDiagnosticCollection('alc');
@@ -388,6 +470,8 @@ export function activate(context: vscode.ExtensionContext): void {
     command('animelogon.pack', packCommand),
     command('animelogon.app', appCommand),
     command('animelogon.doctor', doctorCommand),
+    command('animelogon.installAlc', installCommandRun),
+    command('animelogon.updateAlc', updateCommandRun),
     vscode.languages.registerFoldingRangeProvider(LANGUAGE, {
       provideFoldingRanges: (doc) =>
         foldingRanges(doc.getText()).map((f) => new vscode.FoldingRange(f.start, f.end, f.comment ? vscode.FoldingRangeKind.Comment : undefined)),
@@ -397,15 +481,16 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.onDidChangeActiveTextEditor(updateStatusVisibility),
     vscode.window.onDidCloseTerminal((t) => {
       for (const [root, terminal] of previews) if (terminal === t) previews.delete(root);
+      if (setups.delete(t)) lookAgain();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('animelogon.alcPath')) void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri));
+      if (e.affectsConfiguration('animelogon.alcPath') || e.affectsConfiguration('animelogon.alcMirror')) lookAgain();
     }),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri))),
   );
 
   for (const doc of vscode.workspace.textDocuments) requestCheck(doc);
   void refreshStatus(projectOf(vscode.window.activeTextEditor?.document.uri));
+  return { status: () => status };
 }
 
 export function deactivate(): void {

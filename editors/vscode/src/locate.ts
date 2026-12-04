@@ -1,17 +1,16 @@
-// Which alc the extension runs, and the command line it runs it with. Nothing here starts a program
-// or touches the disk itself (the caller says what is a file), so the unit tests run it with plain
-// Node.
+// Which alc the extension runs, the mirror alc downloads from, and the command that installs alc.
+// Nothing here starts a program or touches the disk itself (the caller says what is a file), so the
+// unit tests run it with plain Node.
 //
-// The alc used, in order:
+// alc is installed by its PowerShell script, into %LOCALAPPDATA%\Programs\alc\alc.exe and onto the
+// person's PATH, and updates itself (alc update). The alc used, in order:
 //   1. the setting animelogon.alcPath (user settings only: a workspace cannot name a program);
-//   2. the project's npm one (node_modules\.bin\alc.cmd in the project's folder or one above it),
-//      in a trusted workspace only. npm's alc.cmd runs Node, which runs the alc.exe of the package
-//      @animelogon/alc-win32-<arch> beside it; that alc.exe is run directly when it is there;
-//   3. the alc.exe that came with the extension (bin\alc.exe in a release's VSIX);
-//   4. alc on the PATH (alc.exe, or npm's global alc.cmd).
+//   2. %LOCALAPPDATA%\Programs\alc\alc.exe, where the script puts it: found even before VS Code
+//      sees the PATH the script changed;
+//   3. alc.exe on the PATH.
 import * as path from 'path';
 
-export type AlcSource = 'setting' | 'project' | 'extension' | 'PATH';
+export type AlcSource = 'setting' | 'installed' | 'PATH';
 
 export interface AlcProgram {
   path: string;
@@ -21,59 +20,30 @@ export interface AlcProgram {
 export interface LocateOptions {
   /** animelogon.alcPath, perhaps empty. */
   setting: string;
-  /** The project's root, when there is a project. */
-  projectRoot?: string;
-  /** Whether the workspace is trusted: an untrusted one's node_modules is never run. */
-  trusted: boolean;
-  /** The extension's own folder. */
-  extensionDir: string;
-  /** This computer's processor as Node names it: x64 or arm64. */
-  arch: string;
+  /** The LOCALAPPDATA environment variable. */
+  localAppData: string;
   /** The PATH environment variable. */
   pathVariable: string;
   isFile(absolute: string): boolean;
 }
 
+/** The folder install.ps1 puts alc.exe in, under %LOCALAPPDATA%. */
+export function installedAlc(localAppData: string): string | undefined {
+  return localAppData ? path.win32.join(localAppData, 'Programs', 'alc', 'alc.exe') : undefined;
+}
+
 export function locateAlc(o: LocateOptions): AlcProgram | undefined {
   const setting = o.setting.trim().replace(/^"(.*)"$/, '$1');
   if (setting) return { path: setting, from: 'setting' };
-
-  if (o.trusted && o.projectRoot) {
-    // An x64 alc runs on ARM64 too, emulated: its work is done by the parser, a native program.
-    const arches = o.arch === 'arm64' ? ['arm64', 'x64'] : [o.arch];
-    for (let dir = path.win32.normalize(o.projectRoot); ; ) {
-      const modules = path.win32.join(dir, 'node_modules');
-      const shim = path.win32.join(modules, '.bin', 'alc.cmd');
-      if (o.isFile(shim)) {
-        for (const arch of arches) {
-          const exe = path.win32.join(modules, '@animelogon', `alc-win32-${arch}`, 'alc.exe');
-          if (o.isFile(exe)) return { path: exe, from: 'project' };
-        }
-        return { path: shim, from: 'project' };
-      }
-      const parent = path.win32.dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  }
-
-  const bundled = path.win32.join(o.extensionDir, 'bin', 'alc.exe');
-  if (o.isFile(bundled)) return { path: bundled, from: 'extension' };
-
+  const installed = installedAlc(o.localAppData);
+  if (installed && o.isFile(installed)) return { path: installed, from: 'installed' };
   for (const entry of o.pathVariable.split(';')) {
     const dir = entry.trim().replace(/^"(.*)"$/, '$1');
     if (!dir) continue;
-    for (const name of ['alc.exe', 'alc.cmd']) {
-      const candidate = path.win32.join(dir, name);
-      if (o.isFile(candidate)) return { path: candidate, from: 'PATH' };
-    }
+    const candidate = path.win32.join(dir, 'alc.exe');
+    if (o.isFile(candidate)) return { path: candidate, from: 'PATH' };
   }
   return undefined;
-}
-
-/** Whether a program is a batch file, which only cmd.exe runs. */
-export function isBatch(program: string): boolean {
-  return /\.(cmd|bat)$/i.test(program);
 }
 
 /**
@@ -81,8 +51,8 @@ export function isBatch(program: string): boolean {
  * runtime): quoted when it holds a space, a tab or a quote, or is empty; a quote in it escaped,
  * and the backslashes before a quote or before the closing quote doubled.
  */
-export function quoteArgument(a: string, always = false): string {
-  if (!always && a !== '' && !/[\s"]/.test(a)) return a;
+export function quoteArgument(a: string): string {
+  if (a !== '' && !/[\s"]/.test(a)) return a;
   let out = '"';
   let slashes = 0;
   for (const c of a) {
@@ -96,35 +66,61 @@ export function quoteArgument(a: string, always = false): string {
   return out + '\\'.repeat(slashes * 2) + '"';
 }
 
-// The characters cmd.exe treats specially on a command line. Each is escaped with ^ so that cmd
-// passes it on as written; a quote too, so that cmd's own idea of what is quoted never matters.
-const cmdSpecial = /([()\][%!^"`<>&|;, *?])/g;
-
-function escapeForCmd(text: string, times: number): string {
-  for (let i = 0; i < times; ++i) text = text.replace(cmdSpecial, '^$1');
-  return text;
+/** A program and its arguments as one command line, for the log. */
+export function commandLine(program: string, args: string[]): string {
+  return [program, ...args].map(quoteArgument).join(' ');
 }
 
-/** How to start a program with arguments, without a shell between them. */
-export interface Invocation {
-  file: string;
-  args: string[];
-  /** For a batch file: the arguments are a command line for cmd.exe, passed as they are. */
-  verbatim: boolean;
+// --- the mirror and installing alc ------------------------------------------------------------------
+
+/** Where the files of the release alc-latest are on GitHub, alc's only official source. */
+export const OFFICIAL_BASE = 'https://github.com/helloyork/AnimeLogon/releases/download/alc-latest';
+
+export interface Mirror {
+  /** The mirror's base URL without a closing slash; undefined when no mirror is set. */
+  url?: string;
+  /** Why the setting is not a mirror alc can use. */
+  problem?: string;
 }
 
 /**
- * The invocation of `program` with `args`. A program is run directly. A batch file is run by
- * cmd.exe, `cmd /d /s /c "<line>"`, every argument quoted and every character cmd treats specially
- * escaped: twice, since an npm alc.cmd hands its arguments (%*) to cmd once more.
+ * animelogon.alcMirror read: empty for none, else an https:// base URL under which the files of the
+ * release alc-latest are found by the same names (install.ps1, alc-x64.exe, alc-arm64.exe,
+ * SHA256SUMS.txt). The URL is taken as the WHATWG URL parser writes it, without a closing slash.
  */
-export function invocation(program: string, args: string[], comspec = 'cmd.exe'): Invocation {
-  if (!isBatch(program)) return { file: program, args, verbatim: false };
-  const line = [escapeForCmd(program, 1), ...args.map((a) => escapeForCmd(quoteArgument(a, true), 2))].join(' ');
-  return { file: comspec, args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+export function readMirror(setting: string): Mirror {
+  const text = setting.trim();
+  if (!text) return {};
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return { problem: `animelogon.alcMirror is not a URL: ${text}` };
+  }
+  if (url.protocol !== 'https:') return { problem: `animelogon.alcMirror must be an https:// URL, not ${text}` };
+  if (url.search || url.hash) return { problem: `animelogon.alcMirror must be a base URL, without ? or #: ${text}` };
+  if (/["`]/.test(url.href)) return { problem: `animelogon.alcMirror holds a character it cannot: ${text}` };
+  return { url: url.href.replace(/\/+$/, '') };
 }
 
-/** The whole command line of an invocation, as Windows receives it. */
-export function commandLine(i: Invocation): string {
-  return [quoteArgument(i.file), ...(i.verbatim ? i.args : i.args.map((a) => quoteArgument(a)))].join(' ');
+/**
+ * A PowerShell single-quoted string holding `text` as it is. PowerShell takes the typographic
+ * single quotes (U+2018 to U+201B) for ' as well; each is doubled, as ' is.
+ */
+export function powerShellString(text: string): string {
+  return `'${text.replace(/['‘’‚‛]/g, (q) => q + q)}'`;
+}
+
+/** The PowerShell command that installs alc, from GitHub or from a mirror's base URL. */
+export function installCommand(mirror?: string): string {
+  if (!mirror) return `irm ${OFFICIAL_BASE}/install.ps1 | iex`;
+  return `$env:ALC_MIRROR = ${powerShellString(mirror)}; irm ${powerShellString(`${mirror}/install.ps1`)} | iex`;
+}
+
+/**
+ * powershell.exe's command line (after the program) for a terminal that runs `command` and stays
+ * open at a prompt, so that what it printed can be read. One string: VS Code passes it as it is.
+ */
+export function powerShellArguments(command: string): string {
+  return `-NoProfile -NoExit -Command ${quoteArgument(command)}`;
 }

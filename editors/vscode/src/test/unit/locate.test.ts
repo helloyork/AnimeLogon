@@ -1,50 +1,50 @@
-// Which alc is run, and the command line it is run with.
+// Which alc is run, the mirror, and the command that installs alc.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandLine, invocation, locateAlc, LocateOptions, quoteArgument } from '../../locate';
+import {
+  commandLine,
+  installCommand,
+  installedAlc,
+  locateAlc,
+  LocateOptions,
+  OFFICIAL_BASE,
+  powerShellArguments,
+  powerShellString,
+  quoteArgument,
+  readMirror,
+} from '../../locate';
+
+const localAppData = 'C:\\Users\\a\\AppData\\Local';
+const installed = 'C:\\Users\\a\\AppData\\Local\\Programs\\alc\\alc.exe';
+const onPath = 'D:\\tools\\alc.exe';
 
 function options(files: string[], more: Partial<LocateOptions> = {}): LocateOptions {
   const set = new Set(files.map((f) => f.toLowerCase()));
   return {
     setting: '',
-    projectRoot: 'D:\\w\\repo\\components\\clock',
-    trusted: true,
-    extensionDir: 'C:\\Users\\a\\.vscode\\extensions\\animelogon.animelogon-components-0.1.0-win32-x64',
-    arch: 'x64',
-    pathVariable: 'C:\\Windows\\System32;C:\\Users\\a\\AppData\\Roaming\\npm',
+    localAppData,
+    pathVariable: 'C:\\Windows\\System32;"D:\\tools";;C:\\Users\\a\\AppData\\Roaming\\npm',
     isFile: (p) => set.has(p.toLowerCase()),
     ...more,
   };
 }
 
-const bundled = 'C:\\Users\\a\\.vscode\\extensions\\animelogon.animelogon-components-0.1.0-win32-x64\\bin\\alc.exe';
-const shim = 'D:\\w\\repo\\node_modules\\.bin\\alc.cmd';
-const x64 = 'D:\\w\\repo\\node_modules\\@animelogon\\alc-win32-x64\\alc.exe';
-const arm64 = 'D:\\w\\repo\\node_modules\\@animelogon\\alc-win32-arm64\\alc.exe';
-const globalShim = 'C:\\Users\\a\\AppData\\Roaming\\npm\\alc.cmd';
-
 test('the setting comes first, quotes taken off', () => {
-  assert.deepEqual(locateAlc(options([bundled, shim], { setting: ' "D:\\tools\\alc.exe" ' })), { path: 'D:\\tools\\alc.exe', from: 'setting' });
+  assert.deepEqual(locateAlc(options([installed, onPath], { setting: ' "E:\\my alc\\alc.exe" ' })), { path: 'E:\\my alc\\alc.exe', from: 'setting' });
 });
 
-test("the project's npm alc: its alc.exe run directly, or alc.cmd when that is missing", () => {
-  assert.deepEqual(locateAlc(options([bundled, shim, x64])), { path: x64, from: 'project' });
-  assert.deepEqual(locateAlc(options([bundled, shim])), { path: shim, from: 'project' });
-  // On ARM64 the native one, or the x64 one emulated.
-  assert.deepEqual(locateAlc(options([shim, x64, arm64], { arch: 'arm64' })), { path: arm64, from: 'project' });
-  assert.deepEqual(locateAlc(options([shim, x64], { arch: 'arm64' })), { path: x64, from: 'project' });
+test('then the alc the install script put in %LOCALAPPDATA%\\Programs\\alc', () => {
+  assert.equal(installedAlc(localAppData), installed);
+  assert.equal(installedAlc(''), undefined);
+  assert.deepEqual(locateAlc(options([installed, onPath])), { path: installed, from: 'installed' });
 });
 
-test("an untrusted workspace's node_modules is never run", () => {
-  assert.deepEqual(locateAlc(options([bundled, shim, x64], { trusted: false })), { path: bundled, from: 'extension' });
-});
-
-test('then the alc that came with the extension, then the PATH', () => {
-  assert.deepEqual(locateAlc(options([bundled])), { path: bundled, from: 'extension' });
-  assert.deepEqual(locateAlc(options([globalShim])), { path: globalShim, from: 'PATH' });
-  assert.deepEqual(locateAlc(options(['C:\\Windows\\System32\\alc.exe', globalShim])), { path: 'C:\\Windows\\System32\\alc.exe', from: 'PATH' });
-  assert.equal(locateAlc(options([])), undefined);
-  assert.equal(locateAlc(options([], { projectRoot: undefined, pathVariable: '' })), undefined);
+test('then alc.exe on the PATH; nothing else is run', () => {
+  assert.deepEqual(locateAlc(options([onPath])), { path: onPath, from: 'PATH' });
+  // Only alc.exe: a batch file of that name on the PATH or in a project is never run.
+  assert.equal(locateAlc(options(['C:\\Users\\a\\AppData\\Roaming\\npm\\alc.cmd', 'D:\\w\\node_modules\\.bin\\alc.cmd'])), undefined);
+  assert.equal(locateAlc(options([installed], { localAppData: '' })), undefined);
+  assert.equal(locateAlc(options([], { pathVariable: '' })), undefined);
 });
 
 test('arguments are quoted as Windows programs split them', () => {
@@ -53,22 +53,45 @@ test('arguments are quoted as Windows programs split them', () => {
   assert.equal(quoteArgument('D:\\My Components\\clock'), '"D:\\My Components\\clock"');
   assert.equal(quoteArgument('D:\\My Components\\'), '"D:\\My Components\\\\"');
   assert.equal(quoteArgument('say "hi"'), '"say \\"hi\\""');
-  assert.equal(quoteArgument('a\\"b'), '"a\\\\\\"b"');
+  assert.equal(commandLine('C:\\a b\\alc.exe', ['check', '--json', 'D:\\x y']), '"C:\\a b\\alc.exe" check --json "D:\\x y"');
 });
 
-test('a program is run directly, its arguments as they are', () => {
-  const i = invocation('D:\\tools\\alc.exe', ['check', '--json', 'D:\\a b']);
-  assert.deepEqual(i, { file: 'D:\\tools\\alc.exe', args: ['check', '--json', 'D:\\a b'], verbatim: false });
-  assert.equal(commandLine(i), 'D:\\tools\\alc.exe check --json "D:\\a b"');
+test('a mirror is an https:// base URL, written without its closing slash', () => {
+  assert.deepEqual(readMirror(''), {});
+  assert.deepEqual(readMirror('   '), {});
+  assert.deepEqual(readMirror('https://mirror.example.com/alc/'), { url: 'https://mirror.example.com/alc' });
+  assert.deepEqual(readMirror(' https://mirror.example.com '), { url: 'https://mirror.example.com' });
+  assert.deepEqual(readMirror("https://m.example.com/it's"), { url: "https://m.example.com/it's" });
+  assert.match(readMirror('http://mirror.example.com/alc').problem!, /must be an https:\/\/ URL/);
+  assert.match(readMirror('file:///C:/alc').problem!, /must be an https:\/\/ URL/);
+  assert.match(readMirror('mirror.example.com/alc').problem!, /is not a URL/);
+  assert.match(readMirror('https://m.example.com/alc?x=1').problem!, /base URL/);
+  assert.match(readMirror('https://m.example.com/alc#x').problem!, /base URL/);
 });
 
-test("a batch file is run by cmd, every character cmd treats specially escaped (twice, for npm's %*)", () => {
-  const i = invocation('C:\\Users\\A B\\npm\\alc.cmd', ['check', 'D:\\x&y (1)\\100%'], 'C:\\Windows\\system32\\cmd.exe');
-  assert.equal(i.file, 'C:\\Windows\\system32\\cmd.exe');
-  assert.equal(i.verbatim, true);
-  assert.deepEqual(i.args.slice(0, 3), ['/d', '/s', '/c']);
+test('PowerShell single-quoted strings double every kind of single quote', () => {
+  assert.equal(powerShellString('plain'), "'plain'");
+  assert.equal(powerShellString("it's"), "'it''s'");
+  assert.equal(powerShellString('a\u2019b\u2018c\u201Ad\u201Be'), "'a\u2019\u2019b\u2018\u2018c\u201A\u201Ad\u201B\u201Be'");
+  assert.equal(powerShellString('$env:X `n "q"'), "'$env:X `n \"q\"'");
+});
+
+test('the install command: GitHub without a mirror, the mirror alone with one', () => {
+  assert.equal(installCommand(), `irm ${OFFICIAL_BASE}/install.ps1 | iex`);
+  assert.equal(installCommand(), 'irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex');
   assert.equal(
-    i.args[3],
-    '"C:\\Users\\A^ B\\npm\\alc.cmd ^^^"check^^^" ^^^"D:\\x^^^&y^^^ ^^^(1^^^)\\100^^^%^^^""',
+    installCommand('https://mirror.example.com/alc'),
+    "$env:ALC_MIRROR = 'https://mirror.example.com/alc'; irm 'https://mirror.example.com/alc/install.ps1' | iex",
+  );
+  assert.equal(
+    installCommand(readMirror("https://m.example.com/it's/").url),
+    "$env:ALC_MIRROR = 'https://m.example.com/it''s'; irm 'https://m.example.com/it''s/install.ps1' | iex",
+  );
+});
+
+test("powershell.exe's arguments: the command as one argument, the terminal left at a prompt", () => {
+  assert.equal(
+    powerShellArguments("$env:ALC_MIRROR = 'https://m.example.com'; irm 'https://m.example.com/install.ps1' | iex"),
+    "-NoProfile -NoExit -Command \"$env:ALC_MIRROR = 'https://m.example.com'; irm 'https://m.example.com/install.ps1' | iex\"",
   );
 });
