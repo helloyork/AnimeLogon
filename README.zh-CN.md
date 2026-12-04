@@ -152,9 +152,10 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 | 命令 | 说明 |
 |---|---|
-| `hello` | 它支持的协议版本、所属的 AnimeLogon 版本、能读取的格式。 |
-| `check <路径>...` | 按导入的规则检查组件（`.xml`；文件夹、`component.alc` 或 `.alcomp`）或主题包（文件夹、`theme.xml` 或 `.altheme`）。文件夹中以点开头的内容不参与检查。每条诊断带有级别、文件和行号。 |
-| `pack <文件夹> <输出>` | 检查组件或主题包的文件夹并打包为 `.alcomp` 或 `.altheme`；同一个文件夹每次打出的包逐字节相同。 |
+| `hello` | 它支持的协议版本、所属的 AnimeLogon 版本、能读取的格式（`formats.plugin` 是插件契约，只有能读插件的解析器才有：1.1.0 的没有）。 |
+| `check <路径>...` | 按导入的规则检查组件（`.xml`；文件夹、`component.alc` 或 `.alcomp`）、主题包（文件夹、`theme.xml` 或 `.altheme`）或插件（文件夹、`plugin.xml` 或 `.alplugin`）。文件夹中以点开头的内容不参与检查。每条诊断带有级别、文件和行号。 |
+| `pack <文件夹> <输出>` | 检查组件、主题包或插件的文件夹并打包为 `.alcomp`、`.altheme` 或 `.alplugin`；同一个文件夹每次打出的包逐字节相同。 |
+| `files <文件夹>` | 插件 `plugin.xml` 的 `<files>` 元素：文件夹中除 `plugin.xml` 外的每个文件，带大小和 SHA-256。 |
 | `dev <文件夹> [--scratch <目录>] ...` | 开发会话：按锁屏的方式绘制组件的窗口和面板，脚本在锁屏使用的沙盒中运行，工作文件保存在 `<文件夹>\.alc\dev`。每个文件夹同时只有一个会话；其他程序通过管道 `\\.\pipe\AnimeLogon.Dev.<文件夹完整路径小写后 SHA-256 的前 16 位十六进制>` 操作它，只有启动会话的用户能打开；消息为 JSON-RPC 2.0，按语言服务器协议（LSP）的方式分帧。 |
 | `shot <文件夹> <out.png> [--seconds <n>] [--wait <n>] ...` | 同样的会话，不显示窗口，运行几秒后保存画面；组件有 `<fetch>` 时最多再等 `--wait` 秒（默认 15），等每个 `<fetch>` 的第一次请求结束。 |
 | `builtin [<id> \| --check]`、`templates`、`template <名称> <文件夹>`、`schema`、`reference [--css] [--check] <文件>` | 内置组件的源码、新项目可用的模板、以 JSON 表示的各格式所接受的内容，以及组件技能中生成的参考表。 |
