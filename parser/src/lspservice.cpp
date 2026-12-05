@@ -73,26 +73,26 @@ const wchar_t *MainFile(::alc::ProjectKind kind) {
     }
 }
 
-// The range a diagnostic marks: the word (or the tag) at its column, or the line's text without its
-// indentation when it has no column.
-std::wstring DiagnosticRange(const std::wstring &text, int line, int column) {
-    if (line <= 0) return RangeJson(text, 0, 0);
+// The extent a diagnostic marks before what it says is looked at: the word (or the tag) at its column,
+// or the line's text without its indentation when it has no column. A column in the indentation (the
+// declarations' reader places a problem with an element at the start of its line) is the first thing
+// written on the line.
+std::pair<size_t, size_t> DiagnosticExtent(const std::wstring &text, int line, int column) {
+    if (line <= 0) return {0, 0};
     const size_t lineStart = OffsetOf(text, {line - 1, 0});
     size_t lineEnd = text.find(L'\n', lineStart);
     if (lineEnd == std::wstring::npos) lineEnd = text.size();
     if (lineEnd > lineStart && text[lineEnd - 1] == L'\r') --lineEnd;
-    if (column <= 0) {
-        size_t s = lineStart;
-        while (s < lineEnd && (text[s] == L' ' || text[s] == L'\t')) ++s;
-        return RangeJson(text, s, std::max(s, lineEnd));
-    }
-    const size_t s = std::min(lineStart + (size_t)column - 1, lineEnd);
+    size_t written = lineStart;
+    while (written < lineEnd && (text[written] == L' ' || text[written] == L'\t')) ++written;
+    if (column <= 0) return {written, std::max(written, lineEnd)};
+    const size_t s = std::max(std::min(lineStart + (size_t)column - 1, lineEnd), written);
     size_t e = s;
     if (e < lineEnd && text[e] == L'<') ++e;
     if (e < lineEnd && text[e] == L'/') ++e;
     while (e < lineEnd && (iswalnum(text[e]) || text[e] == L'_' || text[e] == L'-' || text[e] == L':' || text[e] == L'.')) ++e;
     if (e == s) e = std::min(s + 1, lineEnd);
-    return RangeJson(text, s, e);
+    return {s, e};
 }
 
 int SeverityNumber(checker::Severity s) {
@@ -293,6 +293,47 @@ Code Classify(const std::wstring &m) {
     return {};
 }
 
+// The elements whose start tag is on the text from `from` to `to`: those that start there, and those
+// whose start tag runs across it.
+void TagsOn(const Element &e, size_t from, size_t to, std::vector<const Element *> *out) {
+    for (const auto &c : e.children) {
+        if (c->start >= to) break;
+        if (std::max(c->openEnd, c->nameEnd) > from) out->push_back(c.get());
+        if (c->end > from) TagsOn(*c, from, to, out);
+    }
+}
+
+// The extent a problem marks. The readers place it at a line and a column, which is often where the
+// element starts; when the problem is about something written there, that is marked instead: an
+// attribute the element has not got, or has under an old name, by the attribute's name; a call made
+// without the permission it needs, by the call.
+std::pair<size_t, size_t> ProblemExtent(const std::wstring &text, const Element &root, int line, int column, const std::wstring &message, const Code &code) {
+    const std::pair<size_t, size_t> placed = DiagnosticExtent(text, line, column);
+    if (line <= 0) return placed;
+    const size_t lineStart = OffsetOf(text, {line - 1, 0});
+    size_t lineEnd = text.find(L'\n', lineStart);
+    if (lineEnd == std::wstring::npos) lineEnd = text.size();
+    if ((code.code == L"unknown-attribute" || code.code == L"renamed") && code.data.size() == 2) {
+        std::vector<const Element *> tags;
+        TagsOn(root, lineStart, lineEnd + 1, &tags);
+        // The tag the column is in first, then the others on the line in their order.
+        std::stable_partition(tags.begin(), tags.end(), [&](const Element *t) { return t->start <= placed.first && placed.first < std::max(t->openEnd, t->nameEnd); });
+        const std::wstring &attribute = code.data[code.code == L"renamed" ? 0 : 1];
+        // An element of the name the problem gives before any other with that attribute.
+        for (int pass = 0; pass < 2; ++pass)
+            for (const Element *t : tags) {
+                if (pass == 0 && code.code == L"unknown-attribute" && t->name != code.data[0]) continue;
+                if (const Attribute *a = t->Find(attribute)) return {a->nameStart, a->nameStart + a->name.size()};
+            }
+    } else if (code.code == L"permission") {
+        // "Media.cover is not declared: add cover to <media allow>"
+        const std::wstring call = message.substr(0, message.find(L" is not declared"));
+        const size_t at = text.find(call, lineStart);
+        if (!call.empty() && at != std::wstring::npos && at < lineEnd) return {at, at + call.size()};
+    }
+    return placed;
+}
+
 }  // namespace
 
 fs::path PathOf(const std::wstring &uri) {
@@ -404,19 +445,21 @@ std::vector<std::wstring> Service::Diagnose(const fs::path &root) {
             byFile[main].push_back({0, 0, d.severity, where + L": " + d.message});
         }
     }
-    std::vector<std::wstring> out;
+    std::vector<std::wstring> lists;
     std::set<std::wstring> now;
     for (const auto &[file, items] : byFile) {
         const std::wstring text = TextOf(file);
+        const auto root = Scan(text);
         const std::wstring uri = UriFor(file);
         now.insert(uri);
         std::wstring list;
         for (const Placed &i : items) {
             if (!list.empty()) list += L",";
-            list += L"{\"range\":" + DiagnosticRange(text, i.line, i.column) + L",\"severity\":" + std::to_wstring(SeverityNumber(i.severity)) +
-                    L",\"source\":\"AnimeLogon\",\"message\":" + Quote(i.message);
             // A code where a quick fix can mend it, and what the fix needs.
             const Code code = Classify(i.message);
+            const auto [from, to] = ProblemExtent(text, *root, i.line, i.column, i.message, code);
+            list += L"{\"range\":" + RangeJson(text, from, to) + L",\"severity\":" + std::to_wstring(SeverityNumber(i.severity)) +
+                    L",\"source\":\"AnimeLogon\",\"message\":" + Quote(i.message);
             if (!code.code.empty()) {
                 std::wstring data;
                 for (const std::wstring &x : code.data) data += (data.empty() ? L"" : L",") + Quote(x);
@@ -424,13 +467,18 @@ std::vector<std::wstring> Service::Diagnose(const fs::path &root) {
             }
             list += L"}";
         }
-        out.push_back(L"{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + Quote(uri) +
-                      L",\"diagnostics\":[" + list + L"]}}");
+        lists.push_back(L"{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + Quote(uri) +
+                        L",\"diagnostics\":[" + list + L"]}}");
     }
+    // What was published before under a name not used now is emptied first: a file opened since is
+    // named by the editor's own uri (d%3A where this wrote D:), which the editor takes for the same
+    // file, so emptying the old name after would empty what was just published.
+    std::vector<std::wstring> out;
     for (const std::wstring &uri : published_[p.root])
         if (!now.count(uri))
             out.push_back(L"{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + Quote(uri) +
                           L",\"diagnostics\":[]}}");
+    for (std::wstring &l : lists) out.push_back(std::move(l));
     published_[p.root] = now;
     return out;
 }
