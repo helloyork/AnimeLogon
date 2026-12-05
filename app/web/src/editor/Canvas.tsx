@@ -5,10 +5,13 @@
 // A drag moves pixels at once: when the component was lifted out of the picture beforehand (on
 // hover or selection, see preview.ts), the stage shows the picture without it and moves the
 // component's own layer under the pointer, the components drawn over it kept over it; the native
-// side draws the exact result when the drag ends.
+// side draws the exact result when the drag ends. A drag that starts before its lift has come moves
+// only its marks until it does (lifting), and one pressed again while its result is on its way goes
+// on from where it was let go.
 //
 // Of the components under the pointer, the one drawn on top is the one pointed at; a press inside the
-// selected one still holds it there, so that one covered by another can be dragged. The right button
+// selected one still holds it there, so that one covered by another can be dragged; a double click,
+// and each quick press after it, picks the next one down under the pointer. The right button
 // opens the commands that change the order the components are drawn in (stacking.tsx). Without a lift (scene layers; a component drawn on several displays of a wall; a panel
 // that hangs past its display's edge, whose cut-off part is in no picture) the picture is
 // redrawn live as before.
@@ -28,6 +31,7 @@ import { Desktop16Regular } from '@fluentui/react-icons';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
+  dropLive,
   endGesture,
   forgetPrevious,
   hold,
@@ -35,12 +39,13 @@ import {
   liveSet,
   motion,
   newGesture,
-  prefetchLift,
   pv,
+  requestLift,
   sceneBounds,
   setValues,
   subscribePreview,
   askPreview,
+  wantLifts,
   type Lift,
 } from '../preview';
 import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
@@ -63,6 +68,7 @@ import {
   fixedCorner,
   geometry,
   hangsOff,
+  hitsAt,
   hitTest,
   KEEP_STEP,
   middleMoved,
@@ -137,6 +143,7 @@ interface Drag {
   about?: { x: number; y: number };
   readout: string;
   settling?: number;  // the request whose picture ends it
+  view: string;       // where the stage was and how large (viewKey), which its marks are reckoned at
 }
 
 // Where the middle of the moving box is, as the panel's horizontal and vertical position say it.
@@ -196,6 +203,68 @@ function covered(r: Rect, turn: number): Rect {
   return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
 }
 
+// Presses closer together than this, at one place, are a double click and on.
+const DOUBLE_MS = 500;
+// How long a gesture waits for its lift before its steps are drawn live meanwhile.
+const LIFT_WAIT = 500;
+
+// A gesture's lifted pictures (preview.ts Lift), and how each of its steps is shown: by moving them
+// where the component can be lifted, otherwise drawn live by the native side. A lift not ready yet is
+// asked for, and until it comes only the marks move: drawing each step would keep the native side
+// from making the lift, which takes it less time than a few of those. Should it take longer than
+// LIFT_WAIT, the steps are drawn live meanwhile; it still takes over when it comes, and `redo` shows
+// the latest step with it.
+interface Lifting {
+  lift: Lift | null;
+  live: boolean;    // a step has been sent to be drawn live
+  // A step: the values it would set.
+  step(values: Record<string, string>): void;
+  // The gesture is over: a lift that comes later is not taken up.
+  end(): void;
+}
+function lifting(inst: string, can: boolean, gesture: number, redo: () => void, given: Lift | null = null): Lifting {
+  let waiting = false, over = false, timer = 0, last: Record<string, string> | null = null;
+  const draw = () => {
+    if (!last) return;
+    it.live = true;
+    liveSet(inst, last, gesture);
+  };
+  const it: Lifting = {
+    lift: given ?? (can ? liftFor(inst) : null),
+    live: false,
+    step(values) {
+      last = values;
+      if (it.lift) hold(it.lift);
+      else if (!waiting) draw();
+    },
+    end() {
+      over = true;
+      clearTimeout(timer);
+    },
+  };
+  if (can && !it.lift) {
+    waiting = true;
+    timer = window.setTimeout(() => {
+      waiting = false;
+      if (!over && !it.lift) draw();
+    }, LIFT_WAIT);
+    requestLift(inst, l => {
+      clearTimeout(timer);
+      const was = waiting;
+      waiting = false;
+      if (over) return;
+      if (l) {
+        it.lift = l;
+        hold(l);
+        // What was to be drawn live is not now: the lift shows it, and the end sets it.
+        dropLive(gesture);
+        if (last) redo();
+      } else if (was) draw();
+    });
+  }
+  return it;
+}
+
 export function Canvas() {
   const s = useStore();
   const t = s.open!;
@@ -210,6 +279,7 @@ export function Canvas() {
   roomRef.current = room;
   const [view, setView] = useState<StageView>(FIT);
   const stage = stageIn(room, view);
+  const viewKey = `${stage.left},${stage.top},${stage.width},${stage.height}`;
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropping, setDropping] = useState(false);  // a component from the list is dragged over the stage
   const [over, setOver] = useState(false);
@@ -356,16 +426,13 @@ export function Canvas() {
   // How finely a gesture sets offsets and sizes on the stage as large as it is shown.
   const step = stepFor(stage.width, stage.height);
 
-  /* --- lifting: what the pointer is over or what is selected is made ready to drag --- */
+  /* --- lifting: what the pointer is over and what is selected are made ready to drag --- */
   const hoverInst = s.hover?.inst ?? null;
   // Not while a drag holds a lift; again once it has settled, for the next one.
   const busy = !!drag;
   useEffect(() => {
-    if (!busy) prefetchLift(s.sel.inst);
-  }, [s.sel.inst, pv.rev, pv.url, busy]);
-  useEffect(() => {
-    if (!busy) prefetchLift(hoverInst);
-  }, [hoverInst, pv.rev, pv.url, busy]);
+    if (!busy) wantLifts([s.sel.inst, hoverInst]);
+  }, [s.sel.inst, hoverInst, pv.rev, pv.url, busy]);
 
   // A finished drag stays on the stage until the picture that answers it is shown.
   const settle = () => {
@@ -398,8 +465,53 @@ export function Canvas() {
     setOver(!!hit);
     setHover(hit ? { inst: hit.instance, pk: hit.key.split('.')[0] } : null);
   };
+  // Presses in quick succession at one place: the time and place of the last, and how many there
+  // have been (a double click is two).
+  const presses = useRef({ t: -Infinity, x: 0, y: 0, n: 0 });
+  // Of the components under such a run of presses, the one it is at (pickKey): each press after the
+  // first goes on to the one under it, and from the lowest round to the top again.
+  const series = useRef('');
+  // What a click on a bound picks, as a key: the component, and its panel or layer where it is one of
+  // several (pick); and what is selected, alike.
+  const pickKey = (b: Bound) => b.instance + '|' + (multiPanel(b.instance) || b.instance === 'wallpaper' ? b.key.split('.')[0] : '');
+  const selKey = () => {
+    const sel = getState().sel;
+    return sel.inst ? sel.inst + '|' + (sel.inst === 'wallpaper' ? sel.part ?? '' : multiPanel(sel.inst) ? panelOf(sel) ?? '' : '') : '';
+  };
+  // What is under a point of the stage, one of each that a click picks, the one drawn on top first.
+  const layersAt = (x: number, y: number) => {
+    const seen = new Set<string>();
+    return hitsAt(x, y, k, onPage).filter(b => {
+      const key = pickKey(b);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  // Whether a point is on a moved panel where it was let go: in its box there, turned as it is.
+  const droppedHas = (d: Drag, x: number, y: number) => {
+    if (d.box || d.turn != null || d.scale != null) return false;
+    const fr = d.g.fr, cx = fr.left + d.left - d.g.r.left + fr.width / 2, cy = fr.top + d.top - d.g.r.top + fr.height / 2;
+    const q = d.g.turn ? turnPoint(x, y, cx, cy, -d.g.turn) : { x, y };
+    return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
+  };
   const onDown = (e: ReactPointerEvent) => {
-    if (e.button !== 0 || dragRef.current?.settling) return;
+    if (e.button !== 0) return;
+    const before = presses.current;
+    const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
+    presses.current = { t: e.timeStamp, x: e.clientX, y: e.clientY, n };
+    const dropped = dragRef.current;
+    if (dropped?.settling) {
+      // A panel moved and let go a moment ago, pressed again before the picture drawn with it has
+      // come: the press takes it up where it was let go, and a drag goes on moving it. Anything else
+      // waits for that picture.
+      const p = local(e);
+      if (dropped.view === viewKey && dropped.inst === getState().sel.inst && droppedHas(dropped, p.x, p.y)) {
+        e.preventDefault();
+        startDrag(e, dropped.inst, dropped.pk, null, null, dropped);
+      }
+      return;
+    }
     const handle = (e.target as HTMLElement).dataset.handle;
     if (handle) {
       e.preventDefault();
@@ -409,12 +521,31 @@ export function Canvas() {
       return;
     }
     const p = local(e);
+    // The second and later presses of a quick run at one place, where components are drawn over each
+    // other: each picks the one under the one the run is at.
+    if (n > 1 && series.current) {
+      const under = layersAt(p.x, p.y);
+      if (under.length > 1) {
+        e.preventDefault();
+        const at = under.findIndex(b => pickKey(b) === series.current);
+        const next = under[(at + 1) % under.length];
+        series.current = pickKey(next);
+        pick(next);
+        startDrag(e, next.instance, next.key.split('.')[0], null);
+        return;
+      }
+    }
     let hit = hitTest(p.x, p.y, k, onPage);
     if (!hit) {
+      series.current = '';
       select(null);
       return;
     }
     e.preventDefault();
+    // A run of presses starts at what is selected where it is under the press, otherwise at what the
+    // press picks: the one on top.
+    const mineKey = selKey();
+    series.current = mineKey && layersAt(p.x, p.y).some(b => pickKey(b) === mineKey) ? mineKey : pickKey(hit);
     const sel = getState().sel;
     // Pressed inside what is selected, where another component is drawn over it: the press holds what
     // is selected, so a drag moves it; a click that does not move picks the one on top.
@@ -479,9 +610,12 @@ export function Canvas() {
   };
 
   // The end of a drag or resize: what it set is written, and the stage keeps showing the moved
-  // component until the picture drawn with it arrives.
-  const finish = (inst: string, last: Record<string, string> | null, lift: Lift | null, gesture: number) => {
-    if (lift && last) {
+  // component (or, where its lift never came, its marks) until the picture drawn with it arrives.
+  // Steps drawn live are kept as they are.
+  const finish = (inst: string, last: Record<string, string> | null, lf: Lifting | null, gesture: number) => {
+    lf?.end();
+    if (last && lf && (lf.lift || !lf.live)) {
+      dropLive(gesture);
       const seq = setValues(inst, last, gesture);
       setDrag(d => (d ? { ...d, settling: seq } : null));
     } else {
@@ -489,36 +623,45 @@ export function Canvas() {
       settle();
     }
   };
+  const canLift = (inst: string, pk: string, g: Geometry) => inst !== 'wallpaper' && copiesOf(inst, pk) === 1 && !hangsOff(g);
 
-  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | null = null) {
-    const screen = getState().screen, g = geometry(inst, pk, k, stage, screen, step);
+  // `from`: a move let go a moment ago and pressed again before its exact picture came. This drag
+  // goes on from where that one was let go, reckoned as it was and moving the same lift.
+  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | null = null, from: Drag | null = null) {
+    const screen = getState().screen, g = from ? from.g : geometry(inst, pk, k, stage, screen, step);
     if (!g) return;
-    const lift = inst !== 'wallpaper' && copiesOf(inst, pk) === 1 && !hangsOff(g) ? liftFor(inst) : null;
+    const x0 = from ? from.left - g.r.left : 0, y0 = from ? from.top - g.r.top : 0;
+    if (from) setDrag({ ...from, settling: undefined });
     const others = othersOf(inst, pk, screen);
     const gesture = newGesture();
-    let last: Record<string, string> | null = null;
-    track((dx, dy, ev) => {
+    let last: Record<string, string> | null = null, latest: [number, number, boolean, boolean] | null = null;
+    const show = (dx: number, dy: number, shift: boolean, free: boolean) => {
+      latest = [dx, dy, shift, free];
       // Shift keeps to the axis it has moved along most; Ctrl drags without snapping.
-      if (ev.shiftKey) {
+      if (shift) {
         if (Math.abs(dx) >= Math.abs(dy)) dy = 0;
         else dx = 0;
       }
-      const place = placeDragged(g, dx, dy, { free: ev.ctrlKey, others });
+      const place = placeDragged(g, x0 + dx, y0 + dy, { free, others });
       last = wholePlacement(inst, pk, g, { [pk + '.anchor']: place.anchor, [pk + '.offset-x']: String(place.ox), [pk + '.offset-y']: String(place.oy) });
       const at = middleMoved(g, place.left - g.r.left, place.top - g.r.top);
-      if (lift) hold(lift);
-      setDrag({ inst, pk, g, lift, left: place.left, top: place.top, anchor: place.anchor, col: place.col, row: place.row, bx: place.bx, by: place.by,
-        rx: place.rx, ry: place.ry, lines: place.lines, readout: centreText(at.x, at.y, digitsOf(g.step)) });
+      setDrag({ inst, pk, g, lift: lf.lift, left: place.left, top: place.top, anchor: place.anchor, col: place.col, row: place.row, bx: place.bx, by: place.by,
+        rx: place.rx, ry: place.ry, lines: place.lines, readout: centreText(at.x, at.y, digitsOf(g.step)), view: from ? from.view : viewKey });
       setDraft({ inst, values: { ...last, '#x': at.x.toFixed(digitsOf(g.step)), '#y': at.y.toFixed(digitsOf(g.step)) } });
-      if (!lift) liveSet(inst, last, gesture);
-    }, moved => {
+      lf.step(last);
+    };
+    const lf = lifting(inst, !from && canLift(inst, pk, g), gesture, () => latest && show(...latest), from?.lift);
+    track((dx, dy, ev) => show(dx, dy, ev.shiftKey, ev.ctrlKey), moved => {
       if (!moved) {
+        lf.end();
+        // Back to waiting for the picture it was let go for.
+        if (from) return setDrag(from);
         settle();
         if (instead) pick(instead);
         else if (partOnClick) select(inst, partOnClick);
         return;
       }
-      finish(inst, last, lift, gesture);
+      finish(inst, last, lf, gesture);
     }, e.clientX, e.clientY);
   }
 
@@ -544,10 +687,10 @@ export function Canvas() {
     const dx0 = far.x - origin.x || 1, dy0 = far.y - origin.y || 1, len = dx0 * dx0 + dy0 * dy0;
     const along = (x: number, y: number) => ((x - rs.left - origin.x) * dx0 + (y - rs.top - origin.y) * dy0) / len;
     const t0 = Math.max(0.05, along(e.clientX, e.clientY));
-    const lift = inst !== 'wallpaper' && copiesOf(inst, pk) === 1 && !hangsOff(g) ? liftFor(inst) : null;
     const gesture = newGesture();
-    let last: Record<string, string> | null = null;
-    track((_dx, _dy, ev) => {
+    let last: Record<string, string> | null = null, latest: PointerEvent | null = null;
+    const show = (ev: PointerEvent) => {
+      latest = ev;
       const size = clamp(roundTo((s0 * along(ev.clientX, ev.clientY)) / t0, g.step), bottom, top);
       const scale = size / s0;
       last = { [pk + '.size']: String(size) };
@@ -558,14 +701,18 @@ export function Canvas() {
         last[pk + '.offset-y'] = String(o.oy);
       }
       last = wholePlacement(inst, pk, g, last);
-      if (lift) hold(lift);
-      setDrag({ inst, pk, g, lift, left: g.r.left, top: g.r.top, scale, origin, readout: tr('canvas.size', { size: size.toFixed(digitsOf(g.step)) }) });
+      setDrag({ inst, pk, g, lift: lf.lift, left: g.r.left, top: g.r.top, scale, origin, readout: tr('canvas.size', { size: size.toFixed(digitsOf(g.step)) }), view: viewKey });
       const at = middleMoved(g, 0, 0, scale, origin);
       setDraft({ inst, values: { ...last, '#x': at.x.toFixed(digitsOf(g.step)), '#y': at.y.toFixed(digitsOf(g.step)) } });
-      if (!lift) liveSet(inst, last, gesture);
-    }, moved => {
-      if (!moved) return settle();
-      finish(inst, last, lift, gesture);
+      lf.step(last);
+    };
+    const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(latest));
+    track((_dx, _dy, ev) => show(ev), moved => {
+      if (!moved) {
+        lf.end();
+        return settle();
+      }
+      finish(inst, last, lf, gesture);
     }, e.clientX, e.clientY);
   }
 
@@ -612,7 +759,7 @@ export function Canvas() {
       if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, KEEP_STEP), -50, 50));
       const r = g.fr, w = Math.max(1, r.width + (across ? grown : 0)), h = Math.max(1, r.height + (across ? 0 : grown));
       const box = { left: r.left + r.width / 2 + mx - w / 2, top: r.top + r.height / 2 + my - h / 2, width: w, height: h };
-      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }) });
+      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
     }, moved => {
@@ -636,10 +783,10 @@ export function Canvas() {
     const about = { x: g.fr.left + g.fr.width / 2, y: g.fr.top + g.fr.height / 2 };
     const angle = (ev: { clientX: number; clientY: number }) => (Math.atan2(ev.clientY - rs.top - about.y, ev.clientX - rs.left - about.x) * 180) / Math.PI;
     const a0 = angle(e), t0 = g.turn;
-    const lift = copiesOf(inst, pk) === 1 && !hangsOff(g) ? liftFor(inst) : null;
     const gesture = newGesture();
-    let last: Record<string, string> | null = null;
-    track((_dx, _dy, ev) => {
+    let last: Record<string, string> | null = null, latest: PointerEvent | null = null;
+    const show = (ev: PointerEvent) => {
+      latest = ev;
       let turn = t0 + angle(ev) - a0;
       if (ev.shiftKey) turn = Math.round(turn / 15) * 15;
       else {
@@ -651,13 +798,17 @@ export function Canvas() {
       last = { [pk + '.rotate']: String(turn) };
       const o = offsetsTurnedTo(g, turn), was = shownOffset(g);
       if (o.ox !== was.ox || o.oy !== was.oy) Object.assign(last, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
-      if (lift) hold(lift);
-      setDrag({ inst, pk, g, lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }) });
+      setDrag({ inst, pk, g, lift: lf.lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }), view: viewKey });
       setDraft({ inst, values: last });
-      if (!lift) liveSet(inst, last, gesture);
-    }, moved => {
-      if (!moved) return settle();
-      finish(inst, last, lift, gesture);
+      lf.step(last);
+    };
+    const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(latest));
+    track((_dx, _dy, ev) => show(ev), moved => {
+      if (!moved) {
+        lf.end();
+        return settle();
+      }
+      finish(inst, last, lf, gesture);
     }, e.clientX, e.clientY);
   }
 

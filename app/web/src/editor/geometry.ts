@@ -396,9 +396,16 @@ export function offsetsTurnedTo(g: Geometry, turn: number) {
 // Bounds are whole boxes, also where a panel hangs past its display's edge; on a wall of displays,
 // the part past the edge is not on the next display, so a point there does not hit it.
 export function hitTest(x: number, y: number, k: number, keep: (b: Bound) => boolean = () => true): Bound | null {
-  if (!k) return null;
+  return hitsAt(x, y, k, keep)[0] ?? null;
+}
+
+// Every bound under a point of the stage, in that order: the one hitTest gives first, then the rest
+// of the one drawn over the others, then those of the component under it, and so on down to the
+// wallpaper's layers.
+export function hitsAt(x: number, y: number, k: number, keep: (b: Bound) => boolean = () => true): Bound[] {
+  if (!k) return [];
   const px = x / k, py = y / k, pad = 4 / k;
-  let best: Bound | null = null, area = 0, level = 0;
+  const found: { b: Bound; area: number; level: number }[] = [];
   for (const b of pv.bounds) {
     if (!keep(b)) continue;
     // A turned panel is under the point only inside its turned box: the point turned back about the
@@ -408,13 +415,8 @@ export function hitTest(x: number, y: number, k: number, keep: (b: Bound) => boo
     if (q.x < box.left - pad || q.x > box.right + pad || q.y < box.top - pad || q.y > box.bottom + pad) continue;
     const s = b.instance !== 'wallpaper' && pv.screens.length > 1 ? pv.screens[b.screen] : undefined;
     if (s && (px < s.left || px > s.right || py < s.top || py > s.bottom)) continue;
-    const a = (box.right - box.left) * (box.bottom - box.top);
-    const l = b.instance === 'wallpaper' ? -1 : stackIndex(b.instance);
-    if (!best || l > level || (l === level && a < area)) {
-      best = b;
-      area = a;
-      level = l;
-    }
+    found.push({ b, area: (box.right - box.left) * (box.bottom - box.top), level: b.instance === 'wallpaper' ? -1 : stackIndex(b.instance) });
   }
-  return best;
+  // Stable: of two alike, the earlier stays first, as hitTest picked before.
+  return found.sort((a, c) => c.level - a.level || a.area - c.area).map(f => f.b);
 }

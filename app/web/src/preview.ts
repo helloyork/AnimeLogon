@@ -136,6 +136,11 @@ function pump() {
   pv.waiting = true;
   send('setMany', { instance: p.inst, values: p.values, gesture: p.gesture, live: true, seq: ++pv.seq });
 }
+// A gesture's live edit not sent yet is not sent: what the gesture sets now goes another way (a
+// drag that has taken up its lift ends by setting its values at once).
+export function dropLive(gesture: number) {
+  if (pv.pending && pv.pending.gesture === gesture) pv.pending = null;
+}
 export function endGesture() {
   pv.commit = true;
   if (!pv.waiting && !pv.pending) {
@@ -168,6 +173,12 @@ export const clearValues = (inst: string, keys: string[]) => edit('clear', { ins
 // nothing. While dragging, the page moves the second over the first; the native side draws the exact
 // result once the drag ends. Where components are drawn over it, the first has only those under it,
 // and a third has those over it, alone, which the page lays over the one it moves.
+//
+// Each takes the native side a few drawings of the whole theme, so they are fetched ahead: for the
+// selected component and the one the pointer is over, once no edit is on its way (the picture it
+// brings would make them stale at once), and kept for both, so that pointing at another component
+// does not throw away the selected one's. A drag that starts before its lift has come waits for it
+// (requestLift) rather than having every step drawn.
 export interface Lift {
   inst: string;
   rev: number;
@@ -175,35 +186,96 @@ export interface Lift {
   only: string;
   above: string;  // empty where no component is drawn over it
 }
-let lift: Lift | null = null;
+// Ready lifts, for the picture they were fetched with.
+const lifts: Lift[] = [];
+// The one a drag uses, kept even once newer pictures make it stale.
 let held: Lift | null = null;
-let fetching = '';
+// Lifts on their way, by component and picture, with what waits for each.
+const coming = new Map<string, ((l: Lift | null) => void)[]>();
+// The components lifts are wanted for, and the timer that fetches them once the pointer rests.
+let wanted: string[] = [];
+let wantTimer = 0;
+// A new theme or size: what was on its way belongs to the old one.
+let generation = 0;
+const KEEP = 3;
 
-export function prefetchLift(inst: string | null) {
-  if (!inst || inst === 'wallpaper' || !pv.width || !pv.url) return;
-  const rev = pv.rev, key = inst + '@' + rev;
-  if ((lift && lift.inst === inst && lift.rev === rev) || fetching === key) return;
-  fetching = key;
+// The components to have lifts ready for: the selected one, the one pointed at.
+export function wantLifts(insts: (string | null)[]) {
+  wanted = [...new Set(insts.filter((i): i is string => !!i && i !== 'wallpaper'))];
+  clearTimeout(wantTimer);
+  wantTimer = window.setTimeout(fetchWanted, 60);
+}
+function fetchWanted() {
+  if (!pv.width || !pv.url) return;
+  if (pv.waiting || pv.pending || pv.commit) {
+    wantTimer = window.setTimeout(fetchWanted, 120);
+    return;
+  }
+  for (const inst of wanted) requestLift(inst);
+  prune();
+}
+export const liftFor = (inst: string): Lift | null =>
+  lifts.find(l => l.inst === inst && l.rev === pv.rev) ?? (held && held.inst === inst && held.rev === pv.rev ? held : null);
+// The lift of `inst` for the picture shown: at once where it is ready, otherwise fetched (or joined
+// where it is on its way) and handed to `then` as it comes, even should a newer picture have come
+// meanwhile; null if it could not be made. Whoever takes a stale one holds it (hold).
+export function requestLift(inst: string, then?: (l: Lift | null) => void) {
+  if (!pv.width || !pv.url) return then?.(null);
+  const ready = liftFor(inst);
+  if (ready) return then?.(ready);
+  const rev = pv.rev, key = inst + '@' + rev, gen = generation;
+  const joined = coming.get(key);
+  if (joined) {
+    if (then) joined.push(then);
+    return;
+  }
+  coming.set(key, then ? [then] : []);
   const id = encodeURIComponent(inst);
   const list = getState().open?.instances ?? [];
   const at = list.findIndex(i => i.id === inst);
   const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
   const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];
   Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(([base, only, above]) => {
-    if (fetching === key) fetching = '';
-    if (!base || !only || (covered && !above) || rev !== pv.rev) {
+    const waiting = coming.get(key) ?? [];
+    coming.delete(key);
+    const made = !!base && !!only && (!covered || !!above) && gen === generation;
+    if (!made) {
       for (const url of [base, only, above]) if (url) URL.revokeObjectURL(url);
+      waiting.forEach(f => f(null));
       return;
     }
-    if (lift && lift !== held) release(lift);
-    lift = { inst, rev, base, only, above: above ?? '' };
+    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '' };
+    if (rev === pv.rev) {
+      const old = lifts.findIndex(o => o.inst === inst);
+      if (old >= 0) letGo(lifts.splice(old, 1)[0]);
+      lifts.push(l);
+    }
+    waiting.forEach(f => f(l));
+    if (!lifts.includes(l) && held !== l) release(l);
+    prune();
   });
 }
-export const liftFor = (inst: string): Lift | null => (lift && lift.inst === inst && lift.rev === pv.rev ? lift : null);
 // While a drag uses a lift it is kept, even once newer pictures make it stale.
 export function hold(l: Lift | null) {
-  if (held && held !== l && held !== lift) release(held);
+  const was = held;
   held = l;
+  if (was && was !== l) letGo(was);
+}
+// Lifts for an older picture are let go, and of those for components no longer wanted, all but the
+// newest few.
+function prune() {
+  const current = lifts.filter(l => l.rev === pv.rev);
+  const sought = current.filter(l => wanted.includes(l.inst));
+  const room = Math.max(0, KEEP - sought.length);
+  const spare = room ? current.filter(l => !wanted.includes(l.inst)).slice(-room) : [];
+  const kept = lifts.filter(l => sought.includes(l) || spare.includes(l));
+  const gone = lifts.filter(l => !kept.includes(l));
+  lifts.splice(0, lifts.length, ...kept);
+  gone.forEach(letGo);
+}
+// Released unless still kept or held.
+function letGo(l: Lift) {
+  if (l !== held && !lifts.includes(l)) release(l);
 }
 function release(l: Lift) {
   URL.revokeObjectURL(l.base);
@@ -211,7 +283,9 @@ function release(l: Lift) {
   if (l.above) URL.revokeObjectURL(l.above);
 }
 function dropLift() {
-  if (lift && lift !== held) release(lift);
-  lift = null;
-  fetching = '';
+  ++generation;
+  for (const l of lifts.splice(0)) letGo(l);
+  coming.clear();
+  wanted = [];
+  clearTimeout(wantTimer);
 }

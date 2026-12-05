@@ -17,6 +17,7 @@ Changes merged into the develop branch for the next release.
 - On a 5.1 or 7.1 output device, spectra respond to stereo sound as strongly as on a stereo device.
 - **Mute while other audio plays**: a chat program whose chime happens to stop and start just as the background music gives way and returns is no longer taken for an echo of the music and ignored for good. Its calls still mute the music.
 - A rotated component no longer shifts when its content changes size, such as a clock's digits each minute or its date being hidden: it turns about the point that holds it in place, the side nearest the edge or center of the screen. Rotating, resizing or moving a rotated component on the theme page leaves it where the preview showed it. A rotated component that is not centered on the screen moves after updating, the further the more it is turned (by about its own height when turned upside down); move or rotate it once to place it again.
+- Dragging, resizing or rotating a component on the theme page follows the pointer from the start. One pressed right after the pointer reached it, or right after another change, no longer moves in jumps behind the pointer. Pressing a component again just after letting go of it carries on moving it instead of doing nothing.
 
 ### Changed
 
@@ -29,6 +30,7 @@ Changes merged into the develop branch for the next release.
 - A theme imported from Wallpaper Engine credits its Steam Workshop author, title and item. The theme library shows the credit, and you can change it.
 - Resizing a component on the theme page is finer: dragging a corner changes its size by a tenth of a percent of the screen height instead of jumping in steps of half a percent, and the arrow keys in the **Size** field step by 0.1 (1 with Shift). The **Size** slider is spaced by ratio, so small components, which most are, take up as much of it as large ones.
 - The theme page's preview zooms: hold Ctrl and turn the mouse wheel (or pinch on a touchpad) to zoom about the pointer, turn the wheel to move it up and down, hold Shift to move it across, or drag it with the middle mouse button. The zoom level is shown at the bottom right; click it or press Ctrl+0 to see the whole screen. Zoomed in, moving and resizing a component goes to 0.01% of the screen.
+- On the theme page, double-click where components overlap to select the one underneath. Each further double-click, or click in quick succession, goes one further down, and from the bottom back to the top.
 
 ### For creators and developers
 
