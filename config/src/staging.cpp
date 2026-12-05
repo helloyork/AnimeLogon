@@ -501,7 +501,7 @@ Result PluginTheme(const std::wstring &source, const std::wstring &dir, const st
         return refused(why);
     // The plugin is the theme's wallpaper; what theme.xml names in its place is a stand-in.
     if (t.wallpaper != L"none") return refused(L"names a wallpaper of its own: a plugin's theme names \"none\"");
-    if (theme::IsPackageMusicRef(t.music)) return refused(L"names a music file: a plugin's theme carries none");
+    if (!theme::MusicTracks(t.music).empty()) return refused(L"names a music file: a plugin's theme carries none");
     if (t.greeting.declared) return refused(L"has a greeting: a plugin's theme carries no sound files");
 
     // A theme package of its own, in memory: theme.xml, the component files it names (under theme/ in
@@ -609,12 +609,13 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             return Error(animelogon::i18n::Tr("package.error.unused_component", {{L"name", FromUtf8(e.name)}}));
     for (const std::wstring &file : named)
         if (!reader.Find(ToUtf8(file))) return Error(animelogon::i18n::Tr("package.error.no_component", {{L"name", file}}));
-    const package::Entry *music = reader.Music();
-    const bool namesMusic = theme::IsPackageMusicRef(t.music);
-    if (namesMusic && !music) return Error(animelogon::i18n::Tr("package.error.no_music", {{L"name", t.music}}));
-    if (namesMusic && FromUtf8(music->name) != t.music)
-        return Error(animelogon::i18n::Tr("package.error.music_mismatch", {{L"name", FromUtf8(music->name)}, {L"named", t.music}}));
-    if (!namesMusic && music) return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
+    // The music files: exactly those its <music> names, music.<ext> for one, music/<name>.<ext> for each of several.
+    const std::vector<std::wstring> musicFiles = theme::MusicTracks(t.music);
+    for (const std::wstring &file : musicFiles)
+        if (!reader.Find(ToUtf8(file))) return Error(animelogon::i18n::Tr("package.error.no_music", {{L"name", file}}));
+    for (const package::Entry *music : reader.Musics())
+        if (std::find(musicFiles.begin(), musicFiles.end(), FromUtf8(music->name)) == musicFiles.end())
+            return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
     // The greeting's sound files: exactly those its <sound>s name.
     for (const theme::GreetingSound &s : t.greeting.sounds)
         if (!reader.Find(ToUtf8(s.ref))) return Error(animelogon::i18n::Tr("package.error.no_greeting", {{L"name", s.ref}}));
@@ -716,15 +717,23 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     }
 
     // The music, as a sound file chosen for the library is: decoded into the library's form in
-    // dir\music\, for the elevated side to keep in files\ (files.h). The packed file is taken out of
-    // the archive to be decoded, then removed, so that the staging holds only what is committed.
-    if (namesMusic) {
-        const std::wstring packed = dir + L"\\" + t.music, musicDir = dir + L"\\music";
-        if (!paths::CreateDirectories(musicDir) || !reader.Extract(*music, packed, &why)) {
-            ALOG(L"import: %s %s %s", source.c_str(), t.music.c_str(), why.c_str());
+    // dir\music\ (music.<ext>, shown as the theme's name), or each of several in dir\music\<n>\ for the
+    // n-th <sound> (shown as the name theme.xml gives it or else as its file is named), for the elevated
+    // side to keep in files\ (files.h). Each packed file is taken out of the archive to be decoded, then
+    // removed, so that the staging holds only what is committed.
+    const bool oneMusicFile = theme::IsPackageMusicRef(t.music);
+    for (size_t n = 0; n < musicFiles.size(); ++n) {
+        const std::wstring &file = musicFiles[n];
+        const std::wstring leaf = file.substr(file.find(L'/') + 1);
+        const std::wstring packed = dir + L"\\music-" + leaf;
+        const std::wstring musicDir = dir + L"\\music" + (oneMusicFile ? L"" : L"\\" + std::to_wstring(n + 1));
+        if (!paths::CreateDirectories(musicDir) || !reader.Extract(*reader.Find(ToUtf8(file)), packed, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), why.c_str());
             return Error(animelogon::i18n::Tr("error.temp_file"));
         }
-        const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, t.name);
+        const std::wstring stem = leaf.substr(0, leaf.rfind(L'.'));
+        const std::wstring shown = oneMusicFile ? t.name : n < t.musicNames.size() && !t.musicNames[n].empty() ? t.musicNames[n] : stem;
+        const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, shown);
         DeleteFileW(packed.c_str());
         if (!r.ok) return r;
     }

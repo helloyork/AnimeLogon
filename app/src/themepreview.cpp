@@ -645,7 +645,9 @@ bool Sound(const Stage &stage, uint64_t frames, std::vector<int16_t> *pcm) {
     // A web wallpaper's sound is its page's as it plays, which the clip, showing its still, has not.
     const auto &wallpaper = stage.theme().wallpaper;
     if (m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Web) return true;
-    HANDLE file = CreateFileW(m.path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    // Of several music files, the clip, a few seconds long, plays the first.
+    const std::wstring &wav = m.source == music::Source::Video ? m.path : m.tracks.front().path;
+    HANDLE file = CreateFileW(wav.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size{};
     uint8_t header[kWavHeaderBytes] = {};
@@ -942,7 +944,9 @@ Made Clip(const Settings &settings, const std::wstring &themeId, const ThemeStor
 
     std::vector<int16_t> pcm;
     if (!Sound(*stage, (uint64_t)std::llround(made.seconds * kRate), &pcm)) {
-        ALOG(L"preview: the music %s cannot be read", stage->theme().music.path.c_str());
+        const music::Music &m = stage->theme().music;
+        ALOG(L"preview: the music %s cannot be read",
+             (m.source == music::Source::File && !m.tracks.empty() ? m.tracks.front().path : m.path).c_str());
         made.error = Error("preview.error.sound");
         return made;
     }

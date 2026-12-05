@@ -207,11 +207,11 @@ TEST(GreetingRefsBetweenPackageAndLibrary) {
     // Each file needs the library file it was kept as.
     theme::Theme in = t;
     CHECK(!theme::ToInstalled(&in, L"", {}, &why));
-    CHECK(!theme::ToInstalled(&in, L"", {}, &why, L"", {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}}));
-    CHECK(!theme::ToInstalled(&in, L"", {}, &why, L"", {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}, {L"greeting/c.flac", L"x"}}));
+    CHECK(!theme::ToInstalled(&in, L"", {}, &why, {}, {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}}));
+    CHECK(!theme::ToInstalled(&in, L"", {}, &why, {}, {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}, {L"greeting/c.flac", L"x"}}));
     CHECK(in.greeting.sounds[0].ref == L"greeting/a.wav");
     // Two files of one sound are one library file, played as one sound; the names stay with the library.
-    CHECK(theme::ToInstalled(&in, L"", {}, &why, L"", {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}, {L"greeting/c.flac", kA}}));
+    CHECK(theme::ToInstalled(&in, L"", {}, &why, {}, {{L"greeting/a.wav", kA}, {L"greeting/b.mp3", kB}, {L"greeting/c.flac", kA}}));
     CHECK(in.greeting.sounds.size() == 2 && in.greeting.sounds[0].ref == kA && in.greeting.sounds[1].ref == kB &&
           in.greeting.sounds[0].name.empty() && std::abs(in.greeting.volume - 0.5f) < 1e-6);
     CHECK(Parses(theme::Normalize(in), theme::Form::Installed));

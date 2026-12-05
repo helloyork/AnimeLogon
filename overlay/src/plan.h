@@ -116,14 +116,28 @@ struct Display {
 // The background music (animelogon/music.h): only one plays, the primary display's theme's. None
 // when that theme's wallpaper is a plugin, which plays its own.
 struct Music {
-    std::wstring path;     // the WAV; empty for none
-    float volume = 1.0f;   // the theme's own volume for it, 0..1
+    struct File {
+        std::wstring id;    // the library file's
+        std::wstring path;  // its WAV
+        bool operator==(const File &o) const { return id == o.id && path == o.path; }
+        bool operator!=(const File &o) const { return !(*this == o); }
+    };
+    std::wstring themeId;  // whose music it is
     // Whether it is the primary display's wallpaper's sound track, which plays in step with the
-    // video; otherwise a music file, which keeps its own time.
+    // video; otherwise music files, which keep their own time.
     bool soundTrack = false;
-    // A music file's crossfade back to its start, in seconds; 0 for a cut. The sound track takes its
-    // video's instead.
+    std::wstring path;         // the sound track's WAV (or web.pak); empty for none and for files
+    std::vector<File> tracks;  // the music files, in the order chosen: one loops, several are drawn from
+    float volume = 1.0f;       // the theme's own volume for it, 0..1
+    // The music files' crossfade back to their start, or into the next, in seconds; 0 for a cut. The
+    // sound track takes its video's instead.
     float crossfade = 0.0f;
+
+    bool Plays() const { return !path.empty() || !tracks.empty(); }
+    // Whether `o` sounds the same, whichever theme it is of.
+    bool SameAs(const Music &o) const {
+        return soundTrack == o.soundTrack && path == o.path && tracks == o.tracks && volume == o.volume && crossfade == o.crossfade;
+    }
 };
 
 struct Plan {

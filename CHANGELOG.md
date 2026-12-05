@@ -29,9 +29,11 @@ Changes merged into the develop branch for the next release.
 - A theme imported from Wallpaper Engine credits its Steam Workshop author, title and item. The theme library shows the credit, and you can change it.
 - Resizing a component on the theme page is finer: dragging a corner changes its size by a tenth of a percent of the screen height instead of jumping in steps of half a percent, and the arrow keys in the **Size** field step by 0.1 (1 with Shift). The **Size** slider is spaced by ratio, so small components, which most are, take up as much of it as large ones.
 - The theme page's preview zooms: hold Ctrl and turn the mouse wheel (or pinch on a touchpad) to zoom about the pointer, turn the wheel to move it up and down, hold Shift to move it across, or drag it with the middle mouse button. The zoom level is shown at the bottom right; click it or press Ctrl+0 to see the whole screen. Zoomed in, moving and resizing a component goes to 0.01% of the screen.
+- **Background music** on the theme page takes several audio files: **Add audio files…** picks one or more at once, and the list lets you listen to each or remove it. Two or more play one after another in random order, never the same one twice in a row and every one before any plays again, and each lock goes on where the last left off. **Crossfade** also blends one file into the next. A theme exported with several files carries them all.
 
 ### For creators and developers
 
+- A theme's `<music>` may hold up to 32 `<sound ref name?>` instead of a `ref` (`music/<name>.<ext>` in a package), played in random order; settings.ini's `theme.<id>.music` takes up to 32 comma-separated library files. AnimeLogon 1.1.0 refuses a theme whose `<music>` holds `<sound>`s.
 - A format 2 component can draw a picture from data (a photo, a cover, a fetched image) as a CSS background image.
 - A spectrum's `stroke` written as a number is read as the line width instead of being refused as a colour.
 - A plug-in can offer a colour setting (`<color>`) and a group of settings on a page of its own (`<group menu="yes">`), and up to 64 settings instead of 32. `when` also takes `!$id=value`. AnimeLogon 1.1.0 refuses a plug-in that uses any of these. The plug-in contract's command gains `soundLevel`.

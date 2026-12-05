@@ -157,7 +157,7 @@ struct Contents {
     std::map<std::string, std::vector<uint8_t>> packed;     // components/<name>.alcomp, by entry name
     std::map<std::string, fs::path> files;                  // every entry, and where it is when it is a file on disk
     std::string wallpaper;                                  // its entry name, if there is one
-    std::string music;                                      // likewise
+    std::set<std::string> music;                            // music.<ext> or music/<name>.<ext>, by entry name
     std::map<std::string, std::vector<uint8_t>> fonts;      // fonts/<sha256>.<format>, by entry name
     std::map<std::string, std::vector<uint8_t>> pictures;   // pictures/<library id>.png, by entry name
     std::set<std::string> greeting;                         // greeting/<name>.<ext>, by entry name
@@ -169,7 +169,7 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (IsAuthorsOwn(e.path())) continue;
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting") {
+            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music") {
                 r->Error(name + L"\\", name + L"\\ is not part of a theme package");
                 continue;
             }
@@ -192,7 +192,8 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             r->Error(wide, wide + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                  L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext>, greeting/<name>.<ext>, "
+                                  L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext> or music/<name>.<ext>, "
+                                  L"greeting/<name>.<ext>, "
                                   L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, preview.png)");
             continue;
         }
@@ -216,8 +217,9 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             c->wallpaper = name;
         }
         if (kind == package::Kind::Music) {
-            if (!c->music.empty()) r->Error(wide, L"more than one music file");
-            c->music = name;
+            std::error_code size;
+            if (fs::file_size(path, size) > package::kMaxMusicBytes || size) r->Error(wide, wide + L" cannot be read, or is larger than 256 MB");
+            c->music.insert(name);
         }
         if (kind == package::Kind::Component && theme::IsPackageFormat2Ref(wide)) {
             std::string bytes;
@@ -249,7 +251,7 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
         }
         c->files[e.name] = fs::path();
         if (e.kind == package::Kind::Wallpaper) c->wallpaper = e.name;
-        if (e.kind == package::Kind::Music) c->music = e.name;
+        if (e.kind == package::Kind::Music) c->music.insert(e.name);
         if (e.kind == package::Kind::Greeting) c->greeting.insert(e.name);
         if (e.kind == package::Kind::Font) {
             std::vector<uint8_t> bytes;
@@ -301,13 +303,15 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
     if (!namesWallpaper && !c.wallpaper.empty())
         r->Error(FromUtf8(c.wallpaper), FromUtf8(c.wallpaper) + L" is not used: theme.xml names the wallpaper \"" + t.wallpaper + L"\"");
     if (namesWallpaper) r->Note(t.wallpaper, t.wallpaper + L" is decoded only when AnimeLogon imports the package");
-    const bool namesMusic = theme::IsPackageMusicRef(t.music);
-    if (namesMusic && c.music.empty()) r->Error(L"theme.xml", L"theme.xml names " + t.music + L", which is missing");
-    if (namesMusic && !c.music.empty() && FromUtf8(c.music) != t.music)
-        r->Error(FromUtf8(c.music), L"the music is " + FromUtf8(c.music) + L" but theme.xml names " + t.music);
-    if (!namesMusic && !c.music.empty())
-        r->Error(FromUtf8(c.music), FromUtf8(c.music) + L" is not used: theme.xml names the music \"" + t.music + L"\"");
-    if (namesMusic) r->Note(t.music, t.music + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
+    // The music files: exactly those its <music> names.
+    const std::vector<std::wstring> musicFiles = theme::MusicTracks(t.music);
+    for (const std::wstring &file : musicFiles) {
+        if (!c.music.count(ToUtf8(file))) r->Error(L"theme.xml", L"theme.xml names " + file + L", which is missing");
+        else r->Note(file, file + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
+    }
+    for (const std::string &name : c.music)
+        if (std::find(musicFiles.begin(), musicFiles.end(), FromUtf8(name)) == musicFiles.end())
+            r->Error(FromUtf8(name), FromUtf8(name) + L" is not used: theme.xml's <music> does not name it");
     // The greeting's sound files: exactly those its <sound>s name.
     for (const theme::GreetingSound &s : t.greeting.sounds) {
         if (!c.greeting.count(ToUtf8(s.ref))) r->Error(L"theme.xml", L"theme.xml names " + s.ref + L", which is missing");

@@ -302,11 +302,15 @@ public:
     // Theme `id`'s greeting as it is now, with the library's files.
     animelogon::greeting::Greeting Greeting(const std::wstring &id) const;
     // The open theme's background music (music.h): "video" for its wallpaper's sound track, "none",
-    // or a library file id, and its volume (0 to 1), each kept as an override only where it differs
-    // from what the theme itself gives. A file must be in the library.
+    // or library file ids (settings.h IsMusicRef), and its volume (0 to 1), each kept as an override
+    // only where it differs from what the theme itself gives. Each file must be in the library.
     bool SetMusic(const std::wstring &ref);
+    // `files` added to the music files the open theme plays, after them, each once, up to
+    // kMusicTracksMax; in place of its wallpaper's sound track or none.
+    bool AddMusic(const std::vector<std::wstring> &files);
     bool SetMusicVolume(float volume, int gesture);
-    // How a music file goes back to its start: a crossfade of 0 (a cut) to kCrossfadeMax seconds.
+    // How a music file goes back to its start, or into the next: a crossfade of 0 (a cut) to
+    // kCrossfadeMax seconds.
     bool SetMusicCrossfade(float seconds, int gesture);
     // Puts back what the theme itself gives: the music, its volume and its crossfade.
     bool ResetMusic();

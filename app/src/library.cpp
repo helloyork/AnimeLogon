@@ -741,7 +741,7 @@ std::set<std::wstring> Library::NamedFiles() const {
     for (const auto &[id, themes] : FileUsers()) named.insert(id);
     for (const ThemeEntry &e : themes_) {
         const theme::Theme own = Own(e.id);
-        add(own.music);
+        for (const std::wstring &file : MusicFiles(own.music)) add(file);
         for (const theme::GreetingSound &s : own.greeting.sounds) add(s.ref);
     }
     for (const auto &[theme, o] : set_.themeOverrides) {
@@ -750,7 +750,8 @@ std::set<std::wstring> Library::NamedFiles() const {
         for (const auto &[key, value] : o.wallpaperValues) add(value);
         if (o.greetingSounds)
             for (const std::wstring &sound : *o.greetingSounds) add(sound);
-        if (o.music) add(*o.music);
+        if (o.music)
+            for (const std::wstring &file : MusicFiles(*o.music)) add(file);
         if (o.still) add(*o.still);
     }
     return named;
@@ -1519,13 +1520,27 @@ animelogon::music::Music Library::Music(const std::wstring &id) const {
 }
 
 bool Library::SetMusic(const std::wstring &ref) {
-    files::File f;
-    if (open_.empty() || !IsMusicRef(ref) || (files::IsFileId(ref) && !stores_.LoadFile(ref, &f))) return false;
+    if (open_.empty() || !IsMusicRef(ref)) return false;
+    for (const std::wstring &file : MusicFiles(ref)) {
+        files::File f;
+        if (!stores_.LoadFile(file, &f)) return false;
+    }
     Step(0);
     if (ref == Own(open_).music) Overrides().music.reset();
     else Overrides().music = ref;
     Tidy();
     return true;
+}
+
+bool Library::AddMusic(const std::vector<std::wstring> &files) {
+    if (open_.empty() || files.empty()) return false;
+    const music::Music m = Music(open_);
+    std::vector<std::wstring> list;
+    if (m.source == music::Source::File)
+        for (const music::Track &t : m.tracks) list.push_back(t.file);
+    for (const std::wstring &file : files)
+        if (std::find(list.begin(), list.end(), file) == list.end() && list.size() < kMusicTracksMax) list.push_back(file);
+    return SetMusic(MusicRefOf(list));
 }
 
 bool Library::SetMusicVolume(float volume, int gesture) {
@@ -2066,16 +2081,22 @@ void Library::WriteLibrary(json::Writer &w) const {
         // A web wallpaper the theme lets take clicks on the logon screen.
         w.Member(L"interactive", wallpaper && wallpaper->kind == WallpaperKind::Web &&
                                      set_.OverridesFor(e.id).wallpaperInteractive.value_or(false));
-        // Its music, for the lock-screen preview to play as the logon screen does: a library file, or
-        // a video wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings'
-        // volumes, the preview's own switch standing in for Play sound. A page's or a plugin's sound
-        // is their own, which the preview plays through them.
+        // Its music, for the lock-screen preview to play as the logon screen does: a library file that
+        // loops, library files drawn from one after another ("draw:<file>,<file>..."), or a video
+        // wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings' volumes, the
+        // preview's own switch standing in for Play sound. A page's or a plugin's sound is their own,
+        // which the preview plays through them.
         {
             const music::Music m = Music(e.id);
             AudioSettings heard = set_.audio;
             heard.enabled = true;
             const bool track = m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Video;
-            w.Member(L"music", m.source == music::Source::File ? m.file : track ? L"video:" + edited.wallpaper : std::wstring());
+            std::wstring files;
+            for (const music::Track &t : m.tracks) files += (files.empty() ? L"" : L",") + t.file;
+            const std::wstring played = m.source != music::Source::File ? std::wstring()
+                                        : m.tracks.size() == 1      ? files
+                                                                    : L"draw:" + files;
+            w.Member(L"music", m.source == music::Source::File ? played : track ? L"video:" + edited.wallpaper : std::wstring());
             w.Key(L"musicGain").Number((double)MusicGain(heard, m.volume));
         }
         w.Member(L"summary", summary.empty() ? i18n::Tr("theme.summary.none") : summary);
@@ -2358,8 +2379,15 @@ void Library::WriteOpen(json::Writer &w) const {
         };
         w.Key(L"music").BeginObject();
         w.Member(L"source", source(m.source)).Member(L"chosen", m.chosen).Member(L"modified", o.music.has_value());
-        w.Member(L"file", m.file).Member(L"label", m.label).Member(L"seconds", std::round(m.seconds * 10.0) / 10.0);
-        w.Member(L"own", m.own).Member(L"ownLabel", m.ownLabel).Member(L"ownSeconds", std::round(m.ownSeconds * 10.0) / 10.0);
+        auto tracks = [&w](const wchar_t *key, const std::vector<music::Track> &list) {
+            w.Key(key).BeginArray();
+            for (const music::Track &t : list)
+                w.BeginObject().Member(L"file", t.file).Member(L"label", t.label).Member(L"seconds", std::round(t.seconds * 10.0) / 10.0).EndObject();
+            w.EndArray();
+        };
+        tracks(L"tracks", m.tracks);
+        w.Member(L"own", m.own);
+        tracks(L"ownTracks", m.ownTracks);
         w.Member(L"volume", Percents(m.volume)).Member(L"ownVolume", Percents(m.ownVolume));
         w.Member(L"volumeModified", o.musicVolume.has_value());
         w.Member(L"crossfade", Tenths(m.crossfade)).Member(L"ownCrossfade", Tenths(m.ownCrossfade));

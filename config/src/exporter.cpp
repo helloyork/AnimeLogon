@@ -207,26 +207,41 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         wallpaper.name = ToUtf8(wallpaperFile);
     }
 
-    // The music, when it is a file of the library: the person's own, or the one the theme came with.
-    std::wstring musicFile;
-    package::Item music;
+    // The music, when it is files of the library: the person's own, or the ones the theme came with.
+    // One goes as music.m4a, which every AnimeLogon with music reads; several as music/<n>.m4a, each
+    // named as the library shows it.
+    std::map<std::wstring, std::wstring> musicFiles;  // library file -> package file
+    std::vector<std::wstring> musicNames;
+    std::vector<package::Item> musicItems;
     if (t.music != kMusicVideo && t.music != kMusicNone) {
-        files::File f;
-        if (!store.LoadSound(t.music, &f, &why)) {
+        std::vector<files::File> kept;
+        for (const std::wstring &id : MusicFiles(t.music)) {
+            files::File f;
             // A file no longer there is not played either (music.h): the theme goes without it.
-            ALOG(L"export: theme %s: music %s: %s -- left out", themeId.c_str(), t.music.c_str(), why.c_str());
-            t.music = kMusicVideo;
-        } else {
-            musicFile = L"music.m4a";
-            music.name = "music.m4a";
-            music.file = workDir + L"\\music.m4a";
-            switch (remux::SoundOnly(f.path, music.file, &why)) {
+            if (store.LoadSound(id, &f, &why)) kept.push_back(f);
+            else ALOG(L"export: theme %s: music %s: %s -- left out", themeId.c_str(), id.c_str(), why.c_str());
+        }
+        std::vector<std::wstring> ids;
+        for (size_t n = 0; n < kept.size(); ++n) {
+            const files::File &f = kept[n];
+            const std::wstring file = kept.size() == 1 ? L"music.m4a" : L"music/" + std::to_wstring(n + 1) + L".m4a";
+            package::Item item;
+            item.name = ToUtf8(file);
+            item.file = workDir + L"\\music-" + std::to_wstring(n + 1) + L".m4a";
+            switch (remux::SoundOnly(f.path, item.file, &why)) {
             case remux::Status::Ok: break;
             case remux::Status::NoMediaFoundation:
-                return Fail(error, animelogon::i18n::Tr("export.error.aac"), L"music " + t.music + L": " + why);
-            default: return Fail(error, animelogon::i18n::Tr("export.error.audio"), L"music " + t.music + L": " + why);
+                return Fail(error, animelogon::i18n::Tr("export.error.aac"), L"music " + f.id + L": " + why);
+            default: return Fail(error, animelogon::i18n::Tr("export.error.audio"), L"music " + f.id + L": " + why);
             }
+            std::wstring name = f.name.substr(0, theme::kMaxGreetingName);
+            name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 0x20 || c == 0x7F; }), name.end());
+            musicFiles[f.id] = file;
+            musicNames.push_back(name);
+            ids.push_back(f.id);
+            musicItems.push_back(std::move(item));
         }
+        t.music = ids.empty() ? std::wstring(kMusicVideo) : MusicRefOf(ids);
     }
 
     // The greeting as the theme page shows it: settings.ini's choices over the theme's own and its
@@ -275,8 +290,9 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
             }
     }
 
-    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFile))
+    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFiles))
         return Fail(error, animelogon::i18n::Tr("export.error.failed"), L"theme " + themeId + L": " + why);
+    if (musicItems.size() > 1) t.musicNames = std::move(musicNames);
     // With the overrides baked in the theme may have grown past what a theme.xml may hold.
     const std::string text = theme::Normalize(t);
     theme::Theme check;
@@ -286,7 +302,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     items->push_back({"theme.xml", L"", Bytes(text)});
     if (!wallpaper.name.empty()) items->push_back(std::move(wallpaper));
     for (package::Item &c : components) items->push_back(std::move(c));
-    if (!music.name.empty()) items->push_back(std::move(music));
+    for (package::Item &m : musicItems) items->push_back(std::move(m));
     for (package::Item &f : fontItems) items->push_back(std::move(f));
     for (package::Item &p : pictureItems) items->push_back(std::move(p));
     for (package::Item &g : greetingItems) items->push_back(std::move(g));

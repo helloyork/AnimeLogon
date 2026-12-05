@@ -33,12 +33,17 @@
 // - <wake style? duration?>, at most once: how the logon screen gives way to the sign-in screen
 //   when woken (settings.h WakeStyle: fade, zoom, slide or cut) and over how many seconds
 //   (0.1 to 2). Without it, a fade over 0.5 s.
-// - <music ref volume?>, at most once: the background music the logon screen plays while it shows
-//   the theme (music.h). `ref` is "video", the wallpaper's own sound track; "none", silence; or a
-//   sound file -- installed, a library file id (files.h); in a package, music.wav, .mp3, .m4a or
-//   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
-//   how a sound file goes back to its start, 0 for a cut, 1 without it; the wallpaper's sound track loops as its
-//   picture does instead. Without <music>, the wallpaper's sound track at full volume.
+// - <music ref? volume? crossfade?>, at most once: the background music the logon screen plays while
+//   it shows the theme (music.h). `ref` is "video", the wallpaper's own sound track; "none", silence;
+//   or a sound file -- installed, a library file id (files.h); in a package, music.wav, .mp3, .m4a or
+//   .flac. Instead of `ref` it may hold 1 to 32 <sound ref name?>, sound files played one after
+//   another, drawn at random and never the same twice in a row: each `ref` a library file id
+//   installed, music/<name>.wav, .mp3, .m4a or .flac in a package (<name> matching
+//   [a-z0-9][a-z0-9_-]{0,31}), each once; `name`, only in a package, what the track is shown as once
+//   imported (1 to 128 characters; the file's name without it). `volume`, from 0 to 1, how loud it
+//   plays, 1 without it. `crossfade`, from 0 to 5 seconds, how a sound file goes back to its start,
+//   or into the next, 0 for a cut, 1 without it; the wallpaper's sound track loops as its picture does
+//   instead. Without <music>, the wallpaper's sound track at full volume.
 // - <greeting on? volume?>, at most once, holding 1 to 16 <sound ref name?>: the greeting AnimeLogon
 //   plays at the desktop after each sign-in and unlock (greeting.h), drawing one of these sounds each
 //   time. `on`, true or false, whether it plays until the person says otherwise; true without it. `ref` names a sound file -- installed, a library file id (files.h); in a package,
@@ -68,7 +73,8 @@
 // "none"; a component id; a library file id for the music and for each greeting sound. In a theme
 // package (.altheme) the refs name the package's files instead: wallpaper.mp4, .png, .jpg or .webp
 // (or wallpaper.alscene, a scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml,
-// music.wav, .mp3, .m4a or .flac, and greeting/<name>.<extension>; built-in ids ("default", "none",
+// music.wav, .mp3, .m4a or .flac (or music/<name>.<extension> for each of several), and
+// greeting/<name>.<extension>; built-in ids ("default", "none",
 // "clock", "video") mean the same in both. ToInstalled and ToPackage rewrite them.
 //
 // What the person changes is never written into theme.xml: it is kept as overrides in
@@ -146,7 +152,11 @@ struct Theme {
     float brightness = kBrightness;
     float blur = 0.0f;
     float crossfade = kCrossfadeDefault;  // seconds the video wallpaper's loop crossfades over, 0 for a cut
-    std::wstring music = L"video";  // the music's ref (settings.h kMusicVideo, kMusicNone, a file)
+    // The music's ref: settings.h kMusicVideo, kMusicNone, or its files, comma-separated (MusicTracks).
+    std::wstring music = L"video";
+    // In a package only, what each of the music's files is shown as once imported, in the order
+    // `music` names them, "" for the file's own name; empty for none.
+    std::vector<std::wstring> musicNames;
     float musicVolume = 1.0f;
     float musicCrossfade = kCrossfadeDefault;  // seconds a music file's loop crossfades over, 0 for a cut
     Greeting greeting;  // the theme's own; settings.ini's greeting overrides are applied by greeting.h, not Edited
@@ -173,28 +183,34 @@ bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .j
 bool IsPackageComponentRef(const std::wstring &ref);
 bool IsPackageFormat2Ref(const std::wstring &ref);  // components/<name>.alcomp
 bool IsPackageMusicRef(const std::wstring &ref);      // music.wav, .mp3, .m4a, .flac
+// music/<name>.wav, .mp3, .m4a or .flac; name [a-z0-9][a-z0-9_-]{0,31}: one of several music files.
+bool IsPackageTrackRef(const std::wstring &ref);
+// The files a theme's music ref names, in order, in either form: none for "video" and "none".
+std::vector<std::wstring> MusicTracks(const std::wstring &ref);
 // greeting/<name>.wav, .mp3, .m4a or .flac; name [a-z0-9][a-z0-9_-]{0,31}.
 bool IsPackageGreetingRef(const std::wstring &ref);
 
 // The files a package-form theme names: its wallpaper file, if it names one, then each
-// component file once, then its music file, if it names one, then its greeting's sounds. Built-in
+// component file once, then its music files, if it names any, then its greeting's sounds. Built-in
 // refs name no file.
 std::vector<std::wstring> PackageFiles(const Theme &theme);
 // Package form to installed form, for the importer. `wallpaperId` is what the wallpaper file
 // was installed as; `componentIds` maps each component file to the id it was installed as;
-// `musicId` is the library file the music file was kept as; `greetingIds` maps each greeting
-// sound file to the library file it was kept as. Two sound files kept as the same library file
-// become one sound, and the sounds' names are dropped: the library keeps them. Built-in refs are
-// kept. Fails, leaving `theme` alone, when a file has no id.
+// `musicIds` maps each music file to the library file it was kept as; `greetingIds` maps each
+// greeting sound file to the library file it was kept as. Two sound files kept as the same library
+// file become one track or sound, and their names are dropped: the library keeps them. Built-in refs
+// are kept. Fails, leaving `theme` alone, when a file has no id.
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
-                 std::wstring *error, const std::wstring &musicId = L"",
+                 std::wstring *error, const std::map<std::wstring, std::wstring> &musicIds = {},
                  const std::map<std::wstring, std::wstring> &greetingIds = {});
 // Installed form to package form, for export: the reverse, with `wallpaperFile` (one of the
 // package wallpaper names), `componentFiles` mapping each component id to its file, and
-// `musicFile` (one of the package music names) for a music file. A greeting must be in package
-// form already: the exporter writes it from what plays (greeting.h), not from theme.xml alone.
+// `musicFiles` mapping each music file's library id to its package file: music.<ext> when it is the
+// only one, music/<name>.<ext> for each of several. The music's names, if any, are the caller's to
+// set (musicNames). A greeting must be in package form already: the exporter writes it from what
+// plays (greeting.h), not from theme.xml alone.
 bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<std::wstring, std::wstring> &componentFiles,
-               std::wstring *error, const std::wstring &musicFile = L"");
+               std::wstring *error, const std::map<std::wstring, std::wstring> &musicFiles = {});
 
 // The theme with settings.ini's overrides for it applied, as the settings app shows and exports
 // it: the wallpaper, fit, focal point and music replaced; instances hidden, shown, added (an override with a `ref`

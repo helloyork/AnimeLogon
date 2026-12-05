@@ -289,7 +289,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
     else if (wallpapers > 1) *why = L"has more than one wallpaper";
-    else if (music > 1) *why = L"has more than one music file";
+    else if (music > kMaxMusicTracks) *why = Format(L"has %zu music files, more than %zu", music, kMaxMusicTracks);
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
     else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
     else if (pictures > kMaxPictures) *why = Format(L"has %zu pictures, more than %zu", pictures, kMaxPictures);
@@ -595,7 +595,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (theme::IsPackageWallpaperRef(wide)) k = Kind::Wallpaper;
     else if (wide == L"preview.png") k = Kind::Preview;
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;
-    else if (theme::IsPackageMusicRef(wide)) k = Kind::Music;
+    else if (theme::IsPackageMusicRef(wide) || theme::IsPackageTrackRef(wide)) k = Kind::Music;
     else if (theme::IsPackageGreetingRef(wide)) k = Kind::Greeting;
     else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
@@ -1012,6 +1012,13 @@ const Entry *Reader::Music() const {
     for (const Entry &e : entries_)
         if (e.kind == Kind::Music) return &e;
     return nullptr;
+}
+
+std::vector<const Entry *> Reader::Musics() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Music) out.push_back(&e);
+    return out;
 }
 
 bool Reader::Read(const Entry &entry, size_t limit, std::vector<uint8_t> *bytes, std::wstring *why) const {

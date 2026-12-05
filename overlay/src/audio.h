@@ -1,6 +1,6 @@
 // The logon screen's audio system: the theme's background music (animelogon/music.h), one track at a
-// time, on one output device -- the wallpaper's sound track, in step with its video, or a music file
-// in its own time. Everything plays through XAudio2 in the SoundEffects category, the only kind
+// time, on one output device -- the wallpaper's sound track, in step with its video, or music files
+// in their own time. Everything plays through XAudio2 in the SoundEffects category, the only kind
 // Windows lets through before anybody signs in.
 #pragma once
 
@@ -58,11 +58,16 @@ public:
     // own for its music, 0..1, under the music's volume in the settings.
     bool PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
                         double crossfadeSeconds, float volume);
-    // Loops a music file of the same form from its start, at its own length, crossfading at each
-    // seam over `crossfadeSeconds` (0 for a cut, at most a third of the file), fading in, as the
-    // video's sound track plays but in its own time: nothing follows its clock. Before the output is
-    // open it is only remembered, and starts from its start once it is.
-    bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume);
+    // Plays music files of the same form one after another, each from its start to its end (sequence.h),
+    // fading in, as the video's sound track plays but in their own time: nothing follows their clock.
+    // `next` names each file as it is due, the first at once: the same one again and again for one
+    // that loops. Each next one fades in over the end of the one before across `crossfadeSeconds`
+    // (0 for a cut, at most a third of either). A file that cannot be read is passed over for the
+    // next; when `next` names none, or none of many that will open, the music ends with the one
+    // playing. Before the output is open it is only remembered, and starts once it is. On an output
+    // opened afresh the file playing starts again from its start.
+    using NextFile = std::function<std::wstring()>;
+    bool PlayMusic(NextFile next, float fadeInSeconds, double crossfadeSeconds, float volume);
     // A web wallpaper's sound as its page makes it (overlay/src/webwalls.h), played as the wallpaper's
     // sound track is -- the theme's volume, the music's in the settings, muted while other programs
     // make sound, faded in and out -- but in its own time: `pull` hands over what the page has played
@@ -156,6 +161,7 @@ private:
     bool wantPlay_ = false;
     bool wantFollows_ = true;  // the remembered track is the video's sound track
     Pull wantStream_;          // the remembered track is a web wallpaper's sound
+    NextFile wantNext_;        // the remembered track is music files
     bool paused_ = false;  // a track that starts now starts paused
     bool dark_ = false;    // the display is dark: the engine is stopped (SetDark)
     float level_ = 1.0f;   // SetLevel

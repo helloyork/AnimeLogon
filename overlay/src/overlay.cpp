@@ -800,6 +800,36 @@ parkedplan::Stamp ShownStamp() {
 // The music a wake left playing (g_music), from the parked wait: fed, paused while the panel is dark
 // as on the logon screen itself, faded out once `over` (the desktop reached), and its output closed
 // once it is silent.
+// What names each next file of a plan's music files as it is due (AudioSystem::PlayMusic): the one
+// file, again and again; of several, the next drawn at random (draw.h), never the one just played,
+// each drawn once a round. What is drawn is remembered by theme (music.h DrawsPath), so that the next
+// lock goes on with the round and never starts with the file this one played last.
+AudioSystem::NextFile DrawMusicFiles(const plan::Music &music) {
+    if (music.tracks.size() == 1) return [path = music.tracks.front().path] { return path; };
+    struct Draw {
+        std::vector<plan::Music::File> tracks;
+        std::wstring theme;
+        animelogon::draw::Source source = animelogon::draw::Source::Fresh();
+    };
+    auto d = std::make_shared<Draw>();
+    d->tracks = music.tracks;
+    d->theme = music.themeId;
+    return [d]() -> std::wstring {
+        std::vector<std::wstring> ids;
+        for (const plan::Music::File &f : d->tracks) ids.push_back(f.id);
+        // Read afresh each time: a screen laid out again for another theme may have drawn meanwhile.
+        animelogon::draw::Memory memory = animelogon::music::LoadDraws();
+        const std::wstring drawn = memory.Next(d->theme, ids, d->source);
+        animelogon::music::SaveDraws(memory);
+        for (const plan::Music::File &f : d->tracks)
+            if (f.id == drawn) {
+                ALOG(L"audio: drew music file %s of %zu for theme %s", drawn.c_str(), ids.size(), d->theme.c_str());
+                return f.path;
+            }
+        return std::wstring();
+    };
+}
+
 void TendMusic(bool over) {
     if (!g_music.Sounding()) {
         if (g_music.ready() || g_musicToDesktop) {
@@ -1130,10 +1160,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     }
     for (const std::wstring &p : plan.problems) ALOG(L"theme: %s", p.c_str());
     for (const plan::Display &d : plan.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
-    if (plan.music.path.empty()) ALOG(L"theme: no background music");
+    if (!plan.music.Plays()) ALOG(L"theme: no background music");
+    else if (plan.music.soundTrack) ALOG(L"theme: background music the wallpaper's sound track at %g", plan.music.volume);
+    else if (plan.music.tracks.size() == 1)
+        ALOG(L"theme: background music %s at %g", plan.music.tracks.front().path.c_str(), plan.music.volume);
     else
-        ALOG(L"theme: background music %s at %g", plan.music.soundTrack ? L"the wallpaper's sound track" : plan.music.path.c_str(),
-             plan.music.volume);
+        ALOG(L"theme: background music %zu files drawn at random at %g", plan.music.tracks.size(), plan.music.volume);
 
     // One window per display. `shown[i]` is what targets[i] came from.
     std::vector<Presenter::Target> targets;
@@ -1743,8 +1775,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 audio.PlayVideoTrack(first.audioPath, position, kFadeSeconds, loop, crossfade, plan.music.volume);
                 track = first.id;
             }
-        } else if (!plan.music.path.empty()) {
-            audio.PlayMusic(plan.music.path, kFadeSeconds, plan.music.crossfade, plan.music.volume);
+        } else if (!plan.music.tracks.empty()) {
+            audio.PlayMusic(DrawMusicFiles(plan.music), kFadeSeconds, plan.music.crossfade, plan.music.volume);
         }
     };
     if (!opt.windowed && !done && !musicOn) startMusic(0.0);
@@ -1753,7 +1785,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // Whether the plan has background music that can be heard, for wallpaper.volume.
     auto hasMusic = [&] {
         const animelogon::AudioSettings &a = settings.audio;
-        return !plan.music.path.empty() && plan.music.volume > 0.0f && a.enabled && a.volume > 0 && a.music.enabled &&
+        return plan.music.Plays() && plan.music.volume > 0.0f && a.enabled && a.volume > 0 && a.music.enabled &&
                a.music.volume > 0;
     };
 
@@ -1924,9 +1956,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         const plan::Music musicBefore = plan.music;
         plan = std::move(next);
         // Another theme's music takes over once this one has faded out; the same music plays on.
-        const plan::Music &m = plan.music;
-        if (given && (m.path != musicBefore.path || m.soundTrack != musicBefore.soundTrack || m.volume != musicBefore.volume ||
-                      m.crossfade != musicBefore.crossfade)) {
+        if (given && !plan.music.SameAs(musicBefore)) {
             audio.FadeOut(0.3f);
             track.clear();
             musicDue = true;
