@@ -2406,9 +2406,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             // A plugin's engine plays its own sound as loud as AnimeLogon's sound settings and other
-            // programs' sound leave it; its own sound is AnimeLogon's, never another program's.
+            // programs' sound leave it, and its voice as loud as the settings alone leave it; its own
+            // sound is AnimeLogon's, never another program's.
             audio.SetOwnProcess(plugins.EnginePid());
-            plugins.SetSoundLevel(audio.EngineLevel());
+            plugins.SetSoundLevel(audio.EngineLevel(), audio.EngineVoiceLevel());
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }
