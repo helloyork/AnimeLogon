@@ -1073,6 +1073,8 @@
   "lock.options": "登录选项",
   "lock.sound.off": "关闭声音",
   "lock.sound.on": "开启声音",
+  "lock.sound.yielding": "其他应用正在播放声音，已静音",
+  "lock.sound.yielding.detail": "设置中的「其他声音播放时静音」已开启：其他应用停止播放后，声音会自动恢复。",
   "lock.user": "用户",
 
   "monitor.all": "所有屏幕",

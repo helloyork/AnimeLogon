@@ -4,7 +4,9 @@
 #include "containers.h"
 
 #include <aclapi.h>
+#include <audiopolicy.h>
 #include <d3d11.h>
+#include <mmdeviceapi.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -329,6 +331,40 @@ bool Centre(web::Host &host, uint8_t *b, uint8_t *g, uint8_t *r) {
     return true;
 }
 
+// How many audio sessions on this computer's active outputs belong to a running process whose image is
+// `program`, or -1 if there is no output to look at. COM must be on.
+int WebSessions(const std::wstring &program) {
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDeviceCollection> outputs;
+    UINT count = 0;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) ||
+        FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &outputs)) || FAILED(outputs->GetCount(&count)) || !count)
+        return -1;
+    int found = 0;
+    for (UINT d = 0; d < count; ++d) {
+        ComPtr<IMMDevice> output;
+        ComPtr<IAudioSessionManager2> manager;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        int n = 0;
+        if (FAILED(outputs->Item(d, &output)) || FAILED(output->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, &manager)) ||
+            FAILED(manager->GetSessionEnumerator(&sessions)) || FAILED(sessions->GetCount(&n)))
+            continue;
+        for (int i = 0; i < n; ++i) {
+            ComPtr<IAudioSessionControl> control;
+            ComPtr<IAudioSessionControl2> control2;
+            DWORD pid = 0;
+            if (FAILED(sessions->GetSession(i, &control)) || FAILED(control.As(&control2)) || control2->GetProcessId(&pid) != S_OK) continue;
+            const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!process) continue;
+            wchar_t path[MAX_PATH * 2];
+            DWORD size = MAX_PATH * 2;
+            if (QueryFullProcessImageNameW(process, 0, path, &size) && _wcsicmp(path, program.c_str()) == 0) ++found;
+            CloseHandle(process);
+        }
+    }
+    return found;
+}
+
 // Waits for a 320 x 180 run to show `want` (B, G, R) in its middle, polling frames, for at most
 // `seconds`; `between` runs between two polls.
 bool Shows(web::Host &host, uint8_t wb, uint8_t wg, uint8_t wr, int seconds, const std::function<void()> &between = {}) {
@@ -416,6 +452,51 @@ addEventListener('load', function () {
     size_t left = 0;
     for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
     CHECK(left == 0);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// A page that plays as soon as it loads: its sound comes to the parent through the ring and through
+// nothing else -- no web.exe process opens an audio session on any output, not even for the moment
+// before Chromium notices the page is audible (it used to play that much on the default device
+// itself, past the parent's volume and switches). Without an output device the sessions cannot be
+// looked at, and only the ring is.
+TEST(WebWallpaperPlaysOnNoOutputOfItsOwn) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webquiet"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><body><script>
+var a = new AudioContext(), o = a.createOscillator(), g = a.createGain();
+g.gain.value = 0.05; o.connect(g); g.connect(a.destination); o.start();
+</script></body></html>)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    int sessions = 0, worst = -1;
+    size_t heard = 0;
+    std::vector<float> pcm(48000 * 2);
+    // From the start until a second of its sound has come, for at most half a minute (a cold start).
+    for (ULONGLONG until = GetTickCount64() + 30000; GetTickCount64() < until && heard < 48000; Sleep(20)) {
+        if (host.Failed(&why, 5000) != web::Failure::None) break;
+        heard += host.Audio(pcm.data(), 48000);
+        sessions = WebSessions(web::Program());
+        worst = std::max(worst, sessions);
+    }
+    // And a little after, when the stream to the device used to have been cut off.
+    for (ULONGLONG until = GetTickCount64() + 500; GetTickCount64() < until; Sleep(20)) worst = std::max(worst, WebSessions(web::Program()));
+    if (worst < 0) std::printf("  no output device: only the ring was looked at\n");
+    CHECK(heard >= 48000 && host.Rate() == 48000);
+    CHECK(worst <= 0);
+    host.Stop();
+    if (com == S_OK || com == S_FALSE) CoUninitialize();
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }
