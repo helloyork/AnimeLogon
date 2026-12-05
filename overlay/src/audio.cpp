@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "animelogon/alc.h"
 #include "animelogon/log.h"
@@ -19,6 +20,7 @@
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 #include "looping.h"
+#include "sequence.h"
 #include "soundloop.h"
 
 using Microsoft::WRL::ComPtr;
@@ -52,6 +54,10 @@ constexpr float kYieldSeconds = 0.5f, kReturnSeconds = 1.5f;
 constexpr float kReopenFadeSeconds = 0.5f;
 // With no output while something waits to play, how soon it is tried again, doubling up to the most.
 constexpr ULONGLONG kRetryFirstMs = 3000, kRetryMostMs = 60000;
+// A music file that has ended stays open this long after, for Recent to look back on.
+constexpr uint64_t kKeepPlayedFrames = kRate * 2;
+// How many times running the next music file may fail to open before the music ends.
+constexpr int kNextTries = 33;
 
 std::wstring RememberedPath() { return animelogon::paths::DataDir() + L"\\audio-device"; }
 
@@ -276,6 +282,22 @@ struct AudioSystem::Track {
     uint64_t startFrame = 0;
     // Whether the picture follows its clock: the video's sound track does, a music file does not.
     bool follows = true;
+    // Music files played one after another (PlayMusic) instead of a loop: where each sounds on the
+    // clock (sequence.h), with its file, from the oldest still kept to the latest; what names each
+    // next one, empty once none more will open; and the crossfade asked for between them.
+    struct File {
+        std::wstring path;
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        uint64_t dataOffset = 0;
+        ~File() {
+            if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+        }
+    };
+    bool sequenced = false;
+    std::vector<sequence::Piece> pieces;
+    std::vector<std::unique_ptr<File>> files;
+    AudioSystem::NextFile next;
+    double crossfadeSeconds = 0.0;
     // A web wallpaper's sound, taken as it comes (PlayStream) instead of read from a file: what has
     // come and is not queued yet, the buffers it is queued in, and the latest of it, interleaved
     // stereo, for Recent.
@@ -319,8 +341,70 @@ struct AudioSystem::Track {
         duckMs = (ULONGLONG)(seconds * 1000.0f);
     }
 
-    // `count` frames of the loop from frame `first` on its clock, crossfaded at its seams.
+    // Reads `frames` frames of `handle`'s data, which starts at `offset`, from frame `at`.
+    static bool ReadAt(HANDLE handle, uint64_t offset, uint64_t at, uint64_t frames, int16_t *dst) {
+        LARGE_INTEGER where;
+        where.QuadPart = (LONGLONG)(offset + at * kFrameBytes);
+        const DWORD want = (DWORD)(frames * kFrameBytes);
+        DWORD got = 0;
+        return SetFilePointerEx(handle, where, nullptr, FILE_BEGIN) && ReadFile(handle, dst, want, &got, nullptr) && got == want;
+    }
+
+    // The next music file, after the last of `pieces`: asked of `next` until one opens, crossfaded
+    // with the one before. False, and `next` let go, when none will.
+    bool AddNext() {
+        for (int tries = 0; next && tries < kNextTries; ++tries) {
+            auto f = std::make_unique<File>();
+            f->path = next();
+            if (f->path.empty()) break;  // there are none
+            uint64_t bytes = 0;
+            if (!OpenWav(f->path, &f->handle, &f->dataOffset, &bytes) || bytes < kFrameBytes) {
+                ALOG(L"audio: the music file %s could not be read -- passed over", f->path.c_str());
+                continue;
+            }
+            const uint64_t frames = bytes / kFrameBytes;
+            const sequence::Piece *last = pieces.empty() ? nullptr : &pieces.back();
+            const uint64_t fade = last ? sequence::CrossfadeFrames(crossfadeSeconds, last->frames, frames, kRate) : 0;
+            pieces.push_back(sequence::After(last, frames, fade));
+            // Said when another file comes, not each time one that loops comes round again.
+            const sequence::Piece &p = pieces.back();
+            if (files.empty() || files.back()->path != f->path)
+                ALOG(L"audio: the music plays %s from %.3f s on its clock (%.3f s long)%s", f->path.c_str(), (double)p.start / kRate,
+                     (double)frames / kRate, p.fade ? animelogon::Format(L", crossfading over %.3f s", (double)p.fade / kRate).c_str() : L"");
+            files.push_back(std::move(f));
+            return true;
+        }
+        if (next) ALOG(L"audio: no further music file could be read -- the music ends with the one playing");
+        next = nullptr;
+        return false;
+    }
+
+    // The music file sounding at frame `at` of the clock, the latest to have started by then.
+    std::wstring FileAt(uint64_t at) const {
+        std::wstring sounding;
+        for (size_t k = 0; k < pieces.size() && pieces[k].start <= at; ++k) sounding = files[k]->path;
+        return sounding;
+    }
+
+    // Before frames up to `upTo` are mixed: the music files that may sound by then are open, and those
+    // long played are let go.
+    void Prepare(uint64_t upTo) {
+        const uint64_t ahead = (uint64_t)std::ceil(std::max(0.0, crossfadeSeconds) * kRate);
+        while (next && (pieces.empty() || upTo + ahead >= pieces.back().end()))
+            if (!AddNext()) break;
+        while (pieces.size() > 1 && pieces[0].end() + kKeepPlayedFrames < position) {
+            pieces.erase(pieces.begin());
+            files.erase(files.begin());
+        }
+    }
+
+    // `count` frames of the loop, or of the music files, from frame `first` on its clock, crossfaded
+    // at its seams.
     bool Mix(uint64_t first, uint64_t count, int16_t *out) {
+        if (sequenced)
+            return sequence::Fill(out, count, first, pieces, [&](size_t k, uint64_t at, uint64_t frames, int16_t *dst) {
+                return ReadAt(files[k]->handle, files[k]->dataOffset, at, frames, dst);
+            });
         return looping::Fill(out, count, first, loop, [&](uint64_t at, uint64_t frames, int16_t *dst) {
             LARGE_INTEGER where;
             where.QuadPart = (LONGLONG)(dataOffset + at * kFrameBytes);
@@ -380,6 +464,11 @@ struct AudioSystem::Track {
             std::vector<uint8_t> &buf = buffers[nextBuffer];
             buf.resize(kBufferBytes);
             const uint64_t frames = kBufferBytes / kFrameBytes;
+            if (sequenced) {
+                Prepare(position + frames);
+                // None more will open, and the last has played to its end: the music is over.
+                if (!next && (pieces.empty() || position >= pieces.back().end())) return false;
+            }
             if (!Mix(position, frames, reinterpret_cast<int16_t *>(buf.data()))) return false;
             position += frames;
             XAUDIO2_BUFFER b{};
@@ -605,6 +694,7 @@ void AudioSystem::Reopen(const wchar_t *why) {
     bool play = false, follows = true;
     std::wstring path;
     Pull stream;
+    NextFile next;
     double loop = 0.0, crossfade = 0.0;
     float volume = 1.0f;
     if (track_ && !track_->stopping) {
@@ -615,11 +705,23 @@ void AudioSystem::Reopen(const wchar_t *why) {
         loop = (double)track_->loop.loop / kRate;
         crossfade = (double)track_->loop.fade / kRate;
         volume = track_->volume;
+        if (track_->sequenced) {
+            // Music files: the one playing starts again from its start, then the rest come as they would have.
+            XAUDIO2_VOICE_STATE st{};
+            track_->voice->GetState(&st, 0);
+            std::wstring now = track_->FileAt(track_->startFrame + st.SamplesPlayed);
+            next = [now, rest = std::move(track_->next)]() mutable -> std::wstring {
+                if (!now.empty()) return std::exchange(now, std::wstring());
+                return rest ? rest() : std::wstring();
+            };
+            crossfade = track_->crossfadeSeconds;
+        }
     } else if (wantPlay_) {
         play = true;
         path = wantTrack_;
         follows = wantFollows_;
         stream = std::move(wantStream_);
+        next = std::move(wantNext_);
         loop = wantLoop_;
         crossfade = wantCrossfade_;
         volume = wantVolume_;
@@ -631,6 +733,7 @@ void AudioSystem::Reopen(const wchar_t *why) {
     wantTrack_ = path;
     wantFollows_ = follows;
     wantStream_ = std::move(stream);
+    wantNext_ = std::move(next);
     wantLoop_ = loop;
     wantCrossfade_ = crossfade;
     wantVolume_ = volume;
@@ -645,9 +748,10 @@ void AudioSystem::Opened(double pictureClock) {
         // which follows the sound's clock, carries on without a jump.
         wantPlay_ = false;
         if (wantStream_) PlayStream(std::move(wantStream_), wantFade_, wantVolume_);
-        else if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
-        else PlayMusic(wantTrack_, wantFade_, wantCrossfade_, wantVolume_);
+        else if (wantNext_) PlayMusic(std::move(wantNext_), wantFade_, wantCrossfade_, wantVolume_);
+        else PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
         wantStream_ = nullptr;
+        wantNext_ = nullptr;
     }
 }
 
@@ -655,6 +759,7 @@ bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
     if (!settings_.enabled || !settings_.music.enabled || !pull) return false;
     if (!engine_) {
         wantStream_ = std::move(pull);
+        wantNext_ = nullptr;
         wantFade_ = fadeInSeconds;
         wantVolume_ = volume;
         wantPlay_ = pending_ != nullptr;
@@ -693,12 +798,49 @@ bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
     return true;
 }
 
-bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume) {
-    if (!PlayVideoTrack(wavPath, 0.0, fadeInSeconds, 0.0, crossfadeSeconds, volume)) {
-        wantFollows_ = false;  // remembered, if it was: once the output is open it starts from its start
+bool AudioSystem::PlayMusic(NextFile next, float fadeInSeconds, double crossfadeSeconds, float volume) {
+    if (!settings_.enabled || !settings_.music.enabled || !next) return false;
+    if (!engine_) {
+        wantNext_ = std::move(next);
+        wantStream_ = nullptr;
+        wantCrossfade_ = crossfadeSeconds;
+        wantFade_ = fadeInSeconds;
+        wantVolume_ = volume;
+        wantFollows_ = false;
+        wantPlay_ = pending_ != nullptr;
         return false;
     }
-    track_->follows = false;
+    wantNext_ = nullptr;
+    auto failed = [](const wchar_t *what, HRESULT hr) {
+        ALOG(L"audio: the music could not start: %s (0x%08X)", what, hr);
+        return false;
+    };
+    auto t = std::make_unique<Track>();
+    t->follows = false;
+    t->sequenced = true;
+    t->next = std::move(next);
+    t->crossfadeSeconds = std::max(0.0, crossfadeSeconds);
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = kChannels;
+    wfx.nSamplesPerSec = kRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = kFrameBytes;
+    wfx.nAvgBytesPerSec = kRate * kFrameBytes;
+    if (HRESULT hr = engine_->CreateSourceVoice(&t->voice, &wfx); FAILED(hr)) return failed(L"no voice", hr);
+    t->volume = std::clamp(volume, 0.0f, 1.0f);
+    t->voice->SetVolume(0.0f);
+    if (!t->Feed()) return failed(L"no music file could be read", E_FAIL);
+    if (HRESULT hr = t->voice->Start(0); FAILED(hr)) return failed(L"the voice would not start", hr);
+    ALOG(L"audio: the music plays its files one after another at %g", t->volume);
+    t->Fade(1.0f, fadeInSeconds);
+    t->duck = t->duckFrom = t->duckTo = yield_.yielding() ? 0.0f : 1.0f;
+    if (yield_.yielding()) ALOG(L"audio: other sound is playing -- the sound track starts muted");
+    track_ = std::move(t);
+    if (paused_) {
+        track_->voice->Stop(0);
+        track_->paused = true;
+    }
     return true;
 }
 
@@ -712,6 +854,8 @@ bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, f
         wantFade_ = fadeInSeconds;
         wantVolume_ = volume;
         wantFollows_ = true;
+        wantStream_ = nullptr;
+        wantNext_ = nullptr;
         wantPlay_ = pending_ != nullptr;
         return false;
     }
@@ -849,7 +993,7 @@ bool AudioSystem::Recent(size_t count, std::vector<float> *mono, std::vector<flo
             r[i] = t.history[(end - count + i) * 2 + 1] * t.gain;
         }
     } else {
-        const uint64_t period = t.loop.period();
+        const uint64_t period = t.sequenced ? UINT64_MAX : t.loop.period();
         if (!st.SamplesPlayed || !period) return false;
         count = (size_t)std::min<uint64_t>(count, period);
         l.resize(count);
@@ -973,7 +1117,7 @@ void AudioSystem::Tick(double pictureClock) {
         return;
     }
     if (!t.paused && !t.Feed()) {
-        ALOG(L"audio: the sound track could not be read");
+        ALOG(t.sequenced && !t.next ? L"audio: the music has ended" : L"audio: the sound track could not be read");
         track_.reset();
     }
 }

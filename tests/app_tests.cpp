@@ -859,7 +859,7 @@ TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
     CHECK(library.SetMusic(L"video") && library.SetMusicVolume(1.0f, 0) && library.Modifications(kThemeT) == 0);
     CHECK(library.SetMusic(mine) && library.SetMusicVolume(0.25f, 0) && library.Modifications(kThemeT) == 2);
     music::Music m = library.Music(kThemeT);
-    CHECK(m.source == music::Source::File && m.label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
+    CHECK(m.source == music::Source::File && m.tracks.size() == 1 && m.tracks[0].label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
     CHECK(!library.SetMusic(L"music.mp3") && !library.SetMusic(std::wstring(64, L'd')) && !library.SetMusicVolume(1.5f, 0));
     CHECK(library.Save());
     const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
@@ -869,7 +869,8 @@ TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
     json::Value opened;
     CHECK(json::Parse(writer.text(), &opened));
     const auto &music = opened[L"music"];
-    CHECK(music[L"source"].Str() == L"file" && music[L"file"].Str() == mine && music[L"label"].Str() == L"Rain.mp3");
+    CHECK(music[L"source"].Str() == L"file" && music[L"tracks"].size() == 1 && music[L"tracks"][(size_t)0][L"file"].Str() == mine &&
+          music[L"tracks"][(size_t)0][L"label"].Str() == L"Rain.mp3" && music[L"ownTracks"].size() == 0);
     CHECK(music[L"modified"].Bool() && music[L"volumeModified"].Bool() && music[L"own"].Str() == L"video");
     CHECK(music[L"videoHasSound"].Bool() && music[L"video"].Str() == kWallpaperX);
     CHECK(music[L"crossfade"].Num() == 1.0 && !music[L"crossfadeModified"].Bool());

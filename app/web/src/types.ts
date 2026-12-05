@@ -150,7 +150,9 @@ export interface ThemeEntry {
   wakeSeconds: number;
   sceneStatic: boolean;
   interactive: boolean;     // a web wallpaper that takes clicks on the logon screen (theme.<id>.wallpaper_interactive)
-  music: string;            // what its lock-screen preview plays (musicUrl's `m`): a file id, "video:<wallpaper>", or ''
+  // What its lock-screen preview plays: a file id that loops, "draw:<file>,<file>..." for files played one
+  // after another, each drawn by the program (musicNext), "video:<wallpaper>", or ''
+  music: string;
   musicGain: number;        // how loud, 0..1, under the settings' volumes
   summary: string;          // the visible components, or a word saying there are none
   modifications: number;
@@ -436,22 +438,26 @@ export interface OpenTheme {
   music: Music;
 }
 
-// The one sound the lock screen loops while it shows the theme: the user's choice, else the theme's
-// own, else its wallpaper's audio. `chosen` and `own` are 'video', 'none' or a library file id.
+// One of the audio files a theme's music plays.
+export interface MusicTrack {
+  file: string;     // its library id
+  label: string;    // its name
+  seconds: number;
+}
+
+// What the lock screen plays while it shows the theme: the user's choice, else the theme's own, else
+// its wallpaper's audio. `chosen` and `own` are 'video', 'none' or library file ids, comma-separated.
 export interface Music {
   source: 'file' | 'video' | 'none';  // what plays
   chosen: string;
   modified: boolean;
-  file: string;         // source 'file': its id
-  label: string;        // source 'file': its name
-  seconds: number;
+  tracks: MusicTrack[];     // source 'file': what plays, in order; one loops, two or more are drawn from at random
   own: string;
-  ownLabel: string;     // the theme's own file, when it has one that is there
-  ownSeconds: number;
+  ownTracks: MusicTrack[];  // the theme's own files that are there
   volume: number;       // 0..1
   ownVolume: number;
   volumeModified: boolean;
-  crossfade: number;    // source 'file': seconds its loop crossfades over, 0 for a cut
+  crossfade: number;    // source 'file': seconds a file crossfades over into its start again or the next, 0 for a cut
   ownCrossfade: number;
   crossfadeModified: boolean;
   videoHasSound: boolean;
@@ -558,7 +564,9 @@ export type FromNative =
   // component's theme.next or theme.previous shows (empty for none).
   | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string }
   // The previews' sound gives way to another program's (`on`), or comes back (app/src/previewyield.h).
-  | { type: 'yield'; on: boolean };
+  | { type: 'yield'; on: boolean }
+  // Answers musicNext: the next of the theme's music files for its lock-screen preview to play.
+  | { type: 'musicNext'; theme: string; file: string };
 
 // Where a component's log lines come from: its background script on a lock screen (this person's
 // own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).

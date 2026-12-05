@@ -397,50 +397,67 @@ function GreetingView({ g }: { g: Greeting }) {
   );
 }
 
-// The one sound the lock screen loops while it shows this theme: the user's own audio, the theme's own
-// music, or its wallpaper's audio, and how loud.
+// What the lock screen plays while it shows this theme -- the user's own audio files, the theme's own
+// music, or its wallpaper's audio -- and how loud. Two or more files play one after another, drawn at
+// random and never the same one twice in a row.
 function MusicView({ m, web }: { m: Music; web: boolean }) {
   const s = useStore();
   const a = s.lib!.settings.audio;
-  const [playing, setPlaying] = useState(false);
+  const theme = s.open!.id;
+  // What is being listened to: a file's id, 'video' for the wallpaper's audio, or nothing.
+  const [playing, setPlaying] = useState<string | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => player.current?.pause(), []);
-  const url = m.source === 'none' ? '' : musicUrl(s.open!.id, m.source === 'file' ? m.file : 'video:' + m.video);
+  const files = m.source === 'file' ? m.tracks.map(x => x.file) : [];
   // What it plays changed: what was playing stops.
   useEffect(() => {
     player.current?.pause();
     player.current = null;
-    setPlaying(false);
-  }, [url]);
+    setPlaying(null);
+  }, [m.source, files.join(','), m.video]);
   useEffect(() => {
     if (player.current) player.current.volume = Math.min(1, Math.max(0, m.volume));
   }, [m.volume]);
-  const listen = () => {
-    if (playing) {
-      player.current?.pause();
-      setPlaying(false);
+  // One file, or the wallpaper's audio, loops as it does on the lock screen; one of several plays once.
+  const listen = (what: string) => {
+    player.current?.pause();
+    if (playing === what) {
+      setPlaying(null);
       return;
     }
-    const el = new Audio(url);
-    el.loop = true;
+    const el = new Audio(musicUrl(theme, what === 'video' ? 'video:' + m.video : what));
+    el.loop = what === 'video' || files.length === 1;
     el.volume = Math.min(1, Math.max(0, m.volume));
-    void el.play().catch(() => setPlaying(false));
+    el.onended = () => setPlaying(p => (p === what ? null : p));
+    void el.play().catch(() => setPlaying(null));
     player.current = el;
-    setPlaying(true);
+    setPlaying(what);
   };
-  const ownFile = m.own !== 'video' && m.own !== 'none' && m.ownLabel !== '';
+  const remove = (file: string) => {
+    if (playing === file) listen(file);
+    const rest = files.filter(f => f !== file);
+    edit('music', { ref: rest.length ? rest.join(',') : 'none' });
+  };
+  // The theme's own files, and whether they are what plays; the user's own otherwise.
+  const ownFiles = m.ownTracks.map(x => x.file).join(',');
+  const playsOwn = m.source === 'file' && files.join(',') === ownFiles;
+  const count = (n: number, one: string, several: 'inspector.music.own.several' | 'inspector.music.mine.several') =>
+    n > 1 ? tr(several, { n: String(n) }) : one;
   const options = [
-    ...(ownFile ? [{ value: m.own, label: tr('inspector.music.own') }] : []),
+    ...(m.ownTracks.length ? [{ value: m.own, label: count(m.ownTracks.length, tr('inspector.music.own'), 'inspector.music.own.several') }] : []),
     ...(m.videoHasSound ? [{ value: 'video', label: tr(web ? 'inspector.music.page' : 'inspector.music.video') }] : []),
-    ...(m.source === 'file' && m.file !== m.own ? [{ value: m.file, label: m.label }] : []),
+    ...(m.source === 'file' && !playsOwn
+      ? [{ value: files.join(','), label: count(files.length, m.tracks[0]?.label ?? '', 'inspector.music.mine.several') }]
+      : []),
     { value: 'none', label: tr('inspector.music.none') },
   ];
-  const value = m.source === 'file' ? m.file : m.source;
-  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr(web ? 'inspector.music.page' : 'inspector.music.video');
+  const value = m.source !== 'file' ? m.source : playsOwn ? m.own : files.join(',');
+  const videoName = tr(web ? 'inspector.music.page' : 'inspector.music.video');
   // A web wallpaper's sound is its page's own, which only the page plays: it is heard in the lock-screen
   // preview with its sound on, not here.
   const pageSound = web && m.source === 'video';
   const off = m.source === 'none' ? null : !a.enabled ? 'sound' : !a.video ? 'video-sound' : null;
+  const full = files.length >= 32;
   return (
     <>
       {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
@@ -448,12 +465,27 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
         <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
           onReset={() => edit('music', { ref: m.own })} summary={options.find(o => o.value === value)?.label}>
           <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
-          {m.source !== 'none' && !pageSound && (
-            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
-              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
+          {m.source === 'video' && !pageSound && (
+            <IconButton size="sm" label={tr(playing === 'video' ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: videoName })}
+              icon={playing === 'video' ? <Stop16Regular /> : <Play16Regular />} onClick={() => listen('video')} />
           )}
         </Prop>
-        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { time: duration(m.seconds) })}</div>}
+        {m.source === 'file' && (
+          <div className="list">
+            {m.tracks.map(x => (
+              <div key={x.file} className="item sound">
+                <ListenBox label={tr(playing === x.file ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                  playing={playing === x.file} onClick={() => listen(x.file)} />
+                <span className="tx">
+                  <span className="ellipsis">{x.label}</span>
+                  <small className="ellipsis">{x.seconds > 0 ? duration(x.seconds) : ''}</small>
+                </span>
+                <IconButton size="sm" label={tr('inspector.music.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.file)} />
+              </div>
+            ))}
+          </div>
+        )}
+        {files.length > 1 && <div className="pmore inote">{tr('inspector.music.shuffle')}</div>}
         {pageSound && <div className="pmore inote">{tr('inspector.music.page.listen')}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
@@ -470,7 +502,7 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
       </div>
       {m.source === 'none' && <p className="inote">{tr('inspector.music.empty')}</p>}
       <div className="adds">
-        <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
+        <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => send('musicImport')}>{tr('inspector.music.add')}</Button>
         {(m.modified || m.volumeModified || m.crossfadeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
       </div>
     </>

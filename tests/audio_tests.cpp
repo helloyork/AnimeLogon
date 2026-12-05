@@ -79,7 +79,7 @@ TEST(AudioMusicIsReadAsItIsHoweverLoudItIsTurned) {
     settings.musicYields = false;
     AudioSystem audio;
     audio.Open(settings);
-    audio.PlayMusic(wav, 0.0f, 0.0, 0.0f);
+    audio.PlayMusic([wav] { return wav; }, 0.0f, 0.0, 0.0f);
     std::vector<float> mono, left, right;
     float rate = 0.0f;
     bool read = false;

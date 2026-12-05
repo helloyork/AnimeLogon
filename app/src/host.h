@@ -209,6 +209,8 @@ private:
     // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
     // wallpaper (plugin.h).
     void ImportSound(bool music, const std::wstring &setting = L"");
+    // Answers musicNext: the next of `theme`'s music files for its lock-screen preview to play.
+    void NextPreviewMusic(const std::wstring &theme);
     // A picture, a video or a sound the person picks for the open theme's web wallpaper's file setting
     // `key` (websettings.h), as it takes: kept in the library (files.h) and made the setting's value.
     void ImportPageFile(const std::wstring &key);

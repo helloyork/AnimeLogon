@@ -1,11 +1,27 @@
 #include "animelogon/music.h"
 
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/text.h"
+
 namespace animelogon::music {
+
+namespace {
+
+constexpr size_t kMaxDrawsBytes = 256 * 1024;
+
+}  // namespace
 
 std::wstring SoundTrackOf(const WallpaperInfo &w) {
     if (w.kind == WallpaperKind::Web) return w.webPakPath;
     const bool video = w.kind == WallpaperKind::Video || (w.kind == WallpaperKind::Scene && w.sceneVideo);
     return video && w.hasAudio ? w.audioPath : std::wstring();
+}
+
+const Track *Music::Find(const std::wstring &file) const {
+    for (const Track &t : tracks)
+        if (t.file == file) return &t;
+    return nullptr;
 }
 
 Music Resolve(const theme::Theme &theme, const ThemeOverrides *o, const WallpaperInfo *wallpaper,
@@ -20,15 +36,18 @@ Music Resolve(const theme::Theme &theme, const ThemeOverrides *o, const Wallpape
     m.ownCrossfade = theme.musicCrossfade;
     m.crossfade = o && o->musicCrossfade ? *o->musicCrossfade : m.ownCrossfade;
 
-    auto lookUp = [&](const std::wstring &ref, files::File *f) {
-        return files::IsFileId(ref) && file && file(ref, f);
+    // The files of `ref` that are in the library, in its order; those that are not reported if asked.
+    auto lookUp = [&](const std::wstring &ref, std::vector<std::wstring> *missing) {
+        std::vector<Track> found;
+        for (const std::wstring &id : MusicFiles(ref)) {
+            files::File f;
+            if (file && file(id, &f)) found.push_back({id, f.path, f.name, f.seconds});
+            else if (missing) missing->push_back(L"music " + id + L" is not in the library -- left out");
+        }
+        return found;
     };
-    files::File own;
-    if (lookUp(m.own, &own)) {
-        m.ownLabel = own.name;
-        m.ownSeconds = own.seconds;
-    }
-    // The user's choice, then the theme's, then the sound track: a file that is not there passes on.
+    m.ownTracks = lookUp(m.own, nullptr);
+    // The user's choice, then the theme's, then the sound track: files none of which are there pass on.
     const std::wstring order[] = {m.chosen, m.own, kMusicVideo};
     for (const std::wstring &ref : order) {
         if (ref == kMusicNone) return m;
@@ -39,18 +58,27 @@ Music Resolve(const theme::Theme &theme, const ThemeOverrides *o, const Wallpape
             }
             return m;
         }
-        files::File f;
-        if (lookUp(ref, &f)) {
+        m.tracks = lookUp(ref, problems);
+        if (!m.tracks.empty()) {
             m.source = Source::File;
-            m.file = ref;
-            m.path = f.path;
-            m.label = f.name;
-            m.seconds = f.seconds;
             return m;
         }
-        if (problems) problems->push_back(L"music " + ref + L" is not in the library -- left out");
     }
     return m;
+}
+
+std::wstring DrawsPath() { return paths::DataDir() + L"\\music.txt"; }
+
+draw::Memory LoadDraws() {
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(DrawsPath(), &why) || !secure::ReadFileBytes(DrawsPath(), &bytes, kMaxDrawsBytes)) return {};
+    return draw::Memory::Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
+}
+
+void SaveDraws(const draw::Memory &memory) {
+    const std::string text = ToUtf8(memory.Serialize());
+    secure::WriteBytes(DrawsPath(), text.data(), text.size());
 }
 
 }  // namespace animelogon::music

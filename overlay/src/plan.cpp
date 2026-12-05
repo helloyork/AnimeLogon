@@ -133,10 +133,14 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
                         !first.theme.wallpaper->builtIn;
     if (plugin && music.Plays()) plan.problems.push_back(L"theme " + first.theme.themeId + L": its wallpaper is a plugin, which plays its own sound -- no background music");
     if (music.Plays() && !plugin) {
-        plan.music.path = music.path;
+        plan.music.themeId = first.theme.themeId;
         plan.music.volume = music.volume;
         plan.music.soundTrack = music.source == animelogon::music::Source::Video;
-        if (music.source == animelogon::music::Source::File) plan.music.crossfade = music.crossfade;
+        if (plan.music.soundTrack) plan.music.path = music.path;
+        if (music.source == animelogon::music::Source::File) {
+            for (const animelogon::music::Track &t : music.tracks) plan.music.tracks.push_back({t.file, t.path});
+            plan.music.crossfade = music.crossfade;
+        }
     }
     const bool span = settings.monitorMode == animelogon::MonitorMode::Span;
     const RECT bounds = animelogon::VirtualBounds(monitors);

@@ -192,6 +192,8 @@ add_dependencies(animelogon_tests animelogon_fake_engine)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$<TARGET_FILE:animelogon_fake_engine>\"")
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
+# Several music files drawn at random: the format, what is drawn remembered, and one after another.
+target_sources(animelogon_tests PRIVATE music_playlist_tests.cpp)
 # The check an H.264 picture passes before it is copied rather than encoded again.
 target_sources(animelogon_tests PRIVATE h264_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.

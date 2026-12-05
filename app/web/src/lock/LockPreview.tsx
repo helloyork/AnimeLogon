@@ -28,6 +28,7 @@ let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
   if (m.type === 'yield') yielding.forEach(f => f(m.on));
+  if (m.type === 'musicNext') drawnMusic.get(m.theme)?.(m.file);
   if (m.type !== 'lockInput') return;
   answers.get(m.seq)?.(m);
   answers.delete(m.seq);
@@ -35,6 +36,9 @@ listen(m => {
 // Whoever plays the preview's music, told when it gives way to another program's sound and when it
 // comes back (host.cpp, previewyield.h), as the logon screen's music does.
 const yielding = new Set<(on: boolean) => void>();
+// Whoever plays a theme's music files one after another, told each next one as the program draws it
+// (host.cpp NextPreviewMusic), by theme.
+const drawnMusic = new Map<string, (file: string) => void>();
 function lockInput(args: Record<string, unknown>): Promise<Answer> {
   const seq = ++asked;
   return new Promise(ok => {
@@ -418,22 +422,33 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   }, [plugin, woke, handed]);
   const leaves = woke && (!plugin || handed);
   const [sound, setSound] = useState(soundChosen ?? !!s.lib?.settings.audio.enabled);
-  // The theme's music, as the logon screen plays it: a music file, or a video wallpaper's sound track
-  // (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
+  // The theme's music, as the logon screen plays it: a music file that loops, music files one after
+  // another, each next one drawn by the program ("draw:<file>,<file>..."), or a video wallpaper's sound
+  // track (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
   // while the preview's sound is on. It goes on over the sign-in screen, as the logon screen's does.
-  const music = motion() && t?.music ? musicUrl(id, t.music) : '';
+  const music = motion() && t?.music ? t.music : '';
   const gain = Math.min(1, Math.max(0, t?.musicGain ?? 0));
   // While another program makes sound it is silent, as the logon screen's is with the setting on:
   // down over half a second, back over a second and a half.
   useEffect(() => {
     if (!music || !sound || !gain) return;
-    const el = new Audio(music);
-    el.loop = true;
-    el.volume = gain;
+    const drawn = music.startsWith('draw:');
+    let el: HTMLAudioElement | null = null;
     let level = 1, target = 1, timer = 0;
+    const play = (what: string) => {
+      el?.pause();
+      el?.removeAttribute('src');
+      const next = new Audio(musicUrl(id, what));
+      next.loop = !drawn;
+      next.volume = gain * level;
+      // Each file once; then the next one, as the program draws it.
+      if (drawn) next.onended = () => send('musicNext', { theme: id });
+      void next.play().catch(() => {});
+      el = next;
+    };
     const step = () => {
       level = target < level ? Math.max(target, level - 0.05 / 0.5) : Math.min(target, level + 0.05 / 1.5);
-      el.volume = gain * level;
+      if (el) el.volume = gain * level;
       timer = level === target ? 0 : window.setTimeout(step, 50);
     };
     const yieldTo = (on: boolean) => {
@@ -442,15 +457,21 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     };
     yielding.add(yieldTo);
     send('previewMusic', { on: true });
-    void el.play().catch(() => {});
+    if (drawn) {
+      drawnMusic.set(id, play);
+      send('musicNext', { theme: id });
+    } else {
+      play(music);
+    }
     return () => {
       yielding.delete(yieldTo);
+      if (drawnMusic.get(id) === play) drawnMusic.delete(id);
       if (timer) clearTimeout(timer);
       send('previewMusic', { on: false });
-      el.pause();
-      el.removeAttribute('src');
+      el?.pause();
+      el?.removeAttribute('src');
     };
-  }, [music, sound, gain]);
+  }, [id, music, sound, gain]);
   // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
   // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
   // `query`), so that a press and a release between two frames still both arrive; moves with the

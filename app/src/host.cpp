@@ -156,6 +156,26 @@ std::wstring PickFile(HWND owner, const wchar_t *filter, const wchar_t *extensio
     return (save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn)) ? std::wstring(buf) : std::wstring();
 }
 
+// Files picked to open, any number at once: each one's full path, none when nothing was picked.
+std::vector<std::wstring> PickFiles(HWND owner, const wchar_t *filter) {
+    std::vector<wchar_t> buf(32768, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = (DWORD)buf.size();
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    std::vector<std::wstring> paths;
+    if (!GetOpenFileNameW(&ofn)) return paths;
+    // One file: its path. Several: the folder, then each name, each ending in a NUL, then another.
+    const std::wstring first = buf.data();
+    const wchar_t *name = buf.data() + first.size() + 1;
+    if (!*name) return {first};
+    for (; *name; name += wcslen(name) + 1) paths.push_back(first + (first.back() == L'\\' ? L"" : L"\\") + name);
+    return paths;
+}
+
 // A name as a file name: the characters Windows does not allow become underscores.
 std::wstring FileNameFor(const std::wstring &name) {
     std::wstring out;
@@ -2158,13 +2178,19 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         }
         type = L"audio/wav";
     } else if (path.rfind(L"music/", 0) == 0 && EndsWith(path, L".wav")) {
-        // A theme's background music as it plays now, for the page to listen to: music/<theme>.wav. It
+        // A theme's background music as it plays now, for the page to listen to: music/<theme>.wav, its
+        // file `m` names when that is one of its files, else its first or its wallpaper's sound track. It
         // may last minutes, so it goes out as it is read.
         const std::wstring id = path.substr(6, path.size() - 10);
         if (library_.Entry(id)) {
             const music::Music m = library_.Music(id);
+            const music::Track *named = m.Find(Param(query, L"m"));
+            const std::wstring wav = m.source == music::Source::Video ? m.path
+                                     : named                          ? named->path
+                                     : m.tracks.empty()               ? std::wstring()
+                                                                      : m.tracks.front().path;
             std::wstring why;
-            if (m.source != music::Source::None && secure::IsTrusted(m.path, &why)) streamed = m.path;
+            if (!wav.empty() && secure::IsTrusted(wav, &why)) streamed = wav;
         }
         type = L"audio/wav";
     } else if (path.rfind(L"plugin-image/", 0) == 0) {
@@ -2471,6 +2497,7 @@ void Host::OnMessage(const json::Value &m) {
         if (!lockMusic_) lockMusicYields_ = false;
         return;
     }
+    if (op == L"musicNext") return NextPreviewMusic(m[L"theme"].Str());
     if (op == L"lockEnd") {
         // The lock-screen preview closed: its live components go. Its reading of the machine stops
         // once nothing has asked for it in a while (WM_TIMER): a preview opened next may already
@@ -3771,53 +3798,95 @@ void Host::AddComponentTo(const std::wstring &component, const std::wstring &the
 void Host::ImportSound(bool music, const std::wstring &setting) {
     if (RefuseWhileBusy() || library_.open().empty()) return;
     if (!setting.empty()) music = true;  // as long as music may be
-    const std::wstring path =
-        PickFile(hwnd_,
-                 Filters({{i18n::Tr("filter.sounds"), L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus"}, {i18n::Tr("filter.all"), L"*.*"}})
-                     .c_str(),
-                 nullptr, false, L"");
-    if (path.empty()) return;
-    const std::wstring dir = staging::NewImportDir();
-    if (dir.empty()) {
-        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
-        return;
-    }
-    std::wstring id;
-    double seconds = 0;
-    // A greeting is a short sound; music may last as long as the library keeps any (files.h). Decoding
-    // minutes of it takes a moment, during which the window waits.
-    const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    const staging::Result r =
-        staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
-    SetCursor(was);
-    if (!r.ok) {
+    const std::wstring filter =
+        Filters({{i18n::Tr("filter.sounds"), L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus"}, {i18n::Tr("filter.all"), L"*.*"}});
+    // The theme's music takes several files at once, added after those it plays.
+    const bool several = music && setting.empty();
+    std::vector<std::wstring> picked;
+    if (several) picked = PickFiles(hwnd_, filter.c_str());
+    else if (std::wstring one = PickFile(hwnd_, filter.c_str(), nullptr, false, L""); !one.empty()) picked.push_back(std::move(one));
+    if (picked.empty()) return;
+    std::vector<std::wstring> kept;  // the library files they are now, in the order picked
+    std::wstring keptName;            // the name of the last of them
+    int code = commit::kOk;
+    for (const std::wstring &path : picked) {
+        const std::wstring dir = staging::NewImportDir();
+        if (dir.empty()) {
+            Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+            break;
+        }
+        std::wstring id;
+        double seconds = 0;
+        // A greeting is a short sound; music may last as long as the library keeps any (files.h).
+        // Decoding minutes of it takes a moment, during which the window waits.
+        const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        const staging::Result r =
+            staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
+        SetCursor(was);
+        if (!r.ok) {
+            secure::RemoveTree(dir);
+            Problem(r.error);
+            continue;  // the others still come in
+        }
+        // Kept by its content: a file the library has already needs no prompt.
+        files::File known;
+        code = library_.stores().LoadFile(id, &known) ? commit::kOk
+                                                       : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
         secure::RemoveTree(dir);
-        Problem(r.error);
+        if (code != commit::kOk) break;
+        kept.push_back(id);
+        keptName = r.name;
+    }
+    if (!kept.empty() && !setting.empty()) {
+        Toast(i18n::Tr("msg.sound_set", {{L"name", keptName}}));
+        Edited(library_.SetValue(L"wallpaper", setting, kept.front(), 0), false, 0);
         return;
     }
-    // Kept by its content: a file the library has already needs no prompt.
-    files::File known;
-    const int code = library_.stores().LoadFile(id, &known) ? commit::kOk
-                                                           : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
-    secure::RemoveTree(dir);
-    if (code == commit::kOk && !setting.empty()) {
-        Toast(i18n::Tr("msg.sound_set", {{L"name", r.name}}));
-        Edited(library_.SetValue(L"wallpaper", setting, id, 0), false, 0);
+    if (!kept.empty() && music) {
+        // Those that came in before one was declined or could not be written are added all the same.
+        Toast(kept.size() == 1 ? i18n::Tr("msg.music_added", {{L"name", keptName}})
+                               : i18n::Tr("msg.music_added_several", {{L"n", std::to_wstring(kept.size())}}));
+        Edited(library_.AddMusic(kept), false, 0);
+        if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+        else if (code != commit::kOk) Problem(i18n::Tr("msg.import_write.sound"));
         return;
     }
-    if (code == commit::kOk && music) {
-        Toast(i18n::Tr("msg.music_set", {{L"name", r.name}}));
-        Edited(library_.SetMusic(id), false, 0);
-        return;
-    }
-    if (code == commit::kOk) {
-        Toast(i18n::Tr("msg.greeting_added", {{L"name", r.name}}));
-        Edited(library_.AddGreetingSound(id), false, 0);
+    if (!kept.empty()) {
+        Toast(i18n::Tr("msg.greeting_added", {{L"name", keptName}}));
+        Edited(library_.AddGreetingSound(kept.front()), false, 0);
         return;
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
-    else Problem(i18n::Tr("msg.import_write.sound"));
-    SendState();
+    else if (code != commit::kOk) Problem(i18n::Tr("msg.import_write.sound"));
+    SendState();  // nothing came in; a file that could not be read has said why already
+}
+
+void Host::NextPreviewMusic(const std::wstring &theme) {
+    // The next of the theme's music files for its lock-screen preview, drawn as the logon screen draws
+    // (overlay.cpp DrawMusicFiles) from what this person's previews have drawn of it before, kept
+    // beside the app's own data: never the one just played while there are two or more.
+    if (!library_.Entry(theme)) return;
+    const music::Music m = library_.Music(theme);
+    if (m.source != music::Source::File || m.tracks.empty()) return;
+    std::vector<std::wstring> ids;
+    for (const music::Track &t : m.tracks) ids.push_back(t.file);
+    const std::wstring path = paths::UserDataDir() + L"\\music-preview.txt";
+    std::vector<uint8_t> bytes;
+    draw::Memory memory;
+    if (secure::ReadFileBytes(path, &bytes, 256 * 1024))
+        memory = draw::Memory::Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
+    static draw::Source source = draw::Source::Fresh();
+    const std::wstring drawn = memory.Next(theme, ids, source);
+    const std::string text = ToUtf8(memory.Serialize());
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        WriteFile(f, text.data(), (DWORD)text.size(), &wrote, nullptr);
+        CloseHandle(f);
+    }
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"musicNext").Member(L"theme", theme).Member(L"file", drawn).EndObject();
+    Send(w);
 }
 
 void Host::ChooseStill() {

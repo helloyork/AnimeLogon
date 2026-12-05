@@ -176,7 +176,8 @@ struct PackageResult {
     bool wallpaperReused = false;                      // an installed wallpaper with the same sha256
     std::map<std::wstring, std::wstring> components;   // package file -> component id
     std::vector<std::wstring> componentsReused;        // ids that were installed already
-    std::wstring musicId;                              // the library file its music was kept as, if it has one
+    std::vector<std::wstring> musicIds;                // the library files its music was kept as, in its order
+    std::wstring musicId;                              // the first of them, if it has music
 };
 
 // Installs a staged theme package under new ids. The wallpaper is one already installed when

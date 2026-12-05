@@ -250,11 +250,17 @@ struct AudioSettings {
 float MusicGain(const AudioSettings &audio, double themeVolume);
 
 // What a theme's background music is (theme.h <music>, settings.ini theme.<id>.music): its
-// wallpaper's sound track, none at all, or a sound file of the library (64 lowercase hex digits,
-// files.h).
+// wallpaper's sound track, none at all, or 1 to kMusicTracksMax sound files of the library (64
+// lowercase hex digits each, files.h), each once, comma-separated. With two or more, the logon screen
+// plays them one after another, drawn at random (music.h).
 constexpr const wchar_t *kMusicVideo = L"video";
 constexpr const wchar_t *kMusicNone = L"none";
+constexpr size_t kMusicTracksMax = 32;
 bool IsMusicRef(std::wstring_view ref);
+// The library files a music ref names, in its order: none for "video", "none" or a ref that is not one.
+std::vector<std::wstring> MusicFiles(std::wstring_view ref);
+// The music ref that names `files`, in their order: "none" when there are none.
+std::wstring MusicRefOf(const std::vector<std::wstring> &files);
 // How loud a theme's greeting plays before Windows' own volumes, 0..1: AnimeLogon's volume x the
 // greetings' x the theme's own greeting volume (0..1). 0 when the audio system or greetings are off.
 float GreetingGain(const AudioSettings &audio, double themeVolume);
@@ -290,7 +296,7 @@ struct ThemeOverrides {
     std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1
     std::optional<std::vector<std::wstring>> greetingSounds;  // theme.<theme id>.greeting-sounds, comma-separated
     // The theme's background music (music.h), in place of the theme's own:
-    std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or a library file id
+    std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or library file ids (IsMusicRef)
     std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
     std::optional<float> musicCrossfade;  // theme.<theme id>.music-crossfade: a music file's loop, seconds
     // theme.<theme id>.order: the order the theme's component instances are drawn in, the one at the

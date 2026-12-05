@@ -157,13 +157,13 @@ TEST(MusicRefsBetweenPackageAndLibrary) {
     CHECK(Parses(ThemeText("2", "<music ref=\"music.m4a\" volume=\"0.8\"/>"), theme::Form::Package, &t));
     theme::Theme in = t;
     CHECK(!theme::ToInstalled(&in, L"", {}, &why));  // no library file for it
-    CHECK(!theme::ToInstalled(&in, L"", {}, &why, L"video"));
+    CHECK(!theme::ToInstalled(&in, L"", {}, &why, {{L"music.m4a", L"video"}}));
     CHECK(in.music == L"music.m4a");
-    CHECK(theme::ToInstalled(&in, L"", {}, &why, kFile) && in.music == kFile && std::abs(in.musicVolume - 0.8f) < 1e-6);
+    CHECK(theme::ToInstalled(&in, L"", {}, &why, {{L"music.m4a", kFile}}) && in.music == kFile && std::abs(in.musicVolume - 0.8f) < 1e-6);
     CHECK(Parses(theme::Normalize(in), theme::Form::Installed));
     theme::Theme out = in;
     CHECK(!theme::ToPackage(&out, L"", {}, &why));
-    CHECK(theme::ToPackage(&out, L"", {}, &why, L"music.m4a") && out.music == L"music.m4a");
+    CHECK(theme::ToPackage(&out, L"", {}, &why, {{kFile, L"music.m4a"}}) && out.music == L"music.m4a");
     // The built-in refs mean the same in both forms.
     theme::Theme none;
     CHECK(Parses(ThemeText("2", "<music ref=\"none\"/>"), theme::Form::Package, &none));
@@ -220,8 +220,10 @@ TEST(MusicWhichPlays) {
     t.music = kFile;
     t.musicVolume = 0.7f;
     m = music::Resolve(t, nullptr, &sound, LookUp);
-    CHECK(m.source == music::Source::File && m.file == kFile && m.path == L"C:\\library\\files\\" + kFile + L".wav");
-    CHECK(m.label == L"Rain.mp3" && m.seconds == 180 && std::abs(m.volume - 0.7f) < 1e-6 && m.ownLabel == L"Rain.mp3");
+    CHECK(m.source == music::Source::File && m.tracks.size() == 1 && m.tracks[0].file == kFile &&
+          m.tracks[0].path == L"C:\\library\\files\\" + kFile + L".wav" && m.path.empty());
+    CHECK(m.tracks[0].label == L"Rain.mp3" && m.tracks[0].seconds == 180 && std::abs(m.volume - 0.7f) < 1e-6 &&
+          m.ownTracks.size() == 1 && m.ownTracks[0].label == L"Rain.mp3");
     // The user's choice over the theme's: the sound track, or none.
     ThemeOverrides o;
     o.music = L"video";
@@ -235,7 +237,7 @@ TEST(MusicWhichPlays) {
     o.music = kOther;
     std::vector<std::wstring> problems;
     m = music::Resolve(t, &o, &sound, LookUp, &problems);
-    CHECK(m.source == music::Source::File && m.file == kFile && problems.size() == 1);
+    CHECK(m.source == music::Source::File && m.tracks.size() == 1 && m.tracks[0].file == kFile && problems.size() == 1);
     t.music = kOther;
     o = ThemeOverrides{};
     CHECK(music::Resolve(t, &o, &sound, LookUp).source == music::Source::Video);
@@ -267,12 +269,19 @@ TEST(MusicPackageEntry) {
     CHECK(package::WriteToMemory({{"theme.xml", L"", std::vector<uint8_t>(xml.begin(), xml.end())}, {"music.m4a", L"", sound}}, &zip, &why));
     package::Reader reader;
     CHECK(reader.OpenBytes(zip, &why) && reader.Music() && reader.Music()->name == "music.m4a" && !reader.Wallpaper());
-    // One at most.
-    std::vector<uint8_t> two;
-    const bool written = package::WriteToMemory(
-        {{"theme.xml", L"", std::vector<uint8_t>(xml.begin(), xml.end())}, {"music.m4a", L"", sound}, {"music.mp3", L"", sound}}, &two, &why);
+    // Up to 32 music files, music/<name>.<ext> beside it; that theme.xml names each is the importer's check.
+    std::vector<package::Item> items{{"theme.xml", L"", std::vector<uint8_t>(xml.begin(), xml.end())}, {"music.m4a", L"", sound}};
+    for (int n = 1; n < 32; ++n) items.push_back({"music/" + std::to_string(n) + ".flac", L"", sound});
+    std::vector<uint8_t> many;
     package::Reader again;
-    CHECK(!written || !again.OpenBytes(two, &why));
+    CHECK(package::WriteToMemory(items, &many, &why) && again.OpenBytes(many, &why) && again.Musics().size() == 32);
+    items.push_back({"music/32.flac", L"", sound});
+    const bool written = package::WriteToMemory(items, &many, &why);
+    package::Reader tooMany;
+    CHECK(!written || !tooMany.OpenBytes(many, &why));
+    for (const char *name : {"music/Rain.m4a", "music/a/b.m4a", "music/a.ogg", "music/.m4a"})
+        CHECK(!package::Classify(name, &k) || k != package::Kind::Music);
+    CHECK(package::Classify("music/rain-2.m4a", &k) && k == package::Kind::Music);
 }
 
 TEST(MusicCommitKeepsAPackagesMusicInTheLibrary) {
