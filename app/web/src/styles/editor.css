@@ -37,7 +37,7 @@
 /* What the display shows is cut at its edges, as the logon screen cuts it; the marks over it are not. */
 .stage .view { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .stage .layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.stage .sprite { position: absolute; inset: 0; background-size: 100% 100%; pointer-events: none; will-change: transform; }
+.stage .sprite { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
 .stage .cut { position: absolute; inset: 0; pointer-events: none; }
 /* A plugin's characters over the components, placed with each frame (media.tsx SceneFrames). */
 .stage .characters { position: absolute; display: none; pointer-events: none; }

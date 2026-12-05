@@ -94,11 +94,23 @@ export function onPreview(m: { rev: number; seq: number; width: number; height: 
   }
 }
 
+// A picture loaded and decoded: an <img> (or a background) given its URL then shows it in the very
+// frame it is put there, where one given a URL not loaded yet stays empty for a frame or two while it
+// loads -- a flash where it takes the place of another picture. The image returned keeps it ready
+// while it is held.
+export function decoded(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.src = url;
+  return img.decode().then(() => img, () => img);
+}
+
 function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGlass) {
   const open = getState().open;
   const wallpaper = open ? open.wallpaper.ref + '/' + open.fit : '';
-  fetchPicture(`${ORIGIN}preview?r=${rev}`).then(url => {
+  fetchPicture(`${ORIGIN}preview?r=${rev}`).then(async url => {
     if (!url) return;
+    // On the stage the <img> holds it from then on.
+    await decoded(url);
     if (rev < pv.shown) {
       URL.revokeObjectURL(url);
       return;
@@ -185,6 +197,7 @@ export interface Lift {
   base: string;
   only: string;
   above: string;  // empty where no component is drawn over it
+  images: HTMLImageElement[];  // the three decoded, held so that the stage shows them at once (decoded)
 }
 // Ready lifts, for the picture they were fetched with.
 const lifts: Lift[] = [];
@@ -235,16 +248,18 @@ export function requestLift(inst: string, then?: (l: Lift | null) => void) {
   const at = list.findIndex(i => i.id === inst);
   const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
   const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];
-  Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(([base, only, above]) => {
+  Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(async ([base, only, above]) => {
+    const made = !!base && !!only && (!covered || !!above) && gen === generation;
+    // Decoded before anything takes it up: the first frame of a drag hides the picture and shows these.
+    const images = made ? await Promise.all([base!, only!, ...(above ? [above] : [])].map(decoded)) : [];
     const waiting = coming.get(key) ?? [];
     coming.delete(key);
-    const made = !!base && !!only && (!covered || !!above) && gen === generation;
-    if (!made) {
+    if (!made || gen !== generation) {
       for (const url of [base, only, above]) if (url) URL.revokeObjectURL(url);
       waiting.forEach(f => f(null));
       return;
     }
-    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '' };
+    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '', images };
     if (rev === pv.rev) {
       const old = lifts.findIndex(o => o.inst === inst);
       if (old >= 0) letGo(lifts.splice(old, 1)[0]);

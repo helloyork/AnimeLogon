@@ -872,6 +872,11 @@ export function Canvas() {
 
   /* --- the lifted component --- */
   const lifted = drag?.lift ?? null;
+  // The glass of the picture a drag started from, which its lift was made from. The picture drawn
+  // with the result comes while the lift is still shown, its glass where the component went: that
+  // glass moved by the drag as well would stand off by as much again for a frame.
+  const startGlass = useRef(pv.shownGlass);
+  if (!drag) startGlass.current = pv.shownGlass;
   let sprite: CSSProperties | null = null, rest: CSSProperties | null = null, cut: CSSProperties | null = null;
   if (lifted && drag) {
     // Cut at the edges of the panel's own display: on a wall, what goes past them is not drawn on
@@ -883,14 +888,13 @@ export function Canvas() {
       : drag.scale != null ? `scale(${drag.scale})` : `translate(${drag.left - r.left}px, ${drag.top - r.top}px)`;
     const origin = drag.turn != null && drag.about ? drag.about : drag.origin ?? { x: drag.g.rx, y: drag.g.ry };
     sprite = {
-      backgroundImage: `url(${lifted.only})`,
       transform,
       transformOrigin: `${origin.x}px ${origin.y}px`,
       ...(multi ? { clipPath: `inset(${r.top - m}px ${W - r.left - r.width - m}px ${H - r.top - r.height - m}px ${r.left - m}px)` } : {}),
     };
     if (multi) {
       const l = r.left - m, tp = r.top - m, rr = r.left + r.width + m, b = r.top + r.height + m;
-      rest = { backgroundImage: `url(${lifted.only})`, clipPath: `path(evenodd, "M0 0 H${W} V${H} H0 Z M${l} ${tp} H${rr} V${b} H${l} Z")` };
+      rest = { clipPath: `path(evenodd, "M0 0 H${W} V${H} H0 Z M${l} ${tp} H${rr} V${b} H${l} Z")` };
     }
   }
 
@@ -978,23 +982,25 @@ export function Canvas() {
               {lockShown && pv.url && motion() && pv.moving.length > 0 && !s.lock && (
                 // The panels that move -- with the sound, or on their own -- left out of the picture and
                 // drawn from frames, not while the lock-screen preview covers the page; the one being
-                // dragged with a lift moves with the pointer as part of its lifted layer instead.
+                // dragged with a lift moves with the pointer as part of its lifted layer instead. That
+                // one is hidden meanwhile rather than taken away, so that it is there again, with a
+                // frame of where it went, in the frame the lift goes.
                 <div className="live-panels" aria-hidden="true">
-                  {pv.moving.filter(p => !drag?.lift || !p.startsWith(drag.inst + '.')).map(p => (
-                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} />
+                  {pv.moving.map(p => (
+                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!drag?.lift && p.startsWith(drag.inst + '.')} />
                   ))}
                 </div>
               )}
-              {rest && <div className="sprite" style={rest} />}
+              {rest && lifted && <img className="sprite" src={lifted.only} style={rest} alt="" draggable={false} />}
               {/* The lifted component's glass, moved with it: drawn alone over nothing, its picture
                   has nothing under its glass. Not cut at its display's edges as the picture is: a
                   clip-path round it would leave the glass nothing to see. */}
               {sprite && drag && (
-                <GlassLayer glass={pv.shownGlass.glass.filter(g => g.instance === drag.inst)}
-                  width={pv.shownGlass.width} height={pv.shownGlass.height}
+                <GlassLayer glass={startGlass.current.glass.filter(g => g.instance === drag.inst)}
+                  width={startGlass.current.width} height={startGlass.current.height}
                   style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }} />
               )}
-              {sprite && <div className="cut" style={cut ?? undefined}><div className="sprite" style={sprite} /></div>}
+              {sprite && lifted && <div className="cut" style={cut ?? undefined}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div>}
               {/* The components drawn over the one moving, which stay over it. */}
               {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}
               {/* A plugin's characters, over the components, when its high character drawing is on

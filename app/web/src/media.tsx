@@ -186,8 +186,10 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // lock=1, for the library's picture library=1. `first` is a picture already fetched, shown until the
 // next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
-export function MovingFrames({ theme, part, query, first, glass = true }: {
-  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean;
+// `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
+// is shown again.
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false }: {
+  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
@@ -280,8 +282,8 @@ export function MovingFrames({ theme, part, query, first, glass = true }: {
   }, [theme, part, query]);
   return (
     <>
-      {glass && shownGlass && <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} />}
-      <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none' }} />
+      {glass && shownGlass && <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined} />}
+      <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
     </>
   );
 }
