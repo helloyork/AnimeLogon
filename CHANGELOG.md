@@ -22,7 +22,7 @@ Changes merged into the develop branch for the next release.
 
 - While the background music is what is heard, spectra and web wallpapers follow the track itself, whatever the volume settings, at volume 0 too. While the music gives way to another program, they follow that program's sound.
 - The settings app's previews give way to other programs' sound too: while another program makes sound, the preview's background music, web wallpaper and plug-in fall silent within half a second, and come back over a second and a half once it has been quiet for a while.
-- A plug-in's own sound follows **Settings › Sound**: silent while sound is off, at the chosen volume, and faded out while another program makes sound.
+- A plug-in's own sound follows **Settings › Sound**: silent while sound is off, and at the chosen volume. Its music fades out while another program makes sound; a character's speech carries on over it.
 - A photo on the lock screen is kept in memory only as large as it is drawn, so themes with many photo frames use much less memory.
 - The settings app's previews draw panels that move on their own (CSS animations and transitions) frame by frame, as the lock screen does.
 - **Component data** page: fields are saved a moment after typing stops and when you leave them. Text typed at the foot of a list becomes an item without pressing Enter. Closing the settings window saves what the fields hold.
@@ -34,7 +34,7 @@ Changes merged into the develop branch for the next release.
 
 - A format 2 component can draw a picture from data (a photo, a cover, a fetched image) as a CSS background image.
 - A spectrum's `stroke` written as a number is read as the line width instead of being refused as a colour.
-- A plug-in can offer a colour setting (`<color>`) and a group of settings on a page of its own (`<group menu="yes">`), and up to 64 settings instead of 32. `when` also takes `!$id=value`. AnimeLogon 1.1.0 refuses a plug-in that uses any of these. The plug-in contract's command gains `soundLevel`.
+- A plug-in can offer a colour setting (`<color>`) and a group of settings on a page of its own (`<group menu="yes">`), and up to 64 settings instead of 32. `when` also takes `!$id=value`. AnimeLogon 1.1.0 refuses a plug-in that uses any of these. The plug-in contract's command gains `soundLevel` and `voiceLevel`.
 - A plug-in can bring components to the component library (`components/<name>.alcomp`), with the fonts their font settings default to. They are installed with the plug-in and again with each update, which replaces the earlier copy in place, so themes that use them keep them. The person adds them to a theme; the plug-in's own theme does not change. Uninstalling the plug-in takes those no theme uses.
 - `parser` checks, lists and packs plug-ins. Source builds no longer make a separate `plugin_check`.
 - `parser lsp` is a language server for components: problems as you type, completion, hover with descriptions from the component reference, go to definition, find references, rename, formatting, an outline, signature help and quick fixes. `alc lsp` starts it.

@@ -1547,8 +1547,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         const bool in = v[0] >= 0 && v[1] >= 0;
         entry->plugin->Point(in ? Part(v[0], width) : -1, in ? Part(v[1], height) : -1, v[2] != 0);
     }
-    // Its voice and music, when heard, fall silent while another program makes sound, as on the logon
-    // screen (previewyield.h, pluginipc.h Command::soundLevel).
+    // Its music, when heard, falls silent while another program makes sound, as on the logon screen
+    // (previewyield.h, pluginipc.h Command::soundLevel); its voice goes on (Command::voiceLevel).
     if (!entry->failed && audio && library_.settings().audio.musicYields) {
         previewYield_.Want();
         entry->plugin->SetSoundLevel(previewYield_.Level());

@@ -133,18 +133,27 @@ struct Command {
     uint32_t partCount = 0;
     uint32_t partsReserved = 0;
     Part parts[kPartSlots]{};
-    // How loud the engine's own sound -- its music and its voice alike -- may be, in thousandths of what
-    // its own settings make it. Host: as AnimeLogon's sound settings have it, 0 with its sound switched
-    // off and its volume otherwise. Host and preview (a preview started with `audio`): falling to 0
-    // while another program makes sound on the output and coming back once that has stopped
-    // (settings.ini `video_audio_yield`). It moves over fractions of a second, as a fade, and the engine
-    // applies it as it reads it, every frame. Written by itself. Added at the end, so `size` tells an
-    // engine whether it is there; 1000 until AnimeLogon first writes it, and in prepare mode.
+    // How loud the engine's own sound -- its music and the rest, and its voice too while `voiceLevel` is
+    // not there -- may be, in thousandths of what its own settings make it. Host: as AnimeLogon's sound
+    // settings have it, 0 with its sound switched off and its volume otherwise. Host and preview (a
+    // preview started with `audio`): falling to 0 while another program makes sound on the output and
+    // coming back once that has stopped (settings.ini `video_audio_yield`). It moves over fractions of a
+    // second, as a fade, and the engine applies it as it reads it, every frame. Written by itself. Added
+    // at the end, so `size` tells an engine whether it is there; 1000 until AnimeLogon first writes it,
+    // and in prepare mode.
     volatile LONG soundLevel = 1000;
     uint32_t soundReserved = 0;
+    // How loud a voice -- a character speaking -- may be, in thousandths of what the engine's own
+    // settings make it: as `soundLevel`, but never falling for another program's sound. A voice is not
+    // background: the person hears it over whatever else plays, which only the music gives way to.
+    // Host: 0 with AnimeLogon's sound switched off and its volume otherwise; preview: 1000. Written by
+    // itself. Added at the end, so `size` tells an engine whether it is there; an engine that finds it
+    // missing applies `soundLevel` to its voice as well.
+    volatile LONG voiceLevel = 1000;
+    uint32_t voiceReserved = 0;
 };
-static_assert(sizeof(Command) == 17152 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
-                  offsetof(Command, soundLevel) == 17144,
+static_assert(sizeof(Command) == 17160 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+                  offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.
