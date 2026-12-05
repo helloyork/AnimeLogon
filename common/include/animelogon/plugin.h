@@ -178,6 +178,11 @@ bool IsPartKey(std::wstring_view key, std::wstring *instance = nullptr, std::wst
 // Where the theme a plugin comes with is in its archive (above).
 constexpr const char *kThemeDir = "theme/";
 constexpr const char *kThemeFile = "theme/theme.xml";
+// Where the components a plugin brings to the component library are: components/<name>.alcomp at the
+// top of its archive, at most kMaxComponents of them, installed with the plugin and with every update
+// (staging::PluginComponents, PluginComponentId in components.h).
+constexpr const char *kComponentsDir = "components/";
+constexpr size_t kMaxComponents = 32;
 
 struct File {
     std::string path;    // as in the archive, '/' between directory and file

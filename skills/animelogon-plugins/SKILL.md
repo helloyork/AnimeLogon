@@ -42,7 +42,8 @@ Read these as you need them:
    with the keyed mutexes, keep the heartbeat moving, take the screen over when woken, and leave
    with the right exit code. Draw the room prepare mode picked first.
 5. **Check and pack.** `alc check` checks the manifest and every file, and stages the theme the
-   plugin comes with (`theme/`) as installing the plugin stages it; `alc pack` writes the archive
+   plugin comes with (`theme/`) and the components it brings to the library (`components/`) as
+   installing the plugin stages them; `alc pack` writes the archive
    (`.alc\build\<folder>.alplugin`, or `-o <out.alplugin>`) and checks it as AnimeLogon's installer
    does. `alc check --json` gives the same as JSON.
 6. **Try it.** In a test machine or virtual machine, never on a computer you depend on: install the
@@ -71,4 +72,5 @@ AnimeLogon is needed. Without alc, the parser takes the same work directly:
 | `it lists a file named still.bmp` | `still.bmp` and `wallpaper.ini` at the top are AnimeLogon's; rename yours. |
 | An archive error (compression, folder entries, names) | Repack with `alc pack`, which writes stored entries only. |
 | `theme/theme.xml: installing the plugin would leave out the theme it comes with` | The reason follows. A component package without `manifest.json` was not packed by `alc pack`: pack the component's folder with it. Otherwise mend `theme/theme.xml` or the component it names. The plugin would install, but with a theme of the clock alone. |
+| `components/: installing the plugin would leave out the components it brings to the component library` | The reason follows, with the file. Only `components/<name>.alcomp` packed by `alc pack` goes under `components/`. The plugin would install, but without them. |
 | The still shows, but frames never come | See the plugin's lines in `overlay.log`: the engine failed, gave no first frame in 60 s, stopped giving frames for 2 s, or its files changed after installation (`is not the one that was installed`). |

@@ -548,6 +548,30 @@ Result PluginTheme(const std::wstring &source, const std::wstring &dir, const st
 
 namespace {
 
+// A font file of a package, its entry `shown`, staged in dir\fonts\<id>\ as a font file chosen for
+// the library is, once it reads as a font of `format` and its bytes are what `id` says. `source`
+// names the package in the log.
+Result StageFont(const std::vector<uint8_t> &bytes, const std::wstring &id, const std::wstring &format, const std::wstring &dir,
+                 const std::wstring &source, const std::wstring &shown) {
+    files::File f;
+    f.kind = files::Kind::Font;
+    if (Sha256Of(bytes.data(), bytes.size()) == id && files::FontFormat(bytes.data(), bytes.size()) == format)
+        f.family = fonts::FamilyOf(bytes.data(), bytes.size());
+    if (f.family.empty()) {
+        ALOG(L"import: %s %s is not a font file of its name", source.c_str(), shown.c_str());
+        return Error(animelogon::i18n::Tr("package.error.font", {{L"name", shown}}));
+    }
+    f.format = format;
+    f.name = f.family.substr(0, 120) + L"." + format;
+    const std::wstring sub = dir + L"\\fonts\\" + id;
+    if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\font.bin", bytes.data(), bytes.size()) ||
+        !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    Result r;
+    r.ok = true;
+    return r;
+}
+
 Result PackageOf(const package::Reader &reader, const std::wstring &source, const std::wstring &dir,
                  const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &title) {
     std::wstring why;
@@ -727,21 +751,12 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         std::wstring id, format;
         package::IsFontEntry(font->name, &id, &format);
         const std::wstring shown = FromUtf8(font->name);
-        files::File f;
-        f.kind = files::Kind::Font;
-        if (reader.Read(*font, (size_t)files::kMaxFontBytes, &bytes, &why) && Sha256Of(bytes.data(), bytes.size()) == id &&
-            files::FontFormat(bytes.data(), bytes.size()) == format)
-            f.family = fonts::FamilyOf(bytes.data(), bytes.size());
-        if (f.family.empty()) {
-            ALOG(L"import: %s %s is not a font file of its name", source.c_str(), shown.c_str());
+        if (!reader.Read(*font, (size_t)files::kMaxFontBytes, &bytes, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), shown.c_str(), why.c_str());
             return Error(animelogon::i18n::Tr("package.error.font", {{L"name", shown}}));
         }
-        f.format = format;
-        f.name = f.family.substr(0, 120) + L"." + format;
-        const std::wstring sub = dir + L"\\fonts\\" + id;
-        if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\font.bin", bytes.data(), bytes.size()) ||
-            !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
-            return Error(animelogon::i18n::Tr("error.temp_file"));
+        const Result staged = StageFont(bytes, id, format, dir, source, shown);
+        if (!staged.ok) return staged;
         std::vector<uint8_t>().swap(bytes);
     }
 
@@ -927,7 +942,8 @@ bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes,
     return true;
 }
 
-Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest = nullptr);
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest = nullptr,
+                      const std::wstring &replacing = L"");
 
 Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir) {
     std::vector<uint8_t> alcBytes;
@@ -965,7 +981,9 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
 // The component as --commit-component takes it: component.alc, the files it imports, its assets and
 // modules, and each asset decoded into the canonical bitmap the logon screen reads. From a package,
 // `manifest` is its manifest.json, which must say what the component read here says of itself.
-Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest) {
+// `replacing` is the installed component it is to replace, if any, whose namespace it may keep.
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest,
+                      const std::wstring &replacing) {
     std::wstring why;
     alc::Component parsed;
     const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
@@ -990,11 +1008,13 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     if (!scriptcheck::Compiles(parsed, modules, &why)) return Error(WithDetail(animelogon::i18n::Tr("component.error.script"), why));
     // The addresses it declares keep to the rules, public suffixes and all (the reader checked the rest).
     if (!netallow::CheckComponent(parsed, &why)) return Error(WithDetail(animelogon::i18n::Tr("component.error.network"), why));
-    // Its namespace is its own: one an installed component has already is not taken from it.
+    // Its namespace is its own: one an installed component has already is not taken from it, unless
+    // that component is the one it replaces.
     if (!parsed.space.name.empty()) {
         animelogon::channels::Directory installed;
         installed.Refresh();
-        if (const animelogon::channels::Directory::Entry *owner = installed.Owner(parsed.space.name))
+        const animelogon::channels::Directory::Entry *owner = installed.Owner(parsed.space.name);
+        if (owner && (replacing.empty() || owner->id != replacing))
             return Error(animelogon::i18n::Tr("component.error.namespace", {{L"space", parsed.space.name}, {L"owner", owner->name}}));
     }
     for (const auto &[name, bytes] : files) {
@@ -1230,6 +1250,86 @@ Result PageFile(const std::wstring &source, const std::wstring &dir, bool images
     Result r;
     r.ok = true;
     r.name = name;
+    return r;
+}
+
+Result PluginComponents(const std::wstring &source, const std::wstring &dir, std::vector<std::wstring> *names, bool *has) {
+    if (has) *has = false;
+    if (names) names->clear();
+    animelogon::plugin::Checked c;
+    std::wstring why;
+    if (!animelogon::plugin::CheckArchive(source, &c, &why)) {
+        ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
+        return Error(animelogon::i18n::Tr("plugin.error.invalid"));
+    }
+    const std::string prefix = animelogon::plugin::kComponentsDir;
+    std::vector<const package::Entry *> entries;
+    for (const package::Entry &e : c.reader->Entries())
+        if (e.name.compare(0, prefix.size(), prefix) == 0) entries.push_back(&e);
+    if (entries.empty()) return Result{};
+    if (has) *has = true;
+    const std::wstring shown = source + L" (components/)";
+    auto refused = [&](const std::wstring &file, const std::wstring &problem) {
+        ALOG(L"import: %s %s: %s", shown.c_str(), file.c_str(), problem.c_str());
+        return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", problem}}));
+    };
+    if (entries.size() > animelogon::plugin::kMaxComponents)
+        return refused(L"components/", Format(L"holds %zu components, more than %zu", entries.size(), animelogon::plugin::kMaxComponents));
+
+    // Each as a component archive imported on its own is staged, with the id it is installed under
+    // (PluginComponentId) as the one it may replace: an update's copy keeps an earlier copy's namespace.
+    std::set<std::wstring> fonts;  // the file ids their <font> settings default to
+    for (const package::Entry *e : entries) {
+        const std::wstring file = FromUtf8(e->name);
+        if (!theme::IsPackageFormat2Ref(file))
+            return refused(file, L"is not a component archive named components/<name>.alcomp, and nothing else goes under components/");
+        const std::wstring leaf = file.substr(prefix.size());
+        const std::wstring name = leaf.substr(0, leaf.rfind(L'.'));
+        std::vector<uint8_t> bytes;
+        package::Reader packed;
+        if (!c.reader->Read(*e, package::kMaxPackedComponentBytes, &bytes, &why) || !packed.OpenBytes(std::move(bytes), &why))
+            return refused(file, WithDetail(animelogon::i18n::Tr("component.error.archive"), why));
+        std::vector<uint8_t> alcBytes;
+        Files parts;
+        std::string manifest;
+        if (!FromArchive(packed, &alcBytes, &parts, &manifest, &why)) return refused(file, why);
+        const std::wstring sub = dir + L"\\components\\" + name;
+        if (!paths::CreateDirectories(sub)) return Error(animelogon::i18n::Tr("error.temp_file"));
+        const Result written = WriteFormatTwo(alcBytes, parts, sub, &manifest, PluginComponentId(c.manifest.id, name));
+        if (!written.ok) return refused(file, written.error);
+        // Read once more for its settings: WriteFormatTwo has read it the same way, without error.
+        alc::Component parsed;
+        const alc::Imports imports = [&parts](const std::wstring &import, std::string *utf8, std::wstring *said) {
+            for (const auto &[part, partBytes] : parts)
+                if (part == import) return utf8->assign(partBytes.begin(), partBytes.end()), true;
+            if (said) *said = L"there is no such file beside component.alc";
+            return false;
+        };
+        if (alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why, imports))
+            for (const alc::Setting &s : parsed.settings)
+                if (s.kind == alc::SettingKind::Font && files::IsFileId(s.fallback)) fonts.insert(s.fallback);
+        if (names) names->push_back(name);
+    }
+
+    // Each font so named that the plugin carries, as for the theme it comes with (PluginTheme); one it
+    // does not carry is for the library to have already, or the default font to stand in for.
+    for (const std::wstring &id : fonts)
+        for (const animelogon::plugin::File &f : c.manifest.files) {
+            const size_t dot = f.path.rfind('.');
+            const std::string ext = dot == std::string::npos ? "" : f.path.substr(dot + 1);
+            if (f.sha256 != id || (ext != "ttf" && ext != "otf" && ext != "ttc") || f.bytes > files::kMaxFontBytes) continue;
+            const package::Entry *e = c.reader->Find(f.path);
+            std::vector<uint8_t> font;
+            if (!e || !c.reader->Read(*e, (size_t)files::kMaxFontBytes, &font, &why)) return refused(FromUtf8(f.path), why);
+            const Result staged = StageFont(font, id, FromUtf8(ext), dir, shown, FromUtf8(f.path));
+            if (!staged.ok) return staged;
+            break;
+        }
+
+    Result r;
+    r.ok = true;
+    r.plugin = c.manifest.id;
+    r.name = c.manifest.Name(animelogon::i18n::Tag(animelogon::i18n::Current()));
     return r;
 }
 

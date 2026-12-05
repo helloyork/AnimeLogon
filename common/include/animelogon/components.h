@@ -71,6 +71,10 @@ skin::Values StartingValues(const std::wstring &id, const SYSTEMTIME &today);
 // A built-in id or 16 lowercase hex digits: what a theme's component may name once installed.
 bool IsComponentId(const std::wstring &id);
 std::wstring NewComponentId();
+// The id the component a plugin brings to the library as components/<name>.alcomp (plugin.h) is
+// installed under: the same for every version of plugin `plugin`, so that an update replaces the copy
+// an earlier version installed rather than adding another. 16 lowercase hex digits, from a SHA-256.
+std::wstring PluginComponentId(const std::wstring &plugin, const std::wstring &name);
 
 std::wstring ComponentsDir();
 // An imported component's folder; a built-in one's data folder (see above).

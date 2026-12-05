@@ -246,6 +246,36 @@ theme/components/date.xml
   without one (the clock), and the settings app's log says why. `alc check` stages the theme as
   installing the plugin does, and refuses the plugin with the reason.
 
+## Components it brings to the library
+
+A plugin may bring components of its own to the component library, where the person adds them to
+any theme as they would a component they imported. They are not placed anywhere: the theme the
+plugin comes with is as `theme/` says, without them.
+
+```text
+components/topbar.alcomp              each component it brings
+```
+
+- Each is `components/<name>.alcomp` at the top of the archive, packed by `alc pack` (which writes
+  the `manifest.json` the import requires); `<name>` follows a theme package's component names. At
+  most 32, and nothing else under `components/`. They are listed in `<files>` like every other file.
+- A `<font>` setting whose `default` is the SHA-256 of a `.ttf`, `.otf` or `.ttc` file the plugin
+  lists names that file: AnimeLogon keeps that font in its library, where it stays as any imported
+  font does, and the component draws in it until the person chooses another. A default naming a
+  font the plugin does not carry is used if the library has that font, and the default font
+  otherwise.
+- They are installed with the plugin, and again with every update: an update replaces the copy an
+  earlier version installed, so a theme that uses one goes on using it, with its place and values
+  (values the new version no longer takes are dropped, and what it kept in its store starts again).
+  One a newer version no longer carries stays in the library. Uninstalling the plugin leaves them
+  there too; delete them from the component library.
+- Their capabilities are not asked about apart from the plugin's warning, which covers everything
+  the plugin installs.
+- If they do not stage, the plugin is still installed, without them, and the settings app's log
+  says why. `alc check` stages them as installing the plugin does, and refuses the plugin with the
+  reason.
+- New after AnimeLogon 1.1.0, which installs such a plugin without them.
+
 ## Installing, updating and removing
 
 - **Install:** **Settings › Plug-ins › Install a plug-in**, or open the `.alplugin` file
@@ -258,8 +288,9 @@ theme/components/date.xml
   uninstalls the plugin.
 - **Update:** install a newer version of the same `id`, from its file or with **Update from file…**
   in the plugin's menu. The warning comes again. The theme, its components, its values and its place
-  in the rotation stay as they are. The same version is left as it is, without a prompt; an older
-  one is refused.
+  in the rotation stay as they are; the components the plugin brings to the library are installed
+  again ([above](#components-it-brings-to-the-library)). The same version is left as it is,
+  without a prompt; an older one is refused.
 - **Turn off:** the switch beside the plugin in **Settings › Plug-ins** keeps its program from
   running anywhere: on the lock screen, before it and in the preview. Its theme then shows the
   still picture with its components, and wakes as any theme does.

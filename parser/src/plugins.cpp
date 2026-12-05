@@ -28,6 +28,7 @@ namespace {
 
 constexpr const wchar_t *kManifest = L"plugin.xml";
 constexpr const wchar_t *kTheme = L"theme/theme.xml";
+constexpr const wchar_t *kComponents = L"components/";
 
 bool EndsWithNoCase(const std::wstring &s, std::wstring_view suffix) {
     return s.size() >= suffix.size() && EqualsNoCase(std::wstring_view(s).substr(s.size() - suffix.size()), suffix);
@@ -144,6 +145,24 @@ void CheckTheme(const std::wstring &archive, Report *r) {
         r->Error(kTheme, L"installing the plugin would leave out the theme it comes with, and give it the clock alone: " + staged.error);
 }
 
+// The components the .alplugin at `archive` brings to the component library (components/), staged as
+// the settings app stages them when it installs or updates the plugin (staging::PluginComponents),
+// into a scratch folder removed afterwards. The plugin is installed without them when they do not
+// stage, so here that is refused, with the reason.
+void CheckComponents(const std::wstring &archive, Report *r) {
+    const std::wstring dir = ScratchFolder();
+    if (dir.empty()) return r->Error(kComponents, L"no folder could be made under %TEMP% to stage the components the plugin brings in");
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool has = false;
+    std::vector<std::wstring> names;
+    const staging::Result staged = staging::PluginComponents(archive, dir, &names, &has);
+    if (SUCCEEDED(com)) CoUninitialize();
+    secure::RemoveTree(dir);
+    if (!has) return;
+    if (staged.ok) r->Note(kComponents, Format(L"the %zu component(s) the plugin brings to the component library stage as installing it stages them", names.size()));
+    else r->Error(kComponents, L"installing the plugin would leave out the components it brings to the component library: " + staged.error);
+}
+
 // A plugin folder read as packing it would: plugin.xml and every file it lists, nothing else (but the
 // author's own), each the size and SHA-256 listed. `items` receives the archive's entries.
 bool FromFolder(const fs::path &dir, plugin::Manifest *m, std::vector<package::Item> *items, Report *r) {
@@ -207,6 +226,7 @@ void CheckArchiveFile(const std::wstring &archive, Report *r, std::wstring *summ
     NeedEngine(c.manifest, r);
     *summary = Describe(c.manifest);
     CheckTheme(archive, r);
+    CheckComponents(archive, r);
 }
 
 }  // namespace
@@ -227,20 +247,27 @@ Result CheckPlugin(const fs::path &path) {
     Report *r = &result.report;
     std::error_code ec;
     if (fs::is_directory(path, ec)) {
-        // Checked as the archive packing it would make: the folder's files, then the theme staged
-        // from that archive.
+        // Checked as the archive packing it would make: the folder's files, then the theme and the
+        // components staged from that archive.
         plugin::Manifest m;
         std::vector<package::Item> items;
         if (!FromFolder(path, &m, &items, r)) return result;
         result.summary = Describe(m);
-        if (std::none_of(items.begin(), items.end(), [](const package::Item &i) { return i.name == plugin::kThemeFile; })) return result;
+        const bool theme = std::any_of(items.begin(), items.end(), [](const package::Item &i) { return i.name == plugin::kThemeFile; });
+        const bool components = std::any_of(items.begin(), items.end(), [](const package::Item &i) {
+            return i.name.rfind(plugin::kComponentsDir, 0) == 0;
+        });
+        if (!theme && !components) return result;
         const std::wstring scratch = ScratchFolder();
         if (scratch.empty()) {
             r->Error(kTheme, L"no folder could be made under %TEMP% to stage the theme the plugin comes with in");
             return result;
         }
         const std::wstring archive = scratch + L"\\plugin.alplugin";
-        if (WriteArchive(items, archive, r)) CheckTheme(archive, r);
+        if (WriteArchive(items, archive, r)) {
+            if (theme) CheckTheme(archive, r);
+            if (components) CheckComponents(archive, r);
+        }
         secure::RemoveTree(scratch);
     } else if (EndsWithNoCase(path.filename().wstring(), L".alplugin")) {
         if (!fs::is_regular_file(path, ec)) r->Error(L"", L"there is no such file");

@@ -17,6 +17,7 @@
 
 #include "animelogon/alcmanifest.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
@@ -164,11 +165,11 @@ std::string WindowsFont(const wchar_t *name) {
 
 // A format 2 component, packed as a theme package carries one: an .alcomp of component.alc and the
 // manifest.json packing writes -- or, `manifested` false, of component.alc alone, which the import
-// refuses.
-std::string Alcomp(bool manifested = true) {
+// refuses. `fontDefault` is its font setting's default.
+std::string Alcomp(bool manifested = true, const std::string &fontDefault = "") {
     const std::string alc =
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
-        "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
+        "<settings>\n  <font id=\"font\" label=\"Font\" default=\"" + fontDefault + "\"/>\n</settings>\n"
         "<div anchor=\"top\" size=\"12\" style=\"width: 4em; height: 2em\">\n"
         "  <span style:font-family={Settings.font ~= '' and Settings.font or nil}>{Time.text}</span>\n</div>\n";
     alc::Component c;
@@ -1068,6 +1069,63 @@ TEST(PluginComesWithItsTheme) {
     }
     r = staging::PluginTheme(unpacked, dir(), L"", &has);
     CHECK(has && !r.ok && !r.error.empty());
+    secure::RemoveTree(scratch);
+}
+
+TEST(PluginBringsComponentsToTheLibrary) {
+    const std::wstring scratch = ScratchDir();
+    const std::string font = WindowsFont(L"arial.ttf");
+    CHECK(!font.empty());
+    const std::wstring fontId = Sha256Of(font.data(), font.size());
+    auto bringing = [&](const std::map<std::string, std::string> &extra) {
+        FakePlugin p;
+        p.files["assets/face.ttf"] = font;
+        for (const auto &[name, bytes] : extra) p.files[name] = bytes;
+        const std::vector<uint8_t> archive = Packed(p);
+        const std::wstring path = scratch + L"\\" + RandomHex(4) + L".alplugin";
+        scratch::WriteFileBytes(path, archive.data(), archive.size());
+        return path;
+    };
+    auto dir = [&] {
+        const std::wstring d = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+        paths::CreateDirectories(d);
+        return d;
+    };
+
+    // Each component staged in its own folder, and the font its font setting defaults to taken from
+    // the plugin's own file.
+    std::wstring d = dir();
+    bool has = false;
+    std::vector<std::wstring> names;
+    staging::Result r = staging::PluginComponents(
+        bringing({{"components/bar.alcomp", Alcomp(true, ToUtf8(fontId))}, {"components/plain.alcomp", Alcomp()}}), d, &names, &has);
+    CHECK(has && r.ok && r.plugin == L"0123456789abcdef");
+    CHECK(names.size() == 2 && std::find(names.begin(), names.end(), L"bar") != names.end() &&
+          std::find(names.begin(), names.end(), L"plain") != names.end());
+    CHECK(Exists(d + L"\\components\\bar\\component.alc") && Exists(d + L"\\components\\plain\\component.alc"));
+    CHECK(Exists(d + L"\\fonts\\" + fontId + L"\\font.bin") && Exists(d + L"\\fonts\\" + fontId + L"\\file.ini"));
+
+    // A default naming a font the plugin does not carry: the component alone.
+    d = dir();
+    const std::string elsewhere(64, 'a');
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp(true, elsewhere)}}), d, &names, &has);
+    CHECK(has && r.ok && names.size() == 1 && !Exists(d + L"\\fonts"));
+
+    // None: nothing, and no error.
+    r = staging::PluginComponents(bringing({}), dir(), &names, &has);
+    CHECK(!has && !r.ok && r.error.empty() && names.empty());
+
+    // Refused: another file under components/, a component archive packing did not write.
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp()}, {"components/notes.txt", "x"}}), dir(), &names, &has);
+    CHECK(has && !r.ok && !r.error.empty());
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp(false)}}), dir(), &names, &has);
+    CHECK(has && !r.ok && !r.error.empty());
+
+    // The id each is installed under: the same for every version, its own for each plugin and name.
+    const std::wstring id = PluginComponentId(L"0123456789abcdef", L"bar");
+    CHECK(id.size() == 16 && IsComponentId(id) && !IsBuiltInComponent(id));
+    CHECK(id == PluginComponentId(L"0123456789abcdef", L"bar"));
+    CHECK(id != PluginComponentId(L"0123456789abcdef", L"plain") && id != PluginComponentId(L"fedcba9876543210", L"bar"));
     secure::RemoveTree(scratch);
 }
 

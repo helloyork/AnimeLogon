@@ -120,6 +120,17 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
 // has no error.
 Result PluginTheme(const std::wstring &source, const std::wstring &dir, const std::wstring &title, bool *has);
 
+// The components a plugin brings to the component library (plugin.h, components/<name>.alcomp at the
+// top of its archive), for the settings app to commit with the plugin, on its first install and on
+// every update: each staged in dir\components\<name>\ as a component archive imported on its own is,
+// and each font file a <font> setting of theirs defaults to -- by the SHA-256 of a TrueType, OpenType
+// or collection file the plugin lists -- in dir\fonts\<id>\. `source` is the plugin archive, checked
+// as Plugin checks it. Nothing but those archives may be under components/. `names` receives the
+// components' names in the archive's order; `has` whether it brings any: without any the result is
+// not ok and has no error. A namespace a component declares may be the one the copy an earlier
+// version installed holds (PluginComponentId).
+Result PluginComponents(const std::wstring &source, const std::wstring &dir, std::vector<std::wstring> *names, bool *has);
+
 // A plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file, once it
 // checks in full as the elevated helper checks it again (plugin::CheckArchive): made for this
 // contract and architecture, and every file as its manifest lists it. `name` receives its name in

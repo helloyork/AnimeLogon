@@ -3289,6 +3289,72 @@ std::wstring OwnImportDir(const std::wstring &from, std::vector<std::wstring> *d
     return dir;
 }
 
+// A --commit-file command for each font file a staging left in stage\fonts\<id>\, each moved to an
+// import directory of its own (added to `dirs`), added to `args`; `count` receives how many. False,
+// with `bad` the one, when a font cannot be moved.
+bool StagedFontArgs(const std::wstring &stage, std::vector<std::wstring> *dirs, std::wstring *args, size_t *count,
+                    std::wstring *bad) {
+    *count = 0;
+    WIN32_FIND_DATAW found{};
+    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    std::vector<std::wstring> names;
+    do
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
+    while (FindNextFileW(h, &found));
+    FindClose(h);
+    for (const std::wstring &id : names) {
+        const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
+        if (dir.empty()) return *bad = id, false;
+        *args += L" --commit-file " + commit::Quote(dir) + L" font";
+        ++*count;
+    }
+    return true;
+}
+
+// The elevated commands that put the components a plugin brings to the library (plugin.h,
+// staging::PluginComponents) there, on its first install and on each update: each under its
+// PluginComponentId, after removing the copy an earlier version put there, so that themes using it go
+// on using it; then the font files their font settings default to. The import directories they read
+// are added to `dirs`, and `ids` receives the components' ids. Empty when it brings none, or they do not
+// stage: the plugin is installed all the same, without them.
+std::wstring PluginComponentArgs(const std::wstring &pluginDir, const staging::Result &r, std::vector<std::wstring> *dirs,
+                                 std::vector<std::wstring> *ids) {
+    ids->clear();
+    const std::wstring stage = staging::NewImportDir();
+    if (stage.empty()) return L"";
+    dirs->push_back(stage);
+    bool has = false;
+    std::vector<std::wstring> names;
+    const staging::Result s = staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has);
+    if (!has) return L"";
+    auto none = [&](const std::wstring &why) {
+        ALOG(L"import: plugin %s: the components it brings are not installed (%s)", r.plugin.c_str(), why.c_str());
+        ids->clear();
+        return std::wstring();
+    };
+    if (!s.ok) return none(s.error);
+    std::wstring args;
+    size_t replaced = 0;
+    for (const std::wstring &name : names) {
+        const std::wstring dir = OwnImportDir(stage + L"\\components\\" + name, dirs);
+        if (dir.empty()) return none(L"components/" + name + L".alcomp could not be staged apart");
+        const std::wstring id = PluginComponentId(r.plugin, name);
+        if (GetFileAttributesW(ComponentDir(id).c_str()) != INVALID_FILE_ATTRIBUTES) {
+            args += L" --remove-component " + id;
+            ++replaced;
+        }
+        args += L" --commit-component " + id + L" " + commit::Quote(dir);
+        ids->push_back(id);
+    }
+    size_t fonts = 0;
+    std::wstring bad;
+    if (!StagedFontArgs(stage, dirs, &args, &fonts, &bad)) return none(L"font " + bad + L" could not be staged apart");
+    ALOG(L"import: plugin %s brings %zu component(s) to the library, %zu in place of an earlier version's, and %zu font file(s)",
+         r.plugin.c_str(), ids->size(), replaced, fonts);
+    return args;
+}
+
 // The elevated commands that make a newly installed plugin's theme `themeId` from the one it comes
 // with (plugin.h, staging::PluginTheme): each of its components and font files, then the theme, with
 // the plugin as its wallpaper and the plugin's name. The import directories they read are added to
@@ -3333,21 +3399,8 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
         args += L" --commit-component " + ids[file] + L" " + commit::Quote(dir);
     }
     size_t fonts = 0;
-    WIN32_FIND_DATAW found{};
-    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
-    if (h != INVALID_HANDLE_VALUE) {
-        std::vector<std::wstring> names;
-        do
-            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
-        while (FindNextFileW(h, &found));
-        FindClose(h);
-        for (const std::wstring &id : names) {
-            const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
-            if (dir.empty()) return none(L"font " + id + L" could not be staged apart");
-            args += L" --commit-file " + commit::Quote(dir) + L" font";
-            ++fonts;
-        }
-    }
+    std::wstring bad;
+    if (!StagedFontArgs(stage, dirs, &args, &fonts, &bad)) return none(L"font " + bad + L" could not be staged apart");
     if (!theme::ToInstalled(&t, L"", ids, &why)) return none(why);
     t.wallpaper = r.plugin;
     t.name = r.name.substr(0, 40);
@@ -3378,6 +3431,7 @@ void Host::ConfirmPlugins(bool accepted) {
     struct Planned {
         size_t at;           // in `pending`
         std::wstring theme;  // the id of the theme that comes with it, if one does
+        std::vector<std::wstring> components;  // the ids of the components it brings to the library
     };
     std::vector<Planned> planned;
     std::vector<std::wstring> themeDirs, notes;
@@ -3385,7 +3439,7 @@ void Host::ConfirmPlugins(bool accepted) {
     auto problem = [&](const std::wstring &text) { problems += (problems.empty() ? L"" : L"\n") + text; };
     for (size_t k = 0; k < pending.size(); ++k) {
         const staging::Result &r = pending[k].result;
-        Planned p{k, L""};
+        Planned p{k, L"", {}};
         args += (args.empty() ? L"" : L" ") + std::wstring(L"--commit-plugin ") + commit::Quote(pending[k].dir);
         // A theme to put it to use, unless one does already (an update keeps the person's themes).
         bool used = false;
@@ -3413,6 +3467,8 @@ void Host::ConfirmPlugins(bool accepted) {
                 if (!dir.empty()) secure::RemoveTree(dir);
             }
         }
+        // The components it brings to the library, on an update as on the first install.
+        args += PluginComponentArgs(pending[k].dir, r, &themeDirs, &p.components);
         planned.push_back(std::move(p));
     }
     ALOG(L"import: %zu plugin(s) on an elevated command line", planned.size());
@@ -3421,6 +3477,13 @@ void Host::ConfirmPlugins(bool accepted) {
     for (const PendingPlugin &p : pending) secure::RemoveTree(p.dir);
     library_.Reload();
     pictures_.Forget();
+    // The components plugins brought are the library's own, as one imported on its own is: deleting a
+    // theme -- the plugin's own, which uninstalls it, included -- never takes them.
+    bool marked = false;
+    for (const Planned &p : planned)
+        for (const std::wstring &id : p.components)
+            if (GetFileAttributesW(ComponentDir(id).c_str()) != INVALID_FILE_ATTRIBUTES && library_.MarkStandalone(id)) marked = true;
+    if (marked) Save();
     // What is installed now says how it went, whatever the helper's code.
     for (const Planned &p : planned) {
         const staging::Result &r = pending[p.at].result;
