@@ -610,7 +610,7 @@
   "inspector.music.crossfade.detail": "オーディオ ファイルが終わるとき、この時間をかけて終わりをフェードアウトし、次のファイル（または自身の先頭）をフェードインします。0 にするとそのまま切り替わります。ループ用に作られた音楽に適しています。",
   "inspector.music.add": "オーディオ ファイルを追加…",
   "inspector.music.remove": "{name} を削除",
-  "inspector.music.shuffle": "ランダムな順番で再生し、同じ曲を続けて再生することはありません。ロックするたびに前回の続きから再生します。",
+  "inspector.music.shuffle": "ランダムに再生",
   "inspector.music.choose": "オーディオ ファイルを選択…",
   "inspector.music.empty": "BGM が設定されていません。オーディオ ファイルを追加すると、ロック画面で再生されます。",
   "inspector.music.reset": "テーマの既定の BGM に戻す",

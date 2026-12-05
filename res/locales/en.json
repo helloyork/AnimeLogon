@@ -610,7 +610,7 @@
   "inspector.music.crossfade.detail": "When an audio file ends, its end fades out over this long while the next file, or its own start, fades in. 0 cuts straight to it, which suits music made to loop.",
   "inspector.music.add": "Add audio files…",
   "inspector.music.remove": "Remove {name}",
-  "inspector.music.shuffle": "Plays the tracks in random order, never the same one twice in a row. Each lock picks up where the last one left off.",
+  "inspector.music.shuffle": "Plays in random order",
   "inspector.music.choose": "Choose audio file…",
   "inspector.music.empty": "No background music is set. Add audio files to play them on the lock screen.",
   "inspector.music.reset": "Use the theme's own background music",

@@ -610,7 +610,7 @@
   "inspector.music.crossfade.detail": "一个音频文件播放到结尾时，在此时长内让结尾淡出，同时让下一个文件（或它自己的开头）淡入。为 0 时直接切换，适用于本身可以无缝循环的音乐。",
   "inspector.music.add": "添加音频文件…",
   "inspector.music.remove": "移除 {name}",
-  "inspector.music.shuffle": "按随机顺序播放，不会连续播放同一首。每次锁屏都接着上次的顺序往下播放。",
+  "inspector.music.shuffle": "随机播放",
   "inspector.music.choose": "选择音频文件…",
   "inspector.music.empty": "未设置背景音乐。添加音频文件后，将在锁屏界面播放。",
   "inspector.music.reset": "恢复主题默认背景音乐",
