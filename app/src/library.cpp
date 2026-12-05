@@ -866,8 +866,8 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
             auto &values = Overrides().wallpaperValues;
             values[key] = value;
             // A unique choice another instance of the part holds goes to that one in exchange, so that
-            // no two hold it and the person can swap them in one step.
-            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique) {
+            // no two hold it and the person can swap them in one step. A shared option is no one's.
+            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique && !s->shared.count(value)) {
                 const std::wstring was = in->values.at(what);
                 for (const plugin::Instance &other : all)
                     if (other.kind == in->kind && other.id != id && other.values.at(what) == value) values[other.id + L"." + what] = was;

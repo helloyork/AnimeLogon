@@ -643,6 +643,63 @@ TEST(AppOffersAPluginsSettings) {
     CHECK(library.ClearValues(L"wallpaper", {L"voice"}) && library.Modifications(kThemeT) == 0);
 }
 
+// A part's unique choice on the theme page: choosing a value another instance holds swaps the two,
+// and choosing a shared value (plugin.h Setting::shared) swaps nothing.
+TEST(AppSwapsAPartsUniqueChoiceButNotASharedOne) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-parts-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
+        "<part id=\"character\" page=\"sign-in\" label=\"C\" aspect=\"0.5\" max=\"2\">"
+        "<choice id=\"who\" label=\"Who\" default=\"auto\" unique=\"yes\"><option value=\"auto\" label=\"Auto\" shared=\"yes\"/>"
+        "<option value=\"fox\" label=\"Fox\"/><option value=\"owl\" label=\"Owl\"/></choice></part><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Plugin;
+    wp.pluginPath = path;
+    wp.pluginVersion = L"1.0.0";
+    // A second character, also automatic.
+    stores.settings += L"theme." + kThemeT + L".wallpaper.character-2.part = character\r\n";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(xml, &m, &why));
+    // Each instance's choice in effect, as the engine is told it.
+    const auto who = [&](size_t i) {
+        const std::vector<plugin::Instance> in = plugin::Instances(m, library.settings().OverridesFor(kThemeT).wallpaperValues);
+        return i < in.size() ? in[i].values.at(L"who") : std::wstring();
+    };
+    // Named: the other, automatic, stays so.
+    CHECK(library.SetValue(L"wallpaper", L"character.who", L"fox"));
+    CHECK(who(0) == L"fox" && who(1) == L"auto");
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"owl"));
+    // The other's name: the two swap.
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"fox"));
+    CHECK(who(0) == L"owl" && who(1) == L"fox");
+    // Automatic: nobody else moves.
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"auto"));
+    CHECK(who(0) == L"owl" && who(1) == L"auto");
+    CHECK(library.SetValue(L"wallpaper", L"character.who", L"auto"));
+    CHECK(who(0) == L"auto" && who(1) == L"auto");
+}
+
 TEST(AppJsonReadsMessages) {
     json::Value v;
     CHECK(json::Parse(L" {\"op\":\"setMany\",\"values\":{\"p1.anchor\":\"top\",\"n\":-1.5e2},\"live\":true,"

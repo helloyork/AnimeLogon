@@ -183,10 +183,17 @@ struct Status {
     // increments of `partsSequence`, odd while writing. The settings app shows the parts there for
     // the person to move; the logon screen does not read it.
     volatile LONG partsSequence = 0;
-    uint32_t partsReserved = 0;
+    // Prepare: 0, or how long after this still the engine wants the room it queued drawn again,
+    // in milliseconds, for a picture that changes with the time of day. AnimeLogon draws it again
+    // once that long has passed, while somebody uses the desktop, and not sooner than
+    // kPrepareAgainMinMs after; an advance due first takes its place. It fits where the structure had
+    // padding, which AnimeLogon writes 0, so an engine that knows nothing of it asks for nothing.
+    uint32_t prepareAgainMs = 0;
     Rect drawn[kPartSlots]{};
 };
-static_assert(sizeof(Status) == 1272 && offsetof(Status, furniture) == 1132 && offsetof(Status, drawn) == 1144,
+constexpr uint32_t kPrepareAgainMinMs = 2 * 60 * 1000;
+static_assert(sizeof(Status) == 1272 && offsetof(Status, furniture) == 1132 && offsetof(Status, prepareAgainMs) == 1140 &&
+                  offsetof(Status, drawn) == 1144,
               "the contract's Status layout");
 
 // How an engine ends.

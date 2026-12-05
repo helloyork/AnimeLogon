@@ -141,7 +141,7 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
 | `<color id label detail? default when?>` | `default` `#RRGGBB` or `#RRGGBBAA` | `#RRGGBB`, or `#RRGGBBAA` with the opacity last (`00` clear, `FF` opaque), in hexadecimal digits of either case. The theme page shows a colour field with an opacity slider. New after AnimeLogon 1.1.0, which refuses a plugin that has one. |
 | `<file id kind label detail? when?>` | `kind` `audio` or `font`; no `default` | A file the person chooses in the settings app, or nothing, which leaves the plugin its own. |
 
-- At most 64 settings (32 up to AnimeLogon 1.1.0). `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
+- At most 128 settings (32 up to AnimeLogon 1.1.0). `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
   printable characters, `detail` up to 120.
 - `when` shows a setting only while another holds: `$id` (that toggle is on), `!$id` (it is off),
   `$id=value` (that choice, or toggle, has that value), `!$id=value` (it has another; new after
@@ -193,7 +193,10 @@ engine places it as it would by itself.
   apart, shown in its panel; no id `part`, `anchor`, `offset-x`, `offset-y` or `size`. A choice with
   `unique="yes"` is held by no two instances of the part: the first takes its `default`, one added
   takes the first value no other holds, and choosing a value another holds gives that one this one's
-  value in exchange. The engine receives each instance's settings in `Command::values` as
+  value in exchange. An option of such a choice may say `shared="yes"` (new after AnimeLogon 1.1.0,
+  which refuses it): any number of instances hold it at once, it counts as held by none, and choosing
+  it swaps nothing -- an "Automatic" beside the characters by name, which the engine resolves. The
+  engine receives each instance's settings in `Command::values` as
   `<instance>.<setting id>=<value>` ([engine.md](engine.md#values)).
 - Where an instance goes is not one of its settings: it does not come in `Command::values`, and a
   change to it does not make a new still. A theme keeps it as four values beside the plugin's

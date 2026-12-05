@@ -292,6 +292,8 @@ std::string Engine::room() const {
 
 LONG Engine::roomRevision() const { return s_ ? s_->status->roomRevision : 0; }
 
+uint32_t Engine::prepareAgainMs() const { return s_ ? s_->status->prepareAgainMs : 0; }
+
 void Engine::Wake(Furniture furniture, void *context) {
     if (!s_) return;
     // The components, on the furniture texture, before the wake that has the engine take them. Key 0

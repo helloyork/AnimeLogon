@@ -88,6 +88,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `result`, `error` | An `HRESULT` and a sentence, for the log, when you fail. |
 | `room` | Printable ASCII, at most 63 characters: what is drawn now (host, preview) or next (prepare). It goes into AnimeLogon's log, and the still is named by its revision. |
 | `furniture` | Host mode: −1 (as AnimeLogon writes it) unless you draw the components handed to you at the wake. If you do, from the wake on: how much of them shows, in thousandths. Set it before state 2. |
+| `prepareAgainMs` | Prepare mode: 0, or how long after this still you want the room drawn again, in milliseconds ([below](#prepare-mode)). New after AnimeLogon 1.1.0, which leaves it unread. |
 | `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
 
 ## Frames
@@ -173,6 +174,14 @@ screen:
 - **Advance** (`advance` 1): after a screen showed the plugin, once the desktop has been in use for
   `<timing prepare_after_desktop_ms>` without a break. Pick the next screen's room and draw it. At
   most once per screen.
+- **Again** (`advance` 0): you asked for it. A picture that follows the time of day goes stale while
+  the desktop is in use, and the next screen may come hours later. As you write a still, set
+  `prepareAgainMs` to how long after it the room should be drawn again: say a few minutes while the
+  light changes quickly, an hour while it does not, 0 for never. AnimeLogon starts you again once that
+  has passed, while somebody uses the desktop -- not sooner than 2 minutes after, and not at all if an
+  advance or a keep for the theme comes first, whose still asks for itself. Draw the room already
+  picked as it looks now, and move `roomRevision` on if the picture changed: the still and the sign-in
+  background are named by it, and one with the same revision is not baked again.
 
 Write the still to `--still-out` as a 32-bit top-down BMP: a `BITMAPFILEHEADER`, a
 `BITMAPINFOHEADER` with `biWidth` = `width`, `biHeight` = −`height`, 32 bits, `BI_RGB`, then

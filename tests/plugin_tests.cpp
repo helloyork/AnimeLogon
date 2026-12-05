@@ -301,7 +301,7 @@ TEST(PluginManifestRefuses) {
     std::wstring why;
     std::string x = FakePlugin().Manifest();
     x.replace(x.find(kSettings), std::string(kSettings).size(), toggles((int)plugin::kMaxSettings));
-    CHECK(plugin::kMaxSettings == 64 && plugin::ParseManifest(x, &full, &why) && full.settings.size() == 64);
+    CHECK(plugin::kMaxSettings == 128 && plugin::ParseManifest(x, &full, &why) && full.settings.size() == 128);
 }
 
 const char *kCharacter =
@@ -477,6 +477,45 @@ TEST(PluginPartsHoldInstances) {
     CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\" unique=\"yes\"/>")));
     CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\"/><toggle id=\"t\" label=\"T\" default=\"off\"/>")));
     CHECK(!refuses(part("max=\"4\"", "") + "  <part id=\"d\" page=\"sign-in\" label=\"D\" aspect=\"1\" max=\"4\"/>\n"));
+    // `shared` is for an option of a unique choice only.
+    CHECK(refuses(part("", "<choice id=\"w\" label=\"W\" default=\"a\"><option value=\"a\" label=\"A\" shared=\"yes\"/></choice>")));
+    CHECK(refuses(part("", "<choice id=\"w\" label=\"W\" default=\"a\" unique=\"yes\"><option value=\"a\" label=\"A\" shared=\"maybe\"/></choice>")));
+}
+
+// A unique choice with a shared option, "whoever the scene has": any number of instances hold it, a
+// new instance takes it as the first value free, and it never moves another instance off its value.
+TEST(PluginPartsShareAnOption) {
+    FakePlugin p;
+    p.parts =
+        "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\" max=\"2\">\n"
+        "    <choice id=\"who\" label=\"Who\" default=\"auto\" unique=\"yes\">\n"
+        "      <option value=\"auto\" label=\"Automatic\" shared=\"yes\"/><option value=\"fox\" label=\"Fox\"/>\n"
+        "      <option value=\"owl\" label=\"Owl\" shared=\"no\"/>\n"
+        "    </choice>\n"
+        "  </part>\n";
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
+    if (m.parts.size() != 1) return;
+    const plugin::Setting *who = m.parts[0].FindSetting(L"who");
+    CHECK(who && who->unique && who->shared.size() == 1 && who->shared.count(L"auto"));
+    std::map<std::wstring, std::wstring> v;
+    CHECK(plugin::Instances(m, v)[0].values.at(L"who") == L"auto");
+    // The next takes the shared value too: the first that is free.
+    std::wstring id;
+    std::map<std::wstring, std::wstring> start;
+    CHECK(plugin::NextInstance(m, v, L"character", &id, &start) && id == L"character-2" && start.at(L"who") == L"auto");
+    v[id + L".part"] = L"character";
+    v[id + L".who"] = L"auto";
+    std::vector<plugin::Instance> in = plugin::Instances(m, v);
+    CHECK(in.size() == 2 && in[0].values.at(L"who") == L"auto" && in[1].values.at(L"who") == L"auto");
+    // A name is still held once; beside it the other may be either the shared value or the other name.
+    v[L"character.who"] = L"fox";
+    in = plugin::Instances(m, v);
+    CHECK(in[0].values.at(L"who") == L"fox" && in[1].values.at(L"who") == L"auto");
+    v[L"character-2.who"] = L"fox";
+    in = plugin::Instances(m, v);
+    CHECK(in[0].values.at(L"who") == L"fox" && in[1].values.at(L"who") == L"auto");
 }
 
 // A part's placement is not one of the plugin's settings: it does not reach the engine as a value,

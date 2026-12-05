@@ -69,8 +69,10 @@
 // settings of its own, which each instance has apart -- <toggle>, <number> and <choice> as above,
 // without `when` or <group>, and a choice may say `unique="yes"`: no two instances of the part hold
 // the same value, so a part of characters with a choice of who holds each character once. Its
-// default is the first instance's; an instance added takes the first value no other holds. The
-// manifest's parts together are at most kMaxParts instances.
+// default is the first instance's; an instance added takes the first value no other holds. An option
+// of a unique choice may say `shared="yes"`: any number of instances hold it at once, and it counts as
+// held by none -- "whoever the scene has", beside each character by name. The manifest's parts
+// together are at most kMaxParts instances.
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
@@ -87,6 +89,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,7 +103,7 @@ namespace animelogon::plugin {
 // The contract this build speaks: the manifest above, and the plugin program's command line and
 // shared memory.
 constexpr int kContract = 1;
-constexpr size_t kMaxSettings = 64;
+constexpr size_t kMaxSettings = 128;
 constexpr size_t kMaxLabel = 48, kMaxDetail = 120;  // characters
 constexpr size_t kMaxName = 64;                     // characters of a name
 
@@ -123,6 +126,7 @@ struct Setting {
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
     std::string image;  // a toggle's picture, an archive path; empty for none
     bool unique = false;  // a part's choice: no two instances of the part hold the same value
+    std::set<std::wstring> shared;  // a unique choice's options any number of instances hold at once
     bool menu = false;    // its group is a page of its own (<group menu="yes">)
 };
 
@@ -260,11 +264,12 @@ bool AcceptsPartValue(const Manifest &manifest, const std::wstring &key, const s
 // The theme's part instances, part by part in the manifest's order, each part's first and then those
 // added in the order of their numbers, with their settings in effect: the theme's value where the
 // setting takes it, its default otherwise; a unique choice keeps the theme's value only while no
-// earlier instance holds it, and else takes the default, or the first value no earlier one holds.
+// earlier instance holds it, and else takes the default, or the first value no earlier one holds. A
+// shared option is held by none.
 std::vector<Instance> Instances(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
 // The instance the person adds next of part `partId`, and the values it starts with (its unique
-// choices take the first value none of the others holds): false when the theme holds as many of it as
-// it may, or a unique choice has no value left.
+// choices take the first value none of the others holds, a shared one included): false when the theme
+// holds as many of it as it may, or a unique choice has no value left.
 bool NextInstance(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &partId,
                   std::wstring *instance, std::map<std::wstring, std::wstring> *values);
 // A part's text in `language`, from its <tr>, else as written.

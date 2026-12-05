@@ -77,6 +77,7 @@ public:
     std::wstring error() const;  // Status::error, copied out; empty if none
     std::string room() const;
     LONG roomRevision() const;  // prepare: the revision of the room queued
+    uint32_t prepareAgainMs() const;  // prepare: Status::prepareAgainMs, 0 for none
 
     // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
     // components onto the surface given, which is the furniture texture (pluginipc.h

@@ -148,6 +148,15 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
             continue;
         return Start({d.themeId, w, false});
     }
+    // A theme whose engine asked for its room drawn again, once that is due. One the plan does not
+    // show now keeps its turn for when it is shown again.
+    for (const plan::Display &d : plan.displays) {
+        const plan::Wallpaper &w = d.wallpaper;
+        const auto it = again_.find(d.themeId);
+        if (w.source != plan::Source::Plugin || it == again_.end() || now < it->second || !deskSince_ || disabled(w.id))
+            continue;
+        return Start({d.themeId, w, false, true});
+    }
     return false;
 }
 
@@ -156,6 +165,7 @@ bool PluginStills::Start(const Job &job) {
     plugin::Manifest m;
     std::wstring why;
     job_ = job;  // so that Fail knows what failed
+    again_.erase(job.theme);  // what this run writes says when, if ever, it is drawn again
     if (!plugin::CheckInstalled(w.pluginDir, &m, &why)) {
         Fail(L"it cannot be started: " + why);
         return false;
@@ -191,7 +201,8 @@ bool PluginStills::Start(const Job &job) {
     }
     startedAt_ = GetTickCount64();
     ALOG(L"plugin: %s prepares theme %s's next screen (%s, engine %lu)", w.id.c_str(), job.theme.c_str(),
-         job.advance ? L"another room" : L"the room queued", engine_.pid());
+         job.advance ? L"another room" : job.again ? L"the room queued, again as it asked" : L"the room queued",
+         engine_.pid());
     return true;
 }
 
@@ -204,6 +215,7 @@ bool PluginStills::Tick(bool atDesktop) {
         engine_.Kill();
         ALOG(L"plugin: %s's still for theme %s waits for the desktop", job_->wallpaper.id.c_str(), job_->theme.c_str());
         if (job_->advance) due_.emplace(job_->theme, job_->wallpaper);
+        if (job_->again) again_[job_->theme] = now;  // due again at the next desktop
         job_.reset();
         return false;
     }
@@ -259,6 +271,11 @@ bool PluginStills::Finish(DWORD code) {
     ALOG(L"plugin: %s queued room %S (revision %ld) for theme %s's next screen; its still is %s, in %llu ms", w.id.c_str(),
          room.c_str(), revision, job.theme.c_str(), path.substr(path.find_last_of(L'\\') + 1).c_str(),
          GetTickCount64() - startedAt_);
+    if (const uint32_t again = engine_.prepareAgainMs()) {
+        const uint32_t ms = (std::max)(again, pluginipc::kPrepareAgainMinMs);
+        again_[job.theme] = GetTickCount64() + ms;
+        ALOG(L"plugin: %s draws theme %s's room again in %u s", w.id.c_str(), job.theme.c_str(), ms / 1000);
+    }
     engine_.Stop(0);
     job_.reset();
     return true;
@@ -269,8 +286,8 @@ void PluginStills::Fail(const std::wstring &why) {
     if (!out_.empty()) DeleteFileW(out_.c_str());
     if (job_) {
         // Not tried again for these values and room until the overlay starts afresh; an advance is
-        // given up for this screen.
-        if (!job_->advance) failed_.insert(job_->wallpaper.ownStill);
+        // given up for this screen, and drawing again until the engine next asks for it.
+        if (!job_->advance && !job_->again) failed_.insert(job_->wallpaper.ownStill);
         ALOG(L"plugin: %s could not prepare theme %s's next screen (%s) -- the still it has stands in", job_->wallpaper.id.c_str(),
              job_->theme.c_str(), why.c_str());
     }

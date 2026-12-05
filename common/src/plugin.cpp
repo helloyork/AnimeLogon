@@ -371,10 +371,16 @@ private:
 
     bool Option(const xml::Element &e, plugin::Setting *s) {
         const std::wstring *value = nullptr, *label = nullptr;
+        bool shared = false;
         std::map<std::wstring, Text> texts;
         for (const auto &[name, v] : e.attributes) {
             if (name == L"value") value = &v;
             else if (name == L"label") label = &v;
+            else if (name == L"shared" && s->unique) {
+                // Its choice's `unique` is read before its options.
+                if (v != L"yes" && v != L"no") return Fail(e, L"shared is yes or no");
+                shared = v == L"yes";
+            } else if (name == L"shared") return Fail(e, L"shared is for an option of a part's unique choice");
             else return Fail(e, L"unknown attribute " + name);
         }
         if (!value || !IsLabel(*value, 64) || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"an option has a value and a label");
@@ -384,6 +390,7 @@ private:
             if (c.name != L"tr" || !Translation(c, &texts, false)) return error_.empty() ? Fail(c, L"an option holds only <tr>") : false;
         if (s->base.options.size() >= skin::kMaxOptions) return Fail(e, L"too many options");
         s->base.options.push_back({*value, *label});
+        if (shared) s->shared.insert(*value);
         for (const auto &[lang, t] : texts) s->options[lang][*value] = t.label;
         return true;
     }
@@ -644,8 +651,9 @@ std::vector<Instance> Instances(const Manifest &m, const std::map<std::wstring, 
                 const auto it = theme.find(id + L"." + s.base.id);
                 std::wstring v = it != theme.end() && Accepts(s, it->second) ? it->second : L"";
                 if (s.unique) {
-                    // Held by an instance of this part before this one.
+                    // Held by an instance of this part before this one; a shared option never is.
                     const auto taken = [&](const std::wstring &x) {
+                        if (s.shared.count(x)) return false;
                         for (size_t j = first; j < out.size(); ++j)
                             if (out[j].values.at(s.base.id) == x) return true;
                         return false;
@@ -689,7 +697,8 @@ bool NextInstance(const Manifest &m, const std::map<std::wstring, std::wstring> 
         if (!s.unique) continue;
         std::wstring free;
         for (const skin::Option &o : s.base.options)
-            if (free.empty() && std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->values.at(s.base.id) == o.value; }))
+            if (free.empty() && (s.shared.count(o.value) ||
+                                 std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->values.at(s.base.id) == o.value; })))
                 free = o.value;
         if (free.empty()) return false;
         start[s.base.id] = free;

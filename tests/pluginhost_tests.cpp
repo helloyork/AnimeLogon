@@ -290,7 +290,7 @@ TEST(PluginEngineFailuresAreSeen) {
 
 // Prepare mode (overlay/src/pluginstills.h): no device and no textures. The still's size, whether to
 // move on to another room and where the still goes reach the engine; it says the room queued and its
-// revision, which moves on only with an advance.
+// revision, which moves on only with an advance, and whether it wants the room drawn again.
 TEST(PluginEnginePreparesTheNextRoom) {
     wchar_t temp[MAX_PATH]{};
     GetTempPathW(MAX_PATH, temp);
@@ -300,6 +300,7 @@ TEST(PluginEnginePreparesTheNextRoom) {
         bool started = false, exited = false;
         DWORD code = 99;
         LONG state = -1, revision = -1;
+        uint32_t again = 1;
         std::string room;
         uint64_t bytes = 0;
     };
@@ -317,6 +318,7 @@ TEST(PluginEnginePreparesTheNextRoom) {
         r.exited = r.started && Within(e, 10000, [&] { return e.Exited(&r.code); });
         r.state = e.state();
         r.revision = e.roomRevision();
+        r.again = e.prepareAgainMs();
         r.room = e.room();
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (GetFileAttributesExW(l.stillOut.c_str(), GetFileExInfoStandard, &a))
@@ -328,8 +330,10 @@ TEST(PluginEnginePreparesTheNextRoom) {
     // The first call queues a room even without an advance.
     Result r = prepare(false, L"frames");
     CHECK(r.started && r.exited && r.code == 0 && r.state == pluginipc::kPrepared);
-    CHECK(r.revision == 1 && r.room == "room-1" && r.bytes == full);
-    // Keep: the same room.
+    CHECK(r.revision == 1 && r.room == "room-1" && r.bytes == full && r.again == 0);
+    // Keep: the same room. An engine may ask for it drawn again later.
+    r = prepare(false, L"again");
+    CHECK(r.code == 0 && r.state == pluginipc::kPrepared && r.revision == 1 && r.again == 90000);
     r = prepare(false, L"frames");
     CHECK(r.code == 0 && r.revision == 1 && r.room == "room-1" && r.bytes == full);
     // Advance: another.

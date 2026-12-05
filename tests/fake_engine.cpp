@@ -30,6 +30,7 @@
 // top-down BMP of BGRA (revision & 255, 0x40, 0x80, 255) with biSizeImage 0, as the real engine does.
 //   badstill    the still is half as wide as asked
 //   unprepared  exits 0 without saying it prepared
+//   again       asks for its room drawn again in 90 s (Status::prepareAgainMs)
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_4.h>
@@ -151,6 +152,7 @@ int wmain(int argc, wchar_t **argv) {
         memset(st->room, 0, sizeof(st->room));
         memcpy(st->room, room.data(), room.size());
         st->roomRevision = revision;
+        if (behave == L"again") st->prepareAgainMs = 90000;
         const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
         std::vector<BYTE> px((size_t)w * h * 4);
         for (size_t i = 0; i < px.size(); i += 4) {
