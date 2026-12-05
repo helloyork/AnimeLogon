@@ -2225,7 +2225,7 @@ void Library::WriteOpen(json::Writer &w) const {
                 double min, max, step;
             } numbers[] = {{L"offset-x", "inspector.part.offset_x", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
                            {L"offset-y", "inspector.part.offset_y", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
-                           {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.5}};
+                           {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.1}};
             for (const auto &n : numbers) {
                 w.BeginObject().Member(L"key", in.id + L"." + n.what).Member(L"label", i18n::Tr(n.label)).Member(L"detail", L"");
                 w.Member(L"control", L"slider").Member(L"min", n.min).Member(L"max", n.max).Member(L"step", n.step);

@@ -117,13 +117,17 @@ export function viewFor(key: string, step: number): View {
   return plain('', decimals(step));
 }
 
-export function NumberField({ id, label, detail, min, max, step, value, modified, view, write, onReset, sub }: Common & {
+// A panel's size, which a corner of its box also sets: its slider runs by ratio (Slider proportional).
+export const isPanelSize = (key: string) => /^p\d+\.size$/.test(key);
+
+export function NumberField({ id, label, detail, min, max, step, value, modified, view, write, onReset, sub, proportional }: Common & {
   min: number;
   max: number;
   step: number;
   value: string;
   view: View;
   write: (v: number, gesture?: number) => void;
+  proportional?: boolean;
 }) {
   const [live, setLive] = useState<number | null>(null);
   const gesture = useRef(0);
@@ -144,7 +148,7 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
   const summary = unit === t('unit.none') ? unit : unit ? `${digits} ${unit}` : digits;
   return (
     <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={summary}>
-      <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end}
+      <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end} proportional={proportional}
         onChange={v => {
           if (!gesture.current) gesture.current = newGesture();
           setLive(v);
@@ -589,7 +593,8 @@ export function AdjustmentField({ instId, a, onReset, sub }: { instId: string; a
         for (let w = Math.ceil(a.min / 100) * 100; w <= a.max; w += 100) options.push({ value: String(w), label: t('weight.label', { name: weightName(w), w }) });
         return <ChoiceField {...common} options={options} value={String(Math.round(+a.value / 100) * 100)} write={write} />;
       }
-      return <NumberField {...common} min={a.min} max={a.max} step={a.step} value={a.value} view={viewFor(a.key, a.step)} write={write} />;
+      return <NumberField {...common} min={a.min} max={a.max} step={a.step} value={a.value} view={viewFor(a.key, a.step)} write={write}
+        proportional={isPanelSize(a.key)} />;
     case 'choice':
       return <ChoiceField {...common} options={a.options} value={a.value} write={write} />;
     case 'color':
@@ -643,7 +648,8 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
         return <ChoiceField {...common} options={options} value={String(Math.round(+s.value / 100) * 100)} write={write} />;
       }
       return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value}
-        view={s.unit || s.zeroNone ? unitView(s.unit, !!s.zeroNone, s.step) : viewFor(viewKey ?? s.id, s.step)} write={write} />;
+        view={s.unit || s.zeroNone ? unitView(s.unit, !!s.zeroNone, s.step) : viewFor(viewKey ?? s.id, s.step)} write={write}
+        proportional={!!s.adjusts && isPanelSize(s.adjusts)} />;
     case 'toggle':
       return <ToggleField {...common} value={s.value === 'on'} write={on => write(on ? 'on' : 'off')} />;
     case 'color':

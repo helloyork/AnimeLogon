@@ -72,8 +72,15 @@ export function Switch({ checked, onChange, label, id, disabled, labelledBy }: {
 }
 
 /* --- sliders --- */
+// How many places along its track a proportional slider has: finer than a pixel of any track.
+const SPAN = 1000;
+
 // Moves freely; `onChange` follows the thumb and `onDone` says when it is let go.
-export function Slider({ id, label, min, max, step, value, onChange, onDone, disabled }: {
+// `proportional` lays the values out by ratio rather than by difference, for a size: every stretch
+// of the track grows or shrinks what it sizes by the same factor, so the small sizes most things
+// have take as much of the track as the large ones and a pixel moved changes a small thing as
+// gently as a large one. It needs min above 0. The arrow keys step by `step` either way.
+export function Slider({ id, label, min, max, step, value, onChange, onDone, disabled, proportional }: {
   id?: string;
   label?: string;
   min: number;
@@ -83,7 +90,33 @@ export function Slider({ id, label, min, max, step, value, onChange, onDone, dis
   onChange: (v: number) => void;
   onDone?: () => void;
   disabled?: boolean;
+  proportional?: boolean;
 }) {
+  if (proportional && min > 0 && max > min) {
+    const ratio = Math.log(max / min);
+    const at = Math.min(1, Math.max(0, Math.log(Math.max(value, min) / min) / ratio));
+    const valueAt = (place: number) => Math.min(max, Math.max(min, roundTo(min * Math.exp((place / SPAN) * ratio), step)));
+    const move = (v: number) => {
+      const next = Math.min(max, Math.max(min, roundTo(v, step)));
+      if (next !== value) onChange(next);
+    };
+    return (
+      <input type="range" className="slider" id={id} aria-label={label} aria-valuetext={String(value)} min={0} max={SPAN} step={1}
+        value={Math.round(at * SPAN)} disabled={disabled} style={{ '--f': String(at) } as CSSProperties}
+        onChange={e => move(valueAt(+e.currentTarget.value))}
+        onKeyDown={e => {
+          const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+          if (by) {
+            e.preventDefault();
+            move(value + by * step);
+          } else if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            move(e.key === 'Home' ? min : max);
+          }
+        }}
+        onPointerUp={onDone} onKeyUp={onDone} onBlur={onDone} />
+    );
+  }
   const f = max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
   return (
     <input type="range" className="slider" id={id} aria-label={label} min={min} max={max} step={step} value={value} disabled={disabled}
@@ -93,10 +126,10 @@ export function Slider({ id, label, min, max, step, value, onChange, onDone, dis
 }
 
 /* --- numbers --- */
-const roundTo = (v: number, step: number) => {
+function roundTo(v: number, step: number) {
   const digits = (String(step).split('.')[1] || '').length;
   return +(Math.round(v / step) * step).toFixed(digits);
-};
+}
 
 // A number typed or stepped with the arrow keys, kept between min and max; Enter or leaving the
 // field writes it, Esc puts back what it was.

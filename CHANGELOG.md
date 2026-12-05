@@ -26,6 +26,7 @@ Changes merged into the develop branch for the next release.
 - The settings app's previews draw panels that move on their own (CSS animations and transitions) frame by frame, as the lock screen does.
 - **Component data** page: fields are saved a moment after typing stops and when you leave them. Text typed at the foot of a list becomes an item without pressing Enter. Closing the settings window saves what the fields hold.
 - A theme imported from Wallpaper Engine credits its Steam Workshop author, title and item. The theme library shows the credit, and you can change it.
+- Resizing a component on the theme page is finer: dragging a corner changes its size by a tenth of a percent of the screen height instead of jumping in steps of half a percent, and the arrow keys in the **Size** field step by 0.1 (1 with Shift). The **Size** slider is spaced by ratio, so small components, which most are, take up as much of it as large ones.
 
 ### For creators and developers
 

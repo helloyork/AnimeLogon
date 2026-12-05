@@ -21,6 +21,10 @@ export const decimals = (step: number) => {
   return i < 0 ? 0 : s.length - i - 1;
 };
 export const roundTo = (v: number, step: number) => +(Math.round(v / step) * step).toFixed(decimals(step));
+// How finely a panel's size (percent of its display's height) is set by a corner of its box: a tenth
+// of a percent, about a pixel of its height on a 1080-line display, so that a resize follows the
+// pointer rather than jumping between sizes. The size settings step by the same (skin.cpp kOffers).
+export const SIZE_STEP = 0.1;
 export const signed = (v: number, d = 1) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(+v).toFixed(d);
 
 export function adjustment(instId: string | null, key: string): Adjustment | null {
@@ -44,7 +48,7 @@ export function wholePlacement(instId: string, pk: string, g: Geometry, set: Rec
     [pk + '.anchor']: ANCHORS[g.row * 3 + g.col],
     [pk + '.offset-x']: String(clamp(roundTo(shown.ox, 0.1), -100, 100)),
     [pk + '.offset-y']: String(clamp(roundTo(shown.oy, 0.1), -100, 100)),
-    [pk + '.size']: String(clamp(roundTo((g.r.height / g.H) * 100, 0.5), 2, 200)),
+    [pk + '.size']: String(clamp(roundTo((g.r.height / g.H) * 100, SIZE_STEP), 2, 200)),
     ...set,
   };
 }

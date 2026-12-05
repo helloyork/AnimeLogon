@@ -37,7 +37,7 @@ import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
-import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, wholePlacement } from './geometry';
+import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, SIZE_STEP, wholePlacement } from './geometry';
 import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
 import { OrderItems, OrderMenu, useReorder, type MenuAt } from './stacking';
 
@@ -985,7 +985,7 @@ function PluginPartView({ partKey }: { partKey: string }) {
   const size = adjustment('wallpaper', partKey + '.size');
   const g = pv.width ? geometry('wallpaper', partKey, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
   // The height it is drawn at while its program places it; none until the program has drawn it.
-  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, 0.5)) : ''));
+  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, SIZE_STEP)) : ''));
   const keys = ['anchor', 'offset-x', 'offset-y', 'size'].map(k => partKey + '.' + k);
   const write = (v: number | string, gesture?: number) => {
     const set = { [partKey + '.size']: String(v) };
@@ -1009,7 +1009,7 @@ function PluginPartView({ partKey }: { partKey: string }) {
         <div className="props">
           {size && shown !== '' && (
             <NumberField id={'part-' + partKey + '-size'} label={size.label} min={size.min} max={size.max} step={size.step} value={shown}
-              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
+              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }} proportional
               write={write} onReset={() => clearValues('wallpaper', keys)} />
           )}
         </div>

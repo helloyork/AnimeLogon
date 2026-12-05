@@ -72,6 +72,7 @@ import {
   rectOf,
   roundTo,
   scaleRange,
+  SIZE_STEP,
   shownOffset,
   turnPoint,
   unionOf,
@@ -389,7 +390,7 @@ export function Canvas() {
     const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen);
     if (!g) return;
     // A part its program places itself has no size yet: the height it is drawn at, in percent of its display's.
-    const a = adjustment(inst, pk + '.size'), s0 = placedByProgram(inst, pk) ? roundTo((g.r.height / g.H) * 100, 0.5) : +(a ? a.value : 10);
+    const a = adjustment(inst, pk + '.size'), s0 = placedByProgram(inst, pk) ? roundTo((g.r.height / g.H) * 100, SIZE_STEP) : +(a ? a.value : 10);
     const lo = a ? a.min : 1, hi = a ? a.max : 50;
     // A layer filling the picture has no corner to keep: it grows about the point it is held by.
     const full = inst === 'wallpaper' && valueOf(inst, pk + '.anchor') === 'full';
@@ -397,8 +398,8 @@ export function Canvas() {
     // As large and as small as keeps a quarter of it on its display; never so that the first move
     // jumps away from the size it has.
     const [least, most] = full ? [0, Infinity] : scaleRange(g, origin);
-    const top = full ? hi : Math.max(s0, lo, Math.min(hi, Math.floor(s0 * most * 2) / 2));
-    const bottom = full ? lo : Math.min(s0, Math.max(lo, Math.ceil(s0 * least * 2) / 2));
+    const top = full ? hi : Math.max(s0, lo, Math.min(hi, roundTo(Math.floor((s0 * most) / SIZE_STEP + 1e-9) * SIZE_STEP, SIZE_STEP)));
+    const bottom = full ? lo : Math.min(s0, Math.max(lo, roundTo(Math.ceil((s0 * least) / SIZE_STEP - 1e-9) * SIZE_STEP, SIZE_STEP)));
     // How far along the box's diagonal the pointer is, from the fixed corner; the size follows it.
     const rs = stageRef.current!.getBoundingClientRect();
     const far = full ? { x: origin.x === g.r.left ? g.r.left + g.r.width : g.r.left, y: origin.y === g.r.top ? g.r.top + g.r.height : g.r.top } : cornerOf(g, handle);
@@ -409,7 +410,7 @@ export function Canvas() {
     const gesture = newGesture();
     let last: Record<string, string> | null = null;
     track((_dx, _dy, ev) => {
-      const size = clamp(roundTo((s0 * along(ev.clientX, ev.clientY)) / t0, 0.5), bottom, top);
+      const size = clamp(roundTo((s0 * along(ev.clientX, ev.clientY)) / t0, SIZE_STEP), bottom, top);
       const scale = size / s0;
       last = { [pk + '.size']: String(size) };
       if (full) last[pk + '.anchor'] = 'center';
