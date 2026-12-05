@@ -211,6 +211,12 @@ let wantTimer = 0;
 // A new theme or size: what was on its way belongs to the old one.
 let generation = 0;
 const KEEP = 3;
+// Told when a lift for the picture shown is ready (the stage warms the drawing of one, Canvas.tsx).
+const liftReady = new Set<() => void>();
+export function subscribeLifts(f: () => void) {
+  liftReady.add(f);
+  return () => { liftReady.delete(f); };
+}
 
 // The components to have lifts ready for: the selected one, the one pointed at.
 export function wantLifts(insts: (string | null)[]) {
@@ -268,6 +274,7 @@ export function requestLift(inst: string, then?: (l: Lift | null) => void) {
     waiting.forEach(f => f(l));
     if (!lifts.includes(l) && held !== l) release(l);
     prune();
+    if (lifts.includes(l)) liftReady.forEach(f => f());
   });
 }
 // While a drag uses a lift it is kept, even once newer pictures make it stale.
