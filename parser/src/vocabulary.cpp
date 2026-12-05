@@ -311,7 +311,7 @@ void AddTop(std::vector<ElementWord> *out) {
         W(L"margin", L"Distance from the screen edges the anchor is next to, in percent of the shorter side: 0 to 40.", L"7"),
         W(L"offset-x", L"Moves the panel right, or left when negative, in percent of the screen's width: -50 to 50.", L"0"),
         W(L"offset-y", L"Moves the panel down, or up when negative, in percent of the screen's height: -50 to 50.", L"0"),
-        W(L"rotate", L"Degrees the panel is turned clockwise about its middle: -180 to 180.", L"-3"),
+        W(L"rotate", L"Degrees the panel is turned clockwise about the point its anchor holds: -180 to 180.", L"-3"),
         Choose(L"enter", L"How the panel comes in when the lock screen appears.", {L"fade", L"rise", L"zoom", L"none"}),
         W(L"enter-delay", L"Seconds after the wallpaper appears before the panel comes in: 0 to 10.", L"0.5"),
         W(L"enter-duration", L"Seconds the panel takes to come in: 0 to 5.", L"0.4"),

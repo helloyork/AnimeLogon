@@ -54,6 +54,8 @@
   "canvas.width": "幅 {value} em",
   "canvas.rotate": "回転 {value}°",
   "canvas.rotate_hint": "ドラッグで回転します。Shift キーを押しながらで 15° 刻みになります。",
+  "canvas.zoom.label": "ズーム {value}%：画面全体を表示",
+  "canvas.zoom.tip": "Ctrl + ホイールでズーム、ホイールで上下、Shift + ホイールで左右に移動、中ボタンを押したままドラッグで移動します。クリックで画面全体を表示します。",
   "canvas.pages": "表示する画面",
   "canvas.page.lock": "ロック画面",
   "canvas.page.sign_in": "サインイン画面",

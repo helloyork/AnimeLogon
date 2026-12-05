@@ -492,11 +492,13 @@ export interface Bound {
   bottom: number;
   // A panel's points held at a left, centre and right anchor, then at a top, middle and bottom
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
-  // line's baseline keep from being the box's edge or middle.
+  // line's baseline keep from being the box's edge or middle. Of a turned panel, the points of its
+  // frame, which turn with it (geometry.ts holdAt).
   hold?: number[];
   // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
-  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
-  // then all it covers.
+  // the degrees it is turned clockwise about the middle of that box, which is the panel as drawn (it
+  // turns about the point its anchor holds; the box is said moved to where its middle goes). Left,
+  // top, right and bottom are then all it covers.
   frame?: number[];
   rotate?: number;
 }

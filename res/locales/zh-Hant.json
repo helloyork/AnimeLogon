@@ -54,6 +54,8 @@
   "canvas.width": "寬度 {value} em",
   "canvas.rotate": "旋轉 {value}°",
   "canvas.rotate_hint": "拖曳以旋轉。按住 Shift 鍵以 15° 為步長。",
+  "canvas.zoom.label": "縮放 {value}%：顯示整個螢幕",
+  "canvas.zoom.tip": "Ctrl + 滾輪縮放，滾輪上下移動，Shift + 滾輪左右移動，按住中鍵拖曳。按一下以顯示整個螢幕。",
   "canvas.pages": "顯示的畫面",
   "canvas.page.lock": "鎖定畫面",
   "canvas.page.sign_in": "登入畫面",

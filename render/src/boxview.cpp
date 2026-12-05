@@ -2914,14 +2914,17 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         for (const auto &f : it.floating) reach(*f.item);
     };
     reach(*laid);
-    // A panel turned as a whole (skin::Panel::rotate) is painted turned about the middle of its box,
-    // so that its words are drawn at their angle rather than turned once drawn; its bitmap then holds
-    // all its ink turned.
-    const D2D1_RECT_F &frame = laid->rect;
+    // A panel turned as a whole (skin::Panel::rotate) is painted turned, so that its words are drawn
+    // at their angle rather than turned once drawn; its bitmap then holds all its ink turned. It turns
+    // about the point of its box its anchor holds -- a side, a corner or the middle, as the anchor is
+    // -- which is where the anchor puts it: when what it holds grows or shrinks (a time whose digits
+    // differ in width, a line shown or hidden), the box changes away from that point and the panel
+    // stays where it is placed, as one that is not turned does.
+    const D2D1_RECT_F &box = laid->rect;
+    const float holdX = column == 0 ? box.left : column == 1 ? (box.left + box.right) / 2.0f : box.right;
+    const float holdY = row == 0 ? box.top : row == 1 ? (box.top + box.bottom) / 2.0f : box.bottom;
     const D2D1_MATRIX_3X2_F turn =
-        panel.rotate != 0.0f
-            ? D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F((frame.left + frame.right) / 2.0f, (frame.top + frame.bottom) / 2.0f))
-            : D2D1::IdentityMatrix();
+        panel.rotate != 0.0f ? D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F(holdX, holdY)) : D2D1::IdentityMatrix();
     if (panel.rotate != 0.0f) ink = parts::Covered(ink, turn);
     float shadowReach = 0.05f;
     for (const skin::Shadow &s : panel.shadows) shadowReach = std::max(shadowReach, s.blur * 3.0f + std::max(std::fabs(s.x), std::fabs(s.y)));
@@ -2989,14 +2992,12 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         built.apartKeys = apart;
     }
 
-    // Where the root's box goes: its side, middle or other side at the anchor's point.
-    const D2D1_RECT_F &box = laid->rect;
+    // Where the root's box goes: its side, middle or other side at the anchor's point, which turning
+    // does not move.
     const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
-    const float holdX = column == 0 ? box.left : column == 1 ? (box.left + box.right) / 2.0f : box.right;
-    const float holdY = row == 0 ? box.top : row == 1 ? (box.top + box.bottom) / 2.0f : box.bottom;
     built.at = D2D1::Point2F(std::floor(anchorX - (offsetX + holdX)), std::floor(anchorY - (offsetY + holdY)));
-    // Kept on the display by all it covers, turned (the box turns about its middle, which stays put).
+    // Kept on the display by all it covers, turned.
     const D2D1_RECT_F covers = parts::Covered(box, turn);
     built.at.x += PanelShift(built.at.x + offsetX + covers.left, built.at.x + offsetX + covers.right, w);
     built.at.y += PanelShift(built.at.y + offsetY + covers.top, built.at.y + offsetY + covers.bottom, h);
@@ -3004,18 +3005,22 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     const D2D1_POINT_2F o = D2D1::Point2F(built.at.x + offsetX, built.at.y + offsetY);
     const std::wstring pk = L"p" + std::to_wstring(panel.part > 0 ? panel.part : (int)index + 1);
     Bound whole{pk, D2D1::RectF(o.x + covers.left, o.y + covers.top, o.x + covers.right, o.y + covers.bottom)};
-    whole.frame = D2D1::RectF(o.x + box.left, o.y + box.top, o.x + box.right, o.y + box.bottom);
+    // A turned box is said as one turned about its own middle, which is the same box moved to where
+    // the middle goes when it turns about its anchor's point (SkinView::Bound::frame).
+    const D2D1_POINT_2F middle = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+    const D2D1_POINT_2F moved = Through(turn, middle);
+    const float mx = moved.x - middle.x, my = moved.y - middle.y;
+    whole.frame = D2D1::RectF(o.x + box.left + mx, o.y + box.top + my, o.x + box.right + mx, o.y + box.bottom + my);
     whole.rotate = panel.rotate;
-    // Its anchor holds its box as if it were not turned.
+    // The points of that box an anchor holds, as if it were not turned: turned about its middle, the
+    // one of its own anchor is where the anchor puts it.
     whole.holds = true;
     for (int c = 0; c < 3; ++c) {
         whole.holdX[c] = c == 0 ? whole.frame.left : c == 1 ? (whole.frame.left + whole.frame.right) / 2.0f : whole.frame.right;
         whole.holdY[c] = c == 0 ? whole.frame.top : c == 1 ? (whole.frame.top + whole.frame.bottom) / 2.0f : whole.frame.bottom;
     }
-    // Its backdrop turns with it, about the middle of its box where it is drawn.
-    if (panel.rotate != 0.0f)
-        built.turn = D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F((whole.frame.left + whole.frame.right) / 2.0f,
-                                                                            (whole.frame.top + whole.frame.bottom) / 2.0f));
+    // Its backdrop turns with it, about the same point where it is drawn.
+    if (panel.rotate != 0.0f) built.turn = D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F(o.x + holdX, o.y + holdY));
     built.bounds.push_back(whole);
     // Where it can be pressed and dragged, in the target's pixels.
     for (const auto &p : paint.found.presses)

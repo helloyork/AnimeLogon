@@ -239,15 +239,18 @@ public:
     struct Bound {
         std::wstring key;
         D2D1_RECT_F rect{};  // all it covers, turned or not
-        // A format 2 panel turned (skin::Panel::rotate): its box as if it were not turned, which it
-        // is turned `rotate` degrees clockwise about the middle of. Otherwise `rect`, and 0.
+        // A format 2 panel turned (skin::Panel::rotate): its box as if it were not turned, which
+        // turned `rotate` degrees clockwise about its own middle is the panel as drawn. The panel
+        // turns about the point its anchor holds; said this way, its box is moved to where its
+        // middle goes. Otherwise `rect`, and 0.
         D2D1_RECT_F frame{};
         float rotate = 0.0f;
         // A panel's point that is held at its anchor: at a left, centre or right anchor (x) and at
         // a top, middle or bottom one (y). Texts that hang and the last line's baseline mean this
         // is not the rectangle's edge or middle. Another column can line the lines up differently,
         // so only the panel's own column is exact; the other two keep that edge, or the middle, of
-        // the ink where it is. Texts have none.
+        // the ink where it is. Texts have none. Of a turned panel, the points of `frame`: turned
+        // with it about its middle, the one at its own anchor is where the anchor puts it.
         bool holds = false;
         float holdX[3]{}, holdY[3]{};
     };

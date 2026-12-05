@@ -21,6 +21,8 @@
    and no further: not over the toolbar or the panel beside it. */
 .stage-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-stage); }
 .well { position: absolute; inset: 0; }
+/* The middle button held drags the zoomed stage (Canvas.tsx). */
+.well.panning, .well.panning .stage { cursor: grabbing; }
 .stage {
   position: absolute;
   border-radius: var(--r-md);
@@ -127,8 +129,17 @@
   color: var(--text-2);
   font-size: 12px;
   line-height: 18px;
+  /* Over a zoomed stage, which may reach under it, it keeps the stage's own ground. */
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  background: var(--bg-stage);
+  pointer-events: none;
 }
 .stage-foot > svg { width: 14px; height: 14px; }
+/* How far the stage is zoomed, across from the line about the display. */
+.stage-zoom { position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.stage-zoom .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
 
 /* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {

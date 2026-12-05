@@ -398,7 +398,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `margin` | 0 to 40 | `7` | Distance from the screen edges the anchor is next to, in percent of the screen's shorter side. |
 | `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
 | `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
-| `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the middle of its box, or counterclockwise when negative. |
+| `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the point of its box its anchor holds, or counterclockwise when negative. |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
 | `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
@@ -545,7 +545,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
-- Any panel can be rotated; a component cannot prevent it. A panel turns about the middle of its box, and its anchor and offsets still place the box as if it were not turned, so turning it never moves it. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
 
 `resize` says how the person may resize a panel:
 

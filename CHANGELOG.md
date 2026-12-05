@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 - Now playing shows the media session that is actually playing, not the one Windows has selected (often a paused browser tab or a stopped player). While another session plays too, the one shown stays, and the lock screen's playback controls act on it. Between tracks, the last title and cover stay for up to 3 seconds instead of flickering.
 - On a 5.1 or 7.1 output device, spectra respond to stereo sound as strongly as on a stereo device.
 - **Mute while other audio plays**: a chat program whose chime happens to stop and start just as the background music gives way and returns is no longer taken for an echo of the music and ignored for good. Its calls still mute the music.
+- A rotated component no longer shifts when its content changes size, such as a clock's digits each minute or its date being hidden: it turns about the point that holds it in place, the side nearest the edge or center of the screen. Rotating, resizing or moving a rotated component on the theme page leaves it where the preview showed it. A rotated component that is not centered on the screen may sit a little differently after updating; move or rotate it once to place it again.
 
 ### Changed
 
@@ -27,6 +28,7 @@ Changes merged into the develop branch for the next release.
 - **Component data** page: fields are saved a moment after typing stops and when you leave them. Text typed at the foot of a list becomes an item without pressing Enter. Closing the settings window saves what the fields hold.
 - A theme imported from Wallpaper Engine credits its Steam Workshop author, title and item. The theme library shows the credit, and you can change it.
 - Resizing a component on the theme page is finer: dragging a corner changes its size by a tenth of a percent of the screen height instead of jumping in steps of half a percent, and the arrow keys in the **Size** field step by 0.1 (1 with Shift). The **Size** slider is spaced by ratio, so small components, which most are, take up as much of it as large ones.
+- The theme page's preview zooms: hold Ctrl and turn the mouse wheel (or pinch on a touchpad) to zoom about the pointer, turn the wheel to move it up and down, hold Shift to move it across, or drag it with the middle mouse button. The zoom level is shown at the bottom right; click it or press Ctrl+0 to see the whole screen. Zoomed in, moving and resizing a component goes to 0.01% of the screen.
 
 ### For creators and developers
 
@@ -38,6 +40,7 @@ Changes merged into the develop branch for the next release.
 - `parser lsp` is a language server for components: problems as you type, completion, hover with descriptions from the component reference, go to definition, find references, rename, formatting, an outline, signature help and quick fixes. `alc lsp` starts it.
 - Checking a component reports every problem at once, with its column. `parser shot` waits for the first request of each `<fetch>` before taking the picture.
 - alc is installed with a PowerShell script (`irm … /install.ps1 | iex`) and updated with `alc update`, from GitHub or a mirror (`--mirror`, `ALC_MIRROR`). It is no longer published to npm. Each stable alc release carries a VS Code extension. `alc doctor` is now `alc info`.
+- A panel's `rotate` turns it about the point of its box its anchor holds (the middle of its top edge for `anchor="top"`), not the middle of its box, so it stays in place as its content grows or shrinks. A centered panel turns as before.
 
 ## 1.1.0
 

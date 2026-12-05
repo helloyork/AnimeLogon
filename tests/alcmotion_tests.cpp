@@ -1950,7 +1950,7 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     CHECK(p1.right <= p1.left && p2.right > p2.left);
 }
 
-TEST(alcmotion_panels_turn_about_their_middle) {
+TEST(alcmotion_panels_turn) {
     // A panel's turn is degrees from -180 to 180; an expression is checked when it is drawn.
     CHECK(Fails(L"<div rotate=\"400\">a</div>", L"is not a value for rotate on a panel"));
     CHECK(Fails(L"<div rotate=\"10deg\">a</div>", L"is not a value for rotate on a panel"));
@@ -1994,10 +1994,10 @@ TEST(alcmotion_panels_turn_about_their_middle) {
         CHECK(box != o->second.instances.end() && box->second.values.count(L"p1.width") && box->second.values.count(L"p1.height"));
     }
 
-    // A bar 4 em wide and 1 em tall stands up when turned a quarter, about the middle of its box,
-    // which stays where its anchor holds it: what it covers is then 1 em wide and 4 em tall, while
-    // its frame, the box as if not turned, stays 4 em wide, and the points held at its anchor are
-    // the frame's.
+    // A bar 4 em wide and 1 em tall, held by its middle, stands up when turned a quarter about that
+    // middle, which stays where its anchor holds it: what it covers is then 1 em wide and 4 em tall,
+    // while its frame, the box as if not turned, stays 4 em wide, and the points held at its anchor
+    // are the frame's.
     const std::wstring bar = L"<div anchor=\"center\" size=\"20\"><div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
     const float em = Canvas::kHeight * 0.2f;
     for (const float degrees : {0.0f, 90.0f, 30.0f}) {
@@ -2022,14 +2022,16 @@ TEST(alcmotion_panels_turn_about_their_middle) {
     }
 
     // Turned so that it would leave the display, it is kept on as anything is: by what it covers,
-    // not by its frame. A bar 8 em long at the left edge, stood up, covers 1 em across and 8 down,
-    // more than the display's 5 em: it is centred on it from top to bottom, and its frame, which
-    // runs off the left edge, is not what holds it.
+    // not by its frame. A bar 8 em long held by the middle of its left side and stood up hangs from
+    // that point, 1 em across and 8 down, more than the display's 5 em: it is centred on it from top
+    // to bottom. Held a tenth of the display's width past its left edge, all of it would be off; it
+    // is kept on by a quarter of what it covers.
     Canvas edge;
     CHECK(edge.Show(L"<div anchor=\"left\" margin=\"0\" size=\"20\"><div style=\"width: 8em; height: 1em; background: #FF0000\"></div></div>", 50,
-                    nullptr, {{L"p1.rotate", L"90"}}));
+                    nullptr, {{L"p1.rotate", L"90"}, {L"p1.offset-x", L"-10"}}));
     const Spot stood = Where(edge.Draw(), Red);
-    CHECK(stood.left >= 0 && Near((float)stood.Width(), em, 3.0f));
+    CHECK(stood.left == 0 && Near((float)stood.Width(), em / 4.0f, 2.0f));
+    CHECK(stood.top <= 1 && stood.bottom >= (int)Canvas::kHeight - 2);
 
     // Glass under a turned box is told turned, about its own middle, as large as the box.
     Picture background;
@@ -2052,6 +2054,33 @@ TEST(alcmotion_panels_turn_about_their_middle) {
         CHECK(Near(g.right - g.left, 216.0f, 0.5f) && Near(g.bottom - g.top, 72.0f, 0.5f));  // 6 em by 2, at 36 px
         CHECK(Near((g.left + g.right) / 2.0f, 320.0f, 1.0f) && Near((g.top + g.bottom) / 2.0f, 180.0f, 1.0f));
         CHECK(Near(told[0].area.radiusX, 18.0f, 0.01f));
+    }
+}
+
+TEST(alcmotion_a_turned_panel_turns_about_the_point_its_anchor_holds) {
+    // A panel held by the middle of its left side and turned a quarter turns about that point: a bar
+    // 1 or 2 em long hangs down from it, its top where the anchor puts it however long it is, as a
+    // panel not turned grows away from the point its anchor holds.
+    const float em = Canvas::kHeight * 0.2f;
+    for (const int length : {1, 2}) {
+        Canvas canvas;
+        const std::wstring bar = L"<div anchor=\"left\" margin=\"0\" size=\"20\"><div style=\"width: " + std::to_wstring(length) +
+                                 L"em; height: 1em; background: #FF0000\"></div></div>";
+        CHECK(canvas.Show(bar, 50, nullptr, {{L"p1.rotate", L"90"}}));
+        const Spot red = Where(canvas.Draw(), Red);
+        CHECK(Near((float)red.top, Canvas::kHeight / 2.0f, 1.5f) && Near((float)red.Height(), length * em, 3.0f));
+        CHECK(red.left <= 1 && Near((float)red.Width(), em / 2.0f, 3.0f));  // half of it past the left edge
+        // Its frame is told as a box turned about its own middle: the middle is where the bar's is, and
+        // the frame's point at the anchor, turned about that middle, is the anchor's point.
+        const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+        CHECK(bounds.size() == 1);
+        if (bounds.size() != 1) continue;
+        const SkinView::Bound &b = bounds[0];
+        const float mx = (b.frame.left + b.frame.right) / 2.0f, my = (b.frame.top + b.frame.bottom) / 2.0f;
+        CHECK(Near(mx, 0.0f, 1.5f) && Near(my, Canvas::kHeight / 2.0f + length * em / 2.0f, 1.5f));
+        // (holdX[0], holdY[1]) turned a quarter clockwise about the middle.
+        const float hx = mx - (b.holdY[1] - my), hy = my + (b.holdX[0] - mx);
+        CHECK(Near(hx, 0.0f, 1.5f) && Near(hy, Canvas::kHeight / 2.0f, 1.5f));
     }
 }
 

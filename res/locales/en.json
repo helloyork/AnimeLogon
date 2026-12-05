@@ -54,6 +54,8 @@
   "canvas.width": "Width {value} em",
   "canvas.rotate": "Rotation {value}°",
   "canvas.rotate_hint": "Drag to rotate. Hold Shift for steps of 15°.",
+  "canvas.zoom.label": "Zoom {value}%: show the whole screen",
+  "canvas.zoom.tip": "Ctrl + wheel to zoom, wheel to move up and down, Shift + wheel to move across, hold the middle button to drag. Click to show the whole screen.",
   "canvas.pages": "Screen shown",
   "canvas.page.lock": "Lock screen",
   "canvas.page.sign_in": "Sign-in screen",
