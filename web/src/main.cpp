@@ -499,6 +499,12 @@ public:
         line->AppendSwitch("disable-component-update");
         line->AppendSwitch("no-default-browser-check");
         line->AppendSwitch("disable-sync");
+        // The page's sound reaches only OnAudioStream*: Chromium starts handing it there only once it
+        // notices the page is audible, a few hundred milliseconds in, and until then plays it on the
+        // default device itself -- past the parent's volume, its sound switch and its giving way to
+        // other programs, and cut off mid-sound. With every output fake, nothing of the page reaches
+        // a device, and what it plays still comes to OnAudioStream*.
+        line->AppendSwitch("disable-audio-output");
         // The graphics card the parent's textures are on, so that Chromium's frames are there too.
         char luid[40];
         snprintf(luid, sizeof(luid), "%ld,%lu", (long)g_block->adapter.HighPart, (unsigned long)g_block->adapter.LowPart);

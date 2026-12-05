@@ -622,12 +622,13 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         live_.Idle();
         // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
-        // does; told to the page as it changes.
+        // does, and so do a web wallpaper's and a plugin's sound there (WebFrame, the plugin's
+        // frames). Told to the page as it changes: its music fades, and it says why it is silent.
         if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
         {
-            const bool yields = lockMusic_ && previewYield_.Yielding();
-            if (yields != lockMusicYields_) {
-                lockMusicYields_ = yields;
+            const bool yields = previewYield_.Wanted(1000) && previewYield_.Yielding();
+            if (yields != previewYields_) {
+                previewYields_ = yields;
                 json::Writer w;
                 w.BeginObject().Member(L"type", L"yield").Member(L"on", yields).EndObject();
                 Send(w);
@@ -2494,7 +2495,6 @@ void Host::OnMessage(const json::Value &m) {
         // The lock-screen preview's music started or stopped (lock/LockPreview.tsx).
         lockMusic_ = m[L"on"].Bool();
         if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
-        if (!lockMusic_) lockMusicYields_ = false;
         return;
     }
     if (op == L"musicNext") return NextPreviewMusic(m[L"theme"].Str());

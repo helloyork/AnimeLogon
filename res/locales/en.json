@@ -1073,6 +1073,8 @@
   "lock.options": "Sign-in options",
   "lock.sound.off": "Turn sound off",
   "lock.sound.on": "Turn sound on",
+  "lock.sound.yielding": "Muted while another app plays audio",
+  "lock.sound.yielding.detail": "“Mute while other audio plays” is on in the settings: the sound comes back once the other apps stop.",
   "lock.user": "User",
 
   "monitor.all": "All displays",

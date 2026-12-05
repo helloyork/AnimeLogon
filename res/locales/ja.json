@@ -1073,6 +1073,8 @@
   "lock.options": "サインイン オプション",
   "lock.sound.off": "サウンドをオフにする",
   "lock.sound.on": "サウンドをオンにする",
+  "lock.sound.yielding": "他のアプリがサウンドを再生中のためミュート",
+  "lock.sound.yielding.detail": "設定の「他のサウンドの再生中はミュート」がオンです。他のアプリの再生が止まるとサウンドは戻ります。",
   "lock.user": "ユーザー",
 
   "monitor.all": "すべてのディスプレイ",

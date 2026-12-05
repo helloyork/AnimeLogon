@@ -18,6 +18,8 @@ Changes merged into the develop branch for the next release.
 - **Mute while other audio plays**: a chat program whose chime happens to stop and start just as the background music gives way and returns is no longer taken for an echo of the music and ignored for good. Its calls still mute the music.
 - A rotated component no longer shifts when its content changes size, such as a clock's digits each minute or its date being hidden: it turns about the point that holds it in place, the side nearest the edge or center of the screen. Rotating, resizing or moving a rotated component on the theme page leaves it where the preview showed it. A rotated component that is not centered on the screen moves after updating, the further the more it is turned (by about its own height when turned upside down); move or rotate it once to place it again.
 - Dragging, resizing or rotating a component on the theme page follows the pointer from the start. One pressed right after the pointer reached it, or right after another change, no longer moves in jumps behind the pointer. Pressing a component again just after letting go of it carries on moving it instead of doing nothing. The preview no longer flickers for a frame as a drag starts and ends: the moved component, its frosted glass and a spectrum in it stay in place.
+- A web wallpaper no longer plays a moment of its sound straight to the default output as it starts, heard as a burst cut off mid-sound, whatever the volume, **Play sound** or **Mute while other audio plays**. Its sound now plays only as the settings say, on the lock screen and in the lock-screen preview.
+- A web wallpaper's sound no longer crackles in its first second, on the lock screen and in the lock-screen preview.
 
 ### Changed
 
@@ -32,6 +34,7 @@ Changes merged into the develop branch for the next release.
 - The theme page's preview zooms: hold Ctrl and turn the mouse wheel (or pinch on a touchpad) to zoom about the pointer, turn the wheel to move it up and down, hold Shift to move it across, or drag it with the middle mouse button. The zoom level is shown at the bottom right; click it or press Ctrl+0 to see the whole screen. Zoomed in, moving and resizing a component goes to 0.01% of the screen.
 - On the theme page, double-click where components overlap to select the one underneath. Each further double-click, or click in quick succession, goes one further down, and from the bottom back to the top.
 - **Background music** on the theme page takes several audio files: **Add audio files…** picks one or more at once, and the list lets you listen to each or remove it. Two or more play one after another in random order, never the same one twice in a row and every one before any plays again, and each lock goes on where the last left off. **Crossfade** also blends one file into the next. A theme exported with several files carries them all.
+- While another app plays audio and the lock-screen preview's sound is muted for it, the preview says so beside **Turn sound off**.
 
 ### For creators and developers
 

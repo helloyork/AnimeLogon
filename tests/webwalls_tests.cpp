@@ -498,11 +498,15 @@ addEventListener('load', function () {
         CHECK(webs.Static(kWeb) && !webs.Running());
         webs.End();
     }
-    // Ending a run takes Chromium a moment, aside: then the runs' directories are gone too.
-    Sleep(3000);
+    // Ending a run takes Chromium a moment, aside -- some seconds on a busy machine: then the runs'
+    // directories are gone too.
     size_t left = 0;
     std::error_code ignored;
-    for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", ignored)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+    for (const ULONGLONG until = GetTickCount64() + 20000;; Sleep(250)) {
+        left = 0;
+        for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", ignored)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+        if (left == 0 || GetTickCount64() >= until) break;
+    }
     CHECK(left == 0);
     library::UseForTests(L"");
     std::filesystem::remove_all(dir, ignored);
