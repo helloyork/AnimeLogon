@@ -267,8 +267,9 @@ components/topbar.alcomp              each component it brings
 - They are installed with the plugin, and again with every update: an update replaces the copy an
   earlier version installed, so a theme that uses one goes on using it, with its place and values
   (values the new version no longer takes are dropped, and what it kept in its store starts again).
-  One a newer version no longer carries stays in the library. Uninstalling the plugin leaves them
-  there too; delete them from the component library.
+  One a newer version no longer carries stays in the library.
+- Uninstalling the plugin takes those that no theme uses out of the library. One a theme uses stays,
+  and that theme goes on showing it; delete it from the component library once no theme needs it.
 - Their capabilities are not asked about apart from the plugin's warning, which covers everything
   the plugin installs.
 - If they do not stage, the plugin is still installed, without them, and the settings app's log
@@ -297,7 +298,8 @@ components/topbar.alcomp              each component it brings
 - **Its state:** the list shows the version, author, size, when it was installed, its theme, and
   how its program last ended on the lock screen. **View log** opens what the engine wrote to its
   log.
-- **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it.
+- **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it, and the components it
+  brought to the library that no other theme uses.
 
 On disk an installed plugin is `wallpapers\<id>\` in AnimeLogon's library (`%ProgramData%\AnimeLogon`,
 or `<drive>:\AnimeLogon\Library`): `plugin.xml`, `still.bmp`, `wallpaper.ini` (with the SHA-256 of

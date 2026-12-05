@@ -1273,6 +1273,62 @@ TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
     CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
 }
 
+// The components a plugin brought to the library (plugin.h components/) go when it does, with its
+// theme or without one, but not those a theme uses.
+TEST(AppLibraryTakesAPluginsComponentsWithIt) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-components-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    auto file = [&](const char *name) { return std::string("<file path=\"") + name + "\" bytes=\"1\" sha256=\"" + hash + "\"/>"; };
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/><timing prepare_after_desktop_ms=\"15000\"/>"
+        "<files>" + file("engine/engine.exe") + file("still.png") + file("thumb.png") + file("components/topbar.alcomp") +
+        file("components/clock.alcomp") + file("components/gone.alcomp") + file("assets/face.otf") + "</files></plugin>";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(h, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(h);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+
+    // Theme T is plugin X's. X brought the top bar and a clock, both installed and the library's own;
+    // components/gone.alcomp it lists is not installed. Theme V uses X's clock.
+    FakeStores s = Stores();
+    auto &x = s.store.wallpapers[kWallpaperX];
+    x.kind = WallpaperKind::Plugin;
+    x.pluginPath = path;
+    x.pluginVersion = L"1.0.0";
+    const std::wstring bar = PluginComponentId(kWallpaperX, L"topbar"), clock = PluginComponentId(kWallpaperX, L"clock");
+    s.store.components[bar] = s.store.components[kBattery];
+    s.store.components[clock] = s.store.components[kBattery];
+    s.store.themes[L"eeeeeeeeeeeeeeee"] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                          "<component id=\"c\" ref=\"" + ToUtf8(clock) + "\"/></theme>";
+    app::Library l(s);
+    CHECK(l.MarkStandalone(bar) && l.MarkStandalone(clock));
+
+    // Deleting T uninstalls X, which takes its top bar; the clock stays for V.
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(wallpapers == std::vector<std::wstring>{kWallpaperX});
+    CHECK(components == std::vector<std::wstring>{bar});
+    // Removed without a theme, likewise.
+    CHECK(l.PluginComponentsUnused(kWallpaperX) == std::vector<std::wstring>{bar});
+    // Added to theme U from the library, the top bar stays too.
+    CHECK(!l.AddInstanceTo(kThemeU, bar).empty());
+    components.clear();
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(components.empty() && l.PluginComponentsUnused(kWallpaperX).empty());
+    // A wallpaper that is no plugin brought nothing.
+    CHECK(l.PluginComponentsUnused(kWallpaperY).empty());
+}
+
 TEST(AppLibraryBindsEachPluginToItsOneTheme) {
     // Theme T is wallpaper X's, and X is a plugin: T is that plugin's theme.
     FakeStores s = Stores();

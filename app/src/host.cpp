@@ -3513,10 +3513,17 @@ void Host::RemovePlugin(const std::wstring &id) {
     for (const ThemeEntry &e : library_.themes())
         if (library_.PluginOf(e.id) == id) return RemoveTheme(e.id);
     const std::wstring name = library_.WallpaperName(id);
-    const int code = commit::RunElevated(hwnd_, L"--remove-wallpaper " + id);
+    // The components it brought to the library go with it, those a theme uses excepted.
+    const std::vector<std::wstring> components = library_.PluginComponentsUnused(id);
+    std::wstring args = L"--remove-wallpaper " + id;
+    for (const std::wstring &c : components) args += L" --remove-component " + c;
+    const int code = commit::RunElevated(hwnd_, args);
     library_.Reload();
     pictures_.Forget();
-    if (library_.DropRemovedPlugins()) Save();
+    bool changed = library_.DropRemovedPlugins();
+    for (const std::wstring &c : components)
+        if (GetFileAttributesW(ComponentDir(c).c_str()) == INVALID_FILE_ATTRIBUTES && library_.ForgetComponent(c)) changed = true;
+    if (changed) Save();
     if (code == commit::kOk) Toast(i18n::Tr("msg.plugin.removed", {{L"name", name}}));
     else if (code == commit::kDeclined) Toast(i18n::Tr("msg.cancelled"));
     else Problem(i18n::Tr("msg.delete_failed"));
@@ -4254,6 +4261,9 @@ void Host::RemoveTheme(const std::wstring &id) {
         // As when a theme is renamed: what others saved meanwhile is read first.
         library_.RereadSettings();
         library_.Forget(id);
+        // A component that went is no longer one installed on its own (a plugin's, which went with it).
+        for (const std::wstring &c : components)
+            if (GetFileAttributesW(ComponentDir(c).c_str()) == INVALID_FILE_ATTRIBUTES) library_.ForgetComponent(c);
         Save();
     }
     library_.Reload();

@@ -177,9 +177,13 @@ public:
     void Forget(const std::wstring &id);
     // After a theme is installed again under a new id: its overrides and references follow it.
     void Move(const std::wstring &from, const std::wstring &to);
-    // The imported wallpapers and components no theme but `id` uses.
+    // The imported wallpapers and components no theme but `id` uses. A plugin among those wallpapers
+    // takes with it the components it brought to the library that no other theme uses.
     void OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                     std::vector<std::wstring> *components) const;
+    // The components plugin `plugin` brought to the library that no theme uses: what goes with a
+    // plugin removed without a theme.
+    std::vector<std::wstring> PluginComponentsUnused(const std::wstring &plugin) const;
     // For each library file (files.h) a component value names, the installed themes that name it as
     // they are shown: with the theme's own value or the user's, in the order of the theme list.
     std::map<std::wstring, std::vector<std::wstring>> FileUsers() const;
@@ -345,6 +349,13 @@ private:
     std::wstring InstanceLabel(const animelogon::theme::Theme &edited, const animelogon::theme::Instance &i) const;
     std::wstring WallpaperMeta(const std::wstring &ref) const;
     const animelogon::WallpaperInfo *Wallpaper(const std::wstring &id) const;
+    // What theme `t` names, in theme.xml and in its overrides: wallpapers into `w`, components into
+    // `c`, and into `brought` (optional) the components its theme.xml names, which came with it.
+    void NamedBy(const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
+                 std::set<std::wstring> *brought = nullptr) const;
+    // The installed components plugin `plugin` brought to the library: the PluginComponentId of each
+    // components/<name>.alcomp its installed plugin.xml lists (plugin.h).
+    std::vector<std::wstring> PluginBrought(const std::wstring &plugin) const;
 
     const Stores &stores_;
     animelogon::Settings set_;

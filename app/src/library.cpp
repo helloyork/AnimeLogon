@@ -556,38 +556,78 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
     Touched(to);
 }
 
+void Library::NamedBy(const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
+                      std::set<std::wstring> *brought) const {
+    theme::Theme own;
+    if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
+        if (t == kDefaultTheme) own = theme::Default();
+        w->insert(own.wallpaper);
+        for (const theme::Instance &i : own.components) {
+            c->insert(i.ref);
+            if (brought) brought->insert(i.ref);
+        }
+    }
+    const ThemeOverrides &o = set_.OverridesFor(t);
+    if (o.wallpaper) w->insert(*o.wallpaper);
+    for (const auto &[instance, io] : o.instances)
+        if (io.ref) c->insert(*io.ref);
+}
+
+std::vector<std::wstring> Library::PluginBrought(const std::wstring &plugin) const {
+    std::vector<std::wstring> ids;
+    const WallpaperInfo *w = IsPlugin(plugin) ? Wallpaper(plugin) : nullptr;
+    std::vector<uint8_t> xml;
+    plugin::Manifest m;
+    std::wstring why;
+    if (!w || w->pluginPath.empty() || !secure::ReadFileBytes(w->pluginPath, &xml, package::kMaxPluginManifestBytes) ||
+        !plugin::ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &why))
+        return ids;
+    const std::string prefix = plugin::kComponentsDir, suffix = ".alcomp";
+    for (const plugin::File &f : m.files) {
+        if (f.path.size() <= prefix.size() + suffix.size() || f.path.compare(0, prefix.size(), prefix) != 0 ||
+            f.path.compare(f.path.size() - suffix.size(), suffix.size(), suffix) != 0)
+            continue;
+        const std::string name = f.path.substr(prefix.size(), f.path.size() - prefix.size() - suffix.size());
+        const std::wstring id = PluginComponentId(plugin, FromUtf8(name));
+        if (std::any_of(components_.begin(), components_.end(), [&](const ComponentEntry &c) { return c.id == id; }))
+            ids.push_back(id);
+    }
+    return ids;
+}
+
 void Library::OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                          std::vector<std::wstring> *components) const {
-    // What a theme names, in theme.xml and in its overrides. `brought` gets the components its
-    // theme.xml names, which came with it.
-    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
-                       std::set<std::wstring> *brought = nullptr) {
-        theme::Theme own;
-        if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
-            if (t == kDefaultTheme) own = theme::Default();
-            w->insert(own.wallpaper);
-            for (const theme::Instance &i : own.components) {
-                c->insert(i.ref);
-                if (brought) brought->insert(i.ref);
-            }
-        }
-        const ThemeOverrides &o = set_.OverridesFor(t);
-        if (o.wallpaper) w->insert(*o.wallpaper);
-        for (const auto &[instance, io] : o.instances)
-            if (io.ref) c->insert(*io.ref);
-    };
     std::set<std::wstring> mineW, mineC, mineBrought, otherW, otherC, others;
-    refs(id, &mineW, &mineC, &mineBrought);
+    NamedBy(id, &mineW, &mineC, &mineBrought);
     for (const ThemeEntry &e : themes_) others.insert(e.id);
     for (const auto &[t, o] : set_.themeOverrides) others.insert(t);
     others.erase(id);
-    for (const std::wstring &t : others) refs(t, &otherW, &otherC);
+    for (const std::wstring &t : others) NamedBy(t, &otherW, &otherC);
     for (const std::wstring &w : mineW)
         if (IsWallpaperId(w) && !otherW.count(w)) wallpapers->push_back(w);
     // A component goes with the theme only when it came with it: its theme.xml names it and the
     // person did not install it on their own. One added from the component library stays there.
     for (const std::wstring &c : mineBrought)
         if (IsComponentId(c) && !IsBuiltInComponent(c) && !IsStandalone(c) && !otherC.count(c)) components->push_back(c);
+    // A plugin that goes -- its theme is deleted -- takes the components it brought to the library
+    // that no other theme uses; those are the library's own (MarkStandalone) only so that deleting a
+    // theme the person added one to does not take it.
+    for (const std::wstring &w : *wallpapers)
+        if (IsPlugin(w))
+            for (const std::wstring &c : PluginBrought(w))
+                if (!otherC.count(c) && std::find(components->begin(), components->end(), c) == components->end())
+                    components->push_back(c);
+}
+
+std::vector<std::wstring> Library::PluginComponentsUnused(const std::wstring &plugin) const {
+    std::set<std::wstring> w, c, all;
+    for (const ThemeEntry &e : themes_) all.insert(e.id);
+    for (const auto &[t, o] : set_.themeOverrides) all.insert(t);
+    for (const std::wstring &t : all) NamedBy(t, &w, &c);
+    std::vector<std::wstring> unused;
+    for (const std::wstring &id : PluginBrought(plugin))
+        if (!c.count(id)) unused.push_back(id);
+    return unused;
 }
 
 // --- the theme open on its page ------------------------------------------------------------
