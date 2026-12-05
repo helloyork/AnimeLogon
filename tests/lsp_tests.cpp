@@ -190,7 +190,8 @@ TEST(LspChecksWhatIsTypedAndAnswers) {
     CHECK(note[L"method"].Str() == L"textDocument/publishDiagnostics" && note[L"params"][L"uri"].Str() == uri);
     const json::Value &first = note[L"params"][L"diagnostics"][size_t(0)];
     CHECK(first[L"severity"].Num() == 1 && first[L"message"].Str().find(L"fade") != std::wstring::npos);
-    CHECK(first[L"range"][L"start"][L"line"].Num() == 5 && first[L"range"][L"start"][L"character"].Num() == 2);
+    // It marks the attribute the element has not got.
+    CHECK(first[L"range"][L"start"][L"line"].Num() == 5 && first[L"range"][L"start"][L"character"].Num() == 5 && first[L"range"][L"end"][L"character"].Num() == 9);
     // Mended in the editor: the problem goes, as soon as the typing stops.
     json::Writer change;
     change.BeginObject().Member(L"jsonrpc", L"2.0").Member(L"method", L"textDocument/didChange").Key(L"params").BeginObject();
@@ -920,4 +921,70 @@ TEST(LspFormatsTheMarkupAndLeavesTheRestAsWritten) {
     CHECK(pre.Ask(L"textDocument/formatting", spaces).Items().empty());
     Editor open(L"<meta format=\"2\" name=\"T\"/>\n<div anchor=\"top-left\">\n<p>\n</div>\n");
     CHECK(open.Ask(L"textDocument/formatting", spaces).Items().empty());
+}
+
+TEST(LspMarksWhatAProblemIsAboutInEveryFile) {
+    Editor e(kTop + L"<settings>\n"
+                    L"  <color id=\"ink\" lable=\"Ink\" default=\"#FFFFFF\"/>\n"
+                    L"</settings>\n"
+                    L"<import file=\"feed.alc\"/>\n"
+                    L"<div anchor=\"top-left\">\n"
+                    L"  <p class=\"a\" clas=\"b\">{Feed.city}</p>\n"
+                    L"  <button on:click={Media.toggle()}>Play</button>\n"
+                    L"</div>\n");
+    const std::wstring feed = L"<feed>\n  <text id=\"city\" label=\"City\" maxx=\"40\"/>\n</feed>\n";
+    e.folder.File(L"feed.alc", ToUtf8(feed));
+    // What each problem published marks of its file's text, by its message.
+    struct Note {
+        std::wstring uri;
+        std::map<std::wstring, std::wstring> marks;
+    };
+    auto notes = [](const std::vector<std::wstring> &published, const std::wstring &text) {
+        std::vector<Note> out;
+        for (const std::wstring &m : published) {
+            const json::Value note = Parsed(m);
+            Note n{note[L"params"][L"uri"].Str(), {}};
+            for (const json::Value &d : note[L"params"][L"diagnostics"].Items()) {
+                const json::Value &r = d[L"range"];
+                const size_t from = OffsetOf(text, {(int)r[L"start"][L"line"].Num(), (int)r[L"start"][L"character"].Num()});
+                const size_t to = OffsetOf(text, {(int)r[L"end"][L"line"].Num(), (int)r[L"end"][L"character"].Num()});
+                n.marks[d[L"message"].Str()] = text.substr(from, to - from);
+            }
+            out.push_back(n);
+        }
+        return out;
+    };
+    const std::vector<std::wstring> first = e.service.RunDue(100);
+    const std::wstring feedUri = UriOf(e.folder.root / L"feed.alc");
+    std::map<std::wstring, std::wstring> inComponent, inFeed;
+    for (const Note &n : notes(first, e.text))
+        if (n.uri == e.uri) inComponent = n.marks;
+    for (const Note &n : notes(first, feed))
+        if (n.uri == feedUri) inFeed = n.marks;
+    // An attribute the element has not got marks the attribute, not the tag; a call without its
+    // permission marks the call; a problem the declarations' reader places at the start of a line marks
+    // what is written there, not its indentation.
+    CHECK(inComponent[L"<color> has no attribute lable"] == L"lable");
+    CHECK(inComponent[L"<p> has no attribute clas"] == L"clas");
+    CHECK(inComponent[L"Media.toggle is not declared: add toggle to <media allow>"] == L"Media.toggle");
+    CHECK(!inComponent.count(L"the setting ink needs a label") || inComponent[L"the setting ink needs a label"] == L"<color");
+    CHECK(inFeed[L"<text> has no attribute maxx"] == L"maxx");
+    // Opened in the editor under its own name for the file (d%3A where the server wrote D:), the
+    // imported file keeps its problem: the old name is emptied before the new one is published, as an
+    // editor that takes both for the same file would otherwise empty what it was just given.
+    std::wstring editorUri = feedUri;
+    if (editorUri.size() > 9 && editorUri[9] == L':') editorUri = editorUri.substr(0, 8) + (wchar_t)towlower(editorUri[8]) + L"%3A" + editorUri.substr(10);
+    CHECK(editorUri != feedUri && PathOf(editorUri) == PathOf(feedUri));
+    json::Writer open;
+    open.BeginObject().Member(L"jsonrpc", L"2.0").Member(L"method", L"textDocument/didOpen").Key(L"params").BeginObject();
+    open.Key(L"textDocument").BeginObject().Member(L"uri", editorUri).Member(L"languageId", L"alc").Member(L"version", 1).Member(L"text", feed);
+    open.EndObject().EndObject().EndObject();
+    e.service.Handle(Parsed(open.text()), 200);
+    const std::vector<Note> again = notes(e.service.RunDue(200), feed);
+    size_t emptied = again.size(), published = again.size();
+    for (size_t i = 0; i < again.size(); ++i) {
+        if (again[i].uri == feedUri && again[i].marks.empty()) emptied = i;
+        if (again[i].uri == editorUri && again[i].marks.count(L"<text> has no attribute maxx")) published = i;
+    }
+    CHECK(emptied < published && published < again.size());
 }

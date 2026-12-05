@@ -164,6 +164,9 @@ private:
     // Asked when the window is closed during an import or an export, which closing cancels: true
     // to close.
     bool CloseCancels(bool exporting);
+    // Closes the window, keeping where it was. The page has written what its fields held first, or
+    // was given a second to (WM_CLOSE, closing_).
+    void CloseNow();
     // Stages each file on `worker_`, then installs all of them on one prompt (FinishImport).
     // With `wallpaper` there is one file, a wallpaper alone for the open theme.
     void StartImport(std::vector<ImportJob> jobs, bool wallpaper);
@@ -546,6 +549,7 @@ private:
     std::vector<staging::Result> importResults_;
     bool importWallpaper_ = false;
     bool askingToClose_ = false;  // CloseCancels's question is up
+    bool closing_ = false;  // the page was told the window closes, and its answer is awaited
 
     // An export, written on `exporter_`. The worker writes only the atomics and, before it says it is
     // done, exportOk_ and exportError_. Cancelled (from the busy bar, or by closing the window), it

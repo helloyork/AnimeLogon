@@ -549,6 +549,8 @@ export type FromNative =
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)
   | ({ type: 'feed' } & Feed)
   | { type: 'feedGate'; opened: boolean }  // answers feedOpen: the page may be shown, or it stays where it was
+  // The window is closing: what fields hold that is not written yet is written, and the page answers canClose.
+  | { type: 'closing' }
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
   // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
   // component's theme.next or theme.previous shows (empty for none).

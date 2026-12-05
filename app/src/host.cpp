@@ -95,8 +95,9 @@ constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has 
 constexpr size_t kMaxOpening = 64;
 // The window's timers: the one that lets go of idle scene previews, the one that reads the
 // displays again once a change of them has settled (Windows says so several times in a row), and
-// the one that posts held messages again once no change waits for its prompt (Host::Hold).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3;
+// the one that posts held messages again once no change waits for its prompt (Host::Hold), and
+// the one that closes the window when the page has not answered that it may close (WM_CLOSE).
+constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3, kCloseTimer = 4;
 
 // A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
 // play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
@@ -594,6 +595,11 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseHeld();
             return 0;
         }
+        if (wp == kCloseTimer) {
+            // The page did not answer in time. Not while a prompt is up: the timer comes again.
+            if (!commit::Elevating()) CloseNow();
+            return 0;
+        }
         live_.Idle();
         // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
         // does; told to the page as it changes.
@@ -740,6 +746,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CLOSE:
+        // Already waiting for the page: once is enough.
+        if (closing_) return 0;
         // Closing cancels an import under way, which may have been converting a video for
         // minutes, or an export: that is asked first. The question is asked once, however often
         // the window is asked to close while it is up (the installer asks too).
@@ -749,8 +757,21 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (importing_) cancel_ = true;
             if (exporting_) exportCancel_ = true;
         }
-        SavePlacement(hwnd_);
-        DestroyWindow(hwnd_);
+        // Words typed into a field and not written yet (the field still has the focus, or the
+        // Feed page's pause has not passed) are written first: the page is told, writes them and
+        // answers canClose, and its messages are taken in order. A page that does not answer within
+        // a second is not waited for.
+        if (ready_ && controller_) {
+            closing_ = true;
+            {
+                json::Writer w;
+                w.BeginObject().Member(L"type", L"closing").EndObject();
+                Send(w);
+            }
+            SetTimer(hwnd_, kCloseTimer, 1000, nullptr);
+            return 0;
+        }
+        CloseNow();
         return 0;
     case WM_DESTROY:
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer);
@@ -2470,6 +2491,9 @@ void Host::OnMessage(const json::Value &m) {
         if (!updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
+    } else if (op == L"canClose") {
+        // The page has written what its fields held (WM_CLOSE).
+        if (closing_ && !commit::Elevating()) CloseNow();
     } else if (op == L"refresh") {
         SendState();
     } else if (op == L"open") {
@@ -2790,6 +2814,12 @@ bool Host::RefuseWhileBusy() {
     if (!importing_ && !exporting_) return false;
     Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
     return true;
+}
+
+void Host::CloseNow() {
+    KillTimer(hwnd_, kCloseTimer);
+    SavePlacement(hwnd_);
+    DestroyWindow(hwnd_);
 }
 
 bool Host::CloseCancels(bool exporting) {

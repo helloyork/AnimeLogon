@@ -169,7 +169,13 @@ void Host::FeedWrite(const json::Value &m) {
     componentdata::Change c;
     c.key = m[L"key"].Str();
     c.remove = m[L"value"].IsNull();
-    if (!c.remove && !StoreValueOf(m[L"value"], &c.value)) return SendFeed();
+    if (!c.remove && !StoreValueOf(m[L"value"], &c.value)) {
+        // A store holds no null (nor anything else JSON has that a store has not): the page checks
+        // what it sends, so this is a value that slipped past it. Nothing is written; the page is told
+        // again what the component holds. Only the key is logged, never what was typed.
+        ALOG(L"feed: a change to %s (%s) was not written -- its value holds a null, which a store cannot hold", q.component.c_str(), c.key.c_str());
+        return SendFeed();
+    }
     q.changes.push_back(std::move(c));
     componentdata::Answer a;
     std::wstring why;

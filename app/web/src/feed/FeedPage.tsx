@@ -8,7 +8,12 @@
 // written goes to the AnimeLogon service, which checks it as the page does and keeps one copy for
 // the whole computer: every person signed in to it sees and changes the same, in every theme that
 // shows the component.
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+//
+// A field writes what is typed into it when it is left or Enter is pressed, a moment after typing
+// stops, and when the page goes away, the window is hidden or it closes (drafts.ts). Words typed into
+// a list's foot become an item the same way, and typing goes on in that item.
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { Add16Regular, Delete16Regular, LockClosed16Regular, PuzzlePiece20Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { currentLang, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
@@ -17,9 +22,25 @@ import { FEED_OTHER, favoritesFirst, getState, libraryTheme, setState, switchOn,
 import type { FeedCard, FeedModule, FeedValue, ThemeEntry } from '../types';
 import { Button, cx, IconButton, InfoTip, Select, Switch } from '../ui/controls';
 import { PlaceCredit, placeNear, PlaceSearch, usePlaceNear, whereOf, type FoundPlace } from '../ui/places';
+import { Draft, flushDrafts } from './drafts';
+import { newItem, type Fields } from './items';
 
-type Fields = { [key: string]: FeedValue };
 const isFields = (v: FeedValue | undefined): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// A field's Draft (drafts.ts). `dirty` says whether what the field holds differs from what is
+// written, and `typed` is what it holds, so each change starts the pause again; `save` writes it
+// quietly, without saying what is wrong with words it cannot take. What is waiting is written too when
+// the field goes away: the page left, or the card or the item gone. `compose` goes on the field's
+// input, for an input method's compositions.
+function useDraft(dirty: boolean, typed: unknown, save: () => void) {
+  const latest = useRef(save);
+  useLayoutEffect(() => { latest.current = save; });
+  const [draft] = useState(() => new Draft(() => latest.current()));
+  useEffect(() => { draft.changed(dirty); }, [draft, dirty, typed]);
+  useEffect(() => () => draft.now(), [draft]);
+  const compose = { onCompositionStart: () => draft.compose(true), onCompositionEnd: () => draft.compose(false) };
+  return { draft, compose };
+}
 
 /* --- the rules, as the service keeps them (alc.cpp IsModuleValue) --- */
 
@@ -87,7 +108,13 @@ export function FeedPage() {
     send('feed');
     const again = () => send('feed');
     window.addEventListener('focus', again);
-    return () => window.removeEventListener('focus', again);
+    // The window minimised or hidden: what is typed is written now.
+    const hidden = () => { if (document.hidden) flushDrafts(); };
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', hidden);
+    };
   }, []);
   // The first time the page is entered after the app starts: the theme chosen in the library.
   useEffect(() => {
@@ -336,22 +363,25 @@ function TextModule({ module: m, value, write, disabled }: { module: FeedModule;
   const [text, setText] = useState(value);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { setText(value); setProblem(null); }, [value]);
-  const commit = () => {
+  // `quiet`: written after a pause, saying nothing of words it cannot take.
+  const commit = (quiet = false) => {
+    if (!quiet) draft.forget();
     if (text === value) return setProblem(null);
     const p = textProblem(m, text);
-    setProblem(p);
+    if (!quiet) setProblem(p);
     if (!p) write(text ? text : null);
   };
+  const { draft, compose } = useDraft(!disabled && text !== value, text, () => commit(true));
   const props = {
-    'aria-label': m.label, value: text, disabled, spellCheck: false, maxLength: m.length,
+    'aria-label': m.label, value: text, disabled, spellCheck: false, maxLength: m.length, ...compose,
     onChange: (e: { currentTarget: { value: string } }) => { setText(e.currentTarget.value); setProblem(null); },
-    onBlur: commit,
+    onBlur: () => commit(),
   };
   return (
     <>
       <label className={cx('field', m.multiline && 'area', problem && 'bad')}>
         {m.multiline ? <textarea rows={3} {...props} />
-          : <input type="text" {...props} onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { setText(value); setProblem(null); } }} />}
+          : <input type="text" {...props} onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { draft.forget(); setText(value); setProblem(null); } }} />}
       </label>
       <Problem text={problem} />
     </>
@@ -405,11 +435,15 @@ function HostModule({ module: m, value, write, disabled }: { module: FeedModule;
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { setText(value); setProblem(null); }, [value]);
   const schemes = m.schemes ?? ['http', 'https'];
-  const commit = () => {
+  // `quiet`: written after a pause, saying nothing of an address it cannot take, and only as typed,
+  // so that the field does not change under the caret.
+  const commit = (quiet = false) => {
+    if (!quiet) draft.forget();
     const v = text.trim();
     if (v === value) return setProblem(null);
+    if (quiet && v !== text) return;
     if (!v) {
-      if (m.required) return setProblem(t('feed.invalid.required'));
+      if (m.required) return quiet ? undefined : setProblem(t('feed.invalid.required'));
       setProblem(null);
       return write(null);
     }
@@ -417,15 +451,16 @@ function HostModule({ module: m, value, write, disabled }: { module: FeedModule;
     const port = found?.[3] ? Number(found[3].slice(1)) : 1;
     const p = !found || port < 1 || port > 65535 ? t('feed.invalid.address')
       : !schemes.includes(found[1].toLowerCase()) ? t('feed.invalid.scheme', { schemes: list(schemes.map(x => x + '://')) }) : null;
-    setProblem(p);
+    if (!quiet) setProblem(p);
     if (!p) write(v);
   };
+  const { draft, compose } = useDraft(!disabled && text.trim() !== value, text, () => commit(true));
   return (
     <>
       <label className={cx('field', problem && 'bad')}>
-        <input type="text" aria-label={m.label} value={text} disabled={disabled} spellCheck={false} placeholder="http://192.168.1.10:8123"
-          onChange={e => { setText(e.currentTarget.value); setProblem(null); }} onBlur={commit}
-          onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { setText(value); setProblem(null); } }} />
+        <input type="text" aria-label={m.label} value={text} disabled={disabled} spellCheck={false} placeholder="http://192.168.1.10:8123" {...compose}
+          onChange={e => { setText(e.currentTarget.value); setProblem(null); }} onBlur={() => commit()}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { draft.forget(); setText(value); setProblem(null); } }} />
       </label>
       <Problem text={problem} />
     </>
@@ -437,23 +472,28 @@ function NumberModule({ module: m, value, write, disabled }: { module: FeedModul
   const [text, setText] = useState(written);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { setText(written); setProblem(null); }, [written]);
-  const commit = () => {
+  // `quiet`: written after a pause, saying nothing of what it cannot take, and only a number written
+  // as it would be shown, so that "1." or "1.50" being typed is not turned into 1 or 1.5 under the caret.
+  const commit = (quiet = false) => {
+    if (!quiet) draft.forget();
     if (text.trim() === written) return setProblem(null);
     if (!text.trim()) {
-      setProblem(m.required ? t('feed.invalid.required') : null);
+      if (!quiet || !m.required) setProblem(m.required ? t('feed.invalid.required') : null);
       if (!m.required) write(null);
       return;
     }
     const n = Number(text.trim().replace('−', '-'));
     const p = numberProblem(m, n);
+    if (quiet && (p || numberText(n) !== text)) return;
     setProblem(p);
     if (!p) write(n);
   };
+  const { draft, compose } = useDraft(!disabled && text.trim() !== written, text, () => commit(true));
   return (
     <>
       <label className={cx('field', 'num', 'narrowfield', problem && 'bad')}>
-        <input aria-label={m.label} inputMode="decimal" value={text} disabled={disabled}
-          onChange={e => { setText(e.currentTarget.value); setProblem(null); }} onBlur={commit}
+        <input aria-label={m.label} inputMode="decimal" value={text} disabled={disabled} {...compose}
+          onChange={e => { setText(e.currentTarget.value); setProblem(null); }} onBlur={() => commit()}
           onKeyDown={e => { if (e.key === 'Enter') commit(); }} />
       </label>
       <Problem text={problem} />
@@ -465,17 +505,20 @@ function WhenModule({ module: m, value, write, disabled }: { module: FeedModule;
   const [text, setText] = useState(value);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => { setText(value); setProblem(null); }, [value]);
-  const commit = (next = text) => {
-    if (next === value) return setProblem(null);
-    if (!next) {
-      setProblem(m.required ? t('feed.invalid.required') : null);
+  // `quiet`: written after a pause, saying nothing of what it cannot take.
+  const commit = (quiet = false) => {
+    if (!quiet) draft.forget();
+    if (text === value) return setProblem(null);
+    if (!text) {
+      if (!quiet || !m.required) setProblem(m.required ? t('feed.invalid.required') : null);
       if (!m.required) write(null);
       return;
     }
-    const p = whenProblem(m, next);
-    setProblem(p);
-    if (!p) write(next);
+    const p = whenProblem(m, text);
+    if (!quiet) setProblem(p);
+    if (!p) write(text);
   };
+  const { draft } = useDraft(!disabled && text !== value, text, () => commit(true));
   return (
     <>
       <label className={cx('field', 'narrowfield', problem && 'bad')}>
@@ -559,6 +602,10 @@ function PlaceModule({ module: m, value, write, disabled }: { module: FeedModule
 // A list of items: each item's switches as round check boxes before its words, its other fields after;
 // added from the row at its foot, taken away with the button at its end, put in order by dragging
 // the handle (or with the arrow keys on it). A list the component fills in is only shown.
+//
+// Words typed at the foot become an item when Enter is pressed or the row is left, and after a pause:
+// then the item appears where the words were, with the caret at their end, and typing goes on in it;
+// Enter there goes back to the foot for the next item.
 function ListModule({ module: m, value, write, disabled }: { module: FeedModule; value: FeedValue | undefined; write: (v: FeedValue | null) => void; disabled: boolean }) {
   const items: Fields[] = Array.isArray(value) ? value.filter(isFields) : [];
   const fields = m.fields ?? [];
@@ -572,17 +619,29 @@ function ListModule({ module: m, value, write, disabled }: { module: FeedModule;
   const [order, setOrder] = useState<number[] | null>(null);
   const rows = useRef<(HTMLLIElement | null)[]>([]);
   const drag = useRef<{ from: number; pointer: number; mids: number[] } | null>(null);
+  // The item the words at the foot became after a pause, being typed on in; and the foot's field.
+  const [typing, setTyping] = useState<number | null>(null);
+  const foot = useRef<HTMLInputElement | null>(null);
 
-  const commit = (next: Fields[]) => {
+  // Writes `next`, or says what is wrong with it (`quiet`: says nothing). Whether it was written.
+  const commit = (next: Fields[], quiet = false) => {
     for (const item of next) {
       const p = itemProblem(m, item);
-      if (p) return setProblem(p);
+      if (p) {
+        if (!quiet) setProblem(p);
+        return false;
+      }
     }
-    if (m.required && !next.length) return setProblem(t('feed.invalid.required'));
+    if (m.required && !next.length) {
+      if (!quiet) setProblem(t('feed.invalid.required'));
+      return false;
+    }
     setProblem(null);
     write(next.length ? next : null);
+    return true;
   };
   const change = (i: number, field: string, v: FeedValue | null) => {
+    if (i >= items.length) return;  // gone since: written while its row went away
     const next = items.map((item, k) => {
       if (k !== i) return item;
       const copy = { ...item };
@@ -599,19 +658,18 @@ function ListModule({ module: m, value, write, disabled }: { module: FeedModule;
     next.splice(to, 0, item);
     commit(next);
   };
-  // A new item: what was typed for its words, each field it must have at a value it takes.
-  const add = (words: string) => {
-    const item: Fields = {};
-    for (const f of fields) {
-      if (f === main) { if (words) item[f.id] = words; continue; }
-      if (f.kind === 'toggle') item[f.id] = false;
-      else if (!f.required) continue;
-      else if (f.kind === 'choice' && f.options?.length) item[f.id] = f.options[0].value;
-      else if (f.kind === 'number') item[f.id] = f.hasMin ? f.min ?? 0 : Math.min(Math.max(0, f.min ?? 0), f.max ?? 0);
-      else if (f.kind === 'date') item[f.id] = f.from || new Date().toISOString().slice(0, 10);
-      else if (f.kind === 'time') item[f.id] = f.from || '09:00';
-    }
-    commit([...items, item]);
+  // A new item with `words` typed at the foot. `paused`: written after a pause (or as the page goes),
+  // quietly; when the foot still has the focus, typing goes on in the new item. Whether it was written.
+  const add = (words: string, paused: boolean) => {
+    if (!commit([...items, newItem(fields, main, words)], paused)) return false;
+    if (paused && main && foot.current && document.activeElement === foot.current) setTyping(items.length);
+    return true;
+  };
+  // Enter in the item being typed on: the foot, for the next one. Whether the focus went there.
+  const toFoot = () => {
+    if (!foot.current) return false;
+    foot.current.focus();
+    return true;
   };
 
   const startDrag = (e: ReactPointerEvent<HTMLButtonElement>, from: number) => {
@@ -667,7 +725,8 @@ function ListModule({ module: m, value, write, disabled }: { module: FeedModule;
                     disabled={!editable} onChange={e => change(k, c.id, e.currentTarget.checked)} />
                 ))}
                 {main && <ItemText field={main} value={typeof item[main.id] === 'string' ? (item[main.id] as string) : ''} editable={editable}
-                  write={v => change(k, main.id, v)} grow />}
+                  write={v => change(k, main.id, v)} grow follow={typing === k}
+                  onEnter={typing === k ? toFoot : undefined} onLeave={() => { if (typing === k) setTyping(null); }} />}
                 {rest.map(f => <ItemField key={f.id} field={f} value={item[f.id]} editable={editable} write={v => change(k, f.id, v)} />)}
                 {editable && (
                   <IconButton size="sm" variant="ghost" className="fremove" label={t('feed.remove_item')} icon={<Delete16Regular />}
@@ -680,46 +739,85 @@ function ListModule({ module: m, value, write, disabled }: { module: FeedModule;
       ) : (
         <p className="t-cap fempty">{t('feed.list.empty')}</p>
       )}
-      {editable && (room ? <AddRow main={main} add={add} label={m.label} /> : <p className="t-cap3 ffull">{t('feed.full')}</p>)}
+      {editable && (room ? <AddRow main={main} add={add} label={m.label} input={foot} /> : <p className="t-cap3 ffull">{t('feed.full')}</p>)}
       {editable && items.length > 0 && <p className="t-cap3 fcount num">{t('feed.count', { n: items.length, max: m.items ?? 100 })}</p>}
       <Problem text={problem} />
     </>
   );
 }
 
-function AddRow({ main, add, label }: { main: FeedModule | undefined; add: (words: string) => void; label: string }) {
+// The list's foot: words typed here become a new item when Enter is pressed or the row is left, and
+// after a pause, when the item takes the words as typed so far (spaces at their end too, as more is
+// coming) and the typing goes on in it. Escape throws the words away.
+function AddRow({ main, add, label, input }: {
+  main: FeedModule | undefined;
+  add: (words: string, paused: boolean) => boolean;
+  label: string;
+  input: RefObject<HTMLInputElement | null>;
+}) {
   const [text, setText] = useState('');
+  const { draft, compose } = useDraft(!!main && !!text.trim(), text, () => {
+    const now = () => { if (add(text.replace(/^\s+/, ''), true)) setText(''); };
+    // Typing goes on in the new item: it, the emptied foot and the focus moving to the item are drawn
+    // in one step, so that the words are never shown twice and no key pressed between lands in the foot.
+    if (document.activeElement === input.current) flushSync(now);
+    else now();
+  });
   if (!main)
-    return <Button size="sm" variant="ghost" icon={<Add16Regular />} className="fadd-button" onClick={() => add('')}>{t('feed.add')}</Button>;
+    return <Button size="sm" variant="ghost" icon={<Add16Regular />} className="fadd-button" onClick={() => add('', false)}>{t('feed.add')}</Button>;
   const commit = () => {
+    draft.forget();
     const words = text.trim();
-    if (!words) return;
-    add(words);
-    setText('');
+    if (words && add(words, false)) setText('');
   };
   return (
     <div className="fadd">
       <Add16Regular />
-      <input aria-label={`${label} ${t('feed.add')}`} placeholder={t('feed.add')} value={text} maxLength={main.length} spellCheck={false}
-        onChange={e => setText(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') commit(); }} />
+      <input ref={input} aria-label={`${label} ${t('feed.add')}`} placeholder={t('feed.add')} value={text} maxLength={main.length} spellCheck={false}
+        {...compose} onChange={e => setText(e.currentTarget.value)} onBlur={commit}
+        onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { draft.forget(); setText(''); } }} />
     </div>
   );
 }
 
-// An item's words, written when the field is left or Enter pressed.
-function ItemText({ field, value, editable, write, grow }: { field: FeedModule; value: string; editable: boolean; write: (v: FeedValue | null) => void; grow?: boolean }) {
+// An item's words, written when the field is left or Enter pressed (without the spaces at either
+// end), and after a pause (as typed). `follow`: the item the words at the list's foot have just
+// become, which takes the focus with the caret at the end of its words; `onEnter` then takes the
+// focus elsewhere, saying whether it did. `onLeave`: the field was left.
+function ItemText({ field, value, editable, write, grow, follow, onEnter, onLeave }: {
+  field: FeedModule;
+  value: string;
+  editable: boolean;
+  write: (v: FeedValue | null) => void;
+  grow?: boolean;
+  follow?: boolean;
+  onEnter?: () => boolean;
+  onLeave?: () => void;
+}) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
+  const self = useRef<HTMLInputElement | null>(null);
+  useLayoutEffect(() => {
+    const el = self.current;
+    if (!follow || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [follow]);
+  const { draft, compose } = useDraft(editable && text !== value, text, () => { if (!textProblem(field, text)) write(text ? text : null); });
   if (!editable) return <span className={cx('itext', grow && 'grow')}>{value}</span>;
   const commit = () => {
-    if (text === value) return;
-    if (textProblem(field, text)) return setText(value);
-    write(text ? text : null);
+    draft.forget();
+    const words = text.trim();
+    if (words === value || textProblem(field, words)) return setText(value);
+    write(words ? words : null);
   };
   return (
-    <input className={cx('itext', grow && 'grow')} aria-label={field.label} value={text} maxLength={field.length} spellCheck={false}
-      onChange={e => setText(e.currentTarget.value)} onBlur={commit}
-      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') setText(value); }} />
+    <input ref={self} className={cx('itext', grow && 'grow')} aria-label={field.label} value={text} maxLength={field.length} spellCheck={false}
+      {...compose} onChange={e => setText(e.currentTarget.value)} onBlur={() => { commit(); onLeave?.(); }}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { if (!onEnter?.()) e.currentTarget.blur(); }
+        else if (e.key === 'Escape') { draft.forget(); setText(value); }
+      }} />
   );
 }
 
@@ -748,14 +846,25 @@ function ItemNumber({ field: f, value, write }: { field: FeedModule; value: numb
   const [text, setText] = useState(written);
   useEffect(() => setText(written), [written]);
   const commit = () => {
+    draft.forget();
     if (text.trim() === written) return;
     if (!text.trim()) return f.required ? setText(written) : write(null);
     const n = Number(text.trim());
     if (numberProblem(f, n)) return setText(written);
     write(n);
   };
+  // After a pause: a number written as it would be shown (not "1." on its way to "1.5"), or nothing
+  // where the field may be empty.
+  const { draft, compose } = useDraft(text.trim() !== written, text, () => {
+    if (!text.trim()) {
+      if (!f.required) write(null);
+      return;
+    }
+    const n = Number(text);
+    if (!numberProblem(f, n) && numberText(n) === text) write(n);
+  });
   return (
-    <input className="ival inum" aria-label={f.label} title={f.label} inputMode="decimal" value={text}
+    <input className="ival inum" aria-label={f.label} title={f.label} inputMode="decimal" value={text} {...compose}
       onChange={e => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
   );
 }
