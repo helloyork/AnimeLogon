@@ -39,6 +39,8 @@ Windows N and KN editions are not supported.
 
 For silent installation and uninstallation, see [Command line](#command-line).
 
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Usage
 
 Lock the computer (<kbd>Win</kbd>+<kbd>L</kbd>) or restart it. The lock screen shows the theme in use
