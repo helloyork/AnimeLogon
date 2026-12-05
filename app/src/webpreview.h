@@ -62,7 +62,7 @@ public:
     // logon screen would play it); 0 stops it. False, saying why, when there is no output to play on.
     bool Hear(float volume, std::wstring *why);
     // Whether the page listens to what plays (Wallpaper Engine's audio listener); then Listen gives it
-    // the levels of what this computer plays (livespectrum.h), the latest `count` samples of each
+    // the levels of what this computer plays (livepanels.h), the latest `count` samples of each
     // channel at `rate`, as the logon screen gives it what it hears (web::Hearing). While it is given
     // nothing it hears silence.
     bool Listens() const;

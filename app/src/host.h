@@ -25,7 +25,7 @@
 #include "importable.h"
 #include "json.h"
 #include "library.h"
-#include "livespectrum.h"
+#include "livepanels.h"
 #include "previewyield.h"
 #include "locksession.h"
 #include "pictures.h"
@@ -416,15 +416,22 @@ private:
     Pictures pictures_;
     // FramesOf's pictures, by wallpaper, the latest last.
     std::vector<std::pair<std::wstring, std::vector<animelogon::Picture>>> frames_;
-    // The spectra the page draws moving over the pictures, and which panels the open theme's picture
-    // left out for it ("<instance>.p<n>").
-    LiveSpectrum spectra_{library_};
+    // The panels the page draws moving over the pictures (spectra, and what moves on its own), and
+    // which panels the open theme's picture left out for it ("<instance>.p<n>").
+    LivePanels live_{library_};
+    // The lock-screen preview's data as its moving panels were last given it, and when it was read:
+    // read again at most every kLiveIdleMs, not for each of their frames.
+    animelogon::data::Snapshot liveLockData_;
+    ULONGLONG liveLockAt_ = 0;
+    // The power the machine is on, as last read (SendEnvironment): the components' frame rate cap the
+    // previews' moving panels and live components keep to follows it, as on the logon screen.
+    bool onBattery_ = false, energySaver_ = false;
     // The previews' sound giving way to other programs' (settings.ini video_audio_yield): the
     // lock-screen preview's music, playing while `lockMusic_`, is told as it changes (`told`).
     PreviewYield previewYield_;
     bool lockMusic_ = false, lockMusicYields_ = false;
     std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
-    std::vector<std::wstring> previewSpectra_;
+    std::vector<std::wstring> previewMoving_;
     std::vector<animelogon::MonitorInfo> monitors_;
 
     // The open theme's picture, at the size the page shows it. When the page may play video and

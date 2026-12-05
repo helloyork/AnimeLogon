@@ -2,6 +2,7 @@
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { CENTRE, objectPosition } from './focus';
+import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
 import { ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
@@ -174,60 +175,115 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
   );
 }
 
-// A panel that holds a spectrum, moving with what this computer plays: the native side draws it
-// as it is each moment, cut to what it can touch (livespectrum.h), and this lays each picture where
-// the panel is, over a parent that covers the whole display. About thirty pictures a second while
-// the page is shown. `query` gives the display's size (w=&h=) and, for the lock-screen preview,
-// lock=1. `first` is a picture already fetched, shown until the next.
-export function SpectrumFrames({ theme, part, query, first }: { theme: string; part: string; query: string; first?: { url: string; box: number[] } }) {
-  const img = useRef<HTMLImageElement>(null);
-  const [box, setBox] = useState<number[] | null>(first?.box ?? null);
+// A panel that moves -- one that holds a spectrum, moving with what this computer plays, or one that
+// moves on its own: a CSS animation, words scrolling round -- drawn by the native side as it is each
+// moment, cut to what it can touch (livepanels.h), and laid here where the panel is, over a parent that
+// covers the whole display. A frame is asked for when the last one says (X-Live-Next): a step of the
+// components' frame rate cap while the panel moves (thirty a second at most), a few times a second
+// while it does not, when the answer is empty unless something in it changed; and a frame is often
+// only the part that changed (X-Part-Patch), put over the last on a canvas. Nothing is asked for while
+// the page is hidden. `query` gives the display's size (w=&h=) and, for the lock-screen preview,
+// lock=1, for the library's picture library=1. `first` is a picture already fetched, shown until the
+// next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
+// unless `glass` is false: where its parent fades it, and draws its glass itself.
+export function MovingFrames({ theme, part, query, first, glass = true }: {
+  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
   useEffect(() => {
-    let active = true, timer = 0, url = '', attempts = 0, shownBox = (first?.box ?? []).join(',');
+    // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
+    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '';
+    // Where the canvas goes and what it shows change together, in the same paint.
+    const place = (box: string) => {
+      const el = canvas.current;
+      if (!el || box === placed) return;
+      placed = box;
+      const [x0, y0, x1, y1] = box.split(',').map(Number);
+      Object.assign(el.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+      el.style.display = x1 > x0 && y1 > y0 ? 'block' : 'none';
+    };
+    const later = (ms: number) => {
+      if (!active) return;
+      // No sooner than the page's next paint.
+      if (ms <= 0) frame = requestAnimationFrame(() => void next());
+      else timer = window.setTimeout(next, ms);
+    };
     const next = async () => {
       if (!active) return;
-      if (document.hidden) {
-        timer = window.setTimeout(next, 500);
-        return;
-      }
+      if (document.hidden) return later(500);
       const asked = performance.now();
+      let wait = 1000;
       try {
-        const response = await fetch(`${ORIGIN}spectrum/${theme}/${part}.png?${query}`, { cache: 'no-store' });
+        const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         if (!active) return;
-        if (response.ok) {
-          const blob = await response.blob();
-          if (!active) return;
-          const fresh = URL.createObjectURL(blob), old = url;
-          url = fresh;
-          const where = response.headers.get('X-Part-Box') || '';
-          if (where && where !== shownBox) {
-            shownBox = where;
-            setBox(where.split(',').map(Number));
+        const said = Number(response.headers.get('X-Live-Next'));
+        if (response.status === 200) {
+          // Decoded before it is put on the canvas, so that it never shows half there.
+          const picture = await createImageBitmap(await response.blob());
+          const el = canvas.current, g = el?.getContext('2d');
+          if (!active || !el || !g) return picture.close();
+          const patch = response.headers.get('X-Part-Patch');
+          if (patch && !fresh) {
+            const [x0, y0, x1, y1] = patch.split(',').map(Number);
+            g.clearRect(x0, y0, x1 - x0, y1 - y0);
+            g.drawImage(picture, x0, y0);
+          } else {
+            if (el.width !== picture.width) el.width = picture.width;
+            if (el.height !== picture.height) el.height = picture.height;
+            g.clearRect(0, 0, el.width, el.height);
+            g.drawImage(picture, 0, 0);
           }
-          if (img.current) img.current.src = fresh;
-          if (old) requestAnimationFrame(() => URL.revokeObjectURL(old));
-          attempts = 0;
-        } else ++attempts;
+          picture.close();
+          place(response.headers.get('X-Part-Box') || '0,0,0,0');
+          const glassText = response.headers.get('X-Part-Glass') || '';
+          if (glassText !== glassSaid) {
+            glassSaid = glassText;
+            setShownGlass(glassOf(response));
+          }
+          fresh = false;
+        }
+        if (response.status === 200 || response.status === 204) {
+          fails = 0;
+          wait = Number.isFinite(said) && response.headers.has('X-Live-Next') ? Math.max(0, said - (performance.now() - asked)) : 250;
+        } else wait = ++fails < 20 ? 250 : 2000;
       } catch {
-        ++attempts;
+        wait = ++fails < 20 ? 250 : 2000;
       }
-      // One picture every 33 ms, counting the time this one took.
-      if (active && attempts < 100) timer = window.setTimeout(next, attempts ? 250 : Math.max(0, 33 - (performance.now() - asked)));
+      later(wait);
     };
-    timer = window.setTimeout(next, 0);
+    (async () => {
+      // The picture given, on the canvas before any frame is put over it: the next may be a part of it.
+      if (first) {
+        try {
+          const picture = new Image();
+          picture.src = first.url;
+          await picture.decode();
+          const el = canvas.current, g = el?.getContext('2d');
+          if (active && el && g) {
+            el.width = picture.naturalWidth;
+            el.height = picture.naturalHeight;
+            g.drawImage(picture, 0, 0);
+            place(first.box.join(','));
+          }
+        } catch {
+          fresh = true;
+        }
+      }
+      if (active) next();
+    })();
     return () => {
       active = false;
       clearTimeout(timer);
-      if (url) URL.revokeObjectURL(url);
+      cancelAnimationFrame(frame);
     };
   }, [theme, part, query]);
-  if (!box) return <img ref={img} alt="" draggable={false} style={{ display: 'none' }} />;
-  const [x0, y0, x1, y1] = box;
-  const at: CSSProperties = {
-    position: 'absolute', left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%`,
-    display: 'block', pointerEvents: 'none',
-  };
-  return <img ref={img} alt="" draggable={false} src={first?.url} style={at} />;
+  return (
+    <>
+      {glass && shownGlass && <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} />}
+      <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none' }} />
+    </>
+  );
 }
 
 // Puts a picture where a box says ("x0,y0,x1,y1" or [x0, y0, x1, y1], in fractions of the frame), or

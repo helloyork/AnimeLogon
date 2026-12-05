@@ -45,8 +45,8 @@
 /* The choice of page, over the stage, for a theme that has two. */
 .stage-pages { position: absolute; top: 12px; left: 50%; z-index: 2; transform: translateX(-50%); width: max-content; }
 .stage-pages .seg button { padding: 0 14px; }
-/* Panels with a spectrum, drawn moving over the picture that leaves them out (media.tsx SpectrumFrames). */
-.stage .live-spectra { position: absolute; inset: 0; pointer-events: none; }
+/* Panels that move, drawn from frames over the picture that leaves them out (media.tsx MovingFrames). */
+.stage .live-panels { position: absolute; inset: 0; pointer-events: none; }
 .stage .view > video { pointer-events: none; }
 /* Picking a colour (editor/eyedropper.ts): the stage frozen as it was captured, a crosshair over
    it, and the magnified pixels around the pointer with the colour under it. */

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <optional>
 #include <set>
 #include <cmath>
 #include <utility>
@@ -593,7 +594,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseHeld();
             return 0;
         }
-        spectra_.Idle();
+        live_.Idle();
         // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
         // does; told to the page as it changes.
         if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
@@ -1074,6 +1075,10 @@ void Host::SendEnvironment() {
         const data::Battery b = data::ReadBattery();
         w.Member(L"battery", b.state != data::BatteryState::None);
         w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
+        // The previews' moving panels keep to the components' cap for it, as the logon screen does.
+        onBattery_ = b.state == data::BatteryState::Discharging;
+        energySaver_ = b.saver;
+        live_.SetPower(onBattery_, energySaver_);
     }
     // The language the page is shown in, and the one its language list shows as chosen: the person's,
     // else the installer's for the machine (the one in use), else none, for following Windows.
@@ -1139,9 +1144,9 @@ void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
     w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
-    // The panels left out of the picture, for the page to draw from frames that follow the sound.
-    w.Key(L"spectra").BeginArray();
-    for (const std::wstring &part : previewSpectra_) w.String(part);
+    // The panels left out of the picture, for the page to draw from frames (livepanels.h).
+    w.Key(L"moving").BeginArray();
+    for (const std::wstring &part : previewMoving_) w.String(part);
     w.EndArray();
     w.Key(L"bounds").BeginArray();
     for (const Bound &b : bounds_) {
@@ -1243,7 +1248,7 @@ void Host::RenderPreview(bool live) {
         drawnH_ = std::max(16u, (UINT)std::lround((double)previewH_ * kLiveWidth / previewW_));
         drawnW_ = kLiveWidth;
     }
-    previewSpectra_.clear();
+    previewMoving_.clear();
     if (library_.open().empty() || drawnW_ < 16 || drawnH_ < 16) return;
     theme::Theme t = library_.Edited(library_.open());
     // A video wallpaper plays in the page itself, under the components drawn here.
@@ -1252,14 +1257,14 @@ void Host::RenderPreview(bool live) {
     previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
-    // While the page may move things, the panels that hold a spectrum are left out of the picture
-    // and the page draws them from frames that follow the sound (livespectrum.h). Not on a wall of
-    // displays, where one component can be drawn on several of them.
-    if (previewMotion_ && screens_.empty() && library_.settings().components) previewSpectra_ = spectra_.Panels(t);
+    // While the page may move things, the panels that hold a spectrum or move on their own are left
+    // out of the picture and the page draws them from frames, as the logon screen draws them
+    // (livepanels.h). Not on a wall of displays, where one component can be drawn on several of them.
+    if (previewMotion_ && screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_, true))
+                        &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
     ++previewRev_;
 }
@@ -1667,7 +1672,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     // previews do and as the logon screen gives it what it hears.
     if (!entry->failed && entry->web->Listens()) {
         float rate = 0.0f;
-        if (!spectra_.Channels(web::kHearingSamples, &heardLeft_, &heardRight_, &rate)) heardLeft_.clear(), heardRight_.clear();
+        if (!live_.Channels(web::kHearingSamples, &heardLeft_, &heardRight_, &rate)) heardLeft_.clear(), heardRight_.clear();
         entry->web->Listen(heardLeft_.data(), heardRight_.data(), heardLeft_.size(), rate);
     }
     // What plays, for its media listeners: in the lock-screen preview (`for=lock`) as the logon
@@ -1900,6 +1905,9 @@ LockSession *Host::LockFor(const std::wstring &id, const std::wstring &query) {
         lockDataAt_ = now;
         lock_->SetData(LockData(nullptr));
     }
+    lock_->SetRates([this](alc::Paused paused) {
+        return ComponentFrameRateNow(library_.settings().render, onBattery_, energySaver_, paused);
+    });
     return lock_.get();
 }
 
@@ -2037,7 +2045,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_, nullptr, true))
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewMoving_, nullptr, true))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2083,9 +2091,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             UINT h = 0;
             Shape(id, w, &h);
             const std::vector<Screen> wall = Wall(w, h);
-            if (pictures_.Theme(library_.Edited(id), w, h,
-                                library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
-                                &wall, L"", nullptr, id))
+            const theme::Theme t = library_.Edited(id);
+            // With moving=1, without the panels the page draws from frames over it (moving/<theme>.json).
+            std::vector<std::wstring> unseen;
+            if (Param(query, L"moving") == L"1" && wall.empty() && library_.settings().components) unseen = live_.Panels(t);
+            if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
+                                &wall, L"", nullptr, id, &unseen))
                 body = Bmp(p);
         }
         type = L"image/bmp";
@@ -2098,8 +2109,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const bool shaped = h == 0;
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
+            const theme::Theme t = library_.Edited(id);
+            // With moving=1, as thumb/ leaves them out.
+            std::vector<std::wstring> unseen;
+            if (Param(query, L"moving") == L"1" && wall.empty()) unseen = live_.Panels(t);
             std::vector<Glass> glasses;
-            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", nullptr, &glasses)) {
+            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
                 body = Png(p);
                 glassHeader = GlassHeader(glasses, w, h);
             }
@@ -2205,16 +2220,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 }
                 for (size_t k = 0; k < r.panels.size(); ++k) {
                     const skin::Panel &panel = r.panels[k];
-                    // A panel that holds a spectrum the page draws from frames that follow the sound
-                    // (spectrum/..., below), rather than from one picture.
-                    const bool audio = skin::Listens(panel);
+                    // A panel that holds a spectrum, or moves on its own, the page draws from frames
+                    // (moving/..., below), rather than from one picture.
+                    const bool audio = skin::Listens(panel), moving = skin::MovesOnItsOwn(panel);
                     const wchar_t *how = panel.enter == skin::Enter::Rise   ? L"rise"
                                          : panel.enter == skin::Enter::Zoom ? L"zoom"
                                          : panel.enter == skin::Enter::None ? L"none"
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
                     w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
-                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio);
+                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
                     w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
                 }
             }
@@ -2271,9 +2286,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
             RECT where{};
             bool same = false, moving = false;
+            int rate = kFpsDisplay;
             std::vector<SkinView::Glass> glass;
-            if (session->Frame(instance, &p, &where, &same, &moving, &glass)) {
+            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass)) {
                 liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
+                // A step of its cap while it moves; the page asks again sooner after an input.
+                if (moving) liveHeaders += L"\r\nX-Live-Next: " + std::to_wstring(rate > 0 ? std::max(1, 1000 / rate) : 0);
                 liveSame = same;
                 if (!same) {
                     body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
@@ -2287,36 +2305,82 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/bmp";
-    } else if (path.rfind(L"spectrum/", 0) == 0 && EndsWith(path, L".png") && !IsIconic(hwnd_)) {
-        // One panel that holds a spectrum, as it is this moment (livespectrum.h), cut to what it can
-        // touch: spectrum/<theme>/<instance>.p<n>.png. The theme page and the lock-screen preview
-        // (`lock=1`, with the battery and what is playing as they are) ask about thirty times a
-        // second; X-Part-Box says where the picture goes.
-        const size_t slash = path.find(L'/', 9);
+    } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
+        // The panels of a theme the page draws from frames over a picture that leaves them out
+        // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
+        // None on a wall of displays, nor where components are not shown.
+        const std::wstring id = path.substr(7, path.size() - 7 - 5);
+        json::Writer w;
+        w.BeginObject().Key(L"panels").BeginArray();
+        if (library_.Entry(id) && library_.settings().components) {
+            const UINT width = ParamSize(query, L"w", 384, 3840);
+            UINT height = 0;
+            Shape(id, width, &height);
+            if (Wall(width, height).empty())
+                for (const std::wstring &part : live_.Panels(library_.Edited(id))) w.String(part);
+        }
+        w.EndArray().EndObject();
+        const std::string text = ToUtf8(w.text());
+        body.assign(text.begin(), text.end());
+        type = L"application/json";
+    } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".bmp")) {
+        // One panel that moves -- a spectrum, or something moving on its own -- as it is this moment
+        // (livepanels.h), cut to what it can touch: moving/<theme>/<instance>.p<n>.bmp, X-Part-Box
+        // saying where the picture goes. The theme page asks for it, the lock-screen preview (`lock=1`,
+        // with this computer's data and person) and the library's picture of the current theme
+        // (`library=1`). X-Live-Next: in how many milliseconds the next frame is worth asking for. 204
+        // when it is as last sent, unless `fresh=1` (a page's first frame of it), and while the window
+        // is minimized, when it is not drawn at all. X-Part-Glass: its glass, which the page draws under it.
+        // X-Part-Patch: "left,top,right,bottom" in the frame's pixels, when the picture is only the part
+        // of the frame that changed since the last one sent, to be put there over it.
+        const size_t slash = path.find(L'/', 7);
         const std::wstring part = slash == std::wstring::npos ? L"" : path.substr(slash + 1, path.size() - slash - 1 - 4);
         const size_t dot = part.rfind(L".p");
-        if (slash != std::wstring::npos && dot != std::wstring::npos) {
-            const std::wstring id = path.substr(9, slash - 9), instance = part.substr(0, dot);
+        if (IsIconic(hwnd_)) {
+            liveHeaders = L"\r\nX-Live-Next: 1000";
+            liveSame = true;
+        } else if (slash != std::wstring::npos && dot != std::wstring::npos) {
+            const std::wstring id = path.substr(7, slash - 7), instance = part.substr(0, dot);
             const size_t panel = (size_t)_wtoi(part.c_str() + dot + 2);
             if (library_.Entry(id) && library_.settings().components) {
-                const UINT w = ParamSize(query, L"w", 960, 3840);
+                const UINT w = ParamSize(query, L"w", 384, 3840);
                 UINT h = ParamSize(query, L"h", 0, 3840);
                 if (!h) Shape(id, w, &h);
-                const bool lock = Param(query, L"lock") == L"1";
-                FILETIME utc{};
-                GetSystemTimeAsFileTime(&utc);
-                const data::Snapshot data = lock ? LockData(nullptr) : data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+                const bool lock = Param(query, L"lock") == L"1", library = Param(query, L"library") == L"1";
+                std::optional<LockMoment> moment;
+                if (lock) {
+                    if (!liveLockAt_ || GetTickCount64() - liveLockAt_ >= (ULONGLONG)kLiveIdleMs) {
+                        liveLockData_ = LockData(nullptr);
+                        liveLockAt_ = GetTickCount64();
+                    }
+                    moment = LockMoment{liveLockData_, AccountName()};
+                }
                 RECT where{};
-                if (h >= 16 && spectra_.Frame(lock ? L"lock" : L"stage", library_.Edited(id), instance, panel, w, h, data, &p, &where)) {
-                    body = Png(p);
-                    wchar_t box[96];
-                    swprintf_s(box, L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
-                               (double)where.right / w, (double)where.bottom / h);
-                    partBox = box;
+                bool same = false;
+                int next = kLiveIdleMs;
+                std::vector<SkinView::Glass> glass;
+                RECT patch{};
+                if (h >= 16 && live_.Frame(lock ? L"lock" : library ? L"library" : L"stage", library_.Edited(id), instance, panel, w, h,
+                                           moment ? &*moment : nullptr, !lock && !library, &p, &where,
+                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch)) {
+                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next);
+                    liveSame = same;
+                    // Only the part that changed, where it goes in the frame given last.
+                    if (!same && !IsRectEmpty(&patch))
+                        liveHeaders += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", patch.left, patch.top, patch.right, patch.bottom);
+                    if (!same) {
+                        body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
+                        partBox = Format(L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
+                                         (double)where.right / w, (double)where.bottom / h);
+                        std::vector<Glass> glasses;
+                        for (const SkinView::Glass &g : glass)
+                            glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+                        glassHeader = GlassHeader(glasses, w, h);
+                    }
                 }
             }
         }
-        type = L"image/png";
+        type = L"image/bmp";
     } else if (path == L"icon") {
         body = IconPng((int)ParamSize(query, L"px", 16, 256));
         type = L"image/png";

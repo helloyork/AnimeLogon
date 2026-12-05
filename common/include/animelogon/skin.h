@@ -36,6 +36,7 @@ struct RegionalFormat;
 namespace animelogon::alc {
 struct Component;
 class Images;
+class Instance;
 }
 namespace animelogon::expr {
 class Value;
@@ -669,6 +670,21 @@ Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style
 // and resolves the same either way.
 Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format,
                  const data::Snapshot &data, const std::wstring &user);
+// A format 2 component placed with `values`, and what previews evaluate it with besides the moment,
+// the data and the person: its images, its own data (its Feed modules' samples where the skin is
+// `sampled`, else what UsePreviewStores gives; null when it reads none), the pictures its <picture>
+// settings name, read from the library as the lock screen reads them, and whether one with none
+// chosen shows the sample (the skin's `samples`, which `pictures` then holds as alc::kSamplePicture).
+// Resolve evaluates one of these once; the settings app's moving previews evaluate one again and
+// again (skinpreview.h LivePreview). Empty (no instance) for format 1.
+struct PreviewPlacement {
+    std::shared_ptr<const alc::Instance> instance;
+    std::shared_ptr<const alc::Images> images;  // the instance's
+    std::shared_ptr<const expr::Value> store;
+    std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures;
+    bool samples = false;
+};
+PreviewPlacement PlaceForPreview(const Skin &skin, const Values &values);
 bool operator==(const Resolved &a, const Resolved &b);
 bool SamePanel(const Panel &a, const Panel &b);
 inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }
@@ -676,6 +692,14 @@ inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b);
 // logon screen has to listen to its output device.
 bool Listens(const Panel &panel);
 bool Listens(const Resolved &skin);
+// Whether a panel holds something that can move on its own, with nothing it reads changing: a CSS
+// animation on one of its boxes (playing or paused: a paused one may play once what it reads
+// changes), an <animate>, or words that scroll round (text-overflow: -al-marquee, a text's
+// `scroll`). A picture of one moment shows such a panel stopped where that moment had it: the
+// settings app draws these panels from frames instead, as the logon screen draws them. Transitions
+// are not counted, as they move only when what the panel shows changes; nor are animated images,
+// which a picture of one moment shows at their poster (SkinView::SetPosters).
+bool MovesOnItsOwn(const Panel &panel);
 // How opaque what a panel draws behind its words is: format 1's backdrop; in a panel written with
 // HTML elements, the most opaque box its top-level <div> paints below its content (positioned at a
 // negative z-index), such as a plate or glow drawn by ::before.

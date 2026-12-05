@@ -472,8 +472,11 @@ TEST(SpectrumPreviewMovesFromFrameToFrame) {
         seed = seed * 1664525u + 1013904223u;
         v = ((float)(seed >> 8) / (float)(1u << 24) - 0.5f) * 0.6f;
     }
+    std::wstring shown;
     auto frame = [&](const std::wstring &signature, const spectrum::Frame &f) {
-        return live.Draw(signature, r, ClockStyle{}, us, data::Snapshot{}, 960, 540, f, &out, &where);
+        if (signature != shown) live.Show(r, ClockStyle{}, us);
+        shown = signature;
+        return live.Draw(data::Snapshot{}, f, 960, 540, &out, &where);
     };
     CHECK(frame(L"a", {{}, 0.0f, false, 0.0}));
     // Where the panel is (the bottom middle, 6% of the height tall) and nothing more.

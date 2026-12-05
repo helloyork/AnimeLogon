@@ -342,6 +342,8 @@ bool ComponentLayer::Moving(size_t instance) const {
            (views_[instance]->Moving() || views_[instance]->Animating());
 }
 
+int ComponentLayer::Rate(size_t instance) const { return instance < rate_.size() ? rate_[instance] : animelogon::kFpsStill; }
+
 void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
     locked_ = locked;
     user_ = user;

@@ -111,7 +111,7 @@ public:
     // so that they can be seen and placed on any machine.
     // `unseen` names panels, as "<instance>.p<n>" (a format 2 one by its place among its markup's
     // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
-    // (livespectrum.h), which it can still pick and drag by their bounds. `glasses` gets the glass of
+    // (livepanels.h), which it can still pick and drag by their bounds. `glasses` gets the glass of
     // the components drawn, in the order drawn, wherever it lies -- as it shows over the wallpaper drawn
     // here, or what the page is to draw under a picture of the components alone. A picture a format 2
     // <picture> setting names is read from the library, as the lock screen reads it; one with none

@@ -25,7 +25,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular } from '@fluentui/react-icons';
-import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
+import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
   endGesture,
@@ -213,7 +213,7 @@ export function Canvas() {
   }, [s.noVideo]);
 
   const k = pv.width ? stage.width / pv.width : 0;
-  // The size the stage's picture is drawn at (askPreview), for the spectra drawn over it.
+  // The size the stage's picture is drawn at (askPreview), for the moving panels drawn over it.
   const dpr = window.devicePixelRatio || 1;
   const liveSize = `w=${Math.round(stage.width * dpr)}&h=${Math.round(stage.height * dpr)}`;
 
@@ -678,12 +678,13 @@ export function Canvas() {
               {lockShown && s.adding && s.addHover && pv.width > 0 && (
                 <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
               )}
-              {lockShown && pv.url && motion() && pv.spectra.length > 0 && (
-                // The panels with a spectrum, left out of the picture, moving with the sound; the one
-                // being dragged with a lift moves with the pointer as part of its lifted layer instead.
-                <div className="live-spectra" aria-hidden="true">
-                  {pv.spectra.filter(p => !drag?.lift || !p.startsWith(drag.inst + '.')).map(p => (
-                    <SpectrumFrames key={p} theme={t.id} part={p} query={liveSize} />
+              {lockShown && pv.url && motion() && pv.moving.length > 0 && !s.lock && (
+                // The panels that move -- with the sound, or on their own -- left out of the picture and
+                // drawn from frames, not while the lock-screen preview covers the page; the one being
+                // dragged with a lift moves with the pointer as part of its lifted layer instead.
+                <div className="live-panels" aria-hidden="true">
+                  {pv.moving.filter(p => !drag?.lift || !p.startsWith(drag.inst + '.')).map(p => (
+                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} />
                   ))}
                 </div>
               )}

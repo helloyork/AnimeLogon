@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "animelogon/settings.h"
+
 using Microsoft::WRL::ComPtr;
 
 namespace animelogon {
@@ -104,20 +106,63 @@ bool LivePreview::Ready() {
     if (device_) return true;
     if (failed_) return false;
     failed_ = !MakeDevice(&device_, &context_, &view_);
-    // Drawn when the page asks rather than on every frame: an animated image shows its poster.
+    if (failed_) return false;
+    // What moves is drawn at the rate's steps of the performance counter, and holds where it was at
+    // kFpsStill, as the logon screen's component layer draws it (overlay/src/componentlayer.cpp).
+    view_.SetClock([this] { return Clock(); });
+    // Animated images show their poster, as in every other preview: they are not among what makes a
+    // panel be drawn from frames (skin::MovesOnItsOwn).
     view_.SetPosters(true);
-    return !failed_;
+    return true;
 }
 
-bool LivePreview::Draw(const std::wstring &signature, const skin::Resolved &skin, const ClockStyle &style,
-                       const RegionalFormat &format, const data::Snapshot &data, UINT width, UINT height,
-                       const spectrum::Frame &audio, Picture *out, RECT *where) {
-    if (!width || !height || !Ready()) return false;
-    if (signature != signature_) {
-        view_.Set(skin, style, format);
-        signature_ = signature;
-    }
-    if (!target_ || width != width_ || height != height_) {
+double LivePreview::Clock() const {
+    if (rate_ == kFpsStill) return heldAt_;
+    static const double frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return (double)f.QuadPart;
+    }();
+    LARGE_INTEGER c{};
+    QueryPerformanceCounter(&c);
+    const double now = (double)c.QuadPart / frequency;
+    return rate_ > 0 ? std::floor(now * rate_) / rate_ : now;
+}
+
+void LivePreview::SetRate(int fps) {
+    // It stops where it was last drawn.
+    if (fps == kFpsStill && rate_ != kFpsStill) heldAt_ = Clock();
+    rate_ = fps;
+}
+
+void LivePreview::Show(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format) {
+    if (!Ready()) return;
+    view_.SetPart(0);
+    view_.Set(skin, style, format);
+    shown_ = true;
+    given_ = false;
+}
+
+void LivePreview::Show(const skin::PreviewPlacement &placement, int part, bool locked, const std::wstring &user,
+                       const ClockStyle &style, const RegionalFormat &format) {
+    if (!Ready() || !placement.instance) return;
+    view_.SetPart(part);
+    view_.SetSession(locked, locked ? user : L"");
+    // Before it is first evaluated, so that a picture it shows is there from the start.
+    view_.SetPictures(placement.pictures, placement.samples);
+    view_.Set(placement.instance, style, format, false);
+    if (placement.store) view_.SetStore(*placement.store);
+    shown_ = true;
+    given_ = false;
+}
+
+bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, Picture *out,
+                       RECT *where, bool *same, RECT *patch) {
+    if (same) *same = false;
+    if (patch) *patch = RECT{};
+    if (!width || !height || !shown_ || !Ready()) return false;
+    const bool resized = !target_ || width != width_ || height != height_;
+    if (resized) {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = width;
         desc.Height = height;
@@ -130,10 +175,17 @@ bool LivePreview::Draw(const std::wstring &signature, const skin::Resolved &skin
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
         target_.Reset();
+        staging_.Reset();
         bitmap_.Reset();
+        D3D11_TEXTURE2D_DESC read = desc;
+        read.BindFlags = 0;
+        read.Usage = D3D11_USAGE_STAGING;
+        read.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         if (FAILED(device_->CreateTexture2D(&desc, nullptr, &target_)) || FAILED(target_.As(&surface)) ||
+            FAILED(device_->CreateTexture2D(&read, nullptr, &staging_)) ||
             FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap_))) {
             target_.Reset();
+            staging_.Reset();
             bitmap_.Reset();
             return false;
         }
@@ -143,6 +195,12 @@ bool LivePreview::Draw(const std::wstring &signature, const skin::Resolved &skin
     view_.SetData(data);
     view_.SetAudio(audio);
     view_.Tick();
+    // Nothing it reads changed and nothing in it moves: the frame given last is still right.
+    const bool moving = rate_ != kFpsStill && (view_.Moving() || view_.Animating());
+    if (same && given_ && !resized && !moving && !moving_ && view_.Version() == version_) {
+        *same = true;
+        return true;
+    }
     ID2D1DeviceContext *dc = view_.context();
     dc->SetTarget(bitmap_.Get());
     dc->BeginDraw();
@@ -150,36 +208,92 @@ bool LivePreview::Draw(const std::wstring &signature, const skin::Resolved &skin
     const HRESULT cleared = dc->EndDraw();
     dc->SetTarget(nullptr);
     D2D1_RECT_F reach{};
-    if (FAILED(cleared) || !view_.Draw(bitmap_.Get(), width, height, 0) || !view_.Reach(0, &reach)) return false;
-
-    // Only the part the skin can touch is read back.
-    const LONG left = std::clamp((LONG)std::floor(reach.left), 0L, (LONG)width);
-    const LONG top = std::clamp((LONG)std::floor(reach.top), 0L, (LONG)height);
-    const LONG right = std::clamp((LONG)std::ceil(reach.right), left, (LONG)width);
-    const LONG bottom = std::clamp((LONG)std::ceil(reach.bottom), top, (LONG)height);
-    if (right - left < 1 || bottom - top < 1) return false;
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = (UINT)(right - left);
-    desc.Height = (UINT)(bottom - top);
-    desc.MipLevels = desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_STAGING;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> staging;
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &staging))) return false;
+    if (FAILED(cleared) || !view_.Draw(bitmap_.Get(), width, height, 0)) return false;
+    // Drawing moves it on: whether it still moves, and what it shows, are as of this frame.
+    moving_ = rate_ != kFpsStill && (view_.Moving() || view_.Animating());
+    version_ = view_.Version();
+    glasses_ = view_.Glasses(0);
+    const bool known = given_;
+    given_ = false;
+    // Only the part the skin can touch is read back; none at all when it draws nothing just now (a
+    // panel its condition hides), which is a frame like any other: an empty one.
+    LONG left = 0, top = 0, right = 0, bottom = 0;
+    if (view_.Reach(0, &reach)) {
+        left = std::clamp((LONG)std::floor(reach.left), 0L, (LONG)width);
+        top = std::clamp((LONG)std::floor(reach.top), 0L, (LONG)height);
+        right = std::clamp((LONG)std::ceil(reach.right), left, (LONG)width);
+        bottom = std::clamp((LONG)std::ceil(reach.bottom), top, (LONG)height);
+    }
+    if (right - left < 1 || bottom - top < 1) {
+        *out = Picture{};
+        *where = RECT{};
+        last_ = Picture{};
+        lastWhere_ = RECT{};
+        given_ = true;
+        return true;
+    }
     const D3D11_BOX box{(UINT)left, (UINT)top, 0, (UINT)right, (UINT)bottom, 1};
-    context_->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, target_.Get(), 0, &box);
+    context_->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, target_.Get(), 0, &box);
     D3D11_MAPPED_SUBRESOURCE map{};
-    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-    out->width = desc.Width;
-    out->height = desc.Height;
-    out->bgra.resize((size_t)out->width * out->height * 4);
-    for (UINT y = 0; y < out->height; ++y)
-        memcpy(out->bgra.data() + (size_t)y * out->width * 4, (const uint8_t *)map.pData + (size_t)y * map.RowPitch,
-               (size_t)out->width * 4);
-    context_->Unmap(staging.Get(), 0);
-    *where = RECT{left, top, right, bottom};
+    if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+    Picture frame;
+    frame.width = (UINT)(right - left);
+    frame.height = (UINT)(bottom - top);
+    frame.bgra.resize((size_t)frame.width * frame.height * 4);
+    for (UINT y = 0; y < frame.height; ++y)
+        memcpy(frame.bgra.data() + (size_t)y * frame.width * 4, (const uint8_t *)map.pData + (size_t)y * map.RowPitch,
+               (size_t)frame.width * 4);
+    context_->Unmap(staging_.Get(), 0);
+    const RECT at{left, top, right, bottom};
+
+    // Told apart from the frame given last, where it is where that was: the rows that differ, and
+    // in them the columns. A panel that moves only in a corner (a blinking dot in a large viewfinder,
+    // the label of a record) then costs the page only that corner.
+    if (known && (same || patch) && EqualRect(&at, &lastWhere_) && last_.width == frame.width && last_.height == frame.height) {
+        const size_t row = (size_t)frame.width * 4;
+        LONG y0 = -1, y1 = -1;
+        for (LONG y = 0; y < (LONG)frame.height; ++y)
+            if (memcmp(frame.bgra.data() + y * row, last_.bgra.data() + y * row, row) != 0) {
+                if (y0 < 0) y0 = y;
+                y1 = y + 1;
+            }
+        if (y0 < 0 && same) {
+            // Moving, but drawn the same as before (a record's plain label turning): nothing to give.
+            given_ = true;
+            *same = true;
+            return true;
+        }
+        if (y0 >= 0 && patch) {
+            LONG x0 = (LONG)frame.width, x1 = 0;
+            for (LONG y = y0; y < y1; ++y) {
+                const uint32_t *a = reinterpret_cast<const uint32_t *>(frame.bgra.data() + y * row);
+                const uint32_t *b = reinterpret_cast<const uint32_t *>(last_.bgra.data() + y * row);
+                LONG l = 0, r = (LONG)frame.width;
+                while (l < r && a[l] == b[l]) ++l;
+                while (r > l && a[r - 1] == b[r - 1]) --r;
+                if (l < r) x0 = std::min(x0, l), x1 = std::max(x1, r);
+            }
+            // Only where the part is well short of the whole: past that, the whole is as cheap.
+            if ((uint64_t)(x1 - x0) * (y1 - y0) * 5 <= (uint64_t)frame.width * frame.height * 3) {
+                out->width = (UINT)(x1 - x0);
+                out->height = (UINT)(y1 - y0);
+                out->bgra.resize((size_t)out->width * out->height * 4);
+                for (LONG y = y0; y < y1; ++y)
+                    memcpy(out->bgra.data() + (size_t)(y - y0) * out->width * 4, frame.bgra.data() + y * row + (size_t)x0 * 4,
+                           (size_t)out->width * 4);
+                *patch = RECT{x0, y0, x1, y1};
+                *where = at;
+                last_ = std::move(frame);
+                given_ = true;
+                return true;
+            }
+        }
+    }
+    *out = frame;
+    *where = at;
+    last_ = std::move(frame);
+    lastWhere_ = at;
+    given_ = true;
     return true;
 }
 

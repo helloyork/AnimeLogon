@@ -2,12 +2,12 @@
 // The rotation's bar stays at the foot of the window, under the page that scrolls.
 // The favourites come first, as they were when the page was entered: marking a theme there does not
 // move its card from under the pointer.
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Add16Regular, Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
-import { SceneFrames, WallpaperVideo } from '../media';
-import { layerUrl, send, thumbUrl } from '../native';
+import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
 import { LayerPicture } from '../glass';
 import { motion } from '../preview';
 import {
@@ -163,18 +163,47 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
   );
 }
 
+// The panels of a theme that move (moving/<theme>.json: a spectrum, or a CSS animation and the like),
+// once known, while `on`; none otherwise. Asked again as the theme or the minute changes.
+function useMovingPanels(id: string, revision: number, tick: number, width: number, on: boolean) {
+  const [panels, setPanels] = useState<string[]>([]);
+  useEffect(() => {
+    if (!on) return setPanels([]);
+    let alive = true;
+    fetch(`${ORIGIN}moving/${id}.json?w=${width}&r=${revision}.${tick}`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then((m: { panels?: string[] }) => {
+        if (alive) setPanels(old => (JSON.stringify(old) === JSON.stringify(m.panels ?? []) ? old : m.panels ?? []));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [id, revision, tick, width, on]);
+  return panels;
+}
+
 // What the shown picture is made of: the still, then over it the wallpaper playing and the
-// components drawn alone, when the wallpaper moves and motion is wanted.
-export function ThemePicture({ t, width, playing }: { t: ThemeEntry; width: number; playing: boolean }) {
+// components drawn alone, when the wallpaper moves and motion is wanted. `framed` (the theme in use,
+// large): where motion is wanted, the panels that move are left out of those pictures and drawn from
+// frames over them, as the theme page and the lock screen draw them.
+export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
   const play = playing && motion() && moving(t);
+  const panels = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
+  const without = panels.length ? '&moving=1' : '';
+  // Not drawn while the lock-screen preview covers the page.
+  const shown = panels.length > 0 && !s.lock;
   return (
     <>
-      <img src={thumbUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />
+      <img src={thumbUrl(t.id, t.revision, width, s.tick) + without} alt="" draggable={false} />
       {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && <SceneFrames theme={t.id} width={width} moving />}
       {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
-      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick)} />}
+      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
+      {shown && (
+        <div className="live-panels" aria-hidden="true">
+          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} />)}
+        </div>
+      )}
     </>
   );
 }
@@ -189,7 +218,7 @@ function Current() {
   return (
     <section className="hero" aria-label={tr('library.current')}>
       <div className="shot" style={shapeVars(t.id)}>
-        <ThemePicture t={t} width={1280} playing />
+        <ThemePicture t={t} width={1280} playing framed />
       </div>
       <div className="info">
         <span className="t-cap3">{tr(rotating ? 'library.current_rotating' : 'library.current')}</span>

@@ -1683,6 +1683,12 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.script = &script_;
     skin::Resolved drawn = instance_->Render(moment, &read_);
     ++evaluations_;
+    if (part_ > 0) {
+        // One panel of the markup alone (SetPart): the rest are not there to draw, move or carry.
+        drawn.panels.erase(std::remove_if(drawn.panels.begin(), drawn.panels.end(),
+                                          [&](const skin::Panel &p) { return p.part != part_; }),
+                           drawn.panels.end());
+    }
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
     for (const skin::Sound &sound : drawn.sounds) {

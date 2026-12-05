@@ -197,6 +197,16 @@ public:
     // easing or coming in: for a picture of one moment whose time or data were set after the
     // component was (SkinPreview).
     void Restart();
+    // Keeps only the panels of a format 2 component that come from its markup's <panel> numbered
+    // `part` (skin::Panel::part, from 1) in what each evaluation gives it: those alone are drawn,
+    // move and count as moving, as if the markup held no other. 0, as it starts, keeps them all.
+    // For a preview that draws one panel of a component apart from the rest of it (the settings
+    // app's moving panels, LivePreview). Before Set.
+    void SetPart(int part) { part_ = part; }
+    // A count that goes up whenever what it draws changes other than by its own motion: a new
+    // evaluation that changed it, another skin, other words or data. Its motion is Animating's and
+    // Moving's (previews that draw again only on a change, tests).
+    unsigned Version() const { return version_; }
 
     // Reads the time; returns true when the words changed. `utc` is the same moment as UTC
     // FILETIME ticks, for playback positions; 0 reads the clock.
@@ -739,6 +749,7 @@ private:
     // Panel, line, text: the words, or for a bar its fraction; empty where nothing is drawn.
     std::vector<std::vector<std::vector<std::wstring>>> words_;
     unsigned version_ = 0;
+    int part_ = 0;  // SetPart
     float entrance_ = -1.0f;
     SYSTEMTIME shown_{};
     uint64_t utcShown_ = 0;
