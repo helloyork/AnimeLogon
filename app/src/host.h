@@ -432,9 +432,10 @@ private:
     // previews' moving panels and live components keep to follows it, as on the logon screen.
     bool onBattery_ = false, energySaver_ = false;
     // The previews' sound giving way to other programs' (settings.ini video_audio_yield): the
-    // lock-screen preview's music, playing while `lockMusic_`, is told as it changes (`told`).
+    // lock-screen preview's music plays while `lockMusic_`; whether any preview's sound gives way now
+    // is told to the page as it changes (`previewYields_`).
     PreviewYield previewYield_;
-    bool lockMusic_ = false, lockMusicYields_ = false;
+    bool lockMusic_ = false, previewYields_ = false;
     std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
     std::vector<std::wstring> previewMoving_;
     std::vector<animelogon::MonitorInfo> monitors_;

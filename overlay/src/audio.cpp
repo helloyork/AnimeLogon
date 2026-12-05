@@ -33,11 +33,12 @@ constexpr DWORD kFrameBytes = 4;
 constexpr DWORD kBufferBytes = kRate * kFrameBytes / 4;  // a quarter of a second
 constexpr int kBuffers = 3;
 // A web wallpaper's sound comes as the screen's ticks take it: in buffers of what came, up to a tenth
-// of a second each, with up to kStreamBuffers queued. After the queue has run dry it waits for a
-// twentieth of a second's worth, so that a late tick does not chop it into bursts.
+// of a second each, with up to kStreamBuffers queued. After the queue has run dry -- and before the
+// first buffer -- it waits for a tenth of a second's worth: Chromium hands the sound over in bursts,
+// up to 80 ms apart while the page starts, and a late tick or burst must not chop it into crackles.
 constexpr size_t kStreamFrames = kRate / 10;
 constexpr int kStreamBuffers = 16;
-constexpr size_t kStreamCushion = kRate / 20;
+constexpr size_t kStreamCushion = kRate / 10;
 // The most of it queued and waiting at once: how far its sound may fall behind the page.
 constexpr size_t kStreamLatency = kRate * 3 / 10;
 constexpr size_t kStreamHistory = 16384;  // what Recent can look back on, in frames

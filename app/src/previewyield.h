@@ -29,6 +29,8 @@ public:
     float Level();
     // Whether they give way now.
     bool Yielding();
+    // Whether a preview has played sound, or would have, within the last `ms` (Want).
+    bool Wanted(ULONGLONG ms) const { return shared_ && GetTickCount64() - wanted_ < ms; }
     // Stops watching once nothing has wanted it for kIdleMs; from a timer.
     void Idle();
 

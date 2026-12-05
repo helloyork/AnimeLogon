@@ -27,15 +27,20 @@ interface Answer { wake: boolean; took: boolean; theme: string }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
-  if (m.type === 'yield') yielding.forEach(f => f(m.on));
+  if (m.type === 'yield') {
+    yieldingNow = m.on;
+    yielding.forEach(f => f(m.on));
+  }
   if (m.type === 'musicNext') drawnMusic.get(m.theme)?.(m.file);
   if (m.type !== 'lockInput') return;
   answers.get(m.seq)?.(m);
   answers.delete(m.seq);
 });
-// Whoever plays the preview's music, told when it gives way to another program's sound and when it
-// comes back (host.cpp, previewyield.h), as the logon screen's music does.
+// Whoever plays the preview's music, or says why the preview is silent, told when its sound -- the
+// music, a web wallpaper's page, a plugin's program -- gives way to another program's sound and when
+// it comes back (host.cpp, previewyield.h), as the logon screen's sound does.
 const yielding = new Set<(on: boolean) => void>();
+let yieldingNow = false;
 // Whoever plays a theme's music files one after another, told each next one as the program draws it
 // (host.cpp NextPreviewMusic), by theme.
 const drawnMusic = new Map<string, (file: string) => void>();
@@ -422,6 +427,13 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   }, [plugin, woke, handed]);
   const leaves = woke && (!plugin || handed);
   const [sound, setSound] = useState(soundChosen ?? !!s.lib?.settings.audio.enabled);
+  // Silent for now while another program makes sound (settings: Mute while other audio plays): said
+  // beside the sound switch, so that the preview does not look as if it had no sound at all.
+  const [givesWay, setGivesWay] = useState(yieldingNow);
+  useEffect(() => {
+    yielding.add(setGivesWay);
+    return () => { yielding.delete(setGivesWay); };
+  }, []);
   // The theme's music, as the logon screen plays it: a music file that loops, music files one after
   // another, each next one drawn by the program ("draw:<file>,<file>..."), or a video wallpaper's sound
   // track (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
@@ -683,6 +695,9 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       <div className="lock-actions">
         {/* Turning it on or off starts the program, or the page, again: a plugin's program can only be
             asked for it at its start. */}
+        {(hears || !!music) && sound && givesWay && (
+          <span className="lock-yield" title={tr('lock.sound.yielding.detail')}>{tr('lock.sound.yielding')}</span>
+        )}
         {(hears || !!music) && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
             onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>
