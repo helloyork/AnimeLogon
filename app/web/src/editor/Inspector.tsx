@@ -174,11 +174,16 @@ const describe = (i: Instance) =>
 // The list names each component; it says more only of one whose file is missing.
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
-// A scene's settings under the headings of its own groups, leaving out those another setting hides
-// and those of a group that is a page of its own (sceneMenus). A web wallpaper's notes are words
-// among them, with nothing to set. Switches with a picture (a plugin's rooms) next to each other are
-// one grid of tiles, ticked while on, as pictures are chosen elsewhere (dialogs.css .pick).
-function sceneFields(settings: Setting[]) {
+// A scene's settings under the headings of its own groups, leaving out those of a group that is a
+// page of its own (sceneMenus).
+const sceneFields = (settings: Setting[]) => wallpaperFields(settings.filter(st => !st.menu), true);
+
+// A scene's or a plugin's settings in their order, leaving out those another setting hides. A web
+// wallpaper's notes are words among them, with nothing to set. Switches with a picture (a plugin's
+// rooms) next to each other are one grid of tiles, ticked while on, as pictures are chosen elsewhere
+// (dialogs.css .pick), on the theme page and on a page of its own alike. With `headings` each group's name stands above its
+// settings; a page of its own is one group, named in its crumbs, so it has none.
+function wallpaperFields(settings: Setting[], headings: boolean) {
   const out: ReactNode[] = [];
   let group = '';
   let tiles: Setting[] = [];
@@ -188,11 +193,11 @@ function sceneFields(settings: Setting[]) {
     tiles = [];
   };
   for (const st of settings) {
-    if (st.shown === false || st.menu) continue;
+    if (st.shown === false) continue;
     if ((st.group ?? '') !== group) {
       flush();
       group = st.group ?? '';
-      if (group) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
+      if (group && headings) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
     }
     if (st.kind === 'toggle' && st.image) {
       tiles.push(st);
@@ -246,11 +251,7 @@ function SceneMenuView({ first }: { first: string }) {
         <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
       </div>
       <Section value="look" title={tr('inspector.look')} sections={sections}>
-        <div className="props">
-          {menu.settings.filter(st => st.shown !== false).map(st => (
-            <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />
-          ))}
-        </div>
+        <div className="props">{wallpaperFields(menu.settings, false)}</div>
       </Section>
       <div className="ifoot">
         <Button size="sm" disabled={!menu.settings.some(st => st.modified)} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: menu.label })}</Button>
