@@ -470,22 +470,6 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
               icon={playing === 'video' ? <Stop16Regular /> : <Play16Regular />} onClick={() => listen('video')} />
           )}
         </Prop>
-        {m.source === 'file' && (
-          <div className="list">
-            {m.tracks.map(x => (
-              <div key={x.file} className="item sound">
-                <ListenBox label={tr(playing === x.file ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
-                  playing={playing === x.file} onClick={() => listen(x.file)} />
-                <span className="tx">
-                  <span className="ellipsis">{x.label}</span>
-                  <small className="ellipsis">{x.seconds > 0 ? duration(x.seconds) : ''}</small>
-                </span>
-                <IconButton size="sm" label={tr('inspector.music.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.file)} />
-              </div>
-            ))}
-          </div>
-        )}
-        {files.length > 1 && <div className="pmore inote">{tr('inspector.music.shuffle')}</div>}
         {pageSound && <div className="pmore inote">{tr('inspector.music.page.listen')}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
@@ -500,6 +484,23 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
             onReset={() => edit('musicCrossfade', { value: m.ownCrossfade })} />
         )}
       </div>
+      {/* The files, across the card as a greeting's sounds are, the button that adds more under them. */}
+      {m.source === 'file' && (
+        <div className="list">
+          {m.tracks.map(x => (
+            <div key={x.file} className="item sound">
+              <ListenBox label={tr(playing === x.file ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                playing={playing === x.file} onClick={() => listen(x.file)} />
+              <span className="tx">
+                <span className="ellipsis">{x.label}</span>
+                <small className="ellipsis">{x.seconds > 0 ? duration(x.seconds) : ''}</small>
+              </span>
+              <IconButton size="sm" label={tr('inspector.music.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.file)} />
+            </div>
+          ))}
+        </div>
+      )}
+      {files.length > 1 && <p className="inote">{tr('inspector.music.shuffle')}</p>}
       {m.source === 'none' && <p className="inote">{tr('inspector.music.empty')}</p>}
       <div className="adds">
         <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => send('musicImport')}>{tr('inspector.music.add')}</Button>

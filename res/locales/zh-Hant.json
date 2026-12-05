@@ -610,7 +610,7 @@
   "inspector.music.crossfade.detail": "一個音訊檔案播放到結尾時，在此時長內讓結尾淡出，同時讓下一個檔案（或它自己的開頭）淡入。為 0 時直接切換，適用於本身可以無縫循環的音樂。",
   "inspector.music.add": "新增音訊檔案…",
   "inspector.music.remove": "移除 {name}",
-  "inspector.music.shuffle": "依隨機順序播放，不會連續播放同一首。每次鎖定都接著上次的順序往下播放。",
+  "inspector.music.shuffle": "隨機播放",
   "inspector.music.choose": "選擇音訊檔案…",
   "inspector.music.empty": "未設定背景音樂。新增音訊檔案後，將在鎖定畫面播放。",
   "inspector.music.reset": "還原主題預設背景音樂",
