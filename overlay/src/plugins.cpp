@@ -291,8 +291,10 @@ bool Plugins::HasComponents() const { return tookOver_ && engine_.HasFurniture()
 
 DWORD Plugins::EnginePid() const { return engine_.Started() ? engine_.pid() : 0; }
 
-void Plugins::SetSoundLevel(float level) {
-    if (engine_.Started()) engine_.SetSoundLevel(level);
+void Plugins::SetSoundLevel(float level, float voice) {
+    if (!engine_.Started()) return;
+    engine_.SetSoundLevel(level);
+    engine_.SetVoiceLevel(voice);
 }
 
 bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Started() && !fade_; }

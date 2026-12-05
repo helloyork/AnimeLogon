@@ -87,6 +87,10 @@ public:
     // otherwise, faded to 0 while other programs make sound and back once they have stopped, as the
     // music is (video_audio_yield).
     float EngineLevel() const;
+    // How loud its voice may be, a character speaking (pluginipc.h Command::voiceLevel): as
+    // EngineLevel, but never faded for other programs' sound -- the person hears a voice over whatever
+    // else plays.
+    float EngineVoiceLevel() const;
     // The engine's process: its own sound never counts as another program's.
     void SetOwnProcess(DWORD pid);
 

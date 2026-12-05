@@ -799,9 +799,11 @@ void AudioSystem::SetDark(bool dark) {
 
 void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
 
-float AudioSystem::EngineLevel() const {
+float AudioSystem::EngineLevel() const { return EngineVoiceLevel() * engineDuck_; }
+
+float AudioSystem::EngineVoiceLevel() const {
     if (!settings_.enabled) return 0.0f;
-    return std::clamp((float)settings_.volume / 100.0f, 0.0f, 1.0f) * engineDuck_;
+    return std::clamp((float)settings_.volume / 100.0f, 0.0f, 1.0f);
 }
 
 void AudioSystem::SetOwnProcess(DWORD pid) {
