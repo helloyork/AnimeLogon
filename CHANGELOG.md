@@ -11,7 +11,7 @@ Changes merged into the develop branch for the next release.
 
 ## 1.2.0
 
-Released 2026-12-06 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)
+Released 2026-12-05 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)
 
 ### Fixed
 

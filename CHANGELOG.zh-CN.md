@@ -10,7 +10,7 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 ## 1.2.0
 
-2026-12-06 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)
+2026-12-05 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)
 
 ### 修复
 
