@@ -1371,6 +1371,28 @@ TEST(AppLibraryTakesAPluginsComponentsWithIt) {
     app::Library l(s);
     CHECK(l.MarkStandalone(bar) && l.MarkStandalone(clock));
 
+    // The component library page lists both as installed with X, by X's name, although they are on the
+    // list of those installed on their own; the battery X did not bring is not.
+    {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        int brought = 0;
+        for (const json::Value &c : v[L"components"].Items()) {
+            const std::wstring id = c[L"id"].Str();
+            if (id == bar || id == clock) {
+                ++brought;
+                CHECK(c[L"source"].Str() == L"plugin" && c[L"origin"].Str() == l.WallpaperName(kWallpaperX));
+            } else {
+                CHECK(c[L"source"].Str() != L"plugin");
+            }
+        }
+        CHECK(brought == 2 && !l.WallpaperName(kWallpaperX).empty());
+    }
+
     // Deleting T uninstalls X, which takes its top bar; the clock stays for V.
     std::vector<std::wstring> wallpapers, components;
     l.OnlyUsedBy(kThemeT, &wallpapers, &components);

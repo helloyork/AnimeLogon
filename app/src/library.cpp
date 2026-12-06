@@ -2119,6 +2119,13 @@ void Library::WriteLibrary(json::Writer &w) const {
 
     // The component library's entries: where each came from, which themes show it, and what it can
     // do beyond showing things (the same lines the confirmation before installing lists).
+    // The components installed plugins brought to the library (PluginBrought), each with its plugin:
+    // they are on the list of those installed on their own only so that deleting a theme does not
+    // take them (MarkStandalone), yet they came with the plugin, and the page says so.
+    std::map<std::wstring, std::wstring> pluginOf;
+    for (const WallpaperInfo &info : wallpapers_)
+        if (info.kind == WallpaperKind::Plugin)
+            for (const std::wstring &id : PluginBrought(info.id)) pluginOf.emplace(id, info.id);
     w.Key(L"components").BeginArray();
     for (const ComponentEntry &c : components_) {
         // Its name and what it is in the app's language: from its own tables, AnimeLogon's words else.
@@ -2129,10 +2136,17 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Key(L"rank").Int(DefaultLibraryRank(c.id));
         // A FILETIME as JavaScript's milliseconds since 1970.
         w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
-        const std::wstring by = BroughtBy(c.id);
-        const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
-        const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
-        w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        // Where it came from: built in; with a plugin, named by the plugin's name; with a theme, or
+        // with a plugin's theme, named by the theme's name; or on its own.
+        const auto plugin = c.builtIn ? pluginOf.end() : pluginOf.find(c.id);
+        if (plugin != pluginOf.end()) {
+            w.Member(L"source", L"plugin").Member(L"origin", WallpaperName(plugin->second));
+        } else {
+            const std::wstring by = BroughtBy(c.id);
+            const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
+            const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
+            w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        }
         w.Key(L"users").BeginArray();
         for (const std::wstring &t : ComponentUsers(c.id)) w.String(t);
         w.EndArray();
