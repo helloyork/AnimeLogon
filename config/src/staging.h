@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "animelogon/image.h"
+#include "animelogon/theme.h"
 
 // animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
 namespace animelogon {
@@ -31,6 +32,17 @@ struct Result {
 };
 
 using Progress = std::function<void(double)>;
+
+// Who made what is brought in and where it comes from, when that is known: for a Wallpaper Engine
+// wallpaper from the Steam Workshop, its author's name there, its title and its item id. The theme
+// staged takes them as its `author` and <credit> (theme.h), made to fit: each on one line, cut to its
+// length, and an id that is not one left out. Empty parts are left out.
+struct Origin {
+    std::wstring author;
+    animelogon::theme::Credit credit;
+};
+// `origin`, made to fit, given to `theme`.
+void Credit(const Origin &origin, animelogon::theme::Theme *theme);
 
 // Whether the importer takes scene wallpapers: .alscene files, and theme packages whose wallpaper
 // is a scene. While this is false both are turned away with a message, and the settings app's
@@ -70,10 +82,10 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 // into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp), and a theme.xml
 // that places it and the clock, named `name` (cut to a theme name's length) or, without one,
 // after the file. The clock starts with colours, a shadow and a shade chosen for what of the
-// wallpaper lies under it on the primary display (autocolor.h). Videos need COM on the calling
-// thread.
+// wallpaper lies under it on the primary display (autocolor.h). `origin` gives the theme its author
+// and credit. Videos need COM on the calling thread.
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
-             const Progress &progress, const std::wstring &name = L"");
+             const Progress &progress, const std::wstring &name = L"", const Origin &origin = {});
 
 // A video or a picture as a wallpaper alone, staged for --commit-wallpaper: normalised as Media
 // does, into dir itself, and named as Media names it.
@@ -107,6 +119,17 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
 // `has` receives whether the plugin comes with a theme at all: without one the result is not ok and
 // has no error.
 Result PluginTheme(const std::wstring &source, const std::wstring &dir, const std::wstring &title, bool *has);
+
+// The components a plugin brings to the component library (plugin.h, components/<name>.alcomp at the
+// top of its archive), for the settings app to commit with the plugin, on its first install and on
+// every update: each staged in dir\components\<name>\ as a component archive imported on its own is,
+// and each font file a <font> setting of theirs defaults to -- by the SHA-256 of a TrueType, OpenType
+// or collection file the plugin lists -- in dir\fonts\<id>\. `source` is the plugin archive, checked
+// as Plugin checks it. Nothing but those archives may be under components/. `names` receives the
+// components' names in the archive's order; `has` whether it brings any: without any the result is
+// not ok and has no error. A namespace a component declares may be the one the copy an earlier
+// version installed holds (PluginComponentId).
+Result PluginComponents(const std::wstring &source, const std::wstring &dir, std::vector<std::wstring> *names, bool *has);
 
 // A plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file, once it
 // checks in full as the elevated helper checks it again (plugin::CheckArchive): made for this

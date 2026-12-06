@@ -131,6 +131,9 @@ export interface ThemeEntry {
   id: string;
   name: string;
   author: string;
+  // Where its wallpaper comes from (common theme.h <credit>): what the work is called there and its
+  // Steam Workshop item, each empty when the theme does not say it. The person may change them.
+  credit: { name: string; workshop: string };
   builtIn: boolean;
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
@@ -147,7 +150,9 @@ export interface ThemeEntry {
   wakeSeconds: number;
   sceneStatic: boolean;
   interactive: boolean;     // a web wallpaper that takes clicks on the logon screen (theme.<id>.wallpaper_interactive)
-  music: string;            // what its lock-screen preview plays (musicUrl's `m`): a file id, "video:<wallpaper>", or ''
+  // What its lock-screen preview plays: a file id that loops, "draw:<file>,<file>..." for files played one
+  // after another, each drawn by the program (musicNext), "video:<wallpaper>", or ''
+  music: string;
   musicGain: number;        // how loud, 0..1, under the settings' volumes
   summary: string;          // the visible components, or a word saying there are none
   modifications: number;
@@ -272,6 +277,7 @@ export interface Setting {
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
+  menu?: boolean;     // a plugin's: its group is a page of its own, opened from a row
   // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
   // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
   // shows under while the option `whileOption` is chosen, and the setting whose value it takes until
@@ -432,22 +438,26 @@ export interface OpenTheme {
   music: Music;
 }
 
-// The one sound the lock screen loops while it shows the theme: the user's choice, else the theme's
-// own, else its wallpaper's audio. `chosen` and `own` are 'video', 'none' or a library file id.
+// One of the audio files a theme's music plays.
+export interface MusicTrack {
+  file: string;     // its library id
+  label: string;    // its name
+  seconds: number;
+}
+
+// What the lock screen plays while it shows the theme: the user's choice, else the theme's own, else
+// its wallpaper's audio. `chosen` and `own` are 'video', 'none' or library file ids, comma-separated.
 export interface Music {
   source: 'file' | 'video' | 'none';  // what plays
   chosen: string;
   modified: boolean;
-  file: string;         // source 'file': its id
-  label: string;        // source 'file': its name
-  seconds: number;
+  tracks: MusicTrack[];     // source 'file': what plays, in order; one loops, two or more are drawn from at random
   own: string;
-  ownLabel: string;     // the theme's own file, when it has one that is there
-  ownSeconds: number;
+  ownTracks: MusicTrack[];  // the theme's own files that are there
   volume: number;       // 0..1
   ownVolume: number;
   volumeModified: boolean;
-  crossfade: number;    // source 'file': seconds its loop crossfades over, 0 for a cut
+  crossfade: number;    // source 'file': seconds a file crossfades over into its start again or the next, 0 for a cut
   ownCrossfade: number;
   crossfadeModified: boolean;
   videoHasSound: boolean;
@@ -488,11 +498,13 @@ export interface Bound {
   bottom: number;
   // A panel's points held at a left, centre and right anchor, then at a top, middle and bottom
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
-  // line's baseline keep from being the box's edge or middle.
+  // line's baseline keep from being the box's edge or middle. Of a turned panel, the points of its
+  // frame, which turn with it (geometry.ts holdAt).
   hold?: number[];
   // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
-  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
-  // then all it covers.
+  // the degrees it is turned clockwise about the middle of that box, which is the panel as drawn (it
+  // turns about the point its anchor holds; the box is said moved to where its middle goes). Left,
+  // top, right and bottom are then all it covers.
   frame?: number[];
   rotate?: number;
 }
@@ -545,10 +557,16 @@ export type FromNative =
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)
   | ({ type: 'feed' } & Feed)
   | { type: 'feedGate'; opened: boolean }  // answers feedOpen: the page may be shown, or it stays where it was
+  // The window is closing: what fields hold that is not written yet is written, and the page answers canClose.
+  | { type: 'closing' }
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
   // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
   // component's theme.next or theme.previous shows (empty for none).
-  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string };
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string }
+  // The previews' sound gives way to another program's (`on`), or comes back (app/src/previewyield.h).
+  | { type: 'yield'; on: boolean }
+  // Answers musicNext: the next of the theme's music files for its lock-screen preview to play.
+  | { type: 'musicNext'; theme: string; file: string };
 
 // Where a component's log lines come from: its background script on a lock screen (this person's
 // own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).

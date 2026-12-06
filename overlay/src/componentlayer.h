@@ -64,16 +64,21 @@ public:
     void SetPictureLoader(StorePictures::Loader loader) { pictureFiles_.SetLoader(std::move(loader)); }
     // Where the pictures components' <picture> settings name are read from, by library id: the
     // library's files (files::LoadPicture) unless a tool says otherwise; set before Add. Add reads
-    // each once, at most kMaxChosenPictures different ones in all.
+    // each once, at most kMaxChosenPictures different ones in all; its pixels are kept only until its
+    // bitmap is made, as large as it is drawn (SharedPictures), and a larger one later reads it again.
     using ChosenLoader = std::function<bool(const std::wstring &id, animelogon::data::Picture *out, std::wstring *why)>;
     void SetChosenLoader(ChosenLoader loader) { chosenLoader_ = std::move(loader); }
     static constexpr size_t kMaxChosenPictures = 16;
+    // The bitmaps of the pictures from data the instances show (tests, measurements); null before Init.
+    const animelogon::SharedPictures *Pictures() const { return sharedPictures_.get(); }
     // The component `instance` places (its id), empty for format 1.
     std::wstring ComponentOf(size_t instance) const { return instance < components_.size() ? components_[instance] : std::wstring(); }
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
     // What the output device plays, for every instance's spectra, once a frame; whether any
-    // instance has one, and whether one is still moving.
+    // instance has one now. That is known only once an instance is evaluated -- under LimitWork, by a
+    // Tick, not by Add -- and can change at any Tick, as a spectrum its markup shows by what it reads
+    // comes and goes.
     void SetAudio(const animelogon::spectrum::Frame &frame);
     bool Listens() const;
 
@@ -123,6 +128,9 @@ public:
     // preview draws each instance apart).
     bool Reach(size_t instance, size_t slot, D2D1_RECT_F *area) const;
     bool Moving(size_t instance) const;
+    // The cap `instance` keeps to now (SetRates): settings.h kFpsDisplay, so many frames a second, or
+    // kFpsStill (the settings app's lock-screen preview asks for its frames that often).
+    int Rate(size_t instance) const;
     // The glass `instance` last drew in slot `slot` (SkinView::Glasses): drawn over nothing, as the
     // lock-screen preview draws it, the page draws it over its wallpaper.
     std::vector<animelogon::SkinView::Glass> Glasses(size_t instance, size_t slot) const;
@@ -177,12 +185,14 @@ private:
     std::map<std::wstring, std::vector<std::wstring>> secrets_;
     StorePictures pictureFiles_;
     std::map<std::wstring, std::shared_ptr<const StorePictures::Map>> storePictures_;
-    // The pictures <picture> settings name, read once each, by library id; those that could not be
+    // The pictures <picture> settings name, read once each, by library id, as the views get them:
+    // without their pixels, which sharedPictures_ took (SharedPictures::Keep); those that could not be
     // read or were past kMaxChosenPictures; whether that was logged.
     ChosenLoader chosenLoader_;
     std::map<std::wstring, animelogon::data::Picture> chosen_;
-    // The bitmaps of pictures from data, one for every view on d2d_ that shows the same pixels: 64
-    // frames of one photo hold one bitmap. A new one with each device.
+    // The bitmaps of pictures from data, one for every view on d2d_ that shows the same picture: 64
+    // frames of one photo hold one bitmap, as large as the largest of them draws it. A new one with
+    // each device.
     std::shared_ptr<animelogon::SharedPictures> sharedPictures_;
     std::set<std::wstring> unshown_;
     bool toldTooMany_ = false;

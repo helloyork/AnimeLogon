@@ -259,8 +259,12 @@ bool PipeServer::Send(uint64_t client, const std::string &body) {
 
 // --- a client's end --------------------------------------------------------------------------------
 
-PipeClient::~PipeClient() {
+PipeClient::~PipeClient() { Close(); }
+
+void PipeClient::Close() {
     if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
+    pipe_ = INVALID_HANDLE_VALUE;
+    buffer_.clear();
 }
 
 bool ServedByThisUser(HANDLE pipe) {

@@ -53,6 +53,13 @@ bool ParseNumber(const std::wstring &text, double *out) {
     return true;
 }
 
+// #RRGGBB, or #RRGGBBAA with the opacity last: what the theme page's colour field writes.
+bool IsColour(const std::wstring &text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != L'#') return false;
+    return std::all_of(text.begin() + 1, text.end(),
+                       [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'); });
+}
+
 bool ParsePositive(const std::wstring &text, long long limit, long long *out) {
     long long n = 0;
     if (!ParseInt(text, &n) || n < 0 || n > limit) return false;
@@ -255,8 +262,10 @@ private:
         if (!list.attributes.empty()) return Fail(list, L"<settings> takes no attributes");
         for (const xml::Element &e : list.children) {
             if (e.name == L"group") {
-                const std::wstring *label = e.Find(L"label");
-                if (e.attributes.size() != 1 || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"a group has only a label");
+                const std::wstring *label = e.Find(L"label"), *menu = e.Find(L"menu");
+                if (e.attributes.size() != 1u + (menu ? 1u : 0u) || !label || !IsLabel(*label, kMaxLabel))
+                    return Fail(e, L"a group has a label, and menu if it is a page of its own");
+                if (menu && *menu != L"yes" && *menu != L"no") return Fail(e, L"menu is yes or no");
                 std::map<std::wstring, Text> texts;
                 for (const xml::Element &c : e.children)
                     if (c.name == L"tr" && !Translation(c, &texts, false)) return false;
@@ -266,6 +275,7 @@ private:
                     if (c.name == L"tr") continue;
                     if (c.name == L"group") return Fail(c, L"groups do not nest");
                     if (!Setting(c, *label, labels)) return false;
+                    m_.settings.back().menu = menu && *menu == L"yes";
                 }
             } else if (!Setting(e, L"", {})) {
                 return false;
@@ -277,7 +287,8 @@ private:
     }
 
     // A setting of the plugin's, or with `part` one of that part's own (each instance has it apart):
-    // a toggle, number or choice there, without `when` or a picture, and a choice may be `unique`.
+    // a toggle, number or choice there, without `when` or a picture, and a choice may be `unique`. A
+    // colour is a setting of the plugin's only.
     bool Setting(const xml::Element &e, const std::wstring &group, const std::map<std::wstring, std::wstring> &groupTexts,
                  plugin::Part *part = nullptr) {
         plugin::Setting s;
@@ -287,9 +298,10 @@ private:
         if (e.name == L"toggle") b.kind = skin::SettingKind::Toggle;
         else if (e.name == L"number") b.kind = skin::SettingKind::Number;
         else if (e.name == L"choice") b.kind = skin::SettingKind::Choice;
+        else if (e.name == L"color") b.kind = skin::SettingKind::Color;
         else if (e.name == L"file") b.kind = skin::SettingKind::Text;
         else return Fail(e, L"unknown setting <" + e.name + L">");
-        if (part && e.name == L"file") return Fail(e, L"part " + part->id + L" holds toggles, numbers and choices");
+        if (part && (e.name == L"file" || e.name == L"color")) return Fail(e, L"part " + part->id + L" holds toggles, numbers and choices");
         const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr, *image = nullptr;
         for (const auto &[name, value] : e.attributes) {
             if (name == L"id") b.id = value;
@@ -344,6 +356,8 @@ private:
             if (b.options.empty()) return Fail(e, L"a choice needs options");
             if (!def || std::none_of(b.options.begin(), b.options.end(), [&](const skin::Option &o) { return o.value == *def; }))
                 return Fail(e, L"a choice's default is one of its options");
+        } else if (e.name == L"color") {
+            if (!def || !IsColour(*def)) return Fail(e, L"a color's default is #RRGGBB or #RRGGBBAA");
         } else {
             if (!kind || (*kind != L"audio" && *kind != L"font")) return Fail(e, L"a file's kind is audio or font");
             s.file = *kind;
@@ -357,10 +371,16 @@ private:
 
     bool Option(const xml::Element &e, plugin::Setting *s) {
         const std::wstring *value = nullptr, *label = nullptr;
+        bool shared = false;
         std::map<std::wstring, Text> texts;
         for (const auto &[name, v] : e.attributes) {
             if (name == L"value") value = &v;
             else if (name == L"label") label = &v;
+            else if (name == L"shared" && s->unique) {
+                // Its choice's `unique` is read before its options.
+                if (v != L"yes" && v != L"no") return Fail(e, L"shared is yes or no");
+                shared = v == L"yes";
+            } else if (name == L"shared") return Fail(e, L"shared is for an option of a part's unique choice");
             else return Fail(e, L"unknown attribute " + name);
         }
         if (!value || !IsLabel(*value, 64) || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"an option has a value and a label");
@@ -370,16 +390,17 @@ private:
             if (c.name != L"tr" || !Translation(c, &texts, false)) return error_.empty() ? Fail(c, L"an option holds only <tr>") : false;
         if (s->base.options.size() >= skin::kMaxOptions) return Fail(e, L"too many options");
         s->base.options.push_back({*value, *label});
+        if (shared) s->shared.insert(*value);
         for (const auto &[lang, t] : texts) s->options[lang][*value] = t.label;
         return true;
     }
 
-    // "$id", "!$id" or "$id=value", naming another toggle or choice.
+    // "$id", "!$id", "$id=value" or "!$id=value", naming another toggle or choice.
     bool When(const plugin::Setting &s) {
         std::wstring w = s.when;
         const bool negated = !w.empty() && w[0] == L'!';
         if (negated) w.erase(0, 1);
-        if (w.size() < 2 || w[0] != L'$') return FailText(L"setting " + s.base.id + L": when is $id, !$id or $id=value");
+        if (w.size() < 2 || w[0] != L'$') return FailText(L"setting " + s.base.id + L": when is $id, !$id, $id=value or !$id=value");
         const size_t eq = w.find(L'=');
         const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
         const plugin::Setting *other = m_.FindSetting(id);
@@ -388,7 +409,7 @@ private:
             return FailText(L"setting " + s.base.id + L": when must name another toggle or choice");
         if (eq != std::wstring::npos) {
             const std::wstring value = w.substr(eq + 1);
-            if (negated || std::none_of(other->base.options.begin(), other->base.options.end(),
+            if (std::none_of(other->base.options.begin(), other->base.options.end(),
                                         [&](const skin::Option &o) { return o.value == value; }))
                 return FailText(L"setting " + s.base.id + L": when compares with a value of " + id);
         }
@@ -630,8 +651,9 @@ std::vector<Instance> Instances(const Manifest &m, const std::map<std::wstring, 
                 const auto it = theme.find(id + L"." + s.base.id);
                 std::wstring v = it != theme.end() && Accepts(s, it->second) ? it->second : L"";
                 if (s.unique) {
-                    // Held by an instance of this part before this one.
+                    // Held by an instance of this part before this one; a shared option never is.
                     const auto taken = [&](const std::wstring &x) {
+                        if (s.shared.count(x)) return false;
                         for (size_t j = first; j < out.size(); ++j)
                             if (out[j].values.at(s.base.id) == x) return true;
                         return false;
@@ -675,7 +697,8 @@ bool NextInstance(const Manifest &m, const std::map<std::wstring, std::wstring> 
         if (!s.unique) continue;
         std::wstring free;
         for (const skin::Option &o : s.base.options)
-            if (free.empty() && std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->values.at(s.base.id) == o.value; }))
+            if (free.empty() && (s.shared.count(o.value) ||
+                                 std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->values.at(s.base.id) == o.value; })))
                 free = o.value;
         if (free.empty()) return false;
         start[s.base.id] = free;
@@ -822,6 +845,8 @@ bool Accepts(const Setting &s, const std::wstring &value) {
         double v = 0;
         return ParseNumber(value, &v) && v >= s.base.min && v <= s.base.max;
     }
+    case skin::SettingKind::Color:
+        return IsColour(value);
     default:
         return false;
     }
@@ -847,17 +872,23 @@ std::wstring ValueOf(const Manifest &m, const std::map<std::wstring, std::wstrin
 }
 
 bool Shown(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Setting &s) {
-    if (s.when.empty()) return true;
-    std::wstring w = s.when;
-    const bool negated = w[0] == L'!';
-    if (negated) w.erase(0, 1);
-    if (w.size() < 2 || w[0] != L'$') return true;
-    const size_t eq = w.find(L'=');
-    const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
-    const std::wstring value = ValueOf(m, theme, id);
-    // As a scene reads its own (scenegraph.h): "$id" holds while that value is "on".
-    const bool holds = eq == std::wstring::npos ? value == L"on" : value == w.substr(eq + 1);
-    return negated ? !holds : holds;
+    // Along the settings each names in turn: a setting another hides hides those that follow it. As
+    // many steps as there are settings, so names that go round in a ring end.
+    const Setting *at = &s;
+    for (size_t step = 0; at && !at->when.empty() && step <= m.settings.size(); ++step) {
+        std::wstring w = at->when;
+        const bool negated = w[0] == L'!';
+        if (negated) w.erase(0, 1);
+        if (w.size() < 2 || w[0] != L'$') return true;
+        const size_t eq = w.find(L'=');
+        const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
+        const std::wstring value = ValueOf(m, theme, id);
+        // As a scene reads its own (scenegraph.h): "$id" holds while that value is "on".
+        const bool holds = eq == std::wstring::npos ? value == L"on" : value == w.substr(eq + 1);
+        if (negated == holds) return false;
+        at = m.FindSetting(id);
+    }
+    return true;
 }
 
 Text TextOf(const Setting &s, std::wstring_view language) {
@@ -982,8 +1013,24 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why) {
     return true;
 }
 
-bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
+bool EndProcessesIn(const std::wstring &dir, DWORD waitMs, int *ended) {
+    if (ended) *ended = 0;
+    if (dir.empty()) return true;
     const std::wstring prefix = dir + L"\\";
+    // A program a plugin started runs as SYSTEM, whose processes an elevated administrator opens to
+    // end only with this privilege; SYSTEM itself needs none. Turned on for this process from here on,
+    // as the elevated helper and the uninstaller end only programs of their own library with it.
+    {
+        HANDLE token = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+            TOKEN_PRIVILEGES tp{};
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if (LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid))
+                AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr);
+            CloseHandle(token);
+        }
+    }
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     std::vector<HANDLE> ending;
@@ -1013,6 +1060,7 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
     for (HANDLE h : ending) {
         const ULONGLONG now = GetTickCount64();
         if (WaitForSingleObject(h, now < until ? (DWORD)(until - now) : 0) != WAIT_OBJECT_0) ok = false;
+        else if (ended) ++*ended;
         CloseHandle(h);
     }
     return ok;

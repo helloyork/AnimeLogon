@@ -166,6 +166,15 @@ constexpr size_t kMaxSource = 4096;  // characters
 constexpr size_t kMaxNodes = 1024;
 constexpr int kMaxDepth = 64;        // nesting
 
+// The functions an expression may call by name (math.floor, round, t, Time.at ...), each with the
+// fewest and most arguments it takes (most -1: any number). For an editor: the parser's language
+// server completes and describes them.
+struct FunctionInfo {
+    std::wstring name;
+    int min = 0, max = 0;
+};
+std::vector<FunctionInfo> Functions();
+
 // Reads `source` as one expression. On failure `error` says what, at which character.
 bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error);
 

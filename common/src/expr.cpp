@@ -1192,4 +1192,10 @@ bool Arguments(const Expression &expression, const Scope &scope, std::vector<Val
     return !b->exhausted;
 }
 
+std::vector<FunctionInfo> Functions() {
+    std::vector<FunctionInfo> out;
+    for (const BuiltinInfo &info : kBuiltins) out.push_back({info.name, info.min, info.max});
+    return out;
+}
+
 }  // namespace animelogon::expr

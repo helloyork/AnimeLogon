@@ -11,6 +11,8 @@
 //
 // Versions:
 //   1  hello, check, pack, builtin, schema, reference, templates and template, with --json.
+//      Added since, without a new version: plugins in check and pack, files, and formats.plugin in
+//      hello's answer, which says whether a parser reads plugins at all.
 #pragma once
 
 namespace animelogon::alcprotocol {

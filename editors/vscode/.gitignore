@@ -1,0 +1,7 @@
+# What npm installs and what building and packaging the extension make.
+node_modules/
+out/
+*.vsix
+# Copied in from the repository's root when the extension is packaged (scripts/prepare-package.mjs).
+LICENSE
+icon.png

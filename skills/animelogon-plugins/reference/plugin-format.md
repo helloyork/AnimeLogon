@@ -49,8 +49,8 @@ An `.alplugin` is a zip file of stored (uncompressed) entries:
   they are installed so that the signed-in user may run them too, for the settings app's preview;
   every other file is only read.
 
-Build the archive with `plugin_check --pack <folder> <out.alplugin>` (a developer tool in a build
-from source). Windows' `tar` also makes one: run
+Build the archive with `alc pack` in the plugin folder (or `parser pack <folder> <out.alplugin>`,
+the installed AnimeLogon's parser). Windows' `tar` also makes one: run
 `tar -c --format zip --options zip:compression=store -f out.alplugin plugin.xml engine assets ...`
 from the plugin folder, naming the files and folders at the top.
 
@@ -101,7 +101,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `<settings>` | Optional, once. What the theme page offers; below. |
 | `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
 | `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
-| `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `plugin_check --files <folder>` prints it. |
+| `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `alc files <folder>` prints it. |
 
 ## Settings
 
@@ -123,6 +123,10 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
     <option value="clear" label="Clear"/>
     <option value="rain" label="Rain"><tr lang="zh-Hans" label="雨"/></option>
   </choice>
+  <group label="Caption" menu="yes">
+    <color id="caption-ink" label="Colour" default="#FFFFFFF5" when="$voice"/>
+    <number id="caption-glow" label="Glow" min="0" max="1" step="0.05" default="0.5" when="!$weather=rain"/>
+  </group>
   <file id="music" kind="audio" label="Background music" when="!$voice"/>
   <file id="caption-font" kind="font" label="Caption font" when="$weather=rain"/>
 </settings>
@@ -130,17 +134,19 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
 
 | Element | Attributes | Value |
 |---|---|---|
-| `<group label>` | `label` 1–48 characters | A heading over the settings in it. Groups do not nest; a group holds settings and `<tr>`. |
+| `<group label menu?>` | `label` 1–48 characters; `menu` `yes` or `no` | A heading over the settings in it. Groups do not nest; a group holds settings and `<tr>`. With `menu="yes"` the group is a page of its own: the theme page shows a row with its label that opens a page of just its settings, as a component's backdrop opens, and lists the row while any setting in it is shown. `menu` is new after AnimeLogon 1.1.0, which refuses a plugin that has one. |
 | `<toggle id label detail? default when? image?>` | `default` `on` or `off`; `image` a listed PNG or JPEG | `on` or `off`. With `image`, the theme page shows it as a tile with that picture, ticked while on, and toggles with pictures next to each other as one grid: for a choice of rooms, say. |
 | `<number id label detail? min max step? default when?>` | `min` < `max`; `step` > 0; `min` ≤ `default` ≤ `max` | A decimal number from `min` to `max`. |
 | `<choice id label detail? default when?>` | holds `<option value label/>`, 1–32 of them; `default` one of their values | One of the options' `value`s (1–64 printable characters, each once). |
+| `<color id label detail? default when?>` | `default` `#RRGGBB` or `#RRGGBBAA` | `#RRGGBB`, or `#RRGGBBAA` with the opacity last (`00` clear, `FF` opaque), in hexadecimal digits of either case. The theme page shows a colour field with an opacity slider. New after AnimeLogon 1.1.0, which refuses a plugin that has one. |
 | `<file id kind label detail? when?>` | `kind` `audio` or `font`; no `default` | A file the person chooses in the settings app, or nothing, which leaves the plugin its own. |
 
-- At most 32 settings. `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
+- At most 128 settings (32 up to AnimeLogon 1.1.0). `id` is 1–32 of `a`–`z`, `0`–`9` and `-`, each once. `label` is 1–48
   printable characters, `detail` up to 120.
 - `when` shows a setting only while another holds: `$id` (that toggle is on), `!$id` (it is off),
-  `$id=value` (that choice, or toggle, has that value). It names another toggle or choice, not a
-  file setting.
+  `$id=value` (that choice, or toggle, has that value), `!$id=value` (it has another; new after
+  AnimeLogon 1.1.0). It names another toggle or choice, not a colour or file setting. A setting
+  whose `when` names a setting that is not shown is not shown either.
 - `<tr lang label detail?/>`, once per language, inside a group, a setting or an option, gives its
   text in another language (`detail` only in a setting). Without one, the text as written is shown.
 - A file setting: the person picks an audio or font file. AnimeLogon converts audio to 48 kHz
@@ -187,7 +193,10 @@ engine places it as it would by itself.
   apart, shown in its panel; no id `part`, `anchor`, `offset-x`, `offset-y` or `size`. A choice with
   `unique="yes"` is held by no two instances of the part: the first takes its `default`, one added
   takes the first value no other holds, and choosing a value another holds gives that one this one's
-  value in exchange. The engine receives each instance's settings in `Command::values` as
+  value in exchange. An option of such a choice may say `shared="yes"` (new after AnimeLogon 1.1.0,
+  which refuses it): any number of instances hold it at once, it counts as held by none, and choosing
+  it swaps nothing -- an "Automatic" beside the characters by name, which the engine resolves. The
+  engine receives each instance's settings in `Command::values` as
   `<instance>.<setting id>=<value>` ([engine.md](engine.md#values)).
 - Where an instance goes is not one of its settings: it does not come in `Command::values`, and a
   change to it does not make a new still. A theme keeps it as four values beside the plugin's
@@ -237,8 +246,39 @@ theme/components/date.xml
   carries for its engine. On install, AnimeLogon keeps that font in its library, where it stays as
   any imported font does.
 - If the theme does not read, the plugin is still installed, with the theme it would have had
-  without one (the clock), and the settings app's log says why. `plugin_check` stages the theme as
+  without one (the clock), and the settings app's log says why. `alc check` stages the theme as
   installing the plugin does, and refuses the plugin with the reason.
+
+## Components it brings to the library
+
+A plugin may bring components of its own to the component library, where the person adds them to
+any theme as they would a component they imported. They are not placed anywhere: the theme the
+plugin comes with is as `theme/` says, without them.
+
+```text
+components/topbar.alcomp              each component it brings
+```
+
+- Each is `components/<name>.alcomp` at the top of the archive, packed by `alc pack` (which writes
+  the `manifest.json` the import requires); `<name>` follows a theme package's component names. At
+  most 32, and nothing else under `components/`. They are listed in `<files>` like every other file.
+- A `<font>` setting whose `default` is the SHA-256 of a `.ttf`, `.otf` or `.ttc` file the plugin
+  lists names that file: AnimeLogon keeps that font in its library, where it stays as any imported
+  font does, and the component draws in it until the person chooses another. A default naming a
+  font the plugin does not carry is used if the library has that font, and the default font
+  otherwise.
+- They are installed with the plugin, and again with every update: an update replaces the copy an
+  earlier version installed, so a theme that uses one goes on using it, with its place and values
+  (values the new version no longer takes are dropped, and what it kept in its store starts again).
+  One a newer version no longer carries stays in the library.
+- Uninstalling the plugin takes those that no theme uses out of the library. One a theme uses stays,
+  and that theme goes on showing it; delete it from the component library once no theme needs it.
+- Their capabilities are not asked about apart from the plugin's warning, which covers everything
+  the plugin installs.
+- If they do not stage, the plugin is still installed, without them, and the settings app's log
+  says why. `alc check` stages them as installing the plugin does, and refuses the plugin with the
+  reason.
+- New after AnimeLogon 1.1.0, which installs such a plugin without them.
 
 ## Installing, updating and removing
 
@@ -252,15 +292,17 @@ theme/components/date.xml
   uninstalls the plugin.
 - **Update:** install a newer version of the same `id`, from its file or with **Update from file…**
   in the plugin's menu. The warning comes again. The theme, its components, its values and its place
-  in the rotation stay as they are. The same version is left as it is, without a prompt; an older
-  one is refused.
+  in the rotation stay as they are; the components the plugin brings to the library are installed
+  again ([above](#components-it-brings-to-the-library)). The same version is left as it is,
+  without a prompt; an older one is refused.
 - **Turn off:** the switch beside the plugin in **Settings › Plug-ins** keeps its program from
   running anywhere: on the lock screen, before it and in the preview. Its theme then shows the
   still picture with its components, and wakes as any theme does.
 - **Its state:** the list shows the version, author, size, when it was installed, its theme, and
   how its program last ended on the lock screen. **View log** opens what the engine wrote to its
   log.
-- **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it.
+- **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it, and the components it
+  brought to the library that no other theme uses.
 
 On disk an installed plugin is `wallpapers\<id>\` in AnimeLogon's library (`%ProgramData%\AnimeLogon`,
 or `<drive>:\AnimeLogon\Library`): `plugin.xml`, `still.bmp`, `wallpaper.ini` (with the SHA-256 of

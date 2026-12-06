@@ -55,7 +55,8 @@ bool Middle(app::LockSession &s, float *x, float *y) {
     Picture p;
     RECT where{};
     bool same = false, moving = false;
-    if (!s.Frame(L"a", &p, &where, &same, &moving) || IsRectEmpty(&where)) return false;
+    int rate = 0;
+    if (!s.Frame(L"a", &p, &where, &same, &moving, &rate) || IsRectEmpty(&where)) return false;
     *x = (where.left + where.right) / 2.0f;
     *y = (where.top + where.bottom) / 2.0f;
     return true;
@@ -66,7 +67,8 @@ bool Changed(app::LockSession &s) {
     Picture p;
     RECT where{};
     bool same = false, moving = false;
-    return s.Frame(L"a", &p, &where, &same, &moving) && !same;
+    int rate = 0;
+    return s.Frame(L"a", &p, &where, &same, &moving, &rate) && !same;
 }
 
 using Input = app::LockSession::Input;
@@ -133,7 +135,8 @@ TEST(LockPreviewShowsWhatIsAskedOfTheMachine) {
         Picture p;
         RECT where{};
         bool same = false, moving = false;
-        CHECK(volume->Frame(L"a", &p, &where, &same, &moving));
+        int rate = 0;
+        CHECK(volume->Frame(L"a", &p, &where, &same, &moving, &rate));
         // The track is the top line; pressed near its left end, the level drops and what shows changes.
         const float y0 = where.top + (where.bottom - where.top) * 0.2f;
         const app::LockSession::Answer a = volume->Pointer(Input::Down, Device::Mouse, where.left + 4.0f, y0, 0);

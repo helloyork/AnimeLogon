@@ -67,6 +67,41 @@ bool PluginInstalled(const std::wstring &id) {
 
 }  // namespace
 
+bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
+                      const skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
+                      const std::string &room, std::wstring *path, std::wstring *why) {
+    std::wstring reason;
+    if (revision < 0) {
+        if (why) *why = L"the engine gave no revision";
+        return false;
+    }
+    std::vector<uint8_t> bytes;
+    const uint8_t *pixels = nullptr;
+    if (!bitmap::FitsLimits(width, height) || !secure::IsTrusted(out, &reason) ||
+        !secure::ReadFileBytes(out, &bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4) ||
+        !(pixels = StillPixels(bytes, width, height))) {
+        if (why) *why = L"its still is missing, not administrators-only or not a " + Format(L"%dx%d", width, height) + L" bitmap";
+        return false;
+    }
+    const std::vector<uint8_t> still = bitmap::Build(width, height, pixels, (size_t)width * height * 4);
+    const std::wstring at = PluginStillPath(theme, pluginId, version, revision, values);
+    const std::wstring dir = StillsDir();
+    DWORD e = still.empty() || at.empty() ? ERROR_INVALID_DATA : ERROR_SUCCESS;
+    if (e == ERROR_SUCCESS) e = secure::IsTrustedDirectory(dir, &reason) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
+    if (e == ERROR_SUCCESS) e = secure::WriteBytes(at, still.data(), still.size());
+    if (e == ERROR_SUCCESS) {
+        const std::string text = plugin::SerializeRoom({revision, room});
+        e = secure::WriteBytes(plugin::RoomPath(pluginId, theme), text.data(), text.size());
+    }
+    if (e != ERROR_SUCCESS) {
+        if (why) *why = Format(L"it could not be written (%lu)", e);
+        return false;
+    }
+    KeepOnlyStill(at);
+    if (path) *path = at;
+    return true;
+}
+
 PluginStills::~PluginStills() { engine_.Kill(); }
 
 void PluginStills::Shown(const plan::Plan &plan) {
@@ -148,6 +183,15 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
             continue;
         return Start({d.themeId, w, false});
     }
+    // A theme whose engine asked for its room drawn again, once that is due. One the plan does not
+    // show now keeps its turn for when it is shown again.
+    for (const plan::Display &d : plan.displays) {
+        const plan::Wallpaper &w = d.wallpaper;
+        const auto it = again_.find(d.themeId);
+        if (w.source != plan::Source::Plugin || it == again_.end() || now < it->second || !deskSince_ || disabled(w.id))
+            continue;
+        return Start({d.themeId, w, false, true});
+    }
     return false;
 }
 
@@ -156,6 +200,7 @@ bool PluginStills::Start(const Job &job) {
     plugin::Manifest m;
     std::wstring why;
     job_ = job;  // so that Fail knows what failed
+    again_.erase(job.theme);  // what this run writes says when, if ever, it is drawn again
     if (!plugin::CheckInstalled(w.pluginDir, &m, &why)) {
         Fail(L"it cannot be started: " + why);
         return false;
@@ -191,7 +236,8 @@ bool PluginStills::Start(const Job &job) {
     }
     startedAt_ = GetTickCount64();
     ALOG(L"plugin: %s prepares theme %s's next screen (%s, engine %lu)", w.id.c_str(), job.theme.c_str(),
-         job.advance ? L"another room" : L"the room queued", engine_.pid());
+         job.advance ? L"another room" : job.again ? L"the room queued, again as it asked" : L"the room queued",
+         engine_.pid());
     return true;
 }
 
@@ -204,6 +250,7 @@ bool PluginStills::Tick(bool atDesktop) {
         engine_.Kill();
         ALOG(L"plugin: %s's still for theme %s waits for the desktop", job_->wallpaper.id.c_str(), job_->theme.c_str());
         if (job_->advance) due_.emplace(job_->theme, job_->wallpaper);
+        if (job_->again) again_[job_->theme] = now;  // due again at the next desktop
         job_.reset();
         return false;
     }
@@ -225,40 +272,22 @@ bool PluginStills::Finish(DWORD code) {
     }
     const LONG revision = engine_.roomRevision();
     const std::string room = engine_.room();
-    std::wstring why;
-    if (revision < 0) {
-        Fail(L"the engine gave no revision");
-        return false;
-    }
+    std::wstring why, path;
     // The size asked for: Start checked it is one a still may have.
-    const int width = engine_.width(), height = engine_.height();
-    std::vector<uint8_t> bytes;
-    const uint8_t *pixels = nullptr;
-    if (!secure::IsTrusted(out_, &why) ||
-        !secure::ReadFileBytes(out_, &bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4) ||
-        !(pixels = StillPixels(bytes, width, height))) {
-        Fail(L"its still is missing, not administrators-only or not a " + Format(L"%dx%d", width, height) + L" bitmap");
+    if (!StorePluginStill(job.theme, w.id, w.pluginVersion, w.values, out_, engine_.width(), engine_.height(), revision,
+                          room, &path, &why)) {
+        Fail(why);
         return false;
     }
-    const std::vector<uint8_t> still = bitmap::Build(width, height, pixels, (size_t)width * height * 4);
-    const std::wstring path = PluginStillPath(job.theme, w.id, w.pluginVersion, revision, w.values);
-    const std::wstring dir = StillsDir();
-    DWORD e = still.empty() || path.empty() ? ERROR_INVALID_DATA : ERROR_SUCCESS;
-    if (e == ERROR_SUCCESS) e = secure::IsTrustedDirectory(dir, &why) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
-    if (e == ERROR_SUCCESS) e = secure::WriteBytes(path, still.data(), still.size());
-    if (e == ERROR_SUCCESS) {
-        const std::string text = plugin::SerializeRoom({revision, room});
-        e = secure::WriteBytes(plugin::RoomPath(w.id, job.theme), text.data(), text.size());
-    }
-    if (e != ERROR_SUCCESS) {
-        Fail(Format(L"it could not be written (%lu)", e));
-        return false;
-    }
-    KeepOnlyStill(path);
     DeleteFileW(out_.c_str());
     ALOG(L"plugin: %s queued room %S (revision %ld) for theme %s's next screen; its still is %s, in %llu ms", w.id.c_str(),
          room.c_str(), revision, job.theme.c_str(), path.substr(path.find_last_of(L'\\') + 1).c_str(),
          GetTickCount64() - startedAt_);
+    if (const uint32_t again = engine_.prepareAgainMs()) {
+        const uint32_t ms = (std::max)(again, pluginipc::kPrepareAgainMinMs);
+        again_[job.theme] = GetTickCount64() + ms;
+        ALOG(L"plugin: %s draws theme %s's room again in %u s", w.id.c_str(), job.theme.c_str(), ms / 1000);
+    }
     engine_.Stop(0);
     job_.reset();
     return true;
@@ -269,8 +298,8 @@ void PluginStills::Fail(const std::wstring &why) {
     if (!out_.empty()) DeleteFileW(out_.c_str());
     if (job_) {
         // Not tried again for these values and room until the overlay starts afresh; an advance is
-        // given up for this screen.
-        if (!job_->advance) failed_.insert(job_->wallpaper.ownStill);
+        // given up for this screen, and drawing again until the engine next asks for it.
+        if (!job_->advance && !job_->again) failed_.insert(job_->wallpaper.ownStill);
         ALOG(L"plugin: %s could not prepare theme %s's next screen (%s) -- the still it has stands in", job_->wallpaper.id.c_str(),
              job_->theme.c_str(), why.c_str());
     }

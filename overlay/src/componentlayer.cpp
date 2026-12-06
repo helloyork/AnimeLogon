@@ -168,7 +168,17 @@ const animelogon::data::Picture *ComponentLayer::Chosen(const std::wstring &id) 
         return nullptr;
     }
     ALOG(L"component: photo %s %dx%d from the library", shortId.c_str(), p.width, p.height);
-    return &(chosen_[id] = std::move(p));
+    // The views get it without its pixels: those go into the shared bitmaps, each made as large as the
+    // photo is drawn and then let go, and are read again only for a larger one than any made.
+    ChosenLoader loader = chosenLoader_;
+    auto reread = [loader, id, shortId](animelogon::data::Picture *out) {
+        std::wstring why;
+        const bool read = loader ? loader(id, out, &why) : animelogon::files::LoadPicture(id, out, &why);
+        if (read) ALOG(L"component: photo %s read again, to draw it larger", shortId.c_str());
+        else ALOG(L"component: photo %s cannot be read again (%s) -- drawn as large as it was", shortId.c_str(), why.c_str());
+        return read;
+    };
+    return &(chosen_[id] = sharedPictures_->Keep(std::move(p), std::move(reread)));
 }
 
 void ComponentLayer::Added(size_t view, animelogon::alc::Paused paused) {
@@ -332,6 +342,8 @@ bool ComponentLayer::Moving(size_t instance) const {
            (views_[instance]->Moving() || views_[instance]->Animating());
 }
 
+int ComponentLayer::Rate(size_t instance) const { return instance < rate_.size() ? rate_[instance] : animelogon::kFpsStill; }
+
 void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
     locked_ = locked;
     user_ = user;
@@ -401,6 +413,8 @@ bool ComponentLayer::Listens() const {
 }
 
 bool ComponentLayer::Tick() {
+    // Every display drew since the last Tick: the photos' pixels whose bitmaps those draws made go.
+    if (sharedPictures_) sharedPictures_->Settle();
     bool changed = false;
     if (!limited_) {
         for (size_t i = 0; i < views_.size(); ++i)

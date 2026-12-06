@@ -579,7 +579,7 @@ Result StagePack(const std::wstring &wallpaperDir, const webpak::Index &index, c
 }
 
 Result WebOf(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,
-             const Progress &progress, const std::wstring &named) {
+             const Progress &progress, const std::wstring &named, const Origin &origin) {
     std::wstring why;
     const DWORD attributes = GetFileAttributesW(folder.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
@@ -632,6 +632,7 @@ Result WebOf(const std::wstring &folder, bool fromWallpaperEngine, const std::ws
     // A theme of its own, with the clock coloured for the still as Media colours it for a picture.
     theme::Theme t;
     t.name = name;
+    Credit(origin, &t);
     t.wallpaper = L"wallpaper.alweb";
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
@@ -821,18 +822,18 @@ Result WebFromPackage(const package::Reader &reader, const package::Entry &entry
 }
 
 Result Web(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,
-           const Progress &progress, const std::wstring &name) {
+           const Progress &progress, const std::wstring &name, const Origin &origin) {
     if (!kTakesWeb) {
         Result r;
         r.error = i18n::Tr("web_import.unsupported");
         return r;
     }
-    return WebOf(folder, fromWallpaperEngine, dir, cancel, progress, name);
+    return WebOf(folder, fromWallpaperEngine, dir, cancel, progress, name, origin);
 }
 
 Result WebForTests(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir,
-                   const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &name) {
-    return WebOf(folder, fromWallpaperEngine, dir, cancel, progress, name);
+                   const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &name, const Origin &origin) {
+    return WebOf(folder, fromWallpaperEngine, dir, cancel, progress, name, origin);
 }
 
 }  // namespace staging

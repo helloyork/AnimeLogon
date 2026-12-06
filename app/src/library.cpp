@@ -556,38 +556,78 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
     Touched(to);
 }
 
+void Library::NamedBy(const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
+                      std::set<std::wstring> *brought) const {
+    theme::Theme own;
+    if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
+        if (t == kDefaultTheme) own = theme::Default();
+        w->insert(own.wallpaper);
+        for (const theme::Instance &i : own.components) {
+            c->insert(i.ref);
+            if (brought) brought->insert(i.ref);
+        }
+    }
+    const ThemeOverrides &o = set_.OverridesFor(t);
+    if (o.wallpaper) w->insert(*o.wallpaper);
+    for (const auto &[instance, io] : o.instances)
+        if (io.ref) c->insert(*io.ref);
+}
+
+std::vector<std::wstring> Library::PluginBrought(const std::wstring &plugin) const {
+    std::vector<std::wstring> ids;
+    const WallpaperInfo *w = IsPlugin(plugin) ? Wallpaper(plugin) : nullptr;
+    std::vector<uint8_t> xml;
+    plugin::Manifest m;
+    std::wstring why;
+    if (!w || w->pluginPath.empty() || !secure::ReadFileBytes(w->pluginPath, &xml, package::kMaxPluginManifestBytes) ||
+        !plugin::ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &why))
+        return ids;
+    const std::string prefix = plugin::kComponentsDir, suffix = ".alcomp";
+    for (const plugin::File &f : m.files) {
+        if (f.path.size() <= prefix.size() + suffix.size() || f.path.compare(0, prefix.size(), prefix) != 0 ||
+            f.path.compare(f.path.size() - suffix.size(), suffix.size(), suffix) != 0)
+            continue;
+        const std::string name = f.path.substr(prefix.size(), f.path.size() - prefix.size() - suffix.size());
+        const std::wstring id = PluginComponentId(plugin, FromUtf8(name));
+        if (std::any_of(components_.begin(), components_.end(), [&](const ComponentEntry &c) { return c.id == id; }))
+            ids.push_back(id);
+    }
+    return ids;
+}
+
 void Library::OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                          std::vector<std::wstring> *components) const {
-    // What a theme names, in theme.xml and in its overrides. `brought` gets the components its
-    // theme.xml names, which came with it.
-    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
-                       std::set<std::wstring> *brought = nullptr) {
-        theme::Theme own;
-        if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
-            if (t == kDefaultTheme) own = theme::Default();
-            w->insert(own.wallpaper);
-            for (const theme::Instance &i : own.components) {
-                c->insert(i.ref);
-                if (brought) brought->insert(i.ref);
-            }
-        }
-        const ThemeOverrides &o = set_.OverridesFor(t);
-        if (o.wallpaper) w->insert(*o.wallpaper);
-        for (const auto &[instance, io] : o.instances)
-            if (io.ref) c->insert(*io.ref);
-    };
     std::set<std::wstring> mineW, mineC, mineBrought, otherW, otherC, others;
-    refs(id, &mineW, &mineC, &mineBrought);
+    NamedBy(id, &mineW, &mineC, &mineBrought);
     for (const ThemeEntry &e : themes_) others.insert(e.id);
     for (const auto &[t, o] : set_.themeOverrides) others.insert(t);
     others.erase(id);
-    for (const std::wstring &t : others) refs(t, &otherW, &otherC);
+    for (const std::wstring &t : others) NamedBy(t, &otherW, &otherC);
     for (const std::wstring &w : mineW)
         if (IsWallpaperId(w) && !otherW.count(w)) wallpapers->push_back(w);
     // A component goes with the theme only when it came with it: its theme.xml names it and the
     // person did not install it on their own. One added from the component library stays there.
     for (const std::wstring &c : mineBrought)
         if (IsComponentId(c) && !IsBuiltInComponent(c) && !IsStandalone(c) && !otherC.count(c)) components->push_back(c);
+    // A plugin that goes -- its theme is deleted -- takes the components it brought to the library
+    // that no other theme uses; those are the library's own (MarkStandalone) only so that deleting a
+    // theme the person added one to does not take it.
+    for (const std::wstring &w : *wallpapers)
+        if (IsPlugin(w))
+            for (const std::wstring &c : PluginBrought(w))
+                if (!otherC.count(c) && std::find(components->begin(), components->end(), c) == components->end())
+                    components->push_back(c);
+}
+
+std::vector<std::wstring> Library::PluginComponentsUnused(const std::wstring &plugin) const {
+    std::set<std::wstring> w, c, all;
+    for (const ThemeEntry &e : themes_) all.insert(e.id);
+    for (const auto &[t, o] : set_.themeOverrides) all.insert(t);
+    for (const std::wstring &t : all) NamedBy(t, &w, &c);
+    std::vector<std::wstring> unused;
+    for (const std::wstring &id : PluginBrought(plugin))
+        if (!c.count(id)) unused.push_back(id);
+    return unused;
 }
 
 // --- the theme open on its page ------------------------------------------------------------
@@ -701,7 +741,7 @@ std::set<std::wstring> Library::NamedFiles() const {
     for (const auto &[id, themes] : FileUsers()) named.insert(id);
     for (const ThemeEntry &e : themes_) {
         const theme::Theme own = Own(e.id);
-        add(own.music);
+        for (const std::wstring &file : MusicFiles(own.music)) add(file);
         for (const theme::GreetingSound &s : own.greeting.sounds) add(s.ref);
     }
     for (const auto &[theme, o] : set_.themeOverrides) {
@@ -710,7 +750,8 @@ std::set<std::wstring> Library::NamedFiles() const {
         for (const auto &[key, value] : o.wallpaperValues) add(value);
         if (o.greetingSounds)
             for (const std::wstring &sound : *o.greetingSounds) add(sound);
-        if (o.music) add(*o.music);
+        if (o.music)
+            for (const std::wstring &file : MusicFiles(*o.music)) add(file);
         if (o.still) add(*o.still);
     }
     return named;
@@ -826,8 +867,8 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
             auto &values = Overrides().wallpaperValues;
             values[key] = value;
             // A unique choice another instance of the part holds goes to that one in exchange, so that
-            // no two hold it and the person can swap them in one step.
-            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique) {
+            // no two hold it and the person can swap them in one step. A shared option is no one's.
+            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique && !s->shared.count(value)) {
                 const std::wstring was = in->values.at(what);
                 for (const plugin::Instance &other : all)
                     if (other.kind == in->kind && other.id != id && other.values.at(what) == value) values[other.id + L"." + what] = was;
@@ -1479,13 +1520,27 @@ animelogon::music::Music Library::Music(const std::wstring &id) const {
 }
 
 bool Library::SetMusic(const std::wstring &ref) {
-    files::File f;
-    if (open_.empty() || !IsMusicRef(ref) || (files::IsFileId(ref) && !stores_.LoadFile(ref, &f))) return false;
+    if (open_.empty() || !IsMusicRef(ref)) return false;
+    for (const std::wstring &file : MusicFiles(ref)) {
+        files::File f;
+        if (!stores_.LoadFile(file, &f)) return false;
+    }
     Step(0);
     if (ref == Own(open_).music) Overrides().music.reset();
     else Overrides().music = ref;
     Tidy();
     return true;
+}
+
+bool Library::AddMusic(const std::vector<std::wstring> &files) {
+    if (open_.empty() || files.empty()) return false;
+    const music::Music m = Music(open_);
+    std::vector<std::wstring> list;
+    if (m.source == music::Source::File)
+        for (const music::Track &t : m.tracks) list.push_back(t.file);
+    for (const std::wstring &file : files)
+        if (std::find(list.begin(), list.end(), file) == list.end() && list.size() < kMusicTracksMax) list.push_back(file);
+    return SetMusic(MusicRefOf(list));
 }
 
 bool Library::SetMusicVolume(float volume, int gesture) {
@@ -2011,6 +2066,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.BeginObject();
         // A built-in theme's name is AnimeLogon's own, so it is shown in the language; a person's is theirs.
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
+        // Where its wallpaper comes from, as theme.xml says it: what the person or the import wrote there.
+        w.Key(L"credit").BeginObject().Member(L"name", edited.credit.name).Member(L"workshop", edited.credit.workshop).EndObject();
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
         w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
@@ -2024,16 +2081,22 @@ void Library::WriteLibrary(json::Writer &w) const {
         // A web wallpaper the theme lets take clicks on the logon screen.
         w.Member(L"interactive", wallpaper && wallpaper->kind == WallpaperKind::Web &&
                                      set_.OverridesFor(e.id).wallpaperInteractive.value_or(false));
-        // Its music, for the lock-screen preview to play as the logon screen does: a library file, or
-        // a video wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings'
-        // volumes, the preview's own switch standing in for Play sound. A page's or a plugin's sound
-        // is their own, which the preview plays through them.
+        // Its music, for the lock-screen preview to play as the logon screen does: a library file that
+        // loops, library files drawn from one after another ("draw:<file>,<file>..."), or a video
+        // wallpaper's sound track ("video:<wallpaper>"), and how loud under the settings' volumes, the
+        // preview's own switch standing in for Play sound. A page's or a plugin's sound is their own,
+        // which the preview plays through them.
         {
             const music::Music m = Music(e.id);
             AudioSettings heard = set_.audio;
             heard.enabled = true;
             const bool track = m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Video;
-            w.Member(L"music", m.source == music::Source::File ? m.file : track ? L"video:" + edited.wallpaper : std::wstring());
+            std::wstring files;
+            for (const music::Track &t : m.tracks) files += (files.empty() ? L"" : L",") + t.file;
+            const std::wstring played = m.source != music::Source::File ? std::wstring()
+                                        : m.tracks.size() == 1      ? files
+                                                                    : L"draw:" + files;
+            w.Member(L"music", m.source == music::Source::File ? played : track ? L"video:" + edited.wallpaper : std::wstring());
             w.Key(L"musicGain").Number((double)MusicGain(heard, m.volume));
         }
         w.Member(L"summary", summary.empty() ? i18n::Tr("theme.summary.none") : summary);
@@ -2056,6 +2119,13 @@ void Library::WriteLibrary(json::Writer &w) const {
 
     // The component library's entries: where each came from, which themes show it, and what it can
     // do beyond showing things (the same lines the confirmation before installing lists).
+    // The components installed plugins brought to the library (PluginBrought), each with its plugin:
+    // they are on the list of those installed on their own only so that deleting a theme does not
+    // take them (MarkStandalone), yet they came with the plugin, and the page says so.
+    std::map<std::wstring, std::wstring> pluginOf;
+    for (const WallpaperInfo &info : wallpapers_)
+        if (info.kind == WallpaperKind::Plugin)
+            for (const std::wstring &id : PluginBrought(info.id)) pluginOf.emplace(id, info.id);
     w.Key(L"components").BeginArray();
     for (const ComponentEntry &c : components_) {
         // Its name and what it is in the app's language: from its own tables, AnimeLogon's words else.
@@ -2066,10 +2136,17 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Key(L"rank").Int(DefaultLibraryRank(c.id));
         // A FILETIME as JavaScript's milliseconds since 1970.
         w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
-        const std::wstring by = BroughtBy(c.id);
-        const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
-        const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
-        w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        // Where it came from: built in; with a plugin, named by the plugin's name; with a theme, or
+        // with a plugin's theme, named by the theme's name; or on its own.
+        const auto plugin = c.builtIn ? pluginOf.end() : pluginOf.find(c.id);
+        if (plugin != pluginOf.end()) {
+            w.Member(L"source", L"plugin").Member(L"origin", WallpaperName(plugin->second));
+        } else {
+            const std::wstring by = BroughtBy(c.id);
+            const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
+            const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
+            w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        }
         w.Key(L"users").BeginArray();
         for (const std::wstring &t : ComponentUsers(c.id)) w.String(t);
         w.EndArray();
@@ -2163,6 +2240,7 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"value", value).Member(L"modified", migrated.count(s.id) > 0);
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
             w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
+            if (setting.menu) w.Member(L"menu", true);
             if (!setting.file.empty()) w.Member(L"files", true);
             // Its picture, which the page asks the window for (host.cpp plugin-image/).
             if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);
@@ -2222,7 +2300,7 @@ void Library::WriteOpen(json::Writer &w) const {
                 double min, max, step;
             } numbers[] = {{L"offset-x", "inspector.part.offset_x", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
                            {L"offset-y", "inspector.part.offset_y", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
-                           {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.5}};
+                           {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.1}};
             for (const auto &n : numbers) {
                 w.BeginObject().Member(L"key", in.id + L"." + n.what).Member(L"label", i18n::Tr(n.label)).Member(L"detail", L"");
                 w.Member(L"control", L"slider").Member(L"min", n.min).Member(L"max", n.max).Member(L"step", n.step);
@@ -2315,8 +2393,15 @@ void Library::WriteOpen(json::Writer &w) const {
         };
         w.Key(L"music").BeginObject();
         w.Member(L"source", source(m.source)).Member(L"chosen", m.chosen).Member(L"modified", o.music.has_value());
-        w.Member(L"file", m.file).Member(L"label", m.label).Member(L"seconds", std::round(m.seconds * 10.0) / 10.0);
-        w.Member(L"own", m.own).Member(L"ownLabel", m.ownLabel).Member(L"ownSeconds", std::round(m.ownSeconds * 10.0) / 10.0);
+        auto tracks = [&w](const wchar_t *key, const std::vector<music::Track> &list) {
+            w.Key(key).BeginArray();
+            for (const music::Track &t : list)
+                w.BeginObject().Member(L"file", t.file).Member(L"label", t.label).Member(L"seconds", std::round(t.seconds * 10.0) / 10.0).EndObject();
+            w.EndArray();
+        };
+        tracks(L"tracks", m.tracks);
+        w.Member(L"own", m.own);
+        tracks(L"ownTracks", m.ownTracks);
         w.Member(L"volume", Percents(m.volume)).Member(L"ownVolume", Percents(m.ownVolume));
         w.Member(L"volumeModified", o.musicVolume.has_value());
         w.Member(L"crossfade", Tenths(m.crossfade)).Member(L"ownCrossfade", Tenths(m.ownCrossfade));

@@ -39,16 +39,19 @@
 // the plugin is installed as the wallpaper of that id (wallpaper.h, WallpaperKind::Plugin).
 //
 // <settings> lists what the theme page offers, in the component settings' kinds:
-//   <group label> ... </group>                     a heading over the settings in it; groups do not nest
+//   <group label [menu]> ... </group>              a heading over the settings in it; groups do not nest.
+//                                                    menu="yes": a row of its own that opens a page of just
+//                                                    them, as a component's backdrop does
 //   <toggle id label [detail] default="on|off" [when] [image]/>   `image` a listed PNG or JPEG file: the
 //                                                    theme page shows the toggle as a tile with that picture, and
 //                                                    toggles with pictures next to each other as one grid
 //   <number id label [detail] min max [step] default [when]/>
 //   <choice id label [detail] default [when]> <option value label/> ... </choice>
+//   <color id label [detail] default [when]/>        "#RRGGBB", or "#RRGGBBAA" with the opacity last
 //   <file id kind="audio|font" label [detail] [when]/>   a file the person chooses (files.h); empty
 //                                                    leaves the plugin's own
-// `when` is "$id", "!$id" or "$id=value" for a toggle or choice: the setting is shown only while
-// that holds. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
+// `when` is "$id", "!$id", "$id=value" or "!$id=value" for a toggle or choice: the setting is shown
+// only while that holds and the setting it names is shown itself. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
 // language (i18n.h); without one the label as written is shown. Setting ids are a-z, 0-9 and '-'.
 //
 // <part id page label aspect [max]> names something the engine draws -- a character, say -- that the
@@ -66,8 +69,10 @@
 // settings of its own, which each instance has apart -- <toggle>, <number> and <choice> as above,
 // without `when` or <group>, and a choice may say `unique="yes"`: no two instances of the part hold
 // the same value, so a part of characters with a choice of who holds each character once. Its
-// default is the first instance's; an instance added takes the first value no other holds. The
-// manifest's parts together are at most kMaxParts instances.
+// default is the first instance's; an instance added takes the first value no other holds. An option
+// of a unique choice may say `shared="yes"`: any number of instances hold it at once, and it counts as
+// held by none -- "whoever the scene has", beside each character by name. The manifest's parts
+// together are at most kMaxParts instances.
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
@@ -84,6 +89,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -97,7 +103,7 @@ namespace animelogon::plugin {
 // The contract this build speaks: the manifest above, and the plugin program's command line and
 // shared memory.
 constexpr int kContract = 1;
-constexpr size_t kMaxSettings = 32;
+constexpr size_t kMaxSettings = 128;
 constexpr size_t kMaxLabel = 48, kMaxDetail = 120;  // characters
 constexpr size_t kMaxName = 64;                     // characters of a name
 
@@ -120,6 +126,8 @@ struct Setting {
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
     std::string image;  // a toggle's picture, an archive path; empty for none
     bool unique = false;  // a part's choice: no two instances of the part hold the same value
+    std::set<std::wstring> shared;  // a unique choice's options any number of instances hold at once
+    bool menu = false;    // its group is a page of its own (<group menu="yes">)
 };
 
 // A theme's pages, as the wire names them: the lock screen, and the sign-in screen after a wake.
@@ -174,6 +182,11 @@ bool IsPartKey(std::wstring_view key, std::wstring *instance = nullptr, std::wst
 // Where the theme a plugin comes with is in its archive (above).
 constexpr const char *kThemeDir = "theme/";
 constexpr const char *kThemeFile = "theme/theme.xml";
+// Where the components a plugin brings to the component library are: components/<name>.alcomp at the
+// top of its archive, at most kMaxComponents of them, installed with the plugin and with every update
+// (staging::PluginComponents, PluginComponentId in components.h).
+constexpr const char *kComponentsDir = "components/";
+constexpr size_t kMaxComponents = 32;
 
 struct File {
     std::string path;    // as in the archive, '/' between directory and file
@@ -219,8 +232,8 @@ bool Accepts(const Setting &setting, const std::wstring &value);
 std::map<std::wstring, std::wstring> Migrated(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
 // A setting's value in effect: the theme's where the setting takes it, its default otherwise.
 std::wstring ValueOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &settingId);
-// Whether a setting is offered with these values: its `when` holds ("$id": that toggle is on), or
-// it has none.
+// Whether a setting is offered with these values: it has no `when`, or its `when` holds ("$id":
+// that toggle is on) and the setting it names is offered itself.
 bool Shown(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Setting &setting);
 // A setting's label and detail, its group's label and an option's label in `language` (an i18n.h
 // tag), from their <tr>, else as written.
@@ -251,11 +264,12 @@ bool AcceptsPartValue(const Manifest &manifest, const std::wstring &key, const s
 // The theme's part instances, part by part in the manifest's order, each part's first and then those
 // added in the order of their numbers, with their settings in effect: the theme's value where the
 // setting takes it, its default otherwise; a unique choice keeps the theme's value only while no
-// earlier instance holds it, and else takes the default, or the first value no earlier one holds.
+// earlier instance holds it, and else takes the default, or the first value no earlier one holds. A
+// shared option is held by none.
 std::vector<Instance> Instances(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
 // The instance the person adds next of part `partId`, and the values it starts with (its unique
-// choices take the first value none of the others holds): false when the theme holds as many of it as
-// it may, or a unique choice has no value left.
+// choices take the first value none of the others holds, a shared one included): false when the theme
+// holds as many of it as it may, or a unique choice has no value left.
 bool NextInstance(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &partId,
                   std::wstring *instance, std::map<std::wstring, std::wstring> *values);
 // A part's text in `language`, from its <tr>, else as written.
@@ -308,8 +322,12 @@ std::wstring LocalPath(const std::wstring &dir, std::string_view path);
 bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why);
 
 // Ends every process whose program lies under `dir`, waiting up to `waitMs` for them to go: a
-// plugin's engine, before its directory is replaced or removed. False when one could not be ended.
-bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
+// plugin's engine, before its directory is replaced or removed, and every plugin's programs when
+// AnimeLogon is uninstalled -- a plugin may run one outside the lock screen's job, which then holds
+// its files open. Programs running as SYSTEM are opened with the debug privilege where the caller
+// has it (an elevated administrator). False when one could not be ended; `ended`, if given, counts
+// those that went.
+bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000, int *ended = nullptr);
 
 // --- how each plugin's program last ended on the logon screen ----------------------------------
 

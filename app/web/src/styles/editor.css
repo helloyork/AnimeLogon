@@ -21,6 +21,8 @@
    and no further: not over the toolbar or the panel beside it. */
 .stage-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-stage); }
 .well { position: absolute; inset: 0; }
+/* The middle button held drags the zoomed stage (Canvas.tsx). */
+.well.panning, .well.panning .stage { cursor: grabbing; }
 .stage {
   position: absolute;
   border-radius: var(--r-md);
@@ -35,7 +37,7 @@
 /* What the display shows is cut at its edges, as the logon screen cuts it; the marks over it are not. */
 .stage .view { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .stage .layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.stage .sprite { position: absolute; inset: 0; background-size: 100% 100%; pointer-events: none; will-change: transform; }
+.stage .sprite { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
 .stage .cut { position: absolute; inset: 0; pointer-events: none; }
 /* A plugin's characters over the components, placed with each frame (media.tsx SceneFrames). */
 .stage .characters { position: absolute; display: none; pointer-events: none; }
@@ -45,8 +47,8 @@
 /* The choice of page, over the stage, for a theme that has two. */
 .stage-pages { position: absolute; top: 12px; left: 50%; z-index: 2; transform: translateX(-50%); width: max-content; }
 .stage-pages .seg button { padding: 0 14px; }
-/* Panels with a spectrum, drawn moving over the picture that leaves them out (media.tsx SpectrumFrames). */
-.stage .live-spectra { position: absolute; inset: 0; pointer-events: none; }
+/* Panels that move, drawn from frames over the picture that leaves them out (media.tsx MovingFrames). */
+.stage .live-panels { position: absolute; inset: 0; pointer-events: none; }
 .stage .view > video { pointer-events: none; }
 /* Picking a colour (editor/eyedropper.ts): the stage frozen as it was captured, a crosshair over
    it, and the magnified pixels around the pointer with the colour under it. */
@@ -127,8 +129,17 @@
   color: var(--text-2);
   font-size: 12px;
   line-height: 18px;
+  /* Over a zoomed stage, which may reach under it, it keeps the stage's own ground. */
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: var(--r-sm);
+  background: var(--bg-stage);
+  pointer-events: none;
 }
 .stage-foot > svg { width: 14px; height: 14px; }
+/* How far the stage is zoomed, across from the line about the display. */
+.stage-zoom { position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.stage-zoom .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
 
 /* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {

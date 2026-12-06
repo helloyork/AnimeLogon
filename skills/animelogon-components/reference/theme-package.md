@@ -11,6 +11,7 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <theme format="2" name="Evening" author="Your name">
+  <credit name="Evening over the Bay [4K]" workshop="3012345678"/>
   <wallpaper ref="wallpaper.mp4" fit="fill" focus="0.3,0.4" brightness="0.8" blur="0" crossfade="0"/>
   <wake style="slide" duration="0.6"/>
   <music ref="music.m4a" volume="0.7" crossfade="2"/>
@@ -27,7 +28,7 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, `<greeting>`, a wallpaper `focus`, a wallpaper
+- `<theme format name author?>`: `format` is `2` for a theme with `<credit>`, `<music>`, `<greeting>`, a wallpaper `focus`, a wallpaper
   `crossfade` other than the default or more than 8 components. Write `2` as well, as AnimeLogon does when
   it exports a theme, for a theme AnimeLogon 1.0 cannot read: one with a web wallpaper, a format 2
   component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
@@ -35,6 +36,13 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
   format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
   any of these they call damaged. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
+- `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
+  wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its
+  Steam Workshop item id, a whole number without leading zeros. `author` on `<theme>` is then the
+  name of whoever made it. AnimeLogon fills all three in when it imports a wallpaper from Wallpaper
+  Engine, asking Steam for the author's name; the person can change or clear them in the settings app
+  (the theme's Credits… command). The settings app shows them, with a link to the Workshop page;
+  the logon screen does not. AnimeLogon 1.1 and earlier do not read a theme with `<credit>`.
 - `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `wallpaper.alweb` for a web wallpaper in the package (AnimeLogon 1.1 and later,
@@ -55,16 +63,22 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
 - `<wake style? duration?>`, at most once: how the lock screen gives way to the sign-in screen.
   `style` is `fade`, `zoom`, `slide` or `cut`; `duration` 0.1 to 2 seconds. Default: a fade over
   0.5 seconds.
-- `<music ref volume?>`, at most once, format 2 only: the background music the lock screen loops
-  while it shows the theme. Only one plays at a time: with several displays, the main display's
-  theme's.
-  - `ref`: `music.wav`, `music.mp3`, `music.m4a` or `music.flac` in the package, at most 20 minutes;
-    `video` for the wallpaper's own audio (a video wallpaper, a scene's video, or the sound a web
-    wallpaper's page plays); `none` for silence.
+- `<music ref? volume? crossfade?>`, at most once, format 2 only: the background music the lock
+  screen plays while it shows the theme. Only one theme's plays at a time: with several displays,
+  the main display's theme's.
+  - `ref`: `music.wav`, `music.mp3`, `music.m4a` or `music.flac` in the package, at most 20 minutes,
+    which loops; `video` for the wallpaper's own audio (a video wallpaper, a scene's video, or the
+    sound a web wallpaper's page plays); `none` for silence.
+  - Instead of `ref`, 1 to 32 `<sound ref name?>`: music files played one after another in random
+    order, never the same one twice in a row, every one once before any plays again; each lock goes
+    on where the last one left off. Each `ref` is `music/<name>.wav`, `.mp3`, `.m4a` or `.flac`
+    (`<name>` matching `[a-z0-9][a-z0-9_-]{0,31}`), each at most 20 minutes and named once; `name`,
+    optional, is what the track is called in AnimeLogon (1 to 128 characters; the file's name
+    without it). AnimeLogon 1.1.0 and earlier refuse a theme whose `<music>` holds `<sound>`s.
   - `volume`: 0 to 1, default 1.
-  - `crossfade`: 0 to 5 seconds, default 1. How a music file gets back to its start, as the
-    wallpaper's `crossfade` does; at most a third of the file crossfades. The wallpaper's own audio
-    loops with its video instead.
+  - `crossfade`: 0 to 5 seconds, default 1. How a music file gets back to its start, or into the
+    next one, as the wallpaper's `crossfade` does; at most a third of either file crossfades. The
+    wallpaper's own audio loops with its video instead.
   - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
     other music, or none, for the theme in AnimeLogon.
 - `<greeting on? volume?>`, at most once, format 2 only: the greeting AnimeLogon plays once the person
@@ -114,7 +128,8 @@ these entries, with these lowercase names, and nothing else:
 | `wallpaper.mp4`, `.png`, `.jpg`, `.webp` or `.alweb` | the one `theme.xml` names; none when it names `default` or `none`. `wallpaper.alweb` is a web wallpaper's own archive ([below](#web-wallpapers-wallpaperalweb)). |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
-| `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
+| `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music ref>` names, at most 256 MB; none otherwise |
+| `music/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each file `theme.xml`'s `<music>` names as a `<sound>`, and no others; up to 32, each at most 256 MB |
 | `greeting/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each sound `theme.xml`'s `<greeting>` names, and no others; up to 16, each at most 32 MB and 30 seconds. AnimeLogon decodes each when the package is imported and keeps it in its own library, as it keeps a sound the person adds to a greeting. |
 | `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported, where every theme can use it and it stays, even after the theme is deleted, until the user deletes it. |
 | `pictures/<id>.png` | pictures a `<picture>` setting's `<set>` value names, up to 16, each at most 256 MB: a PNG (its transparency kept) named by that value. AnimeLogon decodes each when the package is imported, as it decodes a picture the person chooses (at most 2048 pixels on its longer side), and keeps it in its own library under the id of what it decoded to, which the values that named it then take. A picture no theme names any more is removed. |
@@ -270,7 +285,9 @@ Lay the package out in a folder:
 evening\
   theme.xml
   wallpaper.mp4            optional
-  music.m4a                optional
+  music.m4a                optional: one music file that loops
+  music\
+    rain.m4a               or several, as <sound>s of theme.xml's <music>
   greeting\
     morning.wav            optional: a sound theme.xml's <greeting> names
   fonts\

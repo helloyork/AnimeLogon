@@ -37,6 +37,8 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 静默安装与卸载的参数见[命令行](#命令行)。
 
+每个版本的变化见[更新日志](CHANGELOG.zh-CN.md)。
+
 ## 使用
 
 锁定电脑（<kbd>Win</kbd>+<kbd>L</kbd>）或重新启动后，锁屏显示当前使用的主题。按任意键或点击鼠标，即显示 Windows 登录界面。
@@ -94,7 +96,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 [`alc`](alc) 是开发组件和主题包的命令行。它本身不懂任何格式，所有工作都交给本机已安装的 AnimeLogon 里的解析器（`parser.exe`，AnimeLogon 1.1 起随安装程序安装），因此它接受的就是该 AnimeLogon 接受的：
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # 或者：npm i -g @animelogon/alc
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # 之后用 alc update 更新
 alc new my-clock --template clock
 cd my-clock
 alc dev      # 在桌面上按锁屏的方式绘制组件，脚本在锁屏使用的沙盒中运行
@@ -102,13 +104,17 @@ alc check    # 按导入的规则检查
 alc pack     # 生成 .alc\build\my-clock.alcomp
 ```
 
-`alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；`alc feed`、`alc call`、`alc listen` 可在另一个终端中操作它。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
+`alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；它所在的终端可以直接输入会话命令（`feed`、`secret`、`call`、`listen`、`reload`、`shot`、`quit`，`help` 列出全部），另一个终端用 `alc dev feed`、`alc dev call` 等形式给它同样的命令。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
+
+连不上 GitHub 时，把 `ALC_MIRROR` 设为 `alc-latest` 这个 release 的镜像地址（见 [alc/README.md](alc/README.md#installing-and-updating)）。
+
+每个正式的 alc 版本都附带一个 VS Code 扩展 [`editors/vscode`](editors/vscode)（一个 `.vsix`，使用上面安装的 alc，没有时提示安装）：为 `component.alc` 提供语法高亮和代码片段，每次保存时显示 `alc check` 报告的问题，并提供“预览”“截图”“打包”“在 AnimeLogon 中打开”等命令。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 
 ### 编写插件
 
-[`skills/animelogon-plugins`](skills/animelogon-plugins) 说明插件契约：`.alplugin` 归档、`plugin.xml`，以及插件程序的命令行、共享内存、画面交接和各阶段。它同时也是一个技能（Agent Skill）。从源码构建时会生成 `plugin_check`，它使用 AnimeLogon 自身的读取器检查插件，为 `plugin.xml` 列出插件文件夹中的文件，并打包 `.alplugin`。
+[`skills/animelogon-plugins`](skills/animelogon-plugins) 说明插件契约：`.alplugin` 归档、`plugin.xml`，以及插件程序的命令行、共享内存、画面交接和各阶段。它同时也是一个技能（Agent Skill）。`alc check`、`alc files`、`alc pack` 使用 AnimeLogon 自身的读取器检查插件，为 `plugin.xml` 列出插件文件夹中的文件，并打包 `.alplugin`（AnimeLogon 1.1.0 的解析器还不能读插件）。
 
 ### 命令行
 
@@ -152,11 +158,13 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 | 命令 | 说明 |
 |---|---|
-| `hello` | 它支持的协议版本、所属的 AnimeLogon 版本、能读取的格式。 |
-| `check <路径>...` | 按导入的规则检查组件（`.xml`；文件夹、`component.alc` 或 `.alcomp`）或主题包（文件夹、`theme.xml` 或 `.altheme`）。文件夹中以点开头的内容不参与检查。每条诊断带有级别、文件和行号。 |
-| `pack <文件夹> <输出>` | 检查组件或主题包的文件夹并打包为 `.alcomp` 或 `.altheme`；同一个文件夹每次打出的包逐字节相同。 |
+| `hello` | 它支持的协议版本、所属的 AnimeLogon 版本、能读取的格式（`formats.plugin` 是插件契约，只有能读插件的解析器才有：1.1.0 的没有），有语言服务器的解析器还会给出 `"lsp": true`。 |
+| `check <路径>...` | 按导入的规则检查组件（`.xml`；文件夹、`component.alc` 或 `.alcomp`）、主题包（文件夹、`theme.xml` 或 `.altheme`）或插件（文件夹、`plugin.xml` 或 `.alplugin`）。文件夹中以点开头的内容不参与检查。每条诊断带有级别、文件和行号；`component.alc` 读不通时还带列号。 |
+| `pack <文件夹> <输出>` | 检查组件、主题包或插件的文件夹并打包为 `.alcomp`、`.altheme` 或 `.alplugin`；同一个文件夹每次打出的包逐字节相同。 |
+| `files <文件夹>` | 插件 `plugin.xml` 的 `<files>` 元素：文件夹中除 `plugin.xml` 外的每个文件，带大小和 SHA-256。 |
 | `dev <文件夹> [--scratch <目录>] ...` | 开发会话：按锁屏的方式绘制组件的窗口和面板，脚本在锁屏使用的沙盒中运行，工作文件保存在 `<文件夹>\.alc\dev`。每个文件夹同时只有一个会话；其他程序通过管道 `\\.\pipe\AnimeLogon.Dev.<文件夹完整路径小写后 SHA-256 的前 16 位十六进制>` 操作它，只有启动会话的用户能打开；消息为 JSON-RPC 2.0，按语言服务器协议（LSP）的方式分帧。 |
-| `shot <文件夹> <out.png> [--seconds <n>] ...` | 同样的会话，不显示窗口，运行几秒后保存画面。 |
+| `shot <文件夹> <out.png> [--seconds <n>] [--wait <n>] ...` | 同样的会话，不显示窗口，运行几秒后保存画面；组件有 `<fetch>` 时最多再等 `--wait` 秒（默认 15），等每个 `<fetch>` 的第一次请求结束。 |
+| `lsp` | stdin 和 stdout 上的语言服务器（语言服务器协议，LSP）：输入时就给出组件中的全部问题，部分问题可一键修复；补全元素、属性及其取值、数据，以及两种脚本各自可用的 Lua；悬停说明；输入参数时提示函数的调用方式；跳转到定义，跨组件各文件查找和重命名设置、Feed 模块与 Store 键；格式化；大纲。`alc lsp` 为编辑器启动它。 |
 | `builtin [<id> \| --check]`、`templates`、`template <名称> <文件夹>`、`schema`、`reference [--css] [--check] <文件>` | 内置组件的源码、新项目可用的模板、以 JSON 表示的各格式所接受的内容，以及组件技能中生成的参考表。 |
 
 退出代码：`0` 完成，`1` 被拒绝（原因已输出），`2` 参数无法识别，`4` 不支持所请求的协议版本。

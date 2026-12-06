@@ -107,7 +107,7 @@ function useKeys() {
         if (inst.id === 'wallpaper') {
           const part = inst.parts?.find(p => p.key === sel.part);
           if (part?.page) { if (part.removable) { select(null); edit('removePart', { instance: part.key }); } }
-          else if (sel.part) setValue(inst.id, sel.part + '.visible', 'false');
+          else if (sel.part && !sel.part.startsWith('m:')) setValue(inst.id, sel.part + '.visible', 'false');
           return;
         }
         if ('base' in inst && inst.base) edit('visible', { instance: inst.id, on: false });

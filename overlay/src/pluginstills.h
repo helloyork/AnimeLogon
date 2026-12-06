@@ -9,6 +9,11 @@
 // - A theme whose still for its plugin's version, its values and the room queued is not there has it
 //   drawn for the room already queued ("keep"): a plugin just installed or updated, values changed,
 //   or no still yet.
+// - An engine whose picture changes with the time of day says, as it writes a still, how long after
+//   it wants the room drawn again (pluginipc.h Status::prepareAgainMs): once that has passed, while
+//   somebody uses the desktop, the room queued is drawn again ("again"), not sooner than
+//   kPrepareAgainMinMs after, so that the still and the sign-in background keep up with the hour
+//   until the next screen. An advance or a keep for the theme takes its place.
 // - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, and the
 //   bake waits for it. A lock stops it; an advance it stopped is made at the next desktop. Nothing
 //   starts while an engine still has the password screen (plugins.h Tend): both use the theme's
@@ -18,6 +23,8 @@
 //   beside it (plugin.h ReadRoom), from which the plan and the settings app name the still. A theme
 //   keeps one still.
 // - What the engine remembers of themes and plugins no longer installed is deleted.
+// - While the screen is locked the light may move on past the still: the engine then writes a fresh
+//   one on the lock screen, which plugins.h takes in the same way (StorePluginStill).
 #pragma once
 
 #include <windows.h>
@@ -29,6 +36,16 @@
 
 #include "animelogon/pluginhost.h"
 #include "plan.h"
+
+// Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
+// `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
+// `values` and `revision` (wallpaper.h PluginStillPath), and the room record beside it; the theme
+// keeps no other still. `path` gets the library's file. False, with `why`, when the file is not one
+// the contract allows or could not be written. Prepare mode's stills come this way, and the ones an
+// engine writes on the lock screen (plugins.h).
+bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
+                      const animelogon::skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
+                      const std::string &room, std::wstring *path, std::wstring *why);
 
 class PluginStills {
 public:
@@ -56,6 +73,7 @@ private:
         std::wstring theme;
         plan::Wallpaper wallpaper;
         bool advance = false;
+        bool again = false;  // drawn again as the engine asked (Status::prepareAgainMs)
     };
     bool Start(const Job &job);
     bool Finish(DWORD code);
@@ -65,6 +83,8 @@ private:
 
     // Themes shown since they last moved on, with the wallpaper they showed.
     std::map<std::wstring, plan::Wallpaper> due_;
+    // Themes whose engine asked for their room drawn again, with the tick it is due at.
+    std::map<std::wstring, ULONGLONG> again_;
     std::optional<Job> job_;
     animelogon::plugin::Engine engine_;
     std::wstring out_;  // where the engine writes the still

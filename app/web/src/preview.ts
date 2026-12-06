@@ -20,7 +20,7 @@ export const pv = {
   bounds: [] as Bound[],
   screens: [] as ScreenRect[],
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
-  spectra: [] as string[],  // panels left out of it ("instance.p1"), which the page draws moving (SpectrumFrames)
+  moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
   asked: '',        // the size last asked for
   waiting: false,
   pending: null as Pending | null,
@@ -74,17 +74,17 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, bounds: [], screens: [], layer: false, spectra: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, bounds: [], screens: [], layer: false, moving: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; spectra?: string[]; glass?: Glass[] }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[] }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : pv.bounds.filter(b => b.instance === 'wallpaper');
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, spectra: m.spectra || [], waiting: false });
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, moving: m.moving || [], waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
   if (pv.pending) pump();
@@ -94,11 +94,23 @@ export function onPreview(m: { rev: number; seq: number; width: number; height: 
   }
 }
 
+// A picture loaded and decoded: an <img> (or a background) given its URL then shows it in the very
+// frame it is put there, where one given a URL not loaded yet stays empty for a frame or two while it
+// loads -- a flash where it takes the place of another picture. The image returned keeps it ready
+// while it is held.
+export function decoded(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.src = url;
+  return img.decode().then(() => img, () => img);
+}
+
 function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGlass) {
   const open = getState().open;
   const wallpaper = open ? open.wallpaper.ref + '/' + open.fit : '';
-  fetchPicture(`${ORIGIN}preview?r=${rev}`).then(url => {
+  fetchPicture(`${ORIGIN}preview?r=${rev}`).then(async url => {
     if (!url) return;
+    // On the stage the <img> holds it from then on.
+    await decoded(url);
     if (rev < pv.shown) {
       URL.revokeObjectURL(url);
       return;
@@ -136,6 +148,11 @@ function pump() {
   pv.waiting = true;
   send('setMany', { instance: p.inst, values: p.values, gesture: p.gesture, live: true, seq: ++pv.seq });
 }
+// A gesture's live edit not sent yet is not sent: what the gesture sets now goes another way (a
+// drag that has taken up its lift ends by setting its values at once).
+export function dropLive(gesture: number) {
+  if (pv.pending && pv.pending.gesture === gesture) pv.pending = null;
+}
 export function endGesture() {
   pv.commit = true;
   if (!pv.waiting && !pv.pending) {
@@ -168,42 +185,119 @@ export const clearValues = (inst: string, keys: string[]) => edit('clear', { ins
 // nothing. While dragging, the page moves the second over the first; the native side draws the exact
 // result once the drag ends. Where components are drawn over it, the first has only those under it,
 // and a third has those over it, alone, which the page lays over the one it moves.
+//
+// Each takes the native side a few drawings of the whole theme, so they are fetched ahead: for the
+// selected component and the one the pointer is over, once no edit is on its way (the picture it
+// brings would make them stale at once), and kept for both, so that pointing at another component
+// does not throw away the selected one's. A drag that starts before its lift has come waits for it
+// (requestLift) rather than having every step drawn.
 export interface Lift {
   inst: string;
   rev: number;
   base: string;
   only: string;
   above: string;  // empty where no component is drawn over it
+  images: HTMLImageElement[];  // the three decoded, held so that the stage shows them at once (decoded)
 }
-let lift: Lift | null = null;
+// Ready lifts, for the picture they were fetched with.
+const lifts: Lift[] = [];
+// The one a drag uses, kept even once newer pictures make it stale.
 let held: Lift | null = null;
-let fetching = '';
+// Lifts on their way, by component and picture, with what waits for each.
+const coming = new Map<string, ((l: Lift | null) => void)[]>();
+// The components lifts are wanted for, and the timer that fetches them once the pointer rests.
+let wanted: string[] = [];
+let wantTimer = 0;
+// A new theme or size: what was on its way belongs to the old one.
+let generation = 0;
+const KEEP = 3;
+// Told when a lift for the picture shown is ready (the stage warms the drawing of one, Canvas.tsx).
+const liftReady = new Set<() => void>();
+export function subscribeLifts(f: () => void) {
+  liftReady.add(f);
+  return () => { liftReady.delete(f); };
+}
 
-export function prefetchLift(inst: string | null) {
-  if (!inst || inst === 'wallpaper' || !pv.width || !pv.url) return;
-  const rev = pv.rev, key = inst + '@' + rev;
-  if ((lift && lift.inst === inst && lift.rev === rev) || fetching === key) return;
-  fetching = key;
+// The components to have lifts ready for: the selected one, the one pointed at.
+export function wantLifts(insts: (string | null)[]) {
+  wanted = [...new Set(insts.filter((i): i is string => !!i && i !== 'wallpaper'))];
+  clearTimeout(wantTimer);
+  wantTimer = window.setTimeout(fetchWanted, 60);
+}
+function fetchWanted() {
+  if (!pv.width || !pv.url) return;
+  if (pv.waiting || pv.pending || pv.commit) {
+    wantTimer = window.setTimeout(fetchWanted, 120);
+    return;
+  }
+  for (const inst of wanted) requestLift(inst);
+  prune();
+}
+export const liftFor = (inst: string): Lift | null =>
+  lifts.find(l => l.inst === inst && l.rev === pv.rev) ?? (held && held.inst === inst && held.rev === pv.rev ? held : null);
+// The lift of `inst` for the picture shown: at once where it is ready, otherwise fetched (or joined
+// where it is on its way) and handed to `then` as it comes, even should a newer picture have come
+// meanwhile; null if it could not be made. Whoever takes a stale one holds it (hold).
+export function requestLift(inst: string, then?: (l: Lift | null) => void) {
+  if (!pv.width || !pv.url) return then?.(null);
+  const ready = liftFor(inst);
+  if (ready) return then?.(ready);
+  const rev = pv.rev, key = inst + '@' + rev, gen = generation;
+  const joined = coming.get(key);
+  if (joined) {
+    if (then) joined.push(then);
+    return;
+  }
+  coming.set(key, then ? [then] : []);
   const id = encodeURIComponent(inst);
   const list = getState().open?.instances ?? [];
   const at = list.findIndex(i => i.id === inst);
   const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
   const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];
-  Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(([base, only, above]) => {
-    if (fetching === key) fetching = '';
-    if (!base || !only || (covered && !above) || rev !== pv.rev) {
+  Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(async ([base, only, above]) => {
+    const made = !!base && !!only && (!covered || !!above) && gen === generation;
+    // Decoded before anything takes it up: the first frame of a drag hides the picture and shows these.
+    const images = made ? await Promise.all([base!, only!, ...(above ? [above] : [])].map(decoded)) : [];
+    const waiting = coming.get(key) ?? [];
+    coming.delete(key);
+    if (!made || gen !== generation) {
       for (const url of [base, only, above]) if (url) URL.revokeObjectURL(url);
+      waiting.forEach(f => f(null));
       return;
     }
-    if (lift && lift !== held) release(lift);
-    lift = { inst, rev, base, only, above: above ?? '' };
+    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '', images };
+    if (rev === pv.rev) {
+      const old = lifts.findIndex(o => o.inst === inst);
+      if (old >= 0) letGo(lifts.splice(old, 1)[0]);
+      lifts.push(l);
+    }
+    waiting.forEach(f => f(l));
+    if (!lifts.includes(l) && held !== l) release(l);
+    prune();
+    if (lifts.includes(l)) liftReady.forEach(f => f());
   });
 }
-export const liftFor = (inst: string): Lift | null => (lift && lift.inst === inst && lift.rev === pv.rev ? lift : null);
 // While a drag uses a lift it is kept, even once newer pictures make it stale.
 export function hold(l: Lift | null) {
-  if (held && held !== l && held !== lift) release(held);
+  const was = held;
   held = l;
+  if (was && was !== l) letGo(was);
+}
+// Lifts for an older picture are let go, and of those for components no longer wanted, all but the
+// newest few.
+function prune() {
+  const current = lifts.filter(l => l.rev === pv.rev);
+  const sought = current.filter(l => wanted.includes(l.inst));
+  const room = Math.max(0, KEEP - sought.length);
+  const spare = room ? current.filter(l => !wanted.includes(l.inst)).slice(-room) : [];
+  const kept = lifts.filter(l => sought.includes(l) || spare.includes(l));
+  const gone = lifts.filter(l => !kept.includes(l));
+  lifts.splice(0, lifts.length, ...kept);
+  gone.forEach(letGo);
+}
+// Released unless still kept or held.
+function letGo(l: Lift) {
+  if (l !== held && !lifts.includes(l)) release(l);
 }
 function release(l: Lift) {
   URL.revokeObjectURL(l.base);
@@ -211,7 +305,9 @@ function release(l: Lift) {
   if (l.above) URL.revokeObjectURL(l.above);
 }
 function dropLift() {
-  if (lift && lift !== held) release(lift);
-  lift = null;
-  fetching = '';
+  ++generation;
+  for (const l of lifts.splice(0)) letGo(l);
+  coming.clear();
+  wanted = [];
+  clearTimeout(wantTimer);
 }

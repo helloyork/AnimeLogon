@@ -1735,6 +1735,8 @@ public:
     };
 
     Reader(std::wstring text, Component *out) : text_(std::move(text)), out_(out) { Lines(); }
+    // Where Run failed, apart from the words.
+    const ParseFailure &failure() const { return failure_; }
 
     // The files imports read, and how many bytes component.alc holds.
     void Imported(const Imports *imports, size_t bytes) {
@@ -1883,6 +1885,8 @@ private:
             alone.metaSeen_ = alone.seenOther_ = true;
             if (!alone.Fragment(parent, inText, depth, plain)) {
                 message_ = alone.message_.empty() ? file + L" could not be read" : alone.message_;
+                // Where in the file imported, for an editor to mark there.
+                if (!alone.message_.empty()) failure_ = alone.failure_;
                 return false;
             }
         }
@@ -1958,9 +1962,19 @@ private:
             int line = 0;
             Origin(at, &file, &line);
             message_ = file.empty() ? Format(L"line %d: %s", line, message.c_str()) : Format(L"%s:%d: %s", file.c_str(), line, message.c_str());
+            failure_ = {file, line, ColumnAt(at), message};
         }
         return false;
     }
+
+    // The column of `at` on its line, from 1, in the UTF-16 code units the text is held in. An import
+    // puts whole lines in place, so the column is the same in the file the line came from.
+    int ColumnAt(size_t at) const {
+        if (at > text_.size()) return 0;
+        const int line = LineAt(at);
+        return line > 0 ? static_cast<int>(at - starts_[line - 1]) + 1 : 0;
+    }
+
 
     bool Failed(std::wstring *error) const {
         if (error) *error = message_.empty() ? L"the component could not be read" : message_;
@@ -4025,6 +4039,14 @@ private:
             return Fail(e.line > 0 && (size_t)e.line <= starts_.size() ? starts_[e.line - 1] : at, e.message);
         for (const css::Keyframes &k : sheet.keyframes)
             if (out_->sheet.FindKeyframes(k.name)) return Fail(at, L"@keyframes " + k.name + L" is written twice");
+        auto lineOf = [&](int line) { return line > 0 && (size_t)line <= starts_.size() ? starts_[line - 1] : at; };
+        for (const css::Rule &r : sheet.rules)
+            for (const css::Declaration &d : r.declarations)
+                if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(lineOf(d.line), why);
+        for (const css::Keyframes &k : sheet.keyframes)
+            for (const css::Keyframe &f : k.frames)
+                for (const css::Declaration &d : f.declarations)
+                    if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(lineOf(d.line), why);
         for (css::Rule &r : sheet.rules) out_->sheet.rules.push_back(std::move(r));
         for (css::Keyframes &k : sheet.keyframes) out_->sheet.keyframes.push_back(std::move(k));
         if (out_->sheet.rules.size() > kMaxRules) return Fail(at, L"a component's sheets hold at most " + std::to_wstring(kMaxRules) + L" rules");
@@ -4032,6 +4054,24 @@ private:
         return true;
     }
     static constexpr size_t kMaxRules = 1024;
+
+    // Why the declaration `d` is refused for a url() that writes out a picture from data
+    // (media.cover#..., user.picture#..., picture#..., file#...); empty when it writes none. Only an
+    // expression gives one, url({Media.cover}): that is how a component draws only the pictures its
+    // expressions may read (<permissions>), and the custom properties a var() reads are no way round.
+    static std::wstring WrittenPicture(const css::Declaration &d) {
+        if (d.value.find(L'#') == std::wstring::npos) return {};
+        for (std::wstring address : css::Urls(d.value)) {
+            const size_t hash = address.find(L'#');
+            if (hash == std::wstring::npos) continue;
+            const std::wstring name = address.substr(0, hash);
+            if (name != L"media.cover" && name != L"user.picture" && name != L"picture" && name != L"file") continue;
+            for (size_t i = 0; (i = address.find(css::kPlaceholder, i)) != std::wstring::npos;) address.replace(i, 1, L"{...}");
+            return d.property + L": url(" + address + L") writes out a picture from data, which an expression gives: "
+                   L"style=\"background: url({Media.cover}) center / cover\"";
+        }
+        return {};
+    }
 
     // A style="..." attribute: its declarations read as CSS, an expression standing in a value
     // (read once evaluated). A panel's own style does not place it: the person does.
@@ -4047,6 +4087,8 @@ private:
         std::vector<css::Declaration> declarations;
         css::Error e;
         if (!css::ParseDeclarations(text, LineAt(at), &declarations, &e)) return Fail(at, L"style: " + e.message);
+        for (const css::Declaration &d : declarations)
+            if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(at, L"style: " + why);
         if (panel)
             for (const css::Declaration &d : declarations)
                 if (PlacesPanel(d.property, d.value))
@@ -4176,6 +4218,9 @@ private:
             else if (tag == L"svg" && (n == L"width" || n == L"height")) ok = number(v, &d) && d >= 0;
             else if (n == L"preserveAspectRatio") ok = v == L"xMidYMid meet" || v == L"xMidYMid" || (why = L"only the default preserveAspectRatio, xMidYMid meet, is supported", false);
             else if (n == L"xmlns") ok = true;
+            // A spectrum's and a chart's own attributes before SVG's: a spectrum's stroke is the
+            // line's width, not a colour.
+            else if (tag == L"spectrum" || tag == L"chart") ok = skin::IsAttributeValue(tag, n, v);
             else if (OneOf(n, kPresentation)) ok = css::IsValue(n, v, &why);
             else if (n == L"transform") ok = [&] { float m[6]; return skin::ParseSvgTransform(v, m); }();
             else if (n == L"d") {
@@ -4187,7 +4232,6 @@ private:
             else if (n == L"offset") ok = number(v.size() > 1 && v.back() == L'%' ? v.substr(0, v.size() - 1) : v, nullptr);
             else if (n == L"stop-color") ok = css::IsValue(L"color", v, &why);
             else if (n == L"stop-opacity") ok = css::IsValue(L"opacity", v, &why);
-            else if (tag == L"spectrum" || tag == L"chart") ok = skin::IsAttributeValue(tag, n, v);
             else if (n == L"segment") ok = skin::ParseSegment(v, nullptr);
             else if (tag == L"sound" || n == L"alt" || n == L"sound") ok = true;
             else if (shape || tag == L"linearGradient" || tag == L"radialGradient")
@@ -4252,6 +4296,19 @@ private:
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))
                         return Fail(at, L"style:" + name + L": " + why);
+                    if (d.value.kind != Attribute::Kind::Expression) {
+                        // Its words as written, an expression standing in for each of a template's.
+                        std::wstring text = d.value.literal;
+                        if (d.value.kind == Attribute::Kind::Template) {
+                            text.clear();
+                            for (size_t i = 0; i < d.value.texts.size(); ++i) {
+                                text += d.value.texts[i];
+                                if (i < d.value.expressions.size()) text += css::kPlaceholder;
+                            }
+                        }
+                        if (const std::wstring w = WrittenPicture(css::Declaration{name, text, 0, false}); !w.empty())
+                            return Fail(at, L"style:" + w);
+                    }
                     break;
                 }
             }
@@ -4594,6 +4651,7 @@ private:
     size_t bytes_ = 0;  // of component.alc and the files imported into it, as UTF-8
     std::set<std::wstring> sections_;
     std::wstring message_;
+    ParseFailure failure_;
 };
 
 }  // namespace
@@ -4631,9 +4689,11 @@ Imports ImportsFrom(const std::wstring &dir, bool trusted) {
     };
 }
 
-bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded) {
+bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded,
+           ParseFailure *failure) {
     auto fail = [&](const std::wstring &what) {
         if (error) *error = what;
+        if (failure) *failure = {L"", 0, 0, what};
         return false;
     };
     if (utf8.size() > kMaxBytes) return fail(L"the component is too large");
@@ -4642,7 +4702,13 @@ bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imp
     Component component;
     Reader reader(std::move(text), &component);
     reader.Imported(&imports, utf8.size());
-    if (!reader.Run(error)) return false;
+    if (!reader.Run(error)) {
+        if (failure) {
+            *failure = reader.failure();
+            if (failure->message.empty() && error) failure->message = *error;
+        }
+        return false;
+    }
     if (expanded) *expanded = ToUtf8(reader.Text());
     *out = std::move(component);
     return true;

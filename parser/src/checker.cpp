@@ -33,6 +33,7 @@
 #include "animelogon/xml.h"
 
 #include "fonts.h"
+#include "recovery.h"
 
 namespace animelogon::checker {
 namespace fs = std::filesystem;
@@ -51,6 +52,7 @@ const wchar_t *KindName(Kind kind) {
     switch (kind) {
         case Kind::Component: return L"component";
         case Kind::Theme: return L"theme";
+        case Kind::Plugin: return L"plugin";
         default: return L"unknown";
     }
 }
@@ -90,7 +92,7 @@ bool PlaceAtStart(const std::wstring &said, std::wstring *file, int *line, std::
 }  // namespace
 
 void Report::Add(Severity severity, const std::wstring &file, const std::wstring &said) {
-    Diagnostic d{severity, file, 0, said};
+    Diagnostic d{severity, file, 0, 0, said};
     std::wstring named, rest;
     int line = 0;
     if (PlaceAtStart(said, &named, &line, &rest)) {
@@ -108,6 +110,10 @@ void Report::Add(Severity severity, const std::wstring &file, const std::wstring
         }
     }
     items_.push_back(std::move(d));
+}
+
+void Report::AddAt(Severity severity, const std::wstring &file, int line, int column, const std::wstring &message) {
+    items_.push_back(Diagnostic{severity, file, line, column, message});
 }
 
 void Report::Take(const std::wstring &file, const Report &inner) {
@@ -151,7 +157,7 @@ struct Contents {
     std::map<std::string, std::vector<uint8_t>> packed;     // components/<name>.alcomp, by entry name
     std::map<std::string, fs::path> files;                  // every entry, and where it is when it is a file on disk
     std::string wallpaper;                                  // its entry name, if there is one
-    std::string music;                                      // likewise
+    std::set<std::string> music;                            // music.<ext> or music/<name>.<ext>, by entry name
     std::map<std::string, std::vector<uint8_t>> fonts;      // fonts/<sha256>.<format>, by entry name
     std::map<std::string, std::vector<uint8_t>> pictures;   // pictures/<library id>.png, by entry name
     std::set<std::string> greeting;                         // greeting/<name>.<ext>, by entry name
@@ -163,7 +169,7 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (IsAuthorsOwn(e.path())) continue;
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting") {
+            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music") {
                 r->Error(name + L"\\", name + L"\\ is not part of a theme package");
                 continue;
             }
@@ -186,7 +192,8 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             r->Error(wide, wide + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                  L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext>, greeting/<name>.<ext>, "
+                                  L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext> or music/<name>.<ext>, "
+                                  L"greeting/<name>.<ext>, "
                                   L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, preview.png)");
             continue;
         }
@@ -210,8 +217,9 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             c->wallpaper = name;
         }
         if (kind == package::Kind::Music) {
-            if (!c->music.empty()) r->Error(wide, L"more than one music file");
-            c->music = name;
+            std::error_code size;
+            if (fs::file_size(path, size) > package::kMaxMusicBytes || size) r->Error(wide, wide + L" cannot be read, or is larger than 256 MB");
+            c->music.insert(name);
         }
         if (kind == package::Kind::Component && theme::IsPackageFormat2Ref(wide)) {
             std::string bytes;
@@ -243,7 +251,7 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
         }
         c->files[e.name] = fs::path();
         if (e.kind == package::Kind::Wallpaper) c->wallpaper = e.name;
-        if (e.kind == package::Kind::Music) c->music = e.name;
+        if (e.kind == package::Kind::Music) c->music.insert(e.name);
         if (e.kind == package::Kind::Greeting) c->greeting.insert(e.name);
         if (e.kind == package::Kind::Font) {
             std::vector<uint8_t> bytes;
@@ -295,13 +303,15 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
     if (!namesWallpaper && !c.wallpaper.empty())
         r->Error(FromUtf8(c.wallpaper), FromUtf8(c.wallpaper) + L" is not used: theme.xml names the wallpaper \"" + t.wallpaper + L"\"");
     if (namesWallpaper) r->Note(t.wallpaper, t.wallpaper + L" is decoded only when AnimeLogon imports the package");
-    const bool namesMusic = theme::IsPackageMusicRef(t.music);
-    if (namesMusic && c.music.empty()) r->Error(L"theme.xml", L"theme.xml names " + t.music + L", which is missing");
-    if (namesMusic && !c.music.empty() && FromUtf8(c.music) != t.music)
-        r->Error(FromUtf8(c.music), L"the music is " + FromUtf8(c.music) + L" but theme.xml names " + t.music);
-    if (!namesMusic && !c.music.empty())
-        r->Error(FromUtf8(c.music), FromUtf8(c.music) + L" is not used: theme.xml names the music \"" + t.music + L"\"");
-    if (namesMusic) r->Note(t.music, t.music + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
+    // The music files: exactly those its <music> names.
+    const std::vector<std::wstring> musicFiles = theme::MusicTracks(t.music);
+    for (const std::wstring &file : musicFiles) {
+        if (!c.music.count(ToUtf8(file))) r->Error(L"theme.xml", L"theme.xml names " + file + L", which is missing");
+        else r->Note(file, file + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
+    }
+    for (const std::string &name : c.music)
+        if (std::find(musicFiles.begin(), musicFiles.end(), FromUtf8(name)) == musicFiles.end())
+            r->Error(FromUtf8(name), FromUtf8(name) + L" is not used: theme.xml's <music> does not name it");
     // The greeting's sound files: exactly those its <sound>s name.
     for (const theme::GreetingSound &s : t.greeting.sounds) {
         if (!c.greeting.count(ToUtf8(s.ref))) r->Error(L"theme.xml", L"theme.xml names " + s.ref + L", which is missing");
@@ -490,14 +500,33 @@ bool Format2Files(const fs::path &path, Files *files, Report *r) {
     return true;
 }
 
+void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component> &c, Report *r, std::wstring *summary);
+
+// A file of a format 2 component as text, without the byte order mark the reader passes over, so that
+// its columns are the reader's.
+std::wstring TextOfFile(const std::vector<uint8_t> &bytes) {
+    std::string utf8(bytes.begin(), bytes.end());
+    if (utf8.compare(0, 3, "\xEF\xBB\xBF") == 0) utf8.erase(0, 3);
+    return FromUtf8(utf8);
+}
+
 // Checks a format 2 component's files (by their names in an .alcomp) as the importer would, and
 // says what it is; `out` (optional) receives it when it reads.
+//
+// What the reader refuses is set aside and the rest read again (recovery.h), up to kMostRefusals
+// refusals, so an author sees each mistake at once. Once the rest reads, the checks that follow
+// still run on what was read, and only the errors they find are kept: their notes would describe a
+// component with parts missing.
 void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std::shared_ptr<alc::Component> *out) {
+    constexpr int kMostRefusals = 20, kMostReadings = 64;
     const auto alcFile = files.find("component.alc");
     if (alcFile == files.end()) return r->Error(L"component.alc", L"there is no component.alc");
-    auto c = std::make_shared<alc::Component>();
-    std::wstring why;
-    const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
+    std::map<std::wstring, std::wstring> setAside;  // the .alc files with parts set aside, by name
+    const alc::Imports imports = [&files, &setAside](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        if (const auto mended = setAside.find(name); mended != setAside.end()) {
+            *utf8 = ToUtf8(mended->second);
+            return true;
+        }
         const auto it = files.find(ToUtf8(name));
         if (it == files.end()) {
             if (said) *said = L"there is no such file beside component.alc";
@@ -506,8 +535,70 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         utf8->assign(it->second.begin(), it->second.end());
         return true;
     };
-    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why, imports))
-        return r->Error(L"component.alc", why);
+    Recovery recovery;
+    std::shared_ptr<alc::Component> c;
+    std::vector<Diagnostic> refused;
+    int refusals = 0;
+    for (int reading = 0;; ++reading) {
+        auto read = std::make_shared<alc::Component>();
+        std::wstring why;
+        alc::ParseFailure failure;
+        const auto main = setAside.find(L"component.alc");
+        const std::string text = main != setAside.end() ? ToUtf8(main->second) : std::string(alcFile->second.begin(), alcFile->second.end());
+        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure)) {
+            c = std::move(read);
+            break;
+        }
+        const std::wstring file = failure.file.empty() ? L"component.alc" : failure.file;
+        const auto bytes = files.find(ToUtf8(file));
+        if (bytes == files.end() || failure.line <= 0) {
+            // Said of no place that can be set aside: the last thing said.
+            if (failure.line > 0) {
+                refused.push_back({Severity::Error, file, failure.line, failure.column, failure.message});
+            } else if (!recovery.Echoes(file, L"", 0, 0, why)) {
+                Report one;  // which takes a place written into the words out of them
+                one.Error(L"component.alc", why);
+                refused.insert(refused.end(), one.items().begin(), one.items().end());
+            }
+            break;
+        }
+        if (!setAside.count(file)) setAside[file] = TextOfFile(bytes->second);
+        std::wstring &written = setAside[file];
+        const bool again = std::any_of(refused.begin(), refused.end(), [&](const Diagnostic &d) {
+            return d.file == file && d.line == failure.line && d.column == failure.column && d.message == failure.message;
+        });
+        if (!again && !recovery.Echoes(file, written, failure.line, failure.column, failure.message)) {
+            refused.push_back({Severity::Error, file, failure.line, failure.column, failure.message});
+            ++refusals;
+        }
+        if (refusals >= kMostRefusals || reading + 1 >= kMostReadings) break;
+        if (!recovery.SetAside(file, &written, failure.line, failure.column, failure.message)) break;
+    }
+    // In the order of the files and their lines, whatever order the reader came to them in.
+    std::stable_sort(refused.begin(), refused.end(), [](const Diagnostic &x, const Diagnostic &y) {
+        if (x.file != y.file) return x.file == L"component.alc" || (y.file != L"component.alc" && x.file < y.file);
+        return x.line != y.line ? x.line < y.line : x.column < y.column;
+    });
+    for (const Diagnostic &d : refused) r->AddAt(d.severity, d.file, d.line, d.column, d.message);
+    if (!c) return;
+    if (!recovery.any()) {
+        CheckReadComponent(files, c, r, summary);
+        if (out) *out = c;
+        return;
+    }
+    Report rest;
+    std::wstring unused;
+    CheckReadComponent(files, c, &rest, &unused);
+    for (const Diagnostic &d : rest.items())
+        // A file beside component.alc may be one an <import> set aside named.
+        if (d.severity == Severity::Error && d.message.find(L"which does not import it") == std::wstring::npos)
+            r->AddAt(d.severity, d.file, d.line, d.column, d.message);
+}
+
+// The checks of a component that reads, beyond its reading: its files, its scripts, its addresses, and
+// what it is, in `summary`.
+void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component> &c, Report *r, std::wstring *summary) {
+    std::wstring why;
     for (const auto &[name, bytes] : files)
         if (alc::IsImportName(FromUtf8(name)) && std::find(c->imports.begin(), c->imports.end(), FromUtf8(name)) == c->imports.end())
             r->Error(FromUtf8(name), FromUtf8(name) + L" is beside component.alc, which does not import it: the import refuses it");
@@ -826,7 +917,6 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         r->Note(L"component.alc", L"it takes the key(s) " + keys +
                                       L" on the lock screen: one key press in all each time the screen comes up goes to a component");
     }
-    if (out) *out = c;
 }
 
 bool HasFile(const fs::path &folder, const wchar_t *name) {
@@ -856,6 +946,21 @@ std::mutex &LottieLock() {
     return lock;
 }
 
+Result CheckEdited(const fs::path &folder, const std::map<std::string, std::string> &edited) {
+    Result result;
+    result.path = folder.wstring();
+    result.kind = Kind::Component;
+    result.format = 2;
+    Files files;
+    if (!Format2Files(folder, &files, &result.report)) return result;
+    for (const auto &[name, text] : edited) {
+        const auto it = files.find(name);
+        if (it != files.end()) it->second.assign(text.begin(), text.end());
+    }
+    CheckFormat2Files(files, &result.report, &result.summary);
+    return result;
+}
+
 Result Check(const fs::path &path) {
     Result result;
     result.path = path.wstring();
@@ -867,6 +972,7 @@ Result Check(const fs::path &path) {
         r->Error(L"", L"there is no such file or folder");
         return result;
     }
+    if (IsPlugin(path)) return CheckPlugin(path);
     if (_wcsicmp(ext.c_str(), L".alc") == 0 || _wcsicmp(ext.c_str(), L".alcomp") == 0 || (folder && HasFile(path, L"component.alc"))) {
         result.kind = Kind::Component;
         result.format = 2;
@@ -878,7 +984,7 @@ Result Check(const fs::path &path) {
         // A theme.xml is checked with the folder it is in, as the package it belongs to.
         const fs::path dir = folder ? path : fs::absolute(path, ec).parent_path();
         if (folder && !HasFile(dir, L"theme.xml")) {
-            r->Error(L"", L"the folder holds neither component.alc nor theme.xml");
+            r->Error(L"", L"the folder holds none of component.alc, theme.xml and plugin.xml");
             return result;
         }
         result.kind = Kind::Theme;
@@ -916,9 +1022,11 @@ Result Pack(const fs::path &folder, const fs::path &out) {
     const std::wstring ext = out.extension().wstring();
     std::vector<package::Item> items;
     if (!fs::is_directory(folder, ec)) {
-        r->Error(L"", L"only a folder is packed: a format 2 component's (with component.alc) or a theme package's (with theme.xml)");
+        r->Error(L"", L"only a folder is packed: a format 2 component's (with component.alc), a theme package's (with theme.xml) or a "
+                      L"plugin's (with plugin.xml)");
         return result;
     }
+    if (IsPlugin(folder)) return PackPlugin(folder, out);
     if (HasFile(folder, L"component.alc")) {
         result.kind = Kind::Component;
         result.format = 2;
@@ -947,7 +1055,7 @@ Result Pack(const fs::path &folder, const fs::path &out) {
         if (r->Refused()) return result;
         for (const auto &[name, path] : c.files) items.push_back({name, path.wstring(), {}});
     } else {
-        r->Error(L"", L"the folder holds neither component.alc nor theme.xml");
+        r->Error(L"", L"the folder holds none of component.alc, theme.xml and plugin.xml");
         return result;
     }
     fs::create_directories(fs::absolute(out, ec).parent_path(), ec);

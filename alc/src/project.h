@@ -8,7 +8,7 @@
 
 namespace alc {
 
-enum class ProjectKind { None, Component, Theme };
+enum class ProjectKind { None, Component, Theme, Plugin };
 
 struct Project {
     std::filesystem::path root;  // the folder alc works on
@@ -16,9 +16,9 @@ struct Project {
 };
 
 // The project `start` is in (a folder or a file in it): the nearest folder upwards holding
-// component.alc or theme.xml, so that alc run in assets\ works on the same project. The search stops
-// at a folder holding .git, and at the drive's root; without one, `start` itself (its folder, for a
-// file).
+// component.alc, theme.xml or plugin.xml, so that alc run in assets\ works on the same project. The
+// theme a plugin comes with (its theme\ folder) belongs to the plugin. The search stops at a folder
+// holding .git, and at the drive's root; without one, `start` itself (its folder, for a file).
 Project FindProject(const std::filesystem::path &start);
 
 // <root>\.alc, made if missing, with a README.txt saying what it is. `sub` (dev, shot, app, build) is

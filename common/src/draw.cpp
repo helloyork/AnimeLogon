@@ -65,4 +65,45 @@ std::wstring FromBag(const std::vector<std::wstring> &items, std::vector<std::ws
     return drawn;
 }
 
+std::wstring Memory::Next(const std::wstring &key, const std::vector<std::wstring> &items, Source &source) {
+    Draws &d = keys[key];
+    d.last = FromBag(items, &d.bag, d.last, source);
+    return d.last;
+}
+
+std::wstring Memory::Serialize() const {
+    std::wstring out;
+    for (const auto &[key, d] : keys) {
+        std::wstring bag;
+        for (const std::wstring &b : d.bag) bag += (bag.empty() ? L"" : L",") + b;
+        out += key + L"|" + d.last + L"|" + bag + L"\n";
+    }
+    return out;
+}
+
+Memory Memory::Parse(std::wstring_view text) {
+    Memory m;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find(L'\n', at);
+        if (end == std::wstring_view::npos) end = text.size();
+        std::wstring_view line = text.substr(at, end - at);
+        at = end + 1;
+        if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+        const size_t a = line.find(L'|');
+        const size_t b = a == std::wstring_view::npos ? a : line.find(L'|', a + 1);
+        if (a == 0 || a > kMaxKey || b == std::wstring_view::npos || m.keys.size() >= kMaxKeys) continue;
+        Draws d;
+        d.last = std::wstring(line.substr(a + 1, b - a - 1));
+        const std::wstring_view bag = line.substr(b + 1);
+        for (size_t i = 0; i < bag.size();) {
+            size_t comma = bag.find(L',', i);
+            if (comma == std::wstring_view::npos) comma = bag.size();
+            if (comma > i) d.bag.emplace_back(bag.substr(i, comma - i));
+            i = comma + 1;
+        }
+        m.keys[std::wstring(line.substr(0, a))] = std::move(d);
+    }
+    return m;
+}
+
 }  // namespace animelogon::draw

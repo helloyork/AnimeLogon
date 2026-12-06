@@ -30,6 +30,10 @@ struct Hello {
     int oldest = 0, newest = 0;
     std::wstring animelogon, arch, programs;
     int build = 0;
+    // Whether it reads plugins (formats.plugin): parsers of AnimeLogon 1.1.0 do not.
+    bool plugins = false;
+    // Whether it has a language server (lsp): parsers of AnimeLogon 1.1.0 do not.
+    bool lsp = false;
 };
 
 // A parser ready to take commands at the agreed version; or why it is not, in words for the person,

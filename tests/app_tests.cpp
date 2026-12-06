@@ -24,7 +24,7 @@
 #include "importable.h"
 #include "json.h"
 #include "library.h"
-#include "livespectrum.h"
+#include "livepanels.h"
 #include "pictures.h"
 #include "lockcontest.h"
 #include "staging.h"
@@ -239,7 +239,7 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
                                    "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/>"
                                    "<component id=\"glass\" ref=\"0a7a0a7a0a7a0a7a\"/></theme>";
     app::Library library(stores);
-    const app::LiveSpectrum spectra(library);
+    const app::LivePanels spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
     const std::vector<std::wstring> moving = spectra.Panels(t);
     CHECK(moving == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
@@ -272,6 +272,124 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
         CHECK(drawn(with, a) && !drawn(without, b));
     }
     CHECK(drawn(without, box(bounded, L"clock", L"p1")) && drawn(without, box(bounded, L"two", L"p1")));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The panels that move on their own -- a CSS animation (the record's label, a recording dot), words
+// scrolling round -- are left out of the stage's picture and drawn from frames, as the spectra are.
+// While one moves, its next frame is worth asking for a step of the components' frame rate cap later,
+// as the logon screen draws it for the power the machine is on; while nothing in a panel moves or
+// changes, it is asked for only a few times a second and not drawn again. A frame is only the part
+// that changed when that is small, and brings its glass. Energy saver pausing the components'
+// animation stops them where they are.
+TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
+    auto stores = Stores();
+    stores.settings += L"render_component_fps_battery = 15\r\n";
+    // Two panels, the second turning: only it is drawn from frames, and only it moves there.
+    stores.store.components[L"0d7d0d7d0d7d0d7d"] =
+        "<meta format=\"2\" name=\"Two\"/>"
+        "<div anchor=\"top-left\" size=\"5\"><span>A</span></div>"
+        "<div anchor=\"bottom-right\" size=\"5\"><span class=\"turn\">B</span></div>"
+        "<style>.turn { display: inline-block; animation: turn 2s linear infinite; }"
+        " @keyframes turn { from { rotate: 0deg } to { rotate: 360deg } }</style>";
+    stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"vinyl\" ref=\"vinyl\"/>"
+                                   "<component id=\"hud\" ref=\"hud\"><set key=\"content.dot\" value=\"true\"/></component>"
+                                   "<component id=\"frame\" ref=\"hud\"/>"
+                                   "<component id=\"two\" ref=\"0d7d0d7d0d7d0d7d\"/>"
+                                   "<component id=\"glassy\" ref=\"vinyl\"><set key=\"plate\" value=\"true\"/></component>"
+                                   "<component id=\"words\" ref=\"text\"><set key=\"content.title\" value=\"A title much too long "
+                                   "to stand in the room it is given, so it goes round\"/><set key=\"layout.overflow\" value=\"marquee\"/></component>"
+                                   "<component id=\"plain\" ref=\"text\"><set key=\"content.title\" value=\"Still\"/></component>"
+                                   "</theme>";
+    app::Library library(stores);
+    app::LivePanels live(library);
+    const theme::Theme t = library.Edited(kThemeU);
+    const std::vector<std::wstring> moving = live.Panels(t);
+    auto listed = [&](const std::wstring &part) { return std::find(moving.begin(), moving.end(), part) != moving.end(); };
+    CHECK(listed(L"vinyl.p1") && listed(L"hud.p1") && listed(L"words.p1") && listed(L"two.p2"));
+    CHECK(!listed(L"clock.p1") && !listed(L"plain.p1") && !listed(L"frame.p1") && !listed(L"two.p1"));
+
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Picture first, later;
+    RECT where{}, whereLater{};
+    bool same = false;
+    int next = 0;
+    // On mains power the components' cap is 60 frames a second, more than a preview draws: the record
+    // turns, and its frames come a thirtieth of a second apart, each drawn afresh and other than the last.
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(!same && next == 1000 / app::kLivePreviewFps && first.width > 0 && first.height > 0);
+    Sleep(150);
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next));
+    CHECK(!same && next == 1000 / app::kLivePreviewFps && EqualRect(&where, &whereLater));
+    size_t moved = 0;
+    for (size_t i = 0; i < first.bgra.size() && i < later.bgra.size(); ++i) moved += first.bgra[i] != later.bgra[i];
+    CHECK(moved > 0);
+    // The recording dot, switched on, blinks; the words scroll round. (Off, the dot is not there, and
+    // the viewfinder, which moves not at all, is part of the picture: "frame" above.)
+    for (const wchar_t *instance : {L"hud", L"words"}) {
+        CHECK(live.Frame(L"stage", t, instance, 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+        CHECK(!same && next == 1000 / app::kLivePreviewFps);
+    }
+    // In the viewfinder only the dot changes from one frame to the next: the next frame is only that
+    // part of it, where it goes in the frame (the one before given whole, as to a page just opened).
+    CHECK(live.Frame(L"stage", t, L"hud", 1, 960, 540, nullptr, true, &first, &where, nullptr, &next));
+    Sleep(150);
+    RECT patch{};
+    CHECK(live.Frame(L"stage", t, L"hud", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next, nullptr, &patch));
+    CHECK(!same && EqualRect(&where, &whereLater) && !IsRectEmpty(&patch));
+    CHECK((LONG)later.width == patch.right - patch.left && (LONG)later.height == patch.bottom - patch.top);
+    CHECK((uint64_t)later.width * later.height * 20 < (uint64_t)(where.right - where.left) * (where.bottom - where.top));
+    // Drawn over nothing, a frame's frosted plate shows nothing of the wallpaper: its glass comes with
+    // it, for the page to draw under it. The record without a plate has none.
+    std::vector<SkinView::Glass> glass;
+    CHECK(live.Frame(L"stage", t, L"glassy", 1, 960, 540, nullptr, true, &first, &where, &same, &next, &glass));
+    CHECK(!glass.empty() && glass[0].area.rect.right > glass[0].area.rect.left);
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &first, &where, &same, &next, &glass));
+    CHECK(glass.empty());
+    // Each panel of a component alone: the second turns, the first, drawn apart from it, does not.
+    CHECK(live.Frame(L"stage", t, L"two", 2, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(!same && next == 1000 / app::kLivePreviewFps && where.left > 480 && where.top > 270);
+    CHECK(live.Frame(L"stage", t, L"two", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(!same && next == app::kLiveIdleMs && where.right < 480 && where.bottom < 270);
+    // A clock showing no seconds moves not at all: asked again in a while, and not drawn again.
+    CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(!same && next == app::kLiveIdleMs && first.width > 0);
+    CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next));
+    CHECK(same && next == app::kLiveIdleMs);
+    // A page that has not got the last frame (a preview opened again) gets it drawn all the same.
+    CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, nullptr, &next));
+    CHECK(later.width == first.width && later.bgra == first.bgra);
+
+    // On the battery its cap is what the settings say there: 15 frames a second here.
+    live.SetPower(true, false);
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(next == 1000 / 15);
+    // Energy saver pauses the components' animation, and the record (paused="pause") stops where it
+    // was: once drawn there, it is not drawn again.
+    live.SetPower(true, true);
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
+    CHECK(next == app::kLiveIdleMs);
+    Sleep(150);
+    CHECK(live.Frame(L"stage", t, L"vinyl", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next));
+    CHECK(same && next == app::kLiveIdleMs);
+    // Its view is the stage's: the lock-screen preview's, with this computer's data (nothing plays,
+    // the record rests), draws a still record and asks for nothing soon.
+    live.SetPower(false, false);
+    app::LockMoment quiet;
+    quiet.data = data::Sample(0);
+    quiet.data.media = {};
+    CHECK(live.Frame(L"lock", t, L"vinyl", 1, 960, 540, &quiet, false, &first, &where, &same, &next));
+    CHECK(next == app::kLiveIdleMs);
+    CHECK(live.Frame(L"lock", t, L"vinyl", 1, 960, 540, &quiet, false, &later, &whereLater, &same, &next));
+    CHECK(same && next == app::kLiveIdleMs);
+    // Once something plays there, the record turns.
+    app::LockMoment playing = quiet;
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    playing.data.media = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime).media;
+    CHECK(live.Frame(L"lock", t, L"vinyl", 1, 960, 540, &playing, false, &first, &where, &same, &next));
+    CHECK(!same && next == 1000 / app::kLivePreviewFps);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
@@ -525,6 +643,63 @@ TEST(AppOffersAPluginsSettings) {
     CHECK(library.ClearValues(L"wallpaper", {L"voice"}) && library.Modifications(kThemeT) == 0);
 }
 
+// A part's unique choice on the theme page: choosing a value another instance holds swaps the two,
+// and choosing a shared value (plugin.h Setting::shared) swaps nothing.
+TEST(AppSwapsAPartsUniqueChoiceButNotASharedOne) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-parts-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>"
+        "<part id=\"character\" page=\"sign-in\" label=\"C\" aspect=\"0.5\" max=\"2\">"
+        "<choice id=\"who\" label=\"Who\" default=\"auto\" unique=\"yes\"><option value=\"auto\" label=\"Auto\" shared=\"yes\"/>"
+        "<option value=\"fox\" label=\"Fox\"/><option value=\"owl\" label=\"Owl\"/></choice></part><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Plugin;
+    wp.pluginPath = path;
+    wp.pluginVersion = L"1.0.0";
+    // A second character, also automatic.
+    stores.settings += L"theme." + kThemeT + L".wallpaper.character-2.part = character\r\n";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(xml, &m, &why));
+    // Each instance's choice in effect, as the engine is told it.
+    const auto who = [&](size_t i) {
+        const std::vector<plugin::Instance> in = plugin::Instances(m, library.settings().OverridesFor(kThemeT).wallpaperValues);
+        return i < in.size() ? in[i].values.at(L"who") : std::wstring();
+    };
+    // Named: the other, automatic, stays so.
+    CHECK(library.SetValue(L"wallpaper", L"character.who", L"fox"));
+    CHECK(who(0) == L"fox" && who(1) == L"auto");
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"owl"));
+    // The other's name: the two swap.
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"fox"));
+    CHECK(who(0) == L"owl" && who(1) == L"fox");
+    // Automatic: nobody else moves.
+    CHECK(library.SetValue(L"wallpaper", L"character-2.who", L"auto"));
+    CHECK(who(0) == L"owl" && who(1) == L"auto");
+    CHECK(library.SetValue(L"wallpaper", L"character.who", L"auto"));
+    CHECK(who(0) == L"auto" && who(1) == L"auto");
+}
+
 TEST(AppJsonReadsMessages) {
     json::Value v;
     CHECK(json::Parse(L" {\"op\":\"setMany\",\"values\":{\"p1.anchor\":\"top\",\"n\":-1.5e2},\"live\":true,"
@@ -684,7 +859,7 @@ TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
     CHECK(library.SetMusic(L"video") && library.SetMusicVolume(1.0f, 0) && library.Modifications(kThemeT) == 0);
     CHECK(library.SetMusic(mine) && library.SetMusicVolume(0.25f, 0) && library.Modifications(kThemeT) == 2);
     music::Music m = library.Music(kThemeT);
-    CHECK(m.source == music::Source::File && m.label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
+    CHECK(m.source == music::Source::File && m.tracks.size() == 1 && m.tracks[0].label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
     CHECK(!library.SetMusic(L"music.mp3") && !library.SetMusic(std::wstring(64, L'd')) && !library.SetMusicVolume(1.5f, 0));
     CHECK(library.Save());
     const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
@@ -694,7 +869,8 @@ TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
     json::Value opened;
     CHECK(json::Parse(writer.text(), &opened));
     const auto &music = opened[L"music"];
-    CHECK(music[L"source"].Str() == L"file" && music[L"file"].Str() == mine && music[L"label"].Str() == L"Rain.mp3");
+    CHECK(music[L"source"].Str() == L"file" && music[L"tracks"].size() == 1 && music[L"tracks"][(size_t)0][L"file"].Str() == mine &&
+          music[L"tracks"][(size_t)0][L"label"].Str() == L"Rain.mp3" && music[L"ownTracks"].size() == 0);
     CHECK(music[L"modified"].Bool() && music[L"volumeModified"].Bool() && music[L"own"].Str() == L"video");
     CHECK(music[L"videoHasSound"].Bool() && music[L"video"].Str() == kWallpaperX);
     CHECK(music[L"crossfade"].Num() == 1.0 && !music[L"crossfadeModified"].Bool());
@@ -1153,6 +1329,84 @@ TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
         }
     CHECK(seen);
     CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
+}
+
+// The components a plugin brought to the library (plugin.h components/) go when it does, with its
+// theme or without one, but not those a theme uses.
+TEST(AppLibraryTakesAPluginsComponentsWithIt) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-components-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    auto file = [&](const char *name) { return std::string("<file path=\"") + name + "\" bytes=\"1\" sha256=\"" + hash + "\"/>"; };
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/><timing prepare_after_desktop_ms=\"15000\"/>"
+        "<files>" + file("engine/engine.exe") + file("still.png") + file("thumb.png") + file("components/topbar.alcomp") +
+        file("components/clock.alcomp") + file("components/gone.alcomp") + file("assets/face.otf") + "</files></plugin>";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(h, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(h);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+
+    // Theme T is plugin X's. X brought the top bar and a clock, both installed and the library's own;
+    // components/gone.alcomp it lists is not installed. Theme V uses X's clock.
+    FakeStores s = Stores();
+    auto &x = s.store.wallpapers[kWallpaperX];
+    x.kind = WallpaperKind::Plugin;
+    x.pluginPath = path;
+    x.pluginVersion = L"1.0.0";
+    const std::wstring bar = PluginComponentId(kWallpaperX, L"topbar"), clock = PluginComponentId(kWallpaperX, L"clock");
+    s.store.components[bar] = s.store.components[kBattery];
+    s.store.components[clock] = s.store.components[kBattery];
+    s.store.themes[L"eeeeeeeeeeeeeeee"] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                          "<component id=\"c\" ref=\"" + ToUtf8(clock) + "\"/></theme>";
+    app::Library l(s);
+    CHECK(l.MarkStandalone(bar) && l.MarkStandalone(clock));
+
+    // The component library page lists both as installed with X, by X's name, although they are on the
+    // list of those installed on their own; the battery X did not bring is not.
+    {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        int brought = 0;
+        for (const json::Value &c : v[L"components"].Items()) {
+            const std::wstring id = c[L"id"].Str();
+            if (id == bar || id == clock) {
+                ++brought;
+                CHECK(c[L"source"].Str() == L"plugin" && c[L"origin"].Str() == l.WallpaperName(kWallpaperX));
+            } else {
+                CHECK(c[L"source"].Str() != L"plugin");
+            }
+        }
+        CHECK(brought == 2 && !l.WallpaperName(kWallpaperX).empty());
+    }
+
+    // Deleting T uninstalls X, which takes its top bar; the clock stays for V.
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(wallpapers == std::vector<std::wstring>{kWallpaperX});
+    CHECK(components == std::vector<std::wstring>{bar});
+    // Removed without a theme, likewise.
+    CHECK(l.PluginComponentsUnused(kWallpaperX) == std::vector<std::wstring>{bar});
+    // Added to theme U from the library, the top bar stays too.
+    CHECK(!l.AddInstanceTo(kThemeU, bar).empty());
+    components.clear();
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(components.empty() && l.PluginComponentsUnused(kWallpaperX).empty());
+    // A wallpaper that is no plugin brought nothing.
+    CHECK(l.PluginComponentsUnused(kWallpaperY).empty());
 }
 
 TEST(AppLibraryBindsEachPluginToItsOneTheme) {

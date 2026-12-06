@@ -17,6 +17,7 @@
 
 #include "animelogon/alcmanifest.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
@@ -164,11 +165,11 @@ std::string WindowsFont(const wchar_t *name) {
 
 // A format 2 component, packed as a theme package carries one: an .alcomp of component.alc and the
 // manifest.json packing writes -- or, `manifested` false, of component.alc alone, which the import
-// refuses.
-std::string Alcomp(bool manifested = true) {
+// refuses. `fontDefault` is its font setting's default.
+std::string Alcomp(bool manifested = true, const std::string &fontDefault = "") {
     const std::string alc =
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
-        "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
+        "<settings>\n  <font id=\"font\" label=\"Font\" default=\"" + fontDefault + "\"/>\n</settings>\n"
         "<div anchor=\"top\" size=\"12\" style=\"width: 4em; height: 2em\">\n"
         "  <span style:font-family={Settings.font ~= '' and Settings.font or nil}>{Time.text}</span>\n</div>\n";
     alc::Component c;
@@ -289,10 +290,18 @@ TEST(PluginManifestRefuses) {
     CHECK(refuses("label=\"Voice\"", "label=\"" + std::string(49, 'v') + "\""));
     CHECK(refuses("to=\"volume\"", "to=\"nothing\""));
     CHECK(refuses("<group label=\"Rooms\">", "<group label=\"Rooms\"><group label=\"Inner\"/>"));
-    std::string many = "  <settings>\n";
-    for (int i = 0; i < 33; ++i) many += "    <toggle id=\"t" + std::to_string(i) + "\" label=\"T\" default=\"on\"/>\n";
-    many += "  </settings>\n  <migrate/>\n";
-    CHECK(refuses(kSettings, many));
+    // As many settings as plugin::kMaxSettings, and no more.
+    const auto toggles = [](int n) {
+        std::string list = "  <settings>\n";
+        for (int i = 0; i < n; ++i) list += "    <toggle id=\"t" + std::to_string(i) + "\" label=\"T\" default=\"on\"/>\n";
+        return list + "  </settings>\n  <migrate/>\n";
+    };
+    CHECK(refuses(kSettings, toggles((int)plugin::kMaxSettings + 1)));
+    plugin::Manifest full;
+    std::wstring why;
+    std::string x = FakePlugin().Manifest();
+    x.replace(x.find(kSettings), std::string(kSettings).size(), toggles((int)plugin::kMaxSettings));
+    CHECK(plugin::kMaxSettings == 128 && plugin::ParseManifest(x, &full, &why) && full.settings.size() == 128);
 }
 
 const char *kCharacter =
@@ -468,6 +477,45 @@ TEST(PluginPartsHoldInstances) {
     CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\" unique=\"yes\"/>")));
     CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\"/><toggle id=\"t\" label=\"T\" default=\"off\"/>")));
     CHECK(!refuses(part("max=\"4\"", "") + "  <part id=\"d\" page=\"sign-in\" label=\"D\" aspect=\"1\" max=\"4\"/>\n"));
+    // `shared` is for an option of a unique choice only.
+    CHECK(refuses(part("", "<choice id=\"w\" label=\"W\" default=\"a\"><option value=\"a\" label=\"A\" shared=\"yes\"/></choice>")));
+    CHECK(refuses(part("", "<choice id=\"w\" label=\"W\" default=\"a\" unique=\"yes\"><option value=\"a\" label=\"A\" shared=\"maybe\"/></choice>")));
+}
+
+// A unique choice with a shared option, "whoever the scene has": any number of instances hold it, a
+// new instance takes it as the first value free, and it never moves another instance off its value.
+TEST(PluginPartsShareAnOption) {
+    FakePlugin p;
+    p.parts =
+        "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\" max=\"2\">\n"
+        "    <choice id=\"who\" label=\"Who\" default=\"auto\" unique=\"yes\">\n"
+        "      <option value=\"auto\" label=\"Automatic\" shared=\"yes\"/><option value=\"fox\" label=\"Fox\"/>\n"
+        "      <option value=\"owl\" label=\"Owl\" shared=\"no\"/>\n"
+        "    </choice>\n"
+        "  </part>\n";
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
+    if (m.parts.size() != 1) return;
+    const plugin::Setting *who = m.parts[0].FindSetting(L"who");
+    CHECK(who && who->unique && who->shared.size() == 1 && who->shared.count(L"auto"));
+    std::map<std::wstring, std::wstring> v;
+    CHECK(plugin::Instances(m, v)[0].values.at(L"who") == L"auto");
+    // The next takes the shared value too: the first that is free.
+    std::wstring id;
+    std::map<std::wstring, std::wstring> start;
+    CHECK(plugin::NextInstance(m, v, L"character", &id, &start) && id == L"character-2" && start.at(L"who") == L"auto");
+    v[id + L".part"] = L"character";
+    v[id + L".who"] = L"auto";
+    std::vector<plugin::Instance> in = plugin::Instances(m, v);
+    CHECK(in.size() == 2 && in[0].values.at(L"who") == L"auto" && in[1].values.at(L"who") == L"auto");
+    // A name is still held once; beside it the other may be either the shared value or the other name.
+    v[L"character.who"] = L"fox";
+    in = plugin::Instances(m, v);
+    CHECK(in[0].values.at(L"who") == L"fox" && in[1].values.at(L"who") == L"auto");
+    v[L"character-2.who"] = L"fox";
+    in = plugin::Instances(m, v);
+    CHECK(in[0].values.at(L"who") == L"fox" && in[1].values.at(L"who") == L"auto");
 }
 
 // A part's placement is not one of the plugin's settings: it does not reach the engine as a value,
@@ -687,6 +735,105 @@ TEST(PluginEngineValues) {
     CHECK((dropped == std::vector<std::wstring>{L"lang", L"music", L"nobody"}));
     // The new id wins over the old.
     CHECK(plugin::EngineValues(m, {{L"old-volume", L"80"}, {L"volume", L"20"}}).find("volume=20\n") != std::string::npos);
+}
+
+// A colour setting: "#RRGGBB" or "#RRGGBBAA", the theme page's colour field; given to the program as
+// the theme holds it, or its default.
+TEST(PluginManifestTakesAColour) {
+    const auto with = [](std::string x, const std::string &from, const std::string &to) {
+        const size_t at = x.find(from);
+        if (at != std::string::npos) x.replace(at, from.size(), to);
+        return x;
+    };
+    const std::string colour = "    <color id=\"ink\" label=\"Ink\" detail=\"Of the caption\" default=\"#0000008C\" when=\"$voice\">"
+                               "<tr lang=\"ja\" label=\"Iro\"/></color>\n";
+    const std::string x = with(FakePlugin().Manifest(), "    <file id=\"music\"", colour + "    <file id=\"music\"");
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(x, &m, &why));
+    const plugin::Setting *ink = m.FindSetting(L"ink");
+    CHECK(ink && ink->base.kind == skin::SettingKind::Color && ink->base.fallback == L"#0000008C" && ink->file.empty());
+    if (!ink) return;
+    CHECK(ink->when == L"$voice" && plugin::TextOf(*ink, L"ja").label == L"Iro" && plugin::TextOf(*ink, L"en").detail == L"Of the caption");
+    CHECK(!plugin::Shown(m, {}, *ink) && plugin::Shown(m, {{L"voice", L"on"}}, *ink));
+    CHECK(plugin::Accepts(*ink, L"#BEDDEE") && plugin::Accepts(*ink, L"#dceef7cc") && plugin::Accepts(*ink, L"#00000000"));
+    CHECK(!plugin::Accepts(*ink, L"BEDDEE") && !plugin::Accepts(*ink, L"#BED") && !plugin::Accepts(*ink, L"#BEDDEEC") &&
+          !plugin::Accepts(*ink, L"#BEDDEG") && !plugin::Accepts(*ink, L"") && !plugin::Accepts(*ink, L"#BEDDEE "));
+    // To the program: its default, the theme's colour, and the default again for one it does not take.
+    std::vector<std::wstring> dropped;
+    CHECK(plugin::EngineValues(m, {}, &dropped).find("ink=#0000008C\n") != std::string::npos && dropped.empty());
+    CHECK(plugin::EngineValues(m, {{L"ink", L"#102030FF"}}, &dropped).find("ink=#102030FF\n") != std::string::npos && dropped.empty());
+    CHECK(plugin::EngineValues(m, {{L"ink", L"blue"}}, &dropped).find("ink=#0000008C\n") != std::string::npos);
+    CHECK((dropped == std::vector<std::wstring>{L"ink"}));
+    CHECK(plugin::ValueOf(m, {{L"ink", L"#FFFFFF"}}, L"ink") == L"#FFFFFF" && plugin::ValueOf(m, {{L"ink", L"#FFF"}}, L"ink") == L"#0000008C");
+
+    const auto refused = [](const std::string &y) {
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(y, &r, &w) && !w.empty();
+    };
+    // A default it would take, always.
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"#000\"")));
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"black\"")));
+    CHECK(refused(with(x, " default=\"#0000008C\"", "")));
+    CHECK(refused(with(x, "default=\"#0000008C\"", "default=\"#0000008C\" min=\"0\"")));
+    // Not something `when` can name, and not a part's own setting.
+    CHECK(refused(with(x, "when=\"!$voice\"", "when=\"$ink\"")));
+    FakePlugin p;
+    p.parts = "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\">" + colour + "</part>\n";
+    CHECK(refused(p.Manifest()));
+}
+
+TEST(PluginManifestGroupIsAPageOfItsOwn) {
+    const auto with = [](std::string x, const std::string &from, const std::string &to) {
+        const size_t at = x.find(from);
+        if (at != std::string::npos) x.replace(at, from.size(), to);
+        return x;
+    };
+    // A group that is a page of its own, with a setting shown while a choice holds another value.
+    const std::string menu =
+        "    <group label=\"Caption\" menu=\"yes\"><tr lang=\"ja\" label=\"Jimaku\"/>\n"
+        "      <choice id=\"fill\" label=\"Fill\" default=\"color\" when=\"$voice\">"
+        "<option value=\"color\" label=\"Solid\"/><option value=\"glass\" label=\"Glass\"/></choice>\n"
+        "      <number id=\"blur\" label=\"Blur\" min=\"0\" max=\"2\" default=\"1\" when=\"!$fill=color\"/>\n"
+        "    </group>\n";
+    const std::string x = with(FakePlugin().Manifest(), "    <file id=\"music\"", menu + "    <file id=\"music\"");
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(x, &m, &why));
+    const plugin::Setting *fill = m.FindSetting(L"fill"), *blur = m.FindSetting(L"blur"), *a = m.FindSetting(L"room-a"),
+                          *voice = m.FindSetting(L"voice");
+    CHECK(fill && blur && a && voice);
+    if (!fill || !blur || !a || !voice) return;
+    CHECK(fill->menu && blur->menu && !a->menu && !voice->menu);
+    CHECK(plugin::GroupOf(*blur, L"ja") == L"Jimaku" && plugin::GroupOf(*blur, L"en") == L"Caption");
+    // "!$fill=color" while the fill is another; and only while the fill is shown itself, which it is
+    // while the voice is on.
+    CHECK(!plugin::Shown(m, {{L"voice", L"on"}}, *blur));
+    CHECK(plugin::Shown(m, {{L"voice", L"on"}, {L"fill", L"glass"}}, *blur));
+    CHECK(!plugin::Shown(m, {{L"fill", L"glass"}}, *blur) && !plugin::Shown(m, {{L"fill", L"glass"}}, *fill));
+    CHECK(plugin::Shown(m, {{L"voice", L"on"}}, *fill));
+    // The group is only how the page shows them: the program has their values as any other's.
+    CHECK(plugin::EngineValues(m, {{L"fill", L"glass"}}).find("fill=glass\nblur=1\n") != std::string::npos);
+
+    const auto refused = [](const std::string &y) {
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(y, &r, &w) && !w.empty();
+    };
+    CHECK(!refused(with(x, "menu=\"yes\"", "menu=\"no\"")));
+    CHECK(refused(with(x, "menu=\"yes\"", "menu=\"maybe\"")));
+    CHECK(refused(with(x, "menu=\"yes\"", "menu=\"yes\" id=\"caption\"")));
+    CHECK(refused(with(x, "label=\"Caption\" ", "")));
+    CHECK(refused(with(x, "when=\"!$fill=color\"", "when=\"!$fill=clear\"")));
+    // Settings that name each other in a ring are read, and shown or not without going round forever.
+    const std::string ring = with(with(x, "default=\"color\" when=\"$voice\"", "default=\"color\" when=\"$lang=en\""),
+                                  "default=\"zh\" when=\"$voice\"", "default=\"zh\" when=\"!$fill=color\"");
+    plugin::Manifest r;
+    CHECK(plugin::ParseManifest(ring, &r, &why));
+    const plugin::Setting *lang = r.FindSetting(L"lang");
+    CHECK(lang && !plugin::Shown(r, {}, *lang));
+    if (lang) CHECK(plugin::Shown(r, {{L"lang", L"en"}, {L"fill", L"glass"}}, *lang));
 }
 
 TEST(PluginSettingsAsTheThemePageShowsThem) {
@@ -953,7 +1100,7 @@ TEST(PluginComesWithItsTheme) {
     r = staging::PluginTheme(themed("none", "theme/notes.txt"), dir(), L"", &has);
     CHECK(has && !r.ok);
     // Refused: a component archive without the manifest.json that packing writes, as a theme
-    // package's would be. The plugin itself still checks: plugin_check stages the theme to say so.
+    // package's would be. The plugin itself still checks: the parser stages the theme to say so.
     const std::wstring unpacked = themed("none", "", Alcomp(false));
     {
         plugin::Checked c;
@@ -961,6 +1108,63 @@ TEST(PluginComesWithItsTheme) {
     }
     r = staging::PluginTheme(unpacked, dir(), L"", &has);
     CHECK(has && !r.ok && !r.error.empty());
+    secure::RemoveTree(scratch);
+}
+
+TEST(PluginBringsComponentsToTheLibrary) {
+    const std::wstring scratch = ScratchDir();
+    const std::string font = WindowsFont(L"arial.ttf");
+    CHECK(!font.empty());
+    const std::wstring fontId = Sha256Of(font.data(), font.size());
+    auto bringing = [&](const std::map<std::string, std::string> &extra) {
+        FakePlugin p;
+        p.files["assets/face.ttf"] = font;
+        for (const auto &[name, bytes] : extra) p.files[name] = bytes;
+        const std::vector<uint8_t> archive = Packed(p);
+        const std::wstring path = scratch + L"\\" + RandomHex(4) + L".alplugin";
+        scratch::WriteFileBytes(path, archive.data(), archive.size());
+        return path;
+    };
+    auto dir = [&] {
+        const std::wstring d = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+        paths::CreateDirectories(d);
+        return d;
+    };
+
+    // Each component staged in its own folder, and the font its font setting defaults to taken from
+    // the plugin's own file.
+    std::wstring d = dir();
+    bool has = false;
+    std::vector<std::wstring> names;
+    staging::Result r = staging::PluginComponents(
+        bringing({{"components/bar.alcomp", Alcomp(true, ToUtf8(fontId))}, {"components/plain.alcomp", Alcomp()}}), d, &names, &has);
+    CHECK(has && r.ok && r.plugin == L"0123456789abcdef");
+    CHECK(names.size() == 2 && std::find(names.begin(), names.end(), L"bar") != names.end() &&
+          std::find(names.begin(), names.end(), L"plain") != names.end());
+    CHECK(Exists(d + L"\\components\\bar\\component.alc") && Exists(d + L"\\components\\plain\\component.alc"));
+    CHECK(Exists(d + L"\\fonts\\" + fontId + L"\\font.bin") && Exists(d + L"\\fonts\\" + fontId + L"\\file.ini"));
+
+    // A default naming a font the plugin does not carry: the component alone.
+    d = dir();
+    const std::string elsewhere(64, 'a');
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp(true, elsewhere)}}), d, &names, &has);
+    CHECK(has && r.ok && names.size() == 1 && !Exists(d + L"\\fonts"));
+
+    // None: nothing, and no error.
+    r = staging::PluginComponents(bringing({}), dir(), &names, &has);
+    CHECK(!has && !r.ok && r.error.empty() && names.empty());
+
+    // Refused: another file under components/, a component archive packing did not write.
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp()}, {"components/notes.txt", "x"}}), dir(), &names, &has);
+    CHECK(has && !r.ok && !r.error.empty());
+    r = staging::PluginComponents(bringing({{"components/bar.alcomp", Alcomp(false)}}), dir(), &names, &has);
+    CHECK(has && !r.ok && !r.error.empty());
+
+    // The id each is installed under: the same for every version, its own for each plugin and name.
+    const std::wstring id = PluginComponentId(L"0123456789abcdef", L"bar");
+    CHECK(id.size() == 16 && IsComponentId(id) && !IsBuiltInComponent(id));
+    CHECK(id == PluginComponentId(L"0123456789abcdef", L"bar"));
+    CHECK(id != PluginComponentId(L"0123456789abcdef", L"plain") && id != PluginComponentId(L"fedcba9876543210", L"bar"));
     secure::RemoveTree(scratch);
 }
 
@@ -1042,4 +1246,45 @@ TEST(PluginInstalledCheckIsQuick) {
     }
     std::printf("  checking an installed plugin with a 64 MB program takes %.1f ms\n", fastest);
     CHECK(fastest < 2000);
+}
+
+// What the uninstaller and the elevated helper end before a plugin's files go: every program running
+// from under the directory, and nothing beside it -- a directory whose name only begins the same is
+// another directory.
+TEST(PluginProgramsAreEndedFromUnderTheirDirectoryOnly) {
+    const std::wstring scratch = ScratchDir();
+    const std::wstring inside = scratch + L"\\wallpapers", beside = scratch + L"\\wallpapers2";
+    paths::CreateDirectories(inside + L"\\0123456789abcdef\\engine\\x64");
+    paths::CreateDirectories(beside);
+    const std::wstring a = inside + L"\\0123456789abcdef\\engine\\x64\\engine.exe", b = beside + L"\\engine.exe";
+    CHECK(CopyFileW(ANIMELOGON_FAKE_ENGINE, a.c_str(), FALSE));
+    CHECK(CopyFileW(ANIMELOGON_FAKE_ENGINE, b.c_str(), FALSE));
+    // Suspended, they stay until ended, as a parked desktop cover does.
+    auto start = [](const std::wstring &exe) {
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        std::wstring line = L"\"" + exe + L"\"";
+        if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
+                            nullptr, &si, &pi))
+            return HANDLE(nullptr);
+        CloseHandle(pi.hThread);
+        return pi.hProcess;
+    };
+    HANDLE pa = start(a), pb = start(b);
+    CHECK(pa && pb);
+    int ended = -1;
+    CHECK(plugin::EndProcessesIn(inside, 5000, &ended));
+    CHECK(ended == 1);
+    CHECK(pa && WaitForSingleObject(pa, 0) == WAIT_OBJECT_0);
+    CHECK(pb && WaitForSingleObject(pb, 0) == WAIT_TIMEOUT);
+    // Nothing left to end: none counted, and an empty directory names none.
+    CHECK(plugin::EndProcessesIn(inside, 5000, &ended) && ended == 0);
+    CHECK(plugin::EndProcessesIn(L"", 5000, &ended) && ended == 0);
+    if (pb) {
+        TerminateProcess(pb, 1);
+        WaitForSingleObject(pb, 5000);
+        CloseHandle(pb);
+    }
+    if (pa) CloseHandle(pa);
+    secure::RemoveTree(scratch);
 }

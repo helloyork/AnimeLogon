@@ -903,12 +903,23 @@ bool IsImportName(const std::wstring &name);
 // The files beside component.alc in `dir`; with `trusted`, only administrators' (secure.h).
 Imports ImportsFrom(const std::wstring &dir, bool trusted);
 
+// Where component.alc went wrong, for an editor to mark: the file (empty for component.alc itself,
+// "feed.alc" for a file it imports), the line and the column there (from 1; the column counts UTF-16
+// code units, as editors do; 0 when not known), and what went wrong, without the place.
+struct ParseFailure {
+    std::wstring file;
+    int line = 0, column = 0;
+    std::wstring message;
+};
+
 // Reads component.alc. On failure `error` says what and on which line: "line 12: ..." for
 // component.alc itself, "feed.alc:12: ..." for a file it imports. Each <import file="x.alc"/> is
 // that file's text in its place, read with `imports` (none given: an import is refused); a file
 // imported holds whole elements, nests at most kMaxImportDepth deep and never imports itself, and
 // component.alc and every file it imports hold at most kMaxBytes together. `expanded` gets the
 // text as read, every import in place, as UTF-8: what a sandbox reads again without the files.
-bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports = {}, std::string *expanded = nullptr);
+// `failure` gets the place apart from the words, with its column.
+bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports = {}, std::string *expanded = nullptr,
+           ParseFailure *failure = nullptr);
 
 }  // namespace animelogon::alc

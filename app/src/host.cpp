@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <optional>
 #include <set>
 #include <cmath>
 #include <utility>
@@ -57,6 +58,7 @@
 #include "placesearch.h"
 #include "resources.h"
 #include "stagedcapabilities.h"
+#include "steam_authors.h"
 #include "tray.h"
 #include "traymenu.h"
 
@@ -93,8 +95,9 @@ constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has 
 constexpr size_t kMaxOpening = 64;
 // The window's timers: the one that lets go of idle scene previews, the one that reads the
 // displays again once a change of them has settled (Windows says so several times in a row), and
-// the one that posts held messages again once no change waits for its prompt (Host::Hold).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3;
+// the one that posts held messages again once no change waits for its prompt (Host::Hold), and
+// the one that closes the window when the page has not answered that it may close (WM_CLOSE).
+constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3, kCloseTimer = 4;
 
 // A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
 // play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
@@ -151,6 +154,26 @@ std::wstring PickFile(HWND owner, const wchar_t *filter, const wchar_t *extensio
     ofn.lpstrDefExt = extension;
     ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     return (save ? GetSaveFileNameW(&ofn) : GetOpenFileNameW(&ofn)) ? std::wstring(buf) : std::wstring();
+}
+
+// Files picked to open, any number at once: each one's full path, none when nothing was picked.
+std::vector<std::wstring> PickFiles(HWND owner, const wchar_t *filter) {
+    std::vector<wchar_t> buf(32768, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = (DWORD)buf.size();
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    std::vector<std::wstring> paths;
+    if (!GetOpenFileNameW(&ofn)) return paths;
+    // One file: its path. Several: the folder, then each name, each ending in a NUL, then another.
+    const std::wstring first = buf.data();
+    const wchar_t *name = buf.data() + first.size() + 1;
+    if (!*name) return {first};
+    for (; *name; name += wcslen(name) + 1) paths.push_back(first + (first.back() == L'\\' ? L"" : L"\\") + name);
+    return paths;
 }
 
 // A name as a file name: the characters Windows does not allow become underscores.
@@ -592,7 +615,26 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseHeld();
             return 0;
         }
-        spectra_.Idle();
+        if (wp == kCloseTimer) {
+            // The page did not answer in time. Not while a prompt is up: the timer comes again.
+            if (!commit::Elevating()) CloseNow();
+            return 0;
+        }
+        live_.Idle();
+        // The lock-screen preview's music gives way to other programs' sound, as the logon screen's
+        // does, and so do a web wallpaper's and a plugin's sound there (WebFrame, the plugin's
+        // frames). Told to the page as it changes: its music fades, and it says why it is silent.
+        if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
+        {
+            const bool yields = previewYield_.Wanted(1000) && previewYield_.Yielding();
+            if (yields != previewYields_) {
+                previewYields_ = yields;
+                json::Writer w;
+                w.BeginObject().Member(L"type", L"yield").Member(L"on", yields).EndObject();
+                Send(w);
+            }
+        }
+        previewYield_.Idle();
         // A web wallpaper's preview nobody has asked a frame of for a second -- the window hidden, the
         // page elsewhere, a still preview drawn -- is paused, as the logon screen pauses a page on a
         // dark display; the next frame asked for goes on with it (WebFrame).
@@ -725,6 +767,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_CLOSE:
+        // Already waiting for the page: once is enough.
+        if (closing_) return 0;
         // Closing cancels an import under way, which may have been converting a video for
         // minutes, or an export: that is asked first. The question is asked once, however often
         // the window is asked to close while it is up (the installer asks too).
@@ -734,8 +778,21 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (importing_) cancel_ = true;
             if (exporting_) exportCancel_ = true;
         }
-        SavePlacement(hwnd_);
-        DestroyWindow(hwnd_);
+        // Words typed into a field and not written yet (the field still has the focus, or the
+        // Feed page's pause has not passed) are written first: the page is told, writes them and
+        // answers canClose, and its messages are taken in order. A page that does not answer within
+        // a second is not waited for.
+        if (ready_ && controller_) {
+            closing_ = true;
+            {
+                json::Writer w;
+                w.BeginObject().Member(L"type", L"closing").EndObject();
+                Send(w);
+            }
+            SetTimer(hwnd_, kCloseTimer, 1000, nullptr);
+            return 0;
+        }
+        CloseNow();
         return 0;
     case WM_DESTROY:
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer);
@@ -1060,6 +1117,10 @@ void Host::SendEnvironment() {
         const data::Battery b = data::ReadBattery();
         w.Member(L"battery", b.state != data::BatteryState::None);
         w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
+        // The previews' moving panels keep to the components' cap for it, as the logon screen does.
+        onBattery_ = b.state == data::BatteryState::Discharging;
+        energySaver_ = b.saver;
+        live_.SetPower(onBattery_, energySaver_);
     }
     // The language the page is shown in, and the one its language list shows as chosen: the person's,
     // else the installer's for the machine (the one in use), else none, for following Windows.
@@ -1125,9 +1186,9 @@ void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
     w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
-    // The panels left out of the picture, for the page to draw from frames that follow the sound.
-    w.Key(L"spectra").BeginArray();
-    for (const std::wstring &part : previewSpectra_) w.String(part);
+    // The panels left out of the picture, for the page to draw from frames (livepanels.h).
+    w.Key(L"moving").BeginArray();
+    for (const std::wstring &part : previewMoving_) w.String(part);
     w.EndArray();
     w.Key(L"bounds").BeginArray();
     for (const Bound &b : bounds_) {
@@ -1229,7 +1290,7 @@ void Host::RenderPreview(bool live) {
         drawnH_ = std::max(16u, (UINT)std::lround((double)previewH_ * kLiveWidth / previewW_));
         drawnW_ = kLiveWidth;
     }
-    previewSpectra_.clear();
+    previewMoving_.clear();
     if (library_.open().empty() || drawnW_ < 16 || drawnH_ < 16) return;
     theme::Theme t = library_.Edited(library_.open());
     // A video wallpaper plays in the page itself, under the components drawn here.
@@ -1238,14 +1299,14 @@ void Host::RenderPreview(bool live) {
     previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
-    // While the page may move things, the panels that hold a spectrum are left out of the picture
-    // and the page draws them from frames that follow the sound (livespectrum.h). Not on a wall of
-    // displays, where one component can be drawn on several of them.
-    if (previewMotion_ && screens_.empty() && library_.settings().components) previewSpectra_ = spectra_.Panels(t);
+    // While the page may move things, the panels that hold a spectrum or move on their own are left
+    // out of the picture and the page draws them from frames, as the logon screen draws them
+    // (livepanels.h). Not on a wall of displays, where one component can be drawn on several of them.
+    if (previewMotion_ && screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_, true))
+                        &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
     ++previewRev_;
 }
@@ -1507,6 +1568,12 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         const bool in = v[0] >= 0 && v[1] >= 0;
         entry->plugin->Point(in ? Part(v[0], width) : -1, in ? Part(v[1], height) : -1, v[2] != 0);
     }
+    // Its music, when heard, falls silent while another program makes sound, as on the logon screen
+    // (previewyield.h, pluginipc.h Command::soundLevel); its voice goes on (Command::voiceLevel).
+    if (!entry->failed && audio && library_.settings().audio.musicYields) {
+        previewYield_.Want();
+        entry->plugin->SetSoundLevel(previewYield_.Level());
+    }
     if (!entry->failed && entry->plugin->Failed(&why)) {
         entry->failed = true;
         ALOG(L"preview: plugin %s stopped (%s)", w.id.c_str(), why.c_str());
@@ -1647,7 +1714,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     // previews do and as the logon screen gives it what it hears.
     if (!entry->failed && entry->web->Listens()) {
         float rate = 0.0f;
-        if (!spectra_.Channels(web::kHearingSamples, &heardLeft_, &heardRight_, &rate)) heardLeft_.clear(), heardRight_.clear();
+        if (!live_.Channels(web::kHearingSamples, &heardLeft_, &heardRight_, &rate)) heardLeft_.clear(), heardRight_.clear();
         entry->web->Listen(heardLeft_.data(), heardRight_.data(), heardLeft_.size(), rate);
     }
     // What plays, for its media listeners: in the lock-screen preview (`for=lock`) as the logon
@@ -1670,7 +1737,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         AudioSettings heard = library_.settings().audio;
         heard.enabled = true;
         const bool woke = Param(query, L"woke") == L"1";
-        const float gain = !entry->failed && !woke && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        float gain = !entry->failed && !woke && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        // Silent while another program makes sound, as the logon screen's is (previewyield.h).
+        if (gain > 0.0f && heard.musicYields) {
+            previewYield_.Want();
+            gain *= previewYield_.Level();
+        }
         if (!entry->web->Hear(gain, &why) && !entry->unheard) {
             entry->unheard = true;
             ALOG(L"preview: web wallpaper %s cannot be heard (%s)", w.id.c_str(), why.c_str());
@@ -1875,6 +1947,9 @@ LockSession *Host::LockFor(const std::wstring &id, const std::wstring &query) {
         lockDataAt_ = now;
         lock_->SetData(LockData(nullptr));
     }
+    lock_->SetRates([this](alc::Paused paused) {
+        return ComponentFrameRateNow(library_.settings().render, onBattery_, energySaver_, paused);
+    });
     return lock_.get();
 }
 
@@ -2012,7 +2087,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_, nullptr, true))
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewMoving_, nullptr, true))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2058,9 +2133,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             UINT h = 0;
             Shape(id, w, &h);
             const std::vector<Screen> wall = Wall(w, h);
-            if (pictures_.Theme(library_.Edited(id), w, h,
-                                library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
-                                &wall, L"", nullptr, id))
+            const theme::Theme t = library_.Edited(id);
+            // With moving=1, without the panels the page draws from frames over it (moving/<theme>.json).
+            std::vector<std::wstring> unseen;
+            if (Param(query, L"moving") == L"1" && wall.empty() && library_.settings().components) unseen = live_.Panels(t);
+            if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
+                                &wall, L"", nullptr, id, &unseen))
                 body = Bmp(p);
         }
         type = L"image/bmp";
@@ -2073,8 +2151,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const bool shaped = h == 0;
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
+            const theme::Theme t = library_.Edited(id);
+            // With moving=1, as thumb/ leaves them out.
+            std::vector<std::wstring> unseen;
+            if (Param(query, L"moving") == L"1" && wall.empty()) unseen = live_.Panels(t);
             std::vector<Glass> glasses;
-            if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", nullptr, &glasses)) {
+            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
                 body = Png(p);
                 glassHeader = GlassHeader(glasses, w, h);
             }
@@ -2097,13 +2179,19 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         }
         type = L"audio/wav";
     } else if (path.rfind(L"music/", 0) == 0 && EndsWith(path, L".wav")) {
-        // A theme's background music as it plays now, for the page to listen to: music/<theme>.wav. It
+        // A theme's background music as it plays now, for the page to listen to: music/<theme>.wav, its
+        // file `m` names when that is one of its files, else its first or its wallpaper's sound track. It
         // may last minutes, so it goes out as it is read.
         const std::wstring id = path.substr(6, path.size() - 10);
         if (library_.Entry(id)) {
             const music::Music m = library_.Music(id);
+            const music::Track *named = m.Find(Param(query, L"m"));
+            const std::wstring wav = m.source == music::Source::Video ? m.path
+                                     : named                          ? named->path
+                                     : m.tracks.empty()               ? std::wstring()
+                                                                      : m.tracks.front().path;
             std::wstring why;
-            if (m.source != music::Source::None && secure::IsTrusted(m.path, &why)) streamed = m.path;
+            if (!wav.empty() && secure::IsTrusted(wav, &why)) streamed = wav;
         }
         type = L"audio/wav";
     } else if (path.rfind(L"plugin-image/", 0) == 0) {
@@ -2180,16 +2268,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 }
                 for (size_t k = 0; k < r.panels.size(); ++k) {
                     const skin::Panel &panel = r.panels[k];
-                    // A panel that holds a spectrum the page draws from frames that follow the sound
-                    // (spectrum/..., below), rather than from one picture.
-                    const bool audio = skin::Listens(panel);
+                    // A panel that holds a spectrum, or moves on its own, the page draws from frames
+                    // (moving/..., below), rather than from one picture.
+                    const bool audio = skin::Listens(panel), moving = skin::MovesOnItsOwn(panel);
                     const wchar_t *how = panel.enter == skin::Enter::Rise   ? L"rise"
                                          : panel.enter == skin::Enter::Zoom ? L"zoom"
                                          : panel.enter == skin::Enter::None ? L"none"
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
                     w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
-                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio);
+                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
                     w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
                 }
             }
@@ -2246,9 +2334,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
             RECT where{};
             bool same = false, moving = false;
+            int rate = kFpsDisplay;
             std::vector<SkinView::Glass> glass;
-            if (session->Frame(instance, &p, &where, &same, &moving, &glass)) {
+            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass)) {
                 liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
+                // A step of its cap while it moves; the page asks again sooner after an input.
+                if (moving) liveHeaders += L"\r\nX-Live-Next: " + std::to_wstring(rate > 0 ? std::max(1, 1000 / rate) : 0);
                 liveSame = same;
                 if (!same) {
                     body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
@@ -2262,36 +2353,82 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/bmp";
-    } else if (path.rfind(L"spectrum/", 0) == 0 && EndsWith(path, L".png") && !IsIconic(hwnd_)) {
-        // One panel that holds a spectrum, as it is this moment (livespectrum.h), cut to what it can
-        // touch: spectrum/<theme>/<instance>.p<n>.png. The theme page and the lock-screen preview
-        // (`lock=1`, with the battery and what is playing as they are) ask about thirty times a
-        // second; X-Part-Box says where the picture goes.
-        const size_t slash = path.find(L'/', 9);
+    } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
+        // The panels of a theme the page draws from frames over a picture that leaves them out
+        // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
+        // None on a wall of displays, nor where components are not shown.
+        const std::wstring id = path.substr(7, path.size() - 7 - 5);
+        json::Writer w;
+        w.BeginObject().Key(L"panels").BeginArray();
+        if (library_.Entry(id) && library_.settings().components) {
+            const UINT width = ParamSize(query, L"w", 384, 3840);
+            UINT height = 0;
+            Shape(id, width, &height);
+            if (Wall(width, height).empty())
+                for (const std::wstring &part : live_.Panels(library_.Edited(id))) w.String(part);
+        }
+        w.EndArray().EndObject();
+        const std::string text = ToUtf8(w.text());
+        body.assign(text.begin(), text.end());
+        type = L"application/json";
+    } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".bmp")) {
+        // One panel that moves -- a spectrum, or something moving on its own -- as it is this moment
+        // (livepanels.h), cut to what it can touch: moving/<theme>/<instance>.p<n>.bmp, X-Part-Box
+        // saying where the picture goes. The theme page asks for it, the lock-screen preview (`lock=1`,
+        // with this computer's data and person) and the library's picture of the current theme
+        // (`library=1`). X-Live-Next: in how many milliseconds the next frame is worth asking for. 204
+        // when it is as last sent, unless `fresh=1` (a page's first frame of it), and while the window
+        // is minimized, when it is not drawn at all. X-Part-Glass: its glass, which the page draws under it.
+        // X-Part-Patch: "left,top,right,bottom" in the frame's pixels, when the picture is only the part
+        // of the frame that changed since the last one sent, to be put there over it.
+        const size_t slash = path.find(L'/', 7);
         const std::wstring part = slash == std::wstring::npos ? L"" : path.substr(slash + 1, path.size() - slash - 1 - 4);
         const size_t dot = part.rfind(L".p");
-        if (slash != std::wstring::npos && dot != std::wstring::npos) {
-            const std::wstring id = path.substr(9, slash - 9), instance = part.substr(0, dot);
+        if (IsIconic(hwnd_)) {
+            liveHeaders = L"\r\nX-Live-Next: 1000";
+            liveSame = true;
+        } else if (slash != std::wstring::npos && dot != std::wstring::npos) {
+            const std::wstring id = path.substr(7, slash - 7), instance = part.substr(0, dot);
             const size_t panel = (size_t)_wtoi(part.c_str() + dot + 2);
             if (library_.Entry(id) && library_.settings().components) {
-                const UINT w = ParamSize(query, L"w", 960, 3840);
+                const UINT w = ParamSize(query, L"w", 384, 3840);
                 UINT h = ParamSize(query, L"h", 0, 3840);
                 if (!h) Shape(id, w, &h);
-                const bool lock = Param(query, L"lock") == L"1";
-                FILETIME utc{};
-                GetSystemTimeAsFileTime(&utc);
-                const data::Snapshot data = lock ? LockData(nullptr) : data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+                const bool lock = Param(query, L"lock") == L"1", library = Param(query, L"library") == L"1";
+                std::optional<LockMoment> moment;
+                if (lock) {
+                    if (!liveLockAt_ || GetTickCount64() - liveLockAt_ >= (ULONGLONG)kLiveIdleMs) {
+                        liveLockData_ = LockData(nullptr);
+                        liveLockAt_ = GetTickCount64();
+                    }
+                    moment = LockMoment{liveLockData_, AccountName()};
+                }
                 RECT where{};
-                if (h >= 16 && spectra_.Frame(lock ? L"lock" : L"stage", library_.Edited(id), instance, panel, w, h, data, &p, &where)) {
-                    body = Png(p);
-                    wchar_t box[96];
-                    swprintf_s(box, L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
-                               (double)where.right / w, (double)where.bottom / h);
-                    partBox = box;
+                bool same = false;
+                int next = kLiveIdleMs;
+                std::vector<SkinView::Glass> glass;
+                RECT patch{};
+                if (h >= 16 && live_.Frame(lock ? L"lock" : library ? L"library" : L"stage", library_.Edited(id), instance, panel, w, h,
+                                           moment ? &*moment : nullptr, !lock && !library, &p, &where,
+                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch)) {
+                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next);
+                    liveSame = same;
+                    // Only the part that changed, where it goes in the frame given last.
+                    if (!same && !IsRectEmpty(&patch))
+                        liveHeaders += Format(L"\r\nX-Part-Patch: %ld,%ld,%ld,%ld", patch.left, patch.top, patch.right, patch.bottom);
+                    if (!same) {
+                        body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
+                        partBox = Format(L"%.5f,%.5f,%.5f,%.5f", (double)where.left / w, (double)where.top / h,
+                                         (double)where.right / w, (double)where.bottom / h);
+                        std::vector<Glass> glasses;
+                        for (const SkinView::Glass &g : glass)
+                            glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
+                        glassHeader = GlassHeader(glasses, w, h);
+                    }
                 }
             }
         }
-        type = L"image/png";
+        type = L"image/bmp";
     } else if (path == L"icon") {
         body = IconPng((int)ParamSize(query, L"px", 16, 256));
         type = L"image/png";
@@ -2354,6 +2491,13 @@ void Host::OnMessage(const json::Value &m) {
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
+    if (op == L"previewMusic") {
+        // The lock-screen preview's music started or stopped (lock/LockPreview.tsx).
+        lockMusic_ = m[L"on"].Bool();
+        if (lockMusic_ && library_.settings().audio.musicYields) previewYield_.Want();
+        return;
+    }
+    if (op == L"musicNext") return NextPreviewMusic(m[L"theme"].Str());
     if (op == L"lockEnd") {
         // The lock-screen preview closed: its live components go. Its reading of the machine stops
         // once nothing has asked for it in a while (WM_TIMER): a preview opened next may already
@@ -2374,6 +2518,9 @@ void Host::OnMessage(const json::Value &m) {
         if (!updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
+    } else if (op == L"canClose") {
+        // The page has written what its fields held (WM_CLOSE).
+        if (closing_ && !commit::Elevating()) CloseNow();
     } else if (op == L"refresh") {
         SendState();
     } else if (op == L"open") {
@@ -2578,6 +2725,8 @@ void Host::OnMessage(const json::Value &m) {
         CopyTheme(m[L"theme"].Str(), m[L"name"].Str());
     } else if (op == L"rename") {
         RenameTheme(m[L"theme"].Str(), m[L"name"].Str());
+    } else if (op == L"credit") {
+        CreditTheme(m[L"theme"].Str(), m[L"author"].Str(), {m[L"name"].Str(), m[L"workshop"].Str()});
     } else if (op == L"remove") {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
@@ -2633,6 +2782,9 @@ void Host::OnMessage(const json::Value &m) {
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
         else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
         else if (to == L"graphics") target = L"ms-settings:display-advancedgraphics";  // Windows' graphics settings (gpu.h)
+        // A theme's credit's Steam Workshop item, by its id alone (theme.h), on Steam's site.
+        else if (to == L"workshop" && theme::IsWorkshopId(m[L"item"].Str()))
+            target = L"https://steamcommunity.com/sharedfiles/filedetails/?id=" + m[L"item"].Str();
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (op == L"checkUpdates") {
         // The person's switch for the check; turned on, it asks now.
@@ -2689,6 +2841,12 @@ bool Host::RefuseWhileBusy() {
     if (!importing_ && !exporting_) return false;
     Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
     return true;
+}
+
+void Host::CloseNow() {
+    KillTimer(hwnd_, kCloseTimer);
+    SavePlacement(hwnd_);
+    DestroyWindow(hwnd_);
 }
 
 bool Host::CloseCancels(bool exporting) {
@@ -2858,9 +3016,24 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     importPermille_ = 0;
     importIndex_ = 0;
     Busy(ImportLabel(), 0);
-    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper] {
+    worker_ = std::thread([this, jobs = std::move(jobs), wallpaper]() mutable {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::vector<staging::Result> results(jobs.size());
+        // Who made the Workshop items among them, asked of Steam once for all: a theme of one names its
+        // author, and goes in without the name when Steam does not say it in time.
+        std::vector<std::wstring> items;
+        for (const ImportJob &j : jobs)
+            if (!j.origin.credit.workshop.empty()) items.push_back(j.origin.credit.workshop);
+        if (!items.empty() && !wallpaper && !cancel_) {
+            importAsking_ = true;
+            PostMessageW(hwnd_, kImportProgress, 0, 0);
+            const std::map<std::wstring, std::wstring> names = steam_authors::Names(items, cancel_);
+            for (ImportJob &j : jobs) {
+                const auto name = names.find(j.origin.credit.workshop);
+                if (name != names.end()) j.origin.author = name->second;
+            }
+            importAsking_ = false;
+        }
         for (size_t i = 0; i < jobs.size() && !cancel_; ++i) {
             const ImportJob &j = jobs[i];
             importIndex_ = (int)i;
@@ -2877,11 +3050,11 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
             results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
-                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name)
+                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
                          : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
                          : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
-                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name);
+                                     : staging::Media(j.source, j.dir, cancel_, progressed, j.name, j.origin);
             // The page shows the message; the log keeps it, with the transcoder's lines before it.
             if (!results[i].ok && !cancel_)
                 ALOG(L"import: %s was not staged: %s", j.source.c_str(), results[i].error.c_str());
@@ -2895,6 +3068,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
 // What the busy bar says: the file being staged now, and which of how many when there are several.
 std::wstring Host::ImportLabel() const {
     if (importJobs_.empty()) return L"";
+    if (importAsking_) return i18n::Tr("busy.asking_steam");
     const size_t i = std::min<size_t>((size_t)importIndex_.load(), importJobs_.size() - 1);
     const ImportJob &j = importJobs_[i];
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
@@ -3142,6 +3316,72 @@ std::wstring OwnImportDir(const std::wstring &from, std::vector<std::wstring> *d
     return dir;
 }
 
+// A --commit-file command for each font file a staging left in stage\fonts\<id>\, each moved to an
+// import directory of its own (added to `dirs`), added to `args`; `count` receives how many. False,
+// with `bad` the one, when a font cannot be moved.
+bool StagedFontArgs(const std::wstring &stage, std::vector<std::wstring> *dirs, std::wstring *args, size_t *count,
+                    std::wstring *bad) {
+    *count = 0;
+    WIN32_FIND_DATAW found{};
+    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    std::vector<std::wstring> names;
+    do
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
+    while (FindNextFileW(h, &found));
+    FindClose(h);
+    for (const std::wstring &id : names) {
+        const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
+        if (dir.empty()) return *bad = id, false;
+        *args += L" --commit-file " + commit::Quote(dir) + L" font";
+        ++*count;
+    }
+    return true;
+}
+
+// The elevated commands that put the components a plugin brings to the library (plugin.h,
+// staging::PluginComponents) there, on its first install and on each update: each under its
+// PluginComponentId, after removing the copy an earlier version put there, so that themes using it go
+// on using it; then the font files their font settings default to. The import directories they read
+// are added to `dirs`, and `ids` receives the components' ids. Empty when it brings none, or they do not
+// stage: the plugin is installed all the same, without them.
+std::wstring PluginComponentArgs(const std::wstring &pluginDir, const staging::Result &r, std::vector<std::wstring> *dirs,
+                                 std::vector<std::wstring> *ids) {
+    ids->clear();
+    const std::wstring stage = staging::NewImportDir();
+    if (stage.empty()) return L"";
+    dirs->push_back(stage);
+    bool has = false;
+    std::vector<std::wstring> names;
+    const staging::Result s = staging::PluginComponents(pluginDir + L"\\plugin.alplugin", stage, &names, &has);
+    if (!has) return L"";
+    auto none = [&](const std::wstring &why) {
+        ALOG(L"import: plugin %s: the components it brings are not installed (%s)", r.plugin.c_str(), why.c_str());
+        ids->clear();
+        return std::wstring();
+    };
+    if (!s.ok) return none(s.error);
+    std::wstring args;
+    size_t replaced = 0;
+    for (const std::wstring &name : names) {
+        const std::wstring dir = OwnImportDir(stage + L"\\components\\" + name, dirs);
+        if (dir.empty()) return none(L"components/" + name + L".alcomp could not be staged apart");
+        const std::wstring id = PluginComponentId(r.plugin, name);
+        if (GetFileAttributesW(ComponentDir(id).c_str()) != INVALID_FILE_ATTRIBUTES) {
+            args += L" --remove-component " + id;
+            ++replaced;
+        }
+        args += L" --commit-component " + id + L" " + commit::Quote(dir);
+        ids->push_back(id);
+    }
+    size_t fonts = 0;
+    std::wstring bad;
+    if (!StagedFontArgs(stage, dirs, &args, &fonts, &bad)) return none(L"font " + bad + L" could not be staged apart");
+    ALOG(L"import: plugin %s brings %zu component(s) to the library, %zu in place of an earlier version's, and %zu font file(s)",
+         r.plugin.c_str(), ids->size(), replaced, fonts);
+    return args;
+}
+
 // The elevated commands that make a newly installed plugin's theme `themeId` from the one it comes
 // with (plugin.h, staging::PluginTheme): each of its components and font files, then the theme, with
 // the plugin as its wallpaper and the plugin's name. The import directories they read are added to
@@ -3186,21 +3426,8 @@ std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Resul
         args += L" --commit-component " + ids[file] + L" " + commit::Quote(dir);
     }
     size_t fonts = 0;
-    WIN32_FIND_DATAW found{};
-    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
-    if (h != INVALID_HANDLE_VALUE) {
-        std::vector<std::wstring> names;
-        do
-            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
-        while (FindNextFileW(h, &found));
-        FindClose(h);
-        for (const std::wstring &id : names) {
-            const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
-            if (dir.empty()) return none(L"font " + id + L" could not be staged apart");
-            args += L" --commit-file " + commit::Quote(dir) + L" font";
-            ++fonts;
-        }
-    }
+    std::wstring bad;
+    if (!StagedFontArgs(stage, dirs, &args, &fonts, &bad)) return none(L"font " + bad + L" could not be staged apart");
     if (!theme::ToInstalled(&t, L"", ids, &why)) return none(why);
     t.wallpaper = r.plugin;
     t.name = r.name.substr(0, 40);
@@ -3231,6 +3458,7 @@ void Host::ConfirmPlugins(bool accepted) {
     struct Planned {
         size_t at;           // in `pending`
         std::wstring theme;  // the id of the theme that comes with it, if one does
+        std::vector<std::wstring> components;  // the ids of the components it brings to the library
     };
     std::vector<Planned> planned;
     std::vector<std::wstring> themeDirs, notes;
@@ -3238,7 +3466,7 @@ void Host::ConfirmPlugins(bool accepted) {
     auto problem = [&](const std::wstring &text) { problems += (problems.empty() ? L"" : L"\n") + text; };
     for (size_t k = 0; k < pending.size(); ++k) {
         const staging::Result &r = pending[k].result;
-        Planned p{k, L""};
+        Planned p{k, L"", {}};
         args += (args.empty() ? L"" : L" ") + std::wstring(L"--commit-plugin ") + commit::Quote(pending[k].dir);
         // A theme to put it to use, unless one does already (an update keeps the person's themes).
         bool used = false;
@@ -3266,6 +3494,8 @@ void Host::ConfirmPlugins(bool accepted) {
                 if (!dir.empty()) secure::RemoveTree(dir);
             }
         }
+        // The components it brings to the library, on an update as on the first install.
+        args += PluginComponentArgs(pending[k].dir, r, &themeDirs, &p.components);
         planned.push_back(std::move(p));
     }
     ALOG(L"import: %zu plugin(s) on an elevated command line", planned.size());
@@ -3274,6 +3504,13 @@ void Host::ConfirmPlugins(bool accepted) {
     for (const PendingPlugin &p : pending) secure::RemoveTree(p.dir);
     library_.Reload();
     pictures_.Forget();
+    // The components plugins brought are the library's own, as one imported on its own is: deleting a
+    // theme -- the plugin's own, which uninstalls it, included -- never takes them.
+    bool marked = false;
+    for (const Planned &p : planned)
+        for (const std::wstring &id : p.components)
+            if (GetFileAttributesW(ComponentDir(id).c_str()) != INVALID_FILE_ATTRIBUTES && library_.MarkStandalone(id)) marked = true;
+    if (marked) Save();
     // What is installed now says how it went, whatever the helper's code.
     for (const Planned &p : planned) {
         const staging::Result &r = pending[p.at].result;
@@ -3303,10 +3540,17 @@ void Host::RemovePlugin(const std::wstring &id) {
     for (const ThemeEntry &e : library_.themes())
         if (library_.PluginOf(e.id) == id) return RemoveTheme(e.id);
     const std::wstring name = library_.WallpaperName(id);
-    const int code = commit::RunElevated(hwnd_, L"--remove-wallpaper " + id);
+    // The components it brought to the library go with it, those a theme uses excepted.
+    const std::vector<std::wstring> components = library_.PluginComponentsUnused(id);
+    std::wstring args = L"--remove-wallpaper " + id;
+    for (const std::wstring &c : components) args += L" --remove-component " + c;
+    const int code = commit::RunElevated(hwnd_, args);
     library_.Reload();
     pictures_.Forget();
-    if (library_.DropRemovedPlugins()) Save();
+    bool changed = library_.DropRemovedPlugins();
+    for (const std::wstring &c : components)
+        if (GetFileAttributesW(ComponentDir(c).c_str()) == INVALID_FILE_ATTRIBUTES && library_.ForgetComponent(c)) changed = true;
+    if (changed) Save();
     if (code == commit::kOk) Toast(i18n::Tr("msg.plugin.removed", {{L"name", name}}));
     else if (code == commit::kDeclined) Toast(i18n::Tr("msg.cancelled"));
     else Problem(i18n::Tr("msg.delete_failed"));
@@ -3397,9 +3641,12 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interacti
     std::vector<ImportJob> jobs;
     for (const json::Value &id : ids.Items()) {
         bool found = false;
+        // Its title and Workshop item go into the theme's credit, as it was named there.
         for (const workshop::Item &v : workshop_.videos)
             if (v.id == id.Str()) {
-                jobs.push_back({workshop_.folders[v.folder].path + L"\\" + v.dir + L"\\" + v.video, v.title, L""});
+                ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir + L"\\" + v.video, v.title, L""};
+                j.origin.credit = {v.title, v.workshop};
+                jobs.push_back(std::move(j));
                 found = true;
                 break;
             }
@@ -3409,6 +3656,7 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interacti
                 ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir, v.title, L""};
                 j.web = j.wallpaperEngine = true;
                 j.interactive = interactive;
+                j.origin.credit = {v.title, v.workshop};
                 jobs.push_back(std::move(j));
                 break;
             }
@@ -3550,53 +3798,95 @@ void Host::AddComponentTo(const std::wstring &component, const std::wstring &the
 void Host::ImportSound(bool music, const std::wstring &setting) {
     if (RefuseWhileBusy() || library_.open().empty()) return;
     if (!setting.empty()) music = true;  // as long as music may be
-    const std::wstring path =
-        PickFile(hwnd_,
-                 Filters({{i18n::Tr("filter.sounds"), L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus"}, {i18n::Tr("filter.all"), L"*.*"}})
-                     .c_str(),
-                 nullptr, false, L"");
-    if (path.empty()) return;
-    const std::wstring dir = staging::NewImportDir();
-    if (dir.empty()) {
-        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
-        return;
-    }
-    std::wstring id;
-    double seconds = 0;
-    // A greeting is a short sound; music may last as long as the library keeps any (files.h). Decoding
-    // minutes of it takes a moment, during which the window waits.
-    const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    const staging::Result r =
-        staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
-    SetCursor(was);
-    if (!r.ok) {
+    const std::wstring filter =
+        Filters({{i18n::Tr("filter.sounds"), L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus"}, {i18n::Tr("filter.all"), L"*.*"}});
+    // The theme's music takes several files at once, added after those it plays.
+    const bool several = music && setting.empty();
+    std::vector<std::wstring> picked;
+    if (several) picked = PickFiles(hwnd_, filter.c_str());
+    else if (std::wstring one = PickFile(hwnd_, filter.c_str(), nullptr, false, L""); !one.empty()) picked.push_back(std::move(one));
+    if (picked.empty()) return;
+    std::vector<std::wstring> kept;  // the library files they are now, in the order picked
+    std::wstring keptName;            // the name of the last of them
+    int code = commit::kOk;
+    for (const std::wstring &path : picked) {
+        const std::wstring dir = staging::NewImportDir();
+        if (dir.empty()) {
+            Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+            break;
+        }
+        std::wstring id;
+        double seconds = 0;
+        // A greeting is a short sound; music may last as long as the library keeps any (files.h).
+        // Decoding minutes of it takes a moment, during which the window waits.
+        const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        const staging::Result r =
+            staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
+        SetCursor(was);
+        if (!r.ok) {
+            secure::RemoveTree(dir);
+            Problem(r.error);
+            continue;  // the others still come in
+        }
+        // Kept by its content: a file the library has already needs no prompt.
+        files::File known;
+        code = library_.stores().LoadFile(id, &known) ? commit::kOk
+                                                       : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
         secure::RemoveTree(dir);
-        Problem(r.error);
+        if (code != commit::kOk) break;
+        kept.push_back(id);
+        keptName = r.name;
+    }
+    if (!kept.empty() && !setting.empty()) {
+        Toast(i18n::Tr("msg.sound_set", {{L"name", keptName}}));
+        Edited(library_.SetValue(L"wallpaper", setting, kept.front(), 0), false, 0);
         return;
     }
-    // Kept by its content: a file the library has already needs no prompt.
-    files::File known;
-    const int code = library_.stores().LoadFile(id, &known) ? commit::kOk
-                                                           : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
-    secure::RemoveTree(dir);
-    if (code == commit::kOk && !setting.empty()) {
-        Toast(i18n::Tr("msg.sound_set", {{L"name", r.name}}));
-        Edited(library_.SetValue(L"wallpaper", setting, id, 0), false, 0);
+    if (!kept.empty() && music) {
+        // Those that came in before one was declined or could not be written are added all the same.
+        Toast(kept.size() == 1 ? i18n::Tr("msg.music_added", {{L"name", keptName}})
+                               : i18n::Tr("msg.music_added_several", {{L"n", std::to_wstring(kept.size())}}));
+        Edited(library_.AddMusic(kept), false, 0);
+        if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+        else if (code != commit::kOk) Problem(i18n::Tr("msg.import_write.sound"));
         return;
     }
-    if (code == commit::kOk && music) {
-        Toast(i18n::Tr("msg.music_set", {{L"name", r.name}}));
-        Edited(library_.SetMusic(id), false, 0);
-        return;
-    }
-    if (code == commit::kOk) {
-        Toast(i18n::Tr("msg.greeting_added", {{L"name", r.name}}));
-        Edited(library_.AddGreetingSound(id), false, 0);
+    if (!kept.empty()) {
+        Toast(i18n::Tr("msg.greeting_added", {{L"name", keptName}}));
+        Edited(library_.AddGreetingSound(kept.front()), false, 0);
         return;
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
-    else Problem(i18n::Tr("msg.import_write.sound"));
-    SendState();
+    else if (code != commit::kOk) Problem(i18n::Tr("msg.import_write.sound"));
+    SendState();  // nothing came in; a file that could not be read has said why already
+}
+
+void Host::NextPreviewMusic(const std::wstring &theme) {
+    // The next of the theme's music files for its lock-screen preview, drawn as the logon screen draws
+    // (overlay.cpp DrawMusicFiles) from what this person's previews have drawn of it before, kept
+    // beside the app's own data: never the one just played while there are two or more.
+    if (!library_.Entry(theme)) return;
+    const music::Music m = library_.Music(theme);
+    if (m.source != music::Source::File || m.tracks.empty()) return;
+    std::vector<std::wstring> ids;
+    for (const music::Track &t : m.tracks) ids.push_back(t.file);
+    const std::wstring path = paths::UserDataDir() + L"\\music-preview.txt";
+    std::vector<uint8_t> bytes;
+    draw::Memory memory;
+    if (secure::ReadFileBytes(path, &bytes, 256 * 1024))
+        memory = draw::Memory::Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
+    static draw::Source source = draw::Source::Fresh();
+    const std::wstring drawn = memory.Next(theme, ids, source);
+    const std::string text = ToUtf8(memory.Serialize());
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        WriteFile(f, text.data(), (DWORD)text.size(), &wrote, nullptr);
+        CloseHandle(f);
+    }
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"musicNext").Member(L"theme", theme).Member(L"file", drawn).EndObject();
+    Send(w);
 }
 
 void Host::ChooseStill() {
@@ -3988,10 +4278,28 @@ void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
 void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     const ThemeEntry *e = library_.Entry(id);
     if (!e || e->builtIn) return;
-    // A theme's name is in its protected theme.xml, and installed entries are never written
-    // over: the theme goes in again under a new id, and the old entry goes, on one prompt.
     theme::Theme t = library_.Own(id);
     t.name = name;
+    Rewrite(id, t, i18n::Tr("msg.renamed", {{L"name", name}}));
+}
+
+void Host::CreditTheme(const std::wstring &id, const std::wstring &author, const theme::Credit &credit) {
+    const ThemeEntry *e = library_.Entry(id);
+    if (!e || e->builtIn) return;
+    // What the page sends is the person's to say, but must still be what theme.xml holds.
+    const std::wstring who(Trim(author));
+    const theme::Credit where{std::wstring(Trim(credit.name)), std::wstring(Trim(credit.workshop))};
+    if ((!who.empty() && !theme::IsLabel(who)) || !theme::IsCredit(where)) return;
+    theme::Theme t = library_.Own(id);
+    if (t.author == who && t.credit == where) return;
+    t.author = who;
+    t.credit = where;
+    Rewrite(id, t, i18n::Tr("msg.credited", {{L"name", t.name}}));
+}
+
+void Host::Rewrite(const std::wstring &id, const theme::Theme &t, const std::wstring &done) {
+    // What theme.xml says is in the protected file, and installed entries are never written over:
+    // the theme goes in again under a new id, and the old entry goes, on one prompt.
     const std::wstring added = CommitTheme(t, L" --remove-theme " + id);
     if (added.empty()) return;
     // What other windows saved while the prompt was up is read before the overrides move, so that
@@ -4000,7 +4308,7 @@ void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     if (!ThemeExists(id)) library_.Move(id, added);
     Save();
     library_.Reload();
-    Toast(i18n::Tr("msg.renamed", {{L"name", name}}));
+    Toast(done);
     if (library_.open() == added) RenderPreview();
     SendState();
     if (library_.open() == added) SendPreview(0);
@@ -4022,6 +4330,9 @@ void Host::RemoveTheme(const std::wstring &id) {
         // As when a theme is renamed: what others saved meanwhile is read first.
         library_.RereadSettings();
         library_.Forget(id);
+        // A component that went is no longer one installed on its own (a plugin's, which went with it).
+        for (const std::wstring &c : components)
+            if (GetFileAttributesW(ComponentDir(c).c_str()) == INVALID_FILE_ATTRIBUTES) library_.ForgetComponent(c);
         Save();
     }
     library_.Reload();

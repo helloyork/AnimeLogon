@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A plugin.xml AnimeLogon accepts, as plugin_check checks it. The sizes and SHA-256 values stand
-     for the plugin's own files; for a real folder, the files option of plugin_check prints them. -->
+<!-- A plugin.xml AnimeLogon accepts, as alc check checks it. The sizes and SHA-256 values stand
+     for the plugin's own files; for a real folder, alc files prints them. -->
 <plugin id="7f3a9c21d4e85b60" version="1.0.0" contract="1">
   <name lang="en" text="Harbour at Dusk"/>
   <name lang="zh-Hans" text="黄昏港口"/>

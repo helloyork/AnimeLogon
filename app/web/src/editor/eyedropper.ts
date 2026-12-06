@@ -17,6 +17,9 @@ export interface Picking {
   // 'ready': `pixels` holds the stage as it was shown, at the capture's own resolution.
   phase: 'hiding' | 'capturing' | 'ready';
   pixels: ImageData | null;
+  // The part of the stage the pixels are of, in CSS pixels from its top left: all of it, or of a
+  // zoomed stage the part the page shows.
+  area: { x: number; y: number; width: number; height: number };
   done: (hex: string) => void;
 }
 
@@ -51,7 +54,7 @@ export function setPickStage(el: HTMLElement | null) {
 
 export function startPick(done: (hex: string) => void) {
   const seq = ++seqs;
-  picking = { seq, phase: 'hiding', pixels: null, done };
+  picking = { seq, phase: 'hiding', pixels: null, done, area: { x: 0, y: 0, width: 0, height: 0 } };
   notify();
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('pointerdown', onPressAnywhere, true);
@@ -72,20 +75,28 @@ export function cancelPick() {
   notify();
 }
 
+// Which of the captured pixels is at (x, y) of the stage, in CSS pixels from its top left.
+export function pixelAt(p: Pick<Picking, 'area'> & { pixels: ImageData }, x: number, y: number) {
+  const { pixels, area } = p;
+  return {
+    px: Math.min(pixels.width - 1, Math.max(0, Math.floor(((x - area.x) / area.width) * pixels.width))),
+    py: Math.min(pixels.height - 1, Math.max(0, Math.floor(((y - area.y) / area.height) * pixels.height))),
+  };
+}
+
 // The colour at (x, y) of the stage, in CSS pixels from its top left, as #RRGGBB.
-export function colorAt(pixels: ImageData, x: number, y: number, stageWidth: number, stageHeight: number) {
-  const px = Math.min(pixels.width - 1, Math.max(0, Math.floor((x / stageWidth) * pixels.width)));
-  const py = Math.min(pixels.height - 1, Math.max(0, Math.floor((y / stageHeight) * pixels.height)));
+export function colorAt(p: Pick<Picking, 'area'> & { pixels: ImageData }, x: number, y: number) {
+  const pixels = p.pixels, { px, py } = pixelAt(p, x, y);
   const i = (py * pixels.width + px) * 4, d = pixels.data;
   const hex = (v: number) => v.toString(16).padStart(2, '0').toUpperCase();
   return '#' + hex(d[i]) + hex(d[i + 1]) + hex(d[i + 2]);
 }
 
 // The press on the frozen stage: its colour goes to the field that started the pick.
-export function pickAt(x: number, y: number, stageWidth: number, stageHeight: number) {
+export function pickAt(x: number, y: number) {
   const p = picking;
   if (!p || p.phase !== 'ready' || !p.pixels) return;
-  const hex = colorAt(p.pixels, x, y, stageWidth, stageHeight);
+  const hex = colorAt({ pixels: p.pixels, area: p.area }, x, y);
   cancelPick();
   p.done(hex);
 }
@@ -95,7 +106,11 @@ export async function onSnapshot(m: { seq: number; ok: boolean }) {
   const p = picking;
   if (!p || p.seq !== m.seq || p.phase !== 'capturing') return;
   if (!m.ok || !stage) return cancelPick();
-  const r = stage.getBoundingClientRect();
+  // What of the stage the page shows: a zoomed stage may reach past the area it is shown in.
+  const r = stage.getBoundingClientRect(), shownIn = stage.closest('.stage-area')?.getBoundingClientRect();
+  const left = Math.max(r.left, shownIn?.left ?? r.left, 0), top = Math.max(r.top, shownIn?.top ?? r.top, 0);
+  const right = Math.min(r.right, shownIn?.right ?? r.right, window.innerWidth), bottom = Math.min(r.bottom, shownIn?.bottom ?? r.bottom, window.innerHeight);
+  if (right - left < 1 || bottom - top < 1) return cancelPick();
   try {
     const response = await fetch(`${ORIGIN}snapshot?s=${m.seq}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(String(response.status));
@@ -103,9 +118,9 @@ export async function onSnapshot(m: { seq: number; ok: boolean }) {
     // The capture is of the whole page, at the screen's pixels; the page is window.innerWidth CSS
     // pixels wide.
     const k = bitmap.width / window.innerWidth;
-    const sx = Math.round(r.left * k), sy = Math.round(r.top * k);
-    const w = Math.max(1, Math.min(bitmap.width - sx, Math.round(r.width * k)));
-    const h = Math.max(1, Math.min(bitmap.height - sy, Math.round(r.height * k)));
+    const sx = Math.round(left * k), sy = Math.round(top * k);
+    const w = Math.max(1, Math.min(bitmap.width - sx, Math.round((right - left) * k)));
+    const h = Math.max(1, Math.min(bitmap.height - sy, Math.round((bottom - top) * k)));
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
@@ -113,7 +128,7 @@ export async function onSnapshot(m: { seq: number; ok: boolean }) {
     ctx.drawImage(bitmap, sx, sy, w, h, 0, 0, w, h);
     bitmap.close();
     if (picking?.seq !== m.seq) return;
-    picking = { ...picking, phase: 'ready', pixels: ctx.getImageData(0, 0, w, h) };
+    picking = { ...picking, phase: 'ready', pixels: ctx.getImageData(0, 0, w, h), area: { x: left - r.left, y: top - r.top, width: right - left, height: bottom - top } };
     notify();
   } catch {
     if (picking?.seq === m.seq) cancelPick();

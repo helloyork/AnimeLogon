@@ -38,12 +38,51 @@ bool IsGreetingSoundRef(std::wstring_view ref) {
     return true;
 }
 
-bool IsMusicRef(std::wstring_view ref) {
-    if (ref == kMusicVideo || ref == kMusicNone) return true;
+namespace {
+
+// A library file id: 64 lowercase hex digits (files.h).
+bool IsMusicFile(std::wstring_view ref) {
     if (ref.size() != 64) return false;
     for (wchar_t c : ref)
         if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return false;
     return true;
+}
+
+// The comma-separated files of `ref`: false unless there are 1 to kMusicTracksMax, each a library
+// file id, none twice.
+bool SplitMusicFiles(std::wstring_view ref, std::vector<std::wstring> *files) {
+    files->clear();
+    for (size_t at = 0;;) {
+        size_t comma = ref.find(L',', at);
+        if (comma == std::wstring_view::npos) comma = ref.size();
+        const std::wstring_view file = ref.substr(at, comma - at);
+        if (!IsMusicFile(file) || files->size() == kMusicTracksMax ||
+            std::find(files->begin(), files->end(), file) != files->end())
+            return false;
+        files->emplace_back(file);
+        if (comma == ref.size()) return true;
+        at = comma + 1;
+    }
+}
+
+}  // namespace
+
+bool IsMusicRef(std::wstring_view ref) {
+    if (ref == kMusicVideo || ref == kMusicNone) return true;
+    std::vector<std::wstring> files;
+    return SplitMusicFiles(ref, &files);
+}
+
+std::vector<std::wstring> MusicFiles(std::wstring_view ref) {
+    std::vector<std::wstring> files;
+    if (ref == kMusicVideo || ref == kMusicNone || !SplitMusicFiles(ref, &files)) files.clear();
+    return files;
+}
+
+std::wstring MusicRefOf(const std::vector<std::wstring> &files) {
+    std::wstring ref;
+    for (const std::wstring &f : files) ref += (ref.empty() ? L"" : L",") + f;
+    return ref.empty() ? std::wstring(kMusicNone) : ref;
 }
 namespace {
 

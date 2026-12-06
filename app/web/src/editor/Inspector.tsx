@@ -35,9 +35,9 @@ import { getState, instOf, openDialog, openFeed, partsOn, select, setState, show
 import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting, WallpaperHealth } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
-import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
+import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, viewFor, writer, type View } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
-import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, wholePlacement } from './geometry';
+import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
 import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
 import { OrderItems, OrderMenu, useReorder, type MenuAt } from './stacking';
 
@@ -154,6 +154,7 @@ export function Inspector() {
   let view: ReactNode;
   if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
   else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
+  else if (inst && inst.id === 'wallpaper' && sel.part?.startsWith('m:')) view = <SceneMenuView first={sel.part.slice(2)} />;
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else view = <Overview />;
@@ -173,11 +174,16 @@ const describe = (i: Instance) =>
 // The list names each component; it says more only of one whose file is missing.
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
-// A scene's settings under the headings of its own groups, leaving out those another setting hides.
-// A web wallpaper's notes are words among them, with nothing to set.
-// Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
-// as pictures are chosen elsewhere (dialogs.css .pick).
-function sceneFields(settings: Setting[]) {
+// A scene's settings under the headings of its own groups, leaving out those of a group that is a
+// page of its own (sceneMenus).
+const sceneFields = (settings: Setting[]) => wallpaperFields(settings.filter(st => !st.menu), true);
+
+// A scene's or a plugin's settings in their order, leaving out those another setting hides. A web
+// wallpaper's notes are words among them, with nothing to set. Switches with a picture (a plugin's
+// rooms) next to each other are one grid of tiles, ticked while on, as pictures are chosen elsewhere
+// (dialogs.css .pick), on the theme page and on a page of its own alike. With `headings` each group's name stands above its
+// settings; a page of its own is one group, named in its crumbs, so it has none.
+function wallpaperFields(settings: Setting[], headings: boolean) {
   const out: ReactNode[] = [];
   let group = '';
   let tiles: Setting[] = [];
@@ -191,7 +197,7 @@ function sceneFields(settings: Setting[]) {
     if ((st.group ?? '') !== group) {
       flush();
       group = st.group ?? '';
-      if (group) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
+      if (group && headings) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
     }
     if (st.kind === 'toggle' && st.image) {
       tiles.push(st);
@@ -206,6 +212,52 @@ function sceneFields(settings: Setting[]) {
   }
   flush();
   return out;
+}
+
+// A plugin's groups that are pages of their own (plugin.h <group menu="yes">): each a row that opens
+// it, named by its first setting, while any setting in it is offered.
+function sceneMenus(settings: Setting[]) {
+  const out: { first: string; label: string; settings: Setting[] }[] = [];
+  for (const st of settings) {
+    if (!st.menu) continue;
+    const last = out[out.length - 1];
+    if (last && last.label === (st.group ?? '')) last.settings.push(st);
+    else out.push({ first: st.id, label: st.group ?? '', settings: [st] });
+  }
+  return out.filter(m => m.settings.some(st => st.shown !== false));
+}
+
+function SceneMenus({ settings }: { settings: Setting[] }) {
+  const menus = sceneMenus(settings);
+  if (!menus.length) return null;
+  return (
+    <div className="list">
+      {menus.map(m => <OpenRow key={m.first} title={m.label} onOpen={() => select('wallpaper', 'm:' + m.first)} />)}
+    </div>
+  );
+}
+
+/* --- a plugin's group that is a page of its own, opened from its row --- */
+function SceneMenuView({ first }: { first: string }) {
+  const sections = useSections('scene-menu', ['look']);
+  const settings = getState().open?.wallpaper.scene?.settings ?? [];
+  const menu = sceneMenus(settings).find(m => m.first === first);
+  if (!menu) return null;
+  const keys = menu.settings.map(st => st.id);
+  const crumbs = [{ label: tr('inspector.wallpaper'), go: () => select(null) }, { label: menu.label }];
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
+      </div>
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">{wallpaperFields(menu.settings, false)}</div>
+      </Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!menu.settings.some(st => st.modified)} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: menu.label })}</Button>
+      </div>
+    </>
+  );
 }
 
 function SettingTiles({ settings, label }: { settings: Setting[]; label: string }) {
@@ -346,50 +398,67 @@ function GreetingView({ g }: { g: Greeting }) {
   );
 }
 
-// The one sound the lock screen loops while it shows this theme: the user's own audio, the theme's own
-// music, or its wallpaper's audio, and how loud.
+// What the lock screen plays while it shows this theme -- the user's own audio files, the theme's own
+// music, or its wallpaper's audio -- and how loud. Two or more files play one after another, drawn at
+// random and never the same one twice in a row.
 function MusicView({ m, web }: { m: Music; web: boolean }) {
   const s = useStore();
   const a = s.lib!.settings.audio;
-  const [playing, setPlaying] = useState(false);
+  const theme = s.open!.id;
+  // What is being listened to: a file's id, 'video' for the wallpaper's audio, or nothing.
+  const [playing, setPlaying] = useState<string | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => player.current?.pause(), []);
-  const url = m.source === 'none' ? '' : musicUrl(s.open!.id, m.source === 'file' ? m.file : 'video:' + m.video);
+  const files = m.source === 'file' ? m.tracks.map(x => x.file) : [];
   // What it plays changed: what was playing stops.
   useEffect(() => {
     player.current?.pause();
     player.current = null;
-    setPlaying(false);
-  }, [url]);
+    setPlaying(null);
+  }, [m.source, files.join(','), m.video]);
   useEffect(() => {
     if (player.current) player.current.volume = Math.min(1, Math.max(0, m.volume));
   }, [m.volume]);
-  const listen = () => {
-    if (playing) {
-      player.current?.pause();
-      setPlaying(false);
+  // One file, or the wallpaper's audio, loops as it does on the lock screen; one of several plays once.
+  const listen = (what: string) => {
+    player.current?.pause();
+    if (playing === what) {
+      setPlaying(null);
       return;
     }
-    const el = new Audio(url);
-    el.loop = true;
+    const el = new Audio(musicUrl(theme, what === 'video' ? 'video:' + m.video : what));
+    el.loop = what === 'video' || files.length === 1;
     el.volume = Math.min(1, Math.max(0, m.volume));
-    void el.play().catch(() => setPlaying(false));
+    el.onended = () => setPlaying(p => (p === what ? null : p));
+    void el.play().catch(() => setPlaying(null));
     player.current = el;
-    setPlaying(true);
+    setPlaying(what);
   };
-  const ownFile = m.own !== 'video' && m.own !== 'none' && m.ownLabel !== '';
+  const remove = (file: string) => {
+    if (playing === file) listen(file);
+    const rest = files.filter(f => f !== file);
+    edit('music', { ref: rest.length ? rest.join(',') : 'none' });
+  };
+  // The theme's own files, and whether they are what plays; the user's own otherwise.
+  const ownFiles = m.ownTracks.map(x => x.file).join(',');
+  const playsOwn = m.source === 'file' && files.join(',') === ownFiles;
+  const count = (n: number, one: string, several: 'inspector.music.own.several' | 'inspector.music.mine.several') =>
+    n > 1 ? tr(several, { n: String(n) }) : one;
   const options = [
-    ...(ownFile ? [{ value: m.own, label: tr('inspector.music.own') }] : []),
+    ...(m.ownTracks.length ? [{ value: m.own, label: count(m.ownTracks.length, tr('inspector.music.own'), 'inspector.music.own.several') }] : []),
     ...(m.videoHasSound ? [{ value: 'video', label: tr(web ? 'inspector.music.page' : 'inspector.music.video') }] : []),
-    ...(m.source === 'file' && m.file !== m.own ? [{ value: m.file, label: m.label }] : []),
+    ...(m.source === 'file' && !playsOwn
+      ? [{ value: files.join(','), label: count(files.length, m.tracks[0]?.label ?? '', 'inspector.music.mine.several') }]
+      : []),
     { value: 'none', label: tr('inspector.music.none') },
   ];
-  const value = m.source === 'file' ? m.file : m.source;
-  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr(web ? 'inspector.music.page' : 'inspector.music.video');
+  const value = m.source !== 'file' ? m.source : playsOwn ? m.own : files.join(',');
+  const videoName = tr(web ? 'inspector.music.page' : 'inspector.music.video');
   // A web wallpaper's sound is its page's own, which only the page plays: it is heard in the lock-screen
   // preview with its sound on, not here.
   const pageSound = web && m.source === 'video';
   const off = m.source === 'none' ? null : !a.enabled ? 'sound' : !a.video ? 'video-sound' : null;
+  const full = files.length >= 32;
   return (
     <>
       {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
@@ -397,12 +466,11 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
         <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
           onReset={() => edit('music', { ref: m.own })} summary={options.find(o => o.value === value)?.label}>
           <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
-          {m.source !== 'none' && !pageSound && (
-            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
-              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
+          {m.source === 'video' && !pageSound && (
+            <IconButton size="sm" label={tr(playing === 'video' ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: videoName })}
+              icon={playing === 'video' ? <Stop16Regular /> : <Play16Regular />} onClick={() => listen('video')} />
           )}
         </Prop>
-        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { time: duration(m.seconds) })}</div>}
         {pageSound && <div className="pmore inote">{tr('inspector.music.page.listen')}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
@@ -417,9 +485,26 @@ function MusicView({ m, web }: { m: Music; web: boolean }) {
             onReset={() => edit('musicCrossfade', { value: m.ownCrossfade })} />
         )}
       </div>
+      {/* The files, across the card as a greeting's sounds are, the button that adds more under them. */}
+      {m.source === 'file' && (
+        <div className="list">
+          {m.tracks.map(x => (
+            <div key={x.file} className="item sound">
+              <ListenBox label={tr(playing === x.file ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                playing={playing === x.file} onClick={() => listen(x.file)} />
+              <span className="tx">
+                <span className="ellipsis">{x.label}</span>
+                <small className="ellipsis">{x.seconds > 0 ? duration(x.seconds) : ''}</small>
+              </span>
+              <IconButton size="sm" label={tr('inspector.music.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.file)} />
+            </div>
+          ))}
+        </div>
+      )}
+      {files.length > 1 && <p className="inote">{tr('inspector.music.shuffle')}</p>}
       {m.source === 'none' && <p className="inote">{tr('inspector.music.empty')}</p>}
       <div className="adds">
-        <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
+        <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => send('musicImport')}>{tr('inspector.music.add')}</Button>
         {(m.modified || m.volumeModified || m.crossfadeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
       </div>
     </>
@@ -520,6 +605,7 @@ function Overview() {
             {scene && sceneFields(scene.settings)}
           </div>
         )}
+        {scene && <SceneMenus settings={scene.settings} />}
         {scene && scene.static && <p className="inote">{tr('inspector.scene_static')}</p>}
         {scene && scene.parts.some(p => !p.page) && (
           <div className="list">
@@ -933,7 +1019,7 @@ function PluginPartView({ partKey }: { partKey: string }) {
   const size = adjustment('wallpaper', partKey + '.size');
   const g = pv.width ? geometry('wallpaper', partKey, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
   // The height it is drawn at while its program places it; none until the program has drawn it.
-  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, 0.5)) : ''));
+  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, SIZE_STEP)) : ''));
   const keys = ['anchor', 'offset-x', 'offset-y', 'size'].map(k => partKey + '.' + k);
   const write = (v: number | string, gesture?: number) => {
     const set = { [partKey + '.size']: String(v) };
@@ -957,7 +1043,7 @@ function PluginPartView({ partKey }: { partKey: string }) {
         <div className="props">
           {size && shown !== '' && (
             <NumberField id={'part-' + partKey + '-size'} label={size.label} min={size.min} max={size.max} step={size.step} value={shown}
-              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
+              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }} proportional
               write={write} onReset={() => clearValues('wallpaper', keys)} />
           )}
         </div>
@@ -1031,7 +1117,8 @@ function EnterFields({ instId, pk }: { instId: string; pk: string }) {
 const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () => unit });
 
 // Where a panel is: where the middle of its box is, in percent of its display, and for a component's
-// panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage). The
+// panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage; it turns
+// about the point its anchor holds, so its offsets follow as the knob's do: offsetsTurnedTo). The
 // anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
 // display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
@@ -1059,6 +1146,16 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
   const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
+  const turnTo = (v: number, gesture?: number) => {
+    if (!turn) return;
+    const values: Record<string, string> = { [turn.key]: String(v) };
+    if (g) {
+      const o = offsetsTurnedTo(g, v), was = shownOffset(g);
+      if (o.ox !== was.ox || o.oy !== was.oy) Object.assign(values, { [pk + '.offset-x']: String(o.ox), [pk + '.offset-y']: String(o.oy) });
+    }
+    if (gesture) liveSet(instId, values, gesture);
+    else setValues(instId, values);
+  };
   return (
     <div className="props">
       {instId === 'wallpaper' && !plugged && (
@@ -1075,7 +1172,11 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
             write={(v, gesture) => put(null, v, gesture)} onReset={reset} />
         </>
       )}
-      {turn && <AdjustmentField instId={instId} a={{ ...turn, value: draft?.[turn.key] ?? turn.value }} onReset={() => clearValues(instId, [turn.key])} />}
+      {turn && (
+        <NumberField id={`adj-${instId}-${turn.key}`.replace(/\./g, '_')} label={turn.label} detail={turn.detail || undefined} min={turn.min} max={turn.max}
+          step={turn.step} value={draft?.[turn.key] ?? turn.value} modified={turn.modified} view={viewFor(turn.key, turn.step)} write={turnTo}
+          onReset={() => clearValues(instId, [turn.key])} />
+      )}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

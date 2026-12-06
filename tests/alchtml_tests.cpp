@@ -476,3 +476,12 @@ TEST(alchtml_ways_in_and_out_and_counting) {
     px = canvas.Draw();
     CHECK(Where(px, Red).count == 0 && Where(px, Green).count > 2000);
 }
+
+// A spectrum's and a chart's own attributes are theirs, even where SVG has one of the same name: a
+// spectrum's stroke is the width of its line, never a colour.
+TEST(alchtml_a_spectrums_stroke_is_its_lines_width) {
+    CHECK(Compile(L"<div><spectrum mode=\"line\" stroke=\"0.06\"/></div>\n") != nullptr);
+    CHECK(Fails(L"<div><spectrum mode=\"line\" stroke=\"#FFFFFF\"/></div>\n", L"stroke"));
+    CHECK(Fails(L"<div><spectrum stroke=\"2\"/></div>\n", L"stroke"));  // past its 1 em
+    CHECK(Compile(L"<div><chart values=\"1 2 3\" stroke-width=\"0.06\" fill-opacity=\"0.3\"/></div>\n") != nullptr);
+}

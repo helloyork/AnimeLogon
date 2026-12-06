@@ -15,7 +15,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties, type Pointer
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
-import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
+import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
@@ -27,10 +27,23 @@ interface Answer { wake: boolean; took: boolean; theme: string }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
+  if (m.type === 'yield') {
+    yieldingNow = m.on;
+    yielding.forEach(f => f(m.on));
+  }
+  if (m.type === 'musicNext') drawnMusic.get(m.theme)?.(m.file);
   if (m.type !== 'lockInput') return;
   answers.get(m.seq)?.(m);
   answers.delete(m.seq);
 });
+// Whoever plays the preview's music, or says why the preview is silent, told when its sound -- the
+// music, a web wallpaper's page, a plugin's program -- gives way to another program's sound and when
+// it comes back (host.cpp, previewyield.h), as the logon screen's sound does.
+const yielding = new Set<(on: boolean) => void>();
+let yieldingNow = false;
+// Whoever plays a theme's music files one after another, told each next one as the program draws it
+// (host.cpp NextPreviewMusic), by theme.
+const drawnMusic = new Map<string, (file: string) => void>();
 function lockInput(args: Record<string, unknown>): Promise<Answer> {
   const seq = ++asked;
   return new Promise(ok => {
@@ -117,7 +130,9 @@ interface Entering {
   duration: number;
   size: number;  // the panel's em, in percent of the display's height
   live: boolean; // it shows what is playing: drawn again every second
-  audio: boolean; // it holds a spectrum: drawn moving with the sound (SpectrumFrames), its picture cut to the panel
+  audio: boolean; // it holds a spectrum, which moves with the sound
+  moving: boolean; // it moves on its own: a CSS animation, words scrolling round
+  framed: boolean; // it is drawn from frames (MovingFrames), as it holds a spectrum or moves, and the page may move things
   instance: string;  // the placement it is a panel of
   takes: boolean;    // its component takes input: shown live once in (LiveComponent)
   theme: string;
@@ -127,7 +142,7 @@ interface Entering {
   glass: PictureGlass | null;  // its glass, which the page draws under it (glass.tsx)
 }
 
-type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass'>;
+type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass' | 'framed'>;
 const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 
 // Each visible panel's picture and entrance, fetched and decoded before anything comes in, so that
@@ -148,19 +163,20 @@ function useEntering(id: string, query: string, wall: boolean) {
     }
     const draw = async (e: Panel, q: string): Promise<Entering | null> => {
       try {
-        // A panel with a spectrum moves only where the page may move things; otherwise it is one
-        // picture like the rest, with the made-up sound previews show. Not on a wall of displays
-        // either, where the moving frames would be drawn as on one display the wall's size, out of
-        // place: there it is the picture placed on its display, as the theme page shows it.
-        const audio = e.audio && motion() && !wall;
-        const r = await fetch(audio ? `${ORIGIN}spectrum/${id}/${e.part}.png?${q}&lock=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
+        // A panel with a spectrum, or one that moves on its own, moves only where the page may move
+        // things; otherwise it is one picture like the rest, with the made-up sound previews show, or
+        // stopped where this moment has it. Not on a wall of displays either, where the moving frames
+        // would be drawn as on one display the wall's size, out of place: there it is the picture
+        // placed on its display, as the theme page shows it. Its first frame is drawn afresh.
+        const framed = (e.audio || e.moving) && motion() && !wall;
+        const r = await fetch(framed ? `${ORIGIN}moving/${id}/${e.part}.bmp?${q}&lock=1&fresh=1` : `${ORIGIN}lock/${id}/part/${e.part}.png?${q}`);
         if (!r.ok) return null;
         const url = URL.createObjectURL(await r.blob());
         urls.push(url);
         const img = new Image();
         img.src = url;
         await img.decode();
-        return { ...e, audio, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
+        return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
       }
@@ -179,7 +195,7 @@ function useEntering(id: string, query: string, wall: boolean) {
       }
       if (!alive) return;
       setParts(out);
-      const live = list.parts.filter(p => p.live && !(p.audio && motion() && !wall));
+      const live = list.parts.filter(p => p.live && !((p.audio || p.moving) && motion() && !wall));
       for (let n = 1; alive && live.length; ++n) {
         await wait(1000);
         const fresh = new Map<string, Entering>();
@@ -233,12 +249,12 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
       style={{ transform: style.transform, transformOrigin: style.transformOrigin, transition: style.transition }}
       fade={{ shown: Number(style.opacity), transition: style.transition }} />
   );
-  if (p.audio)
+  if (p.framed)
     return (
       <>
         {glass}
         <div className="lock-fill" style={style}>
-          <SpectrumFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} />
+          <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
         </div>
       </>
     );
@@ -259,8 +275,9 @@ function answerOf(r: Response): Answer | null {
 
 // A component that takes input, live: the native side draws it as it is each moment, with the pointer
 // over it as the person has it (app/src/locksession.h), cut to what it touches, and this lays each
-// picture where it is over the frame. It is asked for about sixty times a second while it moves on
-// its own or the person has just moved or pressed, and four times a second otherwise (a clock, what
+// picture where it is over the frame. It is asked for once a step of the components' frame rate cap
+// while it moves on its own (X-Live-Next, at most about sixty times a second), about sixty times a
+// second while the person has just moved or pressed, and four times a second otherwise (a clock, what
 // plays); the answer is empty while nothing has changed. `onShown` once its first picture is up, for
 // its panels' still pictures to give way; `onAnswer` with what a long press did.
 function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
@@ -281,11 +298,13 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
         return;
       }
       const started = performance.now();
-      let moving = false;
+      let moving = false, step = 16;
       try {
         const r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
         if (!alive) return;
         moving = r.headers.get('X-Live-Moving') === '1';
+        const said = Number(r.headers.get('X-Live-Next'));
+        if (moving && r.headers.has('X-Live-Next') && Number.isFinite(said)) step = Math.max(16, said);
         const a = answerOf(r);
         if (a) callbacks.current.onAnswer(a);
         if (r.status === 200) {
@@ -322,8 +341,9 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
       } catch {
         ++fails;
       }
-      const soon = moving || performance.now() - lastInput < 1500;
-      if (alive && fails < 40) timer = window.setTimeout(next, fails ? 500 : Math.max(0, (soon ? 16 : 250) - (performance.now() - started)));
+      const touched = performance.now() - lastInput < 1500;
+      const every = touched ? 16 : moving ? step : 250;
+      if (alive && fails < 40) timer = window.setTimeout(next, fails ? 500 : Math.max(0, every - (performance.now() - started)));
     };
     timer = window.setTimeout(next, 0);
     return () => {
@@ -407,22 +427,63 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   }, [plugin, woke, handed]);
   const leaves = woke && (!plugin || handed);
   const [sound, setSound] = useState(soundChosen ?? !!s.lib?.settings.audio.enabled);
-  // The theme's music, as the logon screen plays it: a music file, or a video wallpaper's sound track
-  // (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
+  // Silent for now while another program makes sound (settings: Mute while other audio plays): said
+  // beside the sound switch, so that the preview does not look as if it had no sound at all.
+  const [givesWay, setGivesWay] = useState(yieldingNow);
+  useEffect(() => {
+    yielding.add(setGivesWay);
+    return () => { yielding.delete(setGivesWay); };
+  }, []);
+  // The theme's music, as the logon screen plays it: a music file that loops, music files one after
+  // another, each next one drawn by the program ("draw:<file>,<file>..."), or a video wallpaper's sound
+  // track (a page's and a plugin's sound come through them), at its volume under the settings' volumes,
   // while the preview's sound is on. It goes on over the sign-in screen, as the logon screen's does.
-  const music = motion() && t?.music ? musicUrl(id, t.music) : '';
+  const music = motion() && t?.music ? t.music : '';
   const gain = Math.min(1, Math.max(0, t?.musicGain ?? 0));
+  // While another program makes sound it is silent, as the logon screen's is with the setting on:
+  // down over half a second, back over a second and a half.
   useEffect(() => {
     if (!music || !sound || !gain) return;
-    const el = new Audio(music);
-    el.loop = true;
-    el.volume = gain;
-    void el.play().catch(() => {});
-    return () => {
-      el.pause();
-      el.removeAttribute('src');
+    const drawn = music.startsWith('draw:');
+    let el: HTMLAudioElement | null = null;
+    let level = 1, target = 1, timer = 0;
+    const play = (what: string) => {
+      el?.pause();
+      el?.removeAttribute('src');
+      const next = new Audio(musicUrl(id, what));
+      next.loop = !drawn;
+      next.volume = gain * level;
+      // Each file once; then the next one, as the program draws it.
+      if (drawn) next.onended = () => send('musicNext', { theme: id });
+      void next.play().catch(() => {});
+      el = next;
     };
-  }, [music, sound, gain]);
+    const step = () => {
+      level = target < level ? Math.max(target, level - 0.05 / 0.5) : Math.min(target, level + 0.05 / 1.5);
+      if (el) el.volume = gain * level;
+      timer = level === target ? 0 : window.setTimeout(step, 50);
+    };
+    const yieldTo = (on: boolean) => {
+      target = on ? 0 : 1;
+      if (!timer) step();
+    };
+    yielding.add(yieldTo);
+    send('previewMusic', { on: true });
+    if (drawn) {
+      drawnMusic.set(id, play);
+      send('musicNext', { theme: id });
+    } else {
+      play(music);
+    }
+    return () => {
+      yielding.delete(yieldTo);
+      if (drawnMusic.get(id) === play) drawnMusic.delete(id);
+      if (timer) clearTimeout(timer);
+      send('previewMusic', { on: false });
+      el?.pause();
+      el?.removeAttribute('src');
+    };
+  }, [id, music, sound, gain]);
   // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
   // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
   // `query`), so that a press and a release between two frames still both arrive; moves with the
@@ -634,6 +695,9 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       <div className="lock-actions">
         {/* Turning it on or off starts the program, or the page, again: a plugin's program can only be
             asked for it at its start. */}
+        {(hears || !!music) && sound && givesWay && (
+          <span className="lock-yield" title={tr('lock.sound.yielding.detail')}>{tr('lock.sound.yielding')}</span>
+        )}
         {(hears || !!music) && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
             onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>

@@ -1,6 +1,6 @@
 // The logon screen's audio system: the theme's background music (animelogon/music.h), one track at a
-// time, on one output device -- the wallpaper's sound track, in step with its video, or a music file
-// in its own time. Everything plays through XAudio2 in the SoundEffects category, the only kind
+// time, on one output device -- the wallpaper's sound track, in step with its video, or music files
+// in their own time. Everything plays through XAudio2 in the SoundEffects category, the only kind
 // Windows lets through before anybody signs in.
 #pragma once
 
@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "animelogon/settings.h"
-#include "soundyield.h"
+#include "animelogon/soundyield.h"
 
 class AudioSystem {
 public:
@@ -27,8 +27,14 @@ public:
     AudioSystem &operator=(const AudioSystem &) = delete;
 
     // Starts opening the output device in the background; it may wait a few seconds for a
-    // USB device at boot.
-    void Open(const animelogon::AudioSettings &settings);
+    // USB device at boot. An output that goes away while it plays -- a display's speakers as the
+    // display sleeps, a Bluetooth headset that drops, a USB device pulled out -- is opened afresh,
+    // whatever plays starting again on what is the output then (Tick); so it is again as the display
+    // lights, if the one it was meant for is back, and every so often while there is none and
+    // something waits to play (a USB device plugged back in). `engineSounds`: a plugin's engine plays its own
+    // sound on the screen, which gives way to other programs' as the music does (EngineLevel), so
+    // they are watched for even with the music off.
+    void Open(const animelogon::AudioSettings &settings, bool engineSounds = false);
     void Close();
     bool ready() const { return engine_ != nullptr; }
     // Whether a track is playing or fading out, or waiting for the output to open.
@@ -36,6 +42,9 @@ public:
     // The same, short of fading out.
     bool Playing() const { return wantPlay_ || (track_ && !TrackStopping()); }
 
+    // The music plays -- and is followed by the spectrum -- whatever its volumes, 0 among them, while
+    // the settings have the sound and the music on.
+    //
     // Loops the video's sound track, a 48 kHz, 16-bit stereo WAV file, from `position` seconds,
     // fading in, every `loopSeconds` -- the video's own length, so the two stay together
     // (soundloop.h); 0 for the file's own length. With `crossfadeSeconds` the start of each time
@@ -49,11 +58,16 @@ public:
     // own for its music, 0..1, under the music's volume in the settings.
     bool PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
                         double crossfadeSeconds, float volume);
-    // Loops a music file of the same form from its start, at its own length, crossfading at each
-    // seam over `crossfadeSeconds` (0 for a cut, at most a third of the file), fading in, as the
-    // video's sound track plays but in its own time: nothing follows its clock. Before the output is
-    // open it is only remembered, and starts from its start once it is.
-    bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume);
+    // Plays music files of the same form one after another, each from its start to its end (sequence.h),
+    // fading in, as the video's sound track plays but in their own time: nothing follows their clock.
+    // `next` names each file as it is due, the first at once: the same one again and again for one
+    // that loops. Each next one fades in over the end of the one before across `crossfadeSeconds`
+    // (0 for a cut, at most a third of either). A file that cannot be read is passed over for the
+    // next; when `next` names none, or none of many that will open, the music ends with the one
+    // playing. Before the output is open it is only remembered, and starts once it is. On an output
+    // opened afresh the file playing starts again from its start.
+    using NextFile = std::function<std::wstring()>;
+    bool PlayMusic(NextFile next, float fadeInSeconds, double crossfadeSeconds, float volume);
     // A web wallpaper's sound as its page makes it (overlay/src/webwalls.h), played as the wallpaper's
     // sound track is -- the theme's volume, the music's in the settings, muted while other programs
     // make sound, faded in and out -- but in its own time: `pull` hands over what the page has played
@@ -73,6 +87,18 @@ public:
     void SetLevel(float level);
     float level() const { return level_; }
 
+    // How loud a plugin's engine may play its own sound, 0..1 of what its own settings make it
+    // (pluginipc.h Command::soundLevel): 0 with the sound switched off in the settings, its volume
+    // otherwise, faded to 0 while other programs make sound and back once they have stopped, as the
+    // music is (video_audio_yield).
+    float EngineLevel() const;
+    // How loud its voice may be, a character speaking (pluginipc.h Command::voiceLevel): as
+    // EngineLevel, but never faded for other programs' sound -- the person hears a voice over whatever
+    // else plays.
+    float EngineVoiceLevel() const;
+    // The engine's process: its own sound never counts as another program's.
+    void SetOwnProcess(DWORD pid);
+
     // A component's short sound (alc::SoundFile: a 48 kHz 16-bit stereo WAV of at most
     // alc::kMaxSoundSeconds), played once over whatever music plays, at `volume` (0..1) under the
     // components' own volume in the settings. Nothing while the output is not open or the settings
@@ -87,11 +113,13 @@ public:
     // Seconds of the video's sound track played since it started (its own clock), if it plays. A
     // music file has no clock the picture follows.
     bool TrackClock(double *seconds) const;
-    // What the music is playing now: its last count samples, mixed to one channel and as loud as
-    // they reach the device, and their rate. False when no track is playing. Before anybody
-    // has signed in, Windows lets this sound through to the speakers but hands a loopback only
-    // silence, so the spectrum reads it from here (overlay.cpp).
-    bool Recent(std::vector<float> *mono, size_t count, float *rate);
+    // What the music is playing now while it is what is heard: its last `count` samples as the track
+    // has them -- faded in and out, but under none of the volumes, the theme's, the settings', a
+    // component's or Windows' -- mixed to one channel and, optionally, the left and the right apart,
+    // and their rate. False when no track plays, it is paused or fading out, or it gives way to other
+    // programs' sound. While it plays the spectrum follows it, however loud it is turned (overlay.cpp);
+    // and before anybody has signed in Windows hands a loopback only silence anyway.
+    bool Recent(size_t count, std::vector<float> *mono, std::vector<float> *left, std::vector<float> *right, float *rate);
 
     // Called every frame: finishes opening, feeds buffers, applies fades. `pictureClock` is the
     // video's own clock, in seconds: where a remembered track starts once the output is open.
@@ -110,12 +138,23 @@ public:
 private:
     struct Track;
     struct Watch;
+    struct Lost;
     void Opened(double pictureClock);
     bool TrackStopping() const;
+    // Opens the output afresh, whatever plays starting again once it is (Opened), from where the
+    // picture is for the video's sound track.
+    void Reopen(const wchar_t *why);
 
     animelogon::AudioSettings settings_;
     struct Pending;
     std::shared_ptr<Pending> pending_;
+    // Set by XAudio2 when the output went away (OnCriticalError); and the device the output was
+    // opened on, empty for the system's default.
+    std::shared_ptr<Lost> lost_;
+    std::wstring openedOn_;
+    // With no output while something waits to play, it is tried again after retryMs_, doubling up to
+    // a minute; back to the start once one opens.
+    ULONGLONG reopenedAt_ = 0, retryMs_ = 0;
     HMODULE dll_ = nullptr;
     IXAudio2 *engine_ = nullptr;
     IXAudio2MasteringVoice *master_ = nullptr;
@@ -126,6 +165,7 @@ private:
     bool wantPlay_ = false;
     bool wantFollows_ = true;  // the remembered track is the video's sound track
     Pull wantStream_;          // the remembered track is a web wallpaper's sound
+    NextFile wantNext_;        // the remembered track is music files
     bool paused_ = false;  // a track that starts now starts paused
     bool dark_ = false;    // the display is dark: the engine is stopped (SetDark)
     float level_ = 1.0f;   // SetLevel
@@ -140,4 +180,9 @@ private:
     std::shared_ptr<Watch> watch_;
     soundyield::Rule yield_;
     uint64_t looksTaken_ = 0;  // the watch's looks seen so far
+    // The engine's sound giving way to other programs' (EngineLevel), faded as the track is.
+    float engineDuck_ = 1.0f, engineDuckFrom_ = 1.0f, engineDuckTo_ = 1.0f;
+    ULONGLONG engineDuckAt_ = 0, engineDuckMs_ = 0;
+    DWORD ownProcess_ = 0;
+    bool engineSounds_ = false;  // Open's
 };

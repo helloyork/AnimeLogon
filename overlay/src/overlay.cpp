@@ -800,6 +800,36 @@ parkedplan::Stamp ShownStamp() {
 // The music a wake left playing (g_music), from the parked wait: fed, paused while the panel is dark
 // as on the logon screen itself, faded out once `over` (the desktop reached), and its output closed
 // once it is silent.
+// What names each next file of a plan's music files as it is due (AudioSystem::PlayMusic): the one
+// file, again and again; of several, the next drawn at random (draw.h), never the one just played,
+// each drawn once a round. What is drawn is remembered by theme (music.h DrawsPath), so that the next
+// lock goes on with the round and never starts with the file this one played last.
+AudioSystem::NextFile DrawMusicFiles(const plan::Music &music) {
+    if (music.tracks.size() == 1) return [path = music.tracks.front().path] { return path; };
+    struct Draw {
+        std::vector<plan::Music::File> tracks;
+        std::wstring theme;
+        animelogon::draw::Source source = animelogon::draw::Source::Fresh();
+    };
+    auto d = std::make_shared<Draw>();
+    d->tracks = music.tracks;
+    d->theme = music.themeId;
+    return [d]() -> std::wstring {
+        std::vector<std::wstring> ids;
+        for (const plan::Music::File &f : d->tracks) ids.push_back(f.id);
+        // Read afresh each time: a screen laid out again for another theme may have drawn meanwhile.
+        animelogon::draw::Memory memory = animelogon::music::LoadDraws();
+        const std::wstring drawn = memory.Next(d->theme, ids, d->source);
+        animelogon::music::SaveDraws(memory);
+        for (const plan::Music::File &f : d->tracks)
+            if (f.id == drawn) {
+                ALOG(L"audio: drew music file %s of %zu for theme %s", drawn.c_str(), ids.size(), d->theme.c_str());
+                return f.path;
+            }
+        return std::wstring();
+    };
+}
+
 void TendMusic(bool over) {
     if (!g_music.Sounding()) {
         if (g_music.ready() || g_musicToDesktop) {
@@ -1130,10 +1160,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     }
     for (const std::wstring &p : plan.problems) ALOG(L"theme: %s", p.c_str());
     for (const plan::Display &d : plan.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
-    if (plan.music.path.empty()) ALOG(L"theme: no background music");
+    if (!plan.music.Plays()) ALOG(L"theme: no background music");
+    else if (plan.music.soundTrack) ALOG(L"theme: background music the wallpaper's sound track at %g", plan.music.volume);
+    else if (plan.music.tracks.size() == 1)
+        ALOG(L"theme: background music %s at %g", plan.music.tracks.front().path.c_str(), plan.music.volume);
     else
-        ALOG(L"theme: background music %s at %g", plan.music.soundTrack ? L"the wallpaper's sound track" : plan.music.path.c_str(),
-             plan.music.volume);
+        ALOG(L"theme: background music %zu files drawn at random at %g", plan.music.tracks.size(), plan.music.volume);
 
     // One window per display. `shown[i]` is what targets[i] came from.
     std::vector<Presenter::Target> targets;
@@ -1685,7 +1717,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     std::wstring &track = g_musicTrack;  // the wallpaper whose sound track plays as the music, if any
     const bool musicOn = audio.Playing();
     if (!musicOn) {
-        audio.Open(settings.audio);
+        // A plugin's engine plays its own sound, which gives way to other programs' as the music does.
+        bool engineSounds = false;
+        for (const auto &target : targets) engineSounds = engineSounds || target.wallpaper.source == plan::Source::Plugin;
+        audio.Open(settings.audio, engineSounds);
         track.clear();
     }
     g_musicToDesktop = false;
@@ -1700,17 +1735,18 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // while its bands move (animelogon/audiocapture.h). It listens where the music plays: the output
     // chosen in the settings while it is there, else the signed-in person's.
     // A scene that follows the sound (audio.*) hears the same, as four smoothed measures.
-    const bool componentsListen = withComponents && layer.Listens(), scenesListen = scenes.Listens();
-    // A web wallpaper's page asks to hear what plays once it has loaded (below).
-    bool listening = componentsListen || scenesListen;
+    const bool scenesListen = scenes.Listens();
+    // The components' spectra and a web wallpaper's page ask to hear what plays later, in the frame
+    // loop (below).
+    bool listening = scenesListen;
     if (scenesListen) ALOG(L"scene: a scene follows the sound, so the output device is listened to");
     animelogon::AudioCapture capture;
     animelogon::spectrum::Analyzer analyzer;
     animelogon::spectrum::Frame heard;
     animelogon::spectrum::Sound sceneSound;
-    std::vector<float> samples, ownSound;
+    std::vector<float> samples, ownSound, ownLeft, ownRight;
     std::vector<float> heardLeft, heardRight;  // what a web wallpaper's page hears, the channels apart
-    bool readingTrack = false;  // said once in the log
+    bool readingTrack = false;  // the spectrum has read the wallpaper's own sound: said once in the log
     // The output device chosen in the settings while it is there, else the signed-in person's.
     const auto listenTo = [chosen = settings.audio.device] { return AudioSystem::ListeningDevice(chosen); };
     if (listening) capture.Start(listenTo);
@@ -1739,8 +1775,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 audio.PlayVideoTrack(first.audioPath, position, kFadeSeconds, loop, crossfade, plan.music.volume);
                 track = first.id;
             }
-        } else if (!plan.music.path.empty()) {
-            audio.PlayMusic(plan.music.path, kFadeSeconds, plan.music.crossfade, plan.music.volume);
+        } else if (!plan.music.tracks.empty()) {
+            audio.PlayMusic(DrawMusicFiles(plan.music), kFadeSeconds, plan.music.crossfade, plan.music.volume);
         }
     };
     if (!opt.windowed && !done && !musicOn) startMusic(0.0);
@@ -1749,7 +1785,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // Whether the plan has background music that can be heard, for wallpaper.volume.
     auto hasMusic = [&] {
         const animelogon::AudioSettings &a = settings.audio;
-        return !plan.music.path.empty() && plan.music.volume > 0.0f && a.enabled && a.volume > 0 && a.music.enabled &&
+        return plan.music.Plays() && plan.music.volume > 0.0f && a.enabled && a.volume > 0 && a.music.enabled &&
                a.music.volume > 0;
     };
 
@@ -1920,9 +1956,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         const plan::Music musicBefore = plan.music;
         plan = std::move(next);
         // Another theme's music takes over once this one has faded out; the same music plays on.
-        const plan::Music &m = plan.music;
-        if (given && (m.path != musicBefore.path || m.soundTrack != musicBefore.soundTrack || m.volume != musicBefore.volume ||
-                      m.crossfade != musicBefore.crossfade)) {
+        if (given && !plan.music.SameAs(musicBefore)) {
             audio.FadeOut(0.3f);
             track.clear();
             musicDue = true;
@@ -2222,6 +2256,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
                 if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
+        // Whether an instance has a spectrum is known only once a Tick has evaluated it -- under the
+        // budget, no instance is evaluated before the first Tick -- and a spectrum its markup shows by
+        // what it reads appears only once that comes. The output device is listened to from the first
+        // Tick after which one has a spectrum, until the screen goes.
+        if (!listening && !emergency && withComponents && layer.Listens()) {
+            listening = true;
+            capture.Start(listenTo);
+            ALOG(L"components: a spectrum is shown, so the output device is listened to");
+        }
         if (!listening && !emergency && webs.Listens()) {
             listening = true;
             capture.Start(listenTo);
@@ -2232,35 +2275,35 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (listening && draw && !emergency) {
             float rate = 0.0f, ownRate = 0.0f;
             const bool device = capture.Latest(&samples, &rate);
-            // Before anybody has signed in since the machine started, Windows lets the logon screen's
-            // own sound track through to the speakers but hands a listener only silence. When the
-            // device gives much less than the track plays, the spectrum reads the track itself.
-            auto loudness = [](const std::vector<float> &v) {
-                double sum = 0.0;
-                for (float x : v) sum += (double)x * x;
-                return v.empty() ? 0.0 : sum / (double)v.size();
-            };
-            const bool own = audio.Recent(&ownSound, animelogon::spectrum::Analyzer::SizeFor(48000.0f), &ownRate) &&
-                             (!device || loudness(samples) < 0.25 * loudness(ownSound));
+            // While the wallpaper's sound plays and is what is heard, the spectrum follows it as the
+            // track has it, however loud it is turned -- its volumes, 0 among them, and Windows' play
+            // no part. While it gives way to another program's sound, that sound is what is heard and
+            // what the spectrum follows, from the device. (Before anybody has signed in since the
+            // machine started Windows hands a listener only silence anyway.)
+            const size_t ownCount = std::max(animelogon::spectrum::Analyzer::SizeFor(48000.0f), animelogon::web::kHearingSamples);
+            const bool own = audio.Recent(ownCount, &ownSound, webs.Listens() ? &ownLeft : nullptr,
+                                          webs.Listens() ? &ownRight : nullptr, &ownRate);
             if (own) {
-                if (!readingTrack) ALOG(L"spectrum: the device gives a listener less than the sound track plays -- reading the track itself");
+                if (!readingTrack) ALOG(L"spectrum: the wallpaper's sound plays -- the spectrum follows it as it is, however loud it is turned");
                 readingTrack = true;
-                analyzer.Run(ownSound.data(), ownSound.size(), ownRate, now / 1000.0, &heard);
+                const size_t take = std::min(ownSound.size(), animelogon::spectrum::Analyzer::SizeFor(ownRate));
+                analyzer.Run(ownSound.data() + (ownSound.size() - take), take, ownRate, now / 1000.0, &heard);
             } else if (device) {
                 analyzer.Run(samples.data(), samples.size(), rate, now / 1000.0, &heard);
             } else {
                 heard = {{}, 0.0f, false, now / 1000.0};
             }
-            if (componentsListen) layer.SetAudio(heard);
+            // Only the instances with a spectrum now take it (ComponentLayer::SetAudio).
+            if (withComponents) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
-            // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing); the
-            // sound track read in place of the device is one channel, heard on both sides.
+            // A page hears the channels apart, as Wallpaper Engine gives them (web::Hearing), the
+            // wallpaper's own sound as the spectra do.
             if (webs.Listens()) {
                 float channelsRate = 0.0f;
                 if (own) {
-                    const size_t take = std::min(ownSound.size(), animelogon::web::kHearingSamples);
-                    heardLeft.assign(ownSound.end() - take, ownSound.end());
-                    heardRight = heardLeft;
+                    const size_t take = std::min(ownLeft.size(), animelogon::web::kHearingSamples);
+                    heardLeft.assign(ownLeft.end() - take, ownLeft.end());
+                    heardRight.assign(ownRight.end() - take, ownRight.end());
                     channelsRate = ownRate;
                 } else if (!device || !capture.Channels(animelogon::web::kHearingSamples, &heardLeft, &heardRight, &channelsRate)) {
                     heardLeft.clear();
@@ -2362,6 +2405,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (scenesListen) sceneInputs.data.audio = sceneSound.Levels();
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
+            // A plugin's engine plays its own sound as loud as AnimeLogon's sound settings and other
+            // programs' sound leave it, and its voice as loud as the settings alone leave it; its own
+            // sound is AnimeLogon's, never another program's.
+            audio.SetOwnProcess(plugins.EnginePid());
+            plugins.SetSoundLevel(audio.EngineLevel(), audio.EngineVoiceLevel());
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }

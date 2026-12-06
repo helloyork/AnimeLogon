@@ -16,6 +16,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -93,13 +94,18 @@ public:
     Answer Key(unsigned vk);
     // Before a frame: the time read again, and a button held long enough doing its long press.
     Answer Tick();
+    // The frame rate cap each placement keeps to, by its component's <meta paused>, as the logon screen
+    // sets it for the power the machine is on (settings.h ComponentFrameRateNow): at kFpsStill it stops
+    // where it was last drawn. The display's rate until set.
+    void SetRates(const std::function<int(animelogon::alc::Paused)> &rateFor);
 
     // Placement `instance` as it is now, premultiplied, cut to what it touches (`where`, in the
     // picture's pixels): drawn again each time it is asked. `same`: exactly what was last given for
-    // it. `moving`: it is moving on its own and is worth asking for again soon. False when it is not
-    // one of the session's, or nothing could be drawn. `glasses`, if given, gets its glass, in the
-    // picture's pixels (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
-    bool Frame(const std::wstring &instance, animelogon::Picture *out, RECT *where, bool *same, bool *moving,
+    // it. `moving`: it is moving on its own and is worth asking for again a step of `rate` later
+    // (SetRates; kFpsDisplay: at the display's rate). False when it is not one of the session's, or
+    // nothing could be drawn. `glasses`, if given, gets its glass, in the picture's pixels
+    // (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
+    bool Frame(const std::wstring &instance, animelogon::Picture *out, RECT *where, bool *same, bool *moving, int *rate,
                std::vector<animelogon::SkinView::Glass> *glasses = nullptr);
 
     UINT width() const { return width_; }

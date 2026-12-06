@@ -361,6 +361,11 @@ bool IsComponentId(const std::wstring &id) { return IsBuiltInComponent(id) || Is
 
 std::wstring NewComponentId() { return RandomHex(8); }
 
+std::wstring PluginComponentId(const std::wstring &plugin, const std::wstring &name) {
+    const std::string key = "plugin component\n" + ToUtf8(plugin) + "\n" + ToUtf8(name);
+    return Sha256Of(key.data(), key.size()).substr(0, 16);
+}
+
 std::wstring ComponentsDir() { return library::Dir() + L"\\components"; }
 std::wstring ComponentDir(const std::wstring &id) { return ComponentsDir() + L"\\" + id; }
 std::wstring ComponentFilePath(const std::wstring &id) { return ComponentDir(id) + L"\\component.xml"; }

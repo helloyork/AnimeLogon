@@ -653,7 +653,7 @@ const Offer kOffers[] = {
     {L"panel", L"offset-x", L"水平偏移", L"以屏幕宽度的百分比计，正值向右。", Control::Slider, -50, 50, 0.1, L"0"},
     {L"panel", L"offset-y", L"垂直偏移", L"以屏幕高度的百分比计，正值向下。", Control::Slider, -50, 50, 0.1, L"0"},
     {L"panel", L"margin", L"边距", L"与屏幕边缘的距离，以屏幕短边的百分比计。", Control::Slider, 0, 40, 0.5, L"7"},
-    {L"panel", L"size", L"大小", L"以屏幕高度的百分比计，其他文字按比例缩放。", Control::Slider, 1, 50, 0.5, L"10"},
+    {L"panel", L"size", L"大小", L"以屏幕高度的百分比计，其他文字按比例缩放。", Control::Slider, 1, 50, 0.1, L"10"},
     {L"panel", L"align", L"文字对齐", L"多行文字的对齐方式。", Control::Choice, 0, 0, 0, L"auto"},
     {L"panel", L"enter", L"效果", L"锁屏显示时组件的入场效果。", Control::Choice, 0, 0, 0, L"fade"},
     {L"panel", L"enter-delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 5, 0.05, L"0"},
@@ -2285,30 +2285,38 @@ namespace {
 // A format 2 component evaluated once, at `now`: with its images, and with its own data where it
 // reads it, as previews show them.
 Resolved Previewed(const Skin &skin, const Values &values, Sampled &now) {
-    const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
-    const alc::Instance instance(skin.format2, values, images);
-    // The component's own data, as the service keeps it, where the settings app gives it.
-    const std::shared_ptr<const expr::Value> store =
-        !instance.reads().store ? nullptr
-        : skin.sampled          ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
-                                : PreviewStore(skin.folder);
-    now.moment.store = store.get();
-    // The pictures its <picture> settings name, read from the library as the lock screen reads them;
-    // where the skin shows samples, the sample for one with none chosen.
-    std::map<std::wstring, data::Picture> pictures;
-    for (const std::wstring &id : instance.pictures()) {
-        data::Picture p;
-        if (PreviewPicture(id, &p)) pictures[alc::PictureValue(id)] = std::move(p);
-    }
-    if (skin.samples && instance.unchosen()) pictures[alc::kSamplePicture] = data::SamplePhoto();
-    if (!pictures.empty()) now.moment.pictures = &pictures;
-    now.moment.samples = skin.samples;
-    Resolved out = instance.Render(now.moment);
-    out.images = images;
+    const PreviewPlacement placed = PlaceForPreview(skin, values);
+    now.moment.store = placed.store.get();
+    if (placed.pictures) now.moment.pictures = placed.pictures.get();
+    now.moment.samples = placed.samples;
+    Resolved out = placed.instance->Render(now.moment);
+    out.images = placed.images;
     return out;
 }
 
 }  // namespace
+
+PreviewPlacement PlaceForPreview(const Skin &skin, const Values &values) {
+    PreviewPlacement out;
+    if (!skin.format2) return out;
+    out.images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
+    out.instance = std::make_shared<const alc::Instance>(skin.format2, values, out.images);
+    // The component's own data, as the service keeps it, where the settings app gives it.
+    out.store = !out.instance->reads().store ? nullptr
+                : skin.sampled               ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
+                                             : PreviewStore(skin.folder);
+    // The pictures its <picture> settings name, read from the library as the lock screen reads them;
+    // where the skin shows samples, the sample for one with none chosen.
+    auto pictures = std::make_shared<std::map<std::wstring, data::Picture>>();
+    for (const std::wstring &id : out.instance->pictures()) {
+        data::Picture p;
+        if (PreviewPicture(id, &p)) (*pictures)[alc::PictureValue(id)] = std::move(p);
+    }
+    if (skin.samples && out.instance->unchosen()) (*pictures)[alc::kSamplePicture] = data::SamplePhoto();
+    if (!pictures->empty()) out.pictures = std::move(pictures);
+    out.samples = skin.samples;
+    return out;
+}
 
 Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format) {
     if (!skin.format2) return Resolve(skin, values);
@@ -2575,6 +2583,22 @@ bool Listens(const Panel &panel) {
 
 bool Listens(const Resolved &skin) {
     return std::any_of(skin.panels.begin(), skin.panels.end(), [](const Panel &p) { return Listens(p); });
+}
+
+bool MovesOnItsOwn(const Panel &panel) {
+    if (!panel.live.animations.empty()) return true;
+    for (const Line &l : panel.lines) {
+        if (!l.live.animations.empty()) return true;
+        for (const Text &t : l.texts)
+            if (t.scroll || !t.live.animations.empty()) return true;
+    }
+    std::function<bool(const Box &)> moves = [&](const Box &b) {
+        if (b.kind == Box::Kind::Element &&
+            (!b.animations.empty() || !b.live.animations.empty() || b.style.textOverflow == css::TextOverflow::Marquee))
+            return true;
+        return std::any_of(b.children.begin(), b.children.end(), moves);
+    };
+    return panel.root && moves(*panel.root);
 }
 
 float Backdrop(const Panel &panel) {

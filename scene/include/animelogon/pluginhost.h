@@ -36,7 +36,9 @@ struct Launch {
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
     bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
     bool audio = false;          // preview: let its voice and music play
-    std::wstring stillOut;       // prepare: where it writes the still of the room queued
+    // Prepare: where it writes the still of the room queued. Host: where it may write a fresh still of
+    // the room it draws, before the wake (pluginipc.h Status::stillSequence).
+    std::wstring stillOut;
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
     std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
@@ -77,6 +79,11 @@ public:
     std::wstring error() const;  // Status::error, copied out; empty if none
     std::string room() const;
     LONG roomRevision() const;  // prepare: the revision of the room queued
+    uint32_t prepareAgainMs() const;  // prepare: Status::prepareAgainMs, 0 for none
+    // Host: the newest still the engine wrote to Launch::stillOut on the lock screen (Status::still*):
+    // its sequence (even, above 0), revision and room. False while there is none, or while one is
+    // being written.
+    bool HostStill(LONG *sequence, LONG *revision, std::string *room) const;
 
     // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
     // components onto the surface given, which is the furniture texture (pluginipc.h
@@ -90,6 +97,10 @@ public:
     bool TookOver() const { return state() == pluginipc::kTookOver; }
     // Replaces the values it draws with.
     void SetValues(const std::string &values);
+    // Host mode: how loud its own sound may be, 0..1 (pluginipc.h Command::soundLevel), and its voice
+    // (Command::voiceLevel).
+    void SetSoundLevel(float level);
+    void SetVoiceLevel(float level);
     // Preview mode: what it shows (the lock screen, or the sign-in screen with stand-in controls at
     // `mock`, pluginipc.h kMock* slots, in texture pixels), and the pointer over the preview.
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);

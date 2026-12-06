@@ -14,8 +14,10 @@
 //   wallpaper.alweb                 archive's limit. .alscene is a scene's own archive, .alweb a
 //                                   web wallpaper's (below). Whether theme.xml and the entries
 //                                   agree is the importer's check, not the reader's.
-//   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
-//   music.m4a, music.flac           at most kMaxMusicBytes
+//   music.wav, music.mp3,           the music theme.xml's <music> names (theme.h): one of these four,
+//   music.m4a, music.flac,          or 1 to kMaxMusicTracks music/<name>.wav, .mp3, .m4a or .flac,
+//   music/<name>.<extension>        <name> matching [a-z0-9][a-z0-9_-]{0,31}; each at most
+//                                   kMaxMusicBytes. That theme.xml names each is the importer's check.
 //   greeting/<name>.wav, .mp3,      0 to kMaxGreetingSounds: the sounds theme.xml's <greeting> names
 //   .m4a or .flac                   (theme.h), <name> matching [a-z0-9][a-z0-9_-]{0,31}; each at most
 //                                   kMaxGreetingBytes. That theme.xml names each is the importer's check.
@@ -109,9 +111,10 @@ constexpr size_t kMaxComponents = 64;
 constexpr size_t kMaxFonts = 16;
 constexpr size_t kMaxPictures = 16;  // pictures for <picture> settings: as many as one theme names at most
 constexpr size_t kMaxGreetingSounds = 16;  // as many as a greeting plays from (settings.h kGreetingSoundsMax)
-// A theme package: theme.xml, a wallpaper, music and a preview besides its component, font, picture and
+constexpr size_t kMaxMusicTracks = 32;     // as many as a theme's music plays from (settings.h kMusicTracksMax)
+// A theme package: theme.xml, a wallpaper and a preview besides its music, component, font, picture and
 // greeting sound files.
-constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts + kMaxPictures + kMaxGreetingSounds;
+constexpr size_t kMaxEntries = 3 + kMaxMusicTracks + kMaxComponents + kMaxFonts + kMaxPictures + kMaxGreetingSounds;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
@@ -191,7 +194,8 @@ public:
     // archive carries none.
     const Entry &Theme() const;
     const Entry *Wallpaper() const;
-    const Entry *Music() const;  // the music file, or nullptr when the archive carries none
+    const Entry *Music() const;  // the first music file, or nullptr when the archive carries none
+    std::vector<const Entry *> Musics() const;  // the music files, in central directory order
     std::vector<const Entry *> Fonts() const;  // the font files, in central directory order
     std::vector<const Entry *> Pictures() const;  // the pictures, likewise
     std::vector<const Entry *> Greetings() const;  // the greeting's sounds, likewise

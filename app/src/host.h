@@ -25,7 +25,8 @@
 #include "importable.h"
 #include "json.h"
 #include "library.h"
-#include "livespectrum.h"
+#include "livepanels.h"
+#include "previewyield.h"
 #include "locksession.h"
 #include "pictures.h"
 #include "feeddata.h"
@@ -123,6 +124,9 @@ private:
         // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
         // `interactive` when the theme it comes as takes clicks on the logon screen.
         bool web = false, wallpaperEngine = false, interactive = false;
+        // A Wallpaper Engine wallpaper's title and Workshop item, for the theme's credit; its author's
+        // name is asked of Steam (steam_authors.h) as the import starts.
+        staging::Origin origin;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
@@ -160,6 +164,9 @@ private:
     // Asked when the window is closed during an import or an export, which closing cancels: true
     // to close.
     bool CloseCancels(bool exporting);
+    // Closes the window, keeping where it was. The page has written what its fields held first, or
+    // was given a second to (WM_CLOSE, closing_).
+    void CloseNow();
     // Stages each file on `worker_`, then installs all of them on one prompt (FinishImport).
     // With `wallpaper` there is one file, a wallpaper alone for the open theme.
     void StartImport(std::vector<ImportJob> jobs, bool wallpaper);
@@ -202,6 +209,8 @@ private:
     // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
     // wallpaper (plugin.h).
     void ImportSound(bool music, const std::wstring &setting = L"");
+    // Answers musicNext: the next of `theme`'s music files for its lock-screen preview to play.
+    void NextPreviewMusic(const std::wstring &theme);
     // A picture, a video or a sound the person picks for the open theme's web wallpaper's file setting
     // `key` (websettings.h), as it takes: kept in the library (files.h) and made the setting's value.
     void ImportPageFile(const std::wstring &key);
@@ -239,6 +248,10 @@ private:
     Rechosen Rechoose(const std::wstring &ref);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
+    // The theme's author and credit (theme.h), as the person gives them: empty ones are left out.
+    void CreditTheme(const std::wstring &id, const std::wstring &author, const animelogon::theme::Credit &credit);
+    // Theme `id` written again as `t`, under a new id that takes over its place, and `done` said.
+    void Rewrite(const std::wstring &id, const animelogon::theme::Theme &t, const std::wstring &done);
     void RemoveTheme(const std::wstring &id);
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
     // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
@@ -408,11 +421,23 @@ private:
     Pictures pictures_;
     // FramesOf's pictures, by wallpaper, the latest last.
     std::vector<std::pair<std::wstring, std::vector<animelogon::Picture>>> frames_;
-    // The spectra the page draws moving over the pictures, and which panels the open theme's picture
-    // left out for it ("<instance>.p<n>").
-    LiveSpectrum spectra_{library_};
+    // The panels the page draws moving over the pictures (spectra, and what moves on its own), and
+    // which panels the open theme's picture left out for it ("<instance>.p<n>").
+    LivePanels live_{library_};
+    // The lock-screen preview's data as its moving panels were last given it, and when it was read:
+    // read again at most every kLiveIdleMs, not for each of their frames.
+    animelogon::data::Snapshot liveLockData_;
+    ULONGLONG liveLockAt_ = 0;
+    // The power the machine is on, as last read (SendEnvironment): the components' frame rate cap the
+    // previews' moving panels and live components keep to follows it, as on the logon screen.
+    bool onBattery_ = false, energySaver_ = false;
+    // The previews' sound giving way to other programs' (settings.ini video_audio_yield): the
+    // lock-screen preview's music plays while `lockMusic_`; whether any preview's sound gives way now
+    // is told to the page as it changes (`previewYields_`).
+    PreviewYield previewYield_;
+    bool lockMusic_ = false, previewYields_ = false;
     std::vector<float> heardLeft_, heardRight_;  // what a web wallpaper's preview hears, the channels apart
-    std::vector<std::wstring> previewSpectra_;
+    std::vector<std::wstring> previewMoving_;
     std::vector<animelogon::MonitorInfo> monitors_;
 
     // The open theme's picture, at the size the page shows it. When the page may play video and
@@ -508,6 +533,8 @@ private:
     std::atomic<bool> importing_{false};
     std::atomic<int> importPermille_{0};
     std::atomic<int> importIndex_{0};
+    // While the import asks Steam who made the Wallpaper Engine wallpapers it brings in.
+    std::atomic<bool> importAsking_{false};
     std::vector<ImportJob> importJobs_;
     // Plugins staged and checked, waiting for the person to confirm the warning (InstallPlugins).
     struct PendingPlugin {
@@ -525,6 +552,7 @@ private:
     std::vector<staging::Result> importResults_;
     bool importWallpaper_ = false;
     bool askingToClose_ = false;  // CloseCancels's question is up
+    bool closing_ = false;  // the page was told the window closes, and its answer is awaited
 
     // An export, written on `exporter_`. The worker writes only the atomics and, before it says it is
     // done, exportOk_ and exportError_. Cancelled (from the busy bar, or by closing the window), it

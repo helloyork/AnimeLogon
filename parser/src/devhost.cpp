@@ -856,6 +856,33 @@ std::vector<std::pair<std::wstring, std::wstring>> DevHost::PlacementKeys() cons
     return alc::SourceKeys(component_->sources, backend::SettingsOf(*component_, values_));
 }
 
+bool DevHost::FirstFetchesDone(std::vector<std::wstring> *waiting, double *since) const {
+    waiting->clear();
+    *since = 1e9;
+    if (!component_ || component_->sources.empty()) return true;
+    const expr::Value settings = backend::SettingsOf(*component_, values_);
+    double last = -1;
+    for (const alc::Source &source : component_->sources) {
+        // One whose address does not come to anything yet (a setting or secret not filled in) makes
+        // no request, and is not waited for.
+        std::wstring url, why;
+        std::vector<std::pair<std::wstring, std::wstring>> headers;
+        if (!alc::ExpandSource(source, settings, store_, secrets_, &url, &headers, &why)) continue;
+        // At the address it comes to now: another value of a setting it names is another first request.
+        double ended = -1;
+        for (const RequestRecord &r : requests_)
+            if (r.source == source.id && r.url == url && r.ended >= 0) {
+                ended = r.ended;
+                break;  // the first, the records being in the order they were made
+            }
+        if (ended < 0) waiting->push_back(source.id);
+        else last = std::max(last, ended);
+    }
+    if (last >= 0) *since = (Now() - started_) - last;
+    else if (!waiting->empty()) *since = 0;
+    return waiting->empty();
+}
+
 std::vector<std::wstring> DevHost::FilledSecrets() const {
     std::vector<std::wstring> ids;
     for (const auto &[id, value] : secrets_) ids.push_back(id);

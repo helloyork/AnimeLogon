@@ -970,7 +970,8 @@ bool RefsInstalled(const Target &t, const theme::Theme &th, std::wstring *why) {
     for (const theme::Instance &i : th.components)
         if (!IsBuiltInComponent(i.ref) && !InstalledComponent(t, i.ref, nullptr, &reason))
             return Fail(why, L"component " + i.ref + L": " + reason);
-    if (files::IsFileId(th.music) && !HasFile(t, th.music)) return Fail(why, L"music " + th.music + L" is not in the library");
+    for (const std::wstring &file : MusicFiles(th.music))
+        if (!HasFile(t, file)) return Fail(why, L"music " + file + L" is not in the library");
     for (const theme::GreetingSound &s : th.greeting.sounds)
         if (!HasFile(t, s.ref)) return Fail(why, L"greeting sound " + s.ref + L" is not in the library");
     return true;
@@ -1145,7 +1146,8 @@ std::set<std::wstring> FilesNamedBy(const Settings &settings) {
         if (o.greetingSounds)
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
-        if (o.music && files::IsFileId(*o.music)) named.insert(*o.music);
+        if (o.music)
+            for (const std::wstring &file : MusicFiles(*o.music)) named.insert(file);
         if (o.still && files::IsFileId(*o.still)) named.insert(*o.still);
     }
     return named;
@@ -1161,7 +1163,7 @@ bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named) {
             ALOG(L"file: theme %s cannot be read (%s)", id.c_str(), why.c_str());
             return false;
         }
-        if (files::IsFileId(th.music)) named->insert(th.music);
+        for (const std::wstring &file : MusicFiles(th.music)) named->insert(file);
         for (const theme::GreetingSound &s : th.greeting.sounds) named->insert(s.ref);
         for (const theme::Instance &i : th.components) FilesNamedBy(i.sets, named);
     }
@@ -1572,7 +1574,14 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         else componentFiles.push_back(leaf);
     }
     const bool hasComponents = !componentFiles.empty() || !format2Dirs.empty();
-    const bool hasMusic = theme::IsPackageMusicRef(th.music);
+    // The music: one file staged as for --commit-file in music\, or several in music\<n>\, n counting
+    // theme.xml's <sound>s of <music> from 1 in its order.
+    const std::vector<std::wstring> musicFiles = theme::MusicTracks(th.music);
+    const bool hasMusic = !musicFiles.empty();
+    const bool oneMusicFile = theme::IsPackageMusicRef(th.music);
+    std::vector<std::wstring> musicDirs;
+    if (!oneMusicFile)
+        for (size_t n = 1; n <= musicFiles.size(); ++n) musicDirs.push_back(std::to_wstring(n));
     // Font files, each staged as for --commit-file in fonts\<its id>\, when the package carried any.
     const std::wstring fontsDir = dir + L"\\" + kFontsDirName;
     const bool hasFonts = GetFileAttributesW(fontsDir.c_str()) != INVALID_FILE_ATTRIBUTES;
@@ -1597,11 +1606,17 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     if (!HoldsExactly(dir, {kThemeName}, dirs, &why) ||
         (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)) ||
         (hasFonts && !HoldsExactly(fontsDir, {}, fontIds, &why)) || (hasPictures && !HoldsExactly(picturesDir, {}, pictureIds, &why)) ||
-        (hasGreeting && !HoldsExactly(greetingDir, {}, greetingDirs, &why)))
+        (hasGreeting && !HoldsExactly(greetingDir, {}, greetingDirs, &why)) ||
+        (hasMusic && !oneMusicFile && !HoldsExactly(dir + L"\\" + kMusicDirName, {}, musicDirs, &why)))
         return Refused(L"package: refused", why);
     // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
-    StagedSound music;
-    if (hasMusic && !ReadStagedSound(dir + L"\\" + kMusicDirName, &music, &why)) return Refused(L"package: refused", L"music: " + why);
+    std::vector<StagedSound> music(musicFiles.size());
+    std::map<std::wstring, std::wstring> musicIds;  // package file -> library file
+    for (size_t n = 0; n < music.size(); ++n) {
+        const std::wstring staged = dir + L"\\" + kMusicDirName + (oneMusicFile ? L"" : L"\\" + musicDirs[n]);
+        if (!ReadStagedSound(staged, &music[n], &why)) return Refused(L"package: refused", L"music: " + why);
+        musicIds[musicFiles[n]] = music[n].info.id;
+    }
     // The greeting's sounds likewise.
     std::vector<StagedSound> greeting(greetingDirs.size());
     std::map<std::wstring, std::wstring> greetingIds;  // package file -> library file
@@ -1700,25 +1715,29 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         }
         r.components[file] = it->second;
     }
-    if (hasMusic) r.musicId = music.info.id;
-    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why, r.musicId, greetingIds)) return Refused(L"package: refused", why);
+    for (const StagedSound &s : music)
+        if (std::find(r.musicIds.begin(), r.musicIds.end(), s.info.id) == r.musicIds.end()) r.musicIds.push_back(s.info.id);
+    if (!r.musicIds.empty()) r.musicId = r.musicIds.front();
+    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why, musicIds, greetingIds)) return Refused(L"package: refused", why);
     r.themeId = FreshId(In(t, ThemesDir()), &taken);
 
     // Components, the wallpaper, the music and the greeting's sounds, then the theme that names them;
     // all or nothing.
     std::vector<std::wstring> written;
-    bool musicWritten = false;
     std::vector<const files::File *> fontsWritten;
-    std::vector<std::wstring> picturesWritten, soundsWritten;
+    std::vector<std::wstring> picturesWritten, soundsWritten;  // the music's files among the sounds
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
-        if (musicWritten) RemoveSound(t, r.musicId);
         for (const std::wstring &id : soundsWritten) RemoveSound(t, id);
         for (const files::File *f : fontsWritten) RemoveFont(t, *f);
         for (const std::wstring &id : picturesWritten) RemovePicture(t, id);
         return Refused(L"package", what);
     };
-    if (hasMusic && !KeepSound(t, music, &musicWritten, &why)) return undo(why);
+    for (StagedSound &s : music) {
+        bool wrote = false;
+        if (!KeepSound(t, s, &wrote, &why)) return undo(why);
+        if (wrote) soundsWritten.push_back(s.info.id);
+    }
     for (StagedSound &s : greeting) {
         bool wrote = false;
         if (!KeepSound(t, s, &wrote, &why)) return undo(why);

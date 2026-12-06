@@ -483,8 +483,9 @@ TEST(PackageRefusesTooManyEntries) {
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
     for (int i = 0; i < 16; ++i) e.push_back(sound(i));
-    CHECK(e.size() == 117);
-    CHECK(RefusedWith(e, L"117 entries"));
+    for (int i = 0; i < 31; ++i) e.push_back(Entry("music/m" + std::to_string(i) + ".mp3", "m"));
+    CHECK(e.size() == 148);
+    CHECK(RefusedWith(e, L"148 entries"));
     e = Minimal();
     for (int i = 0; i < 65; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     CHECK(RefusedWith(e, L"65 components"));
@@ -497,14 +498,15 @@ TEST(PackageRefusesTooManyEntries) {
     e = Minimal();
     for (int i = 0; i < 17; ++i) e.push_back(sound(i));
     CHECK(RefusedWith(e, L"17 greeting sounds"));
-    // The most a theme package holds: theme.xml, a wallpaper, music, a preview, 64 components, 16
-    // font files, 16 pictures and 16 greeting sounds.
+    // The most a theme package holds: theme.xml, a wallpaper, 32 music files, a preview, 64 components,
+    // 16 font files, 16 pictures and 16 greeting sounds.
     e = Minimal();
     for (int i = 0; i < 64; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
     for (int i = 0; i < 16; ++i) e.push_back(sound(i));
     e.push_back(Entry("music.mp3", "m"));
+    for (int i = 0; i < 31; ++i) e.push_back(Entry("music/m" + std::to_string(i) + ".mp3", "m"));
     e.push_back(Entry("preview.png", "p"));
     CHECK(e.size() == package::kMaxEntries);
     std::wstring why;

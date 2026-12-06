@@ -28,6 +28,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/sessiondata.h"
 #include "animelogon/settings.h"
@@ -1148,6 +1149,16 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (e != ERROR_SUCCESS) problem("uninstall.problem.service", e);
     // The web wallpapers the lock screen ran end with it, a moment later: before what they hold goes.
     if (!dir.empty()) WaitForRuntimeToEnd(dir);
+    // A plugin may run a program outside the lock screen's job, which ended with the service: a
+    // desktop cover waiting on a session's desktop for its next sign-in or unlock, started through
+    // Task Scheduler. Nothing of AnimeLogon goes on running once it is uninstalled, and such a
+    // program would hold its plugin's files open, so that the library could not be removed.
+    if (!libraryDir.empty()) {
+        int ended = 0;
+        const bool all = plugin::EndProcessesIn(libraryDir + L"\\wallpapers", 5000, &ended);
+        if (ended || !all)
+            ALOG(L"uninstall: %d program(s) running from plugins ended%s", ended, all ? L"" : L"; one or more would not end");
+    }
 
     // Restore what Windows draws before removing files, so nothing points at a deleted file.
     at(0.55, "uninstall.step.lock_screen");

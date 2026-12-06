@@ -57,6 +57,8 @@
 .lock-actions { position: absolute; top: 12px; right: calc(3 * 46px + 16px); z-index: 3; display: flex; gap: 8px; }
 .lock-actions .btn { background: rgba(20, 20, 22, .78); border-color: rgba(255, 255, 255, .14); color: #fff; backdrop-filter: blur(6px); }
 .lock-actions .btn:hover { background: rgba(40, 40, 44, .9); }
+/* Beside the sound switch while the preview's sound gives way to another program's. */
+.lock-yield { align-self: center; padding: 4px 10px; border-radius: var(--r-sm); background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .85); font-size: 12px; white-space: nowrap; }
 /* A plugin's characters: over the components on the lock screen, placed with each frame (media.tsx
    SceneFrames); on the sign-in screen, its whole layer over the sketch. */
 .lock-characters { position: absolute; display: none; pointer-events: none; }

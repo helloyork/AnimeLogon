@@ -32,7 +32,14 @@ constexpr unsigned long long kFirstFrameMs = 20000;
 
 // The page's sound goes out in pieces of 20 ms, at most kBuffers - 1 of them waiting to play.
 constexpr size_t kChunkFrames = 960;
-constexpr int kBuffers = 8;
+constexpr int kBuffers = 16;
+// Chromium hands the sound over in bursts, up to 80 ms apart while the page starts: after the queue
+// has run dry -- and before the first piece -- a tenth of a second's worth is gathered first, so that
+// the gaps between bursts are not heard as crackles. What is queued and what waits are held to
+// kLatency together, the oldest let go, so that the sound never falls behind the page for good. The
+// logon screen feeds it the same way (overlay/src/audio.cpp FeedStream).
+constexpr size_t kCushion = 4800;
+constexpr size_t kLatency = 14400;
 
 }  // namespace
 
@@ -110,20 +117,28 @@ bool WebPreview::Hear(float volume, std::wstring *why) {
     web::Host *host = host_.get();
     Sound *s = sound.get();
     sound->thread = std::thread([host, s] {
-        std::vector<float> buffers[kBuffers];
+        std::vector<float> buffers[kBuffers], waiting, in(kChunkFrames * 2);
         int next = 0;
         while (!s->stop) {
+            if (host->Rate() != 48000) {
+                host->Discard();
+                waiting.clear();
+            } else {
+                for (size_t n; (n = host->Audio(in.data(), kChunkFrames)) > 0;) waiting.insert(waiting.end(), in.begin(), in.begin() + n * 2);
+            }
             XAUDIO2_VOICE_STATE state{};
             s->voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
-            for (UINT32 queued = state.BuffersQueued; queued + 1 < (UINT32)kBuffers; ++queued) {
-                if (host->Rate() != 48000) {
-                    host->Discard();
-                    break;
-                }
+            size_t queued = 0;
+            for (UINT32 i = 1; i <= state.BuffersQueued && i < (UINT32)kBuffers; ++i)
+                queued += buffers[(next + kBuffers - i) % kBuffers].size() / 2;
+            const size_t room = queued < kLatency ? kLatency - queued : 0;
+            if (waiting.size() > room * 2) waiting.erase(waiting.begin(), waiting.end() - room * 2);
+            const bool gathering = state.BuffersQueued == 0 && waiting.size() < kCushion * 2;
+            for (UINT32 n = state.BuffersQueued; !gathering && !waiting.empty() && n + 1 < (UINT32)kBuffers; ++n) {
+                const size_t frames = std::min(waiting.size() / 2, kChunkFrames);
                 std::vector<float> &b = buffers[next];
-                b.resize(kChunkFrames * 2);
-                const size_t frames = host->Audio(b.data(), kChunkFrames);
-                if (!frames) break;
+                b.assign(waiting.begin(), waiting.begin() + frames * 2);
+                waiting.erase(waiting.begin(), waiting.begin() + frames * 2);
                 XAUDIO2_BUFFER buffer{};
                 buffer.AudioBytes = (UINT32)(frames * 2 * sizeof(float));
                 buffer.pAudioData = (const BYTE *)b.data();

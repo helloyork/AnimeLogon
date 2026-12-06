@@ -3,15 +3,24 @@
 #
 #   irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex
 #
-# It downloads the newest alc for this computer's processor from the release alc-latest, checks it
-# against the release's SHA256SUMS.txt, puts it in %LOCALAPPDATA%\Programs\alc and adds that folder
-# to the person's PATH. Run with -Uninstall (save this file, then .\install.ps1 -Uninstall) to take
-# both away. alc needs AnimeLogon 1.1 or later on the computer.
-param([switch]$Uninstall)
+# Where GitHub is out of reach, from a mirror: an https:// address under which the files of the
+# release alc-latest are found by the same names (install.ps1, alc-x64.exe, alc-arm64.exe,
+# SHA256SUMS.txt):
+#
+#   $env:ALC_MIRROR = 'https://mirror.example/alc-latest'; irm "$env:ALC_MIRROR/install.ps1" | iex
+#
+# or, with this file saved, .\install.ps1 -Mirror https://mirror.example/alc-latest. Given a mirror,
+# only the mirror is used, and it is kept as the person's ALC_MIRROR environment variable, which
+# alc update downloads from too.
+#
+# It downloads the newest alc for this computer's processor, checks it against the source's
+# SHA256SUMS.txt, puts it in %LOCALAPPDATA%\Programs\alc and adds that folder to the person's PATH.
+# alc update keeps it current. Run with -Uninstall (save this file, then .\install.ps1 -Uninstall) to
+# take alc, the PATH entry and ALC_MIRROR away. alc needs AnimeLogon 1.1 or later on the computer.
+param([switch]$Uninstall, [string]$Mirror)
 
 & {
     $ErrorActionPreference = 'Stop'
-    $base = 'https://github.com/helloyork/AnimeLogon/releases/download/alc-latest'
     $dir = Join-Path $env:LOCALAPPDATA 'Programs\alc'
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = @("$userPath" -split ';' | Where-Object { $_ })
@@ -20,8 +29,20 @@ param([switch]$Uninstall)
     if ($Uninstall) {
         Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
         if ($listed) { [Environment]::SetEnvironmentVariable('Path', (($parts | Where-Object { $_.TrimEnd('\') -ine $dir }) -join ';'), 'User') }
+        if ([Environment]::GetEnvironmentVariable('ALC_MIRROR', 'User')) { [Environment]::SetEnvironmentVariable('ALC_MIRROR', $null, 'User') }
         Write-Host 'alc is uninstalled.'
         return
+    }
+
+    $source = if ($Mirror) { $Mirror } elseif ($env:ALC_MIRROR) { $env:ALC_MIRROR } else { '' }
+    $source = $source.Trim()
+    if ($source) {
+        # The files are checked against the source's own list: an address anyone between could change
+        # would let them change both.
+        if ($source -notmatch '^https://') { throw "The mirror $source is not an https:// address; nothing was installed." }
+        $base = $source.TrimEnd('/')
+    } else {
+        $base = 'https://github.com/helloyork/AnimeLogon/releases/download/alc-latest'
     }
 
     # This computer's own processor, even from an x64 PowerShell emulated on ARM64.
@@ -32,9 +53,14 @@ param([switch]$Uninstall)
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('alc-install-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
     try {
-        Write-Host "Downloading $asset ..."
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile (Join-Path $temp $asset)
-        Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $temp 'SHA256SUMS.txt')
+        Write-Host "Downloading $asset from $base ..."
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile (Join-Path $temp $asset)
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $temp 'SHA256SUMS.txt')
+        } catch {
+            if (-not $source) { Write-Host 'Where GitHub is out of reach, set ALC_MIRROR to a mirror of the release alc-latest and run this again.' }
+            throw
+        }
         $want = Get-Content (Join-Path $temp 'SHA256SUMS.txt') | ForEach-Object {
             $fields = $_ -split '\s+', 2
             if ($fields.Count -eq 2 -and $fields[1].TrimStart('*') -eq $asset) { $fields[0].ToLowerInvariant() }
@@ -53,7 +79,12 @@ param([switch]$Uninstall)
         [Environment]::SetEnvironmentVariable('Path', (($parts + $dir) -join ';'), 'User')
     }
     if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $dir })) { $env:Path = "$env:Path;$dir" }
+    if ($source -and [Environment]::GetEnvironmentVariable('ALC_MIRROR', 'User') -ne $source) {
+        [Environment]::SetEnvironmentVariable('ALC_MIRROR', $source, 'User')
+        $env:ALC_MIRROR = $source
+        Write-Host "alc update downloads from $source too (the ALC_MIRROR environment variable; remove it to go back to GitHub)."
+    }
 
     Write-Host "alc is installed in $dir."
-    Write-Host 'Next: alc help, then alc doctor to see the AnimeLogon it works with.'
+    Write-Host 'Next: alc help, then alc info to see the AnimeLogon it works with. alc update keeps alc current.'
 }

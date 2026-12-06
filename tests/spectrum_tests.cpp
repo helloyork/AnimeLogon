@@ -294,6 +294,29 @@ TEST(SpectrumListensToTheOutputDevice) {
     CHECK(!capture.Latest(&samples, &rate));
 }
 
+// What the device plays, read as one channel: stereo sound -- left and right, every other channel
+// silent -- reads as loud on a stereo device, a 5.1 one and a 7.1 one; the low-frequency channel never
+// counts; a mono device's channel counts whole.
+TEST(SpectrumReadsStereoAsLoudOnASurroundDevice) {
+    constexpr uint32_t kStereo = 0x3, kFive = 0x3F, kSeven = 0x63F;  // KSAUDIO_SPEAKER_STEREO, _5POINT1, _7POINT1_SURROUND
+    auto mono = [](const std::vector<float> &w, const std::vector<float> &frame) {
+        float sum = 0.0f;
+        for (size_t c = 0; c < frame.size(); ++c) sum += w[c] * frame[c];
+        return sum;
+    };
+    const float stereo = mono(MonoWeights(2, kStereo), {0.4f, 0.2f});
+    CHECK(std::fabs(stereo - 0.3f) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(6, kFive), {0.4f, 0.2f, 0, 0, 0, 0}) - stereo) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(8, kSeven), {0.4f, 0.2f, 0, 0, 0, 0, 0, 0}) - stereo) < 1e-6f);
+    CHECK(std::fabs(mono(MonoWeights(2, 0), {0.4f, 0.2f}) - stereo) < 1e-6f);
+    // The low-frequency channel is the fourth in 5.1 and 7.1, with a mask or without one.
+    CHECK(MonoWeights(6, kFive)[3] == 0.0f && MonoWeights(8, kSeven)[3] == 0.0f && MonoWeights(6, 0)[3] == 0.0f);
+    CHECK(MonoWeights(6, kFive)[2] == 0.5f);  // the centre counts
+    // A mask without one leaves every channel in.
+    for (float w : MonoWeights(4, 0x33)) CHECK(w == 0.5f);
+    CHECK(MonoWeights(1, 0x4) == std::vector<float>{1.0f});
+}
+
 // A spectrum's colours: one to eight, each at its place along the gradient.
 TEST(SpectrumColoursAreStopsAlongAGradient) {
     std::vector<skin::Stop> stops;
@@ -449,8 +472,11 @@ TEST(SpectrumPreviewMovesFromFrameToFrame) {
         seed = seed * 1664525u + 1013904223u;
         v = ((float)(seed >> 8) / (float)(1u << 24) - 0.5f) * 0.6f;
     }
+    std::wstring shown;
     auto frame = [&](const std::wstring &signature, const spectrum::Frame &f) {
-        return live.Draw(signature, r, ClockStyle{}, us, data::Snapshot{}, 960, 540, f, &out, &where);
+        if (signature != shown) live.Show(r, ClockStyle{}, us);
+        shown = signature;
+        return live.Draw(data::Snapshot{}, f, 960, 540, &out, &where);
     };
     CHECK(frame(L"a", {{}, 0.0f, false, 0.0}));
     // Where the panel is (the bottom middle, 6% of the height tall) and nothing more.

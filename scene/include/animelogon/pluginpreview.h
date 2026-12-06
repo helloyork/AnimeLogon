@@ -58,6 +58,8 @@ public:
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
     // The pointer over it, in its pixels ((-1, -1) when outside), and whether the button is down.
     void Point(int x, int y, bool down);
+    // How loud its sound may be, 0..1, when it was started with sound (pluginipc.h Command::soundLevel).
+    void SetSoundLevel(float level);
     // Where the theme's parts go (plugin.h EngineParts), in its pixels.
     void SetParts(const std::vector<pluginipc::Part> &parts);
     // The newest frame the program drew: the one before when no new one has come since, `fresh`

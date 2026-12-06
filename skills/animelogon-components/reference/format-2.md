@@ -398,7 +398,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `margin` | 0 to 40 | `7` | Distance from the screen edges the anchor is next to, in percent of the screen's shorter side. |
 | `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
 | `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
-| `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the middle of its box, or counterclockwise when negative. |
+| `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the point of its box its anchor holds, or counterclockwise when negative. |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
 | `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
@@ -545,7 +545,7 @@ Whatever settings a component offers, the person can drag each of its panels in 
 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
-- Any panel can be rotated; a component cannot prevent it. A panel turns about the middle of its box, and its anchor and offsets still place the box as if it were not turned, so turning it never moves it. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
 
 `resize` says how the person may resize a panel:
 
@@ -642,6 +642,21 @@ The cover and the account picture are at most 512 pixels on their longer side. T
   .picture { width: 1.4em; height: 1.4em; border-radius: 0.25em; object-fit: cover; }
 </style>
 ```
+
+A picture from data can also be a CSS background image, written `url({Media.cover})` in an element's `style`:
+
+```svelte
+<div class="art" style="--art: url({Media.cover or 'assets/note.svg'})"></div>
+
+<style>
+  .art { width: 6em; height: 6em; border-radius: 0.5em; background: var(--art) center / cover; }
+</style>
+```
+
+- `url()` holds one expression, which gives the picture. It needs the same permissions as an `<img>`: reading `Media.cover`, for example, needs `<media allow="cover">`.
+- Write it in `background` or `background-image` directly, or, as above, in a custom property that a rule of the sheet reads with `var()`.
+- Only an expression gives a picture from data. A value such as `url(media.cover#…)` written out in the sheet, in a `style` or in a custom property, or an expression joined with other text inside `url()`, is refused at import.
+- When the expression is `nil`, the whole `style` does not apply, as with any other expression. Put the picture in a custom property of its own and the element's other styles in the sheet, and without a picture the element only has no background; or give a picture in its place with `or`, as above.
 
 <a id="graphics-animated"></a>
 
@@ -1348,7 +1363,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
-| `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
+| `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src` or a CSS background image's `url()`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
 
 A `<picture>` keeps the id of the picture AnimeLogon keeps for it: the settings app decodes the file the person chooses (its first frame, turned upright by its EXIF orientation, its transparency kept, its longer side at most 2048 pixels) and the lock screen draws those pixels. Neither your markup nor your scripts ever see the picture itself, only the string; a `<fetch>` may not name a `<picture>`. While none is chosen it is `nil` on the lock screen, at startup, in the lock-screen preview and on the theme library's pictures; the component library and the preview on the theme page show a sample picture there (a sky over hills, drawn by AnimeLogon), so that the component can be seen and placed before a picture is chosen. Write `{#if Settings.photo}` around what needs one.
 
@@ -1794,7 +1809,7 @@ What plays, from Windows' media controls in the session of the person who locked
 | `positionText`, `durationText` | Where it is and how long it is as `m:ss` or `h:mm:ss`. |
 | `glyph` | A solid play or pause icon character. |
 | `status` | Words saying it is playing, paused or not playing. |
-| `cover` | The cover, for an `<img>`'s `src`, while its app gives one. |
+| `cover` | The cover, for an `<img>`'s `src` or a CSS background image's `url()`, while its app gives one. |
 
 <a id="runtime-data-session"></a>
 
@@ -1804,7 +1819,7 @@ What plays, from Windows' media controls in the session of the person who locked
 |---|---|
 | `Session.state` | `locked`: a signed-in person has locked the computer; `startup`: the sign-in screen at startup, nobody signed in. |
 | `Session.user` | The account name of the person who locked the computer, while `locked`. |
-| `User.picture` | That person's account picture, for an `<img>`'s `src`. Needs `<user allow="picture">`. |
+| `User.picture` | That person's account picture, for an `<img>`'s `src` or a CSS background image's `url()`. Needs `<user allow="picture">`. |
 
 <a id="runtime-data-system"></a>
 
@@ -2320,7 +2335,7 @@ Outside `<var>`, a `<fetch>`'s `id` is not a name: the markup cannot read `news`
 | `xml` | What `xml.decode` gives; see [Decoding text](#network-decode). |
 | `rss` | `{title, link, items}`, each item `{title, link, date, summary, image}`, summaries cut to 300 characters. |
 | `ics` | `{name, events}`, each event `{summary, location, start, finish, allDay}`, recurring events expanded. |
-| `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src`. |
+| `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src` or a CSS background image's `url()`. |
 
 - `<header name="…" value="…"/>` children send headers, at most 8. Headers AnimeLogon sends itself, such as `Host`, `Content-Length` and `Connection`, are refused.
 - A component has at most 16 `<fetch>`es, those in `<var>` among them.
@@ -3077,12 +3092,13 @@ The app's previews run no scripts and fetch nothing. To run a background script,
 alc is the command line for developing components and theme packages. It knows nothing of the formats itself: every check, package, picture and preview is the work of the parser of the AnimeLogon installed on the computer (`parser.exe`, installed from AnimeLogon 1.1 on), so what alc accepts is what that AnimeLogon accepts.
 
 ```powershell
-irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it, or:
-npm i -g @animelogon/alc
-alc doctor                                                   # the AnimeLogon, parser and WebView2 it found
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it
+alc update                                                   # bring it up to the newest version
+alc info                                                     # the AnimeLogon, parser and WebView2 it found
+alc lsp                                                      # the language server, for an editor (AnimeLogon 1.2 on)
 alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
 cd my-clock
-alc dev                                                      # see parser dev below
+alc dev                                                      # see parser dev below; type help in it for its commands
 alc check                                                    # as an import checks it
 alc shot -o out.png                                          # no window: saves what it shows
 alc pack                                                     # into .alc\build\my-clock.alcomp
@@ -3090,9 +3106,10 @@ alc app                                                      # packs it and open
 ```
 
 - alc works on the project the folder is in: the nearest folder upwards with `component.alc` or `theme.xml`, stopping at one with `.git`. Run in `assets\` it works on the same project.
-- While `alc dev` runs, another terminal reaches it with `alc feed get|set|remove|samples`, `alc secret <module> <value>`, `alc call <namespace> <action> [text|-]` and `alc listen <namespace> <event> [--once]`.
+- While `alc dev` runs, its terminal takes the session's commands typed without `alc dev`: `feed get|set|remove|samples`, `secret <module> <value>`, `call <namespace> <action> [text]`, `listen <namespace> <event> [--once]` (until `unlisten`), `reload`, `shot [file]` and `quit`; `help` lists them. After `feed set <key>`, `call <namespace> <action>` and `secret <module>` the rest of the line is taken as typed, so JSON needs no quotes. Up and Down bring back earlier lines, and Tab completes a command. Another terminal gives the session the same commands after `alc dev`: `alc dev feed set <key> <json|->`, `alc dev call <namespace> <action> [text|-]`, `alc dev listen <namespace> <event>`, `alc dev quit` and so on, where `-` reads the value from stdin. A script or an agent that runs `alc dev` with its input or output redirected reaches it the same way, as such an `alc dev` takes no commands itself. A project folder named like one of the commands is given to `alc dev` as `.\feed`.
 - alc keeps its work in the project's `.alc\`, which can be deleted whole and is not to be committed; `alc new` puts it in `.gitignore`.
 - Every command takes `--json`. `alc help <command>` says how each is used.
+- Where GitHub is out of reach, use a mirror: an `https://` address under which the files of the release `alc-latest` are found by their own names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). Set `$env:ALC_MIRROR = '<mirror>'`, then run `irm "$env:ALC_MIRROR/install.ps1" | iex`; the install script keeps it as your `ALC_MIRROR` environment variable, and `alc update` downloads from it too (or `alc update --mirror <mirror>`). Given a mirror, only the mirror is used, and the files are checked against its own `SHA256SUMS.txt`.
 - With a build of AnimeLogon from source, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe` and alc uses that parser.
 
 <a id="tools-build"></a>
@@ -3176,7 +3193,7 @@ parser shot my-component out.png --seconds 5                # no window: runs 5 
 - The session keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in the component folder's `.alc\dev` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account. The `.alc` folder can be deleted whole; do not commit it.
 - A folder has one session at a time: running `parser dev` on it again brings the open window to the front.
 - The session has a control pipe, through which another terminal fills in the Feed, calls actions and listens to events; only the account that started the session can connect to it.
-- `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
+- `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. A component with `<fetch>`es is given up to `--wait` seconds more (15 by default), until the first request of each has ended and what it brought is drawn; any still unanswered by then are listed, and `--wait 0` does not wait. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
 - With `--json`, every line printed is a JSON object.
 
 `parser dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe` and `WebView2Loader.dll` beside it, as they are in AnimeLogon's install folder and in a build's `bin\Release` folder. Its panel needs the WebView2 runtime, which keeps the panel's browser data in `%LOCALAPPDATA%\AnimeLogon\dev\WebView2`.

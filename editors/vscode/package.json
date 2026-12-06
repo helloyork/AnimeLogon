@@ -1,0 +1,333 @@
+{
+  "name": "animelogon-components",
+  "displayName": "AnimeLogon Components",
+  "description": "Write AnimeLogon lock screen components, theme packages and plugins: highlighting and snippets for component.alc, problems from the installed AnimeLogon's checker on every save, the workspace's projects in a view, new projects from templates, preview, screenshots and packing through alc.",
+  "version": "0.1.0",
+  "publisher": "animelogon",
+  "license": "MPL-2.0",
+  "icon": "icon.png",
+  "homepage": "https://github.com/helloyork/AnimeLogon/tree/master/editors/vscode",
+  "bugs": {
+    "url": "https://github.com/helloyork/AnimeLogon/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/helloyork/AnimeLogon.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "animelogon",
+    "alc",
+    "lock screen",
+    "component",
+    "windows"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Linters"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/component.alc",
+    "workspaceContains:**/theme.xml",
+    "workspaceContains:**/plugin.xml",
+    "onLanguage:xml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "animelogon-component",
+        "aliases": [
+          "AnimeLogon Component",
+          "alc"
+        ],
+        "filenames": [
+          "component.alc"
+        ],
+        "extensions": [
+          ".alc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "animelogon-component",
+        "scopeName": "source.alc",
+        "path": "./syntaxes/alc.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.block.css": "css"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "animelogon-component",
+        "path": "./snippets/alc.code-snippets"
+      }
+    ],
+    "commands": [
+      {
+        "command": "animelogon.check",
+        "title": "Check",
+        "category": "AnimeLogon",
+        "icon": "$(check)"
+      },
+      {
+        "command": "animelogon.preview",
+        "title": "Preview",
+        "category": "AnimeLogon",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "animelogon.shot",
+        "title": "Take Shot",
+        "category": "AnimeLogon",
+        "icon": "$(device-camera)"
+      },
+      {
+        "command": "animelogon.pack",
+        "title": "Pack",
+        "category": "AnimeLogon",
+        "icon": "$(package)"
+      },
+      {
+        "command": "animelogon.app",
+        "title": "Open in AnimeLogon",
+        "category": "AnimeLogon",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "animelogon.info",
+        "title": "Info",
+        "category": "AnimeLogon"
+      },
+      {
+        "command": "animelogon.installAlc",
+        "title": "Install alc",
+        "category": "AnimeLogon"
+      },
+      {
+        "command": "animelogon.updateAlc",
+        "title": "Update alc",
+        "category": "AnimeLogon"
+      },
+      {
+        "command": "animelogon.newProject",
+        "title": "New Project…",
+        "category": "AnimeLogon",
+        "icon": "$(add)"
+      },
+      {
+        "command": "animelogon.pluginFiles",
+        "title": "Update Files List",
+        "category": "AnimeLogon",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "animelogon.refreshProjects",
+        "title": "Refresh Projects",
+        "category": "AnimeLogon",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "animelogon.refreshProjects",
+          "when": "animelogon.showProjects"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "animelogon.preview",
+          "when": "resourceFilename == component.alc",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "animelogon.shot",
+          "when": "resourceFilename == component.alc",
+          "group": "animelogon@1"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.projectPaths",
+          "group": "animelogon@2"
+        },
+        {
+          "command": "animelogon.pluginFiles",
+          "when": "resourcePath in animelogon.pluginPaths",
+          "group": "animelogon@3"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "animelogon.preview",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.componentPaths",
+          "group": "animelogon@1"
+        },
+        {
+          "command": "animelogon.shot",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.componentPaths",
+          "group": "animelogon@2"
+        },
+        {
+          "command": "animelogon.check",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.projectPaths",
+          "group": "animelogon@3"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.projectPaths",
+          "group": "animelogon@4"
+        },
+        {
+          "command": "animelogon.app",
+          "when": "resourceFilename == component.alc || resourcePath in animelogon.componentPaths || resourcePath in animelogon.themePaths",
+          "group": "animelogon@5"
+        },
+        {
+          "command": "animelogon.pluginFiles",
+          "when": "resourcePath in animelogon.pluginPaths",
+          "group": "animelogon@6"
+        },
+        {
+          "command": "animelogon.newProject",
+          "when": "explorerResourceIsFolder && animelogon.showProjects && !(resourcePath in animelogon.projectPaths)",
+          "group": "animelogon@7"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "animelogon.newProject",
+          "when": "view == animelogon.projects",
+          "group": "navigation@1"
+        },
+        {
+          "command": "animelogon.refreshProjects",
+          "when": "view == animelogon.projects",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "animelogon.preview",
+          "when": "view == animelogon.projects && viewItem == animelogon.component",
+          "group": "inline@1"
+        },
+        {
+          "command": "animelogon.check",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
+          "group": "inline@2"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
+          "group": "inline@3"
+        },
+        {
+          "command": "animelogon.preview",
+          "when": "view == animelogon.projects && viewItem == animelogon.component",
+          "group": "animelogon@1"
+        },
+        {
+          "command": "animelogon.shot",
+          "when": "view == animelogon.projects && viewItem == animelogon.component",
+          "group": "animelogon@2"
+        },
+        {
+          "command": "animelogon.check",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
+          "group": "animelogon@3"
+        },
+        {
+          "command": "animelogon.pack",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme|plugin)$/",
+          "group": "animelogon@4"
+        },
+        {
+          "command": "animelogon.app",
+          "when": "view == animelogon.projects && viewItem =~ /^animelogon\\.(component|theme)$/",
+          "group": "animelogon@5"
+        },
+        {
+          "command": "animelogon.pluginFiles",
+          "when": "view == animelogon.projects && viewItem == animelogon.plugin",
+          "group": "animelogon@6"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AnimeLogon Components",
+      "properties": {
+        "animelogon.alcPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The absolute path of the `alc.exe` to use. When empty, the extension uses the one alc's install script put in `%LOCALAPPDATA%\\Programs\\alc`, then `alc.exe` on the `PATH`."
+        },
+        "animelogon.alcMirror": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "A mirror of alc's downloads: an `https://` base URL under which the files of the release `alc-latest` are found by the same names (`install.ps1`, `alc-x64.exe`, `alc-arm64.exe`, `SHA256SUMS.txt`). **AnimeLogon: Install alc** and **AnimeLogon: Update alc** then download from it alone, and every alc the extension runs is given it as `ALC_MIRROR`. Empty: GitHub, alc's only official source."
+        },
+        "animelogon.languageServer": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run the installed AnimeLogon's language server (`alc lsp`) for problems as you type and quick fixes, completion of elements, attributes and scripts, descriptions on hover, how functions are called, going to definitions, finding and renaming settings, Feed modules and Store keys, formatting and an outline of `.alc` files. AnimeLogon 1.1 has none; then problems come from `alc check` when a file is saved."
+        },
+        "animelogon.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Run `alc check` on a component, theme package or plugin when one of its files is opened or saved, and show what it reports in the Problems panel."
+        }
+      }
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "animelogon.projects",
+          "name": "AnimeLogon Projects",
+          "contextualTitle": "AnimeLogon",
+          "when": "animelogon.showProjects"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "animelogon.projects",
+        "contents": "This workspace has no AnimeLogon component, theme package or plugin.\n[New Project…](command:animelogon.newProject)",
+        "when": "animelogon.scanned && !animelogon.hasProjects"
+      },
+      {
+        "view": "workbench.explorer.emptyView",
+        "contents": "Or start an AnimeLogon component or theme package from a template.\n[New AnimeLogon Project…](command:animelogon.newProject)"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "test": "tsc -p . && node --test \"out/test/unit/*.test.js\"",
+    "vscode:prepublish": "node scripts/prepare-package.mjs && tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}

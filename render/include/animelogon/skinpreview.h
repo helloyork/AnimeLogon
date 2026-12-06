@@ -83,29 +83,67 @@ private:
     std::vector<SkinView::Glass> glasses_;
 };
 
-// A skin drawn again and again over nothing, for a preview that moves with the sound: its view
-// lives from one frame to the next, so a spectrum's bands rise and fall, and its peaks hang and
-// drop, as on the logon screen. Each frame is only the part of the picture the skin can touch.
+// A skin drawn again and again over nothing, for a preview that moves: its view lives from one frame
+// to the next, as on the logon screen, so a spectrum's bands rise and fall and its peaks hang and
+// drop, a CSS animation turns, words scroll round, and a transition eases from what was shown to what
+// is. Each frame is only the part of the picture the skin can touch.
 class LivePreview {
 public:
-    // Draws `skin` as a display of `width` x `height` shows it, its spectra following `audio`, into
-    // `out` (premultiplied), and says where in the picture that part is (`where`). A different
-    // `signature` -- another skin, other values, another size -- starts its bands afresh.
-    bool Draw(const std::wstring &signature, const skin::Resolved &skin, const ClockStyle &style,
-              const RegionalFormat &format, const data::Snapshot &data, UINT width, UINT height,
-              const spectrum::Frame &audio, Picture *out, RECT *where);
+    // What it draws until it is given something else, starting afresh (bands at rest, animations from
+    // their start): a skin resolved already, format 1's words filled in as it is drawn, with `style`
+    // and `format`;
+    void Show(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format);
+    // or a format 2 placement, evaluated as the logon screen evaluates it: again whenever something it
+    // reads changes (the time, the data given to Draw), its animations and transitions going on from
+    // one evaluation to the next. On a lock screen (`locked`, with `user` signed in) or the start-up
+    // screen. Only the panels of its markup's <panel> numbered `part` are drawn (SkinView::SetPart),
+    // or all of them for 0.
+    void Show(const skin::PreviewPlacement &placement, int part, bool locked, const std::wstring &user, const ClockStyle &style,
+              const RegionalFormat &format);
+    // The cap what moves on its own keeps to (settings.h): kFpsDisplay, so many frames a second, or
+    // kFpsStill, where it stops where it was last drawn, as on the logon screen. kFpsDisplay unless set.
+    void SetRate(int fps);
+
+    // Draws it as a display of `width` x `height` shows it, with `data` (the battery, what is playing)
+    // and its spectra following `audio`, into `out` (premultiplied), and says where in the picture
+    // that part is (`where`). `same`, if given: nothing in it has changed since the frame it last
+    // gave -- nothing it reads or moves, or every pixel as it was -- so `out` and `where` are left as
+    // they are. `patch`, if given: when the frame is where the last one given was, and the same size,
+    // only the part of it that changed is given -- `out` holds that part, and `patch` says where it
+    // lies in the frame, in the frame's pixels -- unless most of it changed; an empty `patch` means
+    // `out` is the whole frame. False when nothing can be drawn (or nothing has been shown).
+    bool Draw(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, Picture *out, RECT *where,
+              bool *same = nullptr, RECT *patch = nullptr);
+    // Whether it was moving on its own when last drawn -- an animation, a transition, words scrolling,
+    // a spectrum's bands -- at a rate that lets it move: worth drawing again a step of that rate later.
+    bool Moving() const { return moving_; }
+    // The glass of the frame last drawn (SkinView::Glasses), in the picture's pixels: drawn over
+    // nothing, it shows nothing of what will be under it, for the caller to draw there.
+    const std::vector<SkinView::Glass> &Glasses() const { return glasses_; }
 
 private:
     bool Ready();
+    // The time its motion is drawn at: the performance counter, in whole steps of the rate.
+    double Clock() const;
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> target_;
+    // The target's size again, which each frame's part is read back through: kept, not made per frame.
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap_;
     UINT width_ = 0, height_ = 0;
     SkinView view_;
-    std::wstring signature_;
-    bool failed_ = false;
+    bool shown_ = false, failed_ = false;
+    int rate_ = 0;          // kFpsDisplay
+    double heldAt_ = 0.0;   // where kFpsStill holds it
+    // What the last frame given was drawn from, so the next is drawn only when something changed.
+    bool given_ = false, moving_ = false;
+    unsigned version_ = 0;
+    std::vector<SkinView::Glass> glasses_;
+    // The whole of the frame last given, and where it was, which the next is told apart from.
+    Picture last_;
+    RECT lastWhere_{};
 };
 
 }  // namespace animelogon

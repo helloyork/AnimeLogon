@@ -7,6 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
+import { flushDrafts } from './feed/drafts';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, ThemePage, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
@@ -22,6 +23,7 @@ export type Dialog = { id: number } & (
   | { kind: 'problem'; text: string }
   | { kind: 'monitor'; theme: string }
   | { kind: 'name'; title: string; value: string; action: string; run: (name: string) => void }
+  | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
@@ -492,6 +494,9 @@ export function renameFlow(id: string) {
   const th = themeOf(id);
   if (th) openDialog({ kind: 'name', title: t('dialog.rename.title'), value: th.name, action: t('dialog.rename.action'), run: name => send('rename', { theme: id, name }) });
 }
+export function creditFlow(id: string) {
+  if (themeOf(id)) openDialog({ kind: 'credit', theme: id });
+}
 export function resetFlow(id: string) {
   const th = themeOf(id);
   if (!th) return;
@@ -676,6 +681,14 @@ function receive(m: FromNative) {
       break;
     }
     case 'feedGate': if (m.opened) setState({ tab: 'feed', hover: null }); break;
+    case 'closing':
+      // The window waits for this before it closes (app/src/host.cpp WM_CLOSE). The field being typed
+      // in writes when it is left, as each field does; the Feed page's fields also write what waits for
+      // a pause. Their writes go before the answer, and the native side takes the page's messages in order.
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      flushDrafts();
+      send('canClose');
+      break;
     case 'componentLog': {
       const { type: _type, ...log } = m;
       setState({ componentLog: log });
