@@ -294,6 +294,28 @@ LONG Engine::roomRevision() const { return s_ ? s_->status->roomRevision : 0; }
 
 uint32_t Engine::prepareAgainMs() const { return s_ ? s_->status->prepareAgainMs : 0; }
 
+bool Engine::HostStill(LONG *sequence, LONG *revision, std::string *room) const {
+    if (!s_) return false;
+    const pluginipc::Status &st = *s_->status;
+    // Read between two looks at the sequence, as the engine writes it: odd while it writes, and the
+    // same even number before and after for a still whose fields were not changed under the copy.
+    const LONG before = st.stillSequence;
+    if (before <= 0 || (before & 1)) return false;
+    MemoryBarrier();
+    const LONG rev = st.stillRevision;
+    char copy[sizeof(pluginipc::Status::stillRoom)];
+    memcpy(copy, (const void *)st.stillRoom, sizeof(copy));
+    MemoryBarrier();
+    if (st.stillSequence != before) return false;
+    std::string name(copy, strnlen_s(copy, sizeof(copy)));
+    for (char &ch : name)
+        if ((unsigned char)ch < 0x20 || (unsigned char)ch > 0x7e) ch = '?';
+    *sequence = before;
+    *revision = rev;
+    *room = std::move(name);
+    return true;
+}
+
 void Engine::Wake(Furniture furniture, void *context) {
     if (!s_) return;
     // The components, on the furniture texture, before the wake that has the engine take them. Key 0

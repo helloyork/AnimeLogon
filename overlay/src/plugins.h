@@ -36,12 +36,22 @@
 // - A plugin the settings app has disabled (settings.h `disabled_plugins`) is not started: its theme
 //   keeps the still, and wakes as any theme does.
 // - How each run ended goes into plugin-runs.ini (plugin.h RecordRun), which the settings app lists.
+// - Before the wake the engine may write a fresh still of the room it draws (pluginipc.h
+//   Status::stillSequence): the light moved on while the screen stayed locked, so the still the
+//   screen came up on, and the sign-in background baked from it at the desktop, show another light.
+//   It is taken into the library as prepare mode's are (pluginstills.h StorePluginStill) and the
+//   background is baked from it at once, off the screen's thread, so that the password screen behind
+//   the wake is the room on the screen: Windows fades its credential screen's background over to a
+//   lock screen picture changed while it is locked (the agent sets it, animelogon/signin.h). One
+//   every kStillGapMs at most; none after the wake, when the password screen is in view.
 #pragma once
 
 #include <windows.h>
 
+#include <atomic>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include "animelogon/pluginhost.h"
 #include "animelogon/settings.h"
@@ -59,6 +69,9 @@ public:
     static constexpr ULONGLONG kAfterUseMs = 15000;
     static constexpr ULONGLONG kFadeMs = 400;
     static constexpr ULONGLONG kEntranceWaitMs = 2000;
+    // At most one still from the lock screen this often, whatever the engine writes.
+    static constexpr ULONGLONG kStillGapMs = 30000;
+    static constexpr const wchar_t *kHostStillName = L"host-still.bmp";
 
     Plugins() = default;
     ~Plugins();
@@ -127,6 +140,11 @@ private:
     void Clear();
     void Load();
     void Save();
+    // A still the engine wrote on the lock screen, newer than the last taken: taken into the library
+    // and the sign-in background baked from it, on a thread of its own.
+    void TakeStill();
+    // Waits for that thread, if it runs.
+    void JoinStill();
 
     std::optional<Chosen> chosen_;
     animelogon::plugin::Engine engine_;
@@ -140,4 +158,11 @@ private:
     int failures_ = 0;
     bool healthRead_ = false;
     std::wstring healthId_, healthVersion_;
+    // Stills from the lock screen: where the engine writes them, the sequence of the last one taken,
+    // when it was taken, and the thread taking it.
+    std::wstring stillOut_;
+    LONG stillSeen_ = 0;
+    ULONGLONG stillAt_ = 0;
+    std::thread stillWork_;
+    std::atomic<bool> stillBusy_{false};
 };

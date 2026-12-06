@@ -36,7 +36,9 @@ struct Launch {
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
     bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
     bool audio = false;          // preview: let its voice and music play
-    std::wstring stillOut;       // prepare: where it writes the still of the room queued
+    // Prepare: where it writes the still of the room queued. Host: where it may write a fresh still of
+    // the room it draws, before the wake (pluginipc.h Status::stillSequence).
+    std::wstring stillOut;
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
     std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
@@ -78,6 +80,10 @@ public:
     std::string room() const;
     LONG roomRevision() const;  // prepare: the revision of the room queued
     uint32_t prepareAgainMs() const;  // prepare: Status::prepareAgainMs, 0 for none
+    // Host: the newest still the engine wrote to Launch::stillOut on the lock screen (Status::still*):
+    // its sequence (even, above 0), revision and room. False while there is none, or while one is
+    // being written.
+    bool HostStill(LONG *sequence, LONG *revision, std::string *room) const;
 
     // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
     // components onto the surface given, which is the furniture texture (pluginipc.h

@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -345,6 +346,53 @@ TEST(PluginEnginePreparesTheNextRoom) {
     r = prepare(false, L"badstill");
     CHECK(r.code == 0 && r.bytes == 54 + 32 * 32 * 4);
     DeleteFileW((dir + L"\\still.bmp").c_str());
+    secure::RemoveTree(dir);
+}
+
+// Host mode given somewhere to write (Launch::stillOut): the engine says each fresh still it writes on
+// the lock screen (pluginipc.h Status::stillSequence) with its revision and room, and the file holds
+// the newest whole. Given nowhere, it says none.
+TEST(PluginEngineWritesFreshStillsOnTheLockScreen) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"animelogon-hoststill-" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(dir.c_str(), nullptr);
+    plugin::Launch l = FakeLaunch(L"stills");
+    l.stillOut = dir + L"\\host-still.bmp";
+    DeleteFileW(l.stillOut.c_str());
+    plugin::Engine e;
+    std::wstring why;
+    CHECK(e.Start(device.Get(), l, &why));
+    LONG sequence = 0, revision = 0;
+    std::string room;
+    CHECK(!e.HostStill(&sequence, &revision, &room));
+    CHECK(Within(e, 15000, [&] { return e.HostStill(&sequence, &revision, &room); }));
+    CHECK(sequence == 2 && revision == 7 && room == "lit-7");
+    std::vector<uint8_t> bytes;
+    FILE *f = nullptr;
+    if (!_wfopen_s(&f, l.stillOut.c_str(), L"rb") && f) {
+        bytes.resize(64 * 1024);
+        bytes.resize(fread(bytes.data(), 1, bytes.size(), f));
+        fclose(f);
+    }
+    CHECK(bytes.size() == 54 + 64 * 32 * 4);
+    CHECK(bytes.size() > 57 && bytes[54] == 7 && bytes[55] == 0x40 && bytes[56] == 0x80 && bytes[57] == 255);
+    // The second, later: another sequence, revision and room.
+    CHECK(Within(e, 15000, [&] { return e.HostStill(&sequence, &revision, &room) && sequence == 4; }));
+    CHECK(revision == 8 && room == "lit-8");
+    // Woken, it takes over as ever.
+    e.Wake();
+    CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+    e.Stop(1000);
+
+    plugin::Engine nowhere;
+    CHECK(nowhere.Start(device.Get(), FakeLaunch(L"stills"), &why));
+    CHECK(Within(nowhere, 15000, [&] { return nowhere.taken() >= 40; }));
+    CHECK(!nowhere.HostStill(&sequence, &revision, &room));
+    nowhere.Stop(1000);
     secure::RemoveTree(dir);
 }
 

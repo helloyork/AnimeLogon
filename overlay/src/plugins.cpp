@@ -11,6 +11,8 @@
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
+#include "bake.h"
+#include "pluginstills.h"
 
 using namespace animelogon;
 
@@ -28,7 +30,51 @@ unsigned PrimaryDpi() {
 
 }  // namespace
 
-Plugins::~Plugins() { engine_.Stop(500); }
+Plugins::~Plugins() {
+    JoinStill();
+    engine_.Stop(500);
+}
+
+void Plugins::JoinStill() {
+    if (stillWork_.joinable()) stillWork_.join();
+}
+
+void Plugins::TakeStill() {
+    if (!chosen_ || stillOut_.empty() || woken_ || stillBusy_.load()) return;
+    LONG sequence = 0, revision = 0;
+    std::string room;
+    if (!engine_.HostStill(&sequence, &revision, &room) || sequence == stillSeen_) return;
+    // Another inside the gap waits for it to pass; the newest is taken then.
+    const ULONGLONG now = GetTickCount64();
+    if (stillAt_ && now - stillAt_ < kStillGapMs) return;
+    JoinStill();
+    stillSeen_ = sequence;
+    stillAt_ = now;
+    stillBusy_ = true;
+    const Chosen c = *chosen_;
+    const std::wstring out = stillOut_;
+    const int width = engine_.width(), height = engine_.height();
+    // Reading, writing and baking a still of the display's size takes a good part of a second: done
+    // here, the lock screen would stop for it.
+    stillWork_ = std::thread([this, c, out, width, height, revision, room] {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const ULONGLONG t0 = GetTickCount64();
+        std::wstring path, why;
+        if (!StorePluginStill(c.theme, c.id, c.version, c.values, out, width, height, revision, room, &path, &why)) {
+            ALOG(L"plugin: %s's still from the lock screen could not be taken (%s) -- the background stays", c.id.c_str(),
+                 why.c_str());
+        } else {
+            ALOG(L"plugin: %s drew theme %s's room %S anew on the lock screen (revision %ld); its still is %s", c.id.c_str(),
+                 c.theme.c_str(), room.c_str(), revision, path.substr(path.find_last_of(L'\\') + 1).c_str());
+            const bool baked = bake::Refresh();
+            ALOG(L"plugin: the sign-in background %s, %llu ms after the still came", baked ? L"is baked from it" : L"was already it",
+                 GetTickCount64() - t0);
+        }
+        DeleteFileW(out.c_str());
+        if (SUCCEEDED(co)) CoUninitialize();
+        stillBusy_ = false;
+    });
+}
 
 void Plugins::Load() {
     healthRead_ = true;
@@ -94,10 +140,14 @@ void Plugins::Prepare(const plan::Plan &plan) {
 }
 
 void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality) {
+    JoinStill();
     live_ = true;
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
     frames_ = 0;
+    stillOut_.clear();
+    stillSeen_ = 0;
+    stillAt_ = 0;
     // An engine still watched from the screen before -- back at its idle picture, or locked again
     // before it left -- goes first. It had the password screen without failing there: that lock went
     // well. (Prepare has already reset the count if this screen shows another plugin or version.)
@@ -176,11 +226,15 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
         failed_ = true;
         return;
     }
+    // Where it may write a fresh still before the wake; one left from an earlier screen is not this one's.
+    l.stillOut = l.state + L"\\" + kHostStillName;
+    DeleteFileW(l.stillOut.c_str());
     startedAt_ = lastTick_ = GetTickCount64();
     if (!engine_.Start(device, l, &why)) {
         Fail(L"failed", why, true);
         return;
     }
+    stillOut_ = l.stillOut;
     // The room prepare mode queued for this theme, which the still shows (pluginstills.h): the first
     // frame's room should be it.
     plugin::Room queued;
@@ -260,6 +314,7 @@ bool Plugins::Tick(bool displayOn) {
     }
     // Woken, the engine draws into its own window, not the textures: Handing() watches it then.
     if (woken_) return changed;
+    TakeStill();
     if (!displayOn) {
         lastFrame_ = now;
         return changed;
@@ -339,6 +394,8 @@ Plugins::Handover Plugins::Handing() {
 void Plugins::End() {
     if (!live_) return;
     live_ = false;
+    // A still being taken goes on into the library and the background before the screen's end does.
+    JoinStill();
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
     // Whether this lock ends the run of failures or adds to it: once the engine has stopped (here), or
     // left the password screen (Left, Tend). Failing there counts as failing before the wake does.

@@ -39,7 +39,7 @@ engine.exe --host|--prepare|--preview --contract 1 --package <folder>
 | `--package` | The installed plugin's folder, which is also the working directory. Only read it: a change to anything under `engine/` keeps the plugin from starting, and an update replaces the folder whole. |
 | `--state` | Host and prepare modes: a folder of your own for each theme of the plugin, `%ProgramData%\AnimeLogon\plugins\<plugin id>\<theme id>`, kept across screens, versions and restarts. Both modes of a theme use the same folder, never at the same time. AnimeLogon deletes it when the plugin or the theme is uninstalled. None in preview mode. |
 | `--log` | Where to write your log. Host and prepare modes: `%ProgramData%\AnimeLogon\logs\plugin-<plugin id>.log`, which **View log** in the settings app opens. Preview: `%LOCALAPPDATA%\AnimeLogon\plugin-<plugin id>-preview.log`. |
-| `--still-out` | Prepare mode: the file to write the still to (below). |
+| `--still-out` | Prepare mode: the file to write the still to (below). Host mode: where you may write a fresh still while the screen is locked ([below](#a-fresh-still-on-the-lock-screen)). New in host mode in AnimeLogon 1.2.0. |
 | `--ipc` | Handle values in decimal: the `Command` mapping (read-only), the `Status` mapping (read and write) and, in host and preview modes, the back and front textures. They are inherited; open nothing of AnimeLogon's by name. |
 
 The engine runs in a job that ends it when AnimeLogon's side goes, and it inherits only the handles
@@ -90,6 +90,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `furniture` | Host mode: −1 (as AnimeLogon writes it) unless you draw the components handed to you at the wake. If you do, from the wake on: how much of them shows, in thousandths. Set it before state 2. |
 | `prepareAgainMs` | Prepare mode: 0, or how long after this still you want the room drawn again, in milliseconds ([below](#prepare-mode)). New after AnimeLogon 1.1.0, which leaves it unread. |
 | `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
+| `stillSequence`, `stillRevision`, `stillRoom` | Host mode, before the wake: a fresh still you wrote to `--still-out` ([below](#a-fresh-still-on-the-lock-screen)), its revision and its room (printable ASCII, at most 63 characters). Add one to `stillSequence` before writing the still and the other two, and one after, so that it is odd while you write. New in AnimeLogon 1.2.0: present when `size`, as AnimeLogon wrote it, reaches them -- read it before you write your own. |
 
 ## Frames
 
@@ -160,6 +161,28 @@ Exit codes:
 | 3 | Woken, and the screen has gone by; or left by choice at any moment after the takeover. |
 | 4 | The command line or the shared memory is unusable (contract, size). |
 | Any other | An abnormal end, counted as a failure. |
+
+### A fresh still on the lock screen
+
+The still the screen came up on, and the sign-in background baked from it, were drawn at the desktop
+before the lock. A picture that follows the time of day may have moved on since -- locked in the
+afternoon and woken at night -- and Windows would show the old light behind the password screen.
+Given `--still-out` in host mode, before the wake, when the room you draw or its light is no longer
+the still's:
+
+1. Draw the room as prepare mode would, lit for now, the textures' size (`width` × `height`), off
+   your frame thread so that the lock screen does not stop for it.
+2. Write the still as a prepare-mode still to another file and rename it over `--still-out`
+   (`MoveFileEx` with `MOVEFILE_REPLACE_EXISTING`); if the rename fails, try again a moment later.
+   Then add one to `Status::stillSequence` (odd: being written), set `stillRevision` (moved on, as
+   `roomRevision` is when the picture changes) and `stillRoom`, and add one to `stillSequence` again.
+3. Remember the room and its light in `--state`, as for a prepared still, so that the next screen
+   starts from it.
+
+AnimeLogon takes it into the library as the theme's still and bakes the sign-in background from it
+at once; Windows fades its credential screen's background over to it. Write one for a room at most
+every 2 minutes, and none after the wake. Only where the `Status` AnimeLogon made reaches these
+fields (its `size`, as AnimeLogon wrote it).
 
 ## Prepare mode
 

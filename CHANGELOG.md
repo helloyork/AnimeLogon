@@ -24,6 +24,7 @@ Released 2026-12-06 · [Release page](https://github.com/helloyork/AnimeLogon/re
 - Dragging, resizing or rotating a component on the theme page follows the pointer from the start. One pressed right after the pointer reached it, or right after another change, no longer moves in jumps behind the pointer. Pressing a component again just after letting go of it carries on moving it instead of doing nothing. The preview no longer flickers for a frame as a drag starts and ends: the moved component, its frosted glass and a spectrum in it stay in place. The first drag of a component after the settings window opens no longer stalls for a moment, and the selection box and the component keep closer to a moving pointer.
 - A web wallpaper no longer plays a moment of its sound straight to the default output as it starts, heard as a burst cut off mid-sound, whatever the volume, **Play sound** or **Mute while other audio plays**. Its sound now plays only as the settings say, on the lock screen and in the lock-screen preview.
 - A web wallpaper's sound no longer crackles in its first second, on the lock screen and in the lock-screen preview.
+- With a plug-in whose picture follows the time of day, the password screen behind the wake shows the room as it looks now, also when the light changed while the screen stayed locked (locked in the afternoon and woken at night, or locked overnight). It used to show the picture from before the lock, so waking the screen jumped from night back to daylight. The plug-in's engine has to support it.
 
 ### Changed
 
@@ -54,6 +55,7 @@ Released 2026-12-06 · [Release page](https://github.com/helloyork/AnimeLogon/re
 - Checking a component reports every problem at once, with its column. `parser shot` waits for the first request of each `<fetch>` before taking the picture.
 - alc is installed with a PowerShell script (`irm … /install.ps1 | iex`) and updated with `alc update`, from GitHub or a mirror (`--mirror`, `ALC_MIRROR`). It is no longer published to npm. Each stable alc release carries a VS Code extension. `alc doctor` is now `alc info`.
 - A panel's `rotate` turns it about the point of its box its anchor holds (the middle of its top edge for `anchor="top"`), not the middle of its box, so it stays in place as its content grows or shrinks. A centered panel turns as before.
+- On the lock screen a plug-in's engine can write a fresh still when the light has moved on since the still the screen came up on (`--still-out` in host mode, `Status::stillSequence`, `stillRevision` and `stillRoom`). AnimeLogon takes it into the library and bakes the sign-in background from it before the wake. AnimeLogon 1.1.0 passes no `--still-out` in host mode, and an engine then writes none.
 
 ### Upgrade notes
 

@@ -18,6 +18,10 @@
 //               (Status::furniture 1000), before it takes over
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
 //               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
+//   stills      as frames; given --still-out, after its 3rd frame and again after its 30th it writes a
+//               still there as host mode may (Status::stillSequence): BGRA (revision & 255, 0x40, 0x80,
+//               255), revision 7 then 8, room "lit-7" then "lit-8", each written under another name
+//               and renamed over --still-out -- if the Status AnimeLogon made reaches the fields
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
 // Whatever it does, each frame it says where it draws the theme's parts (Status::drawn): a part on the
 // page its phase shows is drawn at its box where AnimeLogon places it, and placed by the engine itself
@@ -92,6 +96,48 @@ void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Comm
     InterlockedExchange(&st->furniture, 1000);
 }
 
+// A 32-bit top-down BMP of w x h, every pixel BGRA (blue, 0x40, 0x80, 255), with biSizeImage 0, as the
+// real engine writes its stills.
+bool WriteStill(const std::wstring &path, UINT w, UINT h, BYTE blue) {
+    std::vector<BYTE> px((size_t)w * h * 4);
+    for (size_t i = 0; i < px.size(); i += 4) {
+        px[i] = blue;
+        px[i + 1] = 0x40;
+        px[i + 2] = 0x80;
+        px[i + 3] = 255;
+    }
+    BITMAPFILEHEADER fh{};
+    BITMAPINFOHEADER ih{};
+    ih.biSize = sizeof(ih);
+    ih.biWidth = (LONG)w;
+    ih.biHeight = -(LONG)h;
+    ih.biPlanes = 1;
+    ih.biBitCount = 32;
+    ih.biCompression = BI_RGB;
+    fh.bfType = 0x4D42;
+    fh.bfOffBits = sizeof(fh) + sizeof(ih);
+    fh.bfSize = fh.bfOffBits + (DWORD)px.size();
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") || !f) return false;
+    fwrite(&fh, sizeof(fh), 1, f);
+    fwrite(&ih, sizeof(ih), 1, f);
+    fwrite(px.data(), 1, px.size(), f);
+    fclose(f);
+    return true;
+}
+
+// Host mode's fresh still (Status::stillSequence): written under another name and renamed over `out`,
+// then its revision and room between two increments of the sequence.
+void HostStill(ipc::Status *st, const std::wstring &out, UINT w, UINT h, LONG revision) {
+    const std::wstring part = out + L".part";
+    if (!WriteStill(part, w, h, (BYTE)(revision & 255)) || !MoveFileExW(part.c_str(), out.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    InterlockedIncrement(&st->stillSequence);  // odd: being written
+    st->stillRevision = revision;
+    memset(st->stillRoom, 0, sizeof(st->stillRoom));
+    snprintf(st->stillRoom, sizeof(st->stillRoom), "lit-%ld", revision);
+    InterlockedIncrement(&st->stillSequence);
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -154,29 +200,7 @@ int wmain(int argc, wchar_t **argv) {
         st->roomRevision = revision;
         if (behave == L"again") st->prepareAgainMs = 90000;
         const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
-        std::vector<BYTE> px((size_t)w * h * 4);
-        for (size_t i = 0; i < px.size(); i += 4) {
-            px[i] = (BYTE)(revision & 255);
-            px[i + 1] = 0x40;
-            px[i + 2] = 0x80;
-            px[i + 3] = 255;
-        }
-        BITMAPFILEHEADER fh{};
-        BITMAPINFOHEADER ih{};
-        ih.biSize = sizeof(ih);
-        ih.biWidth = (LONG)w;
-        ih.biHeight = -(LONG)h;
-        ih.biPlanes = 1;
-        ih.biBitCount = 32;
-        ih.biCompression = BI_RGB;
-        fh.bfType = 0x4D42;
-        fh.bfOffBits = sizeof(fh) + sizeof(ih);
-        fh.bfSize = fh.bfOffBits + (DWORD)px.size();
-        if (_wfopen_s(&f, stillOut.c_str(), L"wb") || !f) return 1;
-        fwrite(&fh, sizeof(fh), 1, f);
-        fwrite(&ih, sizeof(ih), 1, f);
-        fwrite(px.data(), 1, px.size(), f);
-        fclose(f);
+        if (!WriteStill(stillOut, w, h, (BYTE)(revision & 255))) return 1;
         if (behave != L"unprepared") InterlockedExchange(&st->state, ipc::kPrepared);
         return 0;
     }
@@ -194,6 +218,10 @@ int wmain(int argc, wchar_t **argv) {
         return (int)ipc::kExitNoDevice;
     }
     device->GetImmediateContext(&context);
+    // Host mode's fresh stills reach as far as the Status AnimeLogon made: its size, as it wrote it.
+    const bool stills = behave == L"stills" && !stillOut.empty() &&
+                        st->size >= offsetof(ipc::Status, stillRoom) + sizeof(st->stillRoom);
+    if (behave == L"stills") behave = L"frames";
 
     bool woken = false;
     ULONGLONG tookOverAt = 0;
@@ -254,6 +282,7 @@ int wmain(int argc, wchar_t **argv) {
             ++frame;
             InterlockedIncrement(&st->frames);
             InterlockedExchange(&st->state, ipc::kFrames);
+            if (stills && (frame == 3 || frame == 30)) HostStill(st, stillOut, cmd->width, cmd->height, frame == 3 ? 7 : 8);
         }
         Sleep(16);
     }

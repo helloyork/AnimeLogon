@@ -23,6 +23,8 @@
 //   beside it (plugin.h ReadRoom), from which the plan and the settings app name the still. A theme
 //   keeps one still.
 // - What the engine remembers of themes and plugins no longer installed is deleted.
+// - While the screen is locked the light may move on past the still: the engine then writes a fresh
+//   one on the lock screen, which plugins.h takes in the same way (StorePluginStill).
 #pragma once
 
 #include <windows.h>
@@ -34,6 +36,16 @@
 
 #include "animelogon/pluginhost.h"
 #include "plan.h"
+
+// Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
+// `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
+// `values` and `revision` (wallpaper.h PluginStillPath), and the room record beside it; the theme
+// keeps no other still. `path` gets the library's file. False, with `why`, when the file is not one
+// the contract allows or could not be written. Prepare mode's stills come this way, and the ones an
+// engine writes on the lock screen (plugins.h).
+bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
+                      const animelogon::skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
+                      const std::string &room, std::wstring *path, std::wstring *why);
 
 class PluginStills {
 public:

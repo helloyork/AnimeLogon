@@ -67,6 +67,41 @@ bool PluginInstalled(const std::wstring &id) {
 
 }  // namespace
 
+bool StorePluginStill(const std::wstring &theme, const std::wstring &pluginId, const std::wstring &version,
+                      const skin::Values &values, const std::wstring &out, int width, int height, LONG revision,
+                      const std::string &room, std::wstring *path, std::wstring *why) {
+    std::wstring reason;
+    if (revision < 0) {
+        if (why) *why = L"the engine gave no revision";
+        return false;
+    }
+    std::vector<uint8_t> bytes;
+    const uint8_t *pixels = nullptr;
+    if (!bitmap::FitsLimits(width, height) || !secure::IsTrusted(out, &reason) ||
+        !secure::ReadFileBytes(out, &bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4) ||
+        !(pixels = StillPixels(bytes, width, height))) {
+        if (why) *why = L"its still is missing, not administrators-only or not a " + Format(L"%dx%d", width, height) + L" bitmap";
+        return false;
+    }
+    const std::vector<uint8_t> still = bitmap::Build(width, height, pixels, (size_t)width * height * 4);
+    const std::wstring at = PluginStillPath(theme, pluginId, version, revision, values);
+    const std::wstring dir = StillsDir();
+    DWORD e = still.empty() || at.empty() ? ERROR_INVALID_DATA : ERROR_SUCCESS;
+    if (e == ERROR_SUCCESS) e = secure::IsTrustedDirectory(dir, &reason) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
+    if (e == ERROR_SUCCESS) e = secure::WriteBytes(at, still.data(), still.size());
+    if (e == ERROR_SUCCESS) {
+        const std::string text = plugin::SerializeRoom({revision, room});
+        e = secure::WriteBytes(plugin::RoomPath(pluginId, theme), text.data(), text.size());
+    }
+    if (e != ERROR_SUCCESS) {
+        if (why) *why = Format(L"it could not be written (%lu)", e);
+        return false;
+    }
+    KeepOnlyStill(at);
+    if (path) *path = at;
+    return true;
+}
+
 PluginStills::~PluginStills() { engine_.Kill(); }
 
 void PluginStills::Shown(const plan::Plan &plan) {
@@ -237,36 +272,13 @@ bool PluginStills::Finish(DWORD code) {
     }
     const LONG revision = engine_.roomRevision();
     const std::string room = engine_.room();
-    std::wstring why;
-    if (revision < 0) {
-        Fail(L"the engine gave no revision");
-        return false;
-    }
+    std::wstring why, path;
     // The size asked for: Start checked it is one a still may have.
-    const int width = engine_.width(), height = engine_.height();
-    std::vector<uint8_t> bytes;
-    const uint8_t *pixels = nullptr;
-    if (!secure::IsTrusted(out_, &why) ||
-        !secure::ReadFileBytes(out_, &bytes, bitmap::kHeaderBytes + 1024 + (size_t)width * height * 4) ||
-        !(pixels = StillPixels(bytes, width, height))) {
-        Fail(L"its still is missing, not administrators-only or not a " + Format(L"%dx%d", width, height) + L" bitmap");
+    if (!StorePluginStill(job.theme, w.id, w.pluginVersion, w.values, out_, engine_.width(), engine_.height(), revision,
+                          room, &path, &why)) {
+        Fail(why);
         return false;
     }
-    const std::vector<uint8_t> still = bitmap::Build(width, height, pixels, (size_t)width * height * 4);
-    const std::wstring path = PluginStillPath(job.theme, w.id, w.pluginVersion, revision, w.values);
-    const std::wstring dir = StillsDir();
-    DWORD e = still.empty() || path.empty() ? ERROR_INVALID_DATA : ERROR_SUCCESS;
-    if (e == ERROR_SUCCESS) e = secure::IsTrustedDirectory(dir, &why) ? ERROR_SUCCESS : secure::SecureDirectory(dir);
-    if (e == ERROR_SUCCESS) e = secure::WriteBytes(path, still.data(), still.size());
-    if (e == ERROR_SUCCESS) {
-        const std::string text = plugin::SerializeRoom({revision, room});
-        e = secure::WriteBytes(plugin::RoomPath(w.id, job.theme), text.data(), text.size());
-    }
-    if (e != ERROR_SUCCESS) {
-        Fail(Format(L"it could not be written (%lu)", e));
-        return false;
-    }
-    KeepOnlyStill(path);
     DeleteFileW(out_.c_str());
     ALOG(L"plugin: %s queued room %S (revision %ld) for theme %s's next screen; its still is %s, in %llu ms", w.id.c_str(),
          room.c_str(), revision, job.theme.c_str(), path.substr(path.find_last_of(L'\\') + 1).c_str(),

@@ -22,6 +22,9 @@
 // draws its components into it when the screen is woken, and the engine draws them into its own
 // picture from then on, so that they stay while the plugin's picture does and leave with it.
 //
+// In host mode --still-out names where the engine may write a fresh still of the room it draws while
+// the screen is locked (Status::stillSequence), which prepare mode would only draw at the desktop.
+//
 // Parts (Command::parts) are things the engine draws that the person places on a page of the theme
 // as they place components: AnimeLogon says where each goes, the engine draws it there and says where
 // it drew it (Status::drawn). A theme has two pages, the lock screen and the sign-in screen, which a
@@ -190,10 +193,26 @@ struct Status {
     // padding, which AnimeLogon writes 0, so an engine that knows nothing of it asks for nothing.
     uint32_t prepareAgainMs = 0;
     Rect drawn[kPartSlots]{};
+    // Host, before the wake: a still the engine wrote to --still-out because the one the screen came
+    // up on no longer shows what it draws -- the light moved on while the screen stayed locked, or the
+    // room went over to the other side of the day. The room it draws now, lit for now, as prepare mode
+    // would draw it. The engine first puts the still in place -- written under another name and
+    // renamed over --still-out, so that it is never read half written -- then writes `stillRevision`
+    // and `stillRoom`, that still's revision and room as `roomRevision` and `room` are a prepared
+    // one's, between two increments of `stillSequence`: odd while it writes them, even once both are.
+    // AnimeLogon takes it into the library as the theme's still and bakes the sign-in background from
+    // it at once, so that the password screen behind the wake shows the room on the screen.
+    // Only an engine given --still-out in host mode writes these, and only where the Status AnimeLogon
+    // made reaches them: its `size` as AnimeLogon wrote it, read before the engine writes its own.
+    // An engine writes one for a room at most once every kPrepareAgainMinMs. Added at the end.
+    volatile LONG stillSequence = 0;
+    volatile LONG stillRevision = 0;
+    char stillRoom[64]{};
 };
 constexpr uint32_t kPrepareAgainMinMs = 2 * 60 * 1000;
-static_assert(sizeof(Status) == 1272 && offsetof(Status, furniture) == 1132 && offsetof(Status, prepareAgainMs) == 1140 &&
-                  offsetof(Status, drawn) == 1144,
+static_assert(sizeof(Status) == 1344 && offsetof(Status, furniture) == 1132 && offsetof(Status, prepareAgainMs) == 1140 &&
+                  offsetof(Status, drawn) == 1144 && offsetof(Status, stillSequence) == 1272 &&
+                  offsetof(Status, stillRoom) == 1280,
               "the contract's Status layout");
 
 // How an engine ends.
