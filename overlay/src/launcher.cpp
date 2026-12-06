@@ -51,6 +51,8 @@ HANDLE g_restoreDone = nullptr;
 constexpr DWORD kRestoreWaitMs = 25000;
 constexpr DWORD kPersonRestoreMs = 15000;
 constexpr ULONGLONG kSignInCheckMs = 60000;
+// How often Windows' own lock screen is looked at, and how often the log may say it was turned off again.
+constexpr ULONGLONG kLockScreenCheckMs = 5000, kLockScreenSayMs = 60000;
 // More time passed by the clock than the machine was awake: it slept or hibernated in between.
 constexpr ULONGLONG kAsleepMs = 5000;
 // The longest the going-down flag stays up without the pre-shutdown phase following. Pre-shutdown
@@ -238,6 +240,7 @@ void Supervise() {
     bool dismissed = false;  // the next overlay starts parked until the screen is used
     bool saidPaused = false;
     ULONGLONG signInCheckedAt = 0;
+    ULONGLONG lockScreenCheckedAt = 0, lockScreenSaidAt = 0;
     // What the signed-in person's session reports for the components: what is playing.
     LiveData live;
     live.Start();
@@ -353,6 +356,19 @@ void Supervise() {
             signInCheckedAt = now;
             const DWORD e = animelogon::machine::ShowSignInBackground();
             if (e != ERROR_SUCCESS) ALOG(L"launcher: the sign-in background setting could not be changed (%lu)", e);
+        }
+
+        // Windows' own lock screen, turned back on by something else, would come up in front of
+        // AnimeLogon's at the next lock. Paused, AnimeLogon shows nothing and leaves it alone.
+        if (!g_restored.load() && now - lockScreenCheckedAt >= kLockScreenCheckMs && !animelogon::machine::Paused()) {
+            lockScreenCheckedAt = now;
+            DWORD e = ERROR_SUCCESS;
+            const bool again = animelogon::machine::KeepWindowsLockScreenOff(&e);
+            if ((again || e != ERROR_SUCCESS) && (!lockScreenSaidAt || now - lockScreenSaidAt >= kLockScreenSayMs)) {
+                lockScreenSaidAt = now;
+                if (again) ALOG(L"launcher: Windows' own lock screen had been turned back on -- turned off again");
+                else ALOG(L"launcher: Windows' own lock screen was turned back on and could not be turned off (%lu)", e);
+            }
         }
 
         // The console moved: the overlay of the session left behind goes (whether the next starts

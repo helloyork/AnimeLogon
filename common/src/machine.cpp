@@ -298,6 +298,15 @@ bool WindowsLockScreenApplied() {
     return AsDword(ReadValue(kPolicyKey, L"NoLockScreen"), &v) && v == 1;
 }
 
+bool KeepWindowsLockScreenOff(DWORD *error) {
+    *error = ERROR_SUCCESS;
+    if (WindowsLockScreenApplied() || !ServiceAutoStart()) return false;
+    *error = RememberKey(kPolicyTrackedKey);
+    if (*error == ERROR_SUCCESS) *error = Remember(kNoLockScreen);
+    if (*error == ERROR_SUCCESS) *error = WriteDword(kPolicyKey, L"NoLockScreen", 1);
+    return *error == ERROR_SUCCESS;
+}
+
 bool LogonBackgroundDisabledByPolicy() {
     DWORD v = 0;
     return AsDword(ReadValue(kSystemPolicyKey, L"DisableLogonBackgroundImage"), &v) && v != 0;
