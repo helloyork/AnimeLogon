@@ -43,7 +43,10 @@ engine.exe --host|--prepare|--preview --contract 1 --package <folder>
 | `--ipc` | Handle values in decimal: the `Command` mapping (read-only), the `Status` mapping (read and write) and, in host and preview modes, the back and front textures. They are inherited; open nothing of AnimeLogon's by name. |
 
 The engine runs in a job that ends it when AnimeLogon's side goes, and it inherits only the handles
-on its command line. AnimeLogon may add arguments in a later contract; ignore those you do not know.
+on its command line. A program of yours started some other way, outside that job, is ended by
+AnimeLogon when your plugin is updated or removed and when AnimeLogon is uninstalled (any process
+whose program lies in your plugin's folder); one that keeps running between screens should also
+leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments in a later contract; ignore those you do not know.
 
 ## Shared memory
 

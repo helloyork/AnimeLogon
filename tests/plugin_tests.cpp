@@ -1247,3 +1247,44 @@ TEST(PluginInstalledCheckIsQuick) {
     std::printf("  checking an installed plugin with a 64 MB program takes %.1f ms\n", fastest);
     CHECK(fastest < 2000);
 }
+
+// What the uninstaller and the elevated helper end before a plugin's files go: every program running
+// from under the directory, and nothing beside it -- a directory whose name only begins the same is
+// another directory.
+TEST(PluginProgramsAreEndedFromUnderTheirDirectoryOnly) {
+    const std::wstring scratch = ScratchDir();
+    const std::wstring inside = scratch + L"\\wallpapers", beside = scratch + L"\\wallpapers2";
+    paths::CreateDirectories(inside + L"\\0123456789abcdef\\engine\\x64");
+    paths::CreateDirectories(beside);
+    const std::wstring a = inside + L"\\0123456789abcdef\\engine\\x64\\engine.exe", b = beside + L"\\engine.exe";
+    CHECK(CopyFileW(ANIMELOGON_FAKE_ENGINE, a.c_str(), FALSE));
+    CHECK(CopyFileW(ANIMELOGON_FAKE_ENGINE, b.c_str(), FALSE));
+    // Suspended, they stay until ended, as a parked desktop cover does.
+    auto start = [](const std::wstring &exe) {
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        std::wstring line = L"\"" + exe + L"\"";
+        if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr,
+                            nullptr, &si, &pi))
+            return HANDLE(nullptr);
+        CloseHandle(pi.hThread);
+        return pi.hProcess;
+    };
+    HANDLE pa = start(a), pb = start(b);
+    CHECK(pa && pb);
+    int ended = -1;
+    CHECK(plugin::EndProcessesIn(inside, 5000, &ended));
+    CHECK(ended == 1);
+    CHECK(pa && WaitForSingleObject(pa, 0) == WAIT_OBJECT_0);
+    CHECK(pb && WaitForSingleObject(pb, 0) == WAIT_TIMEOUT);
+    // Nothing left to end: none counted, and an empty directory names none.
+    CHECK(plugin::EndProcessesIn(inside, 5000, &ended) && ended == 0);
+    CHECK(plugin::EndProcessesIn(L"", 5000, &ended) && ended == 0);
+    if (pb) {
+        TerminateProcess(pb, 1);
+        WaitForSingleObject(pb, 5000);
+        CloseHandle(pb);
+    }
+    if (pa) CloseHandle(pa);
+    secure::RemoveTree(scratch);
+}

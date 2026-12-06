@@ -25,6 +25,7 @@ Released 2026-12-06 · [Release page](https://github.com/helloyork/AnimeLogon/re
 - A web wallpaper no longer plays a moment of its sound straight to the default output as it starts, heard as a burst cut off mid-sound, whatever the volume, **Play sound** or **Mute while other audio plays**. Its sound now plays only as the settings say, on the lock screen and in the lock-screen preview.
 - A web wallpaper's sound no longer crackles in its first second, on the lock screen and in the lock-screen preview.
 - With a plug-in whose picture follows the time of day, the password screen behind the wake shows the room as it looks now, also when the light changed while the screen stayed locked (locked in the afternoon and woken at night, or locked overnight). It used to show the picture from before the lock, so waking the screen jumped from night back to daylight. The plug-in's engine has to support it.
+- Uninstalling AnimeLogon also ends a program a plug-in left running on its own, such as a plug-in's transition into the desktop waiting on the sign-in screen after a restart or on another account's lock screen. It used to keep running and hold the plug-in's folder, which then stayed behind.
 
 ### Changed
 

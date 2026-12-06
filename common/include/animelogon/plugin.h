@@ -322,8 +322,12 @@ std::wstring LocalPath(const std::wstring &dir, std::string_view path);
 bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why);
 
 // Ends every process whose program lies under `dir`, waiting up to `waitMs` for them to go: a
-// plugin's engine, before its directory is replaced or removed. False when one could not be ended.
-bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
+// plugin's engine, before its directory is replaced or removed, and every plugin's programs when
+// AnimeLogon is uninstalled -- a plugin may run one outside the lock screen's job, which then holds
+// its files open. Programs running as SYSTEM are opened with the debug privilege where the caller
+// has it (an elevated administrator). False when one could not be ended; `ended`, if given, counts
+// those that went.
+bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000, int *ended = nullptr);
 
 // --- how each plugin's program last ended on the logon screen ----------------------------------
 

@@ -1013,8 +1013,24 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why) {
     return true;
 }
 
-bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
+bool EndProcessesIn(const std::wstring &dir, DWORD waitMs, int *ended) {
+    if (ended) *ended = 0;
+    if (dir.empty()) return true;
     const std::wstring prefix = dir + L"\\";
+    // A program a plugin started runs as SYSTEM, whose processes an elevated administrator opens to
+    // end only with this privilege; SYSTEM itself needs none. Turned on for this process from here on,
+    // as the elevated helper and the uninstaller end only programs of their own library with it.
+    {
+        HANDLE token = nullptr;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+            TOKEN_PRIVILEGES tp{};
+            tp.PrivilegeCount = 1;
+            tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+            if (LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &tp.Privileges[0].Luid))
+                AdjustTokenPrivileges(token, FALSE, &tp, sizeof(tp), nullptr, nullptr);
+            CloseHandle(token);
+        }
+    }
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
     std::vector<HANDLE> ending;
@@ -1044,6 +1060,7 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
     for (HANDLE h : ending) {
         const ULONGLONG now = GetTickCount64();
         if (WaitForSingleObject(h, now < until ? (DWORD)(until - now) : 0) != WAIT_OBJECT_0) ok = false;
+        else if (ended) ++*ended;
         CloseHandle(h);
     }
     return ok;
