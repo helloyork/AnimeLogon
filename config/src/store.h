@@ -138,9 +138,10 @@ int RemoveFile(const Target &t, const std::wstring &id);
 // removed. kOk when it is as asked, also when it already was.
 int SetFeedLock(const Target &t, bool locked);
 
-// Lets the logon screen try wallpaper `id` again (`--retry-wallpaper`): its line in scene-health.ini
-// (animelogon/wallhealth.h), the failures that stopped it, is taken away. kOk when none is left,
-// also when there was none.
+// Lets the logon screen try wallpaper `id` again (`--retry-wallpaper`): the failures that stopped it
+// are taken away. A scene's or web wallpaper's are its line in scene-health.ini
+// (animelogon/wallhealth.h); a plugin's are plugin-health.ini, and the count plugin-runs.ini shows
+// (animelogon/plugin.h). kOk when none is left, also when there was none.
 int RetryWallpaper(const Target &t, const std::wstring &id);
 
 // What --commit-plugin did.

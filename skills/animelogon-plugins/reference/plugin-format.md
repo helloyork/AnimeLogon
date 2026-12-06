@@ -300,7 +300,8 @@ components/topbar.alcomp              each component it brings
   still picture with its components, and wakes as any theme does.
 - **Its state:** the list shows the version, author, size, when it was installed, its theme, and
   how its program last ended on the lock screen. **View log** opens what the engine wrote to its
-  log.
+  log. A program that failed three times in a row is no longer started; **Try again**, there and on
+  its theme's page, has the next lock screen start it.
 - **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it, and the components it
   brought to the library that no other theme uses.
 

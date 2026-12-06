@@ -1409,7 +1409,7 @@
   "settings.plugins.run.refused": "上次未能啟動：外掛程式未通過啟動前的檢查 · {when}",
   "settings.plugins.run.stalled": "上次執行時程式停止輸出畫面 · {when}",
   "settings.plugins.run.unresponsive": "上次執行時程式在密碼畫面上停止回應，已被結束 · {when}",
-  "settings.plugins.suspended": "已連續 3 次在鎖定時發生錯誤，在安裝較新版本之前僅顯示靜態畫面 · {when}",
+  "settings.plugins.suspended": "已連續 3 次在鎖定時發生錯誤，現在僅顯示靜態畫面 · {when}",
   "settings.plugins.theme": "對應主題：{name}",
   "settings.plugins.update": "從檔案更新…",
   "settings.render.fps": "影格速率",

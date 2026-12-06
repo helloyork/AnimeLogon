@@ -1489,6 +1489,33 @@ TEST(AppLibraryListsAndTurnsOffPlugins) {
     CHECK(listed()[L"run"].IsNull());
 }
 
+// The theme page says so once a plugin's program is no longer started, and offers another try; before
+// that, with the plugin turned off, or of another version's runs, it says nothing.
+TEST(AppLibraryTellsAPluginThatWasStopped) {
+    FakeStores s = Stores();
+    WallpaperInfo &x = s.store.wallpapers[kWallpaperX];
+    x.kind = WallpaperKind::Plugin;
+    x.pluginVersion = L"2.1.0";
+    s.runs[kWallpaperX] = {L"2.1.0", L"2026-12-06T21:00:23", L"stalled", 2, L"no new frame for 5 s"};
+    app::Library l(s);
+    l.Open(kThemeT);
+    const auto health = [&] {
+        json::Writer w;
+        l.WriteOpen(w);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        return v[L"wallpaper"][L"health"];
+    };
+    CHECK(health().IsNull());
+    s.runs[kWallpaperX].failures = 3;
+    CHECK(health()[L"stopped"].Bool() && health()[L"failures"].Num() == 3 && health()[L"when"].Str() == L"2026-12-06T21:00:23" &&
+          health()[L"why"].Str() == L"no new frame for 5 s");
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"false") && health().IsNull());
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"true") && !health().IsNull());
+    s.runs[kWallpaperX].version = L"2.0.0";
+    CHECK(health().IsNull());
+}
+
 TEST(AppLibraryDescribesTheOpenTheme) {
     FakeStores s = Stores();
     app::Library l(s);

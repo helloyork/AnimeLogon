@@ -535,7 +535,7 @@ function StillField({ chosen }: { chosen: boolean }) {
   );
 }
 
-// A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
+// A scene, web wallpaper or plugin the logon screen stopped after it failed there: whether that was the last
 // lock or three in a row, when and why; once it shows only its still picture, a way to have the next
 // lock try it again (the administrator's prompt, --retry-wallpaper).
 function HealthNote({ id, health }: { id: string; health: WallpaperHealth }) {

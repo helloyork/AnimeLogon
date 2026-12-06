@@ -1409,7 +1409,7 @@
   "settings.plugins.run.refused": "前回: 起動前のチェックに合格しなかったため起動されませんでした · {when}",
   "settings.plugins.run.stalled": "前回の実行: プログラムが描画を停止しました · {when}",
   "settings.plugins.run.unresponsive": "前回の実行: プログラムがパスワード画面で応答しなくなり、終了されました · {when}",
-  "settings.plugins.suspended": "ロック画面で 3 回続けて失敗したため、新しいバージョンがインストールされるまで静止画のみを表示します · {when}",
+  "settings.plugins.suspended": "ロック画面で 3 回続けて失敗したため、静止画のみを表示しています · {when}",
   "settings.plugins.theme": "対応するテーマ: {name}",
   "settings.plugins.update": "ファイルから更新…",
   "settings.render.fps": "フレームレート",

@@ -9,6 +9,16 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Added
+
+- A plug-in that failed three times in a row on the lock screen, and shows only its still picture since, can be started again: choose **Try again** beside it in Settings › Plug-ins, or on its theme's page.
+
+### Fixed
+
+- **Mute while other audio plays**: with a plug-in's theme, a program that only listens to the sound output (a Rainmeter visualizer, a screen recorder) no longer mutes the plug-in's background music over and over, so that it kept cutting out or was hardly heard. Such a program is recognized after two mutes at most, with any wallpaper, and stays recognized on later lock screens while it runs.
+- When Windows' own lock screen came up in front of AnimeLogon's, a plug-in waiting behind it was taken for one that had stopped drawing, and after three such locks only its still picture was shown. It now carries on once Windows' lock screen is dismissed.
+- A plug-in on a slow graphics card has more time before it counts as failed: 5 seconds instead of 2 without a new frame, and 3 seconds instead of 1.5 to take over the screen on waking.
+
 ## 1.2.0
 
 Released 2026-12-05 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)

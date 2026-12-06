@@ -1159,11 +1159,35 @@ bool RecordRun(const std::wstring &id, Run run) {
     SYSTEMTIME st;
     GetLocalTime(&st);
     run.when = Format(L"%04u-%02u-%02uT%02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    run.failures = std::clamp(run.failures, 0, 3);
+    run.failures = std::clamp(run.failures, 0, kMaxFailures);
     run.what = Line(run.what, 240);
     runs[id] = std::move(run);
     const std::string text = ToUtf8(SerializeRuns(runs));
     return secure::WriteBytes(RunsPath(), text.data(), text.size()) == ERROR_SUCCESS;
+}
+
+std::wstring HealthPath() { return paths::DataDir() + L"\\plugin-health.ini"; }
+
+std::string SerializeHealth(const Health &h) {
+    return ToUtf8(h.id + L"=" + h.version + L"," + std::to_wstring(std::clamp(h.failures, 0, kMaxFailures)) + L"\n");
+}
+
+bool ParseHealth(std::string_view utf8, Health *out) {
+    const std::wstring text = FromUtf8(utf8);
+    const std::wstring_view line = Trim(text);
+    const size_t eq = line.find(L'=');
+    if (eq == std::wstring_view::npos) return false;
+    const size_t comma = line.find(L',', eq);
+    if (comma == std::wstring_view::npos) return false;
+    Health h;
+    h.id = std::wstring(line.substr(0, eq));
+    h.version = std::wstring(line.substr(eq + 1, comma - eq - 1));
+    long long n = 0;
+    if (!IsLowerHex(h.id, 16) || !IsVersion(h.version) || !ParseInt(line.substr(comma + 1), &n) || n < 0 || n > kMaxFailures)
+        return false;
+    h.failures = (int)n;
+    *out = std::move(h);
+    return true;
 }
 
 std::wstring StatesDir() { return paths::DataDir() + L"\\plugins"; }

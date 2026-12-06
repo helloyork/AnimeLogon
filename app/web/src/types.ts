@@ -389,9 +389,10 @@ export interface SceneControls {
   addable?: { part: string; label: string; page: ThemePage }[];
 }
 
-// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini): how many
-// locks in a row, and the last one's time (2026-12-03T09:30:00, or empty) and reason, in English.
-// `stopped` at three: it shows only its still picture until it is tried again.
+// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini), or a plugin
+// it no longer starts (plugin-runs.ini): how many locks in a row, and the last one's time
+// (2026-12-03T09:30:00, or empty) and reason, in English. `stopped` at three: it shows only its still
+// picture until it is tried again.
 export interface WallpaperHealth {
   failures: number;
   stopped: boolean;

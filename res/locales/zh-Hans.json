@@ -1409,7 +1409,7 @@
   "settings.plugins.run.refused": "上次未能启动：插件未通过启动前的检查 · {when}",
   "settings.plugins.run.stalled": "上次运行时程序停止输出画面 · {when}",
   "settings.plugins.run.unresponsive": "上次运行时程序在密码界面上停止响应，已被结束 · {when}",
-  "settings.plugins.suspended": "已连续 3 次在锁屏时出错，在安装新版本之前仅显示静止画面 · {when}",
+  "settings.plugins.suspended": "已连续 3 次在锁屏时出错，现在仅显示静止画面 · {when}",
   "settings.plugins.theme": "对应主题：{name}",
   "settings.plugins.update": "从文件更新…",
   "settings.render.fps": "帧率",

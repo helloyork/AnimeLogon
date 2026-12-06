@@ -4153,7 +4153,7 @@ void Host::RemoveFont(const std::wstring &id) {
     SendState();
 }
 
-// A scene or web wallpaper the logon screen stopped after failing there: its failures are forgotten,
+// A scene, web wallpaper or plugin the logon screen stopped after failing there: its failures are forgotten,
 // and the next lock tries it again.
 void Host::RetryWallpaper(const std::wstring &id) {
     if (RefuseWhileBusy() || !IsWallpaperId(id)) return;

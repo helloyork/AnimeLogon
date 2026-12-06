@@ -719,6 +719,19 @@ TEST(PluginRunsRoundTrip) {
     CHECK(some.size() == 1 && some.at(L"00000000c0ffee04").how == L"refused" && some.at(L"00000000c0ffee04").failures == 3);
 }
 
+// The count that keeps a plugin from starting, as the logon screen keeps it between screens.
+TEST(PluginHealthRoundTrip) {
+    plugin::Health h;
+    CHECK(plugin::SerializeHealth({L"0123456789abcdef", L"2.1.0", 3}) == "0123456789abcdef=2.1.0,3\n");
+    CHECK(plugin::ParseHealth("0123456789abcdef=2.1.0,3\n", &h) && h.id == L"0123456789abcdef" && h.version == L"2.1.0" && h.failures == 3);
+    CHECK(plugin::ParseHealth("00000000c0ffee01=1.0,0\r\n", &h) && h.id == L"00000000c0ffee01" && h.failures == 0);
+    for (const char *bad : {"", "0123456789abcdef", "0123456789abcdef=2.1.0", "0123456789abcdef=2.1.0,4", "0123456789abcdef=2.1.0,-1",
+                            "0123456789abcdef=x,1", "default=1.0,1", "0123456789abcdef=2.1.0,"}) {
+        CHECK(!plugin::ParseHealth(bad, &h));
+        CHECK(h.id == L"00000000c0ffee01");
+    }
+}
+
 TEST(PluginEngineValues) {
     plugin::Manifest m;
     std::wstring why;

@@ -350,7 +350,7 @@ struct Run {
     //               Windows' own screen shown
     // refused       it was not started: it is not the plugin that was installed (CheckInstalled)
     std::wstring how;
-    int failures = 0;  // locks in a row it failed, as the logon screen counts them; at 3 it is no longer started
+    int failures = 0;  // locks in a row it failed, as the logon screen counts them; at kMaxFailures it is no longer started
     std::wstring what;
 };
 constexpr size_t kMaxRuns = 64;
@@ -364,6 +364,22 @@ std::map<std::wstring, Run> ReadRuns();
 // plugins whose directory is gone. False when the file cannot be written (an overlay that is not
 // elevated, as in development, cannot).
 bool RecordRun(const std::wstring &id, Run run);
+
+// How many locks in a row the plugin the logon screen shows has failed, which decides whether it is
+// started at all: %ProgramData%\AnimeLogon\plugin-health.ini, one line,
+//   <plugin id>=<version>,<failed locks in a row>
+// written by the overlay. At kMaxFailures the plugin shows only its still, until another version is
+// installed, a screen goes by without it, or the settings app asks for another try: the elevated
+// helper's --retry-wallpaper deletes the file, and the overlay reads it again before every screen.
+constexpr int kMaxFailures = 3;
+struct Health {
+    std::wstring id, version;
+    int failures = 0;
+};
+std::wstring HealthPath();
+std::string SerializeHealth(const Health &health);
+// False, and `out` as it was, for anything that does not read as above.
+bool ParseHealth(std::string_view utf8, Health *out);
 
 // --- what the logon screen keeps for a plugin, per theme ---------------------------------------
 

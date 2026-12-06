@@ -254,18 +254,20 @@ const when = (iso: string) => iso.replace('T', ' ').slice(0, 16);
 
 // What the list says of how a plugin's program last ran on the logon screen, and the detail the log
 // gave when it did not end as it should. Turned off, it says that instead: nothing of it runs then.
-function runLine(p: PluginEntry): { text: string; bad: boolean; detail?: string } {
+// `stopped` once it failed three times in a row: it is not started again until it is tried again.
+function runLine(p: PluginEntry): { text: string; bad: boolean; detail?: string; stopped?: boolean } {
   if (p.disabled) return { text: t('settings.plugins.disabled'), bad: false };
   const r = p.run;
   if (!r) return { text: t('settings.plugins.run.none'), bad: false };
-  if (r.failures >= 3) return { text: t('settings.plugins.suspended', { when: when(r.when) }), bad: true, detail: r.what || undefined };
+  if (r.failures >= 3) return { text: t('settings.plugins.suspended', { when: when(r.when) }), bad: true, detail: r.what || undefined, stopped: true };
   const bad = r.how !== 'ended';
   return { text: t(`settings.plugins.run.${r.how}` as Key, { when: when(r.when) }), bad, detail: bad && r.what ? r.what : undefined };
 }
 
 // The installed plugins: what each says of itself -- its name, version and author, none of it
 // verified --, its size, when it was installed, the theme bound to it and how its program last ran
-// on the logon screen. Its switch keeps its program from running; its menu opens its log, updates it
+// on the logon screen, with a way to have it tried again once that stopped it (--retry-wallpaper). Its
+// switch keeps its program from running; its menu opens its log, updates it
 // from a newer file (with the warning again) and uninstalls it. Installing one is the row after them.
 function Plugins() {
   const s = useStore();
@@ -286,6 +288,7 @@ function Plugins() {
               {run.detail && <div className="t-cap detail selectable">{run.detail}</div>}
             </div>
             <div className="ctl">
+              {run.stopped && <Button size="sm" shield disabled={!!s.busy} onClick={() => send('retryWallpaper', { id: p.id })}>{t('inspector.health.retry')}</Button>}
               <Switch label={t('settings.plugins.enabled', { name: p.name })} checked={!p.disabled} onChange={v => global('plugin.' + p.id, v)} />
               <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
                 <MenuTrigger disableButtonEnhancement>

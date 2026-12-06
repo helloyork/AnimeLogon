@@ -103,6 +103,8 @@ constexpr ULONGLONG kPlanCheckMs = 2000;
 constexpr ULONGLONG kSessionReadMs = 500;
 // How often the frame loop reads whether the machine runs on its battery, for `keep_display_on`.
 constexpr ULONGLONG kPowerReadMs = 500;
+// How often the frame loop looks at which desktop is in front, while a plugin's engine runs.
+constexpr ULONGLONG kGlassCheckMs = 100;
 // How long the windows stay hidden waiting for the first frame. Until they show, Windows'
 // own background -- that same frame -- is what is on the screen.
 constexpr ULONGLONG kFirstFrameWaitMs = 1500;
@@ -1869,7 +1871,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         bool ready = true, changed = false;
         scenes.Tick({},true,(float)(1/refresh),animelogon::kFpsDisplay);
-        plugins.Tick(true);
+        plugins.Tick(true, true);
         webs.Tick(true, animelogon::kFpsDisplay);
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
         if (ready || GetTickCount64() >= until) {
@@ -2064,6 +2066,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     std::wstring componentRates;  // what the components keep to (ComponentLayer::DescribeRates), logged as it changes
     ULONGLONG lastExitCheck = 0;
     ULONGLONG lastKeepTop = 0;
+    // Whether the logon desktop is the one in front, which a plugin's engine draws for (plugins.h).
+    ULONGLONG glassAt = 0;
+    bool onGlass = true;
     // How the wake transition went, for the log: the frames drawn, how many of them moved it on,
     // and the longest wait between two of them.
     int wakeFrames = 0, wakeSteps = 0;
@@ -2142,6 +2147,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             }
         }
         const bool draw = g_overlay.displayOn || g_overlay.woke;
+        if (plugins.EnginePid() && now - glassAt >= kGlassCheckMs) {
+            glassAt = now;
+            onGlass = screen::InputDesktopIsSecure();
+        }
         bool lit = false;
         if (draw != wasOn) {
             wasOn = draw;
@@ -2410,7 +2419,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // sound is AnimeLogon's, never another program's.
             audio.SetOwnProcess(plugins.EnginePid());
             plugins.SetSoundLevel(audio.EngineLevel(), audio.EngineVoiceLevel());
-            fresh = plugins.Tick(g_overlay.displayOn) || fresh;
+            fresh = plugins.Tick(g_overlay.displayOn, onGlass) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }
             if (entranceHeld && (!plugins.FirstFrameDue() || shownAt - entranceStart >= Plugins::kEntranceWaitMs / 1000.0)) {
@@ -2473,7 +2482,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         if (!draw) {
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
-            plugins.Tick(false);
+            plugins.Tick(false, onGlass);
             webs.Tick(false, animelogon::kFpsDisplay);
         }
 

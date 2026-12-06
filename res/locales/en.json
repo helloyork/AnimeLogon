@@ -1409,7 +1409,7 @@
   "settings.plugins.run.refused": "Last run: not started, as the plug-in didn't pass the check before starting · {when}",
   "settings.plugins.run.stalled": "Last run: the program stopped drawing · {when}",
   "settings.plugins.run.unresponsive": "Last run: the program stopped responding on the password screen and was ended · {when}",
-  "settings.plugins.suspended": "Failed on the lock screen 3 times in a row; only the still picture is shown until a newer version is installed · {when}",
+  "settings.plugins.suspended": "Failed on the lock screen 3 times in a row, so only the still picture is shown · {when}",
   "settings.plugins.theme": "Theme: {name}",
   "settings.plugins.update": "Update from file…",
   "settings.render.fps": "Frame rate",

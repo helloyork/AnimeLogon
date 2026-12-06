@@ -18,8 +18,8 @@ raises the contract number.
 
 The engine is not started at all while the plugin is turned off in the settings app, while the
 frame rate setting for the power state is **Still picture only**, or after it failed on three lock
-screens in a row (until another version is installed or its theme stops being shown). Its theme then
-shows the still picture.
+screens in a row (until the person chooses **Try again** in the settings app, another version is
+installed or its theme stops being shown). Its theme then shows the still picture.
 
 At most one engine runs on a lock screen: the plugin of the primary display's theme, else the first
 display's. Displays that show the same plugin show its frames; a display with another plugin shows
@@ -151,9 +151,16 @@ A run fails when the engine leaves before it took over (whatever the exit code) 
 a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
 its heartbeat on the password screen. Before the wake, the lock screen then shows the still for the
 rest of that screen; on the password screen, Windows' own sign-in shows. Either way the screen counts
-as failed, and three failed screens in a row and the engine is not started again until another
-version is installed. A first frame that does not come within 60 seconds ends the engine too, but is not
-counted. How each run ended is shown in the settings app's list of plugins.
+as failed, and three failed screens in a row and the engine is not started again until the person
+chooses **Try again** in the settings app or another version is installed. A first frame that does not
+come within 60 seconds ends the engine too, but is not counted. How each run ended is shown in the
+settings app's list of plugins.
+
+Before the wake, 5 seconds without a new frame count as having stopped giving frames, and you have 3
+seconds from the wake to take over (2 and 1.5 up to AnimeLogon 1.2.0). Time in which nobody can see the
+logon screen's desktop is left out, and you need draw nothing in it: while the display is off and, from
+the version after 1.2.0, while another desktop is in front, as when Windows' own lock screen has not been
+turned off and covers the logon screen until somebody dismisses it.
 
 Exit codes:
 
