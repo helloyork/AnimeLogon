@@ -70,7 +70,8 @@ void Plugins::TakeStill() {
             ALOG(L"plugin: the sign-in background %s, %llu ms after the still came", baked ? L"is baked from it" : L"was already it",
                  GetTickCount64() - t0);
         }
-        DeleteFileW(out.c_str());
+        // The file stays: the engine may have renamed a newer still over it meanwhile, which the next
+        // sequence brings. Begin deletes what is left of it before the next screen.
         if (SUCCEEDED(co)) CoUninitialize();
         stillBusy_ = false;
     });
