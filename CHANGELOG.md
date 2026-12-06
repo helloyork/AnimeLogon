@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.2.0
+
+Released 2026-12-06 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)
+
 ### Fixed
 
 - On the 1.1.0 lock screen, the audio spectrum and ring spectrum did not move with the sound. They do again.
@@ -50,6 +54,22 @@ Changes merged into the develop branch for the next release.
 - Checking a component reports every problem at once, with its column. `parser shot` waits for the first request of each `<fetch>` before taking the picture.
 - alc is installed with a PowerShell script (`irm … /install.ps1 | iex`) and updated with `alc update`, from GitHub or a mirror (`--mirror`, `ALC_MIRROR`). It is no longer published to npm. Each stable alc release carries a VS Code extension. `alc doctor` is now `alc info`.
 - A panel's `rotate` turns it about the point of its box its anchor holds (the middle of its top edge for `anchor="top"`), not the middle of its box, so it stays in place as its content grows or shrinks. A centered panel turns as before.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.1 or 1.0. Your themes, wallpapers and settings are kept. If you are upgrading from 1.0, also read the upgrade notes of 1.1.0 below.
+2. **A rotated component that is not centered moves**: It now turns about the point that holds it in place, so after the upgrade it sits a little away from where it was, the further the more it is turned (by about its own height when turned upside down). Move or rotate it once on the theme page to place it again.
+3. **Plug-in sound follows Settings › Sound**: **Play sound** is off by default. A plug-in that reads AnimeLogon's sound settings, such as Shittim Logon plug-in 2.1, is silent on the lock screen while it is off. If a plug-in theme has no sound after you update the plug-in, turn on **Settings › Sound › Play sound**. Earlier plug-in packages play as before.
+4. **Themes and plug-ins made for 1.2 may not install in 1.1**: 1.1 refuses a theme with more than one background music file, and a plug-in that uses the new plug-in features, Shittim Logon plug-in 2.1 among them. When you share a theme, ask the other person to upgrade to 1.2.
+
+### Known issues
+
+- The programs are not code-signed. If Windows shows "Windows protected your PC", select **More info › Run anyway**.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper or a theme with many components may fall short of the frame rate set; try a 1080p video or fewer components.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.1.0
 
