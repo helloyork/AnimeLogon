@@ -613,7 +613,7 @@
   "inspector.music.shuffle": "隨機播放",
   "inspector.music.choose": "選擇音訊檔案…",
   "inspector.music.empty": "未設定背景音樂。新增音訊檔案後，將在鎖定畫面播放。",
-  "inspector.music.plugin": "此主題的音樂由外掛程式播放，無法另外新增背景音樂。如外掛程式允許更換音樂，請在外掛程式自己的設定中選擇。",
+  "inspector.music.plugin": "此主題的音樂由外掛程式播放，無法另外新增背景音樂。如外掛程式允許更換音樂，請在上方的「桌布」中選擇。",
   "inspector.music.reset": "還原主題預設背景音樂",
   "inspector.label": "調整",
   "inspector.layout": "版面配置",
