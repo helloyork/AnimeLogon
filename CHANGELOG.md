@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Fixed
+
+- The page of a plug-in's theme says when the plug-in's sound will not play because **Play sound** is turned off in Settings, with a button that opens the setting, as other themes' pages do for their background music. It shows on the theme's page and beside the plug-in's own sound settings, as soon as one of its sounds is turned on.
+
 ## 1.2.0
 
 Released 2026-12-05 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.0)

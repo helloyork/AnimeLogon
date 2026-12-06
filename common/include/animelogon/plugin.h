@@ -235,6 +235,10 @@ std::wstring ValueOf(const Manifest &manifest, const std::map<std::wstring, std:
 // Whether a setting is offered with these values: it has no `when`, or its `when` holds ("$id":
 // that toggle is on) and the setting it names is offered itself.
 bool Shown(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Setting &setting);
+// Whether a setting tells that the plugin plays sound while it is offered: an audio file, or a volume,
+// which is a number whose id is "volume" or ends in "-volume". The theme page says beside it when
+// AnimeLogon's sound is switched off, which silences the plugin too (pluginipc.h Command::soundLevel).
+bool IsSound(const Setting &setting);
 // A setting's label and detail, its group's label and an option's label in `language` (an i18n.h
 // tag), from their <tr>, else as written.
 Text TextOf(const Setting &setting, std::wstring_view language);

@@ -2241,6 +2241,7 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
             w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
             if (setting.menu) w.Member(L"menu", true);
+            if (plugin::IsSound(setting)) w.Member(L"sound", true);
             if (!setting.file.empty()) w.Member(L"files", true);
             // Its picture, which the page asks the window for (host.cpp plugin-image/).
             if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);

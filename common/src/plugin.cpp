@@ -891,6 +891,14 @@ bool Shown(const Manifest &m, const std::map<std::wstring, std::wstring> &theme,
     return true;
 }
 
+bool IsSound(const Setting &s) {
+    if (s.file == L"audio") return true;
+    if (s.base.kind != skin::SettingKind::Number) return false;
+    constexpr std::wstring_view kVolume = L"volume", kEnd = L"-volume";
+    const std::wstring_view id = s.base.id;
+    return id == kVolume || (id.size() > kEnd.size() && id.substr(id.size() - kEnd.size()) == kEnd);
+}
+
 Text TextOf(const Setting &s, std::wstring_view language) {
     Text t{s.base.label, s.base.detail};
     const auto it = s.texts.find(std::wstring(language));

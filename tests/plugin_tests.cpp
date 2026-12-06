@@ -856,6 +856,16 @@ TEST(PluginSettingsAsTheThemePageShowsThem) {
     CHECK(!plugin::Shown(m, {}, *volume) && plugin::Shown(m, {{L"voice", L"on"}}, *volume));
     CHECK(plugin::Shown(m, {}, *music) && !plugin::Shown(m, {{L"voice", L"on"}}, *music));
     CHECK(!plugin::Shown(m, {{L"voice", L"on"}}, *font) && plugin::Shown(m, {{L"voice", L"on"}, {L"lang", L"en"}}, *font));
+    // What tells that the plugin plays sound: a volume by its id, and an audio file, not a font.
+    CHECK(plugin::IsSound(*volume) && plugin::IsSound(*music));
+    CHECK(!plugin::IsSound(*voice) && !plugin::IsSound(*lang) && !plugin::IsSound(*font) && !plugin::IsSound(*a));
+    plugin::Setting named = *volume;
+    named.base.id = L"voice-volume";
+    CHECK(plugin::IsSound(named));
+    for (const wchar_t *id : {L"volumes", L"volume-step", L"-volume", L"myvolume", L"scale"}) {
+        named.base.id = id;
+        CHECK(!plugin::IsSound(named));
+    }
     // Texts in a language from their <tr>, else as written.
     CHECK(plugin::TextOf(*a, L"en").label == L"Room A" && plugin::TextOf(*a, L"ja").label == L"A");
     CHECK(plugin::TextOf(*voice, L"en").label == L"Voice" && plugin::TextOf(*voice, L"en").detail == L"Greetings and replies");
