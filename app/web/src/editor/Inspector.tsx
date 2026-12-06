@@ -653,7 +653,8 @@ function Overview() {
         </div>
       </Section>
       <Section value="music" title={tr('inspector.music')} sections={sections}>
-        <MusicView m={t.music} web={!!scene?.web} />
+        {/* The logon screen plays no background music with a plugin, which plays its own sound (overlay/src/plan.cpp). */}
+        {t.plugin ? <p className="inote">{tr('inspector.music.plugin')}</p> : <MusicView m={t.music} web={!!scene?.web} />}
       </Section>
       <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
         <GreetingView g={t.greeting} />

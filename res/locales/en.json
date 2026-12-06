@@ -613,6 +613,7 @@
   "inspector.music.shuffle": "Plays in random order",
   "inspector.music.choose": "Choose audio file…",
   "inspector.music.empty": "No background music is set. Add audio files to play them on the lock screen.",
+  "inspector.music.plugin": "With this theme, the plug-in plays the music, and no background music can be added. If the plug-in lets you choose its music, do so in the plug-in's own settings.",
   "inspector.music.reset": "Use the theme's own background music",
   "inspector.label": "Adjustments",
   "inspector.layout": "Layout",

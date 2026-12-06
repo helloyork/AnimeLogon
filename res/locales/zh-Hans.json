@@ -613,6 +613,7 @@
   "inspector.music.shuffle": "随机播放",
   "inspector.music.choose": "选择音频文件…",
   "inspector.music.empty": "未设置背景音乐。添加音频文件后，将在锁屏界面播放。",
+  "inspector.music.plugin": "此主题的音乐由插件播放，不能另外添加背景音乐。如插件允许更换音乐，请在插件自己的设置中选择。",
   "inspector.music.reset": "恢复主题默认背景音乐",
   "inspector.label": "调整",
   "inspector.layout": "排版",

@@ -613,6 +613,7 @@
   "inspector.music.shuffle": "ランダムに再生",
   "inspector.music.choose": "オーディオ ファイルを選択…",
   "inspector.music.empty": "BGM が設定されていません。オーディオ ファイルを追加すると、ロック画面で再生されます。",
+  "inspector.music.plugin": "このテーマの音楽はプラグインが再生するため、BGM を別に追加することはできません。プラグインで音楽を変更できる場合は、プラグイン自身の設定で選択してください。",
   "inspector.music.reset": "テーマの既定の BGM に戻す",
   "inspector.label": "調整",
   "inspector.layout": "レイアウト",
