@@ -1144,6 +1144,7 @@
   "notice.sound_off.greeting_source": "The greeting will not play because Greeting is turned off in Settings.",
   "notice.sound_off.music": "The background music will not play because Play sound is turned off in Settings.",
   "notice.sound_off.music_source": "The background music will not play because Background music is turned off in Settings.",
+  "notice.sound_off.plugin": "The plug-in's sound will not play because Play sound is turned off in Settings.",
   "notice.sound_off.go": "Open Settings",
   "msg.imported_many": "Imported {n} themes",
   "msg.imported_wallpaper": "Imported the wallpaper “{name}”",

@@ -278,6 +278,7 @@ export interface Setting {
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
   menu?: boolean;     // a plugin's: its group is a page of its own, opened from a row
+  sound?: boolean;    // a plugin's: while it is shown, the plugin plays sound (plugin.h IsSound)
   // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
   // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
   // shows under while the option `whileOption` is chosen, and the setting whose value it takes until

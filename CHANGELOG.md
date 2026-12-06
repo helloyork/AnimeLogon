@@ -19,6 +19,7 @@ Changes merged into the develop branch for the next release.
 - When Windows' own lock screen came up in front of AnimeLogon's, a plug-in waiting behind it was taken for one that had stopped drawing, and after three such locks only its still picture was shown. It now carries on once Windows' lock screen is dismissed.
 - The page of a plug-in's theme no longer offers background music, which never played there: the plug-in plays the music, and the page says so.
 - A plug-in on a slow graphics card has more time before it counts as failed: 5 seconds instead of 2 without a new frame, and 3 seconds instead of 1.5 to take over the screen on waking.
+- The page of a plug-in's theme says when the plug-in's sound will not play because **Play sound** is turned off in Settings, with a button that opens the setting, as other themes' pages do for their background music. It shows on the theme's page and beside the plug-in's own sound settings, as soon as one of its sounds is turned on.
 
 ## 1.2.0
 

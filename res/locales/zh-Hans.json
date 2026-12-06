@@ -1144,6 +1144,7 @@
   "notice.sound_off.greeting_source": "「问候声音」已关闭，问候不会播放。",
   "notice.sound_off.music": "「播放声音」已关闭，背景音乐不会播放。",
   "notice.sound_off.music_source": "「背景音乐」已关闭，背景音乐不会播放。",
+  "notice.sound_off.plugin": "「播放声音」已关闭，插件的声音不会播放。",
   "notice.sound_off.go": "打开设置",
   "msg.imported_many": "已导入 {n} 个主题",
   "msg.imported_wallpaper": "已导入壁纸「{name}」",

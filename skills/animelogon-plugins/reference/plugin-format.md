@@ -154,6 +154,11 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
   under the SHA-256 of their bytes, and gives the engine the full path of that file. The engine
   only ever reads AnimeLogon's copy, never the person's file. With nothing chosen, or a file that is
   gone, nothing is given and the plugin uses its own.
+- Give each of your sounds a volume: a `<number>` whose `id` is `volume` or ends in `-volume`, shown
+  (`when`) only while that sound is on. AnimeLogon's **Play sound** is off until the person turns it
+  on, and your sound is silent until then ([engine.md](engine.md), `soundLevel`). While it is off
+  and a volume or an audio file setting is shown, the theme page says that the plugin's sound will not
+  play and offers the way to the setting.
 
 ## Parts
 
