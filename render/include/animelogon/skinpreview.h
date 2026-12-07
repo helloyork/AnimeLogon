@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/previewdevice.h"
 #include "animelogon/skinview.h"
 
 namespace animelogon {
@@ -70,8 +71,7 @@ private:
                 Picture *out, std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
                 const spectrum::Frame *audio);
 
-    Microsoft::WRL::ComPtr<ID3D11Device> device_;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    std::shared_ptr<PreviewDevice> shared_;
     SkinView view_;
     bool failed_ = false;
     double motion_ = 0.0, shown_ = 0.0;
@@ -114,6 +114,9 @@ public:
     // `out` is the whole frame. False when nothing can be drawn (or nothing has been shown).
     bool Draw(const data::Snapshot &data, const spectrum::Frame &audio, UINT width, UINT height, Picture *out, RECT *where,
               bool *same = nullptr, RECT *patch = nullptr);
+    // What it draws on can no longer be used (PreviewDevice::Stale): it draws nothing more, and another is to
+    // be shown what it showed.
+    bool Stale() const { return shared_ && shared_->Stale(); }
     // Whether it was moving on its own when last drawn -- an animation, a transition, words scrolling,
     // a spectrum's bands -- at a rate that lets it move: worth drawing again a step of that rate later.
     bool Moving() const { return moving_; }
@@ -126,8 +129,7 @@ private:
     // The time its motion is drawn at: the performance counter, in whole steps of the rate.
     double Clock() const;
 
-    Microsoft::WRL::ComPtr<ID3D11Device> device_;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    std::shared_ptr<PreviewDevice> shared_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> target_;
     // The target's size again, which each frame's part is read back through: kept, not made per frame.
     Microsoft::WRL::ComPtr<ID3D11Texture2D> staging_;

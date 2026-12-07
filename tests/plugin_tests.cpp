@@ -719,6 +719,19 @@ TEST(PluginRunsRoundTrip) {
     CHECK(some.size() == 1 && some.at(L"00000000c0ffee04").how == L"refused" && some.at(L"00000000c0ffee04").failures == 3);
 }
 
+// The count that keeps a plugin from starting, as the logon screen keeps it between screens.
+TEST(PluginHealthRoundTrip) {
+    plugin::Health h;
+    CHECK(plugin::SerializeHealth({L"0123456789abcdef", L"2.1.0", 3}) == "0123456789abcdef=2.1.0,3\n");
+    CHECK(plugin::ParseHealth("0123456789abcdef=2.1.0,3\n", &h) && h.id == L"0123456789abcdef" && h.version == L"2.1.0" && h.failures == 3);
+    CHECK(plugin::ParseHealth("00000000c0ffee01=1.0,0\r\n", &h) && h.id == L"00000000c0ffee01" && h.failures == 0);
+    for (const char *bad : {"", "0123456789abcdef", "0123456789abcdef=2.1.0", "0123456789abcdef=2.1.0,4", "0123456789abcdef=2.1.0,-1",
+                            "0123456789abcdef=x,1", "default=1.0,1", "0123456789abcdef=2.1.0,"}) {
+        CHECK(!plugin::ParseHealth(bad, &h));
+        CHECK(h.id == L"00000000c0ffee01");
+    }
+}
+
 TEST(PluginEngineValues) {
     plugin::Manifest m;
     std::wstring why;
@@ -856,6 +869,16 @@ TEST(PluginSettingsAsTheThemePageShowsThem) {
     CHECK(!plugin::Shown(m, {}, *volume) && plugin::Shown(m, {{L"voice", L"on"}}, *volume));
     CHECK(plugin::Shown(m, {}, *music) && !plugin::Shown(m, {{L"voice", L"on"}}, *music));
     CHECK(!plugin::Shown(m, {{L"voice", L"on"}}, *font) && plugin::Shown(m, {{L"voice", L"on"}, {L"lang", L"en"}}, *font));
+    // What tells that the plugin plays sound: a volume by its id, and an audio file, not a font.
+    CHECK(plugin::IsSound(*volume) && plugin::IsSound(*music));
+    CHECK(!plugin::IsSound(*voice) && !plugin::IsSound(*lang) && !plugin::IsSound(*font) && !plugin::IsSound(*a));
+    plugin::Setting named = *volume;
+    named.base.id = L"voice-volume";
+    CHECK(plugin::IsSound(named));
+    for (const wchar_t *id : {L"volumes", L"volume-step", L"-volume", L"myvolume", L"scale"}) {
+        named.base.id = id;
+        CHECK(!plugin::IsSound(named));
+    }
     // Texts in a language from their <tr>, else as written.
     CHECK(plugin::TextOf(*a, L"en").label == L"Room A" && plugin::TextOf(*a, L"ja").label == L"A");
     CHECK(plugin::TextOf(*voice, L"en").label == L"Voice" && plugin::TextOf(*voice, L"en").detail == L"Greetings and replies");

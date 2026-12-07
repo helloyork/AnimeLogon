@@ -584,17 +584,10 @@ private:
     // A Direct3D device to draw on, and the picture's texture: on the graphics card the lock screen
     // draws on (gpu.h), else Windows' default, else WARP's.
     bool Device() {
-        if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
-            D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                              D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr, context_.ReleaseAndGetAddressOf());
-        for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
-            if (device_ || SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                                       D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
-                                                       context_.ReleaseAndGetAddressOf())))
-                break;
         ComPtr<IDXGIDevice> dxgi;
         const D2D1_FACTORY_OPTIONS options{};
-        if (!device_ || FAILED(device_.As(&dxgi)) ||
+        if (FAILED(animelogon::gpu::DeviceForThisPerson(true, device_.ReleaseAndGetAddressOf(), context_.ReleaseAndGetAddressOf())) ||
+            FAILED(device_.As(&dxgi)) ||
             FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
                                      reinterpret_cast<void **>(factory_.GetAddressOf()))) ||
             FAILED(factory_->CreateDevice(dxgi.Get(), &d2d_)))

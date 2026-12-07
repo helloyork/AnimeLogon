@@ -1048,12 +1048,12 @@ export function Canvas() {
                   own, placed where it is in the frame. */}
               {scene && pv.width > 0 && (
                 <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
-                  <SceneFrames theme={t.id} width={pv.width} height={pv.height} moving={motion() && !scene.static} front={characters}
+                  <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !scene.static} front={characters}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} still={!signIn}
                     query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : undefined}
                     onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
-                    onBounds={rects => sceneBounds(rects as Bound[])} />
+                    onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}

@@ -251,6 +251,7 @@ function SceneMenuView({ first }: { first: string }) {
         <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
       </div>
       <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <PluginSoundOff settings={menu.settings} />
         <div className="props">{wallpaperFields(menu.settings, false)}</div>
       </Section>
       <div className="ifoot">
@@ -293,6 +294,15 @@ function SoundOff({ text, what }: { text: string; what: 'sound' | 'video-sound' 
       <Button size="sm" onClick={() => showSoundSettings(what)}>{tr('notice.sound_off.go')}</Button>
     </div>
   );
+}
+
+// The same of a plugin, whose own sound plays only while AnimeLogon's does: over its settings on the
+// theme's page, and on the page of its own that has the sound's, from the moment one of them turns
+// sound on. The background music's switch is not the plugin's.
+function PluginSoundOff({ settings }: { settings: Setting[] }) {
+  const s = useStore();
+  if (s.lib!.settings.audio.enabled || !settings.some(st => st.sound && st.shown !== false)) return null;
+  return <SoundOff what="sound" text={tr('notice.sound_off.plugin')} />;
 }
 
 const seconds = (n: number) => (n > 0 ? tr('inspector.greeting.seconds', { n: n.toFixed(1) }) : '');
@@ -535,7 +545,7 @@ function StillField({ chosen }: { chosen: boolean }) {
   );
 }
 
-// A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
+// A scene, web wallpaper or plugin the logon screen stopped after it failed there: whether that was the last
 // lock or three in a row, when and why; once it shows only its still picture, a way to have the next
 // lock try it again (the administrator's prompt, --retry-wallpaper).
 function HealthNote({ id, health }: { id: string; health: WallpaperHealth }) {
@@ -578,6 +588,7 @@ function Overview() {
           {!t.plugin && <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>}
         </div>
         {wp.health && <HealthNote id={wp.ref} health={wp.health} />}
+        {scene?.plugin && <PluginSoundOff settings={scene.settings} />}
         {wp.kind !== 'none' && (
           <div className="props">
             {(wp.kind === 'video' || wp.kind === 'image') && (
@@ -653,7 +664,8 @@ function Overview() {
         </div>
       </Section>
       <Section value="music" title={tr('inspector.music')} sections={sections}>
-        <MusicView m={t.music} web={!!scene?.web} />
+        {/* The logon screen plays no background music with a plugin, which plays its own sound (overlay/src/plan.cpp). */}
+        {t.plugin ? <p className="inote">{tr('inspector.music.plugin')}</p> : <MusicView m={t.music} web={!!scene?.web} />}
       </Section>
       <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
         <GreetingView g={t.greeting} />

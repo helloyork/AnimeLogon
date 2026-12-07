@@ -2181,14 +2181,25 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
-    // A scene or web wallpaper the logon screen stopped after it failed there: how many locks in a row,
-    // the last one's time and reason. At wallhealth::kMaxFailures it shows only its still picture
-    // until it is tried again (--retry-wallpaper) or another wallpaper takes its place.
+    // A wallpaper the logon screen stopped after it failed there: how many locks in a row, the last
+    // one's time and reason. A scene's or web wallpaper's; at wallhealth::kMaxFailures it shows only its
+    // still picture until it is tried again (--retry-wallpaper) or another wallpaper takes its place.
     if (wp && (wp->kind == WallpaperKind::Web || wp->kind == WallpaperKind::Scene)) {
         const std::map<std::wstring, wallhealth::Entry> health = stores_.WallpaperHealth();
         if (const auto it = health.find(wp->id); it != health.end() && it->second.failures > 0) {
             w.Key(L"health").BeginObject().Member(L"failures", it->second.failures).Member(L"stopped", it->second.failures >= wallhealth::kMaxFailures);
             w.Member(L"when", it->second.when).Member(L"why", it->second.why).EndObject();
+        }
+    }
+    // A plugin's, once its program is no longer started; what it did before that is in the settings
+    // page's list of plugins. Turned off there, nothing is waiting for another try.
+    if (wp && wp->kind == WallpaperKind::Plugin &&
+        std::find(set_.disabledPlugins.begin(), set_.disabledPlugins.end(), wp->id) == set_.disabledPlugins.end()) {
+        const std::map<std::wstring, plugin::Run> runs = stores_.PluginRuns();
+        if (const auto it = runs.find(wp->id);
+            it != runs.end() && it->second.version == wp->pluginVersion && it->second.failures >= plugin::kMaxFailures) {
+            w.Key(L"health").BeginObject().Member(L"failures", it->second.failures).Member(L"stopped", true);
+            w.Member(L"when", it->second.when).Member(L"why", it->second.what).EndObject();
         }
     }
     // Its own size in pixels, which the page places it by (the focal point's marker).
@@ -2241,6 +2252,7 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
             w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
             if (setting.menu) w.Member(L"menu", true);
+            if (plugin::IsSound(setting)) w.Member(L"sound", true);
             if (!setting.file.empty()) w.Member(L"files", true);
             // Its picture, which the page asks the window for (host.cpp plugin-image/).
             if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);

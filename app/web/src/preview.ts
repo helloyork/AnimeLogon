@@ -17,6 +17,11 @@ export const pv = {
   seq: 0,           // numbers what the page asked for, so it can tell which answer is whose
   width: 0,         // its size in device pixels
   height: 0,
+  // The size of the newest picture that was not reduced for a live edit: the one the stage has a scene's,
+  // a plugin's or a web page's frames drawn at. The program that draws them is started for one size, and
+  // loads its whole wallpaper first: at the reduced size it would be started when a setting begins to be
+  // dragged, and again once it is let go.
+  frame: { width: 0, height: 0 },
   bounds: [] as Bound[],
   screens: [] as ScreenRect[],
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
@@ -44,9 +49,14 @@ export function subscribePreview(f: () => void) {
 }
 const notify = () => listeners.forEach(f => f());
 
+const scaled = (rects: Bound[], k: number) =>
+  k === 1 ? rects : rects.map(b => ({ ...b, left: b.left * k, top: b.top * k, right: b.right * k, bottom: b.bottom * k }));
+
 // Where a scene's or a plugin's frame says its parts are (media.tsx SceneFrames onBounds), in place of
-// the wallpaper's marks there were: the stage and the panel beside it hear of it as of any preview.
-export function sceneBounds(rects: Bound[]) {
+// the wallpaper's marks there were: the stage and the panel beside it hear of it as of any preview. They
+// come in pixels of a frame `width` wide, and are kept in the picture's, as the others are.
+export function sceneBounds(frames: Bound[], width: number) {
+  const rects = scaled(frames, width > 0 && pv.width > 0 ? pv.width / width : 1);
   const before = pv.bounds.filter(b => b.instance === 'wallpaper');
   if (JSON.stringify(before) === JSON.stringify(rects)) return;
   pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper').concat(rects);
@@ -74,16 +84,17 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, bounds: [], screens: [], layer: false, moving: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, moving: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[] }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[] }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
-  // its next frame replaces them, unless the picture brings some of its own.
+  // its next frame replaces them, unless the picture brings some of its own; in this picture's pixels.
   const own = m.bounds || [];
-  const kept = own.some(b => b.instance === 'wallpaper') ? [] : pv.bounds.filter(b => b.instance === 'wallpaper');
+  const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
+  if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
   Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, moving: m.moving || [], waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });

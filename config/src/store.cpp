@@ -1359,30 +1359,66 @@ int SetFeedLock(const Target &t, bool locked) {
     return commit::kOk;
 }
 
+namespace {
+
+// One of the files the logon screen counts failures in, named `what` in the log, with whatever `forget`
+// takes out of its text: kOk when there was nothing to forget, or it is gone now (`*forgot`). `forget`
+// returns false when there is nothing; a text it leaves empty deletes the file.
+int ForgetIn(const Target &t, const std::wstring &path, const wchar_t *what, const std::function<bool(std::string *)> &forget,
+             bool *forgot) {
+    const std::wstring file = In(t, path);
+    if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) return commit::kOk;
+    const std::wstring says = std::wstring(L"retry: ") + what;
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!t.Trusted(file, &why)) return Refused(says.c_str(), why);
+    if (!secure::ReadFileBytes(file, &bytes, 64 * 1024)) return Refused(says.c_str(), L"it could not be read");
+    std::string text((const char *)bytes.data(), bytes.size());
+    if (!forget(&text)) return commit::kOk;
+    DWORD e = ERROR_SUCCESS;
+    if (!text.empty()) e = t.WriteBytes(file, text.data(), text.size());
+    else if (!DeleteFileW(file.c_str())) e = GetLastError();
+    if (e != ERROR_SUCCESS) {
+        ALOG(L"%s could not be written (%lu)", says.c_str(), e);
+        return commit::kFailed;
+    }
+    *forgot = true;
+    return commit::kOk;
+}
+
+}  // namespace
+
 int RetryWallpaper(const Target &t, const std::wstring &id) {
     if (!IsWallpaperId(id)) return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"retry: data directory", why);
-    const std::wstring file = In(t, wallhealth::Path());
-    if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        ALOG(L"retry: %s has no failures to forget", id.c_str());
-        return commit::kOk;
-    }
-    std::vector<uint8_t> bytes;
-    if (!t.Trusted(file, &why)) return Refused(L"retry: scene-health.ini", why);
-    if (!secure::ReadFileBytes(file, &bytes, 64 * 1024)) return Refused(L"retry: scene-health.ini", L"it could not be read");
-    std::map<std::wstring, wallhealth::Entry> entries = wallhealth::Parse(std::string_view((const char *)bytes.data(), bytes.size()));
-    if (!entries.erase(id)) {
-        ALOG(L"retry: %s has no failures to forget", id.c_str());
-        return commit::kOk;
-    }
-    const std::string text = wallhealth::Serialize(entries);
-    const DWORD e = t.WriteBytes(file, text.data(), text.size());
-    if (e != ERROR_SUCCESS) {
-        ALOG(L"retry: scene-health.ini could not be written (%lu)", e);
-        return commit::kFailed;
-    }
-    ALOG(L"retry: the logon screen will try %s again", id.c_str());
+    bool forgot = false;
+    int code = ForgetIn(t, wallhealth::Path(), L"scene-health.ini", [&](std::string *text) {
+        std::map<std::wstring, wallhealth::Entry> entries = wallhealth::Parse(*text);
+        if (!entries.erase(id)) return false;
+        *text = wallhealth::Serialize(entries);
+        return true;
+    }, &forgot);
+    if (code != commit::kOk) return code;
+    // A plugin's: the count that keeps it from starting first, then the one the settings app shows.
+    code = ForgetIn(t, plugin::HealthPath(), L"plugin-health.ini", [&](std::string *text) {
+        plugin::Health health;
+        if (!plugin::ParseHealth(*text, &health) || health.id != id) return false;
+        text->clear();
+        return true;
+    }, &forgot);
+    if (code != commit::kOk) return code;
+    code = ForgetIn(t, plugin::RunsPath(), L"plugin-runs.ini", [&](std::string *text) {
+        std::map<std::wstring, plugin::Run> runs = plugin::ParseRuns(*text);
+        const auto run = runs.find(id);
+        if (run == runs.end() || !run->second.failures) return false;
+        run->second.failures = 0;
+        *text = ToUtf8(plugin::SerializeRuns(runs));
+        return true;
+    }, &forgot);
+    if (code != commit::kOk) return code;
+    if (forgot) ALOG(L"retry: the logon screen will try %s again", id.c_str());
+    else ALOG(L"retry: %s has no failures to forget", id.c_str());
     return commit::kOk;
 }
 

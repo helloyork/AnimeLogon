@@ -154,6 +154,11 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
   under the SHA-256 of their bytes, and gives the engine the full path of that file. The engine
   only ever reads AnimeLogon's copy, never the person's file. With nothing chosen, or a file that is
   gone, nothing is given and the plugin uses its own.
+- Give each of your sounds a volume: a `<number>` whose `id` is `volume` or ends in `-volume`, shown
+  (`when`) only while that sound is on. AnimeLogon's **Play sound** is off until the person turns it
+  on, and your sound is silent until then ([engine.md](engine.md), `soundLevel`). While it is off
+  and a volume or an audio file setting is shown, the theme page says that the plugin's sound will not
+  play and offers the way to the setting.
 
 ## Parts
 
@@ -300,7 +305,8 @@ components/topbar.alcomp              each component it brings
   still picture with its components, and wakes as any theme does.
 - **Its state:** the list shows the version, author, size, when it was installed, its theme, and
   how its program last ended on the lock screen. **View log** opens what the engine wrote to its
-  log.
+  log. A program that failed three times in a row is no longer started; **Try again**, there and on
+  its theme's page, has the next lock screen start it.
 - **Uninstall:** **Uninstall…** in its menu, which deletes its theme with it, and the components it
   brought to the library that no other theme uses.
 

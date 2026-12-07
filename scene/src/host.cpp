@@ -13,6 +13,7 @@
 #include <mutex>
 #include "animelogon/bitmap.h"
 #include "animelogon/data.h"
+#include "animelogon/gpu.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
@@ -322,9 +323,7 @@ bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, s
     return scenegraph::Unpack(snapshot.data(), snapshot.size(), &files, why) && ReadLottieFiles(files, out, why);
 }
 bool Device(ComPtr<ID3D11Device> *out, std::wstring *why) {
-    D3D_FEATURE_LEVEL level;
-    const HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        nullptr, 0, D3D11_SDK_VERSION, out->ReleaseAndGetAddressOf(), &level, nullptr);
+    const HRESULT hr = gpu::DeviceForThisPerson(false, out->ReleaseAndGetAddressOf());
     return SUCCEEDED(hr) || Fail(why, Format(L"no hardware scene device (0x%08X)", hr));
 }
 bool LoadFiles(const std::wstring &dir, bool trusted, Files *files, scenegraph::Document *document, std::wstring *why) {

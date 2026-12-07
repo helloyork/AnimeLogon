@@ -85,6 +85,9 @@ std::vector<soundyield::Session> Look(IMMDeviceEnumerator *devices, std::map<std
             known = own->emplace(s.id, s.pid && OwnTree(s.pid, parents)).first;
         }
         s.own = known->second;
+        // A WebView2 page's audio process and a plugin's program play sound; this process may also be
+        // listening to the output, for a spectrum, and its meter says nothing then.
+        s.ours = s.own && s.pid && s.pid != GetCurrentProcessId();
         AudioSessionState state = AudioSessionStateInactive;
         ComPtr<IAudioMeterInformation> meter;
         float peak = 0.0f;
@@ -181,8 +184,8 @@ void PreviewYield::Idle() {
     if (!shared_ || GetTickCount64() - wanted_ < kIdleMs) return;
     shared_->stop = true;
     shared_.reset();
-    // Nothing plays: what was heard of the others is forgotten, and the next sound starts at full.
-    rule_ = soundyield::Rule{};
+    // Nothing plays: the next sound starts at full. Programs found to listen stay known.
+    rule_.Restart();
     looksTaken_ = 0;
     duck_ = from_ = to_ = 1.0f;
     fadeMs_ = 0;

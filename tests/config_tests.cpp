@@ -25,6 +25,7 @@
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/sha256.h"
@@ -1261,6 +1262,32 @@ TEST(TheElevatedHelperLetsTheLogonScreenTryAWallpaperAgain) {
     const auto left = wallhealth::Read();
     CHECK(left.size() == 1 && left.count(b) && left.at(b).failures == 1 && left.at(b).why == L"web.exe reached its memory limit");
     CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk && wallhealth::Read().size() == 1);
+    paths::UseSandbox(L"");
+    secure::RemoveTree(scratch);
+}
+
+// The same for a plugin, whose count is plugin-health.ini and is shown from plugin-runs.ini: both forget
+// the one asked for, and nothing of another's.
+TEST(TheElevatedHelperLetsTheLogonScreenTryAPluginAgain) {
+    const std::wstring scratch = ScratchDir(), box = scratch + L"\\box";
+    const std::wstring a = L"7f00000000000001", b = L"7f00000000000002";
+    paths::UseSandbox(box + L"\\");
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    const auto gone = [] { return GetFileAttributesW(plugin::HealthPath().c_str()) == INVALID_FILE_ATTRIBUTES; };
+    std::map<std::wstring, plugin::Run> runs;
+    runs[a] = {L"2.1.0", L"2026-12-06T21:00:23", L"stalled", 3, L"no new frame for 2 s"};
+    runs[b] = {L"1.0", L"2026-12-05T10:00:00", L"handover", 2, L"the engine did not take the screen over within 1500 ms"};
+    CHECK(WriteAll(plugin::HealthPath(), plugin::SerializeHealth({a, L"2.1.0", 3})));
+    CHECK(WriteAll(plugin::RunsPath(), ToUtf8(plugin::SerializeRuns(runs))));
+    // Asked for the other one, the count stays.
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + b) == commit::kOk);
+    CHECK(!gone() && plugin::ReadRuns().at(a).failures == 3 && plugin::ReadRuns().at(b).failures == 0);
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk);
+    const auto left = plugin::ReadRuns();
+    CHECK(gone() && left.size() == 2 && left.at(a).failures == 0);
+    // How it last ended is still told.
+    CHECK(left.at(a).how == L"stalled" && left.at(a).when == L"2026-12-06T21:00:23" && left.at(a).what == L"no new frame for 2 s");
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk && gone());
     paths::UseSandbox(L"");
     secure::RemoveTree(scratch);
 }

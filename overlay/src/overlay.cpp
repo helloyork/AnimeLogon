@@ -77,6 +77,7 @@
 #include "servicecalls.h"
 #include "systemcontrol.h"
 #include "themestep.h"
+#include "trackfollow.h"
 #include "videocap.h"
 #include "wake.h"
 #include "watchdog.h"
@@ -89,6 +90,8 @@ constexpr float kFadeSeconds = 0.5f;
 // How long after the compositor's frame the next picture is drawn: right after one frame
 // leaves nearly a whole frame of slack for the next, which a late wake-up would not.
 constexpr double kAfterComposeSeconds = 0.001;
+// How long after it was last drawn the screen counts as standing still.
+constexpr double kQuietSeconds = 0.15;
 // How often the frame loop turns while the display is off.
 constexpr double kRestingSeconds = 0.25;
 // Exit code telling the launcher to start the next overlay parked (see kDismissedFlag); the
@@ -103,6 +106,8 @@ constexpr ULONGLONG kPlanCheckMs = 2000;
 constexpr ULONGLONG kSessionReadMs = 500;
 // How often the frame loop reads whether the machine runs on its battery, for `keep_display_on`.
 constexpr ULONGLONG kPowerReadMs = 500;
+// How often the frame loop looks at which desktop is in front, while a plugin's engine runs.
+constexpr ULONGLONG kGlassCheckMs = 100;
 // How long the windows stay hidden waiting for the first frame. Until they show, Windows'
 // own background -- that same frame -- is what is on the screen.
 constexpr ULONGLONG kFirstFrameWaitMs = 1500;
@@ -711,7 +716,7 @@ bool PumpMessages() {
 }
 
 // The device, on the graphics card to draw on now (lockgpu.h): settings.ini's `render_gpu`, else
-// what Windows' graphics settings give AnimeLogon.
+// what Windows' graphics settings give AnimeLogon, else the main display's.
 bool MakeDevice(Presenter &presenter) {
     const lockgpu::Pick pick = lockgpu::Now(animelogon::LoadSettings(false).render.gpu);
     ALOG(L"present: graphics card: %s", pick.why.c_str());
@@ -889,8 +894,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                      L"one is ready before the next lock");
                 return false;
             }
-            // Another graphics card to draw on (render_gpu, another person signed in, or Windows'
-            // graphics settings changed): the same, so that the fresh process makes its device, and
+            // Another graphics card to draw on (render_gpu, another person signed in, Windows' graphics
+            // settings changed, or the main display is on another card): the same, so that the fresh process makes its device, and
             // every scene and web wallpaper, on that card before the next lock.
             std::wstring why;
             if (!screen::InputDesktopIsSecure() && card.Changed(g_overlay.card, &why)) {
@@ -944,7 +949,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
             const bool scene = g_sceneStills.Want(shown, presenter.device());
-            const bool plugin = g_pluginStills.Want(shown, plugins.Watching());
+            const bool plugin = g_pluginStills.Want(shown, presenter.device(), plugins.Watching());
             const bool web = g_webStills.Want(shown, presenter.device());
             if (!scene && !plugin && !web) {
                 bake::Refresh();
@@ -1869,7 +1874,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         bool ready = true, changed = false;
         scenes.Tick({},true,(float)(1/refresh),animelogon::kFpsDisplay);
-        plugins.Tick(true);
+        plugins.Tick(true, true);
         webs.Tick(true, animelogon::kFpsDisplay);
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
         if (ready || GetTickCount64() >= until) {
@@ -1900,8 +1905,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     videocap::Gate componentGate;    // when components moving on their own are drawn, under theirs
     int capNow = animelogon::kFpsDisplay;  // the wallpaper's cap the last tick kept to, for the log
     // The video's clock stands still while the panel is dark or the machine sleeps.
-    const ULONGLONG clockStart = screen::AwakeMs();
-    ULONGLONG darkMs = 0, darkSince = 0;
+    const double clockStart = screen::AwakeSeconds();
+    double darkFor = 0.0, darkSince = 0.0;
+    trackfollow::Follow follow;  // the picture's time while it follows a sound track
     bool wasOn = true, wasStopped = false, wasHushed = false;
     int awayTicks = 0;
     int notLogonTicks = 0;  // exit checks in a row with the session not at its logon screen
@@ -2061,9 +2067,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // How often the screen was drawn before a wake, for anything, from the first draw to the last.
     int drawsBeforeWake = 0;
     double firstDraw = -1.0, lastDraw = 0.0;
+    double drawnAt = 0.0;  // when the screen was last drawn, for anything
     std::wstring componentRates;  // what the components keep to (ComponentLayer::DescribeRates), logged as it changes
     ULONGLONG lastExitCheck = 0;
     ULONGLONG lastKeepTop = 0;
+    // Whether the logon desktop is the one in front, which a plugin's engine draws for (plugins.h).
+    ULONGLONG glassAt = 0;
+    bool onGlass = true;
     // How the wake transition went, for the log: the frames drawn, how many of them moved it on,
     // and the longest wait between two of them.
     int wakeFrames = 0, wakeSteps = 0;
@@ -2088,7 +2098,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         const bool resting = !g_overlay.displayOn && !g_overlay.woke;
         if (resting) period = kRestingSeconds;
         double wait = period;
-        if (!emergency && !resting && presenter.SecondsToNextComposition(&wait)) wait += kAfterComposeSeconds;
+        if (!emergency && !resting && presenter.SecondsToNextComposition(&wait)) {
+            wait += kAfterComposeSeconds;
+            // While nothing moves -- a still wallpaper between the clock's minutes -- every other
+            // frame is often enough to look around, for half the work; what starts to move is drawn
+            // on every one from then on.
+            if (!g_overlay.woke && !listening && PreciseSeconds() - drawnAt > kQuietSeconds) wait += refresh;
+        }
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)(wait * 1e7);
         SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
@@ -2142,6 +2158,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             }
         }
         const bool draw = g_overlay.displayOn || g_overlay.woke;
+        if (plugins.EnginePid() && now - glassAt >= kGlassCheckMs) {
+            glassAt = now;
+            onGlass = screen::InputDesktopIsSecure();
+        }
         bool lit = false;
         if (draw != wasOn) {
             wasOn = draw;
@@ -2167,10 +2187,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         // woken, while the cap pauses the wallpaper.
         const bool wallpaperHeld = fpsCap == animelogon::kFpsStill && !g_overlay.woke;
         const bool stopped = !draw || wallpaperHeld;
+        // Read for the moment this turn's picture is seen, as the transitions are: from one turn to
+        // the next it moves on by whole frames of the display, however late the turn itself is.
+        const double awake = screen::AwakeSeconds() + (shownAt - PreciseSeconds());
         if (stopped != wasStopped) {
             wasStopped = stopped;
-            if (stopped) darkSince = screen::AwakeMs();
-            else darkMs += screen::AwakeMs() - darkSince;
+            if (stopped) darkSince = awake;
+            else darkFor += awake - darkSince;
         }
         // The background music is silent in the dark, and with the wallpaper paused by its cap, a
         // sound track or a music file, the wake included.
@@ -2184,8 +2207,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         audio.SetDark(!draw);
         // A sound track that starts late -- an output device that appears seconds into the boot
         // screen -- starts from where the clock is.
-        const ULONGLONG dark = stopped ? darkMs + (screen::AwakeMs() - darkSince) : darkMs;
-        const double pictureClock = (double)(screen::AwakeMs() - clockStart - dark) / 1000.0;
+        const double pictureClock = std::max(0.0, awake - clockStart - (stopped ? darkFor + (awake - darkSince) : darkFor));
         audio.Tick(pictureClock);
         {
             animelogon::data::Wallpaper w;
@@ -2314,8 +2336,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
 
         // Once its sound track plays, the video follows the track's clock instead.
-        double t = pictureClock;
-        audio.TrackClock(&t);
+        double t = pictureClock, played = 0.0;
+        if (audio.TrackClock(&played)) t = follow.At(pictureClock, played);
+        else follow.Let();
 
         // A web wallpaper's sound leaves with the screen: its page ends once the wake is over.
         if (g_overlay.woke && !track.empty() && webs.Sounds(track)) {
@@ -2410,7 +2433,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // sound is AnimeLogon's, never another program's.
             audio.SetOwnProcess(plugins.EnginePid());
             plugins.SetSoundLevel(audio.EngineLevel(), audio.EngineVoiceLevel());
-            fresh = plugins.Tick(g_overlay.displayOn) || fresh;
+            fresh = plugins.Tick(g_overlay.displayOn, onGlass) || fresh;
             fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }
             if (entranceHeld && (!plugins.FirstFrameDue() || shownAt - entranceStart >= Plugins::kEntranceWaitMs / 1000.0)) {
@@ -2436,9 +2459,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             // Components moving on their own are drawn once a step of the fastest cap among them.
             const int componentRate = withComponents ? layer.MotionRate() : animelogon::kFpsStill;
             const double wall = PreciseSeconds();
-            fresh = componentGate.Due(componentRate, wall, componentRate != animelogon::kFpsStill) || fresh || changed;
+            fresh = componentGate.Due(componentRate, shownAt, componentRate != animelogon::kFpsStill) || fresh || changed;
             if (fresh) {
-                componentGate.Drawn(componentRate, wall);
+                componentGate.Drawn(componentRate, shownAt);
+                drawnAt = wall;
                 // The frames and draws the log counts are those before a wake, whose transition is
                 // drawn at the display's rate.
                 if (!g_overlay.woke) {
@@ -2473,7 +2497,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
         if (!draw) {
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
-            plugins.Tick(false);
+            plugins.Tick(false, onGlass);
             webs.Tick(false, animelogon::kFpsDisplay);
         }
 

@@ -99,7 +99,8 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     s->width = l.width;
     s->height = l.height;
 
-    // Prepare mode without a device leaves the adapter zero: the default one.
+    // Prepare mode has no textures: the device only names the adapter to draw the still on, and without
+    // one it stays zero, the default one.
     DXGI_ADAPTER_DESC ad{};
     if (device) {
         ComPtr<IDXGIDevice> dxgi;

@@ -164,7 +164,8 @@ bool IsOwnProgram(DWORD pid, const std::wstring &ownDir) {
 // notification -- and whether each is making sound: active, its meter peaking above silence.
 // `own` remembers, by session, which belong to AnimeLogon's own programs, so that each process is
 // asked once; sessions no longer there are dropped from it. `ownProcess`, when not 0, is a plugin's
-// engine, whose own sound is AnimeLogon's too.
+// engine, whose own sound is AnimeLogon's too -- and which a program listening to the output repeats as
+// it does the track (soundyield.h Session::ours).
 std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::wstring &ownDir, DWORD ownProcess,
                                                 std::map<std::wstring, bool> *own) {
     std::vector<soundyield::Session> look;
@@ -192,7 +193,8 @@ std::vector<soundyield::Session> LookAtSessions(IMMDevice *device, const std::ws
         CoTaskMemFree(id);
         auto known = own->find(s.id);
         if (known == own->end()) known = own->emplace(s.id, s.pid && IsOwnProgram(s.pid, ownDir)).first;
-        s.own = known->second || (ownProcess && s.pid == ownProcess);
+        s.ours = ownProcess && s.pid == ownProcess;
+        s.own = known->second || s.ours;
         AudioSessionState state = AudioSessionStateInactive;
         ComPtr<IAudioMeterInformation> meter;
         float peak = 0.0f;
@@ -667,7 +669,7 @@ void AudioSystem::Close() {
     pending_.reset();
     if (watch_) watch_->stop.store(true);
     watch_.reset();
-    yield_ = soundyield::Rule{};
+    yield_.Restart();
     looksTaken_ = 0;
     engineDuck_ = engineDuckFrom_ = engineDuckTo_ = 1.0f;
     engineDuckMs_ = 0;
@@ -1051,7 +1053,7 @@ void AudioSystem::Tick(double pictureClock) {
             ALOG(L"audio: %s is one of AnimeLogon's own programs -- its sound never mutes the sound track",
                  ProgramOf(s.pid).c_str());
         for (const soundyield::Session &s : step.echoes)
-            ALOG(L"audio: %s only repeats the sound track (it listens to the output) -- ignored from now on",
+            ALOG(L"audio: %s only repeats AnimeLogon's own sound (it listens to the output) -- ignored from now on",
                  ProgramOf(s.pid).c_str());
         if (step.changed) {
             const bool yield = yield_.yielding();

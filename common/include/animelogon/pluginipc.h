@@ -102,7 +102,7 @@ struct Command {
     uint32_t mode = 0;               // Mode
     uint32_t width = 0, height = 0;  // the textures; the still, for prepare
     uint32_t dpi = 96;
-    LUID adapter{};                  // the textures' adapter; zero for the default one
+    LUID adapter{};                  // the textures' adapter, the still's for prepare; zero for the default one
     float fps = 60;                  // the frame rate cap; 0 for the display's own
     uint32_t quality = 0;            // reserved: RenderQuality
     uint32_t advance = 0;            // prepare: 1 draws the next room, 0 keeps it

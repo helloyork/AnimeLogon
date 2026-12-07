@@ -18,9 +18,6 @@ using namespace animelogon;
 
 namespace {
 
-// plugin-health.ini: the chosen plugin's failed locks in a row, as `<id>=<version>,<count>`.
-std::wstring HealthPath() { return paths::DataDir() + L"\\plugin-health.ini"; }
-
 unsigned PrimaryDpi() {
     UINT x = 96, y = 96;
     const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
@@ -78,35 +75,36 @@ void Plugins::TakeStill() {
 }
 
 void Plugins::Load() {
-    healthRead_ = true;
     std::vector<uint8_t> bytes;
     std::wstring why;
-    if (!secure::IsTrusted(HealthPath(), &why) || !secure::ReadFileBytes(HealthPath(), &bytes, 1024)) return;
-    const std::wstring text = FromUtf8(std::string_view((const char *)bytes.data(), bytes.size()));
-    const size_t eq = text.find(L'='), comma = text.find(L',', eq == std::wstring::npos ? 0 : eq);
-    long long n = 0;
-    if (eq == std::wstring::npos || comma == std::wstring::npos) return;
-    const std::wstring id = text.substr(0, eq), version = text.substr(eq + 1, comma - eq - 1);
-    std::wstring count = text.substr(comma + 1);
-    while (!count.empty() && (count.back() == L'\n' || count.back() == L'\r')) count.pop_back();
-    if (!IsWallpaperId(id) || !plugin::IsVersion(version) || !ParseInt(count, &n) || n < 0 || n > 3) return;
-    healthId_ = id;
-    healthVersion_ = version;
-    failures_ = (int)n;
+    std::string text;
+    if (secure::IsTrusted(plugin::HealthPath(), &why) && secure::ReadFileBytes(plugin::HealthPath(), &bytes, 1024))
+        text.assign((const char *)bytes.data(), bytes.size());
+    if (healthRead_ && text == healthText_) return;
+    if (healthRead_) ALOG(L"plugin: the failed locks were changed from outside -- taken as they are now");
+    healthRead_ = true;
+    healthText_ = std::move(text);
+    plugin::Health h;
+    plugin::ParseHealth(healthText_, &h);
+    healthId_ = h.id;
+    healthVersion_ = h.version;
+    failures_ = h.failures;
 }
 
 void Plugins::Save() {
     if (!chosen_) return;
-    const std::string text = ToUtf8(chosen_->id + L"=" + chosen_->version + L"," + std::to_wstring(failures_) + L"\n");
-    std::wstring why;
-    // A development overlay is not elevated and cannot change the real store.
-    if (secure::IsTrustedDirectory(paths::DataDir(), &why)) secure::WriteBytes(HealthPath(), text.data(), text.size());
     healthId_ = chosen_->id;
     healthVersion_ = chosen_->version;
+    std::string text = plugin::SerializeHealth({healthId_, healthVersion_, failures_});
+    std::wstring why;
+    // A development overlay is not elevated and cannot change the real store.
+    if (secure::IsTrustedDirectory(paths::DataDir(), &why) &&
+        secure::WriteBytes(plugin::HealthPath(), text.data(), text.size()) == ERROR_SUCCESS)
+        healthText_ = std::move(text);
 }
 
 void Plugins::Prepare(const plan::Plan &plan) {
-    if (!healthRead_) Load();
+    Load();
     chosen_.reset();
     const plan::Display *at = nullptr;
     for (const plan::Display &d : plan.displays)
@@ -114,7 +112,8 @@ void Plugins::Prepare(const plan::Plan &plan) {
     if (!at) {
         // A screen without it: a plugin that failed starts afresh when a theme shows it again.
         std::wstring why;
-        if (!healthId_.empty() && secure::IsTrustedDirectory(paths::DataDir(), &why)) DeleteFileW(HealthPath().c_str());
+        if (!healthId_.empty() && secure::IsTrustedDirectory(paths::DataDir(), &why) && DeleteFileW(plugin::HealthPath().c_str()))
+            healthText_.clear();
         healthId_.clear();
         healthVersion_.clear();
         failures_ = 0;
@@ -146,6 +145,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
     frames_ = 0;
+    away_ = false;
     stillOut_.clear();
     stillSeen_ = 0;
     stillAt_ = 0;
@@ -160,9 +160,9 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     watching_ = idle_ = false;
     if (!chosen_) return;
     const Chosen &c = *chosen_;
-    if (failures_ >= 3) {
-        ALOG(L"plugin: %s %s failed three locks in a row -- its still only, until another version or theme", c.id.c_str(),
-             c.version.c_str());
+    if (failures_ >= plugin::kMaxFailures) {
+        ALOG(L"plugin: %s %s failed three locks in a row -- its still only, until it is tried again from the settings app, "
+             L"or another version or theme", c.id.c_str(), c.version.c_str());
         failed_ = true;
         return;
     }
@@ -248,7 +248,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
 }
 
 void Plugins::Count() {
-    failures_ = std::min(3, failures_ + 1);
+    failures_ = std::min(plugin::kMaxFailures, failures_ + 1);
     Save();
 }
 
@@ -282,7 +282,7 @@ void Plugins::Record(const wchar_t *how, const std::wstring &what) {
 // The graphics device going is not the plugin's doing: counted, as before, but not recorded as its end.
 void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, true); }
 
-bool Plugins::Tick(bool displayOn) {
+bool Plugins::Tick(bool displayOn, bool onGlass) {
     if (!live_ || failed_ || !engine_.Started()) return false;
     const ULONGLONG now = GetTickCount64();
     // The time the display is dark does not count towards the first frame: the engine draws nothing then.
@@ -316,7 +316,14 @@ bool Plugins::Tick(bool displayOn) {
     // Woken, the engine draws into its own window, not the textures: Handing() watches it then.
     if (woken_) return changed;
     TakeStill();
-    if (!displayOn) {
+    if (fade_ && onGlass == away_) {
+        away_ = !onGlass;
+        ALOG(away_ ? L"plugin: another desktop is in front (Windows' own lock screen?) -- the engine's frames are not waited for"
+                   : L"plugin: the logon desktop is in front again -- the engine's frames are waited for");
+    }
+    // An engine draws nothing that nobody can see: with the display dark, or with another desktop in
+    // front of the logon screen's.
+    if (!displayOn || !onGlass) {
         lastFrame_ = now;
         return changed;
     }

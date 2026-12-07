@@ -45,7 +45,8 @@ export interface Environment {
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];
   // The graphics cards `render_gpu` may name, and the one automatic gives this person now: its name,
-  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows).
+  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows, and
+  // the main display's card is taken).
   gpus: { id: string; name: string }[];
   gpuAuto: string;
   gpuWindows: 'none' | 'power_saving' | 'high_performance';
@@ -278,6 +279,7 @@ export interface Setting {
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
   menu?: boolean;     // a plugin's: its group is a page of its own, opened from a row
+  sound?: boolean;    // a plugin's: while it is shown, the plugin plays sound (plugin.h IsSound)
   // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
   // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
   // shows under while the option `whileOption` is chosen, and the setting whose value it takes until
@@ -389,9 +391,10 @@ export interface SceneControls {
   addable?: { part: string; label: string; page: ThemePage }[];
 }
 
-// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini): how many
-// locks in a row, and the last one's time (2026-12-03T09:30:00, or empty) and reason, in English.
-// `stopped` at three: it shows only its still picture until it is tried again.
+// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini), or a plugin
+// it no longer starts (plugin-runs.ini): how many locks in a row, and the last one's time
+// (2026-12-03T09:30:00, or empty) and reason, in English. `stopped` at three: it shows only its still
+// picture until it is tried again.
 export interface WallpaperHealth {
   failures: number;
   stopped: boolean;
@@ -537,7 +540,7 @@ export interface Glass {
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }

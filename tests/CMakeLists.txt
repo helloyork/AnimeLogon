@@ -3,6 +3,8 @@ add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp 
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
 target_sources(animelogon_tests PRIVATE sandbox_tests.cpp)
+# The graphics device the settings app's previews share, on the card chosen.
+target_sources(animelogon_tests PRIVATE previewdevice_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
 target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_tests.cpp alcmotion_tests.cpp)
 # Their words in other languages: <strings>, t(), Locale and the settings app's lookups.
@@ -108,6 +110,10 @@ target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
 target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 # How often a video wallpaper's new frames are drawn under the frame rate cap (header-only).
 target_sources(animelogon_tests PRIVATE videocap_tests.cpp)
+# The screen's loop turning once for each of the compositor's frames (header-only).
+target_sources(animelogon_tests PRIVATE composepace_tests.cpp)
+# The picture keeping an even time while it follows a sound track (header-only).
+target_sources(animelogon_tests PRIVATE trackfollow_tests.cpp)
 # Font files the library keeps: what is shown of one, and the component renderer drawing with one.
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
 # Han characters drawn in the forms of a Chinese, Japanese or Korean language where the lock screen's

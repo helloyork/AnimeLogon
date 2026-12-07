@@ -13,6 +13,7 @@
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
@@ -360,9 +361,8 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     }
     ComPtr<ID3D11Device> device;
     *missed = Missed::Device;
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                 D3D11_SDK_VERSION, &device, nullptr, nullptr)))
-        return *why = L"no graphics device", false;
+    // On the card the lock screen will draw the page on, so that the trial says how it does there.
+    if (FAILED(gpu::DeviceForThisPerson(false, &device))) return *why = L"no graphics device", false;
     // Windows' own software device cannot share textures with the sandbox.
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;

@@ -235,6 +235,10 @@ std::wstring ValueOf(const Manifest &manifest, const std::map<std::wstring, std:
 // Whether a setting is offered with these values: it has no `when`, or its `when` holds ("$id":
 // that toggle is on) and the setting it names is offered itself.
 bool Shown(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Setting &setting);
+// Whether a setting tells that the plugin plays sound while it is offered: an audio file, or a volume,
+// which is a number whose id is "volume" or ends in "-volume". The theme page says beside it when
+// AnimeLogon's sound is switched off, which silences the plugin too (pluginipc.h Command::soundLevel).
+bool IsSound(const Setting &setting);
 // A setting's label and detail, its group's label and an option's label in `language` (an i18n.h
 // tag), from their <tr>, else as written.
 Text TextOf(const Setting &setting, std::wstring_view language);
@@ -350,7 +354,7 @@ struct Run {
     //               Windows' own screen shown
     // refused       it was not started: it is not the plugin that was installed (CheckInstalled)
     std::wstring how;
-    int failures = 0;  // locks in a row it failed, as the logon screen counts them; at 3 it is no longer started
+    int failures = 0;  // locks in a row it failed, as the logon screen counts them; at kMaxFailures it is no longer started
     std::wstring what;
 };
 constexpr size_t kMaxRuns = 64;
@@ -364,6 +368,22 @@ std::map<std::wstring, Run> ReadRuns();
 // plugins whose directory is gone. False when the file cannot be written (an overlay that is not
 // elevated, as in development, cannot).
 bool RecordRun(const std::wstring &id, Run run);
+
+// How many locks in a row the plugin the logon screen shows has failed, which decides whether it is
+// started at all: %ProgramData%\AnimeLogon\plugin-health.ini, one line,
+//   <plugin id>=<version>,<failed locks in a row>
+// written by the overlay. At kMaxFailures the plugin shows only its still, until another version is
+// installed, a screen goes by without it, or the settings app asks for another try: the elevated
+// helper's --retry-wallpaper deletes the file, and the overlay reads it again before every screen.
+constexpr int kMaxFailures = 3;
+struct Health {
+    std::wstring id, version;
+    int failures = 0;
+};
+std::wstring HealthPath();
+std::string SerializeHealth(const Health &health);
+// False, and `out` as it was, for anything that does not read as above.
+bool ParseHealth(std::string_view utf8, Health *out);
 
 // --- what the logon screen keeps for a plugin, per theme ---------------------------------------
 

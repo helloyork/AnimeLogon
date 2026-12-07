@@ -3,6 +3,7 @@ add_library(animelogon_render STATIC
     src/autocolor.cpp
     src/boxview.cpp
     src/componentimages.cpp
+    src/previewdevice.cpp
     src/skinpreview.cpp
     src/skinview.cpp)
 target_include_directories(animelogon_render PUBLIC include)

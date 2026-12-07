@@ -159,7 +159,7 @@ void PluginStills::Prune() {
     }
 }
 
-bool PluginStills::Want(const plan::Plan &plan, bool busy) {
+bool PluginStills::Want(const plan::Plan &plan, ID3D11Device *device, bool busy) {
     if (job_) return true;
     if (busy) return false;
     if (!pruned_) Prune();
@@ -171,9 +171,13 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
     // A theme that was shown moves on once the desktop has been in use long enough.
     for (auto it = due_.begin(); it != due_.end(); ++it) {
         if (!deskSince_ || now - deskSince_ < WaitFor(it->second) || disabled(it->second.id)) continue;
-        const Job job{it->first, it->second, true};
+        // With the values the theme has now, not those it was shown with: a still drawn with those
+        // would only be drawn again.
+        Job job{it->first, it->second, true};
+        for (const plan::Display &d : plan.displays)
+            if (d.themeId == job.theme && d.wallpaper.source == plan::Source::Plugin) job.wallpaper = d.wallpaper;
         due_.erase(it);
-        return Start(job);
+        return Start(job, device);
     }
     // A theme whose still for its room, values and version is not there yet.
     for (const plan::Display &d : plan.displays) {
@@ -181,7 +185,9 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
         if (w.source != plan::Source::Plugin || w.ownStill.empty() || w.path == w.ownStill || failed_.count(w.ownStill) ||
             disabled(w.id))
             continue;
-        return Start({d.themeId, w, false});
+        // Settings being tried out: the background keeps what it shows until they have been left alone.
+        if (!pace_.Due(w.ownStill, now)) return true;
+        return Start({d.themeId, w, false}, device);
     }
     // A theme whose engine asked for its room drawn again, once that is due. One the plan does not
     // show now keeps its turn for when it is shown again.
@@ -190,12 +196,12 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
         const auto it = again_.find(d.themeId);
         if (w.source != plan::Source::Plugin || it == again_.end() || now < it->second || !deskSince_ || disabled(w.id))
             continue;
-        return Start({d.themeId, w, false, true});
+        return Start({d.themeId, w, false, true}, device);
     }
     return false;
 }
 
-bool PluginStills::Start(const Job &job) {
+bool PluginStills::Start(const Job &job, ID3D11Device *device) {
     const plan::Wallpaper &w = job.wallpaper;
     plugin::Manifest m;
     std::wstring why;
@@ -230,7 +236,7 @@ bool PluginStills::Start(const Job &job) {
         return false;
     }
     DeleteFileW(out_.c_str());
-    if (!engine_.Start(nullptr, l, &why)) {
+    if (!engine_.Start(device, l, &why)) {
         Fail(why);
         return false;
     }

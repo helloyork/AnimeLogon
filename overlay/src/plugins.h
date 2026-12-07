@@ -7,9 +7,12 @@
 //   frames take over from the still with a crossfade once they come; until then the still stays, up
 //   to kFirstFrameMs -- a cold machine's first run has been seen to take 44 s.
 // - A failure leaves the still for the rest of the lock: the engine exits or says it failed, or no
-//   new frame for kStallMs while the display is on. Three locks in a row that failed, and it is not
-//   started again until another version is installed or the theme stops showing it. A first frame
-//   that never came is not counted.
+//   new frame for kStallMs while its desktop is on the glass. It is not while the display is dark, nor
+//   while another desktop is in front: where Windows' own lock screen is not turned off, it comes up on
+//   the user's desktop, over the logon screen's, and stays until somebody dismisses it.
+// - Three locks in a row that failed, and it is not started again until the settings app asks for
+//   another try (--retry-wallpaper), another version is installed or the theme stops showing it. A
+//   first frame that never came is not counted.
 // - The components go between the engine's two layers: back (the whole picture), the components,
 //   then front (only its characters), when the frame has one.
 // - Woken, with the engine drawing on the primary display: Wake tells it and the screen's own wake
@@ -61,8 +64,12 @@
 class Plugins {
 public:
     static constexpr ULONGLONG kFirstFrameMs = 60000;
-    static constexpr ULONGLONG kStallMs = 2000;
-    static constexpr ULONGLONG kHandoverMs = 1500;
+    // A frame of well over a second has been seen from a working engine, on integrated graphics at
+    // 2880x1800: these tell one that is stuck from one that is slow. Until kStallMs is up the last frame
+    // stays, with the components over it, which looks like the still that follows; until kHandoverMs is,
+    // somebody waits for the password box.
+    static constexpr ULONGLONG kStallMs = 5000;
+    static constexpr ULONGLONG kHandoverMs = 3000;
     static constexpr ULONGLONG kHeartbeatMs = 10000;
     // How long an engine may stay on after the screen was used (signed in, unlocked) before it is
     // stopped: it leaves by itself as soon as its desktop is not the one on the glass.
@@ -83,8 +90,9 @@ public:
     // Once the screen is covered: starts the engine. `fps` is the frame rate cap for this lock
     // (settings.h FrameRateNow); the still picture setting keeps the still.
     void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality);
-    // Once a tick while the screen is up. True when the picture changed.
-    bool Tick(bool displayOn);
+    // Once a tick while the screen is up; `onGlass` while the logon screen's desktop is the one in
+    // front. True when the picture changed.
+    bool Tick(bool displayOn, bool onGlass);
     // What a display showing plugin wallpaper `w` draws: its still, with the engine's frames over it.
     Presenter::Picture Picture(const plan::Wallpaper &w) const;
     // The engine is drawing on the primary display, so a wake goes to it.
@@ -138,6 +146,8 @@ private:
     void Count();
     // A lock that went well ends the run of failures.
     void Clear();
+    // Reads plugin-health.ini, and takes in what it says when someone else changed it since this
+    // overlay last read or wrote it. One that cannot be written leaves the counts in memory standing.
     void Load();
     void Save();
     // A still the engine wrote on the lock screen, newer than the last taken: taken into the library
@@ -149,15 +159,18 @@ private:
     std::optional<Chosen> chosen_;
     animelogon::plugin::Engine engine_;
     bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
+    bool away_ = false;  // another desktop was in front at the latest tick
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
     unsigned frames_ = 0;
     // Watching after a takeover.
     LONG beat_ = 0;
     ULONGLONG beatAt_ = 0, tendAt_ = 0, usedAt_ = 0;
-    // Failed locks in a row, for the plugin and version chosen; kept in plugin-health.ini.
+    // Failed locks in a row, for the plugin and version chosen; kept in plugin-health.ini (plugin.h
+    // Health), whose text as last read or written is healthText_.
     int failures_ = 0;
     bool healthRead_ = false;
     std::wstring healthId_, healthVersion_;
+    std::string healthText_;
     // Stills from the lock screen: where the engine writes them, the sequence of the last one taken,
     // when it was taken, and the thread taking it.
     std::wstring stillOut_;

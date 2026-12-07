@@ -36,6 +36,7 @@
 
 #include "animelogon/pluginhost.h"
 #include "plan.h"
+#include "stillpace.h"
 
 // Takes the still an engine wrote to `out` -- the contract's 32-bit top-down BMP of `width` x
 // `height` -- into the library as theme `theme`'s still of plugin `pluginId` at `version`, with
@@ -62,8 +63,9 @@ public:
     void Shown(const plan::Plan &plan);
     // Starts the first still that is due, unless one is being drawn: an advance whose wait is over,
     // else a still `plan` names that is not there. True while one is being drawn, so that the bake
-    // waits for it. `busy`: an engine has the password screen, and nothing starts.
-    bool Want(const plan::Plan &plan, bool busy);
+    // waits for it. `device` is the overlay's, on whose graphics card the engine draws the still, as it
+    // will the screen. `busy`: an engine has the password screen, and nothing starts.
+    bool Want(const plan::Plan &plan, ID3D11Device *device, bool busy);
     // Once a turn of the parked wait. Without `atDesktop` a still being drawn stops. True when a still
     // has just been written, so that the background can be baked from it at once.
     bool Tick(bool atDesktop);
@@ -75,7 +77,7 @@ private:
         bool advance = false;
         bool again = false;  // drawn again as the engine asked (Status::prepareAgainMs)
     };
-    bool Start(const Job &job);
+    bool Start(const Job &job, ID3D11Device *device);
     bool Finish(DWORD code);
     void Fail(const std::wstring &why);
     unsigned WaitFor(const plan::Wallpaper &w);
@@ -91,6 +93,7 @@ private:
     ULONGLONG startedAt_ = 0, deskSince_ = 0;
     // Stills that could not be drawn, by path: not tried again until the overlay starts afresh.
     std::set<std::wstring> failed_;
+    stillpace::Pace pace_;
     // <timing prepare_after_desktop_ms>, by plugin directory and version.
     std::map<std::wstring, unsigned> waits_;
     bool pruned_ = false;

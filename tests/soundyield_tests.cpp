@@ -1,6 +1,7 @@
 // The wallpaper's sound track giving way to other programs' sound (soundyield.h): a program that only
-// repeats the track -- one listening to the output -- is found within two mutes and left out, while
-// real sound, however it starts and stops, still mutes the track.
+// repeats AnimeLogon's own sound -- one listening to the output -- is found within two mutes and left
+// out, while real sound, however it starts and stops, still mutes the track. The same holds for the
+// sound a plugin's engine plays itself, whose voice goes on over the mute.
 #include "check.h"
 
 #include <windows.h>
@@ -29,6 +30,10 @@ struct Program {
     bool echo = false;    // listens to the output instead: heard whenever the device plays anything
     bool own = false;     // one of AnimeLogon's own programs
     ULONGLONG gone = ULLONG_MAX;  // when its session ends
+    // A plugin's engine: `on` is its voice, which no mute reaches; its music plays from here on and
+    // fades as the yield says.
+    bool engine = false;
+    ULONGLONG music = ULLONG_MAX;
 
     bool On(ULONGLONG t) const {
         for (const auto &[from, to] : on)
@@ -58,13 +63,15 @@ public:
         for (; t_ <= until; t_ += kFrameMs) {
             const float k = duckMs_ ? (float)std::min<ULONGLONG>(t_ - duckAt_, duckMs_) / (float)duckMs_ : 1.0f;
             duck_ = duckFrom_ + (duckTo_ - duckFrom_) * k;
-            history_.push_back(duck_);
+            bool playing = sounding && duck_ > 0.01f;
+            for (const Program &p : programs) playing = playing || (p.engine && t_ < p.gone && Heard(p));
+            history_.push_back(playing);
             std::vector<Session> look;
             const bool fresh = t_ >= nextLook_;
             if (fresh) {
                 nextLook_ = t_ + kLookMs;
                 for (const Program &p : programs)
-                    if (t_ < p.gone) look.push_back({p.id, p.pid, Heard(p), p.own});
+                    if (t_ < p.gone) look.push_back({p.id, p.pid, Heard(p), p.own, p.engine});
             }
             const Rule::Step step = yield.Advance(kStart + t_, fresh ? &look : nullptr, sounding);
             for (const Session &s : step.echoes) echoes.push_back({t_, s.id});
@@ -77,6 +84,13 @@ public:
                 duckMs_ = yield.yielding() ? 500 : 1500;
             }
         }
+    }
+
+    // The output closed and opened again for the next screen.
+    void NextScreen() {
+        yield.Restart();
+        duck_ = duckFrom_ = duckTo_ = 1.0f;
+        duckMs_ = 0;
     }
 
     int Mutes() const {
@@ -105,16 +119,17 @@ private:
         return hi > lo ? hi - lo : 0;
     }
     bool Heard(const Program &p) const {
+        if (p.engine && t_ >= p.music && duck_ > 0.01f) return true;
         if (!p.echo) return p.On(t_);
         const size_t late = (size_t)((t_ >= 100 ? t_ - 100 : 0) / kFrameMs);
-        if (sounding && history_[std::min(late, history_.size() - 1)] > 0.01f) return true;
+        if (history_[std::min(late, history_.size() - 1)]) return true;
         for (const Program &q : programs)
-            if (!q.echo && t_ < q.gone && q.On(t_)) return true;
+            if (!q.echo && !q.engine && t_ < q.gone && q.On(t_)) return true;
         return false;
     }
 
     ULONGLONG t_ = 0, nextLook_ = 0;
-    std::vector<float> history_;
+    std::vector<bool> history_;  // whether AnimeLogon's own sound was above silence, by frame
     float duck_ = 1.0f, duckFrom_ = 1.0f, duckTo_ = 1.0f;
     ULONGLONG duckAt_ = 0, duckMs_ = 0;
 };
@@ -132,6 +147,14 @@ Program Listens(const wchar_t *id, DWORD pid) {
     p.id = id;
     p.pid = pid;
     p.echo = true;
+    return p;
+}
+
+// A plugin's engine: its music from `music` on, its voice as `lines` has it.
+Program Engine(ULONGLONG music, std::vector<std::pair<ULONGLONG, ULONGLONG>> lines) {
+    Program p = Plays(L"engine", 51, std::move(lines));
+    p.own = p.engine = true;
+    p.music = music;
     return p;
 }
 
@@ -311,4 +334,84 @@ TEST(YieldDoesNotIgnoreAProgramForOneChanceMatch) {
     twice.programs = {Plays(L"chat", 21, {{1000, 1300}, {4400, 5000}, {8000, 8400}})};
     twice.Run(20000);
     CHECK(twice.echoes.size() == 1);
+}
+
+// A plugin's engine plays the music, not the track, and its characters talk on over the mute: the
+// listener repeats both. It is still found within two silences, and the music then stays.
+TEST(YieldFindsAListenerBehindAPluginsMusicAndVoice) {
+    Sim sim;
+    sim.sounding = false;
+    sim.programs = {Engine(1500, {{3000, 6000}, {6500, 10000}, {40000, 43000}}), Listens(L"loopback", 7)};
+    sim.Run(90000);
+    CHECK(sim.echoes.size() == 1 && sim.echoes[0].second == L"loopback");
+    if (!sim.echoes.empty()) CHECK(sim.echoes[0].first < 20000);
+    CHECK(sim.Mutes() == Rule::kEchoRuns);
+    CHECK(sim.ownHeard.size() == 1);
+    CHECK(sim.MutedMs(20000, 90000) == 0);
+
+    // The listener's session there before the first sound and the voice first: the same.
+    Sim voiceFirst;
+    voiceFirst.sounding = false;
+    voiceFirst.programs = {Listens(L"loopback", 7), Engine(2600, {{2000, 5200}, {30000, 33000}, {60000, 62500}})};
+    voiceFirst.Run(90000);
+    CHECK(voiceFirst.echoes.size() == 1);
+    CHECK(voiceFirst.Mutes() == Rule::kEchoRuns);
+    CHECK(voiceFirst.MutedMs(20000, 90000) == 0);
+}
+
+// Music another program plays still mutes a plugin's music for as long as it plays, with a listener
+// beside it or without, and whatever the characters say meanwhile.
+TEST(YieldGivesWayToRealMusicOverAPluginsSound) {
+    for (const bool listener : {false, true}) {
+        Sim sim;
+        sim.sounding = false;
+        sim.programs = {Engine(1500, {{6000, 9000}, {20000, 23000}, {50000, 53000}}), Plays(L"player", 11, {{30000, 60000}})};
+        if (listener) sim.programs.push_back(Listens(L"loopback", 7));
+        sim.Run(80000);
+        for (const auto &[at, id] : sim.echoes) CHECK(id == L"loopback");
+        CHECK(sim.MutedMs(30000 + kLookMs + kFrameMs, 60000) == 30000 - kLookMs - kFrameMs);
+        CHECK(sim.MutedMs(60000 + Rule::kQuietMs + kLookMs + kFrameMs, 80000) == 0);
+    }
+}
+
+// Two people talking at once -- a video's speech, pauses and all, over a plugin's characters -- are
+// never taken for each other's echo, though their pauses meet now and then.
+TEST(YieldTakesSpeechOverAPluginsVoiceForRealSound) {
+    for (ULONGLONG shift = 0; shift < 4000; shift += 100) {
+        Sim sim;
+        sim.sounding = false;
+        std::vector<std::pair<ULONGLONG, ULONGLONG>> lines, speech;
+        for (ULONGLONG t = 2000; t < 110000; t += 7300) {
+            lines.push_back({t, t + 1400});
+            lines.push_back({t + 1700, t + 3100});
+        }
+        for (ULONGLONG t = 1000 + shift; t < 110000; t += 1900) speech.push_back({t, t + 1300});
+        sim.programs = {Engine(1500, lines), Plays(L"video", 61, speech)};
+        sim.Run(120000);
+        CHECK(sim.echoes.empty());
+        CHECK(sim.Mutes() == 1);
+    }
+}
+
+// What was learnt of a session holds on the next screen: a listener found at one lock costs the next
+// nothing, and one half found at a short lock is found at the next after one mute.
+TEST(YieldKnowsAListenerAtTheNextScreen) {
+    Sim sim;
+    sim.programs = {Listens(L"loopback", 7), Plays(L"player", 11, {{50000, 60000}})};
+    sim.Run(30000);
+    CHECK(sim.echoes.size() == 1 && sim.Mutes() == Rule::kEchoRuns);
+    sim.NextScreen();
+    CHECK(!sim.yield.yielding() && !sim.yield.looked());
+    sim.Run(45000);
+    CHECK(sim.echoes.size() == 1 && sim.Mutes() == Rule::kEchoRuns);
+    sim.Run(70000);  // and real music mutes the track as ever
+    CHECK(sim.Mutes() == Rule::kEchoRuns + 1 && sim.changes[sim.changes.size() - 2].pid == 11);
+
+    Sim brief;
+    brief.programs = {Listens(L"loopback", 7)};
+    brief.Run(5000);  // one mute, the track's return, and the mute that follows it
+    CHECK(brief.echoes.empty() && brief.Mutes() == 2);
+    brief.NextScreen();
+    brief.Run(30000);
+    CHECK(brief.echoes.size() == 1 && brief.Mutes() == 3);
 }

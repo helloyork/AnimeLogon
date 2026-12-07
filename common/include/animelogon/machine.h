@@ -17,6 +17,12 @@ namespace animelogon::machine {
 DWORD ApplyWindowsLockScreen();
 DWORD RestoreWindowsLockScreen();
 bool WindowsLockScreenApplied();
+// The service's, while AnimeLogon is on: turns Windows' own lock screen off again when something else
+// has turned it back on -- another program's clean-up deleting the policy -- since it would come up in
+// front of AnimeLogon's. The original recorded when AnimeLogon was turned on stays the one put back.
+// Does nothing while the service is not set to start by itself, which is AnimeLogon turned off. True
+// when it wrote the policy; `*error` is the error when it could not.
+bool KeepWindowsLockScreenOff(DWORD *error);
 
 // After a restart, the sign-in screen rather than Windows signing the last person in and locking by
 // itself (settings.h restart_sign_in): the policy DisableAutomaticRestartSignOn set to 1, recorded

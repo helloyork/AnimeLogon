@@ -180,10 +180,14 @@ Gate Decide(const GateInput &in) {
     return Gate::Hold;
 }
 
-ULONGLONG AwakeMs() {
+double AwakeSeconds() {
+    // Looked up, not linked: kernel32.lib has only the one that moves with the system timer's tick.
+    static const auto precise = reinterpret_cast<void(WINAPI *)(PULONGLONG)>(
+        GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "QueryUnbiasedInterruptTimePrecise"));
     ULONGLONG unbiased = 0;
-    QueryUnbiasedInterruptTime(&unbiased);
-    return unbiased / 10000;
+    if (precise) precise(&unbiased);
+    else QueryUnbiasedInterruptTime(&unbiased);
+    return (double)unbiased / 1e7;
 }
 
 }  // namespace screen

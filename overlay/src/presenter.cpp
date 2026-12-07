@@ -14,6 +14,7 @@
 #include "animelogon/text.h"
 #include "animelogon/blur.h"
 #include "componentlayer.h"
+#include "composepace.h"
 #include "gpublur.h"
 #include "layout.h"
 #include "picture.h"
@@ -612,7 +613,7 @@ bool Presenter::SecondsToNextComposition(double *seconds) const {
     const double s = (double)(st.nextEstimatedFrameTime.QuadPart - st.currentTime.QuadPart) /
                      (double)st.timeFrequency.QuadPart;
     if (s <= 0.0 || s > 0.1) return false;
-    *seconds = s;
+    *seconds = composepace::UntilNext(s, (double)st.currentCompositionRate.Denominator / st.currentCompositionRate.Numerator);
     return true;
 }
 

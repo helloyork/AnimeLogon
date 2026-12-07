@@ -20,6 +20,7 @@ add_library(animelogon_common STATIC
     src/expr.cpp
     src/files.cpp
     src/gpu.cpp
+    src/gpudevice.cpp
     src/greeting.cpp
     src/hanforms.cpp
     src/music.cpp
@@ -68,7 +69,7 @@ add_library(animelogon_common STATIC
     src/zones.cpp)
 target_include_directories(animelogon_common PUBLIC include ${PROJECT_BINARY_DIR}/include)
 target_link_libraries(animelogon_common PUBLIC advapi32 bcrypt crypt32 normaliz ole32 oleaut32 powrprof shell32 taskschd user32
-                                               userenv windowscodecs ws2_32 dxgi)
+                                               userenv windowscodecs ws2_32 d3d11 dxgi)
 
 # The Public Suffix List's rules (vendor/psl), one C string a line, for src/psl.cpp: the file's
 # lines up to their first space, without comments and blank lines. Written again only when they

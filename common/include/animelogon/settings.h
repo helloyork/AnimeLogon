@@ -164,8 +164,8 @@ struct RenderSettings {
     int componentFpsOnSaver = kFpsStill;            // `render_component_fps_saver`
     // `render_gpu`: the graphics card the lock screen, the start-up screen and the settings app's
     // previews draw on, by its ids (gpu.h); empty is `auto`, the card Windows' graphics settings give
-    // AnimeLogon for the person at the console, else Windows' default. A card the computer no longer
-    // has counts as `auto` until it is back.
+    // AnimeLogon for the person at the console, else the one the main display is connected to. A card
+    // the computer no longer has counts as `auto` until it is back.
     std::wstring gpu;
 };
 // The wallpaper's cap in the given power state.
