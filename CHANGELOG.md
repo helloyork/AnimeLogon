@@ -9,6 +9,10 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+## 1.2.1
+
+Released 2026-12-07 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.1)
+
 ### Added
 
 - A plug-in that failed three times in a row on the lock screen, and shows only its still picture since, can be started again: choose **Try again** beside it in Settings › Plug-ins, or on its theme's page.
@@ -29,6 +33,22 @@ Changes merged into the develop branch for the next release.
 - Opening the settings app right after closing it, with another display language chosen in between, could leave its window empty.
 - A plug-in on a slow graphics card has more time before it counts as failed: 5 seconds instead of 2 without a new frame, and 3 seconds instead of 1.5 to take over the screen on waking.
 - The page of a plug-in's theme says when the plug-in's sound will not play because **Play sound** is turned off in Settings, with a button that opens the setting, as other themes' pages do for their background music. It shows on the theme's page and beside the plug-in's own sound settings, as soon as one of its sounds is turned on.
+
+### Upgrade notes
+
+1. **Upgrade in place**: Run the new setup program to upgrade from 1.2, 1.1 or 1.0. Your themes, wallpapers and settings are kept. If you are upgrading from 1.1 or 1.0, also read the upgrade notes of the versions in between, below.
+2. **The graphics card may change on a PC with two**: With **Graphics card** on **Same as Windows** and nothing chosen for AnimeLogon in Windows' graphics settings, the lock screen is now drawn on the card the main display is connected to, on many laptops the integrated one. If a demanding plug-in or web page is less smooth than before, choose the dedicated card in **Settings › Performance › Graphics card**.
+3. **More frames take more power**: The lock screen now reaches the frame rate that is set, where it used to show at most half the display's refresh rate. To save power, choose a lower **Frame rate** in **Settings › Performance**.
+4. **A plug-in that shows only its still picture**: If it stopped after three failures in an earlier version, choose **Try again** beside it in **Settings › Plug-ins**, or on its theme's page.
+
+### Known issues
+
+- The programs are not code-signed. If Windows shows "Windows protected your PC", select **More info › Run anyway**.
+- Windows Spotlight is unavailable while AnimeLogon is installed.
+- H.264 and HEVC video and AAC audio inside web wallpapers do not play; web wallpapers have no network access.
+- Imported font files are read by the Windows font engine with system rights, so import fonts only from sources you trust.
+- On a PC with a modest integrated GPU, a 4K video wallpaper or a theme with many components may fall short of the frame rate set; try a 1080p video or fewer components.
+- The ARM64 version has run only in a virtual machine.
 
 ## 1.2.0
 
