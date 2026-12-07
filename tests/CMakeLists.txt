@@ -108,6 +108,10 @@ target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
 target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 # How often a video wallpaper's new frames are drawn under the frame rate cap (header-only).
 target_sources(animelogon_tests PRIVATE videocap_tests.cpp)
+# The screen's loop turning once for each of the compositor's frames (header-only).
+target_sources(animelogon_tests PRIVATE composepace_tests.cpp)
+# The picture keeping an even time while it follows a sound track (header-only).
+target_sources(animelogon_tests PRIVATE trackfollow_tests.cpp)
 # Font files the library keeps: what is shown of one, and the component renderer drawing with one.
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
 # Han characters drawn in the forms of a Chinese, Japanese or Korean language where the lock screen's

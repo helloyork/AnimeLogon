@@ -108,7 +108,7 @@ private:
 // does not. A lag only delays the video: Ctrl+Alt+Del's options and UAC look the same.
 Gate Decide(const GateInput &in);
 
-// Milliseconds since boot, not counting time asleep.
-ULONGLONG AwakeMs();
+// Seconds since boot, not counting time asleep: to the microsecond, not the system timer's tick.
+double AwakeSeconds();
 
 }  // namespace screen

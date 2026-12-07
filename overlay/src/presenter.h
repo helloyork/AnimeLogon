@@ -107,7 +107,8 @@ public:
     // when the displays went away and came back as they were, Windows may have moved them meanwhile.
     void PutBack();
 
-    // Seconds until the compositor's next frame, when it can say.
+    // Seconds until the compositor begins its next frame (composepace.h), when it can say: never more
+    // than one frame.
     bool SecondsToNextComposition(double *seconds) const;
     // The compositor's frame rate, or 0 if it cannot say.
     double CompositionRate() const;

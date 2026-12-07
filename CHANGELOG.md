@@ -15,6 +15,7 @@ Changes merged into the develop branch for the next release.
 
 ### Fixed
 
+- The lock screen shows as many frames a second as the display and the frame rate settings allow. Before, it showed at most half the display's refresh rate: on a 60 Hz display, a 60 fps video wallpaper or a plug-in's scene was shown at 30, and components' animations and the wake transition moved at half the rate too.
 - **Mute while other audio plays**: with a plug-in's theme, a program that only listens to the sound output (a Rainmeter visualizer, a screen recorder) no longer mutes the plug-in's background music over and over, so that it kept cutting out or was hardly heard. Such a program is recognized after two mutes at most, with any wallpaper, and stays recognized on later lock screens while it runs.
 - When Windows' own lock screen came up in front of AnimeLogon's, a plug-in waiting behind it was taken for one that had stopped drawing, and after three such locks only its still picture was shown. It now carries on once Windows' lock screen is dismissed.
 - The page of a plug-in's theme no longer offers background music, which never played there: the plug-in plays the music, and the page says so.
