@@ -345,7 +345,8 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000, int *ended = n
 struct Run {
     std::wstring version, when;
     // ended         it ran, and it ended as it should: it left after taking the screen over (exit
-    //               code 3 or 0), or was stopped with the logon screen
+    //               code 3 or 0), was stopped with the logon screen, or left with it (exit code 0) when
+    //               Windows signed in with nobody having woken the screen
     // exited        its program ended by itself while it was not meant to
     // failed        its program said it failed, or could not be started
     // stalled       it stopped giving frames while the screen was on

@@ -183,6 +183,15 @@ TEST(PluginEngineExitCodesAfterATakeover) {
     CHECK(!plugin::LeftAsItMay(0xC0000005u));
 }
 
+TEST(PluginEngineMayLeaveWithAScreenNobodyWoke) {
+    CHECK(plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, false, false));
+    // With the logon screen still in front, or woken, leaving is a failure.
+    CHECK(!plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, false, true));
+    CHECK(!plugin::MayHaveLeftWithTheScreen(pluginipc::kExitNotWoken, true, false));
+    for (const DWORD code : {pluginipc::kExitNoDevice, pluginipc::kExitDismissed, pluginipc::kExitBadCall, (DWORD)1, (DWORD)0xC0000005u})
+        CHECK(!plugin::MayHaveLeftWithTheScreen(code, false, false));
+}
+
 TEST(PluginEngineWithoutAFrontLayer) {
     const ComPtr<ID3D11Device> device = Warp();
     if (!device) return;

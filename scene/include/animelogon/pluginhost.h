@@ -120,7 +120,12 @@ private:
 std::wstring DescribeExit(DWORD code);
 // Whether an engine that has taken the screen over left as it may: woken and gone by (3), or told to
 // stop (0). It may leave at any moment after the takeover, even while the lock screen is still fading
-// out over its window. Before a takeover any exit is a failure, whatever its code.
+// out over its window. Before a takeover any exit is a failure, whatever its code, but for the one below.
 bool LeftAsItMay(DWORD code);
+// Whether an engine that left before anybody woke the screen may have left because the logon screen
+// went: with exit code 0, while another desktop than the logon screen's was in front. Windows signing
+// in by itself looks like that, and so does Windows' own lock screen in front of a screen still locked:
+// only how the lock ends tells them apart.
+bool MayHaveLeftWithTheScreen(DWORD code, bool woken, bool logonDesktopInFront);
 
 }  // namespace animelogon::plugin
