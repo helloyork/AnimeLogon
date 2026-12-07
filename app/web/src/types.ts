@@ -539,7 +539,7 @@ export interface Glass {
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }

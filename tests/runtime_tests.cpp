@@ -9,6 +9,7 @@
 
 #include "overlayexit.h"
 #include "parkedplan.h"
+#include "stillpace.h"
 #include "wake.h"
 #include "watchdog.h"
 
@@ -125,6 +126,26 @@ TEST(PenAndTouchPressesWake) {
     move.header.dwSize = sizeof(move);
     move.data.mouse.lLastX = 40;
     CHECK(!other.ObserveRaw(move, 1500) && !other.requested());
+}
+
+// A theme's settings changed once have their still drawn at once; changed again and again, as somebody
+// tries them out, once they have been left alone for a while.
+TEST(StillsWaitForSettingsBeingTriedOut) {
+    using stillpace::Pace;
+    Pace pace;
+    ULONGLONG t = 1000000;
+    CHECK(pace.Due(L"a", t));
+    // Every six seconds for a minute, looked at every two: not one of them.
+    for (int change = 0; change < 10; ++change)
+        for (int look = 0; look < 3; ++look, t += 2000) CHECK(!pace.Due(L"b" + std::to_wstring(change), t + 2000));
+    // Left alone: the last one, once.
+    const ULONGLONG last = t - 4000;
+    CHECK(!pace.Due(L"b9", last + Pace::kSettleMs - 1));
+    CHECK(pace.Due(L"b9", last + Pace::kSettleMs));
+    // Long after the last one, a change on its own is drawn at once again.
+    t = last + Pace::kSettleMs + Pace::kRunMs;
+    CHECK(pace.Due(L"c", t));
+    CHECK(!pace.Due(L"d", t + 3000));
 }
 
 // The parked overlay plans again only when settings.ini or the displays change, or once a minute

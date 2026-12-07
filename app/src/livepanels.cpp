@@ -79,16 +79,17 @@ bool LivePanels::Frame(const std::wstring &stream, const theme::Theme &theme, co
     if (lock) signature += L"|lock=" + lock->user;
     if (samples && !lock) signature += L"|samples";
     Entry &entry = views_[stream + L"/" + instance + L".p" + std::to_wstring(panel)];
-    if (!entry.view || entry.signature != signature) {
+    if (!entry.view || entry.view->Stale() || entry.signature != signature) {
         skin::Skin skin;
         skin::Values values;
         if (!LoadInstance(library_, *found, &skin, &values)) return false;
         // An empty <picture> shows the sample only on the stage, never as the lock screen shows it.
         skin.samples = samples && !lock;
         const RegionalFormat format = UserFormat();
-        // The view and its device are kept, and shown the component afresh: a panel dragged on the
-        // stage is not given a new graphics device for each step.
-        if (!entry.view) entry.view = std::make_unique<LivePreview>();
+        // The view is kept, and shown the component afresh: a panel dragged on the stage is not set up
+        // from nothing for each step. Not one whose graphics card went away or is no longer the one
+        // chosen.
+        if (!entry.view || entry.view->Stale()) entry.view = std::make_unique<LivePreview>();
         LivePreview *view = entry.view.get();
         if (skin.format2) {
             // Evaluated as the logon screen evaluates it, frame after frame, its one panel alone: one

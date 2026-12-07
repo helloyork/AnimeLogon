@@ -14,6 +14,9 @@
 #include <string_view>
 #include <vector>
 
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+
 namespace animelogon::gpu {
 
 // A card as `render_gpu` names it: its PCI vendor, device and subsystem ids in lowercase hex,
@@ -51,10 +54,18 @@ Microsoft::WRL::ComPtr<IDXGIAdapter1> Pick(std::wstring_view choice, Preference 
 // Pick for the person running this program, by settings.ini and their own graphics settings: the
 // card the settings app's previews draw on, so that they look as the lock screen will.
 Microsoft::WRL::ComPtr<IDXGIAdapter1> ForThisPerson(std::wstring *why = nullptr);
+// A Direct3D device on that card, ready for Direct2D; on Windows' default card when none is asked for
+// or the one asked for makes none, and then, with `software`, on Windows' software renderer. Every
+// device the settings app and its imports draw on is made here: one made on another card than the rest
+// wakes that card, and keeps both at work.
+HRESULT DeviceForThisPerson(bool software, ID3D11Device **device, ID3D11DeviceContext **context = nullptr);
 
 // The name of the card Pick gave, Windows' first for null; empty without any.
 std::wstring NameOf(IDXGIAdapter1 *adapter);
 // The card's LUID, which a child drawing for this process is given (scene.exe, web.exe); zero for null.
 LUID LuidOf(IDXGIAdapter1 *adapter);
+// The argument that has a browser (WebView2) draw on that card, `--use-adapter-luid=<high>,<low>`;
+// empty for null, which leaves the choice to the browser.
+std::wstring BrowserArgument(IDXGIAdapter1 *adapter);
 
 }  // namespace animelogon::gpu

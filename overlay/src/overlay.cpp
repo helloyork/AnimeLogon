@@ -949,7 +949,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
             const bool scene = g_sceneStills.Want(shown, presenter.device());
-            const bool plugin = g_pluginStills.Want(shown, plugins.Watching());
+            const bool plugin = g_pluginStills.Want(shown, presenter.device(), plugins.Watching());
             const bool web = g_webStills.Want(shown, presenter.device());
             if (!scene && !plugin && !web) {
                 bake::Refresh();

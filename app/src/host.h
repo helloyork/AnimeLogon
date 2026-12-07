@@ -63,8 +63,10 @@ private:
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void StartWebView();
-    // Starts the browser and its view of the page; `inLanguage` starts it in the app's display language.
-    void StartBrowser(bool inLanguage);
+    // Starts the browser and its view of the page, in the app's display language and on the graphics
+    // card the previews draw on; again in a moment while the browser of the app's last start, still
+    // closing, was started otherwise.
+    void StartBrowser();
     void Fit();
     void SetIcons();
     // What WebView2 shows before the page draws, in the page's background for light or dark.
@@ -109,6 +111,9 @@ private:
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
     bool Save();
+    // Once settings.ini is written or read again: with another `render_gpu`, the previews let go of the
+    // card they drew on and draw on that one from their next picture on.
+    void FollowCard();
 
     // --- what needs the elevated helper
     // One file being brought in: where it is, the name it will have (empty: the file's), and
@@ -513,6 +518,8 @@ private:
     // LockFor's session, what it was made for, and when it was last asked for and last given data:
     // let go when the preview closes, or once nothing has asked for it in a while.
     std::unique_ptr<LockSession> lock_;
+    std::wstring card_;           // the `render_gpu` the previews draw by (FollowCard)
+    ULONGLONG browserAsked_ = 0;  // when StartBrowser was first called
     std::wstring lockKey_;
     ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.

@@ -19,6 +19,7 @@
 
 #include "animelogon/webhost.h"
 #include "plan.h"
+#include "stillpace.h"
 
 class WebStills {
 public:
@@ -47,4 +48,5 @@ private:
     std::wstring path_, id_;
     ULONGLONG started_ = 0;
     std::set<std::wstring> failed_;
+    stillpace::Pace pace_;
 };

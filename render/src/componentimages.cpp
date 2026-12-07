@@ -2,7 +2,6 @@
 
 #include <windows.h>
 #include <d2d1_3.h>
-#include <d3d11.h>
 #include <propidl.h>
 #include <shlwapi.h>
 #include <wincodec.h>
@@ -15,6 +14,7 @@
 #include <optional>
 
 #include "animelogon/package.h"
+#include "animelogon/previewdevice.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 
@@ -40,19 +40,10 @@ struct Com {
 
 // Draws an SVG document with Direct2D, its longer side `side` pixels.
 bool DrawSvg(const std::vector<uint8_t> &bytes, int side, image::Picture *out, std::wstring *why) {
-    ComPtr<ID3D11Device> d3d;
-    HRESULT hr = E_FAIL;
-    for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
-        hr = D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-                               &d3d, nullptr, nullptr);
-        if (SUCCEEDED(hr)) break;
-    }
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<ID2D1Device> device;
+    const std::shared_ptr<PreviewDevice> shared = SharedPreviewDevice();
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1DeviceContext5> dc5;
-    if (FAILED(hr) || FAILED(d3d.As(&dxgi)) || FAILED(D2D1CreateDevice(dxgi.Get(), nullptr, &device)) ||
-        FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)) || FAILED(dc.As(&dc5))) {
+    if (!shared || FAILED(shared->d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)) || FAILED(dc.As(&dc5))) {
         *why = L"cannot be drawn: Direct2D's SVG support is not available";
         return false;
     }
@@ -108,7 +99,7 @@ bool DrawSvg(const std::vector<uint8_t> &bytes, int side, image::Picture *out, s
     dc->BeginDraw();
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
     dc5->DrawSvgDocument(doc.Get());
-    hr = dc->EndDraw();
+    const HRESULT hr = dc->EndDraw();
     dc->SetTarget(nullptr);
     D2D1_MAPPED_RECT map{};
     if (FAILED(hr) || FAILED(readable->CopyFromBitmap(nullptr, target.Get(), nullptr)) ||

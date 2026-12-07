@@ -68,44 +68,24 @@ bool SavePicture(const std::wstring &path, const Picture &picture) {
            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
-namespace {
-
-// A Direct3D device to draw on, and `view` set up on it. The previews are small and seldom drawn;
-// WARP is the fallback where there is no GPU.
-bool MakeDevice(ComPtr<ID3D11Device> *device, ComPtr<ID3D11DeviceContext> *context, SkinView *view) {
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<ID2D1Factory1> factory;
-    ComPtr<ID2D1Device> d2d;
-    const D2D1_FACTORY_OPTIONS options{};
-    for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
-        if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                        D3D11_SDK_VERSION, device->ReleaseAndGetAddressOf(), nullptr,
-                                        context->ReleaseAndGetAddressOf())))
-            break;
-    }
-    if (*device && SUCCEEDED(device->As(&dxgi)) &&
-        SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
-                                    reinterpret_cast<void **>(factory.GetAddressOf()))) &&
-        SUCCEEDED(factory->CreateDevice(dxgi.Get(), &d2d)) && view->Init(d2d.Get()))
-        return true;
-    device->Reset();
-    context->Reset();
-    return false;
-}
-
-}  // namespace
-
 bool SkinPreview::Ready() {
-    if (device_) return true;
+    // Each picture is set up from the start, so one drawn after the card went away or another was
+    // chosen only needs a device again.
+    if (shared_ && shared_->Stale()) shared_.reset();
+    if (shared_) return true;
     if (failed_) return false;
-    failed_ = !MakeDevice(&device_, &context_, &view_);
+    shared_ = SharedPreviewDevice();
+    if (shared_ && !view_.Init(shared_->d2d.Get())) shared_.reset();
+    failed_ = !shared_;
     return !failed_;
 }
 
 bool LivePreview::Ready() {
-    if (device_) return true;
+    if (shared_) return !shared_->Stale();
     if (failed_) return false;
-    failed_ = !MakeDevice(&device_, &context_, &view_);
+    shared_ = SharedPreviewDevice();
+    if (shared_ && !view_.Init(shared_->d2d.Get())) shared_.reset();
+    failed_ = !shared_;
     if (failed_) return false;
     // What moves is drawn at the rate's steps of the performance counter, and holds where it was at
     // kFpsStill, as the logon screen's component layer draws it (overlay/src/componentlayer.cpp).
@@ -181,8 +161,8 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
         read.BindFlags = 0;
         read.Usage = D3D11_USAGE_STAGING;
         read.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        if (FAILED(device_->CreateTexture2D(&desc, nullptr, &target_)) || FAILED(target_.As(&surface)) ||
-            FAILED(device_->CreateTexture2D(&read, nullptr, &staging_)) ||
+        if (FAILED(shared_->device->CreateTexture2D(&desc, nullptr, &target_)) || FAILED(target_.As(&surface)) ||
+            FAILED(shared_->device->CreateTexture2D(&read, nullptr, &staging_)) ||
             FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap_))) {
             target_.Reset();
             staging_.Reset();
@@ -233,9 +213,9 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
         return true;
     }
     const D3D11_BOX box{(UINT)left, (UINT)top, 0, (UINT)right, (UINT)bottom, 1};
-    context_->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, target_.Get(), 0, &box);
+    shared_->context->CopySubresourceRegion(staging_.Get(), 0, 0, 0, 0, target_.Get(), 0, &box);
     D3D11_MAPPED_SUBRESOURCE map{};
-    if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+    if (FAILED(shared_->context->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
     Picture frame;
     frame.width = (UINT)(right - left);
     frame.height = (UINT)(bottom - top);
@@ -243,7 +223,7 @@ bool LivePreview::Draw(const data::Snapshot &data, const spectrum::Frame &audio,
     for (UINT y = 0; y < frame.height; ++y)
         memcpy(frame.bgra.data() + (size_t)y * frame.width * 4, (const uint8_t *)map.pData + (size_t)y * map.RowPitch,
                (size_t)frame.width * 4);
-    context_->Unmap(staging_.Get(), 0);
+    shared_->context->Unmap(staging_.Get(), 0);
     const RECT at{left, top, right, bottom};
 
     // Told apart from the frame given last, where it is where that was: the rows that differ, and
@@ -340,7 +320,7 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, transparent ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
-    if (FAILED(device_->CreateTexture2D(&desc, &init, &target)) || FAILED(target.As(&surface)) ||
+    if (FAILED(shared_->device->CreateTexture2D(&desc, &init, &target)) || FAILED(target.As(&surface)) ||
         FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap)))
         return false;
     view_.SetPosters(!moving_);
@@ -359,7 +339,7 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     view_.Tick(now);
     if (moving_) {
         if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
-        context_->UpdateSubresource(target.Get(), 0, nullptr, background.bgra.data(), background.width * 4, 0);
+        shared_->context->UpdateSubresource(target.Get(), 0, nullptr, background.bgra.data(), background.width * 4, 0);
         shown_ = motion_;
     }
     if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
@@ -370,9 +350,9 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     desc.Usage = D3D11_USAGE_STAGING;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     D3D11_MAPPED_SUBRESOURCE map{};
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &staging))) return false;
-    context_->CopyResource(staging.Get(), target.Get());
-    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+    if (FAILED(shared_->device->CreateTexture2D(&desc, nullptr, &staging))) return false;
+    shared_->context->CopyResource(staging.Get(), target.Get());
+    if (FAILED(shared_->context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
     out->width = background.width;
     out->height = background.height;
     out->bgra.resize((size_t)out->width * out->height * 4);
@@ -382,7 +362,7 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
         if (!transparent)
             for (UINT x = 0; x < out->width; ++x) row[x * 4 + 3] = 0xFF;  // the target ignores alpha
     }
-    context_->Unmap(staging.Get(), 0);
+    shared_->context->Unmap(staging.Get(), 0);
     return true;
 }
 

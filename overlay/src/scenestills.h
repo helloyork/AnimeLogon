@@ -18,6 +18,7 @@
 #include <string>
 
 #include "plan.h"
+#include "stillpace.h"
 
 namespace animelogon::scene {
 class Host;
@@ -52,5 +53,6 @@ private:
     std::wstring path_, id_;
     ULONGLONG started_ = 0;
     std::set<std::wstring> failed_;
+    stillpace::Pace pace_;
     bool pruned_ = false;
 };

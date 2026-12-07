@@ -80,6 +80,8 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     }
     if (host_ && path_ == w->ownStill) return true;
     host_.reset();
+    // Settings being tried out: the background keeps what it shows until they have been left alone.
+    if (device && !pace_.Due(w->ownStill, GetTickCount64())) return true;
     path_ = w->ownStill;
     id_ = w->id;
     // Without a device now, the bake goes ahead with still.bmp; the still is drawn next time.

@@ -188,4 +188,10 @@ LUID LuidOf(IDXGIAdapter1 *adapter) {
     return d.AdapterLuid;
 }
 
+std::wstring BrowserArgument(IDXGIAdapter1 *adapter) {
+    const LUID luid = LuidOf(adapter);
+    if (!luid.LowPart && !luid.HighPart) return {};
+    return L"--use-adapter-luid=" + std::to_wstring(luid.HighPart) + L"," + std::to_wstring(luid.LowPart);
+}
+
 }  // namespace animelogon::gpu

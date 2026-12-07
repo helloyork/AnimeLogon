@@ -188,11 +188,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     if (wallpaper.kind != WallpaperKind::Web || wallpaper.webPakPath.empty()) return *why = L"not a web wallpaper", false;
     // A device of its own, as the import's trial has, on the graphics card the lock screen draws on
     // (gpu.h), else Windows' default: Windows' software device cannot share textures with the sandbox.
-    if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
-        D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                          D3D11_SDK_VERSION, &device_, nullptr, nullptr);
-    if (!device_ && FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                                             nullptr, 0, D3D11_SDK_VERSION, &device_, nullptr, nullptr)))
+    if (FAILED(animelogon::gpu::DeviceForThisPerson(false, device_.ReleaseAndGetAddressOf())))
         return *why = L"no graphics device", false;
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;

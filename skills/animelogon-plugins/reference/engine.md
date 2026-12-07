@@ -58,7 +58,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `mode` | 1 host, 2 prepare, 3 preview. |
 | `width`, `height` | The textures' size in pixels: in host mode the primary display's; in preview one of a few sizes from 640 to 2560 wide; in prepare mode the size of the still to write (`<scene width height>`). |
 | `dpi` | The primary display's DPI, scaled to the preview's size in preview mode. |
-| `adapter` | The LUID of the graphics adapter the textures are on. Create your Direct3D 11 device on it. |
+| `adapter` | The LUID of the graphics adapter the textures are on; in prepare mode, of the one to draw the still on. Create your Direct3D 11 device on it. 0 is Windows' default adapter; up to AnimeLogon 1.2.0 it is always 0 in prepare mode. |
 | `fps` | The frame rate to draw at most: the person's setting for the power state, or 30 in preview. 0 is the display's own rate. |
 | `quality` | Reserved. |
 | `advance` | Prepare mode: 1 picks the next screen's picture, 0 keeps the one picked. |

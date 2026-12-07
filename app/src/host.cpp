@@ -41,6 +41,7 @@
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
+#include "animelogon/previewdevice.h"
 #include "animelogon/rotation.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -96,8 +97,11 @@ constexpr size_t kMaxOpening = 64;
 // The window's timers: the one that lets go of idle scene previews, the one that reads the
 // displays again once a change of them has settled (Windows says so several times in a row), and
 // the one that posts held messages again once no change waits for its prompt (Host::Hold), and
-// the one that closes the window when the page has not answered that it may close (WM_CLOSE).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3, kCloseTimer = 4;
+// the one that closes the window when the page has not answered that it may close (WM_CLOSE), and the
+// one that starts the browser again when the app's last one was still closing (StartBrowser).
+constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3, kCloseTimer = 4, kBrowserTimer = 5;
+// How long that one may take to close.
+constexpr ULONGLONG kBrowserWaitMs = 10000;
 
 // A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
 // play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
@@ -453,6 +457,7 @@ void Host::DisplaysChanged() {
 
 Host::Host() : library_(DiskStores()), pictures_(library_) {
     monitors_ = Displays();
+    card_ = library_.settings().render.gpu;
     // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
     // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
     // in this person's own directory for the next start -- but not by a window run as an administrator,
@@ -606,6 +611,11 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         Fit();
         return 0;
     case WM_TIMER:
+        if (wp == kBrowserTimer) {
+            KillTimer(hwnd_, kBrowserTimer);
+            StartBrowser();
+            return 0;
+        }
         if (wp == kDisplaysTimer) {
             KillTimer(hwnd_, kDisplaysTimer);
             DisplaysChanged();
@@ -795,7 +805,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
-        scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer);
+        scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
         if (controller_) controller_->Close();
         PostQuitMessage(0);
@@ -827,32 +837,31 @@ void Host::StartWebView() {
     CoTaskMemFree(version);
     // The browser's profile lives with the app's own files, not beside the program.
     paths::CreateDirectories(paths::UserDataDir());
-    StartBrowser(true);
+    StartBrowser();
 }
 
-void Host::StartBrowser(bool inLanguage) {
+void Host::StartBrowser() {
+    if (!browserAsked_) browserAsked_ = GetTickCount64();
     const std::wstring profile = paths::UserDataDir() + L"\\WebView2";
     // The browser's own words -- a date field's placeholders and its calendar, a time field's AM and
     // PM -- in the language the app is shown in, not in Windows' display language: an English
     // interface on a Chinese Windows otherwise shows a date field as "yyyy/mm/日". The browser takes
     // its language once, as it starts, so a language chosen in the settings reaches those words at
     // the app's next start.
-    ComPtr<ICoreWebView2EnvironmentOptions> options;
-    if (inLanguage) {
-        const ComPtr<CoreWebView2EnvironmentOptions> made = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-        if (made && SUCCEEDED(made->put_Language(i18n::Locale(i18n::Current())))) options = made;
+    const ComPtr<CoreWebView2EnvironmentOptions> options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    if (options) {
+        options->put_Language(i18n::Locale(i18n::Current()));
+        // On the graphics card the previews are drawn on (gpu.h), which the page plays the wallpaper's
+        // video on and lays them over it: the browser would take Windows' default card, whatever was
+        // chosen for AnimeLogon, and every frame of the theme page keep both cards at work. It too takes
+        // its card once, as it starts.
+        const std::wstring card = gpu::BrowserArgument(gpu::ForThisPerson().Get());
+        if (!card.empty()) options->put_AdditionalBrowserArguments(card.c_str());
     }
     const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, profile.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            [this, inLanguage](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
-                // The browser of the app's last start, still closing, holds the profile in the
-                // language it was started in and refuses another: then the page starts in that one.
-                if (inLanguage && result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
-                    ALOG(L"WebView2: the profile is in use in another language; the browser's own words follow Windows");
-                    StartBrowser(false);
-                    return S_OK;
-                }
+            [this](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
                 if (FAILED(result) || !env) {
                     ALOG(L"WebView2 environment failed: 0x%08X", (unsigned)result);
                     return S_OK;
@@ -864,6 +873,16 @@ void Host::StartBrowser(bool inLanguage) {
                 return env_->CreateCoreWebView2Controller(
                     hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                                [this](HRESULT result, ICoreWebView2Controller *controller) -> HRESULT {
+                                   // The browser of the app's last start, still closing, holds the
+                                   // profile and refuses a view in another language or on another card
+                                   // than it was started with: it is gone in a moment.
+                                   if ((result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) ||
+                                        result == HRESULT_FROM_WIN32(ERROR_BUSY)) &&
+                                       GetTickCount64() - browserAsked_ < kBrowserWaitMs) {
+                                       env_.Reset();
+                                       SetTimer(hwnd_, kBrowserTimer, 150, nullptr);
+                                       return S_OK;
+                                   }
                                    if (FAILED(result) || !controller) {
                                        ALOG(L"WebView2 controller failed: 0x%08X", (unsigned)result);
                                        return S_OK;
@@ -1065,6 +1084,7 @@ void Host::Reveal() {
 // settings.ini changed under the window (the icon put another theme on the logon screen).
 void Host::Reread() {
     library_.Reload();
+    FollowCard();
     Reshow();
 }
 
@@ -1186,6 +1206,8 @@ void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
     w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
+    // Drawn smaller than the page asked, for a live edit (RenderPreview): only this picture is.
+    w.Member(L"reduced", drawnW_ < previewW_);
     // The panels left out of the picture, for the page to draw from frames (livepanels.h).
     w.Key(L"moving").BeginArray();
     for (const std::wstring &part : previewMoving_) w.String(part);
@@ -1255,9 +1277,19 @@ void Host::Busy(const std::wstring &label, int percent) {
     Send(w);
 }
 
+void Host::FollowCard() {
+    if (library_.settings().render.gpu == card_) return;
+    card_ = library_.settings().render.gpu;
+    ChooseCardAgain();
+    scenePreviews_.clear();
+    lock_.reset();
+    lockKey_.clear();
+}
+
 bool Host::Save() {
     if (library_.Save()) {
         saveFailed_ = false;
+        FollowCard();
         return true;
     }
     switch (library_.refusal()) {
