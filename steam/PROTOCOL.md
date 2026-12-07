@@ -75,33 +75,17 @@ Every operation but `status` and `quit` checks its parameters, then fails with `
 
 ## Tags
 
-Every tag a Workshop item of AnimeLogon can have is listed in [`tags.json`](tags.json), in English,
-in four groups. That one list is what the settings app filters by, what publishing sets, and what
-the Workshop's tags are set up from in Steamworks; adding a tag means adding it there, in Steamworks,
-and to `res/locales` (`steam.tag.<the tag in lowercase, spaces as underscores>`, which is how the
-settings app shows it: `Custom components` is `steam.tag.custom_components`).
-
-| Group | Tags | Which |
-|---|---|---|
-| `type` | `Video`, `Picture` | The wallpaper: exactly one. |
-| `resolution` | `1080p`, `1440p`, `4K`, `Ultrawide` | By the wallpaper's height: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high. |
-| `content` | `Sound`, `Components`, `Custom components` | `Sound`: the wallpaper has sound. `Components`: the theme shows components. `Custom components`: the `.altheme` carries components of its own (`components/<name>.xml` entries), not only the built-in ones. Publishing sets these from the theme and the package; the author does not choose them. |
-| `rating` | `Everyone`, `Questionable`, `Mature` | The age rating: exactly one, chosen by the author when publishing. |
-
-Tags are matched as they are written, so items are published with these spellings only.
-
-**An item's age rating** is its strictest rating tag. An item without one counts as `Mature` (anyone
-who owns the app can upload an item without the settings app), and so does an item with a content
-descriptor, whatever its tags say. `query` and `details` give it as `rating`; `query` shows only
-the ratings asked for.
+An item's files, its tags and how its age rating is decided are in [WORKSHOP.md](WORKSHOP.md).
+`query`, `details`, `subscribed` and `published` give the rating as `rating`; `query` shows only the
+ratings asked for.
 
 ## Item
 
-What `query` and `details` give for an item:
+What `query`, `details` and `published` give for an item:
 
 ```json
 {"id": "3100000001", "title": "夜樱 Night Sakura", "description": "...", "owner": "76561198000000101",
- "preview": "https://...", "tags": ["Video", "4K", "Sound", "Everyone"], "descriptors": [], "rating": "Everyone",
+ "preview": "https://...", "tags": ["Theme", "Video", "Landscape", "4K", "Sound", "Everyone"], "descriptors": [], "rating": "Everyone",
  "votesUp": 1840, "votesDown": 32, "score": 0.97, "subscriptions": 25300, "favorites": 4100,
  "fileSize": 182000000, "timeCreated": 1760000000, "timeUpdated": 1762000000,
  "subscribed": true, "installed": true}
@@ -111,11 +95,11 @@ What `query` and `details` give for an item:
   In `query` it is Steam's short description, the first 255 bytes (the helper drops a character cut
   in half); `details` gives the whole of it.
 - `preview` is the URL of the main preview picture on Steam's servers; empty when there is none.
-- `rating` is the item's age rating, as "Tags" decides it: `Everyone`, `Questionable` or `Mature`.
+- `rating` is the item's age rating, as WORKSHOP.md decides it: `Everyone`, `Questionable` or `Mature`.
 - `score` is from 0 to 1. `subscriptions` is the current subscribers, `favorites` the favourites.
 - `fileSize` is the size of the item's files, in bytes.
 - `subscribed` and `installed` are this computer's state of the item.
-- `details` adds `"visibility"` and `"previews": [{"url", "type", "name"}]`, the additional previews.
+- `details` and `published` add `"visibility"` and `"previews": [{"url", "type", "name"}]`, the additional previews.
 
 ## Operations
 
@@ -149,7 +133,7 @@ Browses the Workshop: every item of the app that can be subscribed to.
 | `text` | none | Matched against titles, descriptions and tags. |
 | `requiredTags`, `excludedTags` | none | Arrays of tag names. |
 | `matchAnyTag` | false | An item needs any of `requiredTags` rather than all. |
-| `ratings` | `["Everyone"]` | The age ratings shown, one or more of `Everyone`, `Questionable`, `Mature`. Steam leaves out the items tagged with the others; the helper leaves out each item whose rating (see "Tags") is not among them. An item with several rating tags shows only when all of them are asked for. |
+| `ratings` | `["Everyone"]` | The age ratings shown, one or more of `Everyone`, `Questionable`, `Mature`. Steam leaves out the items tagged with the others; the helper leaves out each item whose rating (WORKSHOP.md) is not among them. An item with several rating tags shows only when all of them are asked for. |
 | `page`, `perPage` | 1, 50 | Paging by number; `perPage` is 1 to 50. |
 | `cursor` | none | Paging by cursor instead: `"*"` for the first page, then the answer's `next`. Steam's pages are always 50 items here. |
 
@@ -194,15 +178,28 @@ What this account subscribes to, with each item's state on this computer:
      {"id":"3100000001",
       "state":{"subscribed":true,"installed":true,"needsUpdate":false,"downloading":false,"downloadPending":false},
       "folder":"D:\\Steam\\steamapps\\workshop\\content\\<appid>\\3100000001","sizeOnDisk":182000000,"timeStamp":1762000000,
-      "title":"夜樱 Night Sakura","timeUpdated":1762000000,"preview":"https://...","descriptors":[],"rating":"Everyone"}]}
+      "title":"夜樱 Night Sakura","timeUpdated":1762000000,"preview":"https://...","tags":["Theme","Video","Everyone"],
+      "descriptors":[],"rating":"Everyone"}]}
 ```
 
 - `folder`, `sizeOnDisk` and `timeStamp` (when the files on disk were updated) are there only for an
   item with files on this computer.
-- `title`, `timeUpdated`, `preview`, `descriptors` and `rating` come from a query of Steam's servers, 50 items
+- `title`, `timeUpdated`, `preview`, `tags`, `descriptors` and `rating` come from a query of Steam's servers, 50 items
   at a time. When that query fails (offline, say), the answer still comes, with `"details": false`
   and those members missing.
 - An item whose `timeUpdated` is later than the one the settings app imported has an update.
+
+### published
+
+The items this account published, hidden ones among them, the last updated first:
+
+```
+→ {"id":9,"op":"published","page":1}
+← {"id":9,"ok":true,"total":3,"next":null,"items":[{...,"visibility":"private","previews":[]}]}
+```
+
+`page` (default 1) counts pages of 50 items; `next` is the following page's number, or `null` after the
+last. Each item is given in full, its whole description included.
 
 ### download
 
@@ -236,7 +233,7 @@ Creates a Workshop item, or updates one, and uploads a folder to it.
 | `title` | Required for a new item; 1 to 128 bytes of UTF-8. |
 | `description` | Up to 7999 bytes of UTF-8. |
 | `visibility` | A visibility name. |
-| `tags` | Every tag of the item: printable, no comma, at most 255 bytes each. The settings app sends the tags of "Tags", one rating among them. |
+| `tags` | Every tag of the item: printable, no comma, at most 255 bytes each. The settings app sends those of WORKSHOP.md. |
 | `descriptors` | Every content descriptor of the item, by name. On an update, those not listed are taken off. |
 | `changeNote` | Shown in the item's change notes. |
 
@@ -284,8 +281,8 @@ To run the settings app's Workshop pages against it:
    ```
 2. Copy `steam/dev/fixture.json` to a folder of its own outside the repository (for example
    `%TEMP%\steam-dev\`).
-   Installed items' folders are relative to the fixture (`content\<id>`); put a `.altheme` in each to
-   try importing them.
+   Installed items' folders are relative to the fixture (`content\<id>`); put a `workshop.json` and a
+   `theme.altheme` in each (WORKSHOP.md) to try installing them.
 3. Set `ANIMELOGON_FAKE_STEAM` to the fixture's full path in the environment the settings app starts
    in; the helper inherits it. Optionally set `ANIMELOGON_FAKE_STEAM_LOG` to a file that gets one line
    per notable call (init, shutdown, download, create, every field of an update, submit).
@@ -337,26 +334,26 @@ change its items in memory only.
   folder unless it is a full path; an installed item without one is in `content\<id>` there.
 - A publish applies the update's fields to the item when the upload ends, and fails with
   `FileNotFound` when the content folder does not exist.
-- Tags in `steam/dev/fixture.json` are from the list above (see Tags).
+- The account signed in is `76561198000000000`: an item with it as `owner` is one `published` lists, and
+  `query` finds only items whose `visibility` is 0 (public).
+- Tags in `steam/dev/fixture.json` are those of `tags.json`.
 
 ## Checking against the SDK
 
-Everything in `src/steam_flat.h` comes from Valve's public documentation, the MIT-licensed
-Steamworks.NET bindings and memory, not from the SDK. When there is an SDK, compare locally (not in
-CI, and without adding any of its files here):
+`src/steam_flat.h` declares what the helper uses of Steam's library without the SDK's headers. It was
+compared with SDK 1.65 (steam_api_flat.h, steam_api.h, isteamugc.h, isteamremotestorage.h,
+isteamutils.h) and agrees: the type of every function, the offset and size of every structure's
+members, every constant and callback id; and the SDK's steam_api64.dll exports every required function.
+Of the optional ones it lacks only `SteamAPI_Init`, which that SDK defines in its header;
+`SteamAPI_InitFlat`, which the helper tries first, is the one Valve names for programs that load the
+library themselves.
 
-- each function's flat name and parameters against `steam_api_flat.h`, especially
-  `SteamAPI_InitFlat`, `SteamInternal_SteamAPI_Init`, the `SteamAPI_ManualDispatch_*` functions and
-  the trailing `bool` of `GetNumSubscribedItems`, `GetSubscribedItems` and `SetItemTags`;
-- the versioned accessors the SDK exports (`SteamAPI_SteamUGC_v0NN`, `SteamAPI_SteamUser_v0NN`,
-  `SteamAPI_SteamApps_v0NN`) against the lists in `steam_flat.h`;
-- every structure's members, array lengths and size under `#pragma pack(8)` against `isteamugc.h`,
-  `isteamremotestorage.h`, `steam_api.h` and `isteamutils.h` (`SteamUGCDetails_t`,
-  `SteamUGCQueryCompleted_t`, `CreateItemResult_t`, `SubmitItemUpdateResult_t`,
-  `DownloadItemResult_t`, `ItemInstalled_t`, `RemoteStorage(Un)subscribePublishedFileResult_t`,
-  `SteamAPICallCompleted_t`, `CallbackMsg_t`, `SteamParamStringArray_t`) and each `k_iCallback`;
-- that `SteamAPI_ManualDispatch_Init` belongs after `SteamAPI_Init`, and that connecting again after
-  `SteamAPI_Shutdown` (when Steam was closed and started again) works;
+Compare again when a declaration is added or the SDK changes, locally: no file of the SDK is added here
+and CI has none. A program that includes both and asserts that they are the same is enough.
+
+Only running against Steam can show:
+
+- that connecting again after `SteamAPI_Shutdown` (when Steam was closed and started again) works;
 - that setting `SteamAppId` is enough for a program Steam did not start, or whether
   `SteamAPI_RestartAppIfNecessary` is needed;
 - the hosts of the preview URLs Steam gives (`preview` and `previews`), which the settings page's

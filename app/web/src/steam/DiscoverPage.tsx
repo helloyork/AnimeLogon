@@ -1,6 +1,6 @@
 // 发现: the Steam Workshop inside the app, in the Steam edition only. It works the way Wallpaper
 // Engine's own Workshop browser does: a search and a sort at the top (popular over a time range,
-// newest, most subscribed, top rated), a bar of filters (type, resolution, sound, components, the
+// newest, most subscribed, top rated), a bar of filters (type, genre, resolution, sound, components, the
 // theme's own components, and the age ratings shown, Everyone only until the person shows more), a
 // grid of previews that loads more as it is
 // scrolled, and the item chosen open beside it, where it is subscribed to, downloaded and installed
@@ -19,7 +19,9 @@ import {
   clearFilters,
   download,
   filtered,
+  GENRE_TAGS,
   install,
+  KIND_TAGS,
   loadMore,
   openInSteam,
   RATING_TAGS,
@@ -101,6 +103,9 @@ function Toolbar({ filters: f, disabled }: { filters: Filters; disabled: boolean
         <Select size="sm" label={t('discover.type')} className="disc-type" disabled={disabled} value={f.type}
           options={[{ value: '', label: t('discover.type.any') }, ...TYPE_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
           onChange={v => setFilters({ type: v })} />
+        <Select size="sm" label={t('discover.genre')} className="disc-genre" disabled={disabled} value={f.genre}
+          options={[{ value: '', label: t('discover.genre.any') }, ...GENRE_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
+          onChange={v => setFilters({ genre: v })} />
         <Select size="sm" label={t('discover.resolution')} className="disc-res" disabled={disabled} value={f.resolution}
           options={[{ value: '', label: t('discover.resolution.any') }, ...RESOLUTION_TAGS.map(v => ({ value: v, label: tagLabel(v) }))]}
           onChange={v => setFilters({ resolution: v })} />
@@ -246,6 +251,8 @@ function Detail({ item }: { item: WorkshopEntry }) {
   const busy = !!s.subscribing[item.id];
   const progress = s.progress[item.id] ?? shelf?.progress;
   const votes = item.votesUp + item.votesDown;
+  // Its rating has a line of its own, and everything here is a theme.
+  const shownTags = item.tags.filter(tag => !RATING_TAGS.includes(tag) && !KIND_TAGS.includes(tag));
   const pane = useRef<HTMLElement>(null);
   // Opened, the keyboard is in it; closed, it goes back to the item's card.
   useEffect(() => pane.current?.querySelector<HTMLButtonElement>('.dd-top button')?.focus({ preventScroll: true }), []);
@@ -292,10 +299,10 @@ function Detail({ item }: { item: WorkshopEntry }) {
               <dd>{tagLabel(item.rating)}</dd>
             </>
           )}
-          {item.tags.some(tag => !RATING_TAGS.includes(tag)) && (
+          {shownTags.length > 0 && (
             <>
               <dt>{t('discover.tags')}</dt>
-              <dd>{item.tags.filter(tag => !RATING_TAGS.includes(tag)).map(tagLabel).join(t('list.join'))}</dd>
+              <dd>{shownTags.map(tagLabel).join(t('list.join'))}</dd>
             </>
           )}
           {item.descriptors.length > 0 && (

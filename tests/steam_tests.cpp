@@ -567,6 +567,28 @@ TEST(SteamHelperPublishesAndUpdatesAnItem) {
     CHECK(log.find("content " + ToUtf8(content)) != std::string::npos && log.find("shutdown") != std::string::npos);
 }
 
+TEST(SteamHelperListsWhatTheAccountPublished) {
+    Lab lab;
+    const std::wstring content = lab.dir + L"\\upload";
+    CHECK(CreateDirectoryW(content.c_str(), nullptr));
+    // Someone else's item, one of the account's own hidden from everyone, and one it makes now.
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"uploadMs\":50,\"items\":["
+                                              "{\"id\":\"100\",\"title\":\"Theirs\",\"timeUpdated\":1600000002},"
+                                              "{\"id\":\"200\",\"title\":\"Mine\",\"owner\":\"76561198000000000\",\"visibility\":2,"
+                                              "\"tags\":[\"Theme\",\"Video\",\"Everyone\"],\"timeUpdated\":1600000001}]}"));
+    json::Value mine = h.Call("published");
+    CHECK(Ok(mine) && mine[L"total"].Num() == 1 && mine[L"next"].IsNull() && mine[L"items"].size() == 1);
+    CHECK(mine[L"items"][(size_t)0][L"id"].Str() == L"200" && mine[L"items"][(size_t)0][L"visibility"].Str() == L"private");
+    CHECK(mine[L"items"][(size_t)0][L"tags"].size() == 3 && mine[L"items"][(size_t)0][L"rating"].Str() == L"Everyone");
+    // Hidden, it is not among everyone's items.
+    CHECK(Ids(h.Call("query", kAllRatings)) == (std::vector<std::wstring>{L"100"}));
+    CHECK(Ok(h.Call("publish", "\"folder\":" + QPath(content) + ",\"title\":\"New\"")));
+    mine = h.Call("published", "\"page\":1");
+    CHECK(mine[L"total"].Num() == 2 && mine[L"items"][(size_t)0][L"title"].Str() == L"New");  // the last updated first
+    CHECK(Ok(h.Call("published", "\"page\":2")) && Error(h.Call("published", "\"page\":0")) == L"bad_request");
+    CHECK(h.Close() == 0);
+}
+
 TEST(SteamHelperSaysWhenTheWorkshopAgreementIsNeeded) {
     Lab lab;
     const std::wstring content = lab.dir + L"\\upload";

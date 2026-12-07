@@ -10,6 +10,7 @@
 
 #include "animelogon/text.h"
 #include "json.h"
+#include "rating.h"
 
 using namespace animelogon;
 
@@ -49,22 +50,6 @@ const Named kPreviewTypes[] = {{steam::kPreviewImage, L"image"},
                                {steam::kPreviewEnvironmentMapCross, L"environmentMapCross"},
                                {steam::kPreviewEnvironmentMapLatLong, L"environmentMapLatLong"},
                                {steam::kPreviewClip, L"clip"}};
-// The age ratings an item is tagged with (steam/PROTOCOL.md "Tags"), mildest first.
-enum Rating { kEveryone, kQuestionable, kMature, kRatings };
-const wchar_t *const kRatingNames[kRatings] = {L"Everyone", L"Questionable", L"Mature"};
-
-// An item's age rating: the strictest rating tag it has. Anyone who owns the app can upload an item
-// without our publishing dialog, so an item without a rating tag counts as Mature, and so does
-// one whose author marked mature content with a content descriptor, whatever its tags say.
-Rating RatingOf(const std::vector<std::wstring> &tags, const std::vector<int32_t> &descriptors) {
-    if (!descriptors.empty()) return kMature;
-    int strictest = -1;
-    for (const std::wstring &tag : tags)
-        for (int r = 0; r < kRatings; ++r)
-            if (EqualsNoCase(tag, kRatingNames[r])) strictest = std::max(strictest, r);
-    return strictest < 0 ? kMature : (Rating)strictest;
-}
-
 const Named kStages[] = {{steam::kUpdateInvalid, L"idle"},
                          {steam::kUpdatePreparingConfig, L"preparingConfig"},
                          {steam::kUpdatePreparingContent, L"preparingContent"},
@@ -474,6 +459,8 @@ bool Session::Handle(std::string_view line) {
         Subscribe(id, request, false);
     else if (op == L"subscribed")
         Subscribed(id);
+    else if (op == L"published")
+        Published(id, request);
     else if (op == L"download")
         Download(id, request);
     else if (op == L"publish")
@@ -610,7 +597,7 @@ void Session::SendQuery(const std::shared_ptr<QueryJob> &job) {
                       (uint64_t)job->page * job->perPage < job->total ? w.Int(job->page + 1) : w.Null();
                   w.Key(L"items").BeginArray();
                   for (const Item &item : job->items) {
-                      if (!job->ratings[RatingOf(item.tags, item.descriptors)]) {
+                      if (!job->ratings[RatingOf(item.tags, !item.descriptors.empty())]) {
                           ++hidden;
                           continue;
                       }
@@ -740,15 +727,52 @@ void Session::SubscribedDetails(const std::shared_ptr<SubscribedJob> &job) {
                 w.Member(L"title", e.item.title);
                 w.Key(L"timeUpdated").Int(e.item.timeUpdated);
                 w.Member(L"preview", e.item.preview);
+                w.Key(L"tags").BeginArray();
+                for (const std::wstring &t : e.item.tags) w.String(t);
+                w.EndArray();
                 w.Key(L"descriptors").BeginArray();
                 for (int32_t d : e.item.descriptors) w.String(NameOf(kDescriptors, d));
                 w.EndArray();
-                w.Member(L"rating", kRatingNames[RatingOf(e.item.tags, e.item.descriptors)]);
+                w.Member(L"rating", kRatingNames[RatingOf(e.item.tags, !e.item.descriptors.empty())]);
             }
             w.EndObject();
         }
         w.EndArray();
     });
+}
+
+void Session::Published(long long request, const json::Value &args) {
+    long long page = 0;
+    if (!ParseCount(args[L"page"], 1, 1 << 20, 1, &page)) return Fail(request, L"bad_request", L"\"page\" is a whole number from 1");
+    if (!Ready(request)) return;
+    // Steam lists an account's items by its account number, the low 32 bits of its Steam id.
+    const uint32_t account = (uint32_t)api_.SteamAPI_ISteamUser_GetSteamID(user_);
+    const steam::QueryHandle query =
+        api_.SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(ugc_, account, steam::kUserListPublished, steam::kMatchingItemsReadyToUse,
+                                                          steam::kUserSortLastUpdated, appid_, appid_, (uint32_t)page);
+    if (query == steam::kInvalidQuery) return Fail(request, L"call_failed", L"Steam would not make the query");
+    // In full: publishing an item again starts from what it says now.
+    api_.SteamAPI_ISteamUGC_SetReturnLongDescription(ugc_, query, true);
+    api_.SteamAPI_ISteamUGC_SetReturnAdditionalPreviews(ugc_, query, true);
+    Await(request, api_.SteamAPI_ISteamUGC_SendQueryUGCRequest(ugc_, query), steam::kCallQueryCompleted, kCallTimeoutMs,
+          [this, request, query, page](const std::vector<uint8_t> *result) {
+              const steam::QueryCompleted done = result ? As<steam::QueryCompleted>(*result) : steam::QueryCompleted{};
+              std::vector<Item> items;
+              if (result && done.result == steam::kResultOk)
+                  for (uint32_t i = 0; i < done.returned; ++i) items.push_back(ReadItem(query, i, true));
+              api_.SteamAPI_ISteamUGC_ReleaseQueryUGCRequest(ugc_, query);
+              if (!result) return FailCall(request);
+              if (done.result != steam::kResultOk) return FailResult(request, done.result);
+              Reply(request, [&](json::Writer &w) {
+                  w.Key(L"total").Int(done.total);
+                  w.Key(L"next");
+                  (uint64_t)page * steam::kResultsPerPage < done.total ? w.Int(page + 1) : w.Null();
+                  w.Key(L"items").BeginArray();
+                  for (const Item &item : items)
+                      if (item.result == steam::kResultOk) WriteItem(w, item, true);
+                  w.EndArray();
+              });
+          });
 }
 
 void Session::Download(long long request, const json::Value &args) {
@@ -958,7 +982,7 @@ void Session::WriteItem(json::Writer &w, const Item &item, bool full) {
     w.Key(L"descriptors").BeginArray();
     for (int32_t d : item.descriptors) w.String(NameOf(kDescriptors, d));
     w.EndArray();
-    w.Member(L"rating", kRatingNames[RatingOf(item.tags, item.descriptors)]);
+    w.Member(L"rating", kRatingNames[RatingOf(item.tags, !item.descriptors.empty())]);
     w.Key(L"votesUp").Int(item.votesUp).Key(L"votesDown").Int(item.votesDown);
     w.Key(L"score").Number(std::round((double)item.score * 10000) / 10000);
     w.Key(L"subscriptions").Int((long long)item.subscriptions).Key(L"favorites").Int((long long)item.favorites);

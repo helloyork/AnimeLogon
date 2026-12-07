@@ -48,8 +48,13 @@ struct Item {
     std::vector<Preview> previews;
 };
 
+// The account signed in, which owns what is created here.
+constexpr uint64_t kAccount = 76561198000000000ull;
+
 struct Query {
     bool details = false;
+    bool published = false;  // the items of `account`, rather than everyone's
+    uint32_t account = 0;
     int32_t ranking = 0;
     uint32_t page = 1;
     bool byCursor = false;
@@ -260,6 +265,8 @@ std::vector<int> Matching(const Query &q) {
     std::vector<int> rows;
     for (int i = 0; i < (int)items.size(); ++i) {
         const Item &item = items[i];
+        // Others' items are found only when they are public, as on Steam.
+        if (q.published ? (uint32_t)item.owner != q.account : item.visibility != steam::kVisibilityPublic) continue;
         if (!q.text.empty()) {
             std::string all = Lower(item.title + "\n" + item.description);
             for (const std::string &t : item.tags) all += "\n" + Lower(t);
@@ -278,6 +285,10 @@ std::vector<int> Matching(const Query &q) {
     auto by = [&](auto key) {
         std::stable_sort(rows.begin(), rows.end(), [&](int a, int b) { return key(items[a]) > key(items[b]); });
     };
+    if (q.published) {
+        by([](const Item &i) { return (double)i.timeUpdated; });
+        return rows;
+    }
     switch (q.ranking) {
     case steam::kRankedByTrend: by([](const Item &i) { return (double)i.trend; }); break;
     case steam::kRankedByPublicationDate: by([](const Item &i) { return (double)i.timeCreated; }); break;
@@ -399,6 +410,7 @@ FAKE_EXPORT steam::UGC *SteamAPI_SteamUGC_v021() { return reinterpret_cast<steam
 FAKE_EXPORT steam::Users *SteamAPI_SteamUser_v023() { return reinterpret_cast<steam::Users *>(&userInterface); }
 FAKE_EXPORT steam::Apps *SteamAPI_SteamApps_v008() { return reinterpret_cast<steam::Apps *>(&appsInterface); }
 FAKE_EXPORT bool SteamAPI_ISteamUser_BLoggedOn(steam::Users *) { return F().loggedOn; }
+FAKE_EXPORT uint64_t SteamAPI_ISteamUser_GetSteamID(steam::Users *) { return kAccount; }
 FAKE_EXPORT bool SteamAPI_ISteamApps_BIsSubscribed(steam::Apps *) { return F().owns; }
 
 // ---- Manual dispatch ----
@@ -469,6 +481,17 @@ FAKE_EXPORT steam::QueryHandle SteamAPI_ISteamUGC_CreateQueryAllUGCRequestCursor
     q.ranking = ranking;
     q.byCursor = true;
     q.cursor = cursor ? cursor : "";
+    F().queries[F().nextQuery] = q;
+    return F().nextQuery++;
+}
+
+FAKE_EXPORT steam::QueryHandle SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(steam::UGC *, uint32_t account, int32_t list, int32_t,
+                                                                            int32_t order, steam::AppId, steam::AppId, uint32_t page) {
+    if (list != steam::kUserListPublished || order != steam::kUserSortLastUpdated) return steam::kInvalidQuery;
+    Query q;
+    q.published = true;
+    q.account = account;
+    q.page = page;
     F().queries[F().nextQuery] = q;
     return F().nextQuery++;
 }
@@ -735,7 +758,7 @@ FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_CreateItem(steam::UGC *, steam::Ap
     } else {
         Item item;
         item.id = f.nextItem++;
-        item.owner = 76561198000000000ull;
+        item.owner = kAccount;
         item.timeCreated = item.timeUpdated = ++f.clock;
         item.visibility = steam::kVisibilityPrivate;
         f.items.push_back(item);

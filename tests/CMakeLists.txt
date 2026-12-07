@@ -280,9 +280,11 @@ endif()
 
 # The library's Steam Workshop items (workshop.ini, an item's folder, its state, what an update may
 # take away with the theme it replaces) and the settings app's cutting of the Steam helper's output
-# into lines. steam/src only for the app id the client starts the helper with.
+# into lines. steam/src for the app id the client starts the helper with and the Workshop's age ratings.
 target_sources(animelogon_tests PRIVATE steam_workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_workshop.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/steam_client.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/steam_client.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/workshop_item.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_STEAM_TAGS=\"${PROJECT_SOURCE_DIR}/steam/tags.json\"")
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/steam/src)
 # The settings app's client of the Steam helper, run against the helper and the stand-in library.
 if(TARGET animelogon_steam)

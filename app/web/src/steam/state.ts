@@ -83,6 +83,7 @@ export interface Filters {
   sort: Sort;
   days: Days;
   type: string;        // a tag of TAGS.type, or empty for any
+  genre: string;       // a tag of TAGS.genre, or empty
   resolution: string;  // a tag of TAGS.resolution, or empty
   sound: boolean;
   components: boolean;
@@ -91,7 +92,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  text: '', sort: 'trend', days: 7, type: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
+  text: '', sort: 'trend', days: 7, type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
 };
 
 export interface Results {
@@ -155,7 +156,8 @@ let emptyRun = 0;
 
 function query(page: number) {
   const f = state.filters;
-  const required = [f.type, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
+  // Themes only: components are for the component library.
+  const required = ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
   // Popular over all time is the most subscribed: Steam ranks by trend over a number of days only.
   const sort: Sort = f.sort === 'trend' && f.days === 0 ? 'subscribed' : f.sort;
   send('steamQuery', {
@@ -190,7 +192,7 @@ export function clearFilters() {
   set({ filters: { ...DEFAULT_FILTERS, age: state.filters.age } });
   search();
 }
-export const filtered = (f: Filters) => !!(f.text.trim() || f.type || f.resolution || f.sound || f.components || f.custom);
+export const filtered = (f: Filters) => !!(f.text.trim() || f.type || f.genre || f.resolution || f.sound || f.components || f.custom);
 
 export function choose(id: string | null) {
   set({ chosen: id });
@@ -309,6 +311,8 @@ listen(m => receive(m as unknown as SteamMessage));
 export const shelfItem = (id: string) => state.shelf?.items.find(i => i.id === id);
 
 // Every tag group's names, for the filters and for the publish dialog to come.
+export const KIND_TAGS: string[] = TAGS.kind;
 export const TYPE_TAGS: string[] = TAGS.type;
+export const GENRE_TAGS: string[] = TAGS.genre;
 export const RESOLUTION_TAGS: string[] = TAGS.resolution;
 export const RATING_TAGS: string[] = TAGS.rating;

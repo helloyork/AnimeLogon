@@ -1,13 +1,14 @@
 // The Workshop's tags: one list in English, steam/tags.json, which filtering here, publishing and
-// the tags set up for the Workshop in Steamworks all use (steam/PROTOCOL.md "Tags"). The page shows
+// the tags set up for the Workshop in Steamworks all use (steam/WORKSHOP.md "Tags"). The page shows
 // each in its own language (steam.tag.<the name in lowercase, spaces as underscores> in
 // res/locales); a tag not in the list is shown as it is.
 import vocabulary from '../../../../steam/tags.json';
 import { t, type Key } from '../i18n';
 
-export const TAGS: { type: string[]; resolution: string[]; content: string[]; rating: string[] } = vocabulary;
+type Group = 'kind' | 'type' | 'genre' | 'category' | 'resolution' | 'content' | 'rating';
+export const TAGS: Record<Group, string[]> = vocabulary;
 
-const KNOWN = new Set([...TAGS.type, ...TAGS.resolution, ...TAGS.content, ...TAGS.rating]);
+const KNOWN = new Set(Object.values(TAGS).flat());
 
 export const tagLabel = (tag: string) => (KNOWN.has(tag) ? t(`steam.tag.${tag.toLowerCase().replace(/ /g, '_')}` as Key) : tag);
 

@@ -16,7 +16,7 @@
 .disc-search input::-webkit-search-cancel-button { cursor: pointer; }
 .select.disc-sort { width: 136px; min-width: 0; }
 .select.disc-days { width: 128px; min-width: 0; }
-.select.disc-type, .select.disc-res { width: 128px; min-width: 0; }
+.select.disc-type, .select.disc-genre, .select.disc-res { width: 128px; min-width: 0; }
 .select.disc-age { width: 168px; min-width: 0; }
 .disc-steam { margin-left: auto; }
 .disc-sep { width: 1px; height: 20px; margin: 0 var(--s2); background: var(--border-strong); }

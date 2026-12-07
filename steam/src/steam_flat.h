@@ -8,9 +8,10 @@
 // documentation is silent or out of date (the flat names of overloads, the versioned accessors,
 // SteamAPI_InitFlat, the manual dispatch functions, CallbackMsg_t, SteamAPICallCompleted_t and
 // the newer trailing fields of some structures) the declarations follow the generated bindings of
-// the MIT-licensed Steamworks.NET and what is remembered of the SDK. Everything marked "to check"
-// is to be compared with the SDK's steam_api_flat.h, steam_api.h, isteamugc.h and
-// isteamremotestorage.h once there is one; that check is local and not part of CI.
+// the MIT-licensed Steamworks.NET. All of it was compared with the headers and the steam_api64.dll of
+// SDK 1.65 and agrees: every function's type, every structure's layout, every constant. A declaration
+// added here is to be compared the same way (steam/PROTOCOL.md "Checking against the SDK"); that
+// check is local and not part of CI.
 //
 // Every entry point is looked up with GetProcAddress (api.cpp), so a library that lacks one is
 // reported, not crashed on. Everything is x64 Windows only: Valve ships no other Windows build.
@@ -47,7 +48,7 @@ constexpr size_t kChangeNoteMax = 8000;    // k_cchPublishedDocumentChangeDescri
 constexpr size_t kTagListMax = 1024 + 1;   // k_cchTagListMax
 constexpr size_t kFilenameMax = 260;       // k_cchFilenameMax
 constexpr size_t kUrlMax = 256;            // k_cchPublishedFileURLMax
-constexpr size_t kErrMsgMax = 1024;        // SteamErrMsg is char[1024] (to check)
+constexpr size_t kErrMsgMax = 1024;        // SteamErrMsg is char[1024]
 
 // ESteamAPIInitResult, from SteamAPI_InitFlat.
 enum InitResult : int32_t {
@@ -90,6 +91,10 @@ enum Ranking : int32_t {
 
 // EUGCMatchingUGCType: items that can be subscribed to and used, not guides, artwork or videos.
 constexpr int32_t kMatchingItemsReadyToUse = 2;  // k_EUGCMatchingUGCType_Items_ReadyToUse
+
+// EUserUGCList and EUserUGCListSortOrder: which of an account's items a query lists, and in what order.
+constexpr int32_t kUserListPublished = 0;    // k_EUserUGCList_Published
+constexpr int32_t kUserSortLastUpdated = 3;  // k_EUserUGCListSortOrder_LastUpdatedDesc
 
 // EWorkshopFileType of a new item.
 constexpr int32_t kFileTypeCommunity = 0;  // k_EWorkshopFileTypeCommunity
@@ -158,8 +163,7 @@ constexpr int32_t kCallDownloadItemResult = 3400 + 6;        // DownloadItemResu
 constexpr int32_t kCallSubscribedItemsChanged = 3400 + 18;   // UserSubscribedItemsListChanged_t
 
 // Steam's callback structures are packed to 8 bytes on Windows (VALVE_CALLBACK_PACK_LARGE), which
-// on x64 is the natural alignment of every member here. All layouts are to be checked against the
-// SDK. A newer SDK may add members at the end of a structure: results are read through buffers of
+// on x64 is the natural alignment of every member here. A newer SDK may add members at the end of a structure: results are read through buffers of
 // the size Steam reports (session.cpp), and query details into a buffer with room to spare.
 #pragma pack(push, 8)
 
@@ -296,7 +300,11 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
     X(SteamAPI_ManualDispatch_GetAPICallResult,                                                                        \
       bool(steam::Pipe, steam::APICall, void *result, int32_t resultSize, int32_t expectedCallback, bool *failed))     \
     X(SteamAPI_ISteamUser_BLoggedOn, bool(steam::Users *))                                                             \
+    X(SteamAPI_ISteamUser_GetSteamID, uint64_t(steam::Users *))                                                        \
     X(SteamAPI_ISteamApps_BIsSubscribed, bool(steam::Apps *))                                                          \
+    X(SteamAPI_ISteamUGC_CreateQueryUserUGCRequest,                                                                    \
+      steam::QueryHandle(steam::UGC *, uint32_t account, int32_t list, int32_t matching, int32_t order,                \
+                         steam::AppId creator, steam::AppId consumer, uint32_t page))                                  \
     X(SteamAPI_ISteamUGC_CreateQueryAllUGCRequestPage,                                                                 \
       steam::QueryHandle(steam::UGC *, int32_t ranking, int32_t matching, steam::AppId creator, steam::AppId consumer, \
                          uint32_t page))                                                                               \
@@ -367,7 +375,7 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
 
 // The versioned accessors of the interfaces, SteamAPI_<Interface>_v<NNN>: each SDK exports the one
 // for the version it was built with. Tried newest first; the numbers cover the SDKs from 1.4x to
-// those of 2025 (ISteamUGC 021, ISteamUser 023, ISteamApps 008 or 009) and a few beyond. To check.
+// 1.65 (ISteamUGC 021, ISteamUser 023, ISteamApps 009) and a few beyond.
 namespace steam {
 inline constexpr const char *kUGCAccessors[] = {
     "SteamAPI_SteamUGC_v025", "SteamAPI_SteamUGC_v024", "SteamAPI_SteamUGC_v023", "SteamAPI_SteamUGC_v022",

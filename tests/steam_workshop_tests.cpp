@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,12 +24,14 @@
 #include "format1_builtins.h"
 #include "json.h"
 #include "scratch.h"
+#include "staging.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
 #include "store.h"
 
 using namespace animelogon;
 namespace sw = app::steam_workshop;
+namespace wi = app::workshop_item;
 
 namespace {
 
@@ -129,64 +132,139 @@ TEST(SteamHelperOutputIsCutIntoLinesWhereverItIsSplit) {
     CHECK(lines.Next(&line) && line.empty());
 }
 
-TEST(WorkshopIniKeepsWhatWasInstalledFromEachItem) {
+TEST(WorkshopIniKeepsWhatWasInstalledAndPublished) {
+    using Kind = sw::Kind;
     sw::Records r;
-    r[L"3100000001"] = {L"0123456789abcdef", L"夜樱\nNight Sakura", 1762000000, 1762000123};
-    r[L"42"] = {L"fedcba9876543210", L"", 0, 0};
-    r[L"0"] = {L"0123456789abcdef", L"not an item", 1, 1};      // not an item id: not written
-    r[L"77"] = {L"..\\..\\x", L"not a theme", 1, 1};             // not a theme id: not written
-    const std::wstring text = sw::FormatRecords(r);
-    const sw::Records back = sw::ParseRecords(text);
-    CHECK(back.size() == 2);
-    CHECK(back.at(L"3100000001").theme == L"0123456789abcdef" && back.at(L"3100000001").title == L"夜樱 Night Sakura");
-    CHECK(back.at(L"3100000001").updated == 1762000000 && back.at(L"3100000001").file == 1762000123);
-    CHECK(back.at(L"42").theme == L"fedcba9876543210" && back.at(L"42").updated == 0);
+    r.installed[L"3100000001"] = {L"0123456789abcdef", L"夜樱\nNight Sakura", 1762000000, 1762000123};
+    r.installed[L"42"] = {L"fedcba9876543210", L"", 0, 0, Kind::Component};
+    r.installed[L"0"] = {L"0123456789abcdef", L"not an item", 1, 1};  // not an item id: not written
+    r.installed[L"77"] = {L"..\\..\\x", L"not a theme", 1, 1};        // not a theme id: not written
+    r.published[L"500"] = {L"00000000000000aa", 100};
+    r.published[L"501"] = {L"00000000000000aa", 200};
+    r.published[L"502"] = {L"00000000000000aa", 300, Kind::Component};
+    r.published[L"503"] = {L"x", 1};
+    const sw::Records back = sw::ParseRecords(sw::FormatRecords(r));
+    CHECK(back.installed.size() == 2 && back.published.size() == 3);
+    const sw::Record night = back.installed.at(L"3100000001");
+    CHECK(night.id == L"0123456789abcdef" && night.title == L"夜樱 Night Sakura" && night.kind == Kind::Theme);
+    CHECK(night.updated == 1762000000 && night.file == 1762000123);
+    CHECK(back.installed.at(L"42").id == L"fedcba9876543210" && back.installed.at(L"42").kind == Kind::Component);
+    // The item a theme was published as: the latest; a component of the same id is another thing.
+    CHECK(back.ItemOf(Kind::Theme, L"00000000000000aa") == L"501" && back.ItemOf(Kind::Component, L"00000000000000aa") == L"502");
+    CHECK(back.ItemOf(Kind::Theme, L"0123456789abcdef").empty());  // installed, not published
 
-    // Hand-made: a byte order mark, comments, unknown sections and keys, a section without a theme.
+    // Hand-made: a byte order mark, comments, unknown sections and keys, sections without an id.
     const sw::Records odd = sw::ParseRecords(
         L"\xFEFF; note\n[installed 5]\ntheme = 00000000000000aa\nupdated = 9\ncolour = red\n\n[published 6]\ntheme = 00000000000000bb\n"
+        L"[liked 6]\ntheme = 00000000000000ee\n[published 10]\ntime = 4\n"
         L"[installed 7]\nupdated = 3\n[installed 8\ntheme = 00000000000000cc\n[installed 9]\r\ntheme=00000000000000dd\r\nfile = -4\r\n");
-    CHECK(odd.size() == 2 && odd.at(L"5").theme == L"00000000000000aa" && odd.at(L"5").updated == 9);
-    CHECK(odd.at(L"9").theme == L"00000000000000dd" && odd.at(L"9").file == 0);
+    CHECK(odd.installed.size() == 2 && odd.installed.at(L"5").id == L"00000000000000aa" && odd.installed.at(L"5").updated == 9);
+    CHECK(odd.installed.at(L"9").id == L"00000000000000dd" && odd.installed.at(L"9").file == 0);
+    CHECK(odd.published.size() == 1 && odd.published.at(L"6").id == L"00000000000000bb" && odd.published.at(L"6").time == 0);
 
     // On disk, replaced whole; a missing file reads as nothing installed.
     const std::wstring dir = Scratch();
     const std::wstring path = dir + L"\\sub\\workshop.ini";
-    CHECK(sw::LoadRecords(path).empty());
+    CHECK(sw::LoadRecords(path).installed.empty());
     CHECK(sw::SaveRecords(path, r));
-    CHECK(sw::LoadRecords(path).size() == 2);
-    r.erase(L"42");
-    CHECK(sw::SaveRecords(path, r) && sw::LoadRecords(path).size() == 1);
+    CHECK(sw::LoadRecords(path).installed.size() == 2 && sw::LoadRecords(path).published.size() == 3);
+    r.installed.erase(L"42");
+    CHECK(sw::SaveRecords(path, r) && sw::LoadRecords(path).installed.size() == 1);
     CHECK(GetFileAttributesW((path + L".new").c_str()) == INVALID_FILE_ATTRIBUTES);
     CHECK(sw::RecordsPath() == paths::UserDataDir() + L"\\workshop.ini");
     secure::RemoveTree(dir);
 }
 
-TEST(WorkshopItemFolderMustHoldExactlyOneThemePackage) {
+TEST(WorkshopJsonSaysWhatAnItemIs) {
+    wi::Description d;
+    d.title = L"夜樱 \"Night\"";
+    d.description = L"[b]Loops[/b]\r\nwith rain";
+    d.preview = L"preview.jpg";
+    d.tags = {L"Theme", L"Video", L"4K", L"Questionable"};
+    d.app = L"1.3.0";
+    const std::string text = wi::Write(d);
+    CHECK(!text.empty() && text == wi::Write(d));
+    wi::Description back;
+    CHECK(wi::Read(text, &back) == wi::Reading::Ok);
+    CHECK(back.kind == wi::Kind::Theme && back.title == d.title && back.description == d.description && back.preview == d.preview);
+    CHECK(back.tags == d.tags && back.descriptors.empty() && back.app == d.app);
+
+    // Its rating, by the rule Steam's items go by: the strictest tag; Mature without one or with a descriptor.
+    CHECK(std::wstring(wi::RatingOf(back)) == L"Questionable");
+    back.descriptors = {L"violenceGore"};
+    CHECK(std::wstring(wi::RatingOf(back)) == L"Mature");
+    back.descriptors.clear();
+    back.tags = {L"Theme"};
+    CHECK(std::wstring(wi::RatingOf(back)) == L"Mature");
+
+    // What is not an item's is not written.
+    for (auto spoil : std::vector<void (*)(wi::Description &)>{
+             [](wi::Description &x) { x.title = L"  "; }, [](wi::Description &x) { x.title = L"two\nlines"; },
+             [](wi::Description &x) { x.title = std::wstring(129, L'x'); }, [](wi::Description &x) { x.description = std::wstring(8000, L'x'); },
+             [](wi::Description &x) { x.preview = L"..\\preview.jpg"; }, [](wi::Description &x) { x.tags = {L"a,b"}; },
+             [](wi::Description &x) { x.tags.assign(33, L"x"); }}) {
+        wi::Description bad = d;
+        spoil(bad);
+        CHECK(wi::Write(bad).empty());
+    }
+
+    // Nor read; members of a later version are passed over, a later layout or kind is named as such.
+    auto with = [](const char *kind, const char *version, const char *more) {
+        return std::string("{\"workshop\":") + version + ",\"kind\":\"" + kind +
+               "\",\"title\":\"T\",\"description\":\"\",\"preview\":\"\",\"tags\":[],\"descriptors\":[],\"app\":\"\"" + more + "}";
+    };
+    CHECK(wi::Read(with("component", "1", ",\"colour\":3"), &back) == wi::Reading::Ok && back.kind == wi::Kind::Component);
+    CHECK(wi::Read(with("theme", "2", ""), &back) == wi::Reading::Newer && wi::Read(with("plugin", "1", ""), &back) == wi::Reading::Newer);
+    CHECK(wi::Read(with("theme", "0", ""), &back) == wi::Reading::Damaged && wi::Read(with("theme", "1.5", ""), &back) == wi::Reading::Damaged);
+    CHECK(wi::Read("{\"workshop\":1,\"kind\":\"theme\",\"title\":\"T\"}", &back) == wi::Reading::Damaged && back.title.empty());
+    CHECK(wi::Read("", &back) == wi::Reading::Damaged && wi::Read("[]", &back) == wi::Reading::Damaged);
+    CHECK(wi::Read(with("theme", "1", "") + std::string(wi::kMaxBytes, ' '), &back) == wi::Reading::Damaged);
+
+    wi::Kind kind = wi::Kind::Theme;
+    CHECK(wi::KindOf({L"video", L"component"}, &kind) && kind == wi::Kind::Component);
+    CHECK(!wi::KindOf({L"Video"}, &kind) && !wi::KindOf({L"Theme", L"Component"}, &kind));
+}
+
+TEST(WorkshopItemFolderHoldsADescriptionAndItsPackage) {
     const std::wstring dir = Scratch();
     CHECK(sw::Inspect(dir + L"\\missing").contents == sw::Contents::Missing);
     CHECK(sw::Inspect(L"").contents == sw::Contents::Missing);
     const std::wstring item = dir + L"\\3100000001";
     CreateDirectoryW(item.c_str(), nullptr);
-    CHECK(sw::Inspect(item).contents == sw::Contents::None);
-    // Other files are passed over; the extension is matched in any case.
-    CHECK(Write(item + L"\\preview.jpg", std::string("jpeg")));
-    CHECK(Write(item + L"\\Night Sakura.ALTHEME", std::string("0123456789")));
-    SetTime(item + L"\\Night Sakura.ALTHEME", 1762000123);
+    CHECK(Write(item + L"\\theme.altheme", std::string("0123456789")));
+    SetTime(item + L"\\theme.altheme", 1762000123);
+    CHECK(sw::Inspect(item).contents == sw::Contents::Undescribed);  // a package alone is not an item
+    CHECK(Write(item + L"\\workshop.json", std::string("{}")));
+    CHECK(sw::Inspect(item).contents == sw::Contents::Undescribed);
+    CHECK(Write(item + L"\\workshop.json", std::string("{\"workshop\":9}")));
+    CHECK(sw::Inspect(item).contents == sw::Contents::Newer);
+
+    wi::Description d;
+    d.title = L"Night";
+    CHECK(Write(item + L"\\workshop.json", wi::Write(d)));
+    CHECK(Write(item + L"\\second.altheme", std::string("x")));  // other files are passed over
     sw::Folder f = sw::Inspect(item);
-    CHECK(f.contents == sw::Contents::Ok && f.package == item + L"\\Night Sakura.ALTHEME" && f.size == 10 && f.time == 1762000123);
-    CHECK(Write(item + L"\\second.altheme", std::string("x")));
+    CHECK(f.contents == sw::Contents::Ok && f.package == item + L"\\theme.altheme" && f.size == 10 && f.time == 1762000123);
+    CHECK(f.item.title == L"Night");
+    // A component's package is another file.
+    d.kind = wi::Kind::Component;
+    CHECK(Write(item + L"\\workshop.json", wi::Write(d)));
     f = sw::Inspect(item);
-    CHECK(f.contents == sw::Contents::Several && f.package.empty());
-    // A folder by the name is not a package.
-    const std::wstring other = dir + L"\\3100000002";
-    CreateDirectoryW(other.c_str(), nullptr);
-    CreateDirectoryW((other + L"\\theme.altheme").c_str(), nullptr);
-    CHECK(sw::Inspect(other).contents == sw::Contents::NotPlain);
-    CHECK(std::string(sw::ProblemKey(sw::Contents::Several)) == "steam.problem.several");
+    CHECK(f.contents == sw::Contents::None && f.package.empty() && f.item.kind == wi::Kind::Component);
+    // A folder by the package's name is not one.
+    CreateDirectoryW((item + L"\\component.alcomp").c_str(), nullptr);
+    CHECK(sw::Inspect(item).contents == sw::Contents::NotPlain);
+    CHECK(std::string(sw::ProblemKey(sw::Contents::Newer)) == "steam.problem.newer");
     CHECK(std::string(sw::ProblemKey(sw::Contents::Ok)).empty());
 
+    // What an item is, by its folder first, then by its tags.
+    sw::Item listed;
+    CHECK(sw::KindOf(listed, f) == sw::Kind::Component && sw::KindOf(listed, {}) == sw::Kind::Theme);
+    listed.tags = {L"Component", L"Weather"};
+    CHECK(sw::KindOf(listed, {}) == sw::Kind::Component);
+
     // Without Steam, the items are the folders named by item ids, each once.
+    CreateDirectoryW((dir + L"\\3100000002").c_str(), nullptr);
     const std::wstring second = dir + L"\\library2";
     CreateDirectoryW(second.c_str(), nullptr);
     CreateDirectoryW((second + L"\\3100000001").c_str(), nullptr);
@@ -203,7 +281,7 @@ TEST(WorkshopItemsComeFromTheHelpersSubscribedAnswer) {
     CHECK(json::Parse(LR"({"id":5,"ok":true,"details":true,"items":[
         {"id":"3100000001","state":{"subscribed":true,"installed":true,"needsUpdate":false,"downloading":false,"downloadPending":false},
          "folder":"D:\\Steam\\3100000001","sizeOnDisk":182000000,"timeStamp":1762000000,"title":"Night","timeUpdated":1762000000,
-         "preview":"https://images.steamusercontent.com/ugc/1/","descriptors":["violenceGore"],"rating":"Mature"},
+         "preview":"https://images.steamusercontent.com/ugc/1/","tags":["Theme","Video"],"descriptors":["violenceGore"],"rating":"Mature"},
         {"id":"3100000002","state":{"subscribed":true,"installed":false,"needsUpdate":false,"downloading":false,"downloadPending":true},
          "rating":"Adult"},
         {"id":"not a number","state":{}}]})", &answer));
@@ -213,43 +291,129 @@ TEST(WorkshopItemsComeFromTheHelpersSubscribedAnswer) {
     CHECK(items[0].title == L"Night" && items[0].timeUpdated == 1762000000 && items[0].sizeOnDisk == 182000000);
     CHECK(items[0].descriptors.size() == 1 && items[0].descriptors[0] == L"violenceGore" && items[0].rating == L"Mature");
     CHECK(!items[1].installed && items[1].downloading && items[1].title.empty() && items[1].timeUpdated == 0);
+    CHECK(items[0].tags.size() == 2 && items[1].tags.empty());
     CHECK(items[1].rating.empty());  // not one of the Workshop's ratings
 }
 
-TEST(PublishedTagsFollowTheThemeAndTheAuthorsRating) {
+TEST(PublishedTagsFollowTheThemeAndItsAuthor) {
     using Tags = std::vector<std::wstring>;
-    sw::TagFacts f;
-    f.video = true;
+    sw::ThemeFacts f;
+    f.wallpaper = sw::Wallpaper::Video;
     f.width = 3840;
     f.height = 2160;
-    f.sound = true;
+    f.sound = f.greeting = true;
+    f.genre = L"Anime";
     f.rating = L"Everyone";
-    CHECK(sw::TagsFor(f) == (Tags{L"Video", L"4K", L"Sound", L"Everyone"}));
-    // By height: 1440 is 1440p, just under is 1080p, under 1080 none.
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Video", L"Anime", L"4K", L"Sound", L"Greeting", L"Everyone"}));
+    // By the shorter side: 1440 is 1440p, just under is 1080p, under 1080 none.
     f = {};
+    f.wallpaper = sw::Wallpaper::Picture;
     f.width = 2560;
     f.height = 1440;
-    f.components = true;
-    f.customComponents = true;
+    f.components = f.customComponents = true;
     f.rating = L"Questionable";
-    CHECK(sw::TagsFor(f) == (Tags{L"Picture", L"1440p", L"Components", L"Custom components", L"Questionable"}));
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Picture", L"1440p", L"Components", L"Custom components", L"Questionable"}));
     f.height = 1439;
-    CHECK(sw::TagsFor(f)[1] == L"1080p");
+    CHECK(sw::TagsFor(f)[2] == L"1080p");
+    f.components = f.customComponents = false;
     f.width = 1280;
     f.height = 720;
-    f.components = f.customComponents = false;
-    f.rating = L"Mature";
-    CHECK(sw::TagsFor(f) == (Tags{L"Picture", L"Mature"}));
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Picture", L"Questionable"}));
+    // Upright, it is the size it would be lying.
+    f.width = 1080;
+    f.height = 1920;
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Picture", L"1080p", L"Portrait", L"Questionable"}));
     // Ultrawide from 2.2 times as wide as high.
     f.width = 2376;
     f.height = 1080;
-    CHECK(sw::TagsFor(f) == (Tags{L"Picture", L"1080p", L"Ultrawide", L"Mature"}));
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Picture", L"1080p", L"Ultrawide", L"Questionable"}));
     f.width = 2375;
-    CHECK(sw::TagsFor(f) == (Tags{L"Picture", L"1080p", L"Mature"}));
-    // A rating that is not one of the Workshop's is left out, for the dialog to ask for.
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Picture", L"1080p", L"Questionable"}));
+    // A web wallpaper has no size of its own; a theme without a wallpaper has neither type nor size.
+    f.wallpaper = sw::Wallpaper::Web;
+    f.customizable = true;
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Web", L"Dynamic resolution", L"Customizable", L"Questionable"}));
+    f.customizable = false;
+    f.wallpaper = sw::Wallpaper::None;
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Questionable"}));
+    // A genre or rating that is not one of the Workshop's is left out, for the dialog to ask for.
+    f.genre = L"anime";
     f.rating = L"mature";
-    CHECK(sw::TagsFor(f) == (Tags{L"Picture", L"1080p"}));
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme"}));
     CHECK(sw::IsRating(L"Everyone") && sw::IsRating(L"Questionable") && !sw::IsRating(L"") && !sw::IsRating(L"Adult"));
+
+    CHECK(sw::ComponentTagsFor(L"weather", L"Everyone") == (Tags{L"Component", L"Weather", L"Everyone"}));
+    CHECK(sw::ComponentTagsFor(L"", L"Everyone") == (Tags{L"Component", L"Uncategorized", L"Everyone"}));
+}
+
+TEST(EveryTagPublishedIsInTheWorkshopsList) {
+    std::vector<uint8_t> bytes;
+    json::Value list;
+    CHECK(secure::ReadFileBytes(L"" ANIMELOGON_STEAM_TAGS, &bytes, 65536));
+    CHECK(json::Parse(FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())), &list));
+    std::set<std::wstring> listed;
+    size_t count = 0;
+    for (const auto &[group, tags] : list.Members())
+        for (const json::Value &t : tags.Items()) {
+            listed.insert(t.Str());
+            ++count;
+        }
+    CHECK(listed.size() == count);  // Steam's tags are in no groups: none may be in two here
+
+    // Everything a theme or component can be published with, and nothing else is in the list.
+    std::set<std::wstring> made;
+    auto add = [&made](const std::vector<std::wstring> &tags) { made.insert(tags.begin(), tags.end()); };
+    for (const wchar_t *genre : sw::kGenres)
+        for (sw::Wallpaper w : {sw::Wallpaper::Picture, sw::Wallpaper::Video, sw::Wallpaper::Web})
+            for (auto [width, height] : {std::pair{3840, 2160}, {3440, 1440}, {1080, 1920}}) {
+                sw::ThemeFacts f;
+                f.wallpaper = w;
+                f.width = width;
+                f.height = height;
+                f.sound = f.greeting = f.components = f.customComponents = f.customizable = true;
+                f.genre = genre;
+                add(sw::TagsFor(f));
+            }
+    add(sw::ComponentTagsFor(L"", L""));
+    for (const wchar_t *category : kComponentCategories) add(sw::ComponentTagsFor(category, L""));
+    for (sw::Sexual s : {sw::Sexual::None, sw::Sexual::Suggestive, sw::Sexual::Nudity}) made.insert(sw::RatingFor(s, sw::Violence::None).rating);
+    CHECK(made == listed);
+}
+
+TEST(AnItemsRatingFollowsFromWhatItShows) {
+    using S = sw::Sexual;
+    using V = sw::Violence;
+    using Names = std::vector<std::wstring>;
+    CHECK(sw::RatingFor(S::None, V::None).rating == L"Everyone" && sw::RatingFor(S::None, V::None).descriptors.empty());
+    CHECK(sw::RatingFor(S::Suggestive, V::None).rating == L"Questionable" && sw::RatingFor(S::None, V::Mild).rating == L"Questionable");
+    // Steam is told nothing of what is mild: an item with a descriptor counts as Mature.
+    CHECK(sw::RatingFor(S::Suggestive, V::Mild).descriptors.empty());
+    CHECK(sw::RatingFor(S::Nudity, V::None).rating == L"Mature" && sw::RatingFor(S::Nudity, V::Mild).descriptors == (Names{L"nuditySexual"}));
+    CHECK(sw::RatingFor(S::Explicit, V::Severe).rating == L"Mature");
+    CHECK(sw::RatingFor(S::Explicit, V::Severe).descriptors == (Names{L"adultOnlySexual", L"violenceGore"}));
+}
+
+TEST(OnlyAThemeItsAuthorMadeIsPublished) {
+    using R = sw::Refusal;
+    sw::Records records;
+    records.installed[L"700"] = {L"00000000000000aa", L"Theirs", 1, 1};
+    records.installed[L"701"] = {L"00000000000000bb", L"Mine", 1, 1};
+    records.published[L"701"] = {L"00000000000000cc", 1};
+    sw::ThemeSource t;
+    t.id = L"0123456789abcdef";
+    CHECK(sw::RefusalFor(t, records) == R::None);
+    t.id = L"00000000000000aa";
+    CHECK(sw::RefusalFor(t, records) == R::Subscribed);
+    t.id = L"00000000000000bb";  // one's own item, installed back from the Workshop
+    CHECK(sw::RefusalFor(t, records) == R::None);
+    t.workshop = L"2521694813";
+    CHECK(sw::RefusalFor(t, records) == R::Credited);
+    t.scene = true;
+    CHECK(sw::RefusalFor(t, records) == (staging::kTakesScenes ? R::Credited : R::Scene));
+    t.plugin = true;
+    CHECK(sw::RefusalFor(t, records) == R::Plugin);
+    t.builtIn = true;
+    CHECK(sw::RefusalFor(t, records) == R::BuiltIn);
 }
 
 TEST(APackageCarriesComponentsOfItsOwnOnlyWithComponentEntries) {
@@ -277,14 +441,14 @@ TEST(WorkshopItemStateFollowsSteamTheFolderAndWorkshopIni) {
     sw::Folder ok;
     ok.contents = sw::Contents::Ok;
     ok.time = 50;
-    sw::Folder several;
-    several.contents = sw::Contents::Several;
+    sw::Folder bare;
+    bare.contents = sw::Contents::None;
     const sw::Folder missing;
     sw::Record record{L"0123456789abcdef", L"Night", 200, 50};
 
     // Not installed.
     CHECK(sw::StateOf(item, ok, nullptr, false) == S::NotInstalled);
-    CHECK(sw::StateOf(item, several, nullptr, false) == S::Unreadable);
+    CHECK(sw::StateOf(item, bare, nullptr, false) == S::Unreadable);
     CHECK(sw::StateOf(item, missing, nullptr, false) == S::NotDownloaded);
     sw::Item notDownloaded = item;
     notDownloaded.installed = false;
@@ -305,7 +469,7 @@ TEST(WorkshopItemStateFollowsSteamTheFolderAndWorkshopIni) {
     CHECK(sw::StateOf(newer, ok, &record, true) == S::Downloading);
     newer.needsUpdate = false;
     CHECK(sw::StateOf(newer, ok, &record, true) == S::Update);
-    CHECK(sw::StateOf(newer, several, &record, true) == S::Unreadable);
+    CHECK(sw::StateOf(newer, bare, &record, true) == S::Unreadable);
     // Without Steam's times, by the package having been written since.
     sw::Item offline = item;
     offline.timeUpdated = 0;

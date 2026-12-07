@@ -1,6 +1,11 @@
 {
-  "type": ["Video", "Picture"],
-  "resolution": ["1080p", "1440p", "4K", "Ultrawide"],
-  "content": ["Sound", "Components", "Custom components"],
+  "kind": ["Theme", "Component"],
+  "type": ["Video", "Picture", "Web"],
+  "genre": ["Abstract", "Animals", "Anime", "Cartoon", "Cyberpunk", "Fantasy", "Film and television", "Game", "Landscape", "Minimal",
+            "Music", "People", "Pixel art", "Relaxing", "Retro", "Science fiction", "Sports", "Technology", "Vehicles", "Other"],
+  "category": ["Time and date", "Weather", "Media and music", "Schedule and tasks", "System status", "Text and greetings",
+               "Pictures and decoration", "Controls", "Uncategorized"],
+  "resolution": ["1080p", "1440p", "4K", "Ultrawide", "Portrait", "Dynamic resolution"],
+  "content": ["Sound", "Greeting", "Components", "Custom components", "Customizable"],
   "rating": ["Everyone", "Questionable", "Mature"]
 }

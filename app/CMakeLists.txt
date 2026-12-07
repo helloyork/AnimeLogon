@@ -81,6 +81,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/traymenu.cpp
         src/webpreview.cpp
         src/workshop.cpp
+        src/workshop_item.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp
         ${config_src}/store.cpp
@@ -98,7 +99,7 @@ animelogon_add_executable(app WIN32 LOCALES
     DESCRIPTION "AnimeLogon"
     LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
          dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
-# steam/src for the app id the Steam helper is started with (appid.h), the only file of it used here.
+# steam/src for the app id the Steam helper is started with (appid.h) and the Workshop's age ratings (rating.h).
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
 # A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:
 # with the overlay's own header-only pieces of it (looping.h, soundloop.h, nv12.h).

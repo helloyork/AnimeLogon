@@ -1,5 +1,5 @@
 // The settings app's Steam Workshop, in the Steam edition only: what the discover page asks of
-// Steam, and the Workshop's themes in the library, installed with one administrator's
+// Steam, and the Workshop's themes in the theme library, installed with one administrator's
 // approval for as many as were chosen. Everything Steam is asked goes through
 // animelogon-steam.exe (steam_client.h, steam/PROTOCOL.md); its answers come back on this window's
 // message loop, matched to what was asked by their ids.
@@ -83,13 +83,6 @@ void Tags(json::Writer &w, const wchar_t *key, const json::Value &list) {
     for (const json::Value &t : list.Items())
         if (t.IsString() && !t.Str().empty() && t.Str().size() <= 64 && ++n <= 16) w.String(t.Str());
     w.EndArray();
-}
-
-std::wstring FileStem(const std::wstring &path) {
-    const size_t slash = path.find_last_of(L'\\');
-    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
-    const size_t dot = name.find_last_of(L'.');
-    return dot == std::wstring::npos ? name : name.substr(0, dot);
 }
 
 // When an installed theme's folder was made, to tell apart themes installed on one command line.
@@ -360,13 +353,20 @@ void Host::SendSteamItems() {
         SteamShown s;
         s.item = item;
         s.folder = steam_workshop::Inspect(item.folder);
-        const auto rec = records.find(item.id);
-        if (rec != records.end()) {
+        // This is the theme library: a component is not shown here.
+        if (steam_workshop::KindOf(item, s.folder) != steam_workshop::Kind::Theme) continue;
+        // What Steam did not say, as the item's own description has it.
+        if (!s.folder.item.title.empty()) {
+            if (s.item.title.empty()) s.item.title = s.folder.item.title;
+            if (s.item.rating.empty()) s.item.rating = workshop_item::RatingOf(s.folder.item);
+        }
+        const auto rec = records.installed.find(item.id);
+        if (rec != records.installed.end()) {
             s.record = rec->second;
             s.recorded = true;
         }
         if (steamDownloads_.count(item.id)) s.item.downloading = true;
-        const bool themeThere = s.recorded && library_.Entry(s.record.theme);
+        const bool themeThere = s.recorded && library_.Entry(s.record.id);
         s.state = steam_workshop::StateOf(s.item, s.folder, s.recorded ? &s.record : nullptr, themeThere);
         // Neither subscribed nor installed: nothing to show.
         if (!s.item.subscribed && s.state != steam_workshop::State::Unsubscribed) continue;
@@ -375,8 +375,8 @@ void Host::SendSteamItems() {
     // Installed from an item no longer subscribed to: Steam does not list it, or without Steam, its
     // folder is gone. Without Steam that may also be a library that is not there now, so it is
     // shown as installed, which is all that is known.
-    for (const auto &[id, record] : records) {
-        if (listed.count(id) || !library_.Entry(record.theme)) continue;
+    for (const auto &[id, record] : records.installed) {
+        if (listed.count(id) || record.kind != steam_workshop::Kind::Theme || !library_.Entry(record.id)) continue;
         SteamShown s;
         s.item.id = id;
         s.item.title = record.title;
@@ -395,11 +395,10 @@ void Host::SendSteamItems() {
         const steam_workshop::State state = s.state;
         std::wstring title = s.item.title;
         if (title.empty()) title = s.record.title;
-        if (title.empty() && !s.folder.package.empty()) title = FileStem(s.folder.package);
         std::wstring problem;
         if (state == steam_workshop::State::Unreadable) problem = i18n::Tr(steam_workshop::ProblemKey(s.folder.contents));
         else if (const auto p = steamProblems_.find(s.item.id); p != steamProblems_.end()) problem = p->second;
-        const ThemeEntry *theme = s.recorded ? library_.Entry(s.record.theme) : nullptr;
+        const ThemeEntry *theme = s.recorded ? library_.Entry(s.record.id) : nullptr;
         w.BeginObject().Member(L"id", s.item.id).Member(L"title", title).Member(L"preview", s.item.preview);
         w.Member(L"state", steam_workshop::NameOf(state)).Member(L"problem", problem);
         w.Member(L"theme", theme ? theme->id : std::wstring());
@@ -435,7 +434,7 @@ void Host::InstallFromSteam(const json::Value &ids) {
         job.item = id;
         job.updated = it->item.timeUpdated;
         job.fileTime = it->folder.time;
-        if (it->state == steam_workshop::State::Update) job.replaces = it->record.theme;
+        if (it->state == steam_workshop::State::Update) job.replaces = it->record.id;
         steamProblems_.erase(id);
         jobs.push_back(std::move(job));
     }
@@ -497,7 +496,7 @@ int Host::RecordSteamInstalls(const std::vector<size_t> &staged, const std::vect
             }
         }
         if (job.item.empty() || theme.empty()) continue;
-        records[job.item] = {theme, job.name, job.updated, job.fileTime};
+        records.installed[job.item] = {theme, job.name, job.updated, job.fileTime};
         if (job.replaces.empty()) continue;
         ++updates;
         // Replaced on the same command line: the update takes its place on the logon screen, with
@@ -508,7 +507,8 @@ int Host::RecordSteamInstalls(const std::vector<size_t> &staged, const std::vect
         }
     }
     // What was installed and has been deleted since is not kept.
-    for (auto it = records.begin(); it != records.end();) it = library_.Entry(it->second.theme) ? std::next(it) : records.erase(it);
+    for (auto it = records.installed.begin(); it != records.installed.end();)
+        it = it->second.kind != steam_workshop::Kind::Theme || library_.Entry(it->second.id) ? std::next(it) : records.installed.erase(it);
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
         ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
     if (moved) Save();

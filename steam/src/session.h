@@ -81,6 +81,7 @@ private:
     void Subscribe(long long request, const json::Value &args, bool subscribe);
     void Subscribed(long long request);
     void SubscribedDetails(const std::shared_ptr<SubscribedJob> &job);
+    void Published(long long request, const json::Value &args);
     void Download(long long request, const json::Value &args);
     void Publish(long long request, const json::Value &args);
     void Update(const std::shared_ptr<PublishJob> &job);

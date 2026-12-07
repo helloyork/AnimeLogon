@@ -13,6 +13,7 @@
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
+#include "staging.h"
 #include "steam_client.h"
 
 using namespace animelogon;
@@ -21,7 +22,7 @@ namespace app::steam_workshop {
 
 namespace {
 
-constexpr wchar_t kSection[] = L"installed ";
+constexpr wchar_t kInstalled[] = L"installed ", kPublished[] = L"published ";
 constexpr size_t kMaxRecordsBytes = 1024 * 1024;
 
 // Seconds since 1970 (UTC) of a file time.
@@ -29,11 +30,6 @@ long long UnixTime(const FILETIME &ft) {
     const unsigned long long ticks = ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
     constexpr unsigned long long k1970 = 116444736000000000ull;  // 100 ns ticks from 1601 to 1970
     return ticks < k1970 ? 0 : (long long)((ticks - k1970) / 10000000ull);
-}
-
-bool EndsWithNoCase(const std::wstring &text, const wchar_t *suffix) {
-    const size_t n = wcslen(suffix);
-    return text.size() > n && _wcsicmp(text.c_str() + text.size() - n, suffix) == 0;
 }
 
 // One line of the file: what is between its start and a newline, a '\r' before it dropped.
@@ -63,6 +59,17 @@ bool HashFile(Sha256 *hash, const std::wstring &path) {
 
 bool Exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
+// The item a section named "<word><item id>" is about, or empty when `name` is not one.
+std::wstring SectionItem(std::wstring_view name, const wchar_t *word) {
+    const size_t n = wcslen(word);
+    if (name.size() <= n || name.compare(0, n, word) != 0) return L"";
+    const std::wstring_view id = Trim(name.substr(n));
+    return steam::IsItemId(id) ? std::wstring(id) : L"";
+}
+
+// "theme = <id>" or "component = <id>".
+std::wstring IdLine(Kind kind, const std::wstring &id) { return std::wstring(workshop_item::NameOf(kind)) + L" = " + id + L"\r\n"; }
+
 }  // namespace
 
 // --- workshop.ini --------------------------------------------------------------------------------
@@ -72,12 +79,17 @@ std::wstring RecordsPath() { return paths::UserDataDir() + L"\\workshop.ini"; }
 Records ParseRecords(std::wstring_view text) {
     if (!text.empty() && text[0] == 0xFEFF) text.remove_prefix(1);
     Records out;
-    std::wstring item;  // the section being read, or empty
+    std::wstring installed, published;  // the item whose section is being read, in one of them; or neither
     Record record;
+    long long time = 0;
     auto finish = [&] {
-        if (!item.empty() && IsWallpaperId(record.theme)) out[item] = record;
-        item.clear();
+        // Installed themes and imported components have ids of one shape.
+        if (!installed.empty() && IsWallpaperId(record.id)) out.installed[installed] = record;
+        if (!published.empty() && IsWallpaperId(record.id)) out.published[published] = {record.id, time, record.kind};
+        installed.clear();
+        published.clear();
         record = Record();
+        time = 0;
     };
     size_t at = 0;
     while (at < text.size()) {
@@ -87,18 +99,19 @@ Records ParseRecords(std::wstring_view text) {
             finish();
             if (line.back() != L']') continue;
             const std::wstring_view name = Trim(line.substr(1, line.size() - 2));
-            if (name.size() > wcslen(kSection) && name.compare(0, wcslen(kSection), kSection) == 0) {
-                const std::wstring_view id = Trim(name.substr(wcslen(kSection)));
-                if (steam::IsItemId(id)) item = std::wstring(id);
-            }
+            installed = SectionItem(name, kInstalled);
+            published = SectionItem(name, kPublished);
             continue;
         }
-        if (item.empty()) continue;
+        if (installed.empty() && published.empty()) continue;
         const size_t eq = line.find(L'=');
         if (eq == std::wstring_view::npos) continue;
         const std::wstring_view key = Trim(line.substr(0, eq)), value = Trim(line.substr(eq + 1));
         long long n = 0;
-        if (key == L"theme") record.theme = std::wstring(value);
+        if (key == L"theme" || key == L"component") {
+            record.id = std::wstring(value);
+            record.kind = key == L"theme" ? Kind::Theme : Kind::Component;
+        } else if (key == L"time" && ParseInt(value, &n) && n >= 0) time = n;
         else if (key == L"title") record.title = std::wstring(value);
         else if (key == L"updated" && ParseInt(value, &n) && n >= 0) record.updated = n;
         else if (key == L"file" && ParseInt(value, &n) && n >= 0) record.file = n;
@@ -109,19 +122,35 @@ Records ParseRecords(std::wstring_view text) {
 
 std::wstring FormatRecords(const Records &records) {
     std::wstring out =
-        L"; The Steam Workshop items installed as themes for this person, written by the AnimeLogon\r\n"
-        L"; settings app. updated: Steam's time of the item's last update then; file: when its .altheme\r\n"
-        L"; was last written then (seconds since 1970, UTC).\r\n";
-    for (const auto &[id, r] : records) {
-        if (!steam::IsItemId(id) || !IsWallpaperId(r.theme)) continue;
-        out += L"\r\n[" + std::wstring(kSection) + id + L"]\r\n";
-        out += L"theme = " + r.theme + L"\r\n";
+        L"; The Steam Workshop items this person published and installed, written by the AnimeLogon\r\n"
+        L"; settings app. time: when it was last published from this computer; updated: Steam's time of\r\n"
+        L"; the item's last update when it was installed; file: when its package was last written then\r\n"
+        L"; (seconds since 1970, UTC).\r\n";
+    for (const auto &[item, p] : records.published) {
+        if (!steam::IsItemId(item) || !IsWallpaperId(p.id)) continue;
+        out += L"\r\n[" + std::wstring(kPublished) + item + L"]\r\n" + IdLine(p.kind, p.id);
+        out += L"time = " + std::to_wstring(p.time) + L"\r\n";
+    }
+    for (const auto &[item, r] : records.installed) {
+        if (!steam::IsItemId(item) || !IsWallpaperId(r.id)) continue;
+        out += L"\r\n[" + std::wstring(kInstalled) + item + L"]\r\n" + IdLine(r.kind, r.id);
         out += L"updated = " + std::to_wstring(r.updated) + L"\r\n";
         out += L"file = " + std::to_wstring(r.file) + L"\r\n";
         const std::wstring title = OneLine(r.title);
         if (!title.empty()) out += L"title = " + title + L"\r\n";
     }
     return out;
+}
+
+std::wstring Records::ItemOf(Kind kind, const std::wstring &id) const {
+    std::wstring item;
+    long long latest = -1;
+    for (const auto &[itemId, p] : published)
+        if (p.kind == kind && p.id == id && p.time > latest) {
+            item = itemId;
+            latest = p.time;
+        }
+    return item;
 }
 
 Records LoadRecords(const std::wstring &path) {
@@ -154,39 +183,31 @@ Folder Inspect(const std::wstring &dir) {
     if (dir.empty()) return f;
     const DWORD attributes = GetFileAttributesW(dir.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) return f;
+    f.contents = Contents::Undescribed;
+    std::vector<uint8_t> bytes;
+    if (!secure::ReadFileBytes(dir + L"\\" + workshop_item::kFileName, &bytes, workshop_item::kMaxBytes)) return f;
+    const workshop_item::Reading reading = workshop_item::Read(std::string_view((const char *)bytes.data(), bytes.size()), &f.item);
+    if (reading == workshop_item::Reading::Newer) f.contents = Contents::Newer;
+    if (reading != workshop_item::Reading::Ok) return f;
+    const std::wstring package = dir + L"\\" + workshop_item::PackageName(f.item.kind);
+    WIN32_FILE_ATTRIBUTE_DATA data{};
     f.contents = Contents::None;
-    WIN32_FIND_DATAW fd;
-    HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (find == INVALID_HANDLE_VALUE) return f;
-    size_t packages = 0;
-    bool plain = true;
-    do {
-        const std::wstring name = fd.cFileName;
-        if (name == L"." || name == L".." || !EndsWithNoCase(name, L".altheme")) continue;
-        ++packages;
-        if (packages > 1) continue;
-        plain = !(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE));
-        f.package = dir + L"\\" + name;
-        f.time = UnixTime(fd.ftLastWriteTime);
-        f.size = ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
-    } while (FindNextFileW(find, &fd));
-    FindClose(find);
-    if (packages == 0) f.contents = Contents::None;
-    else if (packages > 1) f.contents = Contents::Several;
-    else f.contents = plain ? Contents::Ok : Contents::NotPlain;
-    if (f.contents != Contents::Ok) {
-        f.package.clear();
-        f.time = 0;
-        f.size = 0;
-    }
+    if (!GetFileAttributesExW(package.c_str(), GetFileExInfoStandard, &data)) return f;
+    f.contents = Contents::NotPlain;
+    if (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) return f;
+    f.contents = Contents::Ok;
+    f.package = package;
+    f.time = UnixTime(data.ftLastWriteTime);
+    f.size = ((unsigned long long)data.nFileSizeHigh << 32) | data.nFileSizeLow;
     return f;
 }
 
 const char *ProblemKey(Contents contents) {
     switch (contents) {
     case Contents::Missing: return "steam.problem.missing";
+    case Contents::Undescribed: return "steam.problem.undescribed";
+    case Contents::Newer: return "steam.problem.newer";
     case Contents::None: return "steam.problem.none";
-    case Contents::Several: return "steam.problem.several";
     case Contents::NotPlain: return "steam.problem.not_plain";
     default: return "";
     }
@@ -210,6 +231,8 @@ std::vector<Item> FromSubscribed(const json::Value &answer) {
         item.title = v[L"title"].Str();
         item.preview = v[L"preview"].Str();
         item.timeUpdated = (long long)std::max(0.0, v[L"timeUpdated"].Num());
+        for (const json::Value &t : v[L"tags"].Items())
+            if (t.IsString()) item.tags.push_back(t.Str());
         for (const json::Value &d : v[L"descriptors"].Items())
             if (d.IsString()) item.descriptors.push_back(d.Str());
         if (IsRating(v[L"rating"].Str())) item.rating = v[L"rating"].Str();
@@ -244,6 +267,12 @@ std::vector<Item> FromFolders(const std::vector<std::wstring> &contentDirs) {
     return out;
 }
 
+Kind KindOf(const Item &item, const Folder &folder) {
+    if (!folder.item.title.empty()) return folder.item.kind;
+    Kind kind = Kind::Theme;
+    return workshop_item::KindOf(item.tags, &kind) ? kind : Kind::Theme;
+}
+
 const wchar_t *NameOf(State state) {
     switch (state) {
     case State::Downloading: return L"downloading";
@@ -257,8 +286,8 @@ const wchar_t *NameOf(State state) {
     return L"";
 }
 
-State StateOf(const Item &item, const Folder &folder, const Record *record, bool themeInstalled) {
-    const bool installed = record && themeInstalled;
+State StateOf(const Item &item, const Folder &folder, const Record *record, bool stillThere) {
+    const bool installed = record && stillThere;
     if (installed && !item.subscribed) return State::Unsubscribed;
     // Steam is to download it: as a new item, or a newer version of the files on this computer.
     if (item.downloading || (item.needsUpdate && item.installed)) return State::Downloading;
@@ -267,7 +296,7 @@ State StateOf(const Item &item, const Folder &folder, const Record *record, bool
         return folder.contents == Contents::Ok ? State::NotInstalled : State::Unreadable;
     }
     // Newer than what was installed: by Steam's word when both times are known, otherwise by the
-    // .altheme on this computer having been written since.
+    // package on this computer having been written since.
     bool newer = false;
     if (item.timeUpdated > 0 && record->updated > 0) newer = item.timeUpdated > record->updated;
     else if (folder.contents == Contents::Ok && record->file > 0) newer = folder.time != record->file;
@@ -342,25 +371,78 @@ Reuse StagedReuse(const std::vector<std::wstring> &dirs) {
 // --- publishing ------------------------------------------------------------------------------------
 
 bool IsRating(std::wstring_view name) {
-    return std::any_of(std::begin(kRatings), std::end(kRatings), [&](const wchar_t *r) { return name == r; });
+    return std::any_of(std::begin(steamhelper::kRatingNames), std::end(steamhelper::kRatingNames), [&](const wchar_t *r) { return name == r; });
 }
 
-std::vector<std::wstring> TagsFor(const TagFacts &facts) {
-    std::vector<std::wstring> tags{facts.video ? L"Video" : L"Picture"};
-    if (facts.height >= 2160) tags.push_back(L"4K");
-    else if (facts.height >= 1440) tags.push_back(L"1440p");
-    else if (facts.height >= 1080) tags.push_back(L"1080p");
-    // At least 2.2 times as wide as high, in whole numbers: width * 5 >= height * 11.
-    if (facts.width > 0 && facts.height > 0 && (long long)facts.width * 5 >= (long long)facts.height * 11) tags.push_back(L"Ultrawide");
+Rated RatingFor(Sexual sexual, Violence violence) {
+    Rated r;
+    if (sexual == Sexual::Nudity) r.descriptors.push_back(L"nuditySexual");
+    if (sexual == Sexual::Explicit) r.descriptors.push_back(L"adultOnlySexual");
+    if (violence == Violence::Severe) r.descriptors.push_back(L"violenceGore");
+    const bool mild = sexual == Sexual::Suggestive || violence == Violence::Mild;
+    r.rating = steamhelper::kRatingNames[!r.descriptors.empty() ? steamhelper::kMature : mild ? steamhelper::kQuestionable : steamhelper::kEveryone];
+    return r;
+}
+
+bool IsGenre(std::wstring_view name) {
+    return std::any_of(std::begin(kGenres), std::end(kGenres), [&](const wchar_t *g) { return name == g; });
+}
+
+std::vector<std::wstring> TagsFor(const ThemeFacts &facts) {
+    std::vector<std::wstring> tags{workshop_item::TagOf(Kind::Theme)};
+    if (facts.wallpaper == Wallpaper::Video) tags.push_back(L"Video");
+    if (facts.wallpaper == Wallpaper::Picture) tags.push_back(L"Picture");
+    if (facts.wallpaper == Wallpaper::Web) tags.push_back(L"Web");
+    if (IsGenre(facts.genre)) tags.push_back(facts.genre);
+    if ((facts.wallpaper == Wallpaper::Video || facts.wallpaper == Wallpaper::Picture) && facts.width > 0 && facts.height > 0) {
+        // By the shorter side, so that a wallpaper for an upright display counts as it would lying.
+        const int shorter = std::min(facts.width, facts.height);
+        if (shorter >= 2160) tags.push_back(L"4K");
+        else if (shorter >= 1440) tags.push_back(L"1440p");
+        else if (shorter >= 1080) tags.push_back(L"1080p");
+        // At least 2.2 times as wide as high, in whole numbers: width * 5 >= height * 11.
+        if ((long long)facts.width * 5 >= (long long)facts.height * 11) tags.push_back(L"Ultrawide");
+        if (facts.height > facts.width) tags.push_back(L"Portrait");
+    }
+    // A page lays itself out for whatever display it is on.
+    if (facts.wallpaper == Wallpaper::Web) tags.push_back(L"Dynamic resolution");
     if (facts.sound) tags.push_back(L"Sound");
+    if (facts.greeting) tags.push_back(L"Greeting");
     if (facts.components) tags.push_back(L"Components");
     if (facts.customComponents) tags.push_back(L"Custom components");
+    if (facts.customizable) tags.push_back(L"Customizable");
     if (IsRating(facts.rating)) tags.push_back(facts.rating);
+    return tags;
+}
+
+std::vector<std::wstring> ComponentTagsFor(const std::wstring &category, const std::wstring &rating) {
+    // components.h kComponentCategories, as the Workshop words them.
+    static constexpr struct { const wchar_t *category, *tag; } kCategories[] = {
+        {L"time", L"Time and date"},       {L"weather", L"Weather"},      {L"media", L"Media and music"},
+        {L"tasks", L"Schedule and tasks"}, {L"system", L"System status"}, {L"text", L"Text and greetings"},
+        {L"picture", L"Pictures and decoration"}, {L"control", L"Controls"}};
+    static_assert(std::size(kCategories) == std::size(kComponentCategories), "a component category without a Workshop tag");
+    std::wstring tag = L"Uncategorized";
+    for (const auto &c : kCategories)
+        if (category == c.category) tag = c.tag;
+    std::vector<std::wstring> tags{workshop_item::TagOf(Kind::Component), tag};
+    if (IsRating(rating)) tags.push_back(rating);
     return tags;
 }
 
 bool CarriesOwnComponents(const std::vector<package::Entry> &entries) {
     return std::any_of(entries.begin(), entries.end(), [](const package::Entry &e) { return e.kind == package::Kind::Component; });
+}
+
+Refusal RefusalFor(const ThemeSource &theme, const Records &records) {
+    if (theme.builtIn) return Refusal::BuiltIn;
+    if (theme.plugin) return Refusal::Plugin;
+    if (theme.scene && !staging::kTakesScenes) return Refusal::Scene;
+    // One's own item, installed back from the Workshop, is still one's own.
+    for (const auto &[item, r] : records.installed)
+        if (r.kind == Kind::Theme && r.id == theme.id && !records.published.count(item)) return Refusal::Subscribed;
+    if (!theme.workshop.empty()) return Refusal::Credited;
+    return Refusal::None;
 }
 
 }  // namespace app::steam_workshop
