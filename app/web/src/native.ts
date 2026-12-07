@@ -36,6 +36,8 @@ export const componentLayerUrl = (id: string, width: number, height: number, tic
 export const fontUrl = (id: string) => `${ORIGIN}font/${id}`;
 // A picture the library keeps for a component's <picture> setting, by its id, small (host.cpp photo/).
 export const pictureUrl = (id: string) => `${ORIGIN}photo/${id}.png`;
+// The preview picture a theme is to be published to the Workshop with; `rev` changes as it is drawn again.
+export const coverUrl = (pictures: boolean, rev: number) => `${ORIGIN}publish/cover-${pictures ? 1 : 0}.jpg?r=${rev}`;
 // One of a theme's greeting sounds, to listen to on its page.
 export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
 // A theme's background music as it plays now, to listen to; `what` changes with it, so that the page

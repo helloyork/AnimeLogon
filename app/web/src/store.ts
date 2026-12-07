@@ -8,6 +8,7 @@ import { listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
+import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, ThemePage, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
@@ -33,7 +34,9 @@ export type Dialog = { id: number } & (
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
-  | { kind: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }  // whether a theme's pictures go with it
+  | { kind: 'pictures'; theme: string; count: number }  // whether a theme's pictures are exported with it
+  // A theme of the person's, to the Steam Workshop; `form` and `error` after an upload that failed.
+  | { kind: 'publish'; theme: string; form?: PublishForm; error?: string }
   | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
@@ -51,7 +54,7 @@ export interface State {
   themePage: ThemePage;
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
-  busy: { label: string; percent: number } | null;
+  busy: { label: string; percent: number; cancellable: boolean } | null;
   diagnosing: boolean;              // the diagnostics are being written (settings page)
   noVideo: boolean;                 // a video would not play here: stills from now on
   tick: number;                     // the minute, so pictures with a clock are fetched again
@@ -662,14 +665,14 @@ function receive(m: FromNative) {
     case 'toast': toast(m.text, m.action); break;
     case 'diagnostics': setState({ diagnosing: m.busy }); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
-    case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
+    case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0, cancellable: m.cancellable ?? true } : null }); break;
     case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
     case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
-    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count, purpose: m.purpose, op: m.op }); break;
+    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });

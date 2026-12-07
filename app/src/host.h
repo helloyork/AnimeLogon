@@ -34,6 +34,7 @@
 #include "steam_workshop.h"
 #include "themepreview.h"
 #include "workshop.h"
+#include "workshop_publish.h"
 #include "agent.h"
 #include "agentpictures.h"
 #include "animelogon/pluginpreview.h"
@@ -85,7 +86,8 @@ private:
     // A toast with a button, `label`, that sends the page message `op` back.
     void Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op);
     void Problem(const std::wstring &text);
-    void Busy(const std::wstring &label, int percent);
+    // `cancellable`: the bar offers to cancel what it shows.
+    void Busy(const std::wstring &label, int percent, bool cancellable = true);
     void OnMessage(const json::Value &m);
     // What the icon asks by WM_COPYDATA (tray.h): come forward at a setting; read settings.ini again.
     // And what a second start of the program asks: import a theme package (kAskOpen).
@@ -167,9 +169,9 @@ private:
     // when `msg` was held. ReleaseHeld posts them once nothing waits for a prompt any more.
     bool Hold(UINT msg);
     void ReleaseHeld();
-    // Asked when the window is closed during an import or an export, which closing cancels: true
-    // to close.
-    bool CloseCancels(bool exporting);
+    // Asked when the window is closed during an import, an export or an upload to the Workshop, which
+    // closing cancels: true to close.
+    bool CloseCancels();
     // Closes the window, keeping where it was. The page has written what its fields held first, or
     // was given a second to (WM_CLOSE, closing_).
     void CloseNow();
@@ -262,13 +264,9 @@ private:
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
     // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
     // the person chose is not exported until the person has said whether the pictures go with it:
-    // `pictures` is that answer (a bool), and without one the page is asked (AskPictures).
+    // `pictures` is that answer (a bool), and without one the page is asked, and sends `export` again
+    // with it.
     void ExportTheme(const std::wstring &id, const json::Value &pictures);
-    // Asks the page whether the `count` pictures theme `id` names go with it where it is going -- an
-    // export, or the Steam Workshop for everyone to see (`purpose` "export" or "workshop") -- or it
-    // does not go at all. The answer comes back as the page message `op`, with the theme and the bool
-    // `pictures`.
-    void AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op);
     void FinishExport();
     // Makes the theme's preview -- its cover picture and its clip (themepreview.h) -- into a folder the
     // person picks, on `previewer_` in a child process (host_preview.cpp). It counts as an export: one
@@ -344,7 +342,40 @@ private:
     void SendSteamItems();
     void SendSteamStatus(const json::Value &status);
     void InstallFromSteam(const json::Value &ids);
+    // One of Steam's own pages, opened in Steam: the Workshop, an item's page, the Workshop's legal
+    // agreement, or Steam itself (`what` "workshop", "item", "agreement" or "steam").
+    void OpenInSteam(const std::wstring &what, const std::wstring &item);
     void SteamDownload(const std::wstring &item, bool hurry);
+
+    // --- publishing a theme to the Workshop (host_publish.cpp)
+    static constexpr UINT kCoverDone = WM_APP + 32, kPublishPacked = WM_APP + 33;
+    enum class Cover { None, Wanted, Drawing, Made };
+    // Why theme `id` cannot be published, or None.
+    steam_workshop::Refusal PublishRefusal(const std::wstring &id) const;
+    // Opens the page's publish dialog for theme `id`, or says why it cannot be published; then asks
+    // Steam for the items the account published.
+    void OpenPublish(const std::wstring &id);
+    // The dialog was closed without publishing: what was made for it goes.
+    void ClosePublish();
+    void AskPublished();
+    void PublishedAnswered(const SteamRequest &request, const json::Value &answer);
+    // The preview picture of the theme in the dialog, with or without the pictures the person chose for
+    // its components, drawn on `coverer_` in a child process; the page shows it as publish/cover-<0|1>.jpg.
+    std::wstring CoverPath(bool pictures) const;
+    void MakeCover(bool pictures);
+    void CoverDone(bool pictures, int seq);
+    void SendCover(bool pictures, const std::wstring &error);
+    // Publishes the theme as the dialog was filled in: packed on `publisher_`, then uploaded. Whatever
+    // goes wrong, the page hears why and opens the dialog again as it was (PublishFailed).
+    void Publish(const json::Value &form);
+    void PublishPacked();
+    void PublishProgress(const json::Value &event);
+    void PublishAnswered(const json::Value &answer);
+    void PublishFailed(const std::wstring &why);
+    // Keeps in workshop.ini that the theme being published is `item`.
+    void PublishItem(const std::wstring &item);
+    void EndPublish();
+    void StopPublish();  // the window is gone
     // After an import: what was installed from the Workshop goes into workshop.ini, and an update
     // takes over the place of the theme it replaced. Returns how many of the jobs were updates.
     int RecordSteamInstalls(const std::vector<size_t> &staged, const std::vector<std::wstring> &added,
@@ -609,6 +640,24 @@ private:
     std::map<std::wstring, std::pair<double, double>> steamDownloads_;  // item -> bytes done, total
     std::set<std::wstring> steamDownloadAsked_;   // items this window asked Steam to download
     std::map<std::wstring, std::wstring> steamProblems_;  // item -> why it could not be installed
+
+    // The theme in the publish dialog, or being published; empty for none. `publishDir_` holds its
+    // preview pictures and then the item's folder.
+    std::wstring publishTheme_, publishName_, publishDir_;
+    std::vector<json::Value> publishOwn_;         // the account's theme items, as Steam described them
+    int publishSeq_ = 0, publishPage_ = 1;        // the last list asked for, and its page
+    std::thread coverer_;
+    std::atomic<bool> coverCancel_{false};
+    Cover covers_[2] = {Cover::None, Cover::None};  // without the person's pictures, and with them
+    int coverSeq_ = 0;
+    std::wstring coverError_;                     // written by coverer_ before it says it is done
+    std::thread publisher_;
+    bool publishing_ = false;                     // from packing until Steam's answer; exporting_ too
+    bool uploading_ = false;                      // Steam has the item's folder
+    workshop_publish::Form publishForm_;
+    workshop_publish::Made publishMade_;          // written by publisher_ before it says it is done
+    std::wstring publishItem_;                    // the item it is published as, once known
+    std::wstring publishedLast_;                  // the item last published, for the toast's button
 };
 
 }  // namespace app

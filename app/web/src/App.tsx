@@ -141,7 +141,7 @@ function Page() {
     : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 
-// An import or an export under way, with Cancel. An export does not say how far it is, so its bar
+// An import, an export or an upload to the Workshop under way, with Cancel where it can be. An export does not say how far it is, so its bar
 // only moves (a percent below 0).
 function BusyBar() {
   const { busy } = useStore();
@@ -152,7 +152,7 @@ function BusyBar() {
       <span className="t-cap ellipsis">{busy.label}</span>
       <Progress value={known ? busy.percent : null} label={busy.label} />
       {known && <span className="t-cap num">{busy.percent}%</span>}
-      <Button size="sm" onClick={() => send('cancelImport')}>{t('button.cancel')}</Button>
+      {busy.cancellable && <Button size="sm" onClick={() => send('cancelImport')}>{t('button.cancel')}</Button>}
     </div>
   );
 }

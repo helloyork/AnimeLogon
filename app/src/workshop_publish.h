@@ -1,0 +1,52 @@
+// Publishing a theme to the Steam Workshop, up to what Steam is given: the answers of the publish
+// dialog, checked again here, what the theme says about itself for its tags, and the folder an item is
+// uploaded from (steam/WORKSHOP.md). Nothing here talks to Steam; host_publish.cpp does.
+#pragma once
+
+#include <atomic>
+#include <string>
+
+#include "animelogon/resolve.h"
+#include "animelogon/settings.h"
+
+#include "json.h"
+#include "steam_workshop.h"
+#include "workshop_item.h"
+
+namespace app::workshop_publish {
+
+// What the author said in the publish dialog.
+struct Form {
+    std::wstring item;  // the item of theirs to update, or empty for a new one
+    std::wstring title;
+    std::wstring description;
+    std::wstring changeNote;  // of an update; empty for none
+    std::wstring visibility;  // by the helper's names (steam/PROTOCOL.md)
+    std::wstring genre;       // one of steam_workshop::kGenres
+    steam_workshop::Sexual sexual = steam_workshop::Sexual::None;
+    steam_workshop::Violence violence = steam_workshop::Violence::None;
+    bool pictures = false;    // the pictures the person chose for its components go with it
+};
+
+// Reads the dialog's answers from the page's message. False when one is missing or not one the
+// Workshop takes, or when the author did not say that they may share what the theme holds (`rights`).
+bool ParseForm(const json::Value &m, Form *out);
+
+// What theme `id` says about itself, as `settings` has it: everything TagsFor needs but the genre, the
+// rating and whether the package carries components of its own.
+steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const animelogon::Settings &settings, const animelogon::ThemeStore &store);
+
+struct Made {
+    bool ok = false;
+    std::wstring error;  // one sentence for the person; empty when cancelled
+    std::wstring folder;  // what to upload
+    workshop_item::Description item;  // what its workshop.json says
+};
+
+// Makes the folder of theme `id`'s item in `workDir`, an existing directory of the caller's: its package
+// with the fonts it uses, `cover` (a JPEG) as its preview, and its workshop.json. Once `cancel` is set
+// it stops before packing and returns neither ok nor an error. Call with COM initialised.
+Made MakeFolder(const std::wstring &id, const Form &form, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
+                const std::wstring &cover, const std::wstring &workDir, const std::atomic<bool> &cancel);
+
+}  // namespace app::workshop_publish

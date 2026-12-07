@@ -55,6 +55,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host.cpp
         src/host_feed.cpp
         src/host_preview.cpp
+        src/host_publish.cpp
         src/host_steam.cpp
         src/library.cpp
         src/livepanels.cpp
@@ -82,6 +83,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/webpreview.cpp
         src/workshop.cpp
         src/workshop_item.cpp
+        src/workshop_publish.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp
         ${config_src}/store.cpp

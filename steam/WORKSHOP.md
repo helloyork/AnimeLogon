@@ -91,7 +91,7 @@ is in it.
 Steam's metadata, key-value tags, dependencies and required versions are not used.
 
 **Publishing again.** The settings app remembers which theme or component of the person's became which
-item, and updates that item. On another computer, or when that record is gone, the author picks the
+item, also when it is renamed, and updates that item. On another computer, or when that record is gone, the author picks the
 item from those their account published (`published` in PROTOCOL.md).
 
 **What can be published.** A theme that came with AnimeLogon, that was installed from someone else's
@@ -115,7 +115,7 @@ tags without their groups, so no tag is in two.
 | `genre` | themes | Exactly one, chosen by the author. |
 | `category` | components | Exactly one, by the component's `<meta category>`; `Uncategorized` without one. |
 | `resolution` | themes | By a video's or picture's shorter side: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high, `Portrait` when it is higher than wide. A web wallpaper is `Dynamic resolution`. |
-| `content` | themes | `Sound`: it plays sound on the logon screen, its wallpaper's or music. `Greeting`: it brings a greeting. `Components`: it shows components. `Custom components`: its package carries components of its own, not only the built-in ones. `Customizable`: its web wallpaper has settings. |
+| `content` | themes | `Sound`: it plays sound on the logon screen, its wallpaper's or music; a web wallpaper's own sound, which cannot be told beforehand, does not count. `Greeting`: it brings a greeting. `Components`: it shows components. `Custom components`: its package carries components of its own, not only the built-in ones. `Customizable`: its web wallpaper has settings. |
 | `rating` | all | Exactly one. See "Age rating". |
 
 Tags are matched as they are written, so items are published with these spellings only.

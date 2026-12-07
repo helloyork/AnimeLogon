@@ -93,7 +93,8 @@ void NamesIn(const std::wstring &folder, const std::wstring &name, std::wstring 
 // lets them give way to whatever the person is doing meanwhile. The child is this program started with
 // kChildSwitch; it reads the stores as this process does (the sandbox too), the settings as given here,
 // and writes into a directory of its own, from which the files are moved to `coverPath` and `clipPath`
-// once both are made. Cancelled or failed, neither is left there.
+// once both are made. Cancelled or failed, neither is left there. With no `clipPath`, only the cover
+// is made.
 constexpr const wchar_t *kChildSwitch = L"--theme-preview";
 Made MakeApart(const animelogon::Settings &settings, const std::wstring &themeId, const std::wstring &coverPath,
                const std::wstring &clipPath, const std::atomic<bool> &cancel,

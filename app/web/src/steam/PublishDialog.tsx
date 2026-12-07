@@ -1,0 +1,212 @@
+// Publishing a theme to the Steam Workshop, as a new item or as an update of one of the account's, the
+// way Wallpaper Engine's own dialog does it: what the Workshop shows (its preview picture, title,
+// description, genre), who sees it, and two questions its age rating follows from. The native side
+// opens it (app/src/host_publish.cpp) and does the rest: closed with Publish, the busy bar shows how far
+// the upload is, and an upload that fails opens the dialog again as it was, saying why.
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
+import { ArrowClockwise16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { t, tn, type Key } from '../i18n';
+import { coverUrl } from '../native';
+import { closeDialog, type Dialog as DialogState } from '../store';
+import { Button, cx, Progress, Select, Switch, TextInput } from '../ui/controls';
+import { SteamProblem } from './DiscoverPage';
+import { formOf, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type PublishForm, type Wrong } from './publish';
+import { askCover, askOwn, askStatus, closePublish, GENRE_TAGS, openInSteam, publish, steamReady, useSteam } from './state';
+import { tagLabel } from './tags';
+
+export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish' }> }) {
+  const s = useSteam();
+  const p = s.publish;
+  const own = p?.own;
+  const ready = steamReady(s.status);
+  const [form, setForm] = useState<PublishForm | null>(null);
+  const [tried, setTried] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const cancel = () => {
+    closeDialog(d.id);
+    closePublish();
+  };
+
+  // Once Steam has said what the account published: as it was filled in before an upload failed, from
+  // the item this theme was published as, or new.
+  useEffect(() => {
+    if (form || !p || !own?.ok) return;
+    const known = (id: string) => own.items.find(i => i.id === id);
+    if (d.form) setForm({ ...d.form, item: known(d.form.item) ? d.form.item : '' });
+    else {
+      const item = known(p.item);
+      setForm(item ? formOf(item, p.name) : newForm(p.name));
+    }
+  }, [form, p, own, d.form]);
+
+  // Steam cannot be used: asked again now and then, and for the list once it can be.
+  const failed = !!own && !own.ok;
+  useEffect(() => {
+    if (!failed) return;
+    askStatus();
+    const timer = window.setInterval(askStatus, 5000);
+    return () => window.clearInterval(timer);
+  }, [failed]);
+  const wasReady = useRef(ready);
+  useEffect(() => {
+    if (failed && ready && !wasReady.current) askOwn();
+    wasReady.current = ready;
+  }, [failed, ready]);
+
+  const pictures = !!form?.pictures;
+  const cover = p?.covers[pictures ? 1 : 0];
+  useEffect(() => {
+    if (p && !cover) askCover(pictures);
+  }, [pictures]);
+
+  const wrong = form ? wrongIn(form) : {};
+  const go = () => {
+    if (!form) return;
+    setTried(true);
+    if (Object.keys(wrong).length) {
+      // The first answer still missing, once it is marked.
+      window.setTimeout(() => body.current?.querySelector<HTMLElement>('.pub-wrong :is(input, textarea, button)')?.focus(), 0);
+      return;
+    }
+    closeDialog(d.id);
+    publish(d.theme, form);
+  };
+  return (
+    <Dialog open modalType="alert" onOpenChange={(_, data) => !data.open && cancel()}>
+      <DialogSurface className="dialog" style={{ maxWidth: '860px' }}>
+        <DialogBody>
+          <DialogTitle>{t('publish.title', { name: p?.name ?? '' })}</DialogTitle>
+          <DialogContent>
+            <div ref={body}>
+              {failed && s.status && !ready ? <SteamProblem status={s.status} />
+                : failed ? (
+                  <div className="pub-wait" role="status">
+                    <p className="t-cap selectable">{t('publish.list_failed', { why: own.message || own.error })}</p>
+                    <Button icon={<ArrowClockwise16Regular />} onClick={askOwn}>{t('discover.retry')}</Button>
+                  </div>
+                ) : !form || !p ? <div className="pub-wait" role="status"><Progress value={null} label={t('publish.connecting')} /><span className="t-cap">{t('publish.connecting')}</span></div>
+                : <Form form={form} set={patch => setForm({ ...form, ...patch })} replace={setForm} wrong={tried ? wrong : {}} error={d.error} />}
+            </div>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={cancel}>{t('button.cancel')}</Button>
+            <Button variant="primary" disabled={!form || !cover || !!cover.error} onClick={go}>{t(form?.item ? 'publish.update' : 'publish.publish')}</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+function Field({ label, htmlFor, wrong, children }: { label: string; htmlFor?: string; wrong?: Wrong; children: ReactNode }) {
+  return (
+    <div className={cx('dlg-field', wrong && 'pub-wrong')}>
+      <div className="dlg-label">
+        <label htmlFor={htmlFor}>{label}</label>
+        {wrong && <span className="pub-hint" role="alert">{t(`publish.${wrong}` as Key)}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Area({ id, value, rows, onChange }: { id: string; value: string; rows: number; onChange: (v: string) => void }) {
+  return <label className="field area"><textarea id={id} rows={rows} value={value} spellCheck={false} onChange={e => onChange(e.currentTarget.value)} /></label>;
+}
+
+function Form({ form: f, set, replace, wrong, error }: {
+  form: PublishForm;
+  set: (patch: Partial<PublishForm>) => void;
+  replace: (form: PublishForm) => void;
+  wrong: Partial<Record<keyof PublishForm, Wrong>>;
+  error?: string;
+}) {
+  const p = useSteam().publish!;
+  const own = p.own?.items ?? [];
+  const id = useId();
+  const choose = { value: '', label: t('publish.choose') };
+  const options = (values: readonly string[], key: string) => values.map(v => ({ value: v, label: t(`publish.${key}.${v}` as Key) }));
+  const rating = ratingOf(f);
+  const cover = p.covers[f.pictures ? 1 : 0];
+  // Another item, or a new one: the form starts again from that, but for what is not the item's.
+  const target = (item: string) => {
+    const chosen = own.find(i => i.id === item);
+    replace({ ...(chosen ? formOf(chosen, p.name) : newForm(p.name)), pictures: f.pictures, rights: f.rights });
+  };
+  return (
+    <div className="pub">
+      {error && <p className="pub-error selectable" role="alert"><Warning16Regular />{t('publish.failed', { why: error })}</p>}
+      <div className="pub-side">
+        <div className="pub-cover" aria-busy={!cover || undefined}>
+          {cover && !cover.error ? <img src={coverUrl(f.pictures, cover.rev)} alt={t('publish.cover')} draggable={false} />
+            : cover ? (
+              <div className="pub-wait">
+                <span className="t-cap">{cover.error}</span>
+                <Button size="sm" onClick={() => askCover(f.pictures)}>{t('discover.retry')}</Button>
+              </div>
+            ) : <div className="pub-wait"><span className="t-cap">{t('publish.cover.drawing')}</span></div>}
+        </div>
+        {p.pictures > 0 && (
+          <div className="pub-pictures">
+            <div className="pub-switch">
+              <label id={id + 'pictures'} htmlFor={id + 'picturesOn'}>{t('publish.pictures')}</label>
+              <Switch id={id + 'picturesOn'} labelledBy={id + 'pictures'} checked={f.pictures} onChange={pictures => set({ pictures })} />
+            </div>
+            <p className="t-cap">{tn('publish.pictures.detail', p.pictures)}</p>
+          </div>
+        )}
+      </div>
+      <div className="pub-fields dlg-stack">
+        {own.length > 0 && (
+          <Field label={t('publish.target')} htmlFor={id + 'target'}>
+            <Select id={id + 'target'} label={t('publish.target')} value={f.item} onChange={target}
+              options={[{ value: '', label: t('publish.target.new') }, ...own.map(i => ({ value: i.id, label: t('publish.target.update', { name: i.title || i.id }) }))]} />
+          </Field>
+        )}
+        <Field label={t('publish.name')} htmlFor={id + 'title'} wrong={wrong.title}>
+          <TextInput id={id + 'title'} value={f.title} maxLength={128} live={title => set({ title })} />
+        </Field>
+        <Field label={t('publish.description')} htmlFor={id + 'text'} wrong={wrong.description}>
+          <Area id={id + 'text'} rows={4} value={f.description} onChange={description => set({ description })} />
+        </Field>
+        {f.item && (
+          <Field label={t('publish.change_note')} htmlFor={id + 'note'} wrong={wrong.changeNote}>
+            <Area id={id + 'note'} rows={2} value={f.changeNote} onChange={changeNote => set({ changeNote })} />
+          </Field>
+        )}
+        <div className="pub-pair">
+          <Field label={t('discover.genre')} htmlFor={id + 'genre'} wrong={wrong.genre}>
+            <Select id={id + 'genre'} label={t('discover.genre')} value={f.genre} onChange={genre => set({ genre })}
+              options={[choose, ...GENRE_TAGS.map(g => ({ value: g, label: tagLabel(g) }))]} />
+          </Field>
+          <Field label={t('publish.visibility')} htmlFor={id + 'visibility'}>
+            <Select id={id + 'visibility'} label={t('publish.visibility')} value={f.visibility} onChange={visibility => set({ visibility })}
+              options={options(VISIBILITIES, 'visibility')} />
+          </Field>
+        </div>
+        <div className="dlg-field">
+          <div className="pub-pair">
+            <Field label={t('publish.sexual')} htmlFor={id + 'sexual'} wrong={wrong.sexual}>
+              <Select id={id + 'sexual'} label={t('publish.sexual')} value={f.sexual} onChange={sexual => set({ sexual })}
+                options={[choose, ...options(SEXUAL, 'sexual')]} />
+            </Field>
+            <Field label={t('publish.violence')} htmlFor={id + 'violence'} wrong={wrong.violence}>
+              <Select id={id + 'violence'} label={t('publish.violence')} value={f.violence} onChange={violence => set({ violence })}
+                options={[choose, ...options(VIOLENCE, 'violence')]} />
+            </Field>
+          </div>
+          <p className="t-cap" aria-live="polite">{rating ? t('publish.rating', { rating: tagLabel(rating) }) : t('publish.rating.unknown')}</p>
+        </div>
+        <div className={cx('pub-rights', wrong.rights && 'pub-wrong')}>
+          <Checkbox checked={f.rights} onChange={(_, data) => set({ rights: data.checked === true })} label={t('publish.rights')} />
+          {wrong.rights && <p className="pub-hint" role="alert">{t('publish.rights.required')}</p>}
+          <p className="t-cap">
+            {t('publish.terms')}{' '}
+            <button type="button" className="link" onClick={() => openInSteam('agreement')}>{t('publish.terms.open')}</button>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

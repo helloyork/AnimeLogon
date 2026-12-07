@@ -1073,7 +1073,7 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
     const bool listed = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handed, sizeof(handed), nullptr, nullptr);
     std::wstring command = Quote(exe) + L" " + kChildSwitch;
     for (const std::wstring &a : {std::wstring(i18n::Tag(i18n::Current())), log::Path(), paths::Sandbox(), settingsPath, themeId,
-                                  cover, clip, std::to_wstring((unsigned long long)(uintptr_t)stop.h)})
+                                  cover, clipPath.empty() ? std::wstring() : clip, std::to_wstring((unsigned long long)(uintptr_t)stop.h)})
         command += L" " + Quote(a.empty() ? L"-" : a);
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
@@ -1115,8 +1115,9 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
                 SetEvent(stop.h);
                 cancelledAt = GetTickCount64();
             }
-            if (cancelledAt && GetTickCount64() - cancelledAt > kCancelGraceMs) {
-                ALOG(L"preview: the child did not stop when asked; ending it");
+            // The cover alone is drawn in one go, which nothing stops, and leaves nothing to tidy.
+            if (cancelledAt && (clipPath.empty() || GetTickCount64() - cancelledAt > kCancelGraceMs)) {
+                if (!clipPath.empty()) ALOG(L"preview: the child did not stop when asked; ending it");
                 TerminateJobObject(job.h, 1);
                 return;
             }
@@ -1164,8 +1165,9 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
         return fail(L"");
     }
     if (!made.ok) return fail(made.error);
-    // Both made: into place, the clip last.
+    // All made: into place, the clip last.
     for (const auto &[from, to] : {std::make_pair(cover, coverPath), std::make_pair(clip, clipPath)}) {
+        if (to.empty()) continue;
         if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED)) {
             ALOG(L"preview: %s cannot be written (%lu)", to.c_str(), GetLastError());
             DeleteFileW(coverPath.c_str());
@@ -1211,7 +1213,7 @@ int RunChild(const std::vector<std::wstring> &args) {
     const ULONGLONG started = GetTickCount64();
     Made made = Cover(settings, themeId, DiskStore(), coverPath);
     const double coverSeconds = (GetTickCount64() - started) / 1000.0;
-    if (made.ok) {
+    if (made.ok && !clipPath.empty()) {
         int last = -1;
         made = Clip(settings, themeId, DiskStore(), clipPath, cancel, [&](double f) {
             const int permille = (int)(std::clamp(f, 0.0, 1.0) * 1000);
@@ -1222,7 +1224,10 @@ int RunChild(const std::vector<std::wstring> &args) {
     }
     quit = true;
     watcher.join();
-    if (made.ok) {
+    if (made.ok && clipPath.empty()) {
+        ALOG(L"preview: the cover made in %.1f s", coverSeconds);
+        Say(out, "ok");
+    } else if (made.ok) {
         ALOG(L"preview: made in %.1f s (the cover %.1f s), the clip encoded on the %s", (GetTickCount64() - started) / 1000.0,
              coverSeconds, made.hardware ? L"graphics card" : L"processor");
         if (made.hardware) Say(out, "hw");

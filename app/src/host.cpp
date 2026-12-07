@@ -489,6 +489,7 @@ Host::~Host() {
         exportCancel_ = true;
         previewer_.join();
     }
+    StopPublish();
     // Closed with the plugin warning open: what waited for it is dropped, nothing installed. So with
     // the confirmation of what components can do.
     for (const PendingPlugin &p : pendingPlugins_) secure::RemoveTree(p.dir);
@@ -747,6 +748,12 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kPreviewDone:
         FinishPreview();
         return 0;
+    case kCoverDone:
+        CoverDone(wp != 0, (int)lp);
+        return 0;
+    case kPublishPacked:
+        PublishPacked();
+        return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
         return 0;
@@ -786,10 +793,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         // Already waiting for the page: once is enough.
         if (closing_) return 0;
         // Closing cancels an import under way, which may have been converting a video for
-        // minutes, or an export: that is asked first. The question is asked once, however often
+        // minutes, or an export or upload: that is asked first. The question is asked once, however often
         // the window is asked to close while it is up (the installer asks too).
         if (importing_ || exporting_) {
-            if (askingToClose_ || !CloseCancels(!importing_)) return 0;
+            if (askingToClose_ || !CloseCancels()) return 0;
             // Either may have finished while the question was up.
             if (importing_) cancel_ = true;
             if (exporting_) exportCancel_ = true;
@@ -1274,11 +1281,11 @@ void Host::Problem(const std::wstring &text) {
     Send(w);
 }
 
-void Host::Busy(const std::wstring &label, int percent) {
+void Host::Busy(const std::wstring &label, int percent, bool cancellable) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"busy");
     if (label.empty()) w.Key(L"label").Null();
-    else w.Member(L"label", label).Member(L"percent", percent);
+    else w.Member(L"label", label).Member(L"percent", percent).Member(L"cancellable", cancellable);
     w.EndObject();
     Send(w);
 }
@@ -2267,6 +2274,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // it, and the messages stay the size they were. The page never reads the library itself.
         body = PictureThumbnail(path.substr(6, path.size() - 10));
         type = L"image/png";
+    } else if (path == L"publish/cover-0.jpg" || path == L"publish/cover-1.jpg") {
+        // The preview picture a theme is to be published with (host_publish.cpp).
+        const bool pictures = path == L"publish/cover-1.jpg";
+        if (covers_[pictures] == Cover::Made) streamed = CoverPath(pictures);
+        type = L"image/jpeg";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -2882,7 +2894,7 @@ bool Host::RefuseWhileBusy() {
         return true;
     }
     if (!importing_ && !exporting_) return false;
-    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
+    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : publishing_ ? "msg.publish_busy" : "msg.export_busy"));
     return true;
 }
 
@@ -2892,8 +2904,8 @@ void Host::CloseNow() {
     DestroyWindow(hwnd_);
 }
 
-bool Host::CloseCancels(bool exporting) {
-    const std::string what = exporting ? "app.close_exporting" : "app.close_importing";
+bool Host::CloseCancels() {
+    const std::string what = importing_ ? "app.close_importing" : publishing_ ? "app.close_publishing" : "app.close_exporting";
     const std::wstring instruction = i18n::Tr(what), detail = i18n::Tr(what + ".detail");
     const std::wstring close = i18n::Tr(what + ".close"), keep = i18n::Tr(what + ".keep");
     constexpr int kClose = 100, kKeep = 101;
@@ -2901,7 +2913,7 @@ bool Host::CloseCancels(bool exporting) {
     TASKDIALOGCONFIG config{};
     config.cbSize = sizeof config;
     config.hwndParent = hwnd_;
-    // Esc and the title bar's close button keep the window, as Keep importing (exporting) does.
+    // Esc and the title bar's close button keep the window, as Keep importing (exporting, uploading) does.
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     config.pszWindowTitle = L"AnimeLogon";
     config.pszMainIcon = TD_WARNING_ICON;
@@ -4348,7 +4360,13 @@ void Host::Rewrite(const std::wstring &id, const theme::Theme &t, const std::wst
     // What other windows saved while the prompt was up is read before the overrides move, so that
     // saving them does not put back what this window read before.
     library_.RereadSettings();
-    if (!ThemeExists(id)) library_.Move(id, added);
+    if (!ThemeExists(id)) {
+        library_.Move(id, added);
+        // The Workshop item it was installed from, or published as, is the new entry's.
+        steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+        if (records.Move(steam_workshop::Kind::Theme, id, added) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+            ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
+    }
     Save();
     library_.Reload();
     Toast(done);
@@ -4391,13 +4409,6 @@ void Host::RemoveTheme(const std::wstring &id) {
     if (gone && steam_ && !steamShown_.empty()) SendSteamItems();
 }
 
-void Host::AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op) {
-    json::Writer w;
-    w.BeginObject().Member(L"type", L"pictures").Member(L"theme", id).Member(L"count", (int)count);
-    w.Member(L"purpose", purpose).Member(L"op", op).EndObject();
-    Send(w);
-}
-
 void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
     if (RefuseWhileBusy()) return;
     const ThemeEntry *e = library_.Entry(id);
@@ -4407,7 +4418,12 @@ void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
     // whether they go with it is asked each time, and only when the library has any to carry. Without
     // them their settings go empty in the package (exporter.h).
     if (!pictures.IsBool()) {
-        if (const size_t kept = library_.PicturesKept(id)) return AskPictures(id, kept, L"export", L"export");
+        if (const size_t kept = library_.PicturesKept(id)) {
+            json::Writer w;
+            w.BeginObject().Member(L"type", L"pictures").Member(L"theme", id).Member(L"count", (int)kept).EndObject();
+            Send(w);
+            return;
+        }
     }
     const bool withPictures = pictures.Bool();
     const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;

@@ -93,3 +93,28 @@
 @media (prefers-reduced-motion: reduce) {
   .we-check, .we-pic::after { transition: none; }
 }
+
+/* Publishing a theme to the Steam Workshop (steam/PublishDialog.tsx): the preview picture beside what
+   is filled in, or above it in a narrow window. */
+.pub { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--s5) var(--s6); align-items: start; }
+.pub .select { width: 100%; min-width: 0; }
+.pub-error { grid-column: 1 / -1; display: flex; gap: var(--s2); color: var(--danger); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.pub-error svg { margin-top: 2px; }
+.pub-side { display: flex; flex-direction: column; gap: var(--s4); }
+.pub-cover { display: grid; overflow: hidden; aspect-ratio: 16 / 9; border-radius: var(--r-md); background: var(--surface-3); }
+.pub-cover img { width: 100%; height: 100%; object-fit: cover; }
+.pub-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); padding: var(--s4); text-align: center; }
+.fui-DialogContent > div > .pub-wait { min-height: 200px; }
+.pub-wait .progress { width: 200px; }
+.pub-pictures { display: flex; flex-direction: column; gap: var(--s1); }
+.pub-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--h-sm); }
+.pub-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+.pub-hint { color: var(--danger); font-size: 12px; line-height: 16px; }
+.pub-wrong .field, .pub-wrong .select { border-color: var(--danger); }
+.pub-rights { display: flex; flex-direction: column; gap: var(--s1); }
+.pub-rights .fui-Checkbox { margin-left: -8px; }
+.pub-rights .fui-Checkbox__label { color: var(--text-1); }
+@media (max-width: 760px) {
+  .pub { grid-template-columns: minmax(0, 1fr); }
+  .pub-side { max-width: 360px; }
+}

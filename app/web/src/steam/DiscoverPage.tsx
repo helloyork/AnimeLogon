@@ -131,7 +131,7 @@ function Toggle({ on, onChange, disabled, children }: { on: boolean; onChange: (
 }
 
 // Why Steam cannot be used, and what to do.
-function SteamProblem({ status }: { status: SteamStatus }) {
+export function SteamProblem({ status }: { status: SteamStatus }) {
   const which = status.steam !== 'ok' ? status.steam : !status.loggedOn ? 'not_logged_on' : 'not_owned';
   const known = ['not_running', 'missing_dll', 'no_appid', 'init_failed', 'helper_failed', 'helper_exited', 'not_logged_on', 'not_owned'];
   const key = known.includes(which) ? which : 'init_failed';

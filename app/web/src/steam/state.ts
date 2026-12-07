@@ -5,8 +5,9 @@
 // itself, apart from store.ts, and is read with useSteam.
 import { useSyncExternalStore } from 'react';
 import { listen, send } from '../native';
-import { toast } from '../store';
+import { openDialog, toast } from '../store';
 import { t } from '../i18n';
+import type { OwnItem, PublishForm } from './publish';
 import { TAGS } from './tags';
 
 // What Steam is, as the helper last said: ok, not_running, missing_dll, no_appid, init_failed, or
@@ -105,6 +106,18 @@ export interface Results {
   error: { code: string; message: string } | null;
 }
 
+// The theme in the publish dialog (PublishDialog.tsx).
+export interface Publishing {
+  theme: string;
+  name: string;
+  pictures: number;   // how many pictures the person chose for its components
+  item: string;       // the item it was published as, as this computer remembers, or empty
+  own: { ok: boolean; error: string; message: string; items: OwnItem[] } | null;  // the account's items; null until Steam said
+  // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
+  covers: [Cover?, Cover?];
+}
+export interface Cover { rev: number; error: string }
+
 export interface SteamState {
   status: SteamStatus | null;
   filters: Filters;
@@ -116,6 +129,7 @@ export interface SteamState {
   shelf: Shelf | null;
   libraryTab: 'themes' | 'workshop';
   picked: string[];                 // items chosen in the library to install
+  publish: Publishing | null;
 }
 
 let state: SteamState = {
@@ -129,6 +143,7 @@ let state: SteamState = {
   shelf: null,
   libraryTab: 'themes',
   picked: [],
+  publish: null,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<SteamState>) => {
@@ -209,7 +224,7 @@ export const install = (ids: string[]) => {
   set({ picked: state.picked.filter(id => !ids.includes(id)) });
   send('steamInstall', { items: ids });
 };
-export const openInSteam = (what: 'workshop' | 'item' | 'steam', itemId?: string) => send('steamOpen', { what, itemId });
+export const openInSteam = (what: 'workshop' | 'item' | 'agreement' | 'steam', itemId?: string) => send('steamOpen', { what, itemId });
 
 export const setLibraryTab = (libraryTab: SteamState['libraryTab']) => {
   set({ libraryTab });
@@ -220,6 +235,38 @@ export function togglePick(id: string) {
 }
 export const setPicked = (picked: string[]) => set({ picked });
 
+/* --- publishing --- */
+// What was filled in for a theme whose upload was started, until Steam has it or the person gives up:
+// an upload that fails opens the dialog with it again.
+const filled = new Map<string, { form: PublishForm; error: string }>();
+
+export const openPublish = (theme: string) => send('steamPublishOpen', { theme });
+export function askOwn() {
+  if (state.publish) set({ publish: { ...state.publish, own: null } });
+  send('steamPublishOwn');
+}
+function setCover(pictures: boolean, cover?: Cover) {
+  const p = state.publish;
+  if (!p) return;
+  const covers: Publishing['covers'] = [...p.covers];
+  covers[pictures ? 1 : 0] = cover;
+  set({ publish: { ...p, covers } });
+}
+export function askCover(pictures: boolean) {
+  setCover(pictures);
+  send('steamPublishCover', { pictures });
+}
+export function closePublish() {
+  if (state.publish) filled.delete(state.publish.theme);
+  set({ publish: null });
+  send('steamPublishClose');
+}
+export function publish(theme: string, form: PublishForm) {
+  filled.set(theme, { form, error: '' });
+  set({ publish: null });
+  send('steamPublish', { theme, ...form, changeNote: form.item ? form.changeNote : '' });
+}
+
 /* --- what the native side says --- */
 type SteamMessage =
   | ({ type: 'steamStatus' } & SteamStatus)
@@ -228,7 +275,12 @@ type SteamMessage =
   | { type: 'steamSubscribe'; itemId: string; on: boolean; ok: boolean; error: string; message: string }
   | { type: 'steamProgress'; id: string; done: number; total: number }
   | { type: 'steamInstalled'; id: string }
-  | ({ type: 'steamItems' } & Shelf);
+  | ({ type: 'steamItems' } & Shelf)
+  | { type: 'steamPublishDraft'; theme: string; name: string; pictures: number; item: string }
+  | { type: 'steamPublishOwn'; theme: string; ok: boolean; error: string; message: string; items: OwnItem[] }
+  | { type: 'steamPublishCover'; theme: string; pictures: boolean; rev: number; error: string }
+  | { type: 'steamPublished'; theme: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
+  | { type: 'steamPublished'; theme: string; name: string; ok: false; itemId: string; why: string };
 
 // An item's subscription in what is shown of it.
 function marked(id: string, subscribed: boolean): Partial<SteamState> {
@@ -302,6 +354,38 @@ function receive(m: SteamMessage) {
       set({ shelf, picked: state.picked.filter(id => can.has(id)), progress });
       break;
     }
+    case 'steamPublishDraft': {
+      const { type: _type, ...draft } = m;
+      const before = filled.get(m.theme);
+      set({ publish: { ...draft, own: null, covers: [] } });
+      openDialog({ kind: 'publish', theme: m.theme, form: before?.form, error: before?.error });
+      break;
+    }
+    case 'steamPublishOwn': {
+      const { type: _type, theme, ...own } = m;
+      if (state.publish?.theme === theme) set({ publish: { ...state.publish, own } });
+      break;
+    }
+    case 'steamPublishCover':
+      if (state.publish?.theme === m.theme) setCover(m.pictures, { rev: m.rev, error: m.error });
+      break;
+    case 'steamPublished': {
+      if (!m.ok) {
+        // An item made before the upload failed is the one to go on with.
+        const was = filled.get(m.theme);
+        if (was) filled.set(m.theme, { form: { ...was.form, item: m.itemId || was.form.item }, error: m.why });
+        openPublish(m.theme);
+        break;
+      }
+      filled.delete(m.theme);
+      if (m.needsLegalAgreement) {
+        openDialog({
+          kind: 'confirm', title: t('publish.agreement.title'), body: [t('publish.agreement.body', { name: m.name })],
+          action: t('publish.agreement.action'), run: () => openInSteam('agreement'),
+        });
+      } else toast(t(m.updated ? 'publish.done.updated' : 'publish.done.new', { name: m.name }), { label: t('discover.view_in_steam'), op: 'steamShowPublished' });
+      break;
+    }
   }
 }
 listen(m => receive(m as unknown as SteamMessage));
@@ -310,7 +394,7 @@ listen(m => receive(m as unknown as SteamMessage));
 // The library's word for an item: what the person subscribes to, as installed or not.
 export const shelfItem = (id: string) => state.shelf?.items.find(i => i.id === id);
 
-// Every tag group's names, for the filters and for the publish dialog to come.
+// Every tag group's names, for the filters and the publish dialog.
 export const KIND_TAGS: string[] = TAGS.kind;
 export const TYPE_TAGS: string[] = TAGS.type;
 export const GENRE_TAGS: string[] = TAGS.genre;

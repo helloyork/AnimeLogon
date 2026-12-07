@@ -165,26 +165,41 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
         AskSubscribed();
     } else if (op == L"steamInstall") {
         InstallFromSteam(m[L"items"]);
+    } else if (op == L"steamPublishOpen") {
+        OpenPublish(m[L"theme"].Str());
+    } else if (op == L"steamPublishOwn") {
+        AskPublished();
+    } else if (op == L"steamPublishCover") {
+        MakeCover(m[L"pictures"].Bool());
+    } else if (op == L"steamPublishClose") {
+        ClosePublish();
+    } else if (op == L"steamPublish") {
+        Publish(m);
+    } else if (op == L"steamShowPublished") {
+        if (!publishedLast_.empty()) OpenInSteam(L"item", publishedLast_);
     } else if (op == L"steamOpen") {
-        // Steam's own pages, opened in Steam: the Workshop, an item's page, or Steam itself.
-        const std::wstring what = m[L"what"].Str();
-        std::wstring url;
-        if (what == L"workshop") url = L"steam://url/SteamWorkshopPage/" + std::to_wstring(steam_->appid());
-        else if (what == L"item" && named) url = L"steam://url/CommunityFilePage/" + item;
-        else if (what == L"steam") url = L"steam://open/main";
-        if (url.empty()) return true;
-        SHELLEXECUTEINFOW ei{sizeof(ei)};
-        ei.fMask = SEE_MASK_FLAG_NO_UI;
-        ei.hwnd = hwnd_;
-        ei.lpVerb = L"open";
-        ei.lpFile = url.c_str();
-        ei.nShow = SW_SHOWNORMAL;
-        ALOG(L"steam: opening %s", url.c_str());
-        if (!ShellExecuteExW(&ei)) Problem(i18n::Tr("msg.steam.open_failed"));
+        OpenInSteam(m[L"what"].Str(), item);
     } else {
         return false;
     }
     return true;
+}
+
+void Host::OpenInSteam(const std::wstring &what, const std::wstring &item) {
+    std::wstring url;
+    if (what == L"workshop") url = L"steam://url/SteamWorkshopPage/" + std::to_wstring(steam_->appid());
+    else if (what == L"item" && steam::IsItemId(item)) url = L"steam://url/CommunityFilePage/" + item;
+    else if (what == L"agreement") url = L"steam://openurl/https://steamcommunity.com/sharedfiles/workshoplegalagreement";
+    else if (what == L"steam") url = L"steam://open/main";
+    if (url.empty()) return;
+    SHELLEXECUTEINFOW ei{sizeof(ei)};
+    ei.fMask = SEE_MASK_FLAG_NO_UI;
+    ei.hwnd = hwnd_;
+    ei.lpVerb = L"open";
+    ei.lpFile = url.c_str();
+    ei.nShow = SW_SHOWNORMAL;
+    ALOG(L"steam: opening %s", url.c_str());
+    if (!ShellExecuteExW(&ei)) Problem(i18n::Tr("msg.steam.open_failed"));
 }
 
 void Host::SteamDownload(const std::wstring &item, bool hurry) {
@@ -280,6 +295,10 @@ void Host::SteamAnswered(const SteamRequest &r, const json::Value &v) {
             steamProblems_[r.item] = i18n::Tr("steam.problem.download", {{L"why", v[L"message"].Str(v[L"error"].Str())}});
         }
         if (!steamShown_.empty()) SendSteamItems();
+    } else if (r.kind == L"published") {
+        PublishedAnswered(r, v);
+    } else if (r.kind == L"publish") {
+        PublishAnswered(v);
     } else if (r.kind == L"subscribed") {
         steamItemsAsked_ = false;
         if (ok) {
@@ -313,6 +332,8 @@ void Host::SteamEvent(const json::Value &v) {
         w.BeginObject().Member(L"type", L"steamProgress").Member(L"id", id);
         w.Member(L"done", v[L"done"].Num()).Member(L"total", v[L"total"].Num()).EndObject();
         Send(w);
+    } else if (event == L"progress" && v[L"op"].Str() == L"publish") {
+        PublishProgress(v);
     } else if (event == L"installed") {
         steamDownloads_.erase(id);
         steamProblems_.erase(id);
@@ -503,6 +524,7 @@ int Host::RecordSteamInstalls(const std::vector<size_t> &staged, const std::vect
         // the person's adjustments to it.
         if (!ThemeExists(job.replaces)) {
             library_.Move(job.replaces, theme);
+            records.Move(steam_workshop::Kind::Theme, job.replaces, theme);
             moved = true;
         }
     }

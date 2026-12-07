@@ -544,7 +544,7 @@ export type FromNative =
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
-  | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
+  | { type: 'busy'; label: string | null; percent?: number; cancellable?: boolean }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
@@ -554,7 +554,7 @@ export type FromNative =
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
   // Before a theme whose components show `count` pictures the person chose goes where `purpose` says:
   // answered with the op `op`, the theme and whether its pictures go with it (`pictures`)
-  | { type: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }
+  | { type: 'pictures'; theme: string; count: number }
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)

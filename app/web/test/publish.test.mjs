@@ -1,0 +1,49 @@
+// The publish dialog's form (src/steam/publish.ts).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { formOf, newForm, ratingOf, wrongIn } from '../src/steam/publish.ts';
+
+const item = (patch = {}) => ({
+  id: '700', title: 'Night', description: 'Rain.', visibility: 'unlisted', rating: 'Everyone',
+  tags: ['Theme', 'Video', 'Landscape', '4K', 'Everyone'], descriptors: [], ...patch,
+});
+
+test('a new item asks for what only its author knows', () => {
+  const f = newForm('Night');
+  assert.equal(f.title, 'Night');
+  assert.deepEqual(Object.keys(wrongIn(f)).sort(), ['genre', 'rights', 'sexual', 'violence']);
+  assert.deepEqual(wrongIn({ ...f, genre: 'Anime', sexual: 'none', violence: 'none', rights: true }), {});
+});
+
+test('an update starts from the item as Steam has it, and the rights are confirmed again', () => {
+  const f = formOf(item(), 'Theme');
+  assert.deepEqual([f.item, f.title, f.description, f.visibility, f.genre, f.sexual, f.violence], ['700', 'Night', 'Rain.', 'unlisted', 'Landscape', 'none', 'none']);
+  assert.equal(formOf(item({ title: '' }), 'Theme').title, 'Theme');
+  assert.deepEqual(wrongIn(f), { rights: 'required' });
+});
+
+test('only the answers Steam keeps are read back from a rating', () => {
+  const answers = patch => { const f = formOf(item(patch), 'Theme'); return [f.sexual, f.violence]; };
+  assert.deepEqual(answers({ rating: 'Questionable' }), ['', '']);
+  assert.deepEqual(answers({ rating: 'Mature', descriptors: ['nuditySexual'] }), ['nudity', '']);
+  assert.deepEqual(answers({ rating: 'Mature', descriptors: ['adultOnlySexual', 'violenceGore'] }), ['explicit', 'severe']);
+  assert.deepEqual(answers({ rating: 'Mature' }), ['', '']);
+});
+
+test('the stricter answer decides the rating', () => {
+  assert.equal(ratingOf({ sexual: 'none', violence: '' }), '');
+  assert.equal(ratingOf({ sexual: 'none', violence: 'none' }), 'Everyone');
+  assert.equal(ratingOf({ sexual: 'suggestive', violence: 'none' }), 'Questionable');
+  assert.equal(ratingOf({ sexual: 'none', violence: 'mild' }), 'Questionable');
+  assert.equal(ratingOf({ sexual: 'nudity', violence: 'none' }), 'Mature');
+  assert.equal(ratingOf({ sexual: 'suggestive', violence: 'severe' }), 'Mature');
+});
+
+test('lengths count in bytes of UTF-8, as Steam counts them', () => {
+  const f = { ...formOf(item(), 'Theme'), rights: true };
+  assert.deepEqual(wrongIn({ ...f, title: '夜'.repeat(42) }), {});
+  assert.deepEqual(wrongIn({ ...f, title: '夜'.repeat(43) }), { title: 'too_long' });
+  assert.deepEqual(wrongIn({ ...f, title: '  ' }), { title: 'required' });
+  assert.deepEqual(wrongIn({ ...f, description: 'a'.repeat(8000) }), { description: 'too_long' });
+  assert.deepEqual(wrongIn({ ...f, changeNote: 'a'.repeat(8000) }), { changeNote: 'too_long' });
+});

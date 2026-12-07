@@ -47,7 +47,7 @@ import { list, t as tr } from '../i18n';
 import type { ThemeEntry } from '../types';
 import { Button, cx, IconButton } from '../ui/controls';
 import { RotationBar } from './RotationBar';
-import { setLibraryTab, useSteam } from '../steam/state';
+import { openPublish, setLibraryTab, useSteam } from '../steam/state';
 import { WorkshopShelf } from '../steam/WorkshopShelf';
 
 const shapeVars = (id: string) => {
@@ -304,7 +304,7 @@ function Screens() {
 // column on every item, so all the names start at the same place. `extra` comes last.
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
   // One export or import at a time: not offered while the busy bar is up.
-  const { busy } = useStore();
+  const { busy, env } = useStore();
   // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
   // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
   const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
@@ -323,6 +323,10 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {!theme.plugin && <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>}
       <MenuItem disabled={!!busy || !!noPreview} secondaryContent={noPreview || undefined}
         onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>
+      {/* A theme of the person's own, in the Steam edition; one that came from elsewhere says so when asked. */}
+      {env.steam && !theme.builtIn && !theme.plugin && (
+        <MenuItem disabled={!!busy} onClick={() => openPublish(theme.id)}>{tr('theme.publish')}</MenuItem>
+      )}
       {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
       {!theme.builtIn && <MenuDivider />}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}

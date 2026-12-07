@@ -51,6 +51,9 @@ struct Records {
     // The item that the theme or component `id` was published as, the latest when there are several,
     // or empty.
     std::wstring ItemOf(Kind kind, const std::wstring &id) const;
+    // The theme or component `from` is `to` from now on: installed again under another id, as a theme
+    // is when its name or credit changes. False when no item was about it.
+    bool Move(Kind kind, const std::wstring &from, const std::wstring &to);
 };
 
 // %LOCALAPPDATA%\AnimeLogon\workshop.ini, or the sandbox's own (paths.h).
@@ -214,9 +217,9 @@ std::vector<std::wstring> TagsFor(const ThemeFacts &facts);
 // none) and its rating.
 std::vector<std::wstring> ComponentTagsFor(const std::wstring &category, const std::wstring &rating);
 
-// Whether an .altheme carries components of its own (components/<name>.xml or .alcomp), rather than
-// using only the built-in ones, which theme.xml names by id.
-bool CarriesOwnComponents(const std::vector<animelogon::package::Entry> &entries);
+// Whether an .altheme made of `items` carries components of its own (components/<name>.xml or
+// .alcomp), rather than using only the built-in ones, which theme.xml names by id.
+bool CarriesOwnComponents(const std::vector<animelogon::package::Item> &items);
 
 // Why a theme cannot be published, or None: the Workshop takes what its author made.
 enum class Refusal {

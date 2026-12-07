@@ -153,6 +153,20 @@ std::wstring Records::ItemOf(Kind kind, const std::wstring &id) const {
     return item;
 }
 
+bool Records::Move(Kind kind, const std::wstring &from, const std::wstring &to) {
+    bool moved = false;
+    auto move = [&](auto &records) {
+        for (auto &[item, r] : records)
+            if (r.kind == kind && r.id == from) {
+                r.id = to;
+                moved = true;
+            }
+    };
+    move(installed);
+    move(published);
+    return moved;
+}
+
 Records LoadRecords(const std::wstring &path) {
     std::vector<uint8_t> bytes;
     if (!secure::ReadFileBytes(path, &bytes, kMaxRecordsBytes)) return {};
@@ -430,8 +444,8 @@ std::vector<std::wstring> ComponentTagsFor(const std::wstring &category, const s
     return tags;
 }
 
-bool CarriesOwnComponents(const std::vector<package::Entry> &entries) {
-    return std::any_of(entries.begin(), entries.end(), [](const package::Entry &e) { return e.kind == package::Kind::Component; });
+bool CarriesOwnComponents(const std::vector<package::Item> &items) {
+    return std::any_of(items.begin(), items.end(), [](const package::Item &i) { return i.name.rfind("components/", 0) == 0; });
 }
 
 Refusal RefusalFor(const ThemeSource &theme, const Records &records) {

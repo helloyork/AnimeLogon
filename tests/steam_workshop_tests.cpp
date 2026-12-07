@@ -417,18 +417,10 @@ TEST(OnlyAThemeItsAuthorMadeIsPublished) {
 }
 
 TEST(APackageCarriesComponentsOfItsOwnOnlyWithComponentEntries) {
-    auto entries = [](bool own) {
-        std::vector<package::Item> items{{"theme.xml", L"", std::vector<uint8_t>{'<', 't', '/', '>'}}};
-        if (own) items.push_back({"components/mine.xml", L"", std::vector<uint8_t>{'<', 'c', '/', '>'}});
-        std::vector<uint8_t> bytes;
-        std::wstring why;
-        CHECK(package::WriteToMemory(items, &bytes, &why));
-        package::Reader reader;
-        CHECK(reader.OpenBytes(std::move(bytes), &why));
-        return reader.Entries();
-    };
-    CHECK(sw::CarriesOwnComponents(entries(true)));
-    CHECK(!sw::CarriesOwnComponents(entries(false)));
+    std::vector<package::Item> items{{"theme.xml", L"", {}}, {"wallpaper.png", L"", {}}};
+    CHECK(!sw::CarriesOwnComponents(items));
+    items.push_back({"components/mine.xml", L"", {}});
+    CHECK(sw::CarriesOwnComponents(items));
 }
 
 TEST(WorkshopItemStateFollowsSteamTheFolderAndWorkshopIni) {

@@ -14,6 +14,7 @@ import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
 import { CapabilitiesDialog } from './Capabilities';
+import { PublishDialog } from '../steam/PublishDialog';
 
 export function Dialogs() {
   const { dialogs } = useStore();
@@ -83,6 +84,8 @@ function One({ d }: { d: DialogState }) {
       return <CapabilitiesDialog d={d} />;
     case 'pictures':
       return <PicturesDialog d={d} />;
+    case 'publish':
+      return <PublishDialog d={d} />;
     case 'componentLog':
       return <ComponentLogDialog d={d} />;
   }
@@ -126,29 +129,25 @@ function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentL
   );
 }
 
-// Before a theme whose components show pictures the person chose leaves this PC -- exported, or
-// uploaded to the Workshop for everyone to see -- whether the pictures go with it: they may be the
-// person's own photos, or someone else's. Asked each time, as the native side asks (host.cpp
-// AskPictures), and answered with the op it gave. An export carries them unless the person says not
-// to; an upload, which everyone sees, leaves them out unless the person says to carry them.
+// Before a theme whose components show pictures the person chose is exported, whether the pictures go
+// with it: they may be the person's own photos, or someone else's. Asked each time, as the native side
+// asks (host.cpp ExportTheme). Publishing to the Workshop asks in its own dialog.
 function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }) {
   const theme = themeOf(d.theme);
-  const purpose = d.purpose === 'workshop' ? 'workshop' : 'export';
   const answer = (pictures: boolean) => {
     closeDialog(d.id);
-    send(d.op, { theme: d.theme, pictures });
+    send('export', { theme: d.theme, pictures });
   };
-  const carry = <Button variant={purpose === 'export' ? 'primary' : 'secondary'} onClick={() => answer(true)}>{tr(`dialog.pictures.with.${purpose}` as Key)}</Button>;
-  const leave = <Button variant={purpose === 'workshop' ? 'primary' : 'secondary'} onClick={() => answer(false)}>{tr(`dialog.pictures.without.${purpose}` as Key)}</Button>;
   return (
     // Three buttons that say what they do run long in Japanese: wider than the usual dialog.
-    <Frame d={d} width={600} title={tr(`dialog.pictures.title.${purpose}` as Key, { name: theme?.name ?? '' })} actions={<>
+    <Frame d={d} width={600} title={tr('dialog.pictures.title.export', { name: theme?.name ?? '' })} actions={<>
       <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      {purpose === 'export' ? <>{leave}{carry}</> : <>{carry}{leave}</>}
+      <Button onClick={() => answer(false)}>{tr('dialog.pictures.without.export')}</Button>
+      <Button variant="primary" onClick={() => answer(true)}>{tr('dialog.pictures.with.export')}</Button>
     </>}>
       <div className="dlg-text">
         <p>{tn('dialog.pictures.body', d.count)}</p>
-        <p className="quiet">{tr(`dialog.pictures.detail.${purpose}` as Key)}</p>
+        <p className="quiet">{tr('dialog.pictures.detail.export')}</p>
       </div>
     </Frame>
   );
