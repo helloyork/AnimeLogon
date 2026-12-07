@@ -1,6 +1,7 @@
 import { Component, useEffect, type ReactNode } from 'react';
 import { FluentProvider, Toast, Toaster, ToastFooter, ToastTitle, useId, useToastController } from '@fluentui/react-components';
 import { Dialogs } from './dialogs/Dialogs';
+import { EditorHome } from './editor/EditorHome';
 import { EditorPage } from './editor/EditorPage';
 import { WindowButtons, WindowTitle } from './frame';
 import { LibraryPage } from './library/LibraryPage';
@@ -11,8 +12,8 @@ import { DiscoverPage } from './steam/DiscoverPage';
 import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
-import { send } from './native';
-import { t } from './i18n';
+import { EDITOR, send } from './native';
+import { t, type Key } from './i18n';
 import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, IconButton, Progress } from './ui/controls';
@@ -55,44 +56,62 @@ export function App() {
   );
 }
 
-// The Feed page right of the library, where the components' data is filled in, then the component
-// library; 发现, the Steam Workshop, only in the Steam edition. The settings are the gear at the bar's end.
-const pagesFor = (steam: boolean): [Tab, Parameters<typeof t>[0]][] =>
-  [['mine', 'nav.library'], ['feed', 'nav.feed'], ['components', 'nav.components'], ...(steam ? [['discover', 'nav.discover']] as [Tab, Parameters<typeof t>[0]][] : [])];
+// What is on this computer, from the left: the library, the Feed page, where the components' data is
+// filled in, and the component library.
+const PAGES: [Tab, Key][] = [['mine', 'nav.library'], ['feed', 'nav.feed'], ['components', 'nav.components']];
 
-// The app bar stays over every page: the library, a theme's own page under it, and the settings.
-// It is also the window's title bar, so it is there from the start and stays when a page fails to
-// draw: what is being done in the background, then the window's buttons, end it. The setup wizard
-// has no pages to go to.
+function PageButton({ tab, name }: { tab: Tab; name: Key }) {
+  const s = useStore();
+  return (
+    <button type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
+      {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
+      {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
+      {t(name)}
+    </button>
+  );
+}
+
+// The app bar stays over every page. It is also the window's title bar, so it is there from the start
+// and stays when a page fails to draw. At its end: what is being done in the background, then 发现, the
+// Steam Workshop, in the Steam edition, the settings and the window's buttons. The setup wizard has no
+// pages to go to, and the Editor has only its own.
 function AppBar() {
   const s = useStore();
+  if (EDITOR) {
+    return (
+      <header className="topbar">
+        <WindowTitle />
+        <BusyBar />
+        <WindowButtons overLock={!!s.lock} />
+      </header>
+    );
+  }
   return (
     <header className="topbar">
       <WindowTitle />
       {!s.setup && (
         <nav className="nav" aria-label={t('nav.label')}>
-          {pagesFor(s.env.steam).map(([tab, name]) => (
-            <button key={tab} type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
-              {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
-              {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
-              {t(name)}
-            </button>
-          ))}
+          {PAGES.map(([tab, name]) => <PageButton key={tab} tab={tab} name={name} />)}
         </nav>
       )}
-      <BusyBar />
-      {/* A newer version is out: its release page, where a check found it answering just now; with
-          no such place, the settings' About, which says so. */}
-      {!s.setup && s.env.update.state === 'newer' && (
-        <Button size="sm" variant="primary" className="update"
-          onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
-          {t('update.available', { version: s.env.update.version })}
-        </Button>
-      )}
-      {!s.setup && (
-        <IconButton className={cx('gear', s.tab === 'settings' && 'on')} label={t('nav.settings')} icon={<Settings20Regular />}
-          aria-current={s.tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} />
-      )}
+      <div className="bar-end">
+        <BusyBar />
+        {/* A newer version is out: its release page, where a check found it answering just now; with
+            no such place, the settings' About, which says so. */}
+        {!s.setup && s.env.update.state === 'newer' && (
+          <Button size="sm" variant="primary" className="update"
+            onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
+            {t('update.available', { version: s.env.update.version })}
+          </Button>
+        )}
+        {!s.setup && s.env.steam && (
+          <nav className="nav" aria-label={t('nav.discover')}><PageButton tab="discover" name="nav.discover" /></nav>
+        )}
+        {!s.setup && (
+          <IconButton className={cx('gear', s.tab === 'settings' && 'on')} label={t('nav.settings')} icon={<Settings20Regular />}
+            aria-current={s.tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} />
+        )}
+      </div>
       <WindowButtons overLock={!!s.lock} />
     </header>
   );
@@ -138,7 +157,7 @@ function pageOf(s: ReturnType<typeof useStore>) {
 function Page() {
   const page = pageOf(useStore());
   return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <EditorPage />
-    : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
+    : page === 'rotation' ? <RotationPage /> : EDITOR ? <EditorHome /> : <LibraryPage />;
 }
 
 // An import, an export or an upload to the Workshop under way, with Cancel where it can be. An export does not say how far it is, so its bar
@@ -161,7 +180,7 @@ function BusyBar() {
 let toastSeq = 0;
 function Toasts() {
   const s = useStore();
-  const docked = !s.setup && !!s.lib && pageOf(s) === 'library';
+  const docked = !EDITOR && !s.setup && !!s.lib && pageOf(s) === 'library';
   const toasterId = useId('toaster');
   const { dispatchToast, dismissToast } = useToastController(toasterId);
   useEffect(

@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
 import { list, setLang, t, tn, type Key } from './i18n';
-import { listen, send } from './native';
+import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
@@ -37,6 +37,7 @@ export type Dialog = { id: number } & (
   | { kind: 'pictures'; theme: string; count: number }  // whether a theme's pictures are exported with it
   // A theme of the person's, to the Steam Workshop; `form` and `error` after an upload that failed.
   | { kind: 'publish'; theme: string; form?: PublishForm; error?: string }
+  | { kind: 'age' }  // the date of birth, before mature Workshop items are shown
   | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
@@ -249,8 +250,11 @@ export const panelOf = (sel: Selection) =>
 export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */
-// A theme's page sits under the library's: the library's tab stays chosen while it is open.
+// The Editor, at theme `id`'s page or as it is.
+export const openEditor = (id = '') => send('editor', { theme: id });
+// A theme's page is the Editor's, under its list of themes: from the first window it opens there.
 export function openTheme(id: string) {
+  if (!EDITOR) return openEditor(id);
   resetPreview();
   setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null });
   send('open', { theme: id, seq: ++pv.seq });
@@ -342,10 +346,13 @@ export function openRotation(list = state.lib?.settings.rotation.active ?? 0) {
 // Goes to the settings and points out the sound setting that keeps something from being heard. The
 // theme open on its page stays open under the library's tab.
 export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
+  if (EDITOR) return send('showMain', { what });
   setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
 }
 
 export function setTab(tab: Tab) {
+  // The Editor has none of the other pages: they come up in the first window.
+  if (EDITOR && tab !== 'mine') return send('showMain', { what: tab });
   // The Feed page, locked by an administrator, opens only in a window with an administrator's
   // rights: this one asks to open itself again with them, and stays where it is if that is refused.
   if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
@@ -565,6 +572,7 @@ export function libraryTheme() {
 // The component's card on the Feed page, from a theme's page: that theme is chosen in the page's
 // list, and the theme stays open under the library.
 export function openFeed(component: string) {
+  if (EDITOR) return send('showMain', { what: state.open ? `feed:${component}:${state.open.id}` : 'feed' });
   setTab('feed');
   setState({ feedFocus: { component }, ...(state.open ? { feedTheme: state.open.id } : {}) });
 }
@@ -670,6 +678,11 @@ function receive(m: FromNative) {
     case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;
+    case 'edit':
+      // Asked for from outside this window: what was being looked at closes.
+      if (state.lock) setState({ lock: null });
+      openTheme(m.theme);
+      break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
     case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count }); break;
@@ -707,9 +720,17 @@ function receive(m: FromNative) {
 // Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
 // Or a component package was (.alcomp), which is imported into the component library: there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components') {
+// Or the Editor sends the person to something that is this window's: a component's data, the
+// component library, a sound setting.
+function show(what: string) {
   if (state.setup) return;
-  if (what === 'feed') return setTab('feed');
+  const [page, component, theme] = what.split(':');
+  if (page === 'feed') {
+    setTab('feed');
+    if (component) setState({ feedFocus: { component }, ...(themeOf(theme) ? { feedTheme: theme } : {}) });
+    return;
+  }
+  if (what === 'sound' || what === 'video-sound' || what === 'greeting-sound') return showSoundSettings(what);
   if (what === 'components') return setTab('components');
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.

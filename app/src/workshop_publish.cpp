@@ -34,6 +34,7 @@ constexpr const wchar_t *kVisibilities[] = {L"public", L"friends", L"unlisted", 
 // The page's names for the answers, in the order of steam_workshop::Sexual and Violence.
 constexpr const wchar_t *kSexual[] = {L"none", L"suggestive", L"nudity", L"explicit"};
 constexpr const wchar_t *kViolence[] = {L"none", L"mild", L"severe"};
+constexpr const wchar_t *kPreviews[] = {L"drawn", L"own", L"kept"};  // in the order of Preview
 
 template <size_t N>
 bool IndexOf(const wchar_t *const (&names)[N], const std::wstring &name, int *index) {
@@ -60,13 +61,15 @@ bool ParseForm(const json::Value &m, Form *out) {
     f.visibility = m[L"visibility"].Str();
     f.genre = m[L"genre"].Str();
     f.pictures = m[L"pictures"].Bool();
-    int visibility = 0, sexual = 0, violence = 0;
+    int visibility = 0, sexual = 0, violence = 0, preview = 0;
     if (!m[L"rights"].Bool() || !steam_workshop::IsGenre(f.genre) || !IndexOf(kVisibilities, f.visibility, &visibility) ||
         !IndexOf(kSexual, m[L"sexual"].Str(), &sexual) || !IndexOf(kViolence, m[L"violence"].Str(), &violence) ||
+        !IndexOf(kPreviews, m[L"preview"].Str(), &preview) || (preview == (int)Preview::Kept && f.item.empty()) ||
         ToUtf8(f.changeNote).size() > workshop_item::kMaxDescriptionBytes)
         return false;
     f.sexual = (steam_workshop::Sexual)sexual;
     f.violence = (steam_workshop::Violence)violence;
+    f.preview = (Preview)preview;
     // The title and description must be what workshop.json takes.
     workshop_item::Description d;
     d.title = f.title;
@@ -132,7 +135,7 @@ Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settin
     d.kind = workshop_item::Kind::Theme;
     d.title = form.title;
     d.description = form.description;
-    d.preview = L"preview.jpg";
+    if (!cover.empty()) d.preview = L"preview" + cover.substr(cover.find_last_of(L'.'));
     d.app = L"" ANIMELOGON_VERSION;
     const steam_workshop::Rated rated = steam_workshop::RatingFor(form.sexual, form.violence);
     d.descriptors = rated.descriptors;
@@ -143,7 +146,7 @@ Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settin
     d.tags = steam_workshop::TagsFor(facts);
 
     const std::wstring preview = folder + L"\\" + d.preview;
-    if (!CopyFileW(cover.c_str(), preview.c_str(), TRUE))
+    if (!cover.empty() && !CopyFileW(cover.c_str(), preview.c_str(), TRUE))
         return fail(i18n::Tr("export.error.write", {{L"path", preview}}), Format(L"%s cannot be copied (%lu)", cover.c_str(), GetLastError()));
     const std::string text = workshop_item::Write(d);
     const std::wstring json = folder + L"\\" + workshop_item::kFileName;

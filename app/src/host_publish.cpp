@@ -17,6 +17,8 @@
 #include "animelogon/wallpaper.h"
 
 #include "exporter.h"
+#include "importable.h"
+#include "scratch.h"
 
 using namespace animelogon;
 
@@ -97,6 +99,8 @@ void Host::OpenPublish(const std::wstring &id) {
     w.Member(L"pictures", (int)library_.PicturesKept(id));
     w.Member(L"item", steam_workshop::LoadRecords(steam_workshop::RecordsPath()).ItemOf(steam_workshop::Kind::Theme, id)).EndObject();
     Send(w);
+    std::wstring error;
+    if (ownPreviewFrom_.first == id && TakePreview(ownPreviewFrom_.second, &error)) SendPreviewPicture();
     AskPublished();
 }
 
@@ -112,6 +116,7 @@ void Host::ClosePublish() {
     publishTheme_.clear();
     publishOwn_.clear();
     covers_[0] = covers_[1] = Cover::None;
+    ownPreview_.clear();
     // An answer, or a picture done, that is still on its way is about nothing now.
     ++publishSeq_;
 }
@@ -148,7 +153,7 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
         for (const json::Value &item : publishOwn_) {
             w.BeginObject().Member(L"id", item[L"id"].Str()).Member(L"title", item[L"title"].Str());
             w.Member(L"description", item[L"description"].Str()).Member(L"visibility", item[L"visibility"].Str());
-            w.Member(L"rating", item[L"rating"].Str());
+            w.Member(L"rating", item[L"rating"].Str()).Member(L"preview", item[L"preview"].Str());
             Strings(w, L"tags", item[L"tags"]);
             Strings(w, L"descriptors", item[L"descriptors"]);
             w.EndObject();
@@ -194,6 +199,44 @@ void Host::SendCover(bool pictures, const std::wstring &error) {
     Send(w);
 }
 
+void Host::PickPreview() {
+    if (publishTheme_.empty() || publishing_) return;
+    const std::wstring source = PickPicture(hwnd_);
+    if (source.empty()) return;
+    std::wstring error;
+    if (!TakePreview(source, &error)) return Problem(error);
+    ownPreviewFrom_ = {publishTheme_, source};
+    SendPreviewPicture();
+}
+
+bool Host::TakePreview(const std::wstring &source, std::wstring *error) {
+    // Steam takes a JPEG, a PNG or a GIF under a megabyte, by what the file is, not by its name.
+    constexpr size_t kMostBytes = 64 * 1024 * 1024;
+    std::vector<uint8_t> bytes;
+    Picture picture;
+    const bool read = secure::ReadFileBytes(source, &bytes, kMostBytes) && bytes.size() > 8 && LoadPicture(source, 0, &picture);
+    const bool jpeg = read && bytes[0] == 0xFF && bytes[1] == 0xD8, png = read && !memcmp(bytes.data(), "\x89PNG", 4),
+               gif = read && !memcmp(bytes.data(), "GIF8", 4);
+    if (!jpeg && !png && !gif) return *error = i18n::Tr("publish.preview.unreadable"), false;
+    if (!ownPreview_.empty()) DeleteFileW(ownPreview_.c_str());
+    ownPreview_.clear();
+    const bool fits = bytes.size() < themepreview::kCoverBytes;
+    // Made smaller, an animation would be a still.
+    if (gif && !fits) return *error = i18n::Tr("publish.preview.gif_too_large"), false;
+    const std::wstring path = publishDir_ + (fits && png ? L"\\own.png" : gif ? L"\\own.gif" : L"\\own.jpg");
+    if (fits ? !scratch::WriteFileBytes(path, bytes.data(), bytes.size()) : !themepreview::FitCover(source, path))
+        return *error = i18n::Tr("export.error.write", {{L"path", path}}), false;
+    ownPreview_ = path;
+    ++ownPreviewRev_;
+    return true;
+}
+
+void Host::SendPreviewPicture() {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"steamPublishPicture").Member(L"theme", publishTheme_).Member(L"rev", ownPreviewRev_).EndObject();
+    Send(w);
+}
+
 void Host::Publish(const json::Value &m) {
     const std::wstring id = m[L"theme"].Str();
     if (id.empty() || id != publishTheme_ || publishing_) return;
@@ -205,7 +248,10 @@ void Host::Publish(const json::Value &m) {
                            return i[L"id"].Str() == form.item;
                        });
     // The page asks for none of these; what it sends is checked all the same.
-    if (!whole || !known || covers_[form.pictures] != Cover::Made) return PublishFailed(i18n::Tr("publish.error.form"));
+    const std::wstring cover = form.preview == workshop_publish::Preview::Drawn ? covers_[form.pictures] == Cover::Made ? CoverPath(form.pictures) : L""
+                               : form.preview == workshop_publish::Preview::Own ? ownPreview_
+                                                                                : L"";
+    if (!whole || !known || (cover.empty() && form.preview != workshop_publish::Preview::Kept)) return PublishFailed(i18n::Tr("publish.error.form"));
     if (PublishRefusal(id) != steam_workshop::Refusal::None) return PublishFailed(i18n::Tr(RefusalKey(PublishRefusal(id))));
     // Something opened meanwhile from outside the window (a double click on a package) may be coming in.
     if (importing_ || exporting_ || !pendingPlugins_.empty() || !pendingComponent_.dir.empty())
@@ -219,7 +265,7 @@ void Host::Publish(const json::Value &m) {
     Busy(i18n::Tr("busy.packing", {{L"name", publishName_}}), -1);
     ALOG(L"publish: %s as %s%s", id.c_str(), form.item.empty() ? L"a new item" : form.item.c_str(), form.pictures ? L", with its pictures" : L"");
     // The theme as it is now: the settings are copied, and the stores are only read.
-    publisher_ = std::thread([this, id, form, settings = library_.settings(), cover = CoverPath(form.pictures), dir = publishDir_] {
+    publisher_ = std::thread([this, id, form, settings = library_.settings(), cover, dir = publishDir_] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         publishMade_ = workshop_publish::MakeFolder(id, form, settings, DiskStore(), cover, dir, exportCancel_);
         if (SUCCEEDED(co)) CoUninitialize();
@@ -243,7 +289,9 @@ void Host::PublishPacked() {
     Busy(i18n::Tr("busy.uploading", {{L"name", publishName_}}), -1, false);
     SteamAsk({L"publish", 0, publishForm_.item}, [this, &made](json::Writer &w) {
         if (!publishForm_.item.empty()) w.Member(L"itemId", publishForm_.item);
-        w.Member(L"folder", made.folder).Member(L"preview", made.folder + L"\\" + made.item.preview);
+        w.Member(L"folder", made.folder);
+        // Not given, the item keeps the one it has.
+        if (!made.item.preview.empty()) w.Member(L"preview", made.folder + L"\\" + made.item.preview);
         w.Member(L"title", made.item.title).Member(L"description", made.item.description).Member(L"visibility", publishForm_.visibility);
         w.Key(L"tags").BeginArray();
         for (const std::wstring &t : made.item.tags) w.String(t);
@@ -285,6 +333,7 @@ void Host::PublishAnswered(const json::Value &v) {
     w.Member(L"itemId", publishItem_).Member(L"updated", !v[L"created"].Bool());
     w.Member(L"needsLegalAgreement", v[L"needsLegalAgreement"].Bool()).EndObject();
     publishedLast_ = publishItem_;
+    ownPreviewFrom_ = {};
     EndPublish();
     Send(w);
 }

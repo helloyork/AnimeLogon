@@ -6,7 +6,7 @@ namespace app {
 
 namespace {
 
-bool IsAppArgument(const std::wstring &a) { return a == L"--sandbox" || a == L"--show" || a == L"--tray" || a == L"--after"; }
+bool IsAppArgument(const std::wstring &a) { return a == L"--sandbox" || a == L"--show" || a == L"--tray" || a == L"--after" || a == L"--editor" || a == L"--theme"; }
 
 // A process id, in digits alone.
 bool ProcessIdOf(const std::wstring &text, unsigned long *out) {
@@ -44,6 +44,10 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
         const std::wstring &a = args[i];
         if (a == L"--tray" && !out->tray) {
             out->tray = true;
+        } else if (a == L"--editor" && !out->editor) {
+            out->editor = true;
+        } else if (a == L"--theme" && out->theme.empty() && i + 1 < args.size() && IsPlainId(args[i + 1])) {
+            out->theme = args[++i];
         } else if (a == L"--sandbox" && !out->sandbox && i + 1 < args.size()) {
             out->sandbox = true;
             out->dir = args[++i];
@@ -60,11 +64,29 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
         }
     }
     // The icon opens no file, and an imported theme is shown in the library, not at a setting.
-    if (!out->open.empty() && (out->tray || !out->show.empty())) return Role::Unrecognized;
+    if (!out->open.empty() && (out->tray || out->editor || !out->show.empty())) return Role::Unrecognized;
+    if (out->editor ? out->tray || !out->show.empty() : !out->theme.empty()) return Role::Unrecognized;
     return Role::App;
 }
 
-bool IsShowTarget(std::wstring_view what) { return what.empty() || what == L"switch" || what == L"lock" || what == L"feed"; }
+bool IsShowTarget(std::wstring_view what) {
+    constexpr std::wstring_view kCard = L"feed:";
+    if (what.substr(0, kCard.size()) == kCard) {
+        const std::wstring_view rest = what.substr(kCard.size());
+        const size_t colon = rest.find(L':');
+        return colon != std::wstring_view::npos && IsPlainId(rest.substr(0, colon)) && IsPlainId(rest.substr(colon + 1));
+    }
+    for (const wchar_t *known : {L"", L"switch", L"lock", L"feed", L"components", L"sound", L"video-sound", L"greeting-sound"})
+        if (what == known) return true;
+    return false;
+}
+
+bool IsPlainId(std::wstring_view id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (wchar_t c : id)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-' || c == L'_')) return false;
+    return true;
+}
 
 static bool EndsWithExtension(std::wstring_view path, std::wstring_view extension) {
     return path.size() > extension.size() &&

@@ -60,7 +60,7 @@ by hand.
 | `kind` | `theme` or `component`. Any other word is a kind from a newer AnimeLogon. |
 | `title` | 1 to 128 bytes of UTF-8, on one line. |
 | `description` | Up to 7999 bytes of UTF-8, with Steam's BBCode markup; `""` for none. |
-| `preview` | The preview picture's name in the folder; `""` for none. |
+| `preview` | The preview picture's name in the folder; `""` for none, as when an update kept the one on Steam. |
 | `tags` | Every tag the item was published with, at most 32. See "Tags". |
 | `descriptors` | Its content descriptors, by the names in PROTOCOL.md. See "Age rating". |
 | `app` | The AnimeLogon version that published it. |
@@ -81,7 +81,7 @@ is in it.
 | Field | From |
 |---|---|
 | Title, description | The author. A new item starts with the theme's or component's own name. |
-| Preview | The theme as its logon screen shows it, or a component's own preview picture. |
+| Preview | Square, as Steam shows it: the theme as a square logon screen shows it, or a component's own preview picture. Or a picture or GIF the author chose, in any proportions; an update keeps the one the item has unless another is chosen. |
 | Visibility | The author: public, friends only, unlisted or private. |
 | Tags | The theme or component itself, but for the genre and the age rating. |
 | Content descriptors | The author's answers to the two questions of "Age rating". |

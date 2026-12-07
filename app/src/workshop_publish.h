@@ -15,6 +15,10 @@
 
 namespace app::workshop_publish {
 
+// The preview picture an item gets: the theme's lock screen drawn for it, a picture of the author's, or
+// with an update, the one it has.
+enum class Preview { Drawn, Own, Kept };
+
 // What the author said in the publish dialog.
 struct Form {
     std::wstring item;  // the item of theirs to update, or empty for a new one
@@ -25,6 +29,7 @@ struct Form {
     std::wstring genre;       // one of steam_workshop::kGenres
     steam_workshop::Sexual sexual = steam_workshop::Sexual::None;
     steam_workshop::Violence violence = steam_workshop::Violence::None;
+    Preview preview = Preview::Drawn;
     bool pictures = false;    // the pictures the person chose for its components go with it
 };
 
@@ -44,7 +49,8 @@ struct Made {
 };
 
 // Makes the folder of theme `id`'s item in `workDir`, an existing directory of the caller's: its package
-// with the fonts it uses, `cover` (a JPEG) as its preview, and its workshop.json. Once `cancel` is set
+// with the fonts it uses, `cover` (a JPEG, PNG or GIF, by its name; empty for none) as its preview, and
+// its workshop.json. Once `cancel` is set
 // it stops before packing and returns neither ok nor an error. Call with COM initialised.
 Made MakeFolder(const std::wstring &id, const Form &form, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
                 const std::wstring &cover, const std::wstring &workDir, const std::atomic<bool> &cancel);

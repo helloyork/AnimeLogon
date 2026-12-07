@@ -35,6 +35,7 @@ using User = int32_t;              // HSteamUser
 struct UGC;    // ISteamUGC
 struct Users;  // ISteamUser
 struct Apps;   // ISteamApps
+struct Friends;  // ISteamFriends
 
 constexpr APICall kInvalidCall = 0;                // k_uAPICallInvalid
 constexpr QueryHandle kInvalidQuery = ~0ull;       // k_UGCQueryHandleInvalid
@@ -152,6 +153,7 @@ enum Visibility : int32_t {
 };
 
 // Callback ids (each structure's k_iCallback): the interface's base plus an offset.
+constexpr int32_t kCallPersonaStateChange = 300 + 4;         // PersonaStateChange_t (k_iSteamFriendsCallbacks + 4)
 constexpr int32_t kCallAPICallCompleted = 700 + 3;           // SteamAPICallCompleted_t (k_iSteamUtilsCallbacks + 3)
 constexpr int32_t kCallSubscribeResult = 1300 + 13;          // RemoteStorageSubscribePublishedFileResult_t
 constexpr int32_t kCallUnsubscribeResult = 1300 + 15;        // RemoteStorageUnsubscribePublishedFileResult_t
@@ -264,6 +266,13 @@ struct SubscribedItemsChanged {
     AppId app;  // m_nAppID
 };
 
+// PersonaStateChange_t: something about a person is known or has changed, the name asked for with
+// RequestUserInformation among it.
+struct PersonaStateChange {
+    uint64_t user;     // m_ulSteamID
+    int32_t changed;   // m_nChangeFlags (EPersonaChange)
+};
+
 // SteamParamStringArray_t: the tags given to SetItemTags.
 struct StringArray {
     const char **strings;  // m_ppStrings, UTF-8
@@ -274,6 +283,7 @@ struct StringArray {
 
 static_assert(sizeof(CallbackMsg) == 24, "CallbackMsg_t is 24 bytes on x64");
 static_assert(sizeof(APICallCompleted) == 16, "SteamAPICallCompleted_t is 16 bytes on x64");
+static_assert(sizeof(PersonaStateChange) == 16, "PersonaStateChange_t is 16 bytes on x64");
 static_assert(sizeof(DownloadItemResult) == 24, "DownloadItemResult_t is 24 bytes on x64");
 static_assert(sizeof(SubscriptionResult) == 16, "the subscription results are 16 bytes on x64");
 static_assert(sizeof(CreateItemResult) == 24, "CreateItemResult_t is 24 bytes on x64");
@@ -358,6 +368,7 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
 //   SteamAPI_InitEx calls inline, given the interface versions to check ("" checks none);
 //   SteamAPI_Init is the plain one of older SDKs. At least one of the three must be there.
 //   Paging by cursor, tags one by one and content descriptors came in later SDKs.
+//   The names of items' authors come from ISteamFriends; without it they stay unknown.
 #define STEAM_FLAT_OPTIONAL(X)                                                                                        \
     X(SteamAPI_InitFlat, int32_t(char *errMsg))                                                                        \
     X(SteamInternal_SteamAPI_Init, int32_t(const char *interfaceVersions, char *errMsg))                               \
@@ -370,12 +381,14 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
       bool(steam::UGC *, steam::QueryHandle, uint32_t index, uint32_t tag, char *value, uint32_t valueSize))           \
     X(SteamAPI_ISteamUGC_GetQueryUGCContentDescriptors,                                                                \
       uint32_t(steam::UGC *, steam::QueryHandle, uint32_t index, int32_t *descriptors, uint32_t maxCount))             \
+    X(SteamAPI_ISteamFriends_RequestUserInformation, bool(steam::Friends *, uint64_t user, bool nameOnly))             \
+    X(SteamAPI_ISteamFriends_GetFriendPersonaName, const char *(steam::Friends *, uint64_t user))                      \
     X(SteamAPI_ISteamUGC_AddContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))            \
     X(SteamAPI_ISteamUGC_RemoveContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))
 
 // The versioned accessors of the interfaces, SteamAPI_<Interface>_v<NNN>: each SDK exports the one
 // for the version it was built with. Tried newest first; the numbers cover the SDKs from 1.4x to
-// 1.65 (ISteamUGC 021, ISteamUser 023, ISteamApps 009) and a few beyond.
+// 1.65 (ISteamUGC 021, ISteamUser 023, ISteamApps 009, ISteamFriends 018) and a few beyond.
 namespace steam {
 inline constexpr const char *kUGCAccessors[] = {
     "SteamAPI_SteamUGC_v025", "SteamAPI_SteamUGC_v024", "SteamAPI_SteamUGC_v023", "SteamAPI_SteamUGC_v022",
@@ -386,4 +399,6 @@ inline constexpr const char *kUserAccessors[] = {
     "SteamAPI_SteamUser_v021", "SteamAPI_SteamUser_v020", "SteamAPI_SteamUser_v019"};
 inline constexpr const char *kAppsAccessors[] = {"SteamAPI_SteamApps_v010", "SteamAPI_SteamApps_v009",
                                                  "SteamAPI_SteamApps_v008"};
+inline constexpr const char *kFriendsAccessors[] = {"SteamAPI_SteamFriends_v020", "SteamAPI_SteamFriends_v019",
+                                                    "SteamAPI_SteamFriends_v018", "SteamAPI_SteamFriends_v017"};
 }  // namespace steam

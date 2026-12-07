@@ -51,11 +51,18 @@ namespace app {
 // `client`, else in `start`; empty when they pick none.
 std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start);
 
+// A picture the person picks as a Workshop item's preview: a JPEG, a PNG or a GIF; empty when they pick none.
+std::wstring PickPicture(HWND owner);
+
 class Host {
 public:
-    Host();
+    // `editor`: the Editor, the app's second window, where themes are made and managed, rather than the
+    // first, where they are chosen. Each runs in a process of its own with its own page; what one
+    // changes, in settings.ini or in the stores, the other reads again (WM_TIMER).
+    explicit Host(bool editor = false);
     ~Host();
-    // `reveal`: what the icon in the notification area asked the app to come up at (tray.h).
+    // `reveal`: what the icon in the notification area asked the app to come up at (tray.h), or the
+    // theme the Editor comes up at.
     // `open`: a theme package to import once the page is there, given on the command line.
     bool Create(int show, const std::wstring &reveal = L"", const std::wstring &open = L"");
     int Run();
@@ -93,6 +100,8 @@ private:
     // And what a second start of the program asks: import a theme package (kAskOpen).
     bool OnAsked(const COPYDATASTRUCT &cd);
     void Reveal();
+    // Takes the Editor's page to theme `id`'s.
+    void Edit(const std::wstring &id);
     // Imports the theme packages given on the command line (opening_), as the library's import of a
     // theme package does, with the page at the library.
     void OpenPackages();
@@ -105,6 +114,9 @@ private:
     void Reshow();
     // rotation.ini as last seen: the logon screen moving through the theme list rewrites it.
     uint64_t rotationStamp_ = 0;
+    // When something was last added to or taken from the stores, as last seen (StoresStamp).
+    uint64_t storesStamp_ = 0;
+    const bool editor_;
     // When settings.ini that could not be read was last tried again.
     uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
@@ -365,6 +377,11 @@ private:
     void MakeCover(bool pictures);
     void CoverDone(bool pictures, int seq);
     void SendCover(bool pictures, const std::wstring &error);
+    // A picture of the author's as the item's preview instead: one they pick, then the file at `source`
+    // kept beside the covers, made smaller if Steam would not take it. The page shows it as publish/own.
+    void PickPreview();
+    bool TakePreview(const std::wstring &source, std::wstring *error);
+    void SendPreviewPicture();
     // Publishes the theme as the dialog was filled in: packed on `publisher_`, then uploaded. Whatever
     // goes wrong, the page hears why and opens the dialog again as it was (PublishFailed).
     void Publish(const json::Value &form);
@@ -444,7 +461,8 @@ private:
     std::unique_ptr<updates::Check> updateCheck_;
     updates::Answer update_;
     void CheckForUpdate();
-    // What the page is to show once it can, when the icon asked: "switch", "lock" or nothing.
+    // What the page is to show once it can, when the icon or the other window asked: what IsShowTarget
+    // takes, or in the Editor a theme's id; or nothing.
     std::wstring reveal_;
     // Theme packages, plugins and component packages to import once the page is there: this window's own command line's, and those
     // of later starts of the program that came here instead (kAskOpen), which set openAsked_.
@@ -650,6 +668,10 @@ private:
     std::atomic<bool> coverCancel_{false};
     Cover covers_[2] = {Cover::None, Cover::None};  // without the person's pictures, and with them
     int coverSeq_ = 0;
+    std::wstring ownPreview_;                     // the author's own picture, in publishDir_, or empty
+    int ownPreviewRev_ = 0;
+    // The file it was made from and the theme it is for: an upload that failed takes it again.
+    std::pair<std::wstring, std::wstring> ownPreviewFrom_;
     std::wstring coverError_;                     // written by coverer_ before it says it is done
     std::thread publisher_;
     bool publishing_ = false;                     // from packing until Steam's answer; exporting_ too

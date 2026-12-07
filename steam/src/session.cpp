@@ -315,6 +315,9 @@ void Session::Init() {
     ugc_ = api_.ugc();
     user_ = api_.user();
     apps_ = api_.apps();
+    friends_ = api_.friends && api_.SteamAPI_ISteamFriends_RequestUserInformation && api_.SteamAPI_ISteamFriends_GetFriendPersonaName
+                   ? api_.friends()
+                   : nullptr;
     if (!ugc_ || !user_ || !apps_) {
         Shutdown();
         state_ = State::InitFailed;
@@ -339,6 +342,7 @@ void Session::Lost(const std::wstring &why) {
     for (const Waiting &w : waiting) Fail(w.request, L"not_running", why);
     uploads_.clear();
     downloads_.clear();
+    authorsAsked_.clear();
     Shutdown();
     state_ = State::NotRunning;
     message_ = why;
@@ -975,7 +979,7 @@ Session::Item Session::ReadItem(steam::QueryHandle query, uint32_t index, bool f
 void Session::WriteItem(json::Writer &w, const Item &item, bool full) {
     const uint32_t state = api_.SteamAPI_ISteamUGC_GetItemState(ugc_, item.id);
     w.BeginObject().Member(L"id", Id(item.id)).Member(L"title", item.title).Member(L"description", item.description);
-    w.Member(L"owner", Id(item.owner)).Member(L"preview", item.preview);
+    w.Member(L"owner", Id(item.owner)).Member(L"author", Author(item.owner)).Member(L"preview", item.preview);
     w.Key(L"tags").BeginArray();
     for (const std::wstring &t : item.tags) w.String(t);
     w.EndArray();
@@ -1002,6 +1006,21 @@ void Session::WriteItem(json::Writer &w, const Item &item, bool full) {
 }
 
 // ---- Callbacks ----
+
+std::wstring Session::Author(uint64_t owner) {
+    if (!friends_ || !owner) return L"";
+    if (const auto known = authors_.find(owner); known != authors_.end()) return known->second;
+    if (authorsAsked_.count(owner)) return L"";
+    // True when Steam has to ask its servers, and posts PersonaStateChange_t once they answered.
+    if (api_.SteamAPI_ISteamFriends_RequestUserInformation(friends_, owner, true)) {
+        authorsAsked_.insert(owner);
+        return L"";
+    }
+    const char *name = api_.SteamAPI_ISteamFriends_GetFriendPersonaName(friends_, owner);
+    // What Steam gives for an account it knows nothing about.
+    if (!name || !*name || std::strcmp(name, "[unknown]") == 0) return L"";
+    return authors_[owner] = FromUtf8(name);
+}
 
 void Session::Installed(steam::PublishedFileId id) {
     uint64_t size = 0;
@@ -1126,6 +1145,12 @@ void Session::Pump() {
             if (r.app != appid_) continue;
             downloads_.erase(r.id);
             Installed(r.id);
+        } else if (p.callback == steam::kCallPersonaStateChange) {
+            // Posted for every friend as well, whenever anything about them changes.
+            const uint64_t owner = As<steam::PersonaStateChange>(p.param).user;
+            if (!authorsAsked_.erase(owner)) continue;
+            if (const std::wstring name = Author(owner); !name.empty())
+                Event(L"author", [&](json::Writer &w) { w.Member(L"owner", Id(owner)).Member(L"name", name); });
         } else if (p.callback == steam::kCallSubscribedItemsChanged) {
             if (As<steam::SubscribedItemsChanged>(p.param).app == appid_) Event(L"subscriptionsChanged", {});
         }

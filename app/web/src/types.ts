@@ -548,7 +548,8 @@ export type FromNative =
   | { type: 'added'; instance: string }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
-  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components' }
+  | { type: 'edit'; theme: string }
+  | { type: 'show'; what: string }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }

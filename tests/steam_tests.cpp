@@ -457,6 +457,31 @@ TEST(SteamHelperGivesAnItemsDetails) {
     CHECK(h.Close() == 0);
 }
 
+TEST(SteamHelperNamesTheAuthorsOfItems) {
+    Lab lab;
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"people\":{\"76561198000000042\":\"Hana \xE8\x8A\xB1\"},\"items\":["
+                                              "{\"id\":\"1\",\"title\":\"A\",\"owner\":\"76561198000000042\"},"
+                                              "{\"id\":\"2\",\"title\":\"B\",\"owner\":\"76561198000000042\"},"
+                                              "{\"id\":\"3\",\"title\":\"C\",\"owner\":\"76561198000000043\"}]}"));
+    // Steam asks its servers for a name first: the items come without it, and it follows.
+    json::Value a = h.Call("query", kAllRatings);
+    CHECK(a[L"items"].size() == 3 && a[L"items"].Items()[0][L"author"].IsString() && a[L"items"].Items()[0][L"author"].Str().empty());
+    const json::Value named = h.WaitEvent(L"author");
+    CHECK(named[L"owner"].Str() == L"76561198000000042" && named[L"name"].Str() == L"Hana \x82B1");
+    // Known now, it is with the item; an account Steam knows nothing about has none, and no event.
+    a = h.Call("details", "\"itemId\":\"2\"");
+    CHECK(a[L"item"][L"author"].Str() == L"Hana \x82B1");
+    a = h.Call("details", "\"itemId\":\"3\"");
+    CHECK(a[L"item"][L"author"].Str().empty());
+    size_t events = 0;
+    for (const json::Value &e : h.events) events += e[L"event"].Str() == L"author" ? 1 : 0;
+    CHECK(events == 1);
+    // Asked once for both items of one author.
+    const std::string calls = ReadText(lab.Log());
+    const size_t first = calls.find("name 76561198000000042\n");
+    CHECK(first != std::string::npos && calls.find("name 76561198000000042\n", first + 1) == calls.rfind("name 76561198000000042\n"));
+}
+
 TEST(SteamHelperSubscribesAndListsSubscriptions) {
     Lab lab;
     Helper h(lab, L"--appid 480", lab.Fixture(ThreeItems()));

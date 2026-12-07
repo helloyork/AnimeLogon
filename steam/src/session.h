@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -88,6 +89,9 @@ private:
 
     Item ReadItem(steam::QueryHandle query, uint32_t index, bool full);
     void WriteItem(json::Writer &w, const Item &item, bool full);
+    // The name Steam shows for `owner`, or empty while it is not known: it is asked for then, and the
+    // event "author" says it once Steam has it.
+    std::wstring Author(uint64_t owner);
     void Installed(steam::PublishedFileId id);
     void Progress();
 
@@ -103,6 +107,7 @@ private:
     steam::UGC *ugc_ = nullptr;
     steam::Users *user_ = nullptr;
     steam::Apps *apps_ = nullptr;
+    steam::Friends *friends_ = nullptr;
     std::vector<Waiting> waiting_;
     // Downloads started here and not yet reported, with the bytes last reported.
     std::map<steam::PublishedFileId, std::pair<uint64_t, uint64_t>> downloads_;
@@ -110,6 +115,8 @@ private:
     // download make one "installed" event.
     std::map<steam::PublishedFileId, uint32_t> installed_;
     std::vector<std::shared_ptr<PublishJob>> uploads_;
+    std::map<uint64_t, std::wstring> authors_;
+    std::set<uint64_t> authorsAsked_;  // asked of Steam and not said yet
 };
 
 }  // namespace steamhelper

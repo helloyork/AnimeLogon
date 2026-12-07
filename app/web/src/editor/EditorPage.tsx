@@ -1,4 +1,4 @@
-// A theme's own page, under the library: a line saying which theme it is with the tools
+// A theme's own page, in the Editor under its list of themes: a line saying which theme it is with the tools
 // for it, the lock screen on the left and the panel of adjustments on the right. Changes save
 // themselves; undo and redo go back and forth through them.
 import { useEffect } from 'react';
@@ -26,9 +26,9 @@ export function EditorPage() {
   return (
     <div className="themepage">
       <header className="subhead" data-own-keys>
-        {/* Back up to the library, as Windows' own pages go back; Alt+Left and the mouse's back button do the same. */}
+        {/* Back up to the themes, as Windows' own pages go back; Alt+Left and the mouse's back button do the same. */}
         <IconButton size="sm" label={tr('nav.back')} tip={tr('nav.back.tip')} icon={<ArrowLeft16Regular />} onClick={goBack} />
-        <Crumbs label={tr('theme.page')} items={[{ label: tr('nav.library'), go: () => leaveTheme() }, { label: t.name }]} />
+        <Crumbs label={tr('theme.page')} items={[{ label: tr('editor.themes'), go: () => leaveTheme() }, { label: t.name }]} />
         <div className="tools">
           <IconButton size="sm" label={tr('edit.undo')} tip={tr('edit.undo.tip')} icon={<ArrowUndo16Regular />} disabled={!t.canUndo} onClick={() => edit('undo')} />
           <IconButton size="sm" label={tr('edit.redo')} tip={tr('edit.redo.tip')} icon={<ArrowRedo16Regular />} disabled={!t.canRedo} onClick={() => edit('redo')} />

@@ -7,12 +7,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { ArrowClockwise16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { t, tn, type Key } from '../i18n';
-import { coverUrl } from '../native';
+import { coverUrl, ownPreviewUrl } from '../native';
 import { closeDialog, type Dialog as DialogState } from '../store';
-import { Button, cx, Progress, Select, Switch, TextInput } from '../ui/controls';
+import { Button, cx, Progress, Segmented, Select, Switch, TextInput } from '../ui/controls';
 import { SteamProblem } from './DiscoverPage';
-import { formOf, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type PublishForm, type Wrong } from './publish';
-import { askCover, askOwn, askStatus, closePublish, GENRE_TAGS, openInSteam, publish, steamReady, useSteam } from './state';
+import { formOf, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type Preview, type PublishForm, type Wrong } from './publish';
+import { askCover, askOwn, askStatus, closePublish, GENRE_TAGS, openInSteam, pickPreview, publish, steamReady, useSteam } from './state';
 import { tagLabel } from './tags';
 
 export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish' }> }) {
@@ -33,7 +33,11 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
   useEffect(() => {
     if (form || !p || !own?.ok) return;
     const known = (id: string) => own.items.find(i => i.id === id);
-    if (d.form) setForm({ ...d.form, item: known(d.form.item) ? d.form.item : '' });
+    if (d.form) {
+      const item = known(d.form.item);
+      const { preview } = d.form;
+      setForm({ ...d.form, item: item ? item.id : '', preview: (preview === 'own' && !p.picture) || (preview === 'kept' && !item?.preview) ? 'drawn' : preview });
+    }
     else {
       const item = known(p.item);
       setForm(item ? formOf(item, p.name) : newForm(p.name));
@@ -54,6 +58,15 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
     wasReady.current = ready;
   }, [failed, ready]);
 
+  // A picture just picked is the one it gets. One taken again after a failed upload is what the form
+  // says already.
+  const picture = p?.picture ?? 0;
+  const had = useRef<number | null>(null);
+  useEffect(() => {
+    if (!form) return;
+    if (had.current !== null && picture !== had.current) setForm({ ...form, preview: 'own' });
+    had.current = picture;
+  }, [picture, !form]);
   const pictures = !!form?.pictures;
   const cover = p?.covers[pictures ? 1 : 0];
   useEffect(() => {
@@ -91,7 +104,7 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
           </DialogContent>
           <DialogActions>
             <Button onClick={cancel}>{t('button.cancel')}</Button>
-            <Button variant="primary" disabled={!form || !cover || !!cover.error} onClick={go}>{t(form?.item ? 'publish.update' : 'publish.publish')}</Button>
+            <Button variant="primary" disabled={!form || (form.preview === 'drawn' ? !cover || !!cover.error : form.preview === 'own' && !picture)} onClick={go}>{t(form?.item ? 'publish.update' : 'publish.publish')}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
@@ -129,23 +142,34 @@ function Form({ form: f, set, replace, wrong, error }: {
   const options = (values: readonly string[], key: string) => values.map(v => ({ value: v, label: t(`publish.${key}.${v}` as Key) }));
   const rating = ratingOf(f);
   const cover = p.covers[f.pictures ? 1 : 0];
+  const item = own.find(i => i.id === f.item);
   // Another item, or a new one: the form starts again from that, but for what is not the item's.
   const target = (item: string) => {
     const chosen = own.find(i => i.id === item);
-    replace({ ...(chosen ? formOf(chosen, p.name) : newForm(p.name)), pictures: f.pictures, rights: f.rights });
+    const next = chosen ? formOf(chosen, p.name) : newForm(p.name);
+    replace({ ...next, preview: f.preview === 'own' ? 'own' : next.preview, pictures: f.pictures, rights: f.rights });
   };
+  const previews: Preview[] = item?.preview ? ['kept', 'drawn', 'own'] : ['drawn', 'own'];
   return (
     <div className="pub">
       {error && <p className="pub-error selectable" role="alert"><Warning16Regular />{t('publish.failed', { why: error })}</p>}
       <div className="pub-side">
-        <div className="pub-cover" aria-busy={!cover || undefined}>
-          {cover && !cover.error ? <img src={coverUrl(f.pictures, cover.rev)} alt={t('publish.cover')} draggable={false} />
+        <div className="pub-cover" aria-busy={(f.preview === 'drawn' && !cover) || undefined}>
+          {f.preview === 'own' ? <img src={ownPreviewUrl(p.picture)} alt={t('publish.cover')} draggable={false} />
+            : f.preview === 'kept' ? <img src={item?.preview} alt={t('publish.cover')} draggable={false} referrerPolicy="no-referrer" />
+            : cover && !cover.error ? <img src={coverUrl(f.pictures, cover.rev)} alt={t('publish.cover')} draggable={false} />
             : cover ? (
               <div className="pub-wait">
                 <span className="t-cap">{cover.error}</span>
                 <Button size="sm" onClick={() => askCover(f.pictures)}>{t('discover.retry')}</Button>
               </div>
             ) : <div className="pub-wait"><span className="t-cap">{t('publish.cover.drawing')}</span></div>}
+        </div>
+        <div className="pub-preview">
+          <Segmented label={t('publish.cover')} value={f.preview} options={previews.map(v => ({ value: v, label: t(`publish.preview.${v}`) }))}
+            onChange={v => (v === 'own' && !p.picture ? pickPreview() : set({ preview: v as Preview }))} />
+          {f.preview === 'own' && <button type="button" className="link" onClick={pickPreview}>{t('publish.preview.change')}</button>}
+          <p className="t-cap">{t('publish.preview.detail')}</p>
         </div>
         {p.pictures > 0 && (
           <div className="pub-pictures">
@@ -161,7 +185,7 @@ function Form({ form: f, set, replace, wrong, error }: {
         {own.length > 0 && (
           <Field label={t('publish.target')} htmlFor={id + 'target'}>
             <Select id={id + 'target'} label={t('publish.target')} value={f.item} onChange={target}
-              options={[{ value: '', label: t('publish.target.new') }, ...own.map(i => ({ value: i.id, label: t('publish.target.update', { name: i.title || i.id }) }))]} />
+              options={[{ value: '', label: t('publish.target.new') }, ...own.map(i => ({ value: i.id, label: t('publish.target.update', { name: i.title || p.name }) }))]} />
           </Field>
         )}
         <Field label={t('publish.name')} htmlFor={id + 'title'} wrong={wrong.title}>

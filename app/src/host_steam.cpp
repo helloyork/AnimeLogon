@@ -171,7 +171,10 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
         AskPublished();
     } else if (op == L"steamPublishCover") {
         MakeCover(m[L"pictures"].Bool());
+    } else if (op == L"steamPublishPicture") {
+        PickPreview();
     } else if (op == L"steamPublishClose") {
+        ownPreviewFrom_ = {};
         ClosePublish();
     } else if (op == L"steamPublish") {
         Publish(m);
@@ -334,6 +337,10 @@ void Host::SteamEvent(const json::Value &v) {
         Send(w);
     } else if (event == L"progress" && v[L"op"].Str() == L"publish") {
         PublishProgress(v);
+    } else if (event == L"author") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"steamAuthor").Member(L"owner", v[L"owner"].Str()).Member(L"name", v[L"name"].Str()).EndObject();
+        Send(w);
     } else if (event == L"installed") {
         steamDownloads_.erase(id);
         steamProblems_.erase(id);

@@ -11,6 +11,10 @@ interface WebView {
 }
 const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 
+// This page in the Editor, the app's second window, where themes are made and managed (host.h); the
+// first window is where they are chosen. Each has its own state; what one saves the other is told.
+export const EDITOR = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'editor';
+
 export function send(op: string, args?: Record<string, unknown>) {
   webview?.postMessage({ op, ...args });
 }
@@ -38,6 +42,8 @@ export const fontUrl = (id: string) => `${ORIGIN}font/${id}`;
 export const pictureUrl = (id: string) => `${ORIGIN}photo/${id}.png`;
 // The preview picture a theme is to be published to the Workshop with; `rev` changes as it is drawn again.
 export const coverUrl = (pictures: boolean, rev: number) => `${ORIGIN}publish/cover-${pictures ? 1 : 0}.jpg?r=${rev}`;
+// The author's own picture for it instead.
+export const ownPreviewUrl = (rev: number) => `${ORIGIN}publish/own?r=${rev}`;
 // One of a theme's greeting sounds, to listen to on its page.
 export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
 // A theme's background music as it plays now, to listen to; `what` changes with it, so that the page

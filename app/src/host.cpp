@@ -75,7 +75,6 @@ namespace app {
 
 namespace {
 
-constexpr wchar_t kClass[] = L"AnimeLogonApp";
 constexpr wchar_t kOrigin[] = L"https://animelogon.invalid/";
 // The wallpaper store, read-only, so the page can play a video wallpaper itself.
 constexpr wchar_t kWallpaperHost[] = L"wallpapers.animelogon.invalid";
@@ -313,12 +312,25 @@ std::wstring AccountPicture() {
 }
 
 // Where the window was when it was last closed, so that it opens there again: per person, and apart
-// for a sandbox window. HKCU\Software\AnimeLogon, beside the person's language.
-const wchar_t *PlacementValue() { return paths::Sandbox().empty() ? L"Window" : L"SandboxWindow"; }
+// for a sandbox window and for the Editor. HKCU\Software\AnimeLogon, beside the person's language.
+const wchar_t *PlacementValue(bool editor) {
+    return paths::Sandbox().empty() ? (editor ? L"EditorWindow" : L"Window") : (editor ? L"SandboxEditorWindow" : L"SandboxWindow");
+}
 
-bool LoadPlacement(WINDOWPLACEMENT *wp) {
+// When something was last added to or taken from the themes, wallpapers, components and files here.
+uint64_t StoresStamp() {
+    uint64_t stamp = 0;
+    for (const wchar_t *store : {L"\\themes", L"\\wallpapers", L"\\components", L"\\files"}) {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (GetFileAttributesExW((library::Dir() + store).c_str(), GetFileExInfoStandard, &a))
+            stamp = stamp * 31 + (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime);
+    }
+    return stamp;
+}
+
+bool LoadPlacement(bool editor, WINDOWPLACEMENT *wp) {
     DWORD size = sizeof(*wp);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", PlacementValue(), RRF_RT_REG_BINARY, nullptr, wp, &size) !=
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", PlacementValue(editor), RRF_RT_REG_BINARY, nullptr, wp, &size) !=
             ERROR_SUCCESS ||
         size != sizeof(*wp) || wp->length != sizeof(*wp))
         return false;
@@ -327,13 +339,13 @@ bool LoadPlacement(WINDOWPLACEMENT *wp) {
     return r.right - r.left >= 400 && r.bottom - r.top >= 300 && MonitorFromRect(&r, MONITOR_DEFAULTTONULL) != nullptr;
 }
 
-void SavePlacement(HWND hwnd) {
+void SavePlacement(bool editor, HWND hwnd) {
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (!GetWindowPlacement(hwnd, &wp)) return;
     HKEY key = nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\AnimeLogon", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
-    RegSetValueExW(key, PlacementValue(), 0, REG_BINARY, reinterpret_cast<const BYTE *>(&wp), sizeof(wp));
+    RegSetValueExW(key, PlacementValue(editor), 0, REG_BINARY, reinterpret_cast<const BYTE *>(&wp), sizeof(wp));
     RegCloseKey(key);
 }
 
@@ -460,7 +472,12 @@ void Host::DisplaysChanged() {
     SendEnvironment();
 }
 
-Host::Host() : library_(DiskStores()), pictures_(library_) {
+std::wstring PickPicture(HWND owner) {
+    return PickFile(owner, Filters({{i18n::Tr("filter.pictures"), L"*.jpg;*.jpeg;*.png;*.gif"}}).c_str(), nullptr, false, L"");
+}
+
+Host::Host(bool editor) : editor_(editor), library_(DiskStores()), pictures_(library_) {
+    storesStamp_ = StoresStamp();
     monitors_ = Displays();
     card_ = library_.settings().render.gpu;
     gpu::MainDisplayAdapter(&cardDisplay_);
@@ -516,7 +533,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(ANIMELOGON_ICON_ID));
     wc.hbrBackground = CreateSolidBrush(Frame::Background(dark_));
-    wc.lpszClassName = kClass;
+    wc.lpszClassName = editor_ ? kEditorClass : kAppClass;
     if (!RegisterClassExW(&wc)) return false;
 
     // Sized for the theme page: a preview beside a list. CW_USEDEFAULT keeps the position the
@@ -524,7 +541,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     // it as one (snapping, the system menu, the animations); Frame takes the caption itself away.
     const UINT dpi = GetDpiForSystem();
     const int w = MulDiv(1240, dpi, 96), h = MulDiv(800, dpi, 96);
-    hwnd_ = CreateWindowExW(0, kClass, WindowTitle().c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
+    hwnd_ = CreateWindowExW(0, wc.lpszClassName, (editor_ ? EditorTitle() : WindowTitle()).c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
                             nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_) return false;
     // The icon asks by WM_COPYDATA, also when this window runs elevated and it does not.
@@ -538,7 +555,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     STARTUPINFOW started{sizeof(started)};
     GetStartupInfoW(&started);
     WINDOWPLACEMENT placement{sizeof(placement)};
-    if (!(started.dwFlags & STARTF_USEPOSITION) && LoadPlacement(&placement)) {
+    if (!(started.dwFlags & STARTF_USEPOSITION) && LoadPlacement(editor_, &placement)) {
         const bool maximised = placement.showCmd == SW_SHOWMAXIMIZED || (placement.flags & WPF_RESTORETOMAXIMIZED);
         placement.showCmd = SW_HIDE;
         SetWindowPlacement(hwnd_, &placement);
@@ -550,7 +567,7 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     StartWebView();
     SetTimer(hwnd_, kIdleTimer, 500, nullptr);
     // Opening the app brings the icon back, after "退出" in its menu too.
-    if (library_.settings().tray) StartTray();
+    if (!editor_ && library_.settings().tray) StartTray();
     return true;
 }
 
@@ -688,6 +705,13 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 settingsTried_ = GetTickCount64();
                 library_.RereadSettings();
                 reread = library_.settingsRead();
+            }
+            // The other window, or one in another session, brought something into the stores or took
+            // something out. Not while this one waits for a prompt to do so itself: it reads them after.
+            if (!commit::Elevating()) {
+                const uint64_t stores = StoresStamp();
+                reread = reread || stores != storesStamp_;
+                storesStamp_ = stores;
             }
             if (reread) Reread();
         }
@@ -855,7 +879,9 @@ void Host::StartWebView() {
 
 void Host::StartBrowser() {
     if (!browserAsked_) browserAsked_ = GetTickCount64();
-    const std::wstring profile = paths::UserDataDir() + L"\\WebView2";
+    // The Editor's browser is its own: one profile's windows all have the language and the card the first
+    // of them was started with, which the settings may have changed since.
+    const std::wstring profile = paths::UserDataDir() + (editor_ ? L"\\WebView2-Editor" : L"\\WebView2");
     // The browser's own words -- a date field's placeholders and its calendar, a time field's AM and
     // PM -- in the language the app is shown in, not in Windows' display language: an English
     // interface on a Chinese Windows otherwise shows a date field as "yyyy/mm/日". The browser takes
@@ -994,7 +1020,7 @@ void Host::StartBrowser() {
                                        &token);
                                    Fit();
                                    frame_.Raise();
-                                   view_->Navigate((std::wstring(kOrigin) + L"index.html").c_str());
+                                   view_->Navigate((std::wstring(kOrigin) + (editor_ ? L"index.html?window=editor" : L"index.html")).c_str());
                                    return S_OK;
                                })
                                .Get());
@@ -1062,7 +1088,17 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         PostMessageW(hwnd_, kReread, 0, 0);
         return true;
     }
-    if (cd.dwData == kAskOpen) {
+    if (cd.dwData == kAskEdit || cd.dwData == kAskShow) {
+        // Each only of the window it is for: themes are shown in the Editor, everything else in the other.
+        if ((cd.dwData == kAskEdit) != editor_ || cd.cbData % sizeof(wchar_t) || cd.cbData > 160 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
+            return false;
+        const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
+        if (editor_ ? !what.empty() && !IsPlainId(what) : !IsShowTarget(what)) return false;
+        reveal_ = what;
+        PostMessageW(hwnd_, kReveal, 0, 0);
+        return true;
+    }
+    if (cd.dwData == kAskOpen && !editor_) {
         // A path, as main.cpp sends it: whole characters, no longer than Windows allows, no NUL.
         if (!cd.cbData || !cd.lpData || cd.cbData % sizeof(wchar_t) || cd.cbData > 32767 * sizeof(wchar_t) ||
             opening_.size() >= kMaxOpening)
@@ -1074,13 +1110,7 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         PostMessageW(hwnd_, kOpen, 0, 0);
         return true;
     }
-    if (cd.dwData != kAskShow || cd.cbData % sizeof(wchar_t) || cd.cbData > 32 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
-        return false;
-    const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
-    if (!IsShowTarget(what)) return false;
-    reveal_ = what;
-    PostMessageW(hwnd_, kReveal, 0, 0);
-    return true;
+    return false;
 }
 
 // Comes forward, and has the page show what the icon asked for once it is there to.
@@ -1088,17 +1118,35 @@ void Host::Reveal() {
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
     SetForegroundWindow(hwnd_);
     if (!ready_ || reveal_.empty()) return;
+    const std::wstring what = std::exchange(reveal_, L"");
+    // A theme made a moment ago in the other window may not have been read here yet.
+    if (editor_ && !library_.Entry(what)) Reread();
+    if (editor_ && !library_.Entry(what)) return;
+    if (editor_) return Edit(what);
     json::Writer w;
-    w.BeginObject().Member(L"type", L"show").Member(L"what", reveal_).EndObject();
+    w.BeginObject().Member(L"type", L"show").Member(L"what", what).EndObject();
     Send(w);
-    reveal_.clear();
+}
+
+void Host::Edit(const std::wstring &id) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"edit").Member(L"theme", id).EndObject();
+    Send(w);
 }
 
 // settings.ini changed under the window (the icon put another theme on the logon screen).
 void Host::Reread() {
     library_.Reload();
     FollowCard();
+    // Another language, chosen in the other window.
+    if (const i18n::Lang lang = i18n::Preferred(); lang != i18n::Current()) {
+        i18n::Use(lang);
+        if (ready_) SendEnvironment();
+    }
     Reshow();
+    // The library's Workshop items name the themes installed from them, which may have been given
+    // another name, and so another id, in the Editor.
+    if (!steamShown_.empty()) SendSteamItems();
 }
 
 void Host::Reshow() {
@@ -2279,6 +2327,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         const bool pictures = path == L"publish/cover-1.jpg";
         if (covers_[pictures] == Cover::Made) streamed = CoverPath(pictures);
         type = L"image/jpeg";
+    } else if (path == L"publish/own") {
+        streamed = ownPreview_;
+        type = EndsWith(ownPreview_, L".gif") ? L"image/gif" : EndsWith(ownPreview_, L".png") ? L"image/png" : L"image/jpeg";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -2543,6 +2594,8 @@ void Host::OnMessage(const json::Value &m) {
         return;
     }
     const std::wstring op = m[L"op"].Str();
+    // What the other window saved a moment ago is read before anything here changes it.
+    if (ready_ && library_.SettingsChanged()) Reread();
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
@@ -2570,12 +2623,19 @@ void Host::OnMessage(const json::Value &m) {
         SendEnvironment();
         SendState();
         ready_ = true;
-        if (!updateCheck_) CheckForUpdate();
+        if (!editor_ && !updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
     } else if (op == L"canClose") {
         // The page has written what its fields held (WM_CLOSE).
         if (closing_ && !commit::Elevating()) CloseNow();
+    } else if (op == L"editor") {
+        // The Editor, at a theme's page or as it is.
+        const std::wstring id = m[L"theme"].Str();
+        if (!editor_ && (id.empty() || (IsPlainId(id) && library_.Entry(id)))) ShowEditor(id);
+    } else if (op == L"showMain") {
+        // From the Editor: a page of the app's first window.
+        if (const std::wstring what = m[L"what"].Str(); editor_ && IsShowTarget(what)) ShowApp(what);
     } else if (op == L"refresh") {
         SendState();
     } else if (op == L"open") {
@@ -2900,7 +2960,7 @@ bool Host::RefuseWhileBusy() {
 
 void Host::CloseNow() {
     KillTimer(hwnd_, kCloseTimer);
-    SavePlacement(hwnd_);
+    SavePlacement(editor_, hwnd_);
     DestroyWindow(hwnd_);
 }
 
@@ -3156,6 +3216,7 @@ void Host::ImportStaged() {
 }
 
 void Host::FinishImport() {
+    std::wstring opened;  // the theme the Editor goes to
     if (worker_.joinable()) worker_.join();
     importing_ = false;
     Busy(L"", 0);
@@ -3255,7 +3316,9 @@ void Host::FinishImport() {
             } else if (importJobs_.size() == 1) {
                 // What was just imported is what the person wants to see next.
                 if (code == commit::kOk) {
-                    const bool applied = added.size() == 1 && library_.Apply(added[0], L"all");
+                    // One theme is put in use at once; brought into the Editor, it is opened there instead.
+                    if (editor_ && added.size() == 1) opened = added[0];
+                    const bool applied = !editor_ && added.size() == 1 && library_.Apply(added[0], L"all");
                     if (applied) Save();
                     Toast(i18n::Tr(applied ? "msg.imported_applied" : "msg.imported", {{L"name", results[staged[0]].name}}));
                 }
@@ -3288,6 +3351,7 @@ void Host::FinishImport() {
     if (steam_ && !steamShown_.empty()) SendSteamItems();
     if (edited) Edited(true, false, 0);
     else SendState();
+    if (!opened.empty()) Edit(opened);
 }
 
 // The installed wallpaper of `id`, or null.

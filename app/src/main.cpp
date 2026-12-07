@@ -1,6 +1,7 @@
 // animelogon.exe: the settings app. Runs as the user; whatever needs administrator rights runs in
 // an elevated child of itself, with the command line commit.h describes, which the window starts on
-// the first prompt and keeps until it closes. With --agent it is
+// the first prompt and keeps until it closes. With --editor it is the app's second window, where themes
+// are made and managed: a process of its own over the same settings.ini and stores. With --agent it is
 // instead the service's agent in the signed-in person's session (agent.h); with --tray, the icon
 // in the notification area (tray.h); with call or listen, a namespace's command line
 // (callcli.h). The settings app's own arguments are in arguments.h.
@@ -118,7 +119,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
         }
     }
     instance::Guard only;
-    if (only.Acquire(a.sandbox ? paths::SandboxMutex() : L"Local\\AnimeLogon.App") == instance::Result::AlreadyRunning) {
+    const std::wstring name = (a.sandbox ? paths::SandboxMutex() : std::wstring(L"Local\\AnimeLogon.App")) + (a.editor ? L".Editor" : L"");
+    const bool running = only.Acquire(name) == instance::Result::AlreadyRunning;
+    if (running && a.editor) {
+        if (HWND existing = app::FindEditorWindow()) app::AskEditor(existing, a.theme);
+        CoUninitialize();
+        return 0;
+    }
+    if (running) {
         // The window already open shows what was asked, or imports the file, instead of a second one.
         // Started a moment before (several files opened at once), it may not have its window yet.
         HWND existing = app::FindAppWindow();
@@ -137,14 +145,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
         return 0;
     }
     // The window's own log, beside its import directories.
-    if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\app.log");
+    if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + (a.editor ? L"\\editor.log" : L"\\app.log"));
     staging::ConvertVideosApart();
     app::WebPreview::ForgetRemoved();
 
     int code = 1;
     {
-        app::Host host;
-        if (host.Create(show, a.show, a.open)) code = host.Run();
+        app::Host host(a.editor);
+        if (host.Create(show, a.editor ? a.theme : a.show, a.open)) code = host.Run();
     }
     CoUninitialize();
     return code;

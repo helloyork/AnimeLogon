@@ -85,7 +85,7 @@ What `query`, `details` and `published` give for an item:
 
 ```json
 {"id": "3100000001", "title": "夜樱 Night Sakura", "description": "...", "owner": "76561198000000101",
- "preview": "https://...", "tags": ["Theme", "Video", "Landscape", "4K", "Sound", "Everyone"], "descriptors": [], "rating": "Everyone",
+ "author": "Hana", "preview": "https://...", "tags": ["Theme", "Video", "Landscape", "4K", "Sound", "Everyone"], "descriptors": [], "rating": "Everyone",
  "votesUp": 1840, "votesDown": 32, "score": 0.97, "subscriptions": 25300, "favorites": 4100,
  "fileSize": 182000000, "timeCreated": 1760000000, "timeUpdated": 1762000000,
  "subscribed": true, "installed": true}
@@ -94,6 +94,8 @@ What `query`, `details` and `published` give for an item:
 - `description` is as the author wrote it, with Steam's BBCode markup (`[b]...[/b]`, `[url=...]`).
   In `query` it is Steam's short description, the first 255 bytes (the helper drops a character cut
   in half); `details` gives the whole of it.
+- `author` is the name Steam shows for the owner, or empty while Steam has not said: the event `author`
+  follows once it has.
 - `preview` is the URL of the main preview picture on Steam's servers; empty when there is none.
 - `rating` is the item's age rating, as WORKSHOP.md decides it: `Everyone`, `Questionable` or `Mature`.
 - `score` is from 0 to 1. `subscriptions` is the current subscribers, `favorites` the favourites.
@@ -259,6 +261,7 @@ Creates a Workshop item, or updates one, and uploads a folder to it.
 | `downloadFailed` | `id`, `result`, `message` | A download started with `download` failed. |
 | `progress` | `op: "download"`, `id`, `done`, `total` (bytes) | Every quarter second while a download started with `download` goes on, when it moved. |
 | `progress` | `op: "publish"`, `request`, `itemId`, `stage`, `done`, `total` | Every quarter second while an upload goes on, when it moved. `done`/`total` count bytes in `uploadingContent` and `uploadingPreview`, else 0. |
+| `author` | `owner`, `name` | Steam said the name of an item's owner, which the item was given without. |
 | `subscriptionsChanged` | | The account's subscriptions to this app's items changed (here or anywhere else). |
 | `status` | `steam`, `message` | Steam was closed while the helper was connected (`steam` is `not_running`). Everything waiting fails with `not_running`. |
 
@@ -310,6 +313,7 @@ change its items in memory only.
   "downloadMs": 400,        // how long a download takes
   "nextItemId": "4000000000",  // the id of the next item created
   "fail": {"query": 2, "details": 2, "subscribe": 2, "unsubscribe": 2, "download": 54, "create": 25, "submit": 2},
+  "people": {"76561198000000101": "Hana"},  // accounts' names; an account not listed has none
   "items": [{
     "id": "3100000001", "title": "...", "description": "...", "owner": "76561198000000101",
     "preview": "https://...", "tags": ["Video"], "descriptors": [1, "violenceGore"],

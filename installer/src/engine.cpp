@@ -180,7 +180,7 @@ DWORD RemoveRunEntry() {
     return e == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : e;
 }
 
-// The settings app and the icon in the notification area run animelogon.exe, which cannot be
+// The settings app, its Editor and the icon in the notification area run animelogon.exe, which cannot be
 // replaced or deleted while they do. Those on this desktop are asked to close, as at sign-out,
 // and waited for; a sandbox's are not AnimeLogon's own (their title names the sandbox, and they
 // run another copy). Another account's, signed in at the same time, are out of reach
@@ -192,7 +192,8 @@ bool CloseRunningApp() {
             wchar_t name[32] = {}, title[32] = {};
             GetClassNameW(hwnd, name, ARRAYSIZE(name));
             GetWindowTextW(hwnd, title, ARRAYSIZE(title));
-            if ((wcscmp(name, L"AnimeLogonApp") == 0 || wcscmp(name, L"AnimeLogonTray") == 0) && wcscmp(title, kDisplayName) == 0)
+            const bool main = (wcscmp(name, L"AnimeLogonApp") == 0 || wcscmp(name, L"AnimeLogonTray") == 0) && wcscmp(title, kDisplayName) == 0;
+            if (main || (wcscmp(name, L"AnimeLogonEditor") == 0 && wcscmp(title, L"AnimeLogon Editor") == 0))
                 reinterpret_cast<std::vector<HWND> *>(lp)->push_back(hwnd);
             return TRUE;
         },

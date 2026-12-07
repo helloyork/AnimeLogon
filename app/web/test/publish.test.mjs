@@ -5,7 +5,7 @@ import { formOf, newForm, ratingOf, wrongIn } from '../src/steam/publish.ts';
 
 const item = (patch = {}) => ({
   id: '700', title: 'Night', description: 'Rain.', visibility: 'unlisted', rating: 'Everyone',
-  tags: ['Theme', 'Video', 'Landscape', '4K', 'Everyone'], descriptors: [], ...patch,
+  tags: ['Theme', 'Video', 'Landscape', '4K', 'Everyone'], descriptors: [], preview: 'https://example.invalid/p.jpg', ...patch,
 });
 
 test('a new item asks for what only its author knows', () => {
@@ -20,6 +20,12 @@ test('an update starts from the item as Steam has it, and the rights are confirm
   assert.deepEqual([f.item, f.title, f.description, f.visibility, f.genre, f.sexual, f.violence], ['700', 'Night', 'Rain.', 'unlisted', 'Landscape', 'none', 'none']);
   assert.equal(formOf(item({ title: '' }), 'Theme').title, 'Theme');
   assert.deepEqual(wrongIn(f), { rights: 'required' });
+});
+
+test('an update keeps the preview the item has, if it has one', () => {
+  assert.equal(formOf(item(), 'Theme').preview, 'kept');
+  assert.equal(formOf(item({ preview: '' }), 'Theme').preview, 'drawn');
+  assert.equal(newForm('Theme').preview, 'drawn');
 });
 
 test('only the answers Steam keeps are read back from a rating', () => {

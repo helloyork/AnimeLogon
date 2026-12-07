@@ -18,6 +18,7 @@ struct Api {
     steam::UGC *(*ugc)() = nullptr;
     steam::Users *(*user)() = nullptr;
     steam::Apps *(*apps)() = nullptr;
+    steam::Friends *(*friends)() = nullptr;  // null when there is none: authors then have no names
     const char *ugcName = "";
 };
 

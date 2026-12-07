@@ -26,6 +26,7 @@ export interface WorkshopEntry {
   title: string;
   description: string;
   owner: string;
+  author: string;       // the name Steam shows for the owner; empty until Steam said (authorOf)
   preview: string;
   tags: string[];
   descriptors: string[];
@@ -67,9 +68,10 @@ export interface Shelf {
   items: ShelfItem[];
 }
 
-export type Sort = 'trend' | 'recent' | 'subscribed' | 'rating';
-// A time range of the popular items, in days; 0 for all time.
-export type Days = 1 | 7 | 30 | 90 | 365 | 0;
+// What is popular comes first, by how items did over this many days.
+const TREND_DAYS = 7;
+// How the results are laid out: each preview in its own proportions, or all of them square.
+export type Layout = 'wall' | 'squares';
 // The age ratings shown: Everyone only, Questionable as well, or all of them, Mature included.
 export type Age = 'everyone' | 'questionable' | 'mature';
 export const AGES: Age[] = ['everyone', 'questionable', 'mature'];
@@ -81,8 +83,6 @@ const SHOWN: Record<Age, string[]> = {
 
 export interface Filters {
   text: string;
-  sort: Sort;
-  days: Days;
   type: string;        // a tag of TAGS.type, or empty for any
   genre: string;       // a tag of TAGS.genre, or empty
   resolution: string;  // a tag of TAGS.resolution, or empty
@@ -93,7 +93,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  text: '', sort: 'trend', days: 7, type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
+  text: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
 };
 
 export interface Results {
@@ -115,12 +115,18 @@ export interface Publishing {
   own: { ok: boolean; error: string; message: string; items: OwnItem[] } | null;  // the account's items; null until Steam said
   // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
   covers: [Cover?, Cover?];
+  picture: number;    // the author's own picture for it, a number that changes with it; 0 for none
 }
 export interface Cover { rev: number; error: string }
 
 export interface SteamState {
   status: SteamStatus | null;
   filters: Filters;
+  layout: Layout;
+  // Whether the person said they are old enough for mature items, or that they are not; null until
+  // asked. Kept while the window is open and nowhere else.
+  adult: boolean | null;
+  authors: Record<string, string>;  // names Steam said after the items they belong to, by owner
   results: Results;
   chosen: string | null;            // the item open beside the results
   details: Record<string, WorkshopEntry>;
@@ -132,9 +138,22 @@ export interface SteamState {
   publish: Publishing | null;
 }
 
+// The layout chosen stays, in the page's own storage.
+const LAYOUT = 'discover.layout';
+function savedLayout(): Layout {
+  try {
+    return localStorage.getItem(LAYOUT) === 'squares' ? 'squares' : 'wall';
+  } catch {
+    return 'wall';
+  }
+}
+
 let state: SteamState = {
   status: null,
   filters: DEFAULT_FILTERS,
+  layout: savedLayout(),
+  adult: null,
+  authors: {},
   results: { seq: 0, items: [], total: 0, hidden: 0, next: null, loading: false, error: null },
   chosen: null,
   details: {},
@@ -173,10 +192,8 @@ function query(page: number) {
   const f = state.filters;
   // Themes only: components are for the component library.
   const required = ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
-  // Popular over all time is the most subscribed: Steam ranks by trend over a number of days only.
-  const sort: Sort = f.sort === 'trend' && f.days === 0 ? 'subscribed' : f.sort;
   send('steamQuery', {
-    seq: state.results.seq, sort, trendDays: f.days || 7, text: f.text.trim(), requiredTags: required,
+    seq: state.results.seq, sort: 'trend', trendDays: TREND_DAYS, text: f.text.trim(), requiredTags: required,
     matchAnyTag: false, ratings: SHOWN[f.age], page, perPage: PER_PAGE,
   });
 }
@@ -203,11 +220,33 @@ export function setFilters(patch: Partial<Filters>) {
   if ('text' in patch && Object.keys(patch).length === 1) typing = window.setTimeout(search, 350);
   else search();
 }
-export function clearFilters() {
-  set({ filters: { ...DEFAULT_FILTERS, age: state.filters.age } });
+// Every filter off, the words typed aside; the age ratings go back to Everyone with them.
+export function clearFilters(words = false) {
+  set({ filters: { ...DEFAULT_FILTERS, text: words ? '' : state.filters.text } });
   search();
 }
-export const filtered = (f: Filters) => !!(f.text.trim() || f.type || f.genre || f.resolution || f.sound || f.components || f.custom);
+// How many filters are on, the words typed aside.
+export const filtersOn = (f: Filters) =>
+  [f.type, f.genre, f.resolution, f.sound, f.components, f.custom, f.age !== 'everyone'].filter(Boolean).length;
+
+// The age ratings shown. Mature ones only once the person said they are old enough (dialogs/Age.tsx).
+export function setAge(age: Age) {
+  if (age === 'mature' && !state.adult) openDialog({ kind: 'age' });
+  else setFilters({ age });
+}
+export function saidAge(adult: boolean) {
+  set({ adult });
+  if (adult) setFilters({ age: 'mature' });
+}
+
+export function setLayout(layout: Layout) {
+  set({ layout });
+  try {
+    localStorage.setItem(LAYOUT, layout);
+  } catch { /* shown all the same */ }
+}
+
+export const authorOf = (i: Pick<WorkshopEntry, 'author' | 'owner'>) => i.author || state.authors[i.owner] || '';
 
 export function choose(id: string | null) {
   set({ chosen: id });
@@ -256,6 +295,7 @@ export function askCover(pictures: boolean) {
   setCover(pictures);
   send('steamPublishCover', { pictures });
 }
+export const pickPreview = () => send('steamPublishPicture');
 export function closePublish() {
   if (state.publish) filled.delete(state.publish.theme);
   set({ publish: null });
@@ -273,12 +313,14 @@ type SteamMessage =
   | { type: 'steamQuery'; seq: number; ok: boolean; error: string; message: string; total?: number; hidden?: number; next?: number | string | null; items?: WorkshopEntry[] }
   | { type: 'steamDetails'; itemId: string; ok: boolean; error: string; message: string; item?: WorkshopEntry }
   | { type: 'steamSubscribe'; itemId: string; on: boolean; ok: boolean; error: string; message: string }
+  | { type: 'steamAuthor'; owner: string; name: string }
   | { type: 'steamProgress'; id: string; done: number; total: number }
   | { type: 'steamInstalled'; id: string }
   | ({ type: 'steamItems' } & Shelf)
   | { type: 'steamPublishDraft'; theme: string; name: string; pictures: number; item: string }
   | { type: 'steamPublishOwn'; theme: string; ok: boolean; error: string; message: string; items: OwnItem[] }
   | { type: 'steamPublishCover'; theme: string; pictures: boolean; rev: number; error: string }
+  | { type: 'steamPublishPicture'; theme: string; rev: number }
   | { type: 'steamPublished'; theme: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
   | { type: 'steamPublished'; theme: string; name: string; ok: false; itemId: string; why: string };
 
@@ -336,6 +378,9 @@ function receive(m: SteamMessage) {
       }
       break;
     }
+    case 'steamAuthor':
+      set({ authors: { ...state.authors, [m.owner]: m.name } });
+      break;
     case 'steamProgress':
       set({ progress: { ...state.progress, [m.id]: { done: m.done, total: m.total } } });
       break;
@@ -357,7 +402,7 @@ function receive(m: SteamMessage) {
     case 'steamPublishDraft': {
       const { type: _type, ...draft } = m;
       const before = filled.get(m.theme);
-      set({ publish: { ...draft, own: null, covers: [] } });
+      set({ publish: { ...draft, own: null, covers: [], picture: 0 } });
       openDialog({ kind: 'publish', theme: m.theme, form: before?.form, error: before?.error });
       break;
     }
@@ -368,6 +413,9 @@ function receive(m: SteamMessage) {
     }
     case 'steamPublishCover':
       if (state.publish?.theme === m.theme) setCover(m.pictures, { rev: m.rev, error: m.error });
+      break;
+    case 'steamPublishPicture':
+      if (state.publish?.theme === m.theme) set({ publish: { ...state.publish, picture: m.rev } });
       break;
     case 'steamPublished': {
       if (!m.ok) {

@@ -3,11 +3,11 @@
 // styles/shell.css), and ends with the window's buttons, drawn as Windows 11 draws its own.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { t } from './i18n';
-import { listen, send } from './native';
+import { EDITOR, listen, send } from './native';
 import type { WindowFrame } from './types';
 import { cx } from './ui/controls';
 
-let frame: WindowFrame = { title: 'AnimeLogon', maximised: false, active: true, max: '' };
+let frame: WindowFrame = { title: '', maximised: false, active: true, max: '' };
 const listeners = new Set<() => void>();
 listen(m => {
   if (m.type !== 'frame') return;
@@ -21,7 +21,7 @@ const subscribe = (f: () => void) => {
 };
 export const useFrame = () => useSyncExternalStore(subscribe, () => frame);
 
-const NAME = 'AnimeLogon';
+const NAME = EDITOR ? 'AnimeLogon Editor' : 'AnimeLogon';
 
 // The program's icon at the pixels the display has for 16 CSS pixels: the icon file's own drawing
 // for each size (app/src/host.cpp serves it), so that it stays sharp at every scale.

@@ -11,12 +11,17 @@ export interface OwnItem {
   rating: string;
   tags: string[];
   descriptors: string[];
+  preview: string;      // its preview picture's address, or empty
 }
 
 export const VISIBILITIES = ['public', 'friends', 'unlisted', 'private'] as const;
 // The answers to the two questions the age rating follows from, mildest first (steam/WORKSHOP.md).
 export const SEXUAL = ['none', 'suggestive', 'nudity', 'explicit'] as const;
 export const VIOLENCE = ['none', 'mild', 'severe'] as const;
+
+// The preview picture: the theme's lock screen drawn for it, a picture of the author's, or with an
+// update the one the item has.
+export type Preview = 'drawn' | 'own' | 'kept';
 
 export interface PublishForm {
   item: string;         // the item to update, or empty for a new one
@@ -27,12 +32,13 @@ export interface PublishForm {
   genre: string;        // a tag of the genre group, or empty until chosen
   sexual: string;       // one of SEXUAL, or empty until answered
   violence: string;     // one of VIOLENCE, or empty until answered
+  preview: Preview;
   pictures: boolean;    // the pictures chosen for the theme's components go with it
   rights: boolean;      // the author may share what is in it
 }
 
 export const newForm = (name: string): PublishForm => ({
-  item: '', title: name, description: '', changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', pictures: false, rights: false,
+  item: '', title: name, description: '', changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', preview: 'drawn', pictures: false, rights: false,
 });
 
 // The form for updating `item`: as it is on Steam now. Of its age rating only what Steam keeps can be
@@ -45,6 +51,7 @@ export function formOf(item: OwnItem, name: string): PublishForm {
   return {
     ...newForm(item.title || name),
     item: item.id,
+    preview: item.preview ? 'kept' : 'drawn',
     description: item.description,
     visibility: (VISIBILITIES as readonly string[]).includes(item.visibility) ? item.visibility : 'public',
     genre: tags.genre.find(g => item.tags.includes(g)) ?? '',

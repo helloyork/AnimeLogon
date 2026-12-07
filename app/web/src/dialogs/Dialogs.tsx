@@ -10,6 +10,7 @@ import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
 import { addToList, apply, closeDialog, copyText, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import { Button, cx, Segmented, TextInput } from '../ui/controls';
+import { AgeDialog } from './Age';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
@@ -84,6 +85,8 @@ function One({ d }: { d: DialogState }) {
       return <CapabilitiesDialog d={d} />;
     case 'pictures':
       return <PicturesDialog d={d} />;
+    case 'age':
+      return <AgeDialog d={d} />;
     case 'publish':
       return <PublishDialog d={d} />;
     case 'componentLog':

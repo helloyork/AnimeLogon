@@ -94,6 +94,9 @@ struct Fake {
     std::wstring dir, log;
     steam::AppId appid = 0;
     uint32_t clock = 1700000000;
+    // The names of accounts, and the ones Steam has been asked for and so knows.
+    std::map<uint64_t, std::string> people;
+    std::map<uint64_t, bool> known;
 
     std::vector<Message> posted;  // taken into `ready` at the next RunFrame
     std::deque<Message> ready;
@@ -169,6 +172,7 @@ void Load() {
     f.downloadMs = (unsigned)v[L"downloadMs"].Num(400);
     if (v[L"nextItemId"].IsString()) f.nextItem = ParseId(v[L"nextItemId"].Str());
     for (const auto &[op, result] : v[L"fail"].Members()) f.fail[ToUtf8(op)] = (int32_t)result.Num(steam::kResultFail);
+    for (const auto &[id, name] : v[L"people"].Members()) f.people[ParseId(id)] = ToUtf8(name.Str());
     for (const json::Value &j : v[L"items"].Items()) {
         Item item;
         item.id = ParseId(j[L"id"].Str());
@@ -385,7 +389,7 @@ int32_t InitCommon(char *err) {
 }
 
 // Non-null pointers that stand for the interfaces.
-int ugcInterface, userInterface, appsInterface;
+int ugcInterface, userInterface, appsInterface, friendsInterface;
 
 }  // namespace
 
@@ -409,6 +413,20 @@ FAKE_EXPORT steam::Pipe SteamAPI_GetHSteamPipe() { return 1; }
 FAKE_EXPORT steam::UGC *SteamAPI_SteamUGC_v021() { return reinterpret_cast<steam::UGC *>(&ugcInterface); }
 FAKE_EXPORT steam::Users *SteamAPI_SteamUser_v023() { return reinterpret_cast<steam::Users *>(&userInterface); }
 FAKE_EXPORT steam::Apps *SteamAPI_SteamApps_v008() { return reinterpret_cast<steam::Apps *>(&appsInterface); }
+FAKE_EXPORT steam::Friends *SteamAPI_SteamFriends_v018() { return reinterpret_cast<steam::Friends *>(&friendsInterface); }
+// Nobody is known until asked for; the answer comes with the next callbacks.
+FAKE_EXPORT bool SteamAPI_ISteamFriends_RequestUserInformation(steam::Friends *, uint64_t user, bool nameOnly) {
+    Log("name " + std::to_string(user) + (nameOnly ? "" : " and picture"));
+    bool &known = F().known[user];
+    if (known) return false;
+    known = true;
+    Post(steam::kCallPersonaStateChange, steam::PersonaStateChange{user, 1});
+    return true;
+}
+FAKE_EXPORT const char *SteamAPI_ISteamFriends_GetFriendPersonaName(steam::Friends *, uint64_t user) {
+    const auto it = F().people.find(user);
+    return it == F().people.end() || !F().known[user] ? "[unknown]" : it->second.c_str();
+}
 FAKE_EXPORT bool SteamAPI_ISteamUser_BLoggedOn(steam::Users *) { return F().loggedOn; }
 FAKE_EXPORT uint64_t SteamAPI_ISteamUser_GetSteamID(steam::Users *) { return kAccount; }
 FAKE_EXPORT bool SteamAPI_ISteamApps_BIsSubscribed(steam::Apps *) { return F().owns; }

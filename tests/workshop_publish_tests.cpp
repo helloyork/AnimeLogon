@@ -92,7 +92,7 @@ json::Value Page(const std::wstring &text) {
 }
 
 const std::wstring kAnswers = LR"({"item":"","title":" 夜樱 ","description":"One\r\ntwo\n","changeNote":"","visibility":"friends",)"
-                              LR"("genre":"Landscape","sexual":"suggestive","violence":"none","pictures":false,"rights":true})";
+                              LR"("genre":"Landscape","sexual":"suggestive","violence":"none","preview":"drawn","pictures":false,"rights":true})";
 
 std::wstring With(const std::wstring &from, const std::wstring &to) {
     std::wstring text = kAnswers;
@@ -119,6 +119,9 @@ TEST(PublishTakesOnlyWhatTheWorkshopTakes) {
     CHECK(!wp::ParseForm(Page(With(L"friends", L"everyone")), &f));
     CHECK(!wp::ParseForm(Page(With(L"\"item\":\"\"", L"\"item\":\"..\\\\7\"")), &f));
     CHECK(!wp::ParseForm(Page(With(L" 夜樱 ", L"  ")), &f));
+    // The preview drawn, the author's own, or with an update only, the one the item has.
+    CHECK(wp::ParseForm(Page(With(L"\"drawn\"", L"\"own\"")), &f) && f.preview == wp::Preview::Own);
+    CHECK(!wp::ParseForm(Page(With(L"\"drawn\"", L"\"kept\"")), &f) && !wp::ParseForm(Page(With(L"\"drawn\"", L"\"\"")), &f));
     // 128 bytes of UTF-8 for a title: 42 of these characters, not 43.
     CHECK(wp::ParseForm(Page(With(L" 夜樱 ", std::wstring(42, L'夜'))), &f));
     CHECK(!wp::ParseForm(Page(With(L" 夜樱 ", std::wstring(43, L'夜'))), &f));
@@ -178,6 +181,17 @@ TEST(WhatIsUploadedIsAnItemTheLibraryReads) {
         package::Reader reader;
         std::wstring why;
         CHECK(reader.Open(folder.package, &why));
+    }
+    {
+        // An animation of the author's keeps its kind; an item that keeps its preview is given none.
+        const std::wstring gif = dir.path + L"\\own.gif";
+        CHECK(scratch::WriteFileBytes(gif, "GIF8", 4));
+        Dir work, other;
+        const wp::Made moving = wp::MakeFolder(kTheme, form, Settings(), store, gif, work.path, go);
+        CHECK(moving.ok && moving.item.preview == L"preview.gif" && sw::Inspect(moving.folder).contents == sw::Contents::Ok);
+        CHECK(GetFileAttributesW((moving.folder + L"\\preview.gif").c_str()) != INVALID_FILE_ATTRIBUTES);
+        const wp::Made kept = wp::MakeFolder(kTheme, form, Settings(), store, L"", other.path, go);
+        CHECK(kept.ok && kept.item.preview.empty() && sw::Inspect(kept.folder).contents == sw::Contents::Ok);
     }
     {
         Dir work;

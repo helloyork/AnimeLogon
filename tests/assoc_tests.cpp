@@ -290,6 +290,19 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--tray", L"--tray"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--sandbox", L"D:\\box", L"--commit-package", L"D:\\x"}, &a) == app::Role::Unrecognized);
     CHECK(app::IsShowTarget(L"") && app::IsShowTarget(L"lock") && !app::IsShowTarget(L"library"));
+    // What the Editor sends the person to in the other window.
+    CHECK(app::IsShowTarget(L"components") && app::IsShowTarget(L"video-sound"));
+    CHECK(app::IsShowTarget(L"feed:0123456789abcdef:default") && !app::IsShowTarget(L"feed:") && !app::IsShowTarget(L"feed:a") &&
+          !app::IsShowTarget(L"feed:a:b:c") && !app::IsShowTarget(L"feed:a b:c"));
+    // The Editor, at a theme or not; never with what only the other window takes.
+    CHECK(Read({L"--editor"}, &a) == app::Role::App && a.editor && a.theme.empty());
+    CHECK(Read({L"--sandbox", L"D:\\box", L"--editor", L"--theme", L"0123456789abcdef"}, &a) == app::Role::App && a.editor &&
+          a.theme == L"0123456789abcdef" && a.dir == L"D:\\box");
+    CHECK(Read({L"--theme", L"default"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--editor", L"--theme", L"..\\x"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--editor", L"--show", L"lock"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--editor", L"--tray"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--editor", L"D:\\a.altheme"}, &a) == app::Role::Unrecognized);
     // The window opening itself again with an administrator's rights, at the locked Feed page.
     CHECK(Read({L"--show", L"feed"}, &a) == app::Role::App && a.show == L"feed" && !a.after);
     CHECK(Read({L"--show", L"feed", L"--after", L"4242"}, &a) == app::Role::App && a.show == L"feed" && a.after == 4242);
