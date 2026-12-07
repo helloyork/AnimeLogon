@@ -147,8 +147,13 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
    as for a new lock screen. An engine still running 15 seconds after the session is in use is
    stopped.
 
-A run fails when the engine leaves before it took over (whatever the exit code) or afterwards with
-a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
+   Windows can also reach the desktop with nobody having woken the screen, when it signs in
+   automatically. AnimeLogon then sets `stop`; an engine that sees the desktop first may leave by
+   itself, with exit code 0.
+
+A run fails when the engine leaves before it took over (whatever the exit code, except 0 once the
+desktop was reached without a wake; up to AnimeLogon 1.2.1 that failed too) or afterwards with a code
+other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
 its heartbeat on the password screen. Before the wake, the lock screen then shows the still for the
 rest of that screen; on the password screen, Windows' own sign-in shows. Either way the screen counts
 as failed, and three failed screens in a row and the engine is not started again until the person

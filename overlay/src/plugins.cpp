@@ -13,6 +13,7 @@
 #include "animelogon/text.h"
 #include "bake.h"
 #include "pluginstills.h"
+#include "screen.h"
 
 using namespace animelogon;
 
@@ -145,7 +146,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
     frames_ = 0;
-    away_ = false;
+    away_ = leftAway_ = false;
     stillOut_.clear();
     stillSeen_ = 0;
     stillAt_ = 0;
@@ -305,6 +306,14 @@ bool Plugins::Tick(bool displayOn, bool onGlass) {
         // still fading out over its window: End deals with that, and the frame it gave last stays under
         // the fade until then. (Handing has not always seen the takeover yet within the same tick.)
         if (tookOver_ || (woken_ && engine_.TookOver())) return changed;
+        // Read anew: `onGlass` may be from before the desktops changed.
+        if (plugin::MayHaveLeftWithTheScreen(code, woken_, onGlass && screen::InputDesktopIsSecure())) {
+            leftAway_ = failed_ = true;
+            engine_.Stop(0);
+            ALOG(L"plugin: the engine left with another desktop in front (exit %s) -- how this lock ends tells whether it failed",
+                 plugin::DescribeExit(code).c_str());
+            return true;
+        }
         Fail(L"exited", L"the engine exited, " + plugin::DescribeExit(code), true);
         return true;
     }
@@ -399,7 +408,7 @@ Plugins::Handover Plugins::Handing() {
     return Handover::Waiting;
 }
 
-void Plugins::End() {
+void Plugins::End(bool logonGone) {
     if (!live_) return;
     live_ = false;
     // A still being taken goes on into the library and the background before the screen's end does.
@@ -408,7 +417,18 @@ void Plugins::End() {
     // Whether this lock ends the run of failures or adds to it: once the engine has stopped (here), or
     // left the password screen (Left, Tend). Failing there counts as failing before the wake does.
     DWORD code = 0;
-    if (tookOver_ && !failed_ && engine_.Exited(&code)) {
+    if (leftAway_ && logonGone) {
+        ALOG(L"plugin: the engine had left because the logon screen went, as it may");
+        if (frames_) {
+            Clear();
+            Record(L"ended", L"left with the logon screen");
+        }
+    } else if (leftAway_) {
+        Count();
+        ALOG(L"plugin: the engine had left a screen that was still locked -- counted as a failed lock; failed locks in a row %d",
+             failures_);
+        Record(L"exited", L"the engine exited, " + plugin::DescribeExit(pluginipc::kExitNotWoken));
+    } else if (tookOver_ && !failed_ && engine_.Exited(&code)) {
         // It took the screen over and left again before ours had faded out over its window.
         Left(code, L"as the lock screen faded out");
     } else if (tookOver_ && !failed_ && engine_.Started()) {

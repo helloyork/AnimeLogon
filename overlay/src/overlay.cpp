@@ -2679,7 +2679,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     webs.End();
     presenter.Hide();
     // After the windows: an engine that took the screen over is beneath them, and is kept.
-    plugins.End();
+    plugins.End(end == LiveEnd::LogonGone);
     // Still timed from here to the end: a step that never returns would leave this process alive
     // and parked nowhere, so that no later lock showed anything.
     Watch(watchdog::kLiveMs, L"taking the screen down");

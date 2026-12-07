@@ -8,6 +8,10 @@ AnimeLogon 每个版本的变化，新版本在前。安装程序在 [Releases](
 
 已经合入 develop 分支、将随下一个版本发布的变化。
 
+### 修复
+
+- Windows 自动登录、没有在锁屏上按键就进入桌面时，正常运行的插件不再被记为出错。以前连续 3 次这样开机后，插件可能只显示静止画面。
+
 ## 1.2.1
 
 2026-12-07 发布 · [发行版页面](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.1)

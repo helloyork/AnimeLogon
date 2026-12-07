@@ -10,6 +10,10 @@
 //   new frame for kStallMs while its desktop is on the glass. It is not while the display is dark, nor
 //   while another desktop is in front: where Windows' own lock screen is not turned off, it comes up on
 //   the user's desktop, over the logon screen's, and stays until somebody dismisses it.
+// - Nobody has to wake the screen for it to go: Windows may sign in by itself. The engine sees that for
+//   itself and may leave, with exit code 0, before the overlay does. One that leaves like that while
+//   another desktop is in front is judged when the lock ends (End): it ended as it should if the logon
+//   screen went, and failed if the screen was still locked.
 // - Three locks in a row that failed, and it is not started again until the settings app asks for
 //   another try (--retry-wallpaper), another version is installed or the theme stops showing it. A
 //   first frame that never came is not counted.
@@ -110,8 +114,8 @@ public:
     Handover Handing();
 
     // The appearance is over. An engine that took the screen over is kept, and watched; any other
-    // is stopped.
-    void End();
+    // is stopped. `logonGone` when it is over because the logon screen went without anybody waking it.
+    void End(bool logonGone = false);
     // The graphics device was reset: the engine's textures are gone with it.
     void FailAll(const std::wstring &why);
 
@@ -160,6 +164,7 @@ private:
     animelogon::plugin::Engine engine_;
     bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
     bool away_ = false;  // another desktop was in front at the latest tick
+    bool leftAway_ = false;  // the engine left by itself with another desktop in front: End judges it
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
     unsigned frames_ = 0;
     // Watching after a takeover.
