@@ -13,6 +13,10 @@ Changes merged into the develop branch for the next release.
 
 - A plug-in that failed three times in a row on the lock screen, and shows only its still picture since, can be started again: choose **Try again** beside it in Settings › Plug-ins, or on its theme's page.
 
+### Changed
+
+- With **Graphics card** (Settings › Performance) on **Same as Windows**, and nothing chosen for AnimeLogon in Windows' graphics settings, the card is now the one the main display is connected to. Before, Windows gave each program its own default: on some laptops with two cards the lock screen was drawn on the dedicated one, which woke up for every lock, while the settings named the integrated one. To keep the dedicated card, which draws a demanding plug-in or web page more smoothly, choose it under **Graphics card**.
+
 ### Fixed
 
 - The lock screen shows as many frames a second as the display and the frame rate settings allow. Before, it showed at most half the display's refresh rate: on a 60 Hz display, a 60 fps video wallpaper or a plug-in's scene was shown at 30, and components' animations and the wake transition moved at half the rate too.

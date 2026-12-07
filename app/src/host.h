@@ -111,9 +111,10 @@ private:
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
     bool Save();
-    // Once settings.ini is written or read again: with another `render_gpu`, the previews let go of the
-    // card they drew on and draw on that one from their next picture on.
-    void FollowCard();
+    // Once settings.ini is written or read again, and with `displays` once the displays changed: with
+    // another `render_gpu`, or the main display connected to another card, the previews let go of the card
+    // they drew on and choose again for their next picture. True when they do.
+    bool FollowCard(bool displays = false);
 
     // --- what needs the elevated helper
     // One file being brought in: where it is, the name it will have (empty: the file's), and
@@ -519,6 +520,7 @@ private:
     // let go when the preview closes, or once nothing has asked for it in a while.
     std::unique_ptr<LockSession> lock_;
     std::wstring card_;           // the `render_gpu` the previews draw by (FollowCard)
+    LUID cardDisplay_{};          // and the adapter the main display was on
     ULONGLONG browserAsked_ = 0;  // when StartBrowser was first called
     std::wstring lockKey_;
     ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;

@@ -131,6 +131,46 @@ bool Parse(std::wstring_view text, Preference *p) {
     return false;
 }
 
+bool MainDisplayAdapter(LUID *luid) {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+    UINT32 pathCount = 0, modeCount = 0;
+    LONG e = ERROR_INSUFFICIENT_BUFFER;
+    // The displays may change between the two calls.
+    for (int tries = 0; e == ERROR_INSUFFICIENT_BUFFER && tries < 4; ++tries) {
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS) return false;
+        paths.resize(pathCount);
+        modes.resize(modeCount);
+        e = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr);
+    }
+    if (e != ERROR_SUCCESS) return false;
+    for (UINT32 i = 0; i < pathCount; ++i) {
+        const DISPLAYCONFIG_PATH_SOURCE_INFO &source = paths[i].sourceInfo;
+        if (source.modeInfoIdx >= modeCount || modes[source.modeInfoIdx].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) continue;
+        // The main display is the one at the desktop's origin.
+        const POINTL &at = modes[source.modeInfoIdx].sourceMode.position;
+        if (at.x || at.y) continue;
+        *luid = source.adapterId;
+        return true;
+    }
+    return false;
+}
+
+int ForDisplay(const std::vector<Adapter> &listed, const LUID &display) {
+    const std::wstring *id = nullptr, *card = nullptr;
+    bool several = false;
+    for (const Adapter &a : listed) {
+        if (!a.draws) continue;
+        several = several || (card && *card != a.id);
+        card = &a.id;
+        if (a.luid.LowPart == display.LowPart && a.luid.HighPart == display.HighPart) id = &a.id;
+    }
+    if (!several || !id) return -1;
+    for (size_t i = 0; i < listed.size(); ++i)
+        if (listed[i].draws && listed[i].id == *id) return (int)i;
+    return -1;
+}
+
 ComPtr<IDXGIAdapter1> Pick(std::wstring_view choice, Preference preference, std::wstring *why) {
     std::wstring said;
     ComPtr<IDXGIFactory1> factory;
@@ -163,7 +203,27 @@ ComPtr<IDXGIAdapter1> Pick(std::wstring_view choice, Preference preference, std:
         }
         a.Reset();
     }
-    if (why) *why = said + L"Windows' default card (" + NameOf(nullptr) + L")";
+    LUID display{};
+    const bool shown = MainDisplayAdapter(&display);
+    if (shown) {
+        std::vector<Adapter> listed;
+        std::vector<ComPtr<IDXGIAdapter1>> adapters;
+        for (UINT i = 0; factory->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i, a.Reset()) {
+            DXGI_ADAPTER_DESC1 d{};
+            if (FAILED(a->GetDesc1(&d))) continue;
+            listed.push_back({d.AdapterLuid, IdOf(d), Draws(d)});
+            adapters.push_back(a);
+        }
+        if (const int at = ForDisplay(listed, display); at >= 0) {
+            if (why) *why = said + L"the main display's card (" + NameOf(adapters[at].Get()) + L")";
+            return adapters[at];
+        }
+    }
+    if (why) {
+        wchar_t where[64] = L"no display to go by";
+        if (shown) swprintf_s(where, L"the main display is on adapter %08lx:%08lx", (unsigned long)display.HighPart, display.LowPart);
+        *why = said + L"Windows' default card (" + NameOf(nullptr) + L"); " + where;
+    }
     return nullptr;
 }
 

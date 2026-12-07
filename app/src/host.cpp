@@ -446,8 +446,13 @@ std::vector<MonitorInfo> Host::Displays() {
 }
 
 void Host::DisplaysChanged() {
+    const bool card = FollowCard(true);
     std::vector<MonitorInfo> now = Displays();
-    if (SameDisplays(now, monitors_)) return;
+    if (SameDisplays(now, monitors_)) {
+        // The performance settings name the card in use.
+        if (card && ready_) SendEnvironment();
+        return;
+    }
     ALOG(L"displays: %zu now, was %zu; the page is told", now.size(), monitors_.size());
     monitors_ = std::move(now);
     if (!ready_) return;
@@ -458,6 +463,7 @@ void Host::DisplaysChanged() {
 Host::Host() : library_(DiskStores()), pictures_(library_) {
     monitors_ = Displays();
     card_ = library_.settings().render.gpu;
+    gpu::MainDisplayAdapter(&cardDisplay_);
     // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
     // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
     // in this person's own directory for the next start -- but not by a window run as an administrator,
@@ -1185,7 +1191,7 @@ void Host::SendEnvironment() {
     w.EndArray();
     // The graphics cards `render_gpu` may name (gpu.h), and the one automatic gives this person now:
     // its name, and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to
-    // Windows).
+    // Windows, and the main display's card is taken).
     w.Key(L"gpus").BeginArray();
     for (const gpu::Card &c : gpu::Cards()) w.BeginObject().Member(L"id", c.id).Member(L"name", c.name).EndObject();
     w.EndArray();
@@ -1277,13 +1283,18 @@ void Host::Busy(const std::wstring &label, int percent) {
     Send(w);
 }
 
-void Host::FollowCard() {
-    if (library_.settings().render.gpu == card_) return;
+bool Host::FollowCard(bool displays) {
+    LUID display = cardDisplay_;
+    if (displays) gpu::MainDisplayAdapter(&display);
+    const bool same = display.LowPart == cardDisplay_.LowPart && display.HighPart == cardDisplay_.HighPart;
+    if (same && library_.settings().render.gpu == card_) return false;
     card_ = library_.settings().render.gpu;
+    cardDisplay_ = display;
     ChooseCardAgain();
     scenePreviews_.clear();
     lock_.reset();
     lockKey_.clear();
+    return true;
 }
 
 bool Host::Save() {

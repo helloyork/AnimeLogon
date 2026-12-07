@@ -1431,7 +1431,7 @@
   "settings.render.gpu": "グラフィックス カード",
   "settings.render.gpu.auto": "自動 (Windows に従う)",
   "settings.render.gpu.gone": "以前に選んだカード (このコンピューターにはありません)",
-  "settings.render.gpu.detail.auto": "ロック画面、起動時のサインイン画面、ここでのプレビューを描画するカードです。自動では Windows が決め、現在は {name} です。",
+  "settings.render.gpu.detail.auto": "ロック画面、起動時のサインイン画面、ここでのプレビューを描画するカードです。Windows のグラフィックの設定で AnimeLogon に何も選んでいないときは、メイン ディスプレイがつながっているカードを使い、現在は {name} です。",
   "settings.render.gpu.detail.windows": "ロック画面、起動時のサインイン画面、ここでのプレビューを描画するカードです。自動では Windows のグラフィックの設定で AnimeLogon に選んだ「{choice}」に従い、現在は {name} です。",
   "settings.render.gpu.detail.card": "ロック画面、起動時のサインイン画面、ここでのプレビューはこのカードで描画します。Windows のグラフィックの設定での選択は使われません。",
   "settings.render.gpu.detail.gone": "以前に選んだカードが現在このコンピューターにないため、自動と同じように選んでいます。現在は {name} です。",

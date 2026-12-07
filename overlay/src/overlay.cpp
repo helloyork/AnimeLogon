@@ -716,7 +716,7 @@ bool PumpMessages() {
 }
 
 // The device, on the graphics card to draw on now (lockgpu.h): settings.ini's `render_gpu`, else
-// what Windows' graphics settings give AnimeLogon.
+// what Windows' graphics settings give AnimeLogon, else the main display's.
 bool MakeDevice(Presenter &presenter) {
     const lockgpu::Pick pick = lockgpu::Now(animelogon::LoadSettings(false).render.gpu);
     ALOG(L"present: graphics card: %s", pick.why.c_str());
@@ -894,8 +894,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                      L"one is ready before the next lock");
                 return false;
             }
-            // Another graphics card to draw on (render_gpu, another person signed in, or Windows'
-            // graphics settings changed): the same, so that the fresh process makes its device, and
+            // Another graphics card to draw on (render_gpu, another person signed in, Windows' graphics
+            // settings changed, or the main display is on another card): the same, so that the fresh process makes its device, and
             // every scene and web wallpaper, on that card before the next lock.
             std::wstring why;
             if (!screen::InputDesktopIsSecure() && card.Changed(g_overlay.card, &why)) {

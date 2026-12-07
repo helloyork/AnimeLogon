@@ -1431,7 +1431,7 @@
   "settings.render.gpu": "顯示卡",
   "settings.render.gpu.auto": "自動（跟隨 Windows）",
   "settings.render.gpu.gone": "先前選的顯示卡（不在這部電腦上）",
-  "settings.render.gpu.detail.auto": "鎖定畫面、開機登入畫面和這裡的預覽所用的顯示卡。自動時由 Windows 決定，目前是 {name}。",
+  "settings.render.gpu.detail.auto": "鎖定畫面、開機登入畫面和這裡的預覽所用的顯示卡。Windows 圖形設定中沒有為 AnimeLogon 指定時，使用主顯示器連接的顯示卡，目前是 {name}。",
   "settings.render.gpu.detail.windows": "鎖定畫面、開機登入畫面和這裡的預覽所用的顯示卡。自動時依 Windows 圖形設定中為 AnimeLogon 選的「{choice}」，目前是 {name}。",
   "settings.render.gpu.detail.card": "鎖定畫面、開機登入畫面和這裡的預覽都用這張顯示卡，Windows 圖形設定中的選擇不再生效。",
   "settings.render.gpu.detail.gone": "這部電腦目前沒有先前選的顯示卡，暫時依自動選擇，目前是 {name}。",

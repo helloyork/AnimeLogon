@@ -69,7 +69,6 @@ Pick Now(const std::wstring &choice) {
 }
 
 bool Watch::Changed(const LUID &asked, std::wstring *why) {
-    bool moved = !read_;
     // settings.ini, read again only when it was written.
     WIN32_FILE_ATTRIBUTE_DATA a{};
     FILETIME at{};
@@ -77,17 +76,23 @@ bool Watch::Changed(const LUID &asked, std::wstring *why) {
     if (!read_ || CompareFileTime(&at, &settingsAt_) != 0) {
         settingsAt_ = at;
         const std::wstring choice = animelogon::LoadSettings(false).render.gpu;
-        moved = moved || choice != choice_;
+        due_ = due_ || choice != choice_;
         choice_ = choice;
     }
     std::wstring sid;
     const wchar_t *source = L"";
     const gpu::Preference preference = Preference(&sid, &source);
-    moved = moved || sid != sid_ || preference != preference_;
+    LUID display = display_;
+    const bool shown = gpu::MainDisplayAdapter(&display);
+    due_ = due_ || sid != sid_ || preference != preference_ || !SameCard(display, display_);
     sid_ = sid;
     preference_ = preference;
+    display_ = display;
     read_ = true;
-    if (!moved) return false;
+    // With no display on (a closed lid, every display asleep) nothing says which card is automatic's:
+    // the one in use stays until one is back.
+    if (!due_ || (!shown && choice_.empty() && preference == gpu::Preference::None)) return false;
+    due_ = false;
     const Pick now = Now(choice_);
     if (SameCard(now.luid, asked)) return false;
     if (why) *why = now.why;

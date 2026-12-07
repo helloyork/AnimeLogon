@@ -3,6 +3,10 @@
 // (Settings > System > Display > Graphics), as they stand for AnimeLogon's programs. Windows keeps
 // those per person, so a program running as SYSTEM, as the lock screen does, does not get them
 // applied by itself: it reads the person's own (WindowsPreference) and asks for that card (Pick).
+// When nothing is chosen there either, it is the card the main display is connected to. Windows'
+// default for a program is not always that one, nor the same for every program: on a notebook whose
+// panel is on the integrated graphics, the lock screen was given the dedicated card and the settings
+// app the integrated one.
 #pragma once
 
 #include <windows.h>
@@ -47,9 +51,28 @@ Preference WindowsPreference(HKEY hive);
 const wchar_t *ToString(Preference p);
 bool Parse(std::wstring_view text, Preference *p);
 
+// The adapter the main display is connected to. False, `luid` left as it was, with no display on or
+// where Windows does not say (a session that is not the console's). Asked of Windows' display
+// configuration, not of DXGI: to a program whose default is the dedicated card of such a notebook, DXGI
+// lists the panel as that card's own, although the integrated graphics drive it.
+bool MainDisplayAdapter(LUID *luid);
+
+// An adapter as DXGI lists it: `draws` for a card, not for what Cards leaves out.
+struct Adapter {
+    LUID luid{};
+    std::wstring id;  // IdOf
+    bool draws = false;
+};
+// Which of `listed`, in Windows' order, to draw on for a display connected to `display`: the first with
+// that adapter's id, since a virtual display's driver lists the card it draws on a second time, under
+// another LUID. -1 when there is nothing to choose, the computer having one card, and when the display is
+// on none of them.
+int ForDisplay(const std::vector<Adapter> &listed, const LUID &display);
+
 // The card to draw on: the one `choice` (`render_gpu`; empty for automatic) names when this computer
-// has it, else the one `preference` asks Windows for; null for Windows' own first card, which a
-// device made without naming one is on. `why` says which and why, for a log.
+// has it, else the one `preference` asks Windows for, else the main display's (ForDisplay); null for
+// Windows' own first card, which a device made without naming one is on. `why` says which and why, for
+// a log.
 Microsoft::WRL::ComPtr<IDXGIAdapter1> Pick(std::wstring_view choice, Preference preference, std::wstring *why = nullptr);
 // Pick for the person running this program, by settings.ini and their own graphics settings: the
 // card the settings app's previews draw on, so that they look as the lock screen will.

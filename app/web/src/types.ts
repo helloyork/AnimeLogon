@@ -45,7 +45,8 @@ export interface Environment {
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];
   // The graphics cards `render_gpu` may name, and the one automatic gives this person now: its name,
-  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows).
+  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows, and
+  // the main display's card is taken).
   gpus: { id: string; name: string }[];
   gpuAuto: string;
   gpuWindows: 'none' | 'power_saving' | 'high_performance';

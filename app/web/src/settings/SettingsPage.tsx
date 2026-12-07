@@ -116,8 +116,8 @@ const POWER_ROWS: { power: Environment['power']; title: Key; detail?: Key; wallp
 ];
 
 // The graphics card the lock screen, the sign-in screen at startup and the previews here draw on
-// (`render_gpu`): automatic, following Windows' graphics settings for AnimeLogon, or one of the
-// cards here. A card chosen before that this computer does not have just now stays chosen and is
+// (`render_gpu`): automatic, following Windows' graphics settings for AnimeLogon and, with nothing
+// chosen there, the card the main display is connected to; or one of the cards here. A card chosen before that this computer does not have just now stays chosen and is
 // said to be missing; meanwhile the card is chosen as automatic chooses it.
 function GraphicsCard() {
   const { lib, env } = useStore();

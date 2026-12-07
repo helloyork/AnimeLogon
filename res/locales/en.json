@@ -1431,7 +1431,7 @@
   "settings.render.gpu": "Graphics card",
   "settings.render.gpu.auto": "Same as Windows",
   "settings.render.gpu.gone": "The card chosen before (not in this computer)",
-  "settings.render.gpu.detail.auto": "The card that draws the lock screen, the sign-in screen at startup and the previews here. Same as Windows: Windows decides, now {name}.",
+  "settings.render.gpu.detail.auto": "The card that draws the lock screen, the sign-in screen at startup and the previews here. With nothing chosen for AnimeLogon in Windows' graphics settings, it is the one the main display is connected to, now {name}.",
   "settings.render.gpu.detail.windows": "The card that draws the lock screen, the sign-in screen at startup and the previews here. Same as Windows: the one Windows' graphics settings give AnimeLogon ({choice}), now {name}.",
   "settings.render.gpu.detail.card": "The lock screen, the sign-in screen at startup and the previews here draw on this card, whatever Windows' graphics settings say.",
   "settings.render.gpu.detail.gone": "This computer does not have the card chosen before just now, so the card is chosen as with Same as Windows: now {name}.",

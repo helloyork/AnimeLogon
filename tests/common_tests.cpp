@@ -455,6 +455,39 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
     }
 }
 
+TEST(AutomaticIsTheCardTheMainDisplayIsConnectedTo) {
+    const auto luid = [](DWORD low) { return LUID{low, 0}; };
+    const gpu::Adapter intel{luid(0xF754), L"8086:7d67:380917aa", true}, nvidia{luid(0x1188C), L"10de:2d19:380917aa", true};
+    const gpu::Adapter software{luid(0x117F4), L"1414:008c:00000000", false};
+    // A notebook with its panel on the integrated graphics: that card, whichever of the two Windows lists
+    // first for the program, the lock screen's having the dedicated one first.
+    CHECK(gpu::ForDisplay({intel, nvidia, software}, intel.luid) == 0);
+    CHECK(gpu::ForDisplay({nvidia, intel, software}, intel.luid) == 1);
+    // Its main display now one connected to the dedicated card.
+    CHECK(gpu::ForDisplay({intel, nvidia, software}, nvidia.luid) == 1);
+    // One card: nothing to choose, also when a virtual display's driver lists it a second time.
+    gpu::Adapter again = nvidia;
+    again.luid = luid(0x37ADF);
+    CHECK(gpu::ForDisplay({nvidia, software}, nvidia.luid) == -1);
+    CHECK(gpu::ForDisplay({nvidia, again, software}, again.luid) == -1);
+    // That display being the main one, beside another card: the card itself, as its id names it.
+    CHECK(gpu::ForDisplay({intel, nvidia, again, software}, again.luid) == 1);
+    // A display on no card (the basic display driver's, an adapter DXGI does not list), and no card at all.
+    CHECK(gpu::ForDisplay({intel, nvidia, software}, software.luid) == -1);
+    CHECK(gpu::ForDisplay({intel, nvidia, software}, luid(1)) == -1);
+    CHECK(gpu::ForDisplay({software}, software.luid) == -1 && gpu::ForDisplay({}, luid(0)) == -1);
+
+    // On this computer: the card automatic gives is the display's, and with one card none is named.
+    LUID display = luid(7);
+    const bool shown = gpu::MainDisplayAdapter(&display);
+    CHECK(shown || (display.LowPart == 7 && display.HighPart == 0));
+    std::wstring why;
+    const auto card = gpu::Pick(L"", gpu::Preference::None, &why);
+    if (card) CHECK(shown && gpu::Cards().size() > 1 && why.rfind(L"the main display's card (", 0) == 0);
+    else CHECK(why.rfind(L"Windows' default card (", 0) == 0);
+    if (gpu::Cards().size() < 2) CHECK(!card);
+}
+
 TEST(SettingsKeepTheComponentsFrameRatesApartFromTheWallpapers) {
     const Settings d = ParseSettings(L"theme = default\r\n");
     CHECK(d.render.componentFps == kRenderFps && d.render.componentFpsOnBattery == kRenderFpsBattery);
