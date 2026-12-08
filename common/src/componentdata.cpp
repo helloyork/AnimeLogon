@@ -458,12 +458,35 @@ bool ModulesOf(const std::wstring &id, std::vector<alc::FeedModule> *out, std::w
 
 }  // namespace
 
+Value Fitting(const alc::Component &component, const Value &block) {
+    expr::Table t;
+    if (block.table())
+        for (const auto &[key, value] : block.table()->fields) {
+            Value held;
+            if (const alc::FeedModule *m = alc::FindModule(component.feed, key)) held = alc::FittingValue(*m, value);
+            else if (const alc::Entry *e = alc::FindEntry(component.store, key)) held = alc::IsEntryValue(*e, value, L"", nullptr) ? value : Value();
+            else if (alc::FindSource(component, key)) held = value;
+            if (!held.nil()) t.fields[key] = held;
+        }
+    return TableOf(std::move(t));
+}
+
+bool ReadStore(const std::wstring &component, Value *out, std::wstring *why) {
+    alc::Component c;
+    Value block;
+    if (!ComponentOf(component, &c, why) || !ReadBlock(StorePath(component), &block, why)) return false;
+    *out = Fitting(c, block);
+    return true;
+}
+
 bool Commit(const std::wstring &component, const Write &write, bool systemOnly, Value *after, std::wstring *why) {
     alc::Component c;
     if (!ComponentOf(component, &c, why)) return false;
     const std::wstring file = write.block == Block::Store ? StorePath(component) : PrivatePath(component);
     Value current;
     if (!ReadBlock(file, &current, why)) return false;
+    // What an earlier version kept and this one does not take goes with its first write.
+    if (write.block == Block::Store) current = Fitting(c, current);
     Value next;
     std::vector<std::wstring> changed;
     if (!Apply(c, current, write, &next, &changed, why)) return false;
@@ -745,11 +768,9 @@ bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstr
 Answer Serve(const Request &request, bool systemOnly) {
     Answer a;
     switch (request.op) {
-    case Request::Op::Read: {
-        std::vector<alc::FeedModule> feed;
-        a.ok = ModulesOf(request.component, &feed, &a.why) && ReadBlock(StorePath(request.component), &a.block, &a.why);
+    case Request::Op::Read:
+        a.ok = ReadStore(request.component, &a.block, &a.why);
         break;
-    }
     case Request::Op::Write: {
         Write w;
         w.source = Source::Feed;

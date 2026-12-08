@@ -15,6 +15,7 @@
 #include "animelogon/text.h"
 #include "../config/src/staging.h"
 #include "../config/src/sceneimport.h"
+#include "scene_live.h"
 using namespace animelogon;
 namespace {
 bool Write(const std::wstring &path,const std::vector<uint8_t> &bytes) {
@@ -27,12 +28,14 @@ int Refused(const std::wstring &why) { std::fwprintf(stderr,L"refused: %s\n",why
 }
 int wmain(int argc,wchar_t **argv) {
     _setmode(_fileno(stdout),_O_U8TEXT); _setmode(_fileno(stderr),_O_U8TEXT);
+    if (argc > 1 && std::wstring(argv[1]) == L"--live") return SceneLive(argc,argv);
     if (argc < 3) {
         std::fwprintf(stderr,L"usage: scene_preview <package folder|scene.alscene|imported folder> <out.png|frames directory>\n"
             L"       [--width N] [--height N] [--frames N] [--fps N] [--time seconds]\n"
             L"       [--day fraction] [--battery fraction|-1] [--progress fraction] [--state 0|1|2]\n"
             L"       [--wake fraction] [--month 1-12] [--keep <dir>] [key=value ...]\n"
-            L"--keep copies what the importer made of a package into <dir>, as the settings app would stage it.\n");
+            L"--keep copies what the importer made of a package into <dir>, as the settings app would stage it.\n"
+            L"       scene_preview --live <script.txt> <output directory>: a scene changed while it is drawn (alone: the script's lines)\n");
         return 2;
     }
     int width=1920,height=1080,frames=1,fps=30; scene::Inputs input; skin::Values values; std::wstring keep;

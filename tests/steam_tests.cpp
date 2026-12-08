@@ -614,6 +614,37 @@ TEST(SteamHelperListsWhatTheAccountPublished) {
     CHECK(h.Close() == 0);
 }
 
+TEST(SteamHelperVotesAndKeepsFavourites) {
+    Lab lab;
+    Helper h(lab, L"--appid 480", lab.Fixture("{\"items\":["
+                                              "{\"id\":\"100\",\"title\":\"One\",\"owner\":\"76561198000000101\",\"votesUp\":5,\"tags\":[\"Theme\",\"Everyone\"]},"
+                                              "{\"id\":\"200\",\"title\":\"Two\",\"owner\":\"76561198000000101\",\"favorite\":true,\"tags\":[\"Component\",\"Mature\"]},"
+                                              "{\"id\":\"300\",\"title\":\"Hidden\",\"owner\":\"76561198000000101\",\"visibility\":2,\"tags\":[\"Theme\",\"Everyone\"]},"
+                                              "{\"id\":\"400\",\"title\":\"Other\",\"owner\":\"76561198000000102\",\"tags\":[\"Theme\",\"Everyone\"]}]}"));
+    CHECK(h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str(L"?").empty());
+    CHECK(Ok(h.Call("vote", "\"itemId\":\"100\",\"up\":true")) && h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str() == L"up");
+    CHECK(h.Call("details", "\"itemId\":\"100\"")[L"item"][L"votesUp"].Num() == 6);
+    // Another mind is one vote still.
+    CHECK(Ok(h.Call("vote", "\"itemId\":\"100\",\"up\":false")) && h.Call("voted", "\"itemId\":\"100\"")[L"vote"].Str() == L"down");
+    CHECK(h.Call("details", "\"itemId\":\"100\"")[L"item"][L"votesUp"].Num() == 5);
+    CHECK(Error(h.Call("vote", "\"itemId\":\"100\"")) == L"bad_request" && Error(h.Call("vote", "\"itemId\":\"999\",\"up\":true")) == L"steam_error");
+
+    json::Value f = h.Call("favorites");
+    CHECK(Ok(f) && f[L"ids"].size() == 1 && f[L"ids"][(size_t)0].Str() == L"200");
+    CHECK(Ok(h.Call("favorite", "\"itemId\":\"400\",\"on\":true")) && Ok(h.Call("favorite", "\"itemId\":\"200\",\"on\":false")));
+    f = h.Call("favorites");
+    CHECK(f[L"ids"].size() == 1 && f[L"ids"][(size_t)0].Str() == L"400");
+    CHECK(Error(h.Call("favorite", "\"itemId\":\"400\"")) == L"bad_request");
+    // The favourites alone, and what one author published that others may see, by the same tags and ratings.
+    CHECK(Ids(h.Call("query", "\"list\":\"favorites\"")) == (std::vector<std::wstring>{L"400"}));
+    CHECK(Ids(h.Call("query", "\"list\":\"author\",\"owner\":\"76561198000000101\"")) == (std::vector<std::wstring>{L"100"}));
+    CHECK(Ids(h.Call("query", "\"list\":\"author\",\"owner\":\"76561198000000101\",\"requiredTags\":[\"Component\"],\"ratings\":[\"Mature\"]")) ==
+          (std::vector<std::wstring>{L"200"}));
+    CHECK(Error(h.Call("query", "\"list\":\"author\"")) == L"bad_request" && Error(h.Call("query", "\"list\":\"friends\"")) == L"bad_request");
+    CHECK(Error(h.Call("query", "\"list\":\"favorites\",\"cursor\":\"*\"")) == L"bad_request");
+    CHECK(h.Close() == 0);
+}
+
 TEST(SteamHelperChangesAnItemWithoutItsFilesAndDeletesIt) {
     Lab lab;
     const std::string items = "\"uploadMs\":50,\"items\":[{\"id\":\"100\",\"title\":\"Theirs\"},"

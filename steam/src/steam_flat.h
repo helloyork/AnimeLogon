@@ -95,7 +95,9 @@ constexpr int32_t kMatchingItemsReadyToUse = 2;  // k_EUGCMatchingUGCType_Items_
 
 // EUserUGCList and EUserUGCListSortOrder: which of an account's items a query lists, and in what order.
 constexpr int32_t kUserListPublished = 0;    // k_EUserUGCList_Published
+constexpr int32_t kUserListFavorited = 5;    // k_EUserUGCList_Favorited
 constexpr int32_t kUserSortLastUpdated = 3;  // k_EUserUGCListSortOrder_LastUpdatedDesc
+constexpr int32_t kUserSortAdded = 4;        // k_EUserUGCListSortOrder_SubscriptionDateDesc: the last added first
 
 // EWorkshopFileType of a new item.
 constexpr int32_t kFileTypeCommunity = 0;  // k_EWorkshopFileTypeCommunity
@@ -162,6 +164,9 @@ constexpr int32_t kCallCreateItemResult = 3400 + 3;          // CreateItemResult
 constexpr int32_t kCallSubmitItemUpdateResult = 3400 + 4;    // SubmitItemUpdateResult_t
 constexpr int32_t kCallItemInstalled = 3400 + 5;             // ItemInstalled_t
 constexpr int32_t kCallDownloadItemResult = 3400 + 6;        // DownloadItemResult_t
+constexpr int32_t kCallFavoriteResult = 3400 + 7;            // UserFavoriteItemsListChanged_t
+constexpr int32_t kCallSetVoteResult = 3400 + 8;             // SetUserItemVoteResult_t
+constexpr int32_t kCallGetVoteResult = 3400 + 9;             // GetUserItemVoteResult_t
 constexpr int32_t kCallDeleteItemResult = 3400 + 17;         // DeleteItemResult_t
 constexpr int32_t kCallSubscribedItemsChanged = 3400 + 18;   // UserSubscribedItemsListChanged_t
 
@@ -245,6 +250,29 @@ struct SubmitItemUpdateResult {
 struct SubscriptionResult {
     int32_t result;       // m_eResult
     PublishedFileId id;   // m_nPublishedFileId
+};
+
+// UserFavoriteItemsListChanged_t: the call result of AddItemToFavorites and RemoveItemFromFavorites.
+struct FavoriteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool added;          // m_bWasAddRequest
+};
+
+// SetUserItemVoteResult_t: the call result of SetUserItemVote.
+struct SetVoteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool up;             // m_bVoteUp
+};
+
+// GetUserItemVoteResult_t: the call result of GetUserItemVote.
+struct GetVoteResult {
+    PublishedFileId id;  // m_nPublishedFileId
+    int32_t result;      // m_eResult
+    bool up;             // m_bVotedUp
+    bool down;           // m_bVotedDown
+    bool skipped;        // m_bVoteSkipped
 };
 
 // DownloadItemResult_t: posted when a download DownloadItem started has ended.
@@ -369,6 +397,7 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
 //   SteamAPI_InitEx calls inline, given the interface versions to check ("" checks none);
 //   SteamAPI_Init is the plain one of older SDKs. At least one of the three must be there.
 //   Paging by cursor, tags one by one, content descriptors and deleting an item came in later SDKs.
+//   Without the votes and favourites, only those requests fail.
 //   The names of items' authors come from ISteamFriends; without it they stay unknown.
 #define STEAM_FLAT_OPTIONAL(X)                                                                                        \
     X(SteamAPI_InitFlat, int32_t(char *errMsg))                                                                        \
@@ -384,6 +413,10 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
       uint32_t(steam::UGC *, steam::QueryHandle, uint32_t index, int32_t *descriptors, uint32_t maxCount))             \
     X(SteamAPI_ISteamFriends_RequestUserInformation, bool(steam::Friends *, uint64_t user, bool nameOnly))             \
     X(SteamAPI_ISteamFriends_GetFriendPersonaName, const char *(steam::Friends *, uint64_t user))                      \
+    X(SteamAPI_ISteamUGC_SetUserItemVote, steam::APICall(steam::UGC *, steam::PublishedFileId, bool up))               \
+    X(SteamAPI_ISteamUGC_GetUserItemVote, steam::APICall(steam::UGC *, steam::PublishedFileId))                        \
+    X(SteamAPI_ISteamUGC_AddItemToFavorites, steam::APICall(steam::UGC *, steam::AppId, steam::PublishedFileId))       \
+    X(SteamAPI_ISteamUGC_RemoveItemFromFavorites, steam::APICall(steam::UGC *, steam::AppId, steam::PublishedFileId))  \
     X(SteamAPI_ISteamUGC_DeleteItem, steam::APICall(steam::UGC *, steam::PublishedFileId))                             \
     X(SteamAPI_ISteamUGC_AddContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))            \
     X(SteamAPI_ISteamUGC_RemoveContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))

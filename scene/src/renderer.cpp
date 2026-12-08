@@ -3,8 +3,10 @@
 #include "lottie.h"
 #include "particles.h"
 #include "texencode.h"
+#include "liveupdates.h"
 #include <d3d11shader.h>
-#include <dxgi.h>
+#include <dxgi1_3.h>
+#include <psapi.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
@@ -108,7 +110,7 @@ struct Renderer::State {
         bool cover = false;  // a picture the user chose: cropped to cover the box it is drawn in
     };
     struct Source {
-        const File *file = nullptr;
+        File *file = nullptr;
         texture::Info info;
         std::vector<texture::Level> levels;
         uint32_t skip = 0;
@@ -142,6 +144,7 @@ struct Renderer::State {
         Surface picture;
         std::string key;
         int width = 0, height = 0, margin = 0;
+        bool handedOn = false;  // the surface was an earlier document's node's
     };
     std::map<const sg::Node *, Effected> effected;
     Surface scratch;
@@ -166,6 +169,99 @@ struct Renderer::State {
     size_t timing = 0;  // the set the next frame uses; the oldest one issued
     float gpuMs = 0;    // the card's time for the newest frame read back
     const Inputs *in = nullptr;
+    // A scene being made (OpenDraft): its pictures and masks by the parent's numbers, and which of
+    // them the document shown names. `pictures` holds the same textures by asset id.
+    struct Draft {
+        Texture picture;  // no texture when the card refused it, `why` saying so
+        bool mask = false;
+        bool stale = false;      // its smaller levels are yet to be made from the largest
+        uint32_t edition = 1;    // counts the changes of its pixels, for the keys below
+        std::wstring why;
+    };
+    bool live = false;
+    std::map<uint32_t, Draft> drafts;
+    std::map<std::wstring, uint32_t> bound;
+    std::vector<uint8_t> weighted;  // Fill's rows, the colours weighted by the alpha
+
+    // Pixels handed to the card stay in this process's memory, which its job limits, until the card has
+    // copied them: after every 64 MB of them, waits until it has.
+    ComPtr<ID3D11Query> copied;
+    uint64_t uncopied = 0;
+    void Uploaded(uint64_t bytes) {
+        if ((uncopied += bytes) < (64ull << 20)) return;
+        uncopied = 0;
+        Finish();
+    }
+    // Waits until the card has done everything it was given.
+    void Finish() {
+        const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
+        if (!copied && FAILED(device->CreateQuery(&event, &copied))) { context->Flush(); return; }
+        context->End(copied.Get());
+        context->Flush();
+        // Most often it is done at once. After that the wait gives up the processor altogether: the
+        // driver's own threads need it to get on, and on a busy PC would not have it from a loop.
+        const auto since = std::chrono::steady_clock::now();
+        while (context->GetData(copied.Get(), nullptr, 0, 0) == S_FALSE) {
+            const auto waited = std::chrono::steady_clock::now() - since;
+            if (waited > std::chrono::milliseconds(1500)) break;
+            Sleep(waited > std::chrono::milliseconds(3) ? 1 : 0);
+        }
+    }
+    // Pictures let go of take their memory until the card is done with the frames that showed them.
+    // With much of it outstanding, more is asked for only once it is back: otherwise states following
+    // one another quickly are all in memory at once.
+    // The driver keeps some of it longer still. It is told to give that back only when this process
+    // nears the memory it may have with `bytes` more: on a busy PC that can take seconds, since the
+    // driver leaves it to threads that run when all else rests.
+    uint64_t released = 0;
+    void Reclaim(uint64_t bytes) {
+        if (released < (128ull << 20)) return;
+        released = 0;
+        Finish();
+        context->Flush();
+        PROCESS_MEMORY_COUNTERS memory{};
+        ComPtr<IDXGIDevice3> dxgi;
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) && memory.PagefileUsage + bytes > ipc::kLiveMemory * 6 / 10 &&
+            SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
+    }
+    void Settle(Draft *draft) {
+        if (!draft->stale || !draft->picture.view) return;
+        context->GenerateMips(draft->picture.view.Get());
+        draft->stale = false;
+    }
+    // What a key says about an asset whose pixels can change while the scene is drawn.
+    void Edition(const std::wstring &asset, std::string *key) const {
+        if (!live || asset.empty()) return;
+        const auto b = bound.find(asset);
+        const auto it = b == bound.end() ? drafts.end() : drafts.find(b->second);
+        if (it != drafts.end()) key->append((const char *)&it->second.edition, sizeof(it->second.edition));
+    }
+    // Gives the pictures of nodes with effects to the same nodes of the next document -- by id, or by
+    // place among those without one -- so that an edit does not make them anew. Only the textures go
+    // over: everything is drawn again.
+    void HandOn(const sg::Document &next) {
+        std::vector<const sg::Node *> before, after;
+        const std::function<void(const std::vector<sg::Node> &, std::vector<const sg::Node *> *)> walk =
+            [&](const std::vector<sg::Node> &nodes, std::vector<const sg::Node *> *out) {
+                for (const auto &n : nodes) { out->push_back(&n); walk(n.children, out); }
+            };
+        walk(d.nodes, &before);
+        walk(next.nodes, &after);
+        std::map<const sg::Node *, Effected> kept;
+        for (size_t i = 0; i < after.size(); ++i) {
+            const sg::Node *old = nullptr;
+            if (after[i]->id.empty()) old = i < before.size() && before[i]->id.empty() ? before[i] : nullptr;
+            else for (const auto *b : before) if (b->id == after[i]->id) old = b;
+            const auto it = old ? effected.find(old) : effected.end();
+            if (it == effected.end() || after[i]->effects.empty()) continue;
+            Effected e;
+            e.picture = std::move(it->second.picture);
+            e.handedOn = true;
+            kept[after[i]] = std::move(e);
+            effected.erase(it);
+        }
+        effected = std::move(kept);
+    }
 
     bool Make(Texture *t, int w, int h) {
         if (t->width == w && t->height == h && t->texture) return true;
@@ -219,12 +315,18 @@ struct Renderer::State {
         t.premultiplied = s.info.premultiplied || s.info.format == texture::Format::Bc4;
         return true;
     }
+    // Gives a file's memory back, which emptying it alone would not.
+    static void Release(File *file) { std::vector<uint8_t>().swap(file->bytes); }
+    File *FileNamed(const std::wstring &name) {
+        for (File &f : files) if (f.name == name) return &f;
+        return nullptr;
+    }
     // Every texture, with the finest levels of the largest ones left out until they fit the limit.
     bool Textures(int videoMemory, std::wstring *why) {
         std::vector<Source> sources;
         auto add = [&](const std::wstring &name, Texture *into) {
             Source s;
-            s.file = sg::Find(files, name);
+            s.file = FileNamed(name);
             s.into = into;
             if (!s.file || !texture::Read(s.file->bytes.data(), s.file->bytes.size(), &s.info, &s.levels, why))
                 return Fail(why, L"missing or invalid texture " + name);
@@ -236,7 +338,7 @@ struct Renderer::State {
         // takes half a second on a fast card and more on integrated graphics, time a lock screen
         // waiting for the scene's first frame does not have.
         for (const auto &setting : d.settings) {
-            const File *f = setting.image ? sg::Find(files, sg::ChosenName(setting.base.id)) : nullptr;
+            File *f = setting.image ? FileNamed(sg::ChosenName(setting.base.id)) : nullptr;
             int w = 0, h = 0;
             if (!f || !bitmap::ReadSize(f->bytes.data(), f->bytes.size(), f->bytes.size(), &w, &h)) continue;
             std::vector<uint8_t> tex;
@@ -244,8 +346,9 @@ struct Renderer::State {
             if (!EncodeTexture(device.Get(), f->bytes.data() + bitmap::kHeaderBytes, (uint32_t)w, (uint32_t)h, (size_t)w * 4,
                                TextureKind::Exact, &tex, &encodeWhy)) continue;
             chosenFiles.push_back({setting.base.id, File{sg::ChosenName(setting.base.id), std::move(tex)}});
+            Release(f);
         }
-        for (const auto &[id, cf] : chosenFiles) {
+        for (auto &[id, cf] : chosenFiles) {
             Source s;
             s.file = &cf;
             s.into = &chosen[id];
@@ -289,7 +392,13 @@ struct Renderer::State {
             ++reduced;
         }
         textureBytes = total;
-        for (const auto &s : sources) if (!Create(s, why)) return false;
+        // Each file goes as soon as its texture is made: a large scene's files and textures together
+        // would not fit the memory this process may have.
+        for (const auto &s : sources) {
+            if (!Create(s, why)) return false;
+            Uploaded(BytesFrom(s));
+            Release(s.file);
+        }
         for (auto &[id, t] : chosen) t.cover = true;
         return true;
     }
@@ -579,6 +688,9 @@ struct Renderer::State {
         LocalKey(p, W, H, M, &key);
         if (key != e.key || !e.picture.texture) {
             e.key.clear();
+            // One handed on by a much larger node is not kept for a smaller one.
+            if (e.handedOn && (int64_t)e.picture.width * e.picture.height > 2ll * (w + 64) * (h + 64)) e.picture = Surface{};
+            e.handedOn = false;
             if (!e.picture.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect picture");
             const Texture picture = View(e.picture, w, h);
             const float clear[4]{};
@@ -614,6 +726,7 @@ struct Renderer::State {
         put(&p.node, sizeof(p.node));
         put(&p.frame, sizeof(p.frame));
         key->append(ToUtf8(p.source)); key->push_back(0);
+        Edition(p.source, key);
         for (const auto &[k, v] : p.values) {
             if (k == L"x" || k == L"y" || k == L"width" || k == L"height" || k == L"rotation" || k == L"scale" || k == L"scale-x" ||
                 k == L"scale-y" || k == L"opacity")
@@ -641,6 +754,7 @@ struct Renderer::State {
         for (const auto &e : p.effects) {
             put(&e.effect, sizeof(e.effect));
             key->append(ToUtf8(e.mask)); key->push_back(0);
+            Edition(e.mask, key);
             for (const auto &[k, v] : e.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
             moves = moves || sg::EffectMoves(*e.effect);
             reads = reads || !e.effect->source.empty();
@@ -665,6 +779,8 @@ struct Renderer::State {
         put(&p.node, sizeof(p.node));
         key->append(ToUtf8(p.source)); key->push_back(0);
         key->append(ToUtf8(p.mask)); key->push_back(0);
+        Edition(p.source, key);
+        Edition(p.mask, key);
         for (const auto &[k, v] : p.values) { key->append(ToUtf8(k)); put(v.data(), sizeof(float) * 4); }
         // Words as well as numbers: a blend, a fit or colour stops chosen by a setting.
         for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
@@ -673,6 +789,63 @@ struct Renderer::State {
         EffectsKey(p, key);
         for (const auto &c : p.children) Key(c, key);
         key->push_back(1);
+    }
+
+    // What drawing needs besides a scene: the shaders, states and timing queries.
+    bool Pipeline(std::wstring *why) {
+        if (!chain.Open(device.Get(), why) || !particles.Open(device.Get(), why)) return false;
+        // Already compiled, so a scene's first frame never waits for the shader compiler.
+        if (FAILED(device->CreateVertexShader(g_scene_draw_vs, sizeof(g_scene_draw_vs), nullptr, &drawVs)) ||
+            FAILED(device->CreatePixelShader(g_scene_draw_ps, sizeof(g_scene_draw_ps), nullptr, &drawPs)) ||
+            FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &fullScreenVs)))
+            return Fail(why, L"cannot create the scene renderer's shaders");
+        D3D11_BUFFER_DESC cb{};
+        cb.Usage = D3D11_USAGE_DEFAULT; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cb.ByteWidth = sizeof(DrawConstants);
+        if (FAILED(device->CreateBuffer(&cb, nullptr, &drawConstants))) return Fail(why, L"cannot create scene constants");
+        cb.ByteWidth = sizeof(ShaderConstants);
+        if (FAILED(device->CreateBuffer(&cb, nullptr, &shaderConstants))) return Fail(why, L"cannot create scene constants");
+        D3D11_SAMPLER_DESC samp{};
+        samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        samp.AddressU = samp.AddressV = samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+        samp.MaxLOD = D3D11_FLOAT32_MAX;
+        if (FAILED(device->CreateSamplerState(&samp, &sampler))) return Fail(why, L"cannot create the scene sampler");
+        // Premultiplied colours: normal is "over"; add keeps what is below and adds light; screen is
+        // 1 - (1 - a)(1 - b); multiply darkens what is below by the picture, through its coverage.
+        struct BlendSpec { D3D11_BLEND src, dst, srcAlpha, dstAlpha; };
+        const BlendSpec specs[4]{
+            {D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+            {D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE},
+            {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+            {D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
+        };
+        for (int i = 0; i < 4; ++i) {
+            D3D11_BLEND_DESC bd{};
+            auto &rt = bd.RenderTarget[0];
+            rt.BlendEnable = TRUE;
+            rt.SrcBlend = specs[i].src; rt.DestBlend = specs[i].dst; rt.BlendOp = D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = specs[i].srcAlpha; rt.DestBlendAlpha = specs[i].dstAlpha; rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            if (FAILED(device->CreateBlendState(&bd, &blends[i]))) return Fail(why, L"cannot create the scene blend states");
+        }
+        D3D11_BLEND_DESC bd{};
+        bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(device->CreateBlendState(&bd, &opaque))) return Fail(why, L"cannot create the scene blend states");
+        D3D11_RASTERIZER_DESC rd{};
+        rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+        if (FAILED(device->CreateRasterizerState(&rd, &raster))) return Fail(why, L"cannot create the scene rasterizer state");
+        layers.resize(sg::kMaxNesting + 2);
+        // Timing is a measure, not a need: a card that cannot make these queries still draws.
+        for (Timing &t : timings) {
+            const D3D11_QUERY_DESC clock{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, stamp{D3D11_QUERY_TIMESTAMP, 0}, event{D3D11_QUERY_EVENT, 0};
+            ComPtr<ID3D11Query> disjoint, begin, end;
+            if (SUCCEEDED(device->CreateQuery(&clock, &disjoint)) && SUCCEEDED(device->CreateQuery(&stamp, &begin)) &&
+                SUCCEEDED(device->CreateQuery(&stamp, &end))) {
+                t.disjoint = disjoint; t.begin = begin; t.end = end;
+            }
+            device->CreateQuery(&event, &t.done);
+        }
+        return true;
     }
 };
 
@@ -688,12 +861,12 @@ float Renderer::TrialSeconds() const {
     return std::min(120.f, seconds);
 }
 
-bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int height, int videoMemory, std::wstring *why) {
+bool Renderer::Open(ID3D11Device *device, Files files, int width, int height, int videoMemory, std::wstring *why) {
     auto s = std::make_unique<State>();
     s->device = device;
     device->GetImmediateContext(&s->context);
     s->width = width; s->height = height;
-    s->files = files;
+    s->files = std::move(files);
     const auto *xml = sg::Find(s->files, L"scene.xml");
     if (!xml || !sg::Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), sg::Mode::Stored, &s->d, why)) return false;
     if (!s->Textures(videoMemory, why)) return false;
@@ -719,65 +892,159 @@ bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int hei
         return true;
     };
     for (const auto &n : s->d.nodes) if (!slots(n)) return false;
-    if (!s->chain.Open(device, why) || !s->particles.Open(device, why)) return false;
     for (const auto &a : s->d.assets)
         if (a.kind == sg::AssetKind::Mask) {
             const auto &t = s->pictures[a.id];
             s->masks[a.id] = {t.view.Get(), t.u, t.v};
         }
-    // Already compiled, so a scene's first frame never waits for the shader compiler.
-    if (FAILED(device->CreateVertexShader(g_scene_draw_vs, sizeof(g_scene_draw_vs), nullptr, &s->drawVs)) ||
-        FAILED(device->CreatePixelShader(g_scene_draw_ps, sizeof(g_scene_draw_ps), nullptr, &s->drawPs)) ||
-        FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &s->fullScreenVs)))
-        return Fail(why, L"cannot create the scene renderer's shaders");
-    D3D11_BUFFER_DESC cb{};
-    cb.Usage = D3D11_USAGE_DEFAULT; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    cb.ByteWidth = sizeof(DrawConstants);
-    if (FAILED(device->CreateBuffer(&cb, nullptr, &s->drawConstants))) return Fail(why, L"cannot create scene constants");
-    cb.ByteWidth = sizeof(ShaderConstants);
-    if (FAILED(device->CreateBuffer(&cb, nullptr, &s->shaderConstants))) return Fail(why, L"cannot create scene constants");
-    D3D11_SAMPLER_DESC samp{};
-    samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-    samp.AddressU = samp.AddressV = samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-    samp.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(device->CreateSamplerState(&samp, &s->sampler))) return Fail(why, L"cannot create the scene sampler");
-    // Premultiplied colours: normal is "over"; add keeps what is below and adds light; screen is
-    // 1 - (1 - a)(1 - b); multiply darkens what is below by the picture, through its coverage.
-    struct BlendSpec { D3D11_BLEND src, dst, srcAlpha, dstAlpha; };
-    const BlendSpec specs[4]{
-        {D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
-        {D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE},
-        {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
-        {D3D11_BLEND_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA},
-    };
-    for (int i = 0; i < 4; ++i) {
-        D3D11_BLEND_DESC bd{};
-        auto &rt = bd.RenderTarget[0];
-        rt.BlendEnable = TRUE;
-        rt.SrcBlend = specs[i].src; rt.DestBlend = specs[i].dst; rt.BlendOp = D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha = specs[i].srcAlpha; rt.DestBlendAlpha = specs[i].dstAlpha; rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        if (FAILED(device->CreateBlendState(&bd, &s->blends[i]))) return Fail(why, L"cannot create the scene blend states");
-    }
-    D3D11_BLEND_DESC bd{};
-    bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    if (FAILED(device->CreateBlendState(&bd, &s->opaque))) return Fail(why, L"cannot create the scene blend states");
-    D3D11_RASTERIZER_DESC rd{};
-    rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
-    if (FAILED(device->CreateRasterizerState(&rd, &s->raster))) return Fail(why, L"cannot create the scene rasterizer state");
-    s->layers.resize(sg::kMaxNesting + 2);
-    // Timing is a measure, not a need: a card that cannot make these queries still draws.
-    for (Timing &t : s->timings) {
-        const D3D11_QUERY_DESC clock{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, stamp{D3D11_QUERY_TIMESTAMP, 0}, event{D3D11_QUERY_EVENT, 0};
-        ComPtr<ID3D11Query> disjoint, begin, end;
-        if (SUCCEEDED(device->CreateQuery(&clock, &disjoint)) && SUCCEEDED(device->CreateQuery(&stamp, &begin)) &&
-            SUCCEEDED(device->CreateQuery(&stamp, &end))) {
-            t.disjoint = disjoint; t.begin = begin; t.end = end;
-        }
-        device->CreateQuery(&event, &t.done);
-    }
+    if (!s->Pipeline(why)) return false;
+    s->files.clear();
+    s->chosenFiles.clear();
     s_ = std::move(s);
     return true;
+}
+
+bool Renderer::OpenDraft(ID3D11Device *device, int width, int height, std::wstring *why) {
+    auto s = std::make_unique<State>();
+    s->device = device;
+    device->GetImmediateContext(&s->context);
+    s->width = width; s->height = height;
+    s->live = true;
+    if (!s->Pipeline(why)) return false;
+    s_ = std::move(s);
+    return true;
+}
+
+bool Renderer::MakePicture(uint32_t number, bool mask, int width, int height, std::wstring *why) {
+    if (!s_ || !s_->live) return Fail(why, L"the scene is not being made");
+    auto &s = *s_;
+    const int most = (int)texture::kMaxSide;
+    if (width < 1 || height < 1 || width > most || height > most) return Fail(why, L"picture size out of range");
+    if (s.drafts.count(number) || s.drafts.size() >= 4 * sg::kMaxImages) return Fail(why, L"too many pictures, or one made twice");
+    const uint64_t bytes = ipc::LiveBytes(width, height, mask);
+    s.Reclaim(bytes);
+    State::Draft d;
+    d.mask = mask;
+    // Twice the limit, for a document's pictures beside those of the one it takes the place of.
+    if (s.textureBytes + bytes > 2 * ipc::kMaxLiveBytes) d.why = L"the pictures take too much video memory";
+    else {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = (UINT)width; desc.Height = (UINT)height;
+        desc.MipLevels = 0; desc.ArraySize = 1;  // every level down to 1 x 1
+        desc.Format = mask ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        // A render target only so that the card makes the smaller levels.
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        State::Texture &t = d.picture;
+        HRESULT hr = s.device->CreateTexture2D(&desc, nullptr, &t.texture);
+        if (SUCCEEDED(hr)) hr = s.device->CreateShaderResourceView(t.texture.Get(), nullptr, &t.view);
+        if (FAILED(hr)) {
+            t = State::Texture{};
+            d.why = animelogon::Format(L"the graphics card has no room for a picture of %d x %d (0x%08X)", width, height, hr);
+        } else {
+            t.width = width; t.height = height; t.usedW = width; t.usedH = height;
+            s.textureBytes += bytes;
+        }
+    }
+    s.drafts[number] = std::move(d);
+    return true;
+}
+
+bool Renderer::FillPicture(uint32_t number, const RECT &area, const uint8_t *bytes, size_t size, std::wstring *why) {
+    if (!s_) return Fail(why, L"the scene is not being made");
+    auto &s = *s_;
+    const auto it = s.drafts.find(number);
+    if (it == s.drafts.end()) return Fail(why, L"no such picture");
+    State::Draft &d = it->second;
+    if (!d.picture.texture) return true;  // refused when a document names it
+    if (area.left < 0 || area.top < 0 || area.right <= area.left || area.bottom <= area.top || area.right > d.picture.width ||
+        area.bottom > d.picture.height) return Fail(why, L"pixels outside their picture");
+    const size_t w = (size_t)(area.right - area.left), h = (size_t)(area.bottom - area.top);
+    if (size != w * h * (d.mask ? 1 : 4)) return Fail(why, L"pixels do not fill their area");
+    if (!d.mask) {
+        // Weighted by the alpha as the importer does it, so that the smaller levels and the filtering
+        // between pixels leave no fringe round a cut-out.
+        s.weighted.resize(size);
+        uint8_t *to = s.weighted.data();
+        for (size_t i = 0; i < w * h; ++i, bytes += 4, to += 4) {
+            const unsigned a = bytes[3];
+            to[0] = (uint8_t)((bytes[0] * a + 127) / 255);
+            to[1] = (uint8_t)((bytes[1] * a + 127) / 255);
+            to[2] = (uint8_t)((bytes[2] * a + 127) / 255);
+            to[3] = (uint8_t)a;
+        }
+        bytes = s.weighted.data();
+    }
+    const D3D11_BOX box{(UINT)area.left, (UINT)area.top, 0, (UINT)area.right, (UINT)area.bottom, 1};
+    s.context->UpdateSubresource(d.picture.texture.Get(), 0, &box, bytes, (UINT)(w * (d.mask ? 1 : 4)), 0);
+    s.Uploaded(size);
+    d.stale = true;
+    ++d.edition;
+    return true;
+}
+
+bool Renderer::DropPicture(uint32_t number, std::wstring *why) {
+    if (!s_) return Fail(why, L"the scene is not being made");
+    auto &s = *s_;
+    const auto it = s.drafts.find(number);
+    if (it == s.drafts.end()) return Fail(why, L"no such picture");
+    State::Draft &d = it->second;
+    // The document shown keeps its own hold of the texture, if it still names it.
+    s.Settle(&d);
+    if (d.picture.texture) {
+        const uint64_t bytes = ipc::LiveBytes(d.picture.width, d.picture.height, d.mask);
+        s.textureBytes -= bytes;
+        if (std::none_of(s.bound.begin(), s.bound.end(), [&](const auto &b) { return b.second == number; })) s.released += bytes;
+    }
+    s.drafts.erase(it);
+    return true;
+}
+
+bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint32_t> &named, std::wstring *why) {
+    if (!s_ || !s_->live) return Fail(why, L"the scene is not being made");
+    auto &s = *s_;
+    sg::Document next;
+    if (!sg::Parse(document, sg::Mode::Package, &next, why) || !ipc::CheckLive(next, why)) return false;
+    std::map<std::wstring, State::Texture> pictures;
+    std::map<std::wstring, uint32_t> bound;
+    for (const auto &a : next.assets) {
+        if (a.kind == sg::AssetKind::Sound) continue;
+        const auto n = named.find(a.id);
+        const auto d = n == named.end() ? s.drafts.end() : s.drafts.find(n->second);
+        if (d == s.drafts.end()) return Fail(why, L"there are no pixels for " + a.id);
+        if (!d->second.picture.texture) return Fail(why, a.id + L": " + d->second.why);
+        if (d->second.mask != (a.kind == sg::AssetKind::Mask)) return Fail(why, a.id + L" has the pixels of the other kind");
+        s.Settle(&d->second);
+        pictures[a.id] = d->second.picture;
+        bound[a.id] = n->second;
+    }
+    // Those dropped while the document before showed them go with it.
+    for (const auto &[asset, number] : s.bound)
+        if (!s.drafts.count(number)) {
+            const State::Texture &t = s.pictures[asset];
+            const sg::Asset *was = s.d.FindAsset(asset);
+            s.released += ipc::LiveBytes(t.width, t.height, was && was->kind == sg::AssetKind::Mask);
+        }
+    // Nothing that points into the document shown until now may outlive it.
+    s.HandOn(next);
+    s.drawn.clear();
+    s.masks.clear();
+    s.lastKey.clear();
+    // A node growing under the pointer leaves a texture behind for each size its effects worked at.
+    if (s.chain.Pooled() > 24) s.chain.Trim();
+    s.d = std::move(next);
+    s.pictures = std::move(pictures);
+    s.bound = std::move(bound);
+    for (const auto &a : s.d.assets)
+        if (a.kind == sg::AssetKind::Mask) s.masks[a.id] = {s.pictures[a.id].view.Get(), 1, 1};
+    return true;
+}
+
+void Renderer::Trim() {
+    if (!s_) return;
+    s_->chain.Trim();
+    s_->scratch = Surface{};
 }
 
 bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why,
@@ -825,6 +1092,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     default: s.soft = scale >= 1 ? 2 : 4; break;
     }
     s.density = s.particlePercent / 100.0 * (s.quality == RenderQuality::Low ? .5 : 1);
+    for (const auto &[id, number] : s.bound)
+        if (const auto d = s.drafts.find(number); d != s.drafts.end()) s.Settle(&d->second);
     if (stamps) {
         s.context->Begin(timing.disjoint.Get());
         s.context->End(timing.begin.Get());
