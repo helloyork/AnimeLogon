@@ -52,6 +52,7 @@ Changes merged into the develop branch for the next release.
 - Components with a background plate and a reflection both turned on: the reflection begins at the plate's lower edge. Before, in the built-in components it began under the text and lay over the plate.
 - **Word clock**: with the plate filled with **Light acrylic**, the time takes the **Light card text color** as the part of the day did. Before, it stayed white and could hardly be read.
 - **Clock** with a background plate: the plate takes in AM/PM. Before, AM/PM stood partly outside it when the time was about as wide as the date.
+- On the theme page, a component that moves, such as a spectrum, keeps its glass while you drag it, and a component you drag stays under the moving ones over it. Before, its glass was gone until you let go, and it lay over all of them.
 
 ## 1.2.1
 

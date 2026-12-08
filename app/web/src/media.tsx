@@ -190,19 +190,20 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
 // is shown again. `rev` numbers the theme's picture meanwhile: a newer one is asked after at once, rather
-// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `cover`: where what covers it is served, when a layer of the theme is over it
+// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `onGlass` is told its
+// glass whenever that changes. `cover`: where what covers it is served, when a layer of the theme is over it
 // (covers.tsx), which covers its glass too. One that blends with the wallpaper (X-Part-Blend) is blended
 // with what is under it here (blend.ts).
-export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, cover }: {
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, onGlass, cover }: {
   theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
-  rev?: number; onFrame?: (part: string, rev: number) => void; cover?: string;
+  rev?: number; onFrame?: (part: string, rev: number) => void; onGlass?: (part: string, glass: PictureGlass | null) => void; cover?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ rev, onFrame });
+  const latest = useRef({ rev, onFrame, onGlass });
   const askNow = useRef(() => {});
   useEffect(() => {
     const newer = latest.current.rev !== undefined && rev !== undefined && rev !== latest.current.rev;
-    latest.current = { rev, onFrame };
+    latest.current = { rev, onFrame, onGlass };
     if (newer) askNow.current();
   });
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
@@ -257,7 +258,9 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
           const glassText = response.headers.get('X-Part-Glass') || '';
           if (glassText !== glassSaid) {
             glassSaid = glassText;
-            setShownGlass(glassOf(response));
+            const said = glassOf(response);
+            setShownGlass(said);
+            latest.current.onGlass?.(part, said);
           }
           fresh = false;
         }
