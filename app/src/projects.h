@@ -128,6 +128,10 @@ public:
     bool MoveTo(Library &library, const std::wstring &layer, size_t to);
     // Whether the stack has another item, name or order since this was last asked.
     bool StackChanged() { return std::exchange(restacked_, false); }
+    // What came of an edit to the bones of a layer; `file` is the name its rig is kept by, empty without one.
+    // With `again` the bones are as they were, and it belongs to the step there is.
+    bool Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
+              std::vector<std::wstring> *made, std::wstring *why);
     // Painting on a mask: `bytes`, one a pixel, rows `area` wide, go into it. Nothing is a step, or written,
     // before EndStroke, which anything else done to the project calls first. Returns the mask as it is now,
     // for who shows it; null when there is none such.

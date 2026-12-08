@@ -265,7 +265,21 @@ export interface ProjectScene {
   // percent across or down the picture.
   assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
   settings: SceneSetting[];
+  rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
 }
+// Bones in a line, as the person drew them (app/src/rigedit.h): a lock of hair, an arm. Places are in the box of
+// the layer that has them.
+export interface BoneChain {
+  id: string;
+  name: string;
+  named: boolean;
+  stiff: boolean;  // bends only at its joints
+  on: string;      // the chain it hangs from, or empty, and the bone of it
+  bone: number;
+  joints: number[][];  // one more than it has bones, the root first
+}
+// What is said of a bone: its own values, those of its sway after "sway.", and what moves them.
+export interface SceneBone { id: string; values: Record<string, string>; sways: boolean; motions: SceneMotion[] }
 export interface SceneLayer {
   id: string;
   kind: 'layer' | 'fill' | 'particles' | 'group';
@@ -276,6 +290,7 @@ export interface SceneLayer {
   effects: SceneEffect[];  // in the order they are applied
   motions: SceneMotion[];
   layers?: SceneLayer[];   // a group's
+  bones?: SceneBone[];     // of one with a rig, those something is said of
 }
 export interface SceneEffect {
   id: string;    // what it was added as, and a number
@@ -322,7 +337,7 @@ export interface CatalogAttribute {
   moves: boolean;  // a motion can move it
 }
 export interface SceneCatalog {
-  layers: Record<'node' | 'layer' | 'fill' | 'particles', CatalogAttribute[]>;
+  layers: Record<'node' | 'layer' | 'fill' | 'particles' | 'bone' | 'sway', CatalogAttribute[]>;
   effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
   presets: Record<string, Record<string, string>>;
   data: { name: string; words: string[] }[];
@@ -658,12 +673,14 @@ export interface Bound {
 // of its own top left, top right, bottom right and bottom left corner, in fractions of the frame. `now`, as
 // it is drawn in that frame; `rest`, without motions, which is what dragging it changes, and `pivot`, the
 // point it turns about then. Null for one without a size, such as a group that holds nothing. `hidden`: it
-// is not drawn, for its own opacity or that of a group it is in.
+// is not drawn, for its own opacity or that of a group it is in. `joints`, of the layer whose bones are worked on
+// (bonepointer.ts): where each chain's are in that frame, x and y in turn, in the layer's box.
 export interface LayerPlace {
   now: number[] | null;
   rest: number[] | null;
   pivot: number[] | null;
   hidden?: boolean;
+  joints?: Record<string, number[]>;
 }
 export type LayerPlaces = Record<string, LayerPlace>;  // by the layer's id, groups too
 
@@ -699,6 +716,9 @@ export type FromNative =
   // Answers projectHit: the layers of the project's scene that can be seen at a point of the frame shown,
   // in fractions of it, the topmost first.
   | { type: 'projectHit'; seq: number; x: number; y: number; layers: string[] }
+  // Answers projectWeights: how much of each vertex of a layer's mesh a chain of its bones has, two hexadecimal digits
+  // each, and when it was asked for the mesh: x and y of the vertices in the layer's box, and three a triangle.
+  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { points: number[]; triangles: number[] } }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`

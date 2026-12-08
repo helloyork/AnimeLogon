@@ -4,7 +4,9 @@ import { useMemo } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover } from '@fluentui/react-components';
 import { t as tr } from '../i18n';
 import { useStore, type Restack } from '../store';
-import { chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, removeEffect, removeLayers, restackLayer, setEffect, showLayers, ungroupLayer } from './scene';
+import { ChainItems } from './BoneView';
+import { chainName } from './rig';
+import { chainsOf, chosen, duplicateLayers, findLayer, groundOf, groupLayers, hidden, layerPlace, removeEffect, removeLayers, restackLayer, setEffect, showLayers, ungroupLayer } from './scene';
 import { OrderItems } from './stacking';
 
 export interface ItemAt {
@@ -12,6 +14,7 @@ export interface ItemAt {
   y: number;
   id: string;
   effect?: string;
+  bone?: string;  // a chain of its bones
 }
 
 const ORDER: [Restack, 'inspector.order.front' | 'inspector.order.forward' | 'inspector.order.backward' | 'inspector.order.back', string][] = [
@@ -26,7 +29,7 @@ export function ItemMenu({ at, onClose, onRename }: { at: ItemAt | null; onClose
   return (
     <Menu open={!!at} onOpenChange={(_, d) => { if (!d.open) onClose(); }} positioning={{ target, position: 'below', align: 'start', offset: 2 }}>
       <MenuPopover className="menu">
-        <MenuList>{at && (findLayer(at.id) ? at.effect ? <EffectItems at={at} onRename={onRename} /> : <LayerItems id={at.id} onRename={onRename} /> : <OrderItems id={at.id} />)}</MenuList>
+        <MenuList>{at && (findLayer(at.id) ? at.effect ? <EffectItems at={at} onRename={onRename} /> : at.bone ? <BoneItems at={at} onRename={onRename} /> : <LayerItems id={at.id} onRename={onRename} /> : <OrderItems id={at.id} />)}</MenuList>
       </MenuPopover>
     </Menu>
   );
@@ -43,6 +46,11 @@ function EffectItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => 
       <MenuItem secondaryContent="Delete" onClick={() => removeEffect(effect.id)}>{tr('layers.delete')}</MenuItem>
     </>
   );
+}
+
+function BoneItems({ at, onRename }: { at: ItemAt; onRename?: (id: string) => void }) {
+  const layer = findLayer(at.id)?.layer, chain = chainsOf(layer).find(c => c.id === at.bone);
+  return layer && chain ? <ChainItems layer={layer} chain={chain} onRename={onRename && (() => onRename(chainName(layer, chain.id)))} /> : null;
 }
 
 // A layer's commands, which are those of all the layers selected where it is one of them.

@@ -20,6 +20,7 @@
 
 #include "json.h"
 #include "projectfolder.h"
+#include "rigedit.h"
 #include "scenedrag.h"
 
 namespace app::sceneedit {
@@ -89,7 +90,7 @@ Result Group(const Moment &m, const std::vector<std::wstring> &ids);
 Result Ungroup(const Moment &m, const std::wstring &id);
 // Another place or size typed in leaves what is in a group with the layer where it is, as a drag does.
 Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
-// A layer's or an effect's name, or with no `id` the scene's. An empty one takes a name away again.
+// A layer's or an effect's name, a chain of bones' ("<rig>/<chain>"), or with no `id` the scene's. An empty one takes a name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
 
 // Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others. `as` is
@@ -99,10 +100,16 @@ Result RemoveEffect(const Moment &m, const std::wstring &effect);  // and what m
 Result MoveEffect(const Moment &m, const std::wstring &effect, int at);
 Result SetEffect(const Moment &m, const std::wstring &effect, const Values &values);
 
-// Motions of a layer, or with no `id` of the camera, by their place among them.
+// Motions of a layer, of a bone ("<layer>/<bone>"), or with no `id` of the camera, by their place among them.
 Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion);
 Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion);
 Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
+
+// How a bone, "<layer>/<bone>", is held: "rotation" ...; and how it sways: "sway.strength" ... A value for "sway"
+// itself makes it sway; without one it no longer does, and what moves the sway goes with it.
+Result SetBone(const Moment &m, const std::wstring &id, const Values &values);
+// Puts what became of a layer's bones into the scene: `rig` is the name of made.rig's file among the pixels.
+Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made);
 
 // A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.

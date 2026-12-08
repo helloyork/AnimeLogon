@@ -14,8 +14,9 @@ import { AddMenu } from './AddMenu';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { dropEffect, dropLayers, GROUND, layerRows, past, type Box, type Drop, type Row } from './layerrows';
 import { iconOf, ShapePicture } from './Outline';
-import { addedAs, CAMERA, chosen, edit, effectPart, findLayer, hidden, moveLayers, sceneLayer, setEffect, showLayers } from './scene';
-import { cameraIcon, effectIcon, LayerPicture } from './sceneicons';
+import { chainName } from './rig';
+import { addedAs, bonePart, CAMERA, chainsOf, chosen, edit, effectPart, findLayer, hidden, moveLayers, sceneLayer, setEffect, showLayers } from './scene';
+import { boneIcon, cameraIcon, effectIcon, LayerPicture } from './sceneicons';
 import { effectLabel, layerName } from './scenewords';
 import { placeOf, rowAt, target } from './stackrows';
 
@@ -46,8 +47,8 @@ export function LayerList() {
   };
 
   const ground = !s.sel.inst || s.sel.inst === 'wallpaper', theme = s.sel.inst === THEME_SETTINGS, camera = s.sel.inst === CAMERA;
-  const isOn = (r: Row) => (r.kind === 'ground' ? ground : r.kind === 'effect' ? s.sel.inst === r.id && s.sel.part === effectPart(r.effect!)
-    : r.kind === 'layer' ? !effectPartOf(s.sel.part) && (s.sel.inst === r.id || s.also.includes(r.id)) : s.sel.inst === r.id);
+  const isOn = (r: Row) => (r.kind === 'ground' ? ground : partOf(r) ? s.sel.inst === r.id && s.sel.part === partOf(r)
+    : r.kind === 'layer' ? !s.sel.part && (s.sel.inst === r.id || s.also.includes(r.id)) : s.sel.inst === r.id);
   const current = camera ? CAMERA : theme ? THEME_SETTINGS : rows.find(isOn)?.key ?? GROUND;
   const keys = [...rows.map(r => r.key), ...(scene?.camera.motions.length ? [CAMERA] : []), THEME_SETTINGS];
 
@@ -71,7 +72,7 @@ export function LayerList() {
     const r = rows.find(x => x.key === key);
     if (!r) return;
     if (r.kind === 'ground') return select(null);
-    if (r.kind === 'effect') return select(r.id, effectPart(r.effect!));
+    if (partOf(r)) return select(r.id, partOf(r));
     const now = chosen().filter(id => id !== scene?.layers[0]?.id || !ground);
     if (r.kind === 'layer' && now.length && (e?.ctrlKey || e?.metaKey)) {
       const rest = now.includes(r.id) ? now.filter(id => id !== r.id) : [...now, r.id];
@@ -88,7 +89,7 @@ export function LayerList() {
   /* --- dragging a row --- */
   const dragged = useRef(false);
   const grab = (e: ReactPointerEvent<HTMLElement>, r: Row) => {
-    if (e.button !== 0 || r.kind === 'ground' || (e.target as HTMLElement).closest('button, input')) return;
+    if (e.button !== 0 || r.kind === 'ground' || r.kind === 'bone' || (e.target as HTMLElement).closest('button, input')) return;
     const box = list.current!, scroller = box.closest<HTMLElement>('[data-scrolls]')!;
     const y0 = e.clientY, scroll0 = scroller.scrollTop;
     let boxes: Box[] = [], left = 0, width = 0, moving = false, x = e.clientX, y = y0, frame = 0;
@@ -198,7 +199,7 @@ export function LayerList() {
         else if (r?.depth) go(rows.slice(0, at).reverse().find(x => x.depth < r.depth)?.key);
         break;
       case 'Enter': case ' ': pick(key, e); break;
-      case 'F2': if (r?.kind === 'layer' || r?.kind === 'effect') setNaming(r.effect ?? r.id); break;
+      case 'F2': if (r && nameKey(r)) setNaming(nameKey(r)); break;
       default: return;
     }
     e.preventDefault();
@@ -208,7 +209,7 @@ export function LayerList() {
     e.preventDefault();
     if (!isOn(r)) pick(r.key);
     const b = (e.currentTarget as HTMLElement).getBoundingClientRect(), keyed = !e.clientX && !e.clientY;
-    setMenu({ x: keyed ? b.left + 40 : e.clientX, y: keyed ? b.bottom : e.clientY, id: r.kind === 'ground' ? scene?.layers[0]?.id ?? '' : r.id, effect: r.effect });
+    setMenu({ x: keyed ? b.left + 40 : e.clientX, y: keyed ? b.bottom : e.clientY, id: r.kind === 'ground' ? scene?.layers[0]?.id ?? '' : r.id, effect: r.effect, bone: r.bone });
   };
 
   const hover = s.hover?.inst;
@@ -221,12 +222,12 @@ export function LayerList() {
       <div className="layers-list" data-scrolls role="tree" aria-label={tr('layers.title')} aria-multiselectable="true">
         <div ref={list} className="rows" role="presentation">
           {rows.map((r, i) => {
-            const layer = r.kind === 'layer' || r.kind === 'effect' || (r.kind === 'ground' && r.id) ? findLayer(r.id, scene)?.layer : undefined;
+            const layer = r.kind === 'layer' || partOf(r) || (r.kind === 'ground' && r.id) ? findLayer(r.id, scene)?.layer : undefined;
             const instance = r.kind === 'component' ? t.instances.find(x => x.id === r.id) : undefined;
             return (
-              <RowView key={r.key} r={r} layer={layer} name={nameOf(r)} on={isOn(r)} first={current === r.key} pointed={hover === r.id && r.kind !== 'effect' && r.kind !== 'ground'}
-                shown={instance ? instance.visible : !layer ? null : r.effect ? !hidden(layer.effects.find(x => x.id === r.effect)?.params ?? {}) : !hidden(layer.attributes)}
-                missing={!!instance?.missing} naming={!!naming && naming === (r.effect ?? (r.kind === 'layer' ? r.id : ''))} lifted={held?.key === r.key} into={over?.into === r.id && r.kind === 'layer'}
+              <RowView key={r.key} r={r} layer={layer} name={nameOf(r)} on={isOn(r)} first={current === r.key} pointed={hover === r.id && !partOf(r) && r.kind !== 'ground'}
+                shown={instance ? instance.visible : !layer || r.bone ? null : r.effect ? !hidden(layer.effects.find(x => x.id === r.effect)?.params ?? {}) : !hidden(layer.attributes)}
+                missing={!!instance?.missing} naming={!!naming && naming === nameKey(r)} lifted={held?.key === r.key} into={over?.into === r.id && r.kind === 'layer'}
                 line={over && !over.into && over.line === i ? over.depth : over && !over.into && over.line === rows.length && i === rows.length - 1 ? -1 - over.depth : null}
                 picture={r.kind === 'ground' ? <img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} />
                   : instance ? iconOf(instance) : r.kind === 'cut' ? <ShapePicture layer={layerOf(r.id)!} height={56} /> : null}
@@ -253,13 +254,20 @@ export function LayerList() {
   );
 }
 
-const effectPartOf = (part: string | null) => !!part?.startsWith('fx:');
+// What it is selected as a part of its layer.
+const partOf = (r: Row) => (r.effect ? effectPart(r.effect) : r.bone ? bonePart(r.bone) : null);
+// What its name is kept under; empty for what is not named here.
+function nameKey(r: Row): string {
+  const layer = r.bone && sceneLayer(r.id);
+  return r.effect ?? (layer ? chainName(layer, r.bone!) : r.kind === 'layer' ? r.id : '');
+}
 function nameOf(r: Row): string {
   if (r.kind === 'component') return (instOf(r.id) as { label?: string } | undefined)?.label ?? r.id;
   if (r.kind === 'cut') return layerOf(r.id)?.name ?? r.id;
   const layer = sceneLayer(r.id);
   if (r.kind === 'ground' && !layer?.named) return tr('outline.background');
   if (!layer) return r.id;
+  if (r.bone) return chainsOf(layer).find(c => c.id === r.bone)?.name ?? r.bone;
   const effect = r.effect && layer.effects.find(e => e.id === r.effect);
   return effect ? effectLabel(layer, effect) : layerName(layer);
 }
@@ -292,7 +300,7 @@ interface RowProps {
 function hoverOn(r: Row, on: boolean) {
   const { hover } = getState();
   if (r.kind === 'ground') return;
-  if (on) setState({ hover: { inst: r.id, pk: null } });
+  if (on) setState({ hover: { inst: r.id, pk: r.bone ?? null } });
   else if (hover?.inst === r.id) setState({ hover: null });
 }
 
@@ -312,15 +320,15 @@ const RowView = memo(function RowView({ r, layer, name, on, first, pointed, show
     <div role="treeitem" aria-level={r.depth + 1} aria-selected={on} aria-expanded={r.folds ? !!r.open : undefined} aria-label={name} tabIndex={first ? 0 : -1} data-row={r.key} data-key={r.key}
       className={cx('lrow', r.kind, on && 'on', pointed && 'hover', shown === false && 'hidden', lifted && 'lifted', into && 'into')} style={{ paddingLeft: r.depth * STEP }}
       onPointerDown={e => acts.current.grab(e, r)} onClick={e => acts.current.click(e, r.key)} onContextMenu={e => acts.current.onMenu(e, r)}
-      onDoubleClick={() => (r.kind === 'layer' || r.kind === 'effect') && acts.current.name(r.effect ?? r.id)} onPointerEnter={e => !e.buttons && hoverOn(r, true)} onPointerLeave={e => !e.buttons && hoverOn(r, false)}>
+      onDoubleClick={() => nameKey(r) && acts.current.name(nameKey(r))} onPointerEnter={e => !e.buttons && hoverOn(r, true)} onPointerLeave={e => !e.buttons && hoverOn(r, false)}>
       {line !== null && <span className="drop-line" style={line < 0 ? { ...inset(-1 - line), top: 'auto', bottom: -1 } : inset(line)} aria-hidden="true" />}
       <button type="button" className="fold" tabIndex={-1} hidden={!r.folds} aria-label={r.folds ? tr(r.open ? 'layers.fold' : 'layers.unfold', { name }) : undefined}
         onClick={e => { e.stopPropagation(); acts.current.fold(r.id, !!r.open); }} onDoubleClick={e => e.stopPropagation()}>
         {r.open ? <ChevronDown12Regular /> : <ChevronRight12Regular />}
       </button>
       {!r.folds && <span className="fold" />}
-      <span className="ic">{picture ?? (effect ? effectIcon(addedAs(effect), effect.type) : layer && <LayerPicture layer={layer} />)}</span>
-      {naming && layer ? <NameBox id={r.effect ?? r.id} name={name} done={() => acts.current.name('')} /> : (
+      <span className="ic">{picture ?? (r.bone ? boneIcon : effect ? effectIcon(addedAs(effect), effect.type) : layer && <LayerPicture layer={layer} />)}</span>
+      {naming && layer ? <NameBox id={nameKey(r)} name={name} done={() => acts.current.name('')} /> : (
         <span className="nm" title={name}>
           <span className="ellipsis">{name}</span>
           {(missing || r.kind === 'cut') && <small className="ellipsis">{tr(missing ? 'inspector.missing' : 'outline.layer')}</small>}
@@ -335,7 +343,7 @@ const RowView = memo(function RowView({ r, layer, name, on, first, pointed, show
 }, (a, b) => (Object.keys(a) as (keyof RowProps)[]).every(k => k === 'act' || (k === 'r' ? same(a.r, b.r) : k === 'picture' ? !a.picture === !b.picture && a.r.kind !== 'ground' && a.r.kind !== 'cut' : a[k] === b[k])));
 const same = (a: Row, b: Row) => a.key === b.key && a.depth === b.depth && a.folds === b.folds && a.open === b.open && a.parent === b.parent && a.at === b.at && a.kind === b.kind;
 
-// A layer's or an effect's name, typed in its row. An empty one gives it back the name of what it is.
+// The name of a layer, an effect or a chain of bones, typed in its row. An empty one gives it back the name of what it is.
 function NameBox({ id, name, done }: { id: string; name: string; done: () => void }) {
   const [text, setText] = useState(name);
   const over = useRef(false);

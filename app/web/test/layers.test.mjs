@@ -43,6 +43,17 @@ test('a lowest layer that does not fill the picture is under the stack, over an 
   assert.equal(to(['sky'], 45).over, 'fill');
 });
 
+test('the bones of a layer are under it, before its effects, and fold with it', () => {
+  const chain = id => ({ id, name: id, named: false, stiff: false, on: '', bone: 0, joints: [[0, 0], [0, 1]] });
+  const figure = { ...scene, layers: [scene.layers[0], layer('girl', 'layer', { attributes: { rig: 'rig-1' }, effects: [effect('glow-2')] })], rigs: { 'rig-1': [chain('rest'), chain('bone-1')] } };
+  const own = [item('girl', 'layer'), item('clock', 'component')], all = layerRows(own, figure, new Set(['sky']));
+  assert.deepEqual(all.map(r => [r.key, r.kind, r.depth]), [['clock', 'component', 0], ['girl', 'layer', 0], ['girl/rest', 'bone', 1], ['girl/bone-1', 'bone', 1], ['girl/glow-2', 'effect', 1], ['#ground', 'ground', 0]]);
+  assert.deepEqual(layerRows(own, figure, new Set(['sky', 'girl'])).map(r => r.key), ['clock', 'girl', '#ground']);
+  // Nothing is dropped on them but what goes beside their layer.
+  const boxes = all.map((_, i) => ({ top: i * 40, height: 40 })), d = dropLayers(all, boxes, ['girl'], 2 * 40 + 5, 30);
+  assert.ok(!d || d.parent === '');
+});
+
 test('without a picture that is animated there is the background alone', () => {
   assert.deepEqual(layerRows([item('clock', 'component')], null, new Set()).map(r => [r.key, r.id]), [['clock', 'clock'], ['#ground', '']]);
 });

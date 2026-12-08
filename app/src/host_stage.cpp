@@ -38,7 +38,7 @@ bool Host::ProjectAnimated(const std::wstring &theme) const { return projects_.o
 
 void Host::ShowStage() {
     if (!ProjectAnimated(projects_.id())) StopStage();
-    else if (stage_.Running()) stage_.Show(project::SceneOf(projects_.now().animation), StagePixels());
+    else if (stage_.Running()) stage_.Show(StageScene(), StagePixels());
     SayStage();
 }
 
@@ -57,6 +57,8 @@ void Host::StopStage() {
     stage_.Stop();
     stageFrames_ = SceneEntry{};
     stageScene_ = nullptr;
+    still_ = {};
+    stage_.Joints(bonesOf_);
 }
 
 void Host::SayStage() {
@@ -133,7 +135,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         entry.hears = scenegraph::Parse(stageScene_->scene.document, scenegraph::Mode::Package, &document, nullptr) && scenegraph::ReadsSound(document);
     }
     if (entry.hears && motion) inputs.data.audio = SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos);
-    stage_.Show(project::SceneOf(projects_.now().animation), StagePixels());
+    stage_.Show(StageScene(), StagePixels());
     bool fresh = false;
     const plugin::Layers *f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);
     SayStage();

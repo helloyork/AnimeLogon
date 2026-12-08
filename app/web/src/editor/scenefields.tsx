@@ -12,21 +12,29 @@ import { clamp } from './geometry';
 import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, unwritten, type Edit, type Values } from './scene';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
 
-// Whose value it is: an effect's, or the layer's own. `of` names it in scenewords.ts.
+// Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
 export interface Owner {
   layer: SceneLayer;
   effect?: SceneEffect;
+  // "<layer>/<bone>"; `before` stands before the names of these values where it and what moves it says them.
+  bone?: { id: string; name: string; values: Record<string, string>; motions: SceneMotion[]; before: string };
   of: string;
 }
-const written = (o: Owner) => o.effect?.params ?? o.layer.attributes;
-const setting = (o: Owner, values: Values): Edit => (o.effect ? { do: 'effectSet', effect: o.effect.id, values } : { do: 'set', id: o.layer.id, values });
-const property = (o: Owner, name: string) => (o.effect ? `${o.effect.id}.${name}` : name);
+const written = (o: Owner) => o.bone?.values ?? o.effect?.params ?? o.layer.attributes;
+const setting = (o: Owner, values: Values): Edit => {
+  const b = o.bone;
+  if (b) return { do: 'boneSet', id: b.id, values: Object.fromEntries(Object.entries(values).map(([k, v]) => [b.before + k, v])) };
+  return o.effect ? { do: 'effectSet', effect: o.effect.id, values } : { do: 'set', id: o.layer.id, values };
+};
+const property = (o: Owner, name: string) => (o.bone ? o.bone.before + name : o.effect ? `${o.effect.id}.${name}` : name);
+// What has the motions that move it.
+const mover = (o: Owner) => o.bone?.id ?? o.layer.id;
 const settingOf = (value: string): SceneSetting | undefined => (value.startsWith('$') ? scene()?.settings?.find(s => s.id === value.slice(1)) : undefined);
 const scale = (o: Owner, a: CatalogAttribute) =>
   scaleOf(o.of, a, o.effect ? addedAs(o.effect) : o.layer.attributes.preset, o.layer.attributes.full === 'true' && !findLayer(o.layer.id)?.groups.length);
 // What a value is now, a setting's where that is what is written.
 export function valueOf(o: Owner, a: CatalogAttribute): string {
-  const raw = written(o)[a.name] ?? unwritten(a, o.layer.attributes);
+  const raw = written(o)[a.name] ?? unwritten(a, o.bone ? {} : o.layer.attributes);
   return settingOf(raw)?.default ?? raw;
 }
 
@@ -96,7 +104,7 @@ export const range = (low: number, high: number, factor: number, digits: number,
 /* --- any value --- */
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], value = valueOf(o, a), label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
-  const id = `sc-${o.effect?.id ?? o.layer.id}-${a.name}`;
+  const id = `sc-${o.bone?.id ?? o.effect?.id ?? o.layer.id}-${a.name}`;
   const set = (v: string | number | boolean | null) => [setting(o, { [a.name]: v })];
   const reset = { modified: raw !== undefined && !raw.startsWith('$'), onReset: () => void edit(set(null)) };
   const write = (v: string | number | boolean, gesture?: number) => void edit(set(v), gesture ? { gesture, live: true } : {});
@@ -141,7 +149,7 @@ function PairField({ id, label, detail, value, modified, onReset, write }: { id:
 const SOUNDS: [string, Key][] = [['audio.level', 'moves.sound.level'], ['audio.bass', 'moves.sound.bass'], ['audio.mid', 'moves.sound.mid'], ['audio.treble', 'moves.sound.treble']];
 type Mode = 'fixed' | 'sound' | 'time' | 'user' | 'other';
 
-const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.layer.motions, property(o, a.name));
+const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.bone?.motions ?? o.layer.motions, property(o, a.name));
 function modeOf(o: Owner, a: CatalogAttribute): Mode {
   if (settingOf(written(o)[a.name] ?? '')) return 'user';
   const all = movers(o, a).map(m => m.motion);
@@ -166,7 +174,7 @@ function movedBy(o: Owner, a: CatalogAttribute): { text: string; whole: boolean 
 // Takes away what changes a value now, so that it is fixed again at what it is written as.
 function still(o: Owner, a: CatalogAttribute): Edit[] {
   const s = settingOf(written(o)[a.name] ?? '');
-  return [...movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: o.layer.id, at })), ...(s ? [{ do: 'settingRemove', id: s.id }] : [])];
+  return [...movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: mover(o), at })), ...(s ? [{ do: 'settingRemove', id: s.id }] : [])];
 }
 
 function Moves({ o, a, says }: { o: Owner; a: CatalogAttribute; says?: string }) {
@@ -197,14 +205,13 @@ function MovesPanel({ o: was, a }: { o: Owner; a: CatalogAttribute }) {
     if (to === 'sound') {
       // From what it is now to a fifth of its slider farther, or down where there is no room.
       const at = clamp((base - low) / span, 0, 1) ** (1 / c.bend), far = fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
-      edits.push({ do: 'motionAdd', id: o.layer.id, motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: far } });
+      edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: far } });
     } else if (to === 'time') {
       // As much either way as there is room for, within reason.
       const room = Math.min(base - low, high - base) / 2;
-      edits.push({ do: 'motionAdd', id: o.layer.id, motion: { kind: 'wave', property: property_, amplitude: Math.max(1 / c.factor / 10 ** c.digits, fine(Math.min(room > 0 ? room : span / 8, span / 4))), period: 6 } });
+      edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'wave', property: property_, amplitude: Math.max(1 / c.factor / 10 ** c.digits, fine(Math.min(room > 0 ? room : span / 8, span / 4))), period: 6 } });
     } else if (to === 'user') {
-      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: `${o.effect ? effectLabel(o.layer, o.effect) : layerName(o.layer)} · ${name}`, default: value, on: o.effect?.id ?? o.layer.id, name: a.name,
-        
+      edits.push({ do: 'setting', kind: number ? 'number' : 'color', label: `${o.bone?.name ?? (o.effect ? effectLabel(o.layer, o.effect) : layerName(o.layer))} · ${name}`, default: value, on: o.bone?.id ?? o.effect?.id ?? o.layer.id, name: (o.bone?.before ?? '') + a.name,
         // The whole of its slider, or where that runs unevenly, as theirs does not, what leaves it near the middle.
         ...(number ? { min: Math.min(low, base), max: Math.max(c.bend > 1 ? fine(low + (base - low) * 2.5) : high, base), step: +(1 / c.factor / 10 ** c.digits).toFixed(6) } : {}) });
     }
@@ -229,7 +236,7 @@ function MovesPanel({ o: was, a }: { o: Owner; a: CatalogAttribute }) {
 
 const without = ({ kind, ...rest }: SceneMotion) => ({ kind, ...rest });
 // The edit that changes some of a motion.
-const changed = (o: Owner, at: number, motion: SceneMotion, values: Partial<Record<keyof SceneMotion, unknown>>): Edit => ({ do: 'motionSet', id: o.layer.id, at, motion: { ...without(motion), ...values } });
+const changed = (o: Owner, at: number, motion: SceneMotion, values: Partial<Record<keyof SceneMotion, unknown>>): Edit => ({ do: 'motionSet', id: mover(o), at, motion: { ...without(motion), ...values } });
 
 function BySound({ o, a }: { o: Owner; a: CatalogAttribute }) {
   // While this is open and nothing plays, the stage moves as if something did.
@@ -256,7 +263,7 @@ function ByTime({ o, a }: { o: Owner; a: CatalogAttribute }) {
   return (
     <div className="props">
       <ChoiceField id="by-how" label={tr('moves.how')} value={m.motion.kind} modified={false} onReset={() => {}} options={[{ value: 'wave', label: tr('moves.wave') }, { value: 'wander', label: tr('moves.wander') }]}
-        write={kind => void edit([{ do: 'motionSet', id: o.layer.id, at: m.at, motion: { kind, property: m.motion.property, amplitude: m.motion.amplitude, period: m.motion.period } }])} />
+        write={kind => void edit([{ do: 'motionSet', id: mover(o), at: m.at, motion: { kind, property: m.motion.property, amplitude: m.motion.amplitude, period: m.motion.period } }])} />
       <SceneNumber id="by-amplitude" label={tr('moves.amplitude')} value={+(m.motion.amplitude ?? 0)} scale={{ ...c, low: 0, high: span / 2, min: 0, max: span }} change={amplitude => [changed(o, m.at, m.motion, { amplitude })]} />
       <SceneNumber id="by-period" label={tr('moves.period')} value={+(m.motion.period ?? 1)} scale={range(0.5, 30, 1, 1, tr('unit.seconds'), { min: 0.1, max: 600, bend: 2 })} change={period => [changed(o, m.at, m.motion, { period })]} />
     </div>

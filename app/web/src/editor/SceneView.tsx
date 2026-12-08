@@ -5,20 +5,21 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/re
 import { MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
-import { select, useStore } from '../store';
+import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { Button, Crumbs, cx, IconButton, Segmented, Switch } from '../ui/controls';
 import { AddMotion } from './AddMenu';
 import { ChoiceField, Prop } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AMOUNTS, AREAS, maskSize, strengthAt, strengthsOf, type Strengths } from './ready';
-import { addedAs, askCatalog, attributesOf, chosen, edit, effectInfo, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, setEffect, theCatalog, type Values } from './scene';
+import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
+import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
 import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
 
-function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
+export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (
     <div className="ihead">
       <div className="top">
@@ -65,13 +66,13 @@ export function Effects({ layer }: { layer: SceneLayer | undefined }) {
 
 /* --- an effect --- */
 // The strengths it is offered in: a row over its values, which it sets together.
-function StrengthRow({ s, has, set }: { s: Strengths; has: (name: string) => string; set: (v: Values) => void }) {
+export function StrengthRow({ s, has, set, label = tr('scene.preset') }: { s: Strengths; has: (name: string) => string; set: (v: Values) => void; label?: string }) {
   const at = strengthAt(s, has);
   return (
     <>
       <span />
-      <Prop label={tr('scene.preset')}>
-        <Segmented label={tr('scene.preset')} options={s.map(([key], i) => ({ value: String(i), label: tr(key) }))} value={String(at)} onChange={i => set(s[+i][1])} />
+      <Prop label={label}>
+        <Segmented label={label} options={s.map(([key], i) => ({ value: String(i), label: tr(key) }))} value={String(at)} onChange={i => set(s[+i][1])} />
       </Prop>
     </>
   );
@@ -292,8 +293,9 @@ export function FreeGround() {
 
 // Delete, for what is selected of the picture; false when nothing of it is.
 export function removeSelected(part: string | null): boolean {
-  const ids = chosen();
+  const ids = chosen(), layer = sceneLayer(getState().sel.inst), chain = chainPart(part);
   if (part?.startsWith('fx:')) removeEffect(part.slice(3));
+  else if (layer && chain) void removeChain(layer, chain);
   else if (ids.length) removeLayers(ids);
   else return false;
   return true;

@@ -6,6 +6,8 @@
 #include "animelogon/log.h"
 #include "animelogon/text.h"
 
+#include "rigedit.h"
+
 using namespace animelogon;
 namespace sd = animelogon::scenedraft;
 namespace sg = animelogon::scenegraph;
@@ -231,13 +233,18 @@ std::wstring LiveStage::Places() const {
         for (const sg::Point &c : p.Corners()) out += Format(L"%s%.5f,%.5f", out.empty() ? L"[" : L",", c.x / w, c.y / h);
         return out + L"]";
     };
+    const auto joints = [&](const sg::Placed &layer) {
+        const auto named = lastShown_.pixels.find(layer.rig);
+        const auto r = layer.node->id != joints_ || named == lastShown_.pixels.end() ? nullptr : RigFor(named->second);
+        return r ? L",\"joints\":" + rigedit::JointsOf(*r, sg::PoseOf(layer, *r, lastInputs_.data.time)) : std::wstring();
+    };
     std::wstring out = L"{";
     for (size_t i = 0; i < drawn.size() && i < still.size(); ++i) {
         const std::wstring &id = drawn[i].placed->node->id;
         if (id.empty()) continue;
         const sg::Point pivot = still[i].Pivot();
         out += (out.size() > 1 ? L",\"" : L"\"") + id + L"\":{\"now\":" + corners(drawn[i]) + L",\"rest\":" + corners(still[i]) + L",\"pivot\":" +
-               (still[i].sized ? Format(L"[%.5f,%.5f]", pivot.x / w, pivot.y / h) : std::wstring(L"null")) + (drawn[i].hidden ? L",\"hidden\":true}" : L"}");
+               (still[i].sized ? Format(L"[%.5f,%.5f]", pivot.x / w, pivot.y / h) : std::wstring(L"null")) + joints(*drawn[i].placed) + (drawn[i].hidden ? L",\"hidden\":true}" : L"}");
     }
     return out + L"}";
 }

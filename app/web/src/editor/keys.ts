@@ -2,6 +2,9 @@
 import { useEffect } from 'react';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
 import { getState, instOf, multiPanel, panelKey, panelOf, restack, select, setState, stackItem } from '../store';
+import { cancelLine, drawn, dropPoint, endJoint, endLine } from './bonepointer';
+import { boneTool, escapeBones } from './bonetool';
+import { sizeBrush } from './weightbrush';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
@@ -25,7 +28,7 @@ export function useKeys() {
       const typing = (tag === 'input' && type !== 'range' && type !== 'color' && type !== 'checkbox') || tag === 'textarea' || target.isContentEditable;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       // What the arrow keys moved is one step before whatever else is done.
-      if (!e.key.startsWith('Arrow') && e.key !== 'Shift') endNudge();
+      if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); }
       if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
       // Ctrl+] and Ctrl+[ draw the selected component or layer one further up or down, with Shift as far as
@@ -47,6 +50,11 @@ export function useKeys() {
           return;
         }
       }
+      // A line of bones that is set point by point.
+      if (!typing && drawn() && !target.closest?.('[data-own-keys], aside')) {
+        if (e.key === 'Enter') void endLine();
+        if (e.key === 'Enter' || (e.key === 'Backspace' && dropPoint()) || (e.key === 'Escape' && cancelLine())) return e.preventDefault();
+      }
       if (!typing && type !== 'range' && (e.key === 'Delete' || e.key === 'Backspace') && target.closest?.('.layers, .well, body') && !target.closest?.('.inspector, [data-own-keys]')) {
         if (s.sel.inst === CAMERA) removeCamera();
         if (s.sel.inst === CAMERA || removeSelected(s.sel.part)) {
@@ -58,7 +66,9 @@ export function useKeys() {
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       const sel = s.sel;
+      if ((e.key === '[' || e.key === ']') && !mod && boneTool().on && boneTool().mode === 'weights') return sizeBrush(e.key === ']' ? 1.15 : 1 / 1.15);
       if (e.key === 'Escape') {
+        if (escapeBones()) return;
         // Out of an effect to its layer, out of a layer to the group it is in, and then to nothing.
         const at = findLayer(sel.inst), group = at?.groups.at(-1);
         if (group && !sel.part) {

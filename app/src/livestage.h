@@ -42,8 +42,9 @@ public:
     // Where every layer is in the frame given last, as an object by its id: `now`, its corners as drawn, and
     // `rest`, without motions (its own top left, top right, bottom right and bottom left, x and y of each);
     // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. In fractions of the
-    // frame; null for what has no size.
+    // frame; null for what has no size. The layer named to Joints also has `joints` (rigedit::JointsOf).
     std::wstring Places() const;
+    void Joints(const std::wstring &layer) { joints_ = layer; }
     // The layers that can be seen at a point of that frame, in fractions of it, the topmost first
     // (scenegraph::Under).
     std::vector<std::wstring> Under(double x, double y) const;
@@ -95,6 +96,7 @@ private:
     animelogon::plugin::Layers last_;
     Shown lastShown_;
     animelogon::scene::Inputs lastInputs_;
+    std::wstring joints_;
     bool any_ = false;
     std::wstring problem_;
     bool own_ = false;

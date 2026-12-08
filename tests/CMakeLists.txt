@@ -223,6 +223,8 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
@@ -368,5 +370,7 @@ target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.
 target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
+target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)
 # An area of a picture painted, picked, changed and cut out.
 target_sources(animelogon_tests PRIVATE paint_tests.cpp)

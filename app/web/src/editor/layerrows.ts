@@ -1,15 +1,16 @@
 // The rows of the Editor's list of layers, and where one that is dragged goes (LayerList.tsx). Top first, as
 // everything is drawn: the theme's stack, in which the layers of the project's picture lie among the components,
-// then the lowest of them, which is not in it, the background last. Under an unfolded layer are its effects, in the order they are applied, and under a group
-// also what it holds.
+// then the lowest of them, which is not in it, the background last. Under an unfolded layer are its bones, a chain in
+// a row, then its effects, in the order they are applied, and under a group also what it holds.
 import type { ProjectScene, SceneLayer, StackItem } from '../types';
 
 export interface Row {
-  key: string;      // the layer's or component's id, or `<layer>/<effect>`
+  key: string;      // the layer's or component's id, `<layer>/<effect>` or `<layer>/<chain>`
   id: string;
-  kind: 'component' | 'cut' | 'layer' | 'effect' | 'ground';
+  kind: 'component' | 'cut' | 'layer' | 'bone' | 'effect' | 'ground';
   depth: number;
   effect?: string;
+  bone?: string;    // the chain's id
   folds?: boolean;  // has something under it
   open?: boolean;
   group?: boolean;
@@ -23,9 +24,10 @@ export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded
   const rows: Row[] = [], own = new Set(scene?.layers.map(l => l.id)), placed = new Set<string>();
   const ground = scene?.layers[0]?.attributes.full === 'true' ? scene.layers[0] : undefined;
   const add = (l: SceneLayer, parent: string, at: number, depth: number) => {
-    const group = l.kind === 'group', folds = l.effects.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
+    const bones = scene?.rigs?.[l.attributes.rig] ?? [], group = l.kind === 'group', folds = bones.length > 0 || l.effects.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
     rows.push({ key: l === ground ? GROUND : l.id, id: l.id, kind: l === ground ? 'ground' : 'layer', depth, folds, open, group, parent, at });
     if (!open) return;
+    bones.forEach((c, i) => rows.push({ key: `${l.id}/${c.id}`, id: l.id, kind: 'bone', bone: c.id, depth: depth + 1, parent, at: i }));
     l.effects.forEach((e, i) => rows.push({ key: `${l.id}/${e.id}`, id: l.id, kind: 'effect', effect: e.id, depth: depth + 1, parent, at: i }));
     l.layers?.map((c, i) => [c, i] as const).reverse().forEach(([c, i]) => add(c, l.id, i, depth + 1));
   };
@@ -74,9 +76,9 @@ export function dropLayers(rows: Row[], boxes: Box[], ids: string[], y: number, 
   // On the background or below it: the end of the list they have.
   if (ground >= 0 && i >= ground) drop = { line: ground, depth: 0, parent: '', at: rows[ground].id ? 1 : 0 };
   else {
-    // An effect stands for the layer it is of, and is under its middle.
+    // An effect and a chain of bones stand for the layer they are of, and are under its middle.
     let under = (y - boxes[i].top) / boxes[i].height;
-    while (rows[i].kind === 'effect') {
+    while (rows[i].kind === 'effect' || rows[i].kind === 'bone') {
       i--;
       under = 1;
     }

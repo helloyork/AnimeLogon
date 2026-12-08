@@ -93,6 +93,13 @@ void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out) 
     }
 }
 
+Place Moved(const Mesh &mesh, const BoneMotion &m, double x, double y) {
+    const double fx = x - m.head[0], fy = y - m.head[1], r = m.real[0], z = m.real[1], c = r * r - z * z, s = 2 * r * z;
+    const double ux = x + m.stretch[0] * fx + m.stretch[1] * fy, uy = y + m.stretch[2] * fx + m.stretch[3] * fy;
+    return {(float)((c * ux - s * uy + 2 * (r * m.dual[0] - z * m.dual[1])) / mesh.width),
+            (float)((s * ux + c * uy + 2 * (r * m.dual[1] + z * m.dual[0])) / mesh.height)};
+}
+
 namespace {
 // Out from each corner of the border by the sum of its edges' outward directions, as long as keeps the seam's
 // width on either side of it, and at most twice that at a sharp one.
