@@ -60,77 +60,23 @@
   <animation/>
 
   <properties>
-    <group id="quote" label="引文">
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+    <textstyle id="quote" label="引文" font={Settings.font} color={Settings.color} tracking="0.02" without="rise max figures">
       <number id="leading" label="行高" detail="引文各行之间的距离，相对于本段文字的字号。" default="1.6" min="0.8" max="3" step="0.05" unit="times"/>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
-    <group id="source" label="出处" toggle={Settings.content.source}>
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.62" min="0.05" max="2" step="0.01" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+    </textstyle>
+    <textstyle id="source" label="出处" toggle={Settings.content.source} font={Settings.font} size="0.62" color={Settings.color} opacity="0.72"
+               tracking="0.02" without="rise figures">
       <number id="gap" label="行距" detail="与引文的距离，相对于组件大小。" default="0.6" min="-1" max="3" step="0.01" unit="em"/>
-      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
-    <group id="mark" label="引号装饰" toggle={Settings.content.mark}>
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Georgia"/>
+    </textstyle>
+    <textstyle id="mark" label="引号装饰" toggle={Settings.content.mark} font="Georgia" color={Settings.color} opacity="0.35"
+               without="weight tracking rise max figures style case">
       <number id="size" label="大小" detail="相对于组件大小。" default="3.2" min="0.5" max="8" step="0.05" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
       <number id="gap" label="间距" detail="与引文的距离，相对于组件大小。" default="0.25" min="-2" max="3" step="0.01" unit="em"/>
-    </group>
+    </textstyle>
     <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
-    <group id="backdrop" label="背景底板">
-      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
-        <option value="glow" label="柔光"/>
-        <option value="plate" label="圆角矩形"/>
-      </choice>
-      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
-        <option value="acrylic" label="亚克力">
-          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
-        </option>
-        <option value="clear" label="通透玻璃"/>
-        <option value="light" label="浅色亚克力">
-          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
-        </option>
-        <option value="color" label="纯色"/>
-      </choice>
-      <color id="color" label="颜色" default="#101218"/>
-      <number id="radius" label="圆角" detail="相对于组件大小。" default="1.08" min="0" max="2" step="0.01" unit="em"/>
-      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.71" min="0" max="3" step="0.01" unit="em"/>
-      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.62" min="0" max="3" step="0.01" unit="em"/>
-      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="1.25" min="0" max="2" step="0.01" unit="em" zero="none"/>
-      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
-      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
-    </group>
+    <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="1.08" padding-x="0.71"
+              padding-y="0.62" blur="1.25" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
     <reflection/>
   </properties>
 </settings>
@@ -143,18 +89,6 @@
     <text id="source" label="出处" detail="例如作者和作品名；留空时不显示。" max="100"/>
   </list>
 </feed>
-
-<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
-     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
-     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
-     follows the component's colour takes the light card's text colour (cardInk) instead. -->
-{@const cardKind = Settings.backdrop.fill}
-{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
-{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
-{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
-{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
-{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
-{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
 
 <!-- The clock's language, as the lines need it. -->
 {@const lang = Time.language or ""}
@@ -730,24 +664,18 @@
      size="2.4"
      margin="16"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
-     extend="animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection"
      class="panel"
-     class:glow={Settings.backdrop.shape == 'glow'}
-     class:plate={Settings.backdrop.shape == 'plate'}
-     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
-     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+     style="opacity: {Settings.opacity}">
   {#if Settings.content.mark}
     <!-- The opening quotation mark: its box is the mark's own height, so that what it stands
          above is as far from it as the setting says. -->
-    <div class="mark" style:font-family={Settings.mark.font ~= '' and ('"' .. Settings.mark.font .. '"') or nil}
-      style="font-size: {Settings.mark.size}rem; color: {(cardInk and Settings.mark.color == Settings.color and cardInk or Settings.mark.color)}; opacity: {Settings.mark.opacity}; margin-bottom: {Settings.mark.gap}rem">“</div>
+    <div class="mark" extend="mark" style="margin-bottom: {Settings.mark.gap}rem">“</div>
   {/if}
-  <div class="quote" style:font-family={Settings.quote.font ~= '' and ('"' .. Settings.quote.font .. '"') or nil}
-    style="max-width: {Settings.layout.width}rem; font-weight: {Settings.quote.weight}; font-size: {Settings.quote.size}rem; line-height: {Settings.quote.leading}; color: {(cardInk and Settings.quote.color == Settings.color and cardInk or Settings.quote.color)}; opacity: {Settings.quote.opacity}; letter-spacing: {Settings.quote.tracking}em; font-style: {Settings.quote.style}; text-transform: {Settings.quote.case == 'upper' and 'uppercase' or Settings.quote.case == 'lower' and 'lowercase' or 'none'}">{q[1]}</div>
+  <div class="quote" extend="quote" style="max-width: {Settings.layout.width}rem; line-height: {Settings.quote.leading}">{q[1]}</div>
   {#if Settings.content.source and source}
     <div class="row" style="--gap: {Settings.source.gap}rem">
-      <span class="text" class:capped={Settings.source.max > 0} style:max-width={Settings.source.max > 0 and (Settings.source.max .. 'rem') or nil} style:font-family={Settings.source.font ~= '' and ('"' .. Settings.source.font .. '"') or nil}
-        style="font-weight: {Settings.source.weight}; font-size: {Settings.source.size}rem; color: {(cardInk and Settings.source.color == Settings.color and cardInk or Settings.source.color)}; opacity: {Settings.source.opacity}; letter-spacing: {Settings.source.tracking}em; font-style: {Settings.source.style}; text-transform: {Settings.source.case == 'upper' and 'uppercase' or Settings.source.case == 'lower' and 'lowercase' or 'none'}">{source}</span>
+      <span class="text" extend="source">{source}</span>
     </div>
   {/if}
 </div>
@@ -768,34 +696,6 @@
   /* Each text is an inline-block of its own style, its box from the top of its capitals to its
      baseline, as its ink is. */
   .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
-  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
-     its box, so that letters reaching above their capitals, below the baseline or past their
-     advance are not cut. */
-  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
-
-  /* The shade: a soft glow fading out well past the words, or a plate around them. */
-  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
-  .glow::before {
-    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
-    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
-                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
-                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
-  }
-  .plate::before {
-    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
-    border-radius: var(--radius);
-    background: var(--fill);
-    border: max(1px, 0.03rem) solid var(--edge);
-    box-shadow: 0 0.55vh 2.4vh var(--drop);
-  }
-  /* A light that falls from the plate's top, as on glass. */
-  .plate::after {
-    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
-    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
-    border-radius: var(--radius);
-    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
-  }
-  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
 </style>
 
 <!-- The words above in other languages: the settings app shows them in its own language, and t() draws
@@ -826,41 +726,15 @@
   <string key="最大宽度">Maximum width</string>
   <string key="引文超出此宽度时自动换行。相对于组件大小。">The quotation wraps beyond this width. Relative to the component's size.</string>
   <string key="引文">Quotation</string>
-  <string key="字重">Weight</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
-  <string key="相对大小">Relative size</string>
   <string key="相对于组件大小。">Relative to the component's size.</string>
-  <string key="不透明度">Opacity</string>
-  <string key="字距">Letter spacing</string>
-  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
   <string key="行高">Line height</string>
   <string key="引文各行之间的距离，相对于本段文字的字号。">Space between the quotation's lines, relative to this text's font size.</string>
-  <string key="字形">Style</string>
-  <string key="常规">Regular</string>
-  <string key="斜体">Italic</string>
-  <string key="大小写">Case</string>
-  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
-  <string key="不转换">As written</string>
-  <string key="全部大写">Uppercase</string>
-  <string key="全部小写">Lowercase</string>
   <string key="行距">Line spacing</string>
   <string key="与引文的距离，相对于组件大小。">Space from the quotation, relative to the component's size.</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
   <string key="大小">Size</string>
   <string key="间距">Gap</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="形状">Shape</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
-  <string key="柔光">Soft glow</string>
-  <string key="圆角矩形">Rounded rectangle</string>
-  <string key="圆角">Corner radius</string>
-  <string key="水平内边距">Horizontal padding</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">Space between the text and the plate's left and right edges, relative to the component's size.</string>
-  <string key="垂直内边距">Vertical padding</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
-  <string key="模糊">Blur</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
   <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">Shows a line of poetry, a famous saying or a quote you added, by date, with its source.</string>
   <string key="句子来源">Quote source</string>
   <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">My quotes are added on the Component data page; until some are added, the built-in quotes are shown. With Alternate both, the built-in quotes and my quotes take turns every other day.</string>
@@ -870,22 +744,6 @@
   <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">Add your own quotes. By default they alternate with the built-in quotes every other day; in the Daily quote settings you can show only your own.</string>
   <string key="句子">Quote</string>
   <string key="例如作者和作品名；留空时不显示。">For example the author and the title of the work; not shown when left empty.</string>
-  <string key="填充">Fill</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
-  <string key="亚克力">Acrylic</string>
-  <string key="通透玻璃">Clear glass</string>
-  <string key="浅色亚克力">Light acrylic</string>
-  <string key="纯色">Solid</string>
-  <string key="底色浓度">Base color strength</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
-  <string key="饱和度">Saturation</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
-  <string key="描边">Edge</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
-  <string key="投影">Drop shadow</string>
-  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
-  <string key="浅色卡片文字颜色">Light card text color</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
 </strings>
 
 <strings lang="ja">
@@ -913,41 +771,15 @@
   <string key="最大宽度">最大幅</string>
   <string key="引文超出此宽度时自动换行。相对于组件大小。">引用文はこの幅を超えると折り返されます。コンポーネントのサイズを基準とします。</string>
   <string key="引文">引用文</string>
-  <string key="字重">太さ</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
-  <string key="相对大小">相対サイズ</string>
   <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">文字間隔</string>
-  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
   <string key="行高">行の高さ</string>
   <string key="引文各行之间的距离，相对于本段文字的字号。">引用文の各行の間隔です。このテキストのフォント サイズを基準とします。</string>
-  <string key="字形">スタイル</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜体</string>
-  <string key="大小写">大文字/小文字</string>
-  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
-  <string key="不转换">変換しない</string>
-  <string key="全部大写">すべて大文字</string>
-  <string key="全部小写">すべて小文字</string>
   <string key="行距">行間</string>
   <string key="与引文的距离，相对于组件大小。">引用文との間隔です。コンポーネントのサイズを基準とします。</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
   <string key="大小">サイズ</string>
   <string key="间距">間隔</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
-  <string key="形状">形状</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
-  <string key="柔光">ソフト グロー</string>
-  <string key="圆角矩形">角丸四角形</string>
-  <string key="圆角">角の丸み</string>
-  <string key="水平内边距">左右の余白</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">テキストからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
-  <string key="垂直内边距">上下の余白</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
-  <string key="模糊">ぼかし</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">日付ごとに、詩や名言、自分で追加したフレーズを出典付きで表示します。</string>
   <string key="句子来源">フレーズの取得元</string>
   <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">「自分のフレーズ」は [コンポーネント データ] ページで追加します。追加するまでは内蔵のフレーズが表示されます。「交互に表示」では、内蔵のフレーズと自分のフレーズが 1 日おきに入れ替わります。</string>
@@ -957,22 +789,6 @@
   <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">自分のフレーズを追加します。既定では、内蔵のフレーズと 1 日おきに入れ替わって表示されます。「今日のひとこと」の設定で、自分のフレーズだけを表示するように変更することもできます。</string>
   <string key="句子">フレーズ</string>
   <string key="例如作者和作品名；留空时不显示。">作者や作品名など。空欄の場合は表示されません。</string>
-  <string key="填充">塗りつぶし</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
-  <string key="亚克力">アクリル</string>
-  <string key="通透玻璃">クリア ガラス</string>
-  <string key="浅色亚克力">ライト アクリル</string>
-  <string key="纯色">単色</string>
-  <string key="底色浓度">ベースの色の濃さ</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
-  <string key="饱和度">彩度</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
-  <string key="描边">縁取り</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
-  <string key="投影">ドロップ シャドウ</string>
-  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
-  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -1000,41 +816,15 @@
   <string key="最大宽度">最大寬度</string>
   <string key="引文超出此宽度时自动换行。相对于组件大小。">引文超出此寬度時自動換行。相對於元件大小。</string>
   <string key="引文">引文</string>
-  <string key="字重">粗細</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
-  <string key="相对大小">相對大小</string>
   <string key="相对于组件大小。">相對於元件大小。</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">字元間距</string>
-  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
   <string key="行高">行高</string>
   <string key="引文各行之间的距离，相对于本段文字的字号。">引文各行之間的距離，相對於本段文字的字型大小。</string>
-  <string key="字形">字型樣式</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜體</string>
-  <string key="大小写">大小寫</string>
-  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
-  <string key="不转换">不轉換</string>
-  <string key="全部大写">全部大寫</string>
-  <string key="全部小写">全部小寫</string>
   <string key="行距">行距</string>
   <string key="与引文的距离，相对于组件大小。">與引文的距離，相對於元件大小。</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
   <string key="大小">大小</string>
   <string key="间距">間距</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
-  <string key="形状">形狀</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
-  <string key="柔光">柔光</string>
-  <string key="圆角矩形">圓角矩形</string>
-  <string key="圆角">圓角</string>
-  <string key="水平内边距">水平內距</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">文字到底板左右邊緣的距離，相對於元件大小。</string>
-  <string key="垂直内边距">垂直內距</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
-  <string key="模糊">模糊</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">按日期顯示一句詩詞、名言或自己新增的句子，並註明出處。</string>
   <string key="句子来源">句子來源</string>
   <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">「我的句子」在「資料」頁新增，尚未新增時顯示內建句子；兩者輪替時，內建句子與我的句子隔日交替顯示。</string>
@@ -1044,20 +834,4 @@
   <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">新增自己的句子。預設與內建句子隔日交替顯示；也可在「每日一句」的設定中改為只顯示自己的句子。</string>
   <string key="句子">句子</string>
   <string key="例如作者和作品名；留空时不显示。">例如作者和作品名；留空時不顯示。</string>
-  <string key="填充">填充</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
-  <string key="亚克力">壓克力</string>
-  <string key="通透玻璃">通透玻璃</string>
-  <string key="浅色亚克力">淺色壓克力</string>
-  <string key="纯色">純色</string>
-  <string key="底色浓度">底色濃度</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
-  <string key="饱和度">飽和度</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
-  <string key="描边">描邊</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
-  <string key="投影">投影</string>
-  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
-  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
 </strings>
