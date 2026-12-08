@@ -47,9 +47,11 @@ inline std::vector<uint8_t> Bitmap(int width, int height, uint8_t red) {
 struct Box {
     std::wstring dir, file;
     Box() {
-        wchar_t temp[MAX_PATH]{};
+        // Named in full: the library refuses a path with a short name in it, as %TEMP% may have.
+        wchar_t temp[MAX_PATH]{}, longer[32768]{};
         GetTempPathW(MAX_PATH, temp);
-        dir = std::wstring(temp) + L"projects-" + RandomHex(6);
+        const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+        dir = std::wstring(n && n < ARRAYSIZE(longer) ? longer : temp) + L"projects-" + RandomHex(6);
         paths::UseSandbox(dir);
         CHECK(paths::CreateDirectories(paths::DataDir()) && paths::CreateDirectories(paths::UserDataDir()));
         const std::string ini = "theme = " + ToUtf8(kTheme) + "\r\n";
