@@ -12,7 +12,7 @@ import { within, type Point, type Quad } from './scenesnap';
 /* --- the area as it is --- */
 type Part = [number, number, number, number];
 export interface Shown { on: string; chosen: boolean; width: number; height: number; empty: boolean }
-let shown: Shown | null = null, dirty: Part | null = null, fetching = false;
+let shown: Shown | null = null, dirty: Part | null = null, fetching = false, bytesOf = new Uint8Array();
 export const areaShown = () => shown;
 // Whoever draws it: the bytes of a part of it, or of none when there is no area.
 type Take = (s: Shown, part: Part, bytes: Uint8Array) => void;
@@ -26,6 +26,7 @@ hearArea(m => {
   const was = shown, { on, chosen, width, height, empty, part } = m;
   shown = on ? { on, chosen, width, height, empty } : null;
   const other = !was || was.on !== on || was.chosen !== chosen || was.width !== width || was.height !== height;
+  if (other) bytesOf = new Uint8Array();
   if (!width) dirty = null;
   else if (other) dirty = [0, 0, width, height];
   else if (part[0] < part[2]) dirty = dirty ? [Math.min(dirty[0], part[0]), Math.min(dirty[1], part[1]), Math.max(dirty[2], part[2]), Math.max(dirty[3], part[3])] : part;
@@ -42,7 +43,10 @@ async function pump() {
     const bytes = await fetch(`${ORIGIN}area.bin?${p.join()}`, { cache: 'no-store' }).then(r => r.arrayBuffer()).catch(() => null);
     // Another one meanwhile: all of that is to come.
     if (!bytes || bytes.byteLength !== (p[2] - p[0]) * (p[3] - p[1]) || shown?.width !== s.width || shown.height !== s.height) continue;
-    take?.(shown, p, new Uint8Array(bytes));
+    const part = new Uint8Array(bytes), across = p[2] - p[0];
+    if (bytesOf.length !== s.width * s.height) bytesOf = new Uint8Array(s.width * s.height);
+    for (let y = p[1]; y < p[3]; y++) bytesOf.set(part.subarray((y - p[1]) * across, (y - p[1] + 1) * across), y * s.width + p[0]);
+    take?.(shown, p, part);
     tell();
   }
   fetching = false;
@@ -117,19 +121,29 @@ export async function pickAt(ref: AreaRef, p: Point, size: Size, inside: boolean
   clicked = clicked.filter(x => x !== c);
   tell();
 }
+// What a click there does: what is in the area already is left out again.
+export function adds(ref: AreaRef, p: Point, size: Size): boolean {
+  const q = boxOf(ref.layer.id, size, true), u = q && within(q, p), s = shown;
+  if (!u || !s || s.empty || s.on !== ref.on || s.chosen !== ref.chosen || !(u.x >= 0 && u.y >= 0 && u.x < 1 && u.y < 1)) return true;
+  return !(bytesOf[Math.floor(u.y * s.height) * s.width + Math.floor(u.x * s.width)] > 127);
+}
+let pressed = { x: 0, y: 0, t: -Infinity };
 function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
-  const inside = event.button === 0 && !event.altKey;
+  const plain = event.button === 0 && !event.altKey;
+  // The second of a double click would take back the first.
+  const twice = plain && event.timeStamp - pressed.t < 400 && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < START;
+  pressed = { x: event.clientX, y: event.clientY, t: twice || !plain ? -Infinity : event.timeStamp };
   let drawn = false;
-  opposite = !inside;
+  opposite = !plain;
   follow(event, e => {
     const to = { x: p.x + e.clientX - event.clientX, y: p.y + e.clientY - event.clientY };
     at = to;
-    drawn ||= inside && Math.hypot(to.x - p.x, to.y - p.y) >= START;
+    drawn ||= plain && Math.hypot(to.x - p.x, to.y - p.y) >= START;
     if (drawn) box = { from: p, to };
   }, async () => {
     const b = box;
     box = null;
-    if (!drawn) return void pickAt(ref, p, size, inside);
+    if (!drawn) return twice ? undefined : void pickAt(ref, p, size, plain && adds(ref, p, size));
     const q = await placed(ref.layer.id, size);
     const c = q && b && [b.from, { x: b.to.x, y: b.from.y }, b.to, { x: b.from.x, y: b.to.y }].map(x => within(q, x)!);
     if (!c) return;

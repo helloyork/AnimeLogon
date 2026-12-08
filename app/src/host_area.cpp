@@ -143,14 +143,15 @@ void Host::StartArea(std::shared_ptr<AreaJob> job) {
         } else if (j->kind == AreaJob::Kind::Shape && w > 0 && h > 0) {
             j->made = area ? *area : Flat(w, h, 0);
             const double by = j->by * std::max(w, h);
-            const size_t least = (size_t)(0.0004 * w * h);
+            // A hole is filled because it was asked for: also a large one. What lies beside the area is crumbs.
+            const size_t hole = (size_t)(0.02 * w * h), least = (size_t)(0.002 * w * h);
             j->ok = true;
             if (j->how == L"clear") j->made = Flat(w, h, 0);
             else if (j->how == L"invert") paint::Invert(&j->made);
             else if (j->how == L"grow") paint::Grow(&j->made, by);
             else if (j->how == L"shrink") paint::Shrink(&j->made, by);
             else if (j->how == L"feather") paint::Feather(&j->made, by);
-            else if (j->how == L"holes") paint::FillHoles(&j->made, least);
+            else if (j->how == L"holes") paint::FillHoles(&j->made, hole);
             else if (j->how == L"specks") paint::RemoveSpecks(&j->made, least);
             else j->ok = false;
         } else if (j->kind == AreaJob::Kind::Cut && j->pixels && area) {
@@ -162,6 +163,8 @@ void Host::StartArea(std::shared_ptr<AreaJob> job) {
                         uint8_t &v = seen.bytes[(size_t)y * w + x];
                         v = (uint8_t)((v * own->bytes[(size_t)((long long)y * own->height / h) * own->width + (size_t)((long long)x * own->width / w)] + 127) / 255);
                     }
+            // A few stray pixels would make the layer as large as the way to them.
+            paint::RemoveSpecks(&seen, (size_t)w * h / 20000);
             paint::CutOut out;
             if (paint::Cut(*j->pixels, seen, {}, &out)) {
                 j->cut.front = folder->Put(out.layer);

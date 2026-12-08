@@ -104,8 +104,8 @@ struct Picks {
 // nothing was said to be inside.
 bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads = kThreads);
 // One click more on an area, however that was made: what the last of the clicks points at is put on the side it says,
-// as far as it hangs together with it, and all else stays as it is to the byte. The clicks before it say what it does
-// not mean, where the area still agrees with them. The first click on an empty area picks what it is on; one
+// as far as it hangs together with it, with small pieces that are cut off by that, and all else stays as it is to
+// the byte. The clicks before it say what it does not mean, where the area still agrees with them. The first click on an empty area picks what it is on; one
 // outside, all but that.
 bool PickMore(const Guide &guide, const std::vector<Click> &clicks, scenedraft::Pixels *mask, int threads = kThreads);
 

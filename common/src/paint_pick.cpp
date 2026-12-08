@@ -347,12 +347,12 @@ std::vector<uint8_t> SidesOf(const Guide &guide, int shift, const scenedraft::Pi
     return side;
 }
 
-// The cells in `changed` put on the one side or the other of a mask, which stays as it is away from them: what is
+// The cells in `changed` put on the one side or the other of a mask, whose cells were on the sides `before`, and which
+// stays as it is away from them: what is
 // added to it or taken from it is the difference between the sides brought to the pixels before and after.
-void Change(const Guide &guide, int shift, const std::vector<uint8_t> &changed, bool in, int radius, scenedraft::Pixels *mask, int threads) {
+void Change(const Guide &guide, int shift, const std::vector<uint8_t> &before, const std::vector<uint8_t> &changed, bool in, int radius, scenedraft::Pixels *mask, int threads) {
     const Guide::Level &level = guide.levels[(size_t)shift];
     const int w = level.width, h = level.height;
-    const std::vector<uint8_t> before = SidesOf(guide, shift, *mask);
     constexpr int kBlock = 48;
     const int margin = 2 * radius + 2, across = (w + kBlock - 1) / kBlock, down = (h + kBlock - 1) / kBlock;
     Share(threads, across * down, 4, [&](int begin, int end) {
@@ -651,6 +651,36 @@ std::vector<uint8_t> Found(const Guide &guide, const Picks &picks, const scenedr
     return best;
 }
 
+// Small pieces of the side `from` that what changed sides cut off go with it, as an eye does with the face round it:
+// those that touch it and hold no click. A piece of the outside must be closed in, not lie on the border.
+void TakeAlong(int w, int h, double cell, const std::vector<Click> &clicks, const std::vector<uint8_t> &before, uint8_t from, std::vector<uint8_t> *changed) {
+    const size_t most = before.size() * 3 / 1000;
+    std::vector<uint8_t> met(before.size()), held(before.size());
+    for (const Click &c : clicks)
+        if (!c.inside && std::isfinite(c.x) && std::isfinite(c.y)) held[(size_t)std::clamp(c.y / cell, 0.0, h - 1.0) * w + (size_t)std::clamp(c.x / cell, 0.0, w - 1.0)] = 1;
+    std::vector<int> piece;
+    for (int first = 0; first < w * h; ++first) {
+        if (met[(size_t)first] || before[(size_t)first] != from || (*changed)[(size_t)first]) continue;
+        piece.assign(1, first);
+        met[(size_t)first] = 1;
+        bool touches = false, stays = false;
+        for (size_t next = 0; next < piece.size(); ++next) {
+            const int at = piece[next], x = at % w, y = at / w;
+            stays |= held[(size_t)at] || (!from && (!x || !y || x == w - 1 || y == h - 1));
+            for (int way = 0; way < 4; ++way) {
+                const int px = x + Flow::kX[way], py = y + Flow::kY[way], p = py * w + px;
+                if (px < 0 || px >= w || py < 0 || py >= h) continue;
+                touches |= (*changed)[(size_t)p] == 1;
+                if (met[(size_t)p] || before[(size_t)p] != from || (*changed)[(size_t)p]) continue;
+                met[(size_t)p] = 1;
+                piece.push_back(p);
+            }
+        }
+        if (touches && !stays && piece.size() <= most)
+            for (int at : piece) (*changed)[(size_t)at] = 2;
+    }
+}
+
 }  // namespace
 
 bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads) {
@@ -673,8 +703,12 @@ bool PickMore(const Guide &guide, const std::vector<Click> &clicks, scenedraft::
         if (clicks[i].inside != last.inside) picks.clicks.push_back({clicks[i].x, clicks[i].y, false});
     picks.clicks.push_back({last.x, last.y, true});
     int shift = 0;
-    const std::vector<uint8_t> changed = Found(guide, picks, mask, last.inside ? 0 : 1, &shift, threads);
-    if (!changed.empty()) Change(guide, shift, changed, last.inside, 2, mask, threads);
+    const uint8_t from = last.inside ? 0 : 1;
+    std::vector<uint8_t> changed = Found(guide, picks, mask, from, &shift, threads);
+    if (changed.empty()) return true;
+    const std::vector<uint8_t> before = SidesOf(guide, shift, *mask);
+    TakeAlong(guide.levels[(size_t)shift].width, guide.levels[(size_t)shift].height, 1 << shift, picks.clicks, before, from, &changed);
+    Change(guide, shift, before, changed, last.inside, 2, mask, threads);
     return true;
 }
 

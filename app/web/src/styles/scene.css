@@ -180,6 +180,9 @@
 .area-pen > .middle .dark { fill: none; stroke: rgba(0, 0, 0, .75); stroke-width: 3.5; stroke-linecap: round; }
 .area-pen > .middle .light { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
 .area-pen:focus-visible > .middle .light { stroke: var(--accent); }
+/* What a click there does. */
+.area-pen > .sign { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(#fff, #fff) center / 6px 1.5px no-repeat, linear-gradient(#fff, #fff) center / 1.5px 6px no-repeat, var(--accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.area-pen.less > .sign { background: #fff linear-gradient(#111, #111) center / 6px 1.5px no-repeat; }
 .area-click { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff linear-gradient(#111, #111) center / 8px 2px no-repeat; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .65); }
 .area-click:not(.less) { background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--accent); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
 .area-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(0, 0, 0, .5); }

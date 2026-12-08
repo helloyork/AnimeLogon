@@ -330,8 +330,9 @@ TEST(PaintChangesOnlyWhatOneClickMorePointsAt) {
     const auto hair = [&](double x, double y) { return std::hypot(x - 300, y - 200) < 110 && !face(x, y); };
     const auto coat = [&](double x, double y) { return std::abs(x - 300) < 160 && y > 300 && !hair(x, y); };
     const auto bow = [](double x, double y) { return std::hypot(x - 420, y - 130) < 16; };
+    const auto eye = [](double x, double y) { return std::hypot(x - 280, y - 190) < 9; };
     const auto picture = Picture(900, 560, [&](double x, double y) {
-        return face(x, y) ? Rgb{250, 220, 200} : hair(x, y) ? kHair : coat(x, y) ? Rgb{180, 40, 50} : bow(x, y) ? Rgb{240, 200, 40} : Rgb{(int)(60 + y / 40), (int)(110 + y / 40), 220};
+        return eye(x, y) ? Rgb{20, 60, 60} : face(x, y) ? Rgb{250, 220, 200} : hair(x, y) ? kHair : coat(x, y) ? Rgb{180, 40, 50} : bow(x, y) ? Rgb{240, 200, 40} : Rgb{(int)(60 + y / 40), (int)(110 + y / 40), 220};
     }, 6);
     const paint::GuideRef guide = paint::MakeGuide(picture, 900, 560);
     std::vector<paint::Click> clicks;
@@ -344,6 +345,7 @@ TEST(PaintChangesOnlyWhatOneClickMorePointsAt) {
         return paint::PickMore(*guide, clicks, &m);
     };
     CHECK(click(300, 200, true) && Overlap(m, [&](double x, double y) { return coat(x, y) || hair(x, y) || face(x, y); }) > 0.97);
+    CHECK(At(m, 280, 190) == 255);  // the eye came with the face
     // What lies away from it keeps every byte, painted by hand as it may be.
     m.bytes[(size_t)500 * 900 + 300] = 77;
     const Pixels before = m;

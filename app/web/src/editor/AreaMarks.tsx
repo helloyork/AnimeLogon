@@ -8,7 +8,7 @@ import { t as tr } from '../i18n';
 import { ORIGIN } from '../native';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
-import { areaRadius, areaShown, boxDrawn, dabArea, penAt, pending, pickAt, pointArea, turned, workOn } from './areapointer';
+import { adds, areaRadius, areaShown, boxDrawn, dabArea, penAt, pending, pickAt, pointArea, turned, workOn } from './areapointer';
 import { areaRef, useAreaTool } from './areatool';
 import { scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
@@ -165,7 +165,7 @@ export function AreaMarks({ width, height }: Size) {
     by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && a.on === ref?.on && a.chosen === ref.chosen, tint: tool.shown });
     const p = penAt() ?? keys.current, pen = el.querySelector<HTMLElement>('.area-pen')!, r = tool.way === 'pick' ? 0 : areaRadius(layer, size);
     pen.classList.toggle('there', !!penAt());
-    pen.classList.toggle('less', (tool.way === 'erase') !== turned());
+    pen.classList.toggle('less', tool.way === 'pick' ? turned() || !!(p && ref && !adds(ref, p, size)) : (tool.way === 'erase') !== turned());
     pen.style.setProperty('--r', `${r.toFixed(1)}px`);
     pen.style.setProperty('--full', `${(r * (1 - tool.softness)).toFixed(1)}px`);
     if (p) pen.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
@@ -192,7 +192,7 @@ export function AreaMarks({ width, height }: Size) {
     e.preventDefault();
     e.stopPropagation();
     if (d) keys.current = { x: Math.min(width, Math.max(0, p.x + d[0] * (e.shiftKey ? 20 : 4))), y: Math.min(height, Math.max(0, p.y + d[1] * (e.shiftKey ? 20 : 4))) };
-    else if (tool.way === 'pick') void pickAt(ref, p, size, !e.shiftKey);
+    else if (tool.way === 'pick') void pickAt(ref, p, size, !e.shiftKey && adds(ref, p, size));
     else dabArea(ref, p, size, (tool.way === 'erase') !== e.shiftKey);
     draw();
   };
@@ -208,7 +208,7 @@ export function AreaMarks({ width, height }: Size) {
           keys.current ??= q && pointAt(q, 0.5, 0.5);
           draw();
         }}>
-        {tool.way !== 'pick' && <span className="full" />}
+        {tool.way === 'pick' ? <span className="sign" /> : <span className="full" />}
         <svg className="middle" viewBox="-8.5 -8.5 17 17" aria-hidden="true">
           {['dark', 'light'].map(c => <path key={c} className={c} d={tool.way === 'pick' ? 'M-7.5 0H-3M3 0H7.5M0 -7.5V-3M0 3V7.5M0 0H0' : 'M-3.5 0H3.5M0 -3.5V3.5'} />)}
         </svg>
