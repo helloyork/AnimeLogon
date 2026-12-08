@@ -233,6 +233,9 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
     Grow(&grown, reach, threads);
     const RECT round{std::max<LONG>(0, hole.left - reach - 2), std::max<LONG>(0, hole.top - reach - 2), std::min<LONG>(w, hole.right + reach + 2), std::min<LONG>(h, hole.bottom + reach + 2)};
 
+    // A crumb shut in by the area is mostly of what was cut out: left, it would stand there alone, and the filling
+    // would take its colour.
+    FillHoles(&grown, (size_t)std::max(1, w / 100) * std::max(1, w / 100));
     const std::vector<uint8_t> &in = grown.bytes;
     Half flowed = Halved(picture, threads, [&](size_t at) { return in[at] ? 0.0f : 1.0f; });
     Flow(&flowed, threads);

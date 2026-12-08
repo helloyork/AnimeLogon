@@ -522,6 +522,14 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     paint::CutOut one;
     CHECK(paint::Cut(*picture, mask, {}, &one, 1));
     CHECK(one.behind.bytes == cut.behind.bytes && one.layer.bytes == cut.layer.bytes && Same(one.area, cut.area));
+    // A few pixels of the disc left out of the area, in the middle of it: the filling knows nothing of them.
+    Pixels crumb = mask;
+    for (int y = 143; y < 158; ++y)
+        for (int x = 193; x < 208; ++x) crumb.bytes[(size_t)y * 400 + x] = 0;
+    paint::CutOptions options;
+    options.grow = 0.0125;
+    CHECK(paint::Cut(*picture, crumb, options, &one));
+    for (size_t i = 0; i < one.behind.bytes.size(); i += 4) CHECK(std::abs(one.behind.bytes[i] - wall.b) < 3 && std::abs(one.behind.bytes[i + 2] - wall.r) < 3);
     CHECK(!paint::Cut(*picture, Mask(400, 300), {}, &one));
     CHECK(!paint::Cut(mask, mask, {}, &one));
 }
