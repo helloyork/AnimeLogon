@@ -137,7 +137,8 @@ bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask
 // keeps its shape: all its vertices have one and the same binding, that of the nearest place which is
 // bound, so it moves and turns as a whole with what is beside it.
 //
-// The triangles are put in drawing order: those of a later chain in front, where strands overlap.
+// The triangles are put in drawing order: those of a later chain in front where strands overlap, and within a chain
+// what its tip moves.
 // Fails when CheckBones does, or when no bone touches the mesh.
 //
 // With `resting`, what goes with some of the bones is said from outside, however near others are: a body and the hair
@@ -148,7 +149,8 @@ struct Resting {
     std::function<std::vector<double>(const Rig &moving)> much;
 };
 bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting = nullptr);
-// The triangles' drawing order again, after the weights were changed.
+// The triangles in their drawing order: of a rig as it is, whichever version wrote it, and put so after its weights were changed.
+std::vector<uint16_t> DrawingOrder(const Rig &rig);
 void SortTriangles(Rig *rig);
 
 enum class BrushKind { Raise, Lower, Smooth };
@@ -219,10 +221,19 @@ struct Fringe {
     std::vector<uint16_t> triangles;  // three vertices each, of the mesh and of the twins
     std::vector<std::array<uint16_t, 2>> edges;  // the border's edges, clockwise as seen, by their places in `border`
     std::vector<Place> outward;       // the way from each vertex in `border` to its twin, at rest, for a width of one unit
+    // How wide it can be at each vertex in `border` once what lies opposite has moved away, in units: about midway to it
+    // at rest. Any wider it would show the edge of the next strand, and take that along as a dotted line.
+    struct Room {
+        float wide = 1e6f;
+        float apart = 0;  // at rest, between the vertex `of` and the place `part` of the way from one to another, in `border`
+        uint16_t of = 0, from = 0, to = 0;
+        float part = 0;
+    };
+    std::vector<Room> room;
 };
 // Nothing is added along the sides of the box, where the picture itself ends.
 Fringe FringeOf(const Mesh &mesh);
-// Where the twins are, `width` units out from the mesh as it is posed, and which places at rest they show: one
+// Where the twins are, `width` units out from the mesh as it is posed, or less (Room), and which places at rest they show: one
 // each for every vertex in `border`.
 void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest);
 

@@ -3,6 +3,8 @@
 #include "check.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <functional>
 #include <set>
 #include "animelogon/draw.h"
 #include "animelogon/rig.h"
@@ -346,6 +348,72 @@ TEST(RigFringeGoesRoundTheMeshOnly) {
     rig::Mesh whole;
     std::wstring why;
     CHECK(rig::BuildMesh(Shape(64, 200, [](double, double) { return true; }), nullptr, nullptr, {}, &whole, &why) && rig::FringeOf(whole).edges.empty());
+}
+
+TEST(RigFringeLeavesTheNextStrandAlone) {
+    // Two strands with a narrow gap between them, bent apart. Wider than the gap, the fringe of one would show the other's
+    // edge, away from it.
+    const rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones());
+    const rig::Fringe f = rig::FringeOf(r.mesh);
+    std::vector<rig::Place> twins(f.border.size()), rest(f.border.size());
+    const double width = 250, middle = 149.5 / 300;  // the gap is 123 units wide
+    const auto across = [&](const std::vector<rig::Place> &posed) {  // how far it goes past the middle at most, in units
+        rig::PlaceFringe(r.mesh, f, posed.data(), width, twins.data(), rest.data());
+        double most = 0;
+        for (size_t i = 0; i < rest.size(); ++i) {
+            const rig::Place at = rig::RestPlace(r.mesh, r.mesh.vertices[f.border[i]]);
+            if (at.y < 0.5 || at.y > 0.9 || std::abs(at.x - middle) > 0.02) continue;
+            most = std::max(most, (at.x < middle ? rest[i].x - middle : middle - rest[i].x) * r.mesh.width);
+        }
+        return most;
+    };
+    std::vector<rig::BonePose> apart(r.bones.size());
+    for (int i = 1; i < 5; ++i) apart[i].rotation = 8, apart[i + 4].rotation = -8;
+    const double still = across(Posed(r, {})), open = across(Posed(r, apart));
+    std::printf("  past the middle of the gap: %.0f units at rest, %.0f apart\n", still, open);
+    CHECK(still > 100 && open < 30);  // the next strand begins 61 past it
+    // On the outer sides, where nothing is opposite, it is as wide as ever.
+    for (size_t i = 0; i < rest.size(); ++i) {
+        const rig::Place at = rig::RestPlace(r.mesh, r.mesh.vertices[f.border[i]]);
+        if (at.y < 0.5 || at.y > 0.9 || std::abs(at.x - middle) < 0.2) continue;
+        CHECK(std::hypot((rest[i].x - at.x) * r.mesh.width, (rest[i].y - at.y) * r.mesh.height) > width - 0.1);
+    }
+}
+
+TEST(RigStrandsOfOneChainOverlapInOneOrder) {
+    // Both strands go with one chain, differently: one strand is in front of the other as a whole, in whatever order the
+    // triangles were.
+    const auto inOrder = [](const std::function<rig::Binding(bool right)> &bound) {
+        rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones());
+        for (size_t v = 0; v < r.bindings.size(); ++v) r.bindings[v] = bound(r.mesh.vertices[v].x > 149.5 / 300 * r.mesh.width);
+        std::vector<std::array<uint16_t, 3>> all;
+        for (size_t t = 0; t < r.mesh.triangles.size(); t += 3) all.push_back({r.mesh.triangles[t], r.mesh.triangles[t + 1], r.mesh.triangles[t + 2]});
+        draw::Source source(5);
+        for (size_t i = all.size(); i > 1; --i) std::swap(all[i - 1], all[source.Below(i)]);
+        for (size_t t = 0; t < all.size(); ++t) std::copy(all[t].begin(), all[t].end(), &r.mesh.triangles[t * 3]);
+        const std::vector<uint16_t> order = rig::DrawingOrder(r);
+        std::vector<std::array<uint16_t, 3>> again;
+        int changes = 0, last = -1;
+        for (size_t t = 0; t < order.size(); t += 3) {
+            again.push_back({order[t], order[t + 1], order[t + 2]});
+            bool hangs = true;
+            for (int k = 0; k < 3; ++k) hangs = hangs && r.mesh.vertices[order[t + k]].y > 120 / 400. * r.mesh.height;
+            const int right = r.mesh.vertices[order[t]].x > 149.5 / 300 * r.mesh.width;
+            if (hangs) changes += last >= 0 && right != last, last = right;
+        }
+        std::sort(all.begin(), all.end());
+        std::sort(again.begin(), again.end());
+        return again == all && changes == 1 && last == 1;
+    };
+    const auto weights = [](int a, double much, int b) {
+        rig::Binding w;
+        w.bone[0] = (uint8_t)a, w.weight[0] = (uint16_t)(much * rig::kWholeWeight + 0.5);
+        w.weight[1] = (uint16_t)(rig::kWholeWeight - w.weight[0]), w.bone[1] = (uint8_t)(w.weight[1] ? b : 0);
+        return w;
+    };
+    // More of the chain, and further along it: bone 0 is the cap, 5 to 8 are the right chain.
+    CHECK(inOrder([&](bool right) { return right ? weights(7, 1, 0) : weights(7, 0.6, 0); }));
+    CHECK(inOrder([&](bool right) { return right ? weights(8, 0.7, 7) : weights(6, 0.7, 7); }));
 }
 
 TEST(RigJointsKeepTheirWidth) {

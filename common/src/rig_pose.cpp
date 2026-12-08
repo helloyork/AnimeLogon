@@ -124,6 +124,84 @@ void Outward(const Mesh &mesh, const Fringe &fringe, At at, To to) {
         to(k, Place{o.x * reach / w, o.y * reach / h});
     }
 }
+
+// Fills in how wide the fringe can be. Only what lies opposite counts: walls that face each other.
+void MakeRoom(const Mesh &mesh, Fringe *fringe) {
+    static constexpr float kFar = 256;  // units: further apart nothing is looked for
+    struct Wall {
+        float x, y, dx, dy, long2, outX, outY;
+        uint16_t from, to;  // places in `border`
+    };
+    const auto at = [&](uint16_t k) { return mesh.vertices[fringe->border[k]]; };
+    fringe->room.assign(fringe->border.size(), {});
+    const int across = mesh.width / (int)kFar + 1, down = mesh.height / (int)kFar + 1;
+    std::vector<std::vector<uint32_t>> cells((size_t)across * down);
+    std::vector<Wall> walls;
+    const auto cell = [](float v, int count) { return std::clamp((int)(v / kFar), 0, count - 1); };
+    for (const auto &e : fringe->edges) {
+        const Vertex a = at(e[0]), b = at(e[1]);
+        const float dx = (float)b.x - a.x, dy = (float)b.y - a.y, long2 = dx * dx + dy * dy, part = 1 / std::sqrt(long2);
+        const int left = cell(std::min(a.x, b.x), across), right = cell(std::max(a.x, b.x), across);
+        const int top = cell(std::min(a.y, b.y), down), bottom = cell(std::max(a.y, b.y), down);
+        // No mesh made here has an edge as long as that; a file may, by the thousand.
+        if ((right - left + 1) * (bottom - top + 1) <= 64)
+            for (int y = top; y <= bottom; ++y)
+                for (int x = left; x <= right; ++x) cells[(size_t)y * across + x].push_back((uint32_t)walls.size());
+        walls.push_back({(float)a.x, (float)a.y, dx, dy, long2, dy * part, -dx * part, e[0], e[1]});
+    }
+    const auto out = [&](uint16_t k) { return Place{fringe->outward[k].x * mesh.width, fringe->outward[k].y * mesh.height}; };
+    // Where two walls that face each other meet, there is nothing between them yet.
+    std::vector<std::vector<uint32_t>> starting(fringe->border.size());
+    for (uint32_t i = 0; i < (uint32_t)walls.size(); ++i) starting[walls[i].from].push_back(i);
+    for (const Wall &w : walls)
+        for (const uint32_t i : starting[w.to]) {
+            const Wall &next = walls[i];
+            if (w.outX * next.outX + w.outY * next.outY < 0 && next.dx * w.outX + next.dy * w.outY > 0)
+                fringe->room[w.to] = {0, std::hypot(w.x - next.x - next.dx, w.y - next.y - next.dy), w.from, next.to, next.to, 0};
+        }
+    struct Facing {
+        Fringe::Room room;
+        float outX, outY;
+    };
+    std::vector<Facing> facing;
+    for (uint16_t k = 0; k < (uint16_t)fringe->border.size(); ++k) {
+        const Vertex v = at(k);
+        const Place way = out(k);
+        const float reach = std::max(1.0f, std::hypot(way.x, way.y));
+        Facing nearest{{}, 0, 0};
+        nearest.room.apart = kFar + 1;
+        for (int y = cell((float)v.y - kFar, down); y <= cell((float)v.y + kFar, down); ++y)
+            for (int x = cell((float)v.x - kFar, across); x <= cell((float)v.x + kFar, across); ++x)
+                for (const uint32_t i : cells[(size_t)y * across + x]) {
+                    const Wall &w = walls[i];
+                    if (w.from == k || w.to == k || way.x * w.outX + way.y * w.outY >= 0) continue;
+                    const float fx = v.x - w.x, fy = v.y - w.y, off = fx * w.outX + fy * w.outY;
+                    if (off < -1 || off > kFar) continue;
+                    const float part = std::clamp((fx * w.dx + fy * w.dy) / w.long2, 0.0f, 1.0f);
+                    const float tx = w.x + part * w.dx - v.x, ty = w.y + part * w.dy - v.y, apart = std::hypot(tx, ty);
+                    if (apart > kFar || (apart > 1 && tx * way.x + ty * way.y <= 0)) continue;
+                    const Fringe::Room room{apart / 2 / reach, apart, k, w.from, w.to, part};
+                    if (room.wide < fringe->room[k].wide) fringe->room[k] = room;
+                    if (apart < nearest.room.apart) nearest = {room, w.outX, w.outY};
+                }
+        if (nearest.room.part > 0 && nearest.room.part < 1) facing.push_back(nearest);
+    }
+    // Between its ends a wall can have something nearer than at either.
+    for (const Facing &f : facing) {
+        const auto off = [&](uint16_t k) { return std::max(0.0f, out(k).x * f.outX + out(k).y * f.outY); };
+        Fringe::Room &from = fringe->room[f.room.from], &to = fringe->room[f.room.to];
+        const float offFrom = off(f.room.from), offTo = off(f.room.to), part = f.room.part, most = f.room.apart / 2;
+        const float a = from.wide * offFrom, b = to.wide * offTo;
+        if ((1 - part) * a + part * b <= most) continue;
+        // The wider end gives way, as far as it must.
+        const auto narrow = [&](Fringe::Room *room, float wide) {
+            *room = f.room;
+            room->wide = wide;
+        };
+        if (a > most) narrow(&from, (b > most ? most : (most - part * b) / (1 - part)) / offFrom);
+        if (b > most) narrow(&to, (a > most ? most : (most - (1 - part) * a) / part) / offTo);
+    }
+}
 }  // namespace
 
 Fringe FringeOf(const Mesh &mesh) {
@@ -152,12 +230,28 @@ Fringe FringeOf(const Mesh &mesh) {
     }
     out.outward.resize(out.border.size());
     Outward(mesh, out, [&](uint16_t v) { return RestPlace(mesh, mesh.vertices[v]); }, [&](size_t k, Place way) { out.outward[k] = way; });
+    MakeRoom(mesh, &out);
     return out;
 }
 
 void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest) {
-    const float wide = (float)width;
+    const float seam = (float)width, w = (float)mesh.width, h = (float)mesh.height;
+    // As wide as ever while nothing has moved apart, so that nothing is missing between; narrow once a quarter of the
+    // seam's width has opened, at the vertex or near it along the border: wide at one and narrow at the next is a spike.
+    std::vector<float> opened(fringe.border.size(), 0);
+    for (size_t k = 0; k < opened.size(); ++k) {
+        const Fringe::Room &room = fringe.room[k];
+        if (room.wide >= seam) continue;
+        const Place of = posed[fringe.border[room.of]], a = posed[fringe.border[room.from]], b = posed[fringe.border[room.to]];
+        const float apart = std::hypot((a.x + (b.x - a.x) * room.part - of.x) * w, (a.y + (b.y - a.y) * room.part - of.y) * h);
+        opened[k] = std::clamp((apart - room.apart) / (seam / 4), 0.0f, 1.0f);
+    }
+    for (int round = 0; round < 2; ++round) {
+        const std::vector<float> was = opened;
+        for (const auto &e : fringe.edges) opened[e[0]] = std::max(opened[e[0]], was[e[1]]), opened[e[1]] = std::max(opened[e[1]], was[e[0]]);
+    }
     Outward(mesh, fringe, [&](uint16_t v) { return posed[v]; }, [&](size_t k, Place way) {
+        const float wide = seam - std::max(0.0f, seam - fringe.room[k].wide) * opened[k];
         const Place at = posed[fringe.border[k]], rest = RestPlace(mesh, mesh.vertices[fringe.border[k]]), still = fringe.outward[k];
         twins[k] = {at.x + way.x * wide, at.y + way.y * wide};
         atRest[k] = {rest.x + still.x * wide, rest.y + still.y * wide};

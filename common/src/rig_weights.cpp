@@ -583,25 +583,40 @@ bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<
 
 }  // namespace
 
-void SortTriangles(Rig *rig) {
-    const std::vector<int> chainOf = ChainOfBone(rig->bones, Chains(rig->bones));
-    const size_t count = rig->mesh.triangles.size() / 3;
-    std::vector<std::pair<int, int>> order(count);  // chain, triangle
+// Two strands of one chain come to lie over each other where their weights differ. So within a chain the order follows
+// the weights too, and evenly: from what the chains before it have a share in to what those after it have, and from the
+// root to the tip. One strand is then in front all along an overlap, where it would otherwise change by the triangle.
+std::vector<uint16_t> DrawingOrder(const Rig &rig) {
+    const std::vector<Chain> chains = Chains(rig.bones);
+    const std::vector<int> chainOf = ChainOfBone(rig.bones, chains);
+    std::vector<double> along(rig.bones.size(), 0);
+    for (const Chain &c : chains)
+        for (size_t i = 1; i < c.bones.size(); ++i) along[c.bones[i]] = (double)i / (c.bones.size() - 1);
+    const size_t count = rig.mesh.triangles.size() / 3;
+    std::vector<std::pair<double, int>> order(count);  // place, triangle
     for (size_t t = 0; t < count; ++t) {
-        std::array<int, kMaxBones> share{};
+        std::array<double, kMaxBones> share{}, reach{};
         for (int k = 0; k < 3; ++k) {
-            const Binding &b = rig->bindings[rig->mesh.triangles[t * 3 + k]];
-            for (int i = 0; i < kWeights; ++i) share[chainOf[b.bone[i]]] += b.weight[i];
+            const Binding &b = rig.bindings[rig.mesh.triangles[t * 3 + k]];
+            for (int i = 0; i < kWeights; ++i) {
+                const double weight = b.weight[i] / (3.0 * kWholeWeight);
+                share[chainOf[b.bone[i]]] += weight;
+                reach[chainOf[b.bone[i]]] += weight * along[b.bone[i]];
+            }
         }
-        order[t] = {(int)(std::max_element(share.begin(), share.end()) - share.begin()), (int)t};
+        const int chain = (int)(std::max_element(share.begin(), share.end()) - share.begin());
+        double place = 4.0 * chain + reach[chain] / share[chain];  // 4: more than all the rest can come to
+        for (int c = 0; c < (int)chains.size(); ++c) place += c > chain ? share[c] : c < chain ? -share[c] : 0;
+        order[t] = {place, (int)t};
     }
     std::stable_sort(order.begin(), order.end(), [](auto a, auto b) { return a.first < b.first; });
     std::vector<uint16_t> sorted;
-    sorted.reserve(rig->mesh.triangles.size());
+    sorted.reserve(rig.mesh.triangles.size());
     for (const auto &o : order)
-        for (int k = 0; k < 3; ++k) sorted.push_back(rig->mesh.triangles[(size_t)o.second * 3 + k]);
-    rig->mesh.triangles = std::move(sorted);
+        for (int k = 0; k < 3; ++k) sorted.push_back(rig.mesh.triangles[(size_t)o.second * 3 + k]);
+    return sorted;
 }
+void SortTriangles(Rig *rig) { rig->mesh.triangles = DrawingOrder(*rig); }
 
 size_t Brush(Rig *rig, const BrushDab &dab, const std::vector<bool> &locked) {
     const int m = (int)rig->bones.size();
