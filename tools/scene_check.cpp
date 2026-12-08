@@ -153,6 +153,13 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"effect flow.direction", L"Direction of the flow in degrees: 0 right, 90 down."},
     {L"effect flow.speed", L"How fast the streaks run, in box heights a second."},
     {L"effect flow.amount", L"How far the streaks disturb the picture."},
+    {L"effect water.horizon", L"How far down the box the horizon is at its left side and at its right side, as fractions of its height. "
+                              L"Nothing above that line is moved. It may be above the box, for water seen from higher up."},
+    {L"effect water.strength", L"How much the surface ripples: 0.1 is calm water or a wet street, 0.9 rough."},
+    {L"effect water.size", L"The size of the ripples, 1 being the usual one. They are in perspective: the nearer to the horizon the smaller."},
+    {L"effect water.speed", L"How fast they move, 1 being the usual pace. 0 stands still."},
+    {L"effect water.direction", L"Where they move to, in degrees: 0 right, 90 towards the viewer."},
+    {L"effect water.glints", L"How strongly light glints on the ripples where the picture is bright (0 to 1)."},
     {L"effect pan.speed-x", L"Box heights a second the picture scrolls across; it wraps around within its box."},
     {L"effect pan.speed-y", L"Box heights a second the picture scrolls down."},
     {L"effect jitter.amount", L"How far it jumps."},
@@ -193,9 +200,11 @@ const std::map<std::wstring, std::wstring> kEffects = {
     {L"bend", L"Sways back and forth, more the farther from its root: hair, a hem, grass. Paint the mask over what moves "
               L"and where it moves to."},
     {L"breathe", L"Grows a little about a point and back: breathing. Use a mask over the chest."},
-    {L"wave", L"A sine wave travelling across or down it: a flag, a water surface."},
+    {L"wave", L"A sine wave travelling across or down it: a flag."},
     {L"rings", L"Ripples spreading in circles from a point."},
     {L"flow", L"Streaks of disturbance running along a direction: a waterfall, drifting cloud."},
+    {L"water", L"The surface of water below a horizon: ripples in perspective that break what is mirrored in it into rows, "
+               L"with glints where it is bright. Mask out the shore and whoever stands in it."},
     {L"pan", L"Scrolls the picture within its box, wrapping around: a sky that drifts. The picture should tile."},
     {L"jitter", L"Jumps to a nearby place several times a second: a shake."},
     {L"glow", L"The bright parts, blurred and added as light. With a mask, only the masked bright parts glow; the light "

@@ -4,8 +4,8 @@
 import { known, t, type Key } from '../i18n';
 import type { CatalogAttribute, SceneEffect, SceneLayer, Setting } from '../types';
 import type { View } from './fields';
-import { AMOUNTS, strengthsOf } from './ready';
 import { addedAs, isGround, scene, theCatalog } from './scene';
+import { AMOUNTS, strengthsOf } from './strengths';
 
 const named = (key: string, otherwise: string) => (known(key) ? t(key) : otherwise);
 
@@ -44,10 +44,10 @@ type Unit = 'share' | 'part' | 'width' | 'height' | 'speed' | 'pull' | 'seconds'
 const UNITS: Record<string, Unit> = {
   strength: 'share', threshold: 'share', opacity: 'share', 'opacity-end': 'share', depth: 'share', contrast: 'share', saturation: 'share',
   brightness: 'share', temperature: 'share', scale: 'share', 'scale-x': 'share', 'scale-y': 'share', fade: 'share', twinkle: 'share', waves: 'share',
-  'breathe.amount': 'share', 'flicker.amount': 'share', 'tint.amount': 'share', 'grain.amount': 'share', 'rays.length': 'share',
+  'water.size': 'share', 'water.speed': 'share', glints: 'share', 'breathe.amount': 'share', 'flicker.amount': 'share', 'tint.amount': 'share', 'grain.amount': 'share', 'rays.length': 'share',
   amount: 'part', amplitude: 'part', length: 'part', radius: 'part', 'sheen.width': 'part', 'haze.scale': 'part',
   period: 'seconds', lifetime: 'seconds', stretch: 'seconds',
-  angle: 'degrees', rotation: 'degrees', spread: 'degrees', 'flow.direction': 'degrees', spin: 'spin',
+  angle: 'degrees', rotation: 'degrees', spread: 'degrees', 'flow.direction': 'degrees', 'water.direction': 'degrees', spin: 'spin',
   'rings.speed': 'rate', 'jitter.rate': 'rate', 'flicker.rate': 'rate', 'particles.rate': 'births', max: 'pieces', drag: 'each', 'grain.size': 'pixels',
   'flow.speed': 'flow', 'haze.speed': 'flow', 'speed-x': 'flow', 'speed-y': 'flow',
   'sway.strength': 'degrees', 'sway.lean': 'degrees', lag: 'share', phase: 'share', irregularity: 'share',
@@ -64,7 +64,7 @@ const REACH: Record<string, [number, number]> = {
   'particles.size': [0, 160], 'particles.size-end': [0, 160], 'particles.spin': [-720, 720], 'particles.sway': [0, 200],
   'particles.stretch': [0, 0.2], 'particles.max': [1, 4000], 'particles.seed': [0, 100],
   'sway.strength': [0, 60], 'sway.lean': [-60, 60], 'sway.lag': [0, 1],
-  period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
+  period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'water.direction': [-180, 180], 'water.speed': [0, 4], 'water.size': [0.1, 4], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
   'speed-x': [-1, 1], 'speed-y': [-1, 1], 'glow.radius': [0, 0.2], 'glow.strength': [0, 2], 'rays.strength': [0, 2], 'wave.amplitude': [0, 0.05], 'wave.length': [0.01, 1],
   'breathe.amount': [0, 0.08], 'flow.amount': [0, 0.1], 'haze.amount': [0, 0.03],
 };
@@ -131,6 +131,7 @@ const ORDER: Record<string, string[]> = {
   sheen: ['strength', 'period', 'width', 'angle', 'color'],
   rings: ['amplitude', 'length', 'speed', 'center'],
   flow: ['amount', 'speed', 'direction'],
+  water: ['strength', 'size', 'speed', 'direction', 'glints', 'horizon'],
 };
 export function inOrder(type: string, params: CatalogAttribute[]) {
   const order = ORDER[type] ?? [], place = (a: CatalogAttribute) => order.indexOf(a.name) + 1 || 99;

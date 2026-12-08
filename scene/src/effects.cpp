@@ -10,7 +10,9 @@
 #include "scene_effects_maskcopy.h"
 #include "scene_effects_prefilter.h"
 #include "scene_effects_rays.h"
+#include "scene_effects_sides.h"
 #include "scene_effects_vs.h"
+#include "scene_effects_water.h"
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace sg = scenegraph;
@@ -18,12 +20,13 @@ namespace {
 
 // The built-in effects in the order the shader numbers them.
 const wchar_t *const kKinds[] = {L"bend", L"breathe", L"wave", L"rings", L"flow", L"pan", L"jitter", L"glow", L"rays",
-                                 L"sheen", L"flicker", L"grade", L"tint", L"blur", L"haze", L"split", L"grain"};
-enum Kind { kBend, kBreathe, kWave, kRings, kFlow, kPan, kJitter, kGlow, kRays, kSheen, kFlicker, kGrade, kTint, kBlur, kHaze, kSplit, kGrain };
+                                 L"sheen", L"flicker", L"grade", L"tint", L"blur", L"haze", L"split", L"grain", L"water"};
+enum Kind { kBend, kBreathe, kWave, kRings, kFlow, kPan, kJitter, kGlow, kRays, kSheen, kFlicker, kGrade, kTint, kBlur, kHaze, kSplit, kGrain, kWater };
 
 struct Constants {
     float size[4]{}, box[4]{}, p0[4]{}, p1[4]{}, tint[4]{}, maskRect[4]{1, 1, 0, 0}, lowSize[4]{}, level[4]{1, 0, 0, 0};
     float time = 0, kind = 0, extend = 0, seed = 0;
+    float moved[4]{}, moved2[4]{}, room[4]{};
 };
 
 bool Fail(std::wstring *why, const std::wstring &s) { if (why) *why = s; return false; }
@@ -55,7 +58,7 @@ ShaderConstants ShaderInputs(const sg::Inputs &data, double time, int width, int
     return c;
 }
 
-bool Surface::Fit(ID3D11Device *device, int w, int h, bool room) {
+bool Surface::Fit(ID3D11Device *device, int w, int h, bool room, DXGI_FORMAT format) {
     if (texture && (room ? width >= w && height >= h : width == w && height == h)) return true;
     int tw = w, th = h;
     if (room) {
@@ -65,7 +68,7 @@ bool Surface::Fit(ID3D11Device *device, int w, int h, bool room) {
     *this = Surface{};
     D3D11_TEXTURE2D_DESC d{};
     d.Width = tw; d.Height = th; d.MipLevels = d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.Format = format; d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     if (FAILED(device->CreateTexture2D(&d, nullptr, &texture)) || FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &view)) ||
         FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, &target))) {
@@ -80,39 +83,42 @@ struct EffectChain::State {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11PixelShader> effect, prefilter, down, blur, rays, maskCopy;
+    ComPtr<ID3D11PixelShader> effect, water, prefilter, down, blur, rays, sides, maskCopy;
     ComPtr<ID3D11Buffer> constants, scene;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11BlendState> opaque;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> white;
+    Surface reaching;  // what Sides makes
     // Low-resolution pictures, taken during one effect and given back after it.
-    struct Pooled { Surface surface; bool busy = false; };
+    struct Pooled { Surface surface; bool fine = false, busy = false; };
     std::list<Pooled> pool;
     // Box-sized copies of a picture and its mask for authors' shaders, which read them at their own uv.
     std::map<std::pair<int, int>, Surface> boxPictures, boxMasks;
 
-    Surface *Take(int w, int h) {
+    // `fine`: with more than 256 steps a colour.
+    Surface *Take(int w, int h, bool fine = false) {
         Pooled *best = nullptr;
         for (auto &p : pool)
-            if (!p.busy && p.surface.width >= w && p.surface.height >= h &&
+            if (!p.busy && p.fine == fine && p.surface.width >= w && p.surface.height >= h &&
                 (!best || (int64_t)p.surface.width * p.surface.height < (int64_t)best->surface.width * best->surface.height)) best = &p;
         if (!best) {
             pool.emplace_back();
             best = &pool.back();
-            if (!best->surface.Fit(device.Get(), w, h)) { pool.pop_back(); return nullptr; }
+            best->fine = fine;
+            if (!best->surface.Fit(device.Get(), w, h, true, fine ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) { pool.pop_back(); return nullptr; }
         }
         best->busy = true;
         return &best->surface;
     }
     void Pass(ID3D11PixelShader *shader, const Constants &c, const Surface &target, int w, int h,
-              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2) {
+              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
         context->UpdateSubresource(constants.Get(), 0, nullptr, &c, 0, 0);
         const D3D11_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1};
-        Draw(shader, constants.Get(), target, vp, t0, t1, t2);
+        Draw(shader, constants.Get(), target, vp, t0, t1, t2, t3);
     }
     void Draw(ID3D11PixelShader *shader, ID3D11Buffer *cb, const Surface &target, const D3D11_VIEWPORT &vp,
-              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2) {
+              ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
         context->RSSetViewports(1, &vp);
         context->RSSetState(raster.Get());
         ID3D11RenderTargetView *rtv = target.target.Get();
@@ -126,11 +132,11 @@ struct EffectChain::State {
         context->PSSetConstantBuffers(0, 1, &cb);
         ID3D11SamplerState *s = sampler.Get();
         context->PSSetSamplers(0, 1, &s);
-        ID3D11ShaderResourceView *views[3]{t0, t1, t2};
-        context->PSSetShaderResources(0, 3, views);
+        ID3D11ShaderResourceView *views[4]{t0, t1, t2, t3};
+        context->PSSetShaderResources(0, 4, views);
         context->Draw(3, 0);
-        ID3D11ShaderResourceView *none[3]{};
-        context->PSSetShaderResources(0, 3, none);
+        ID3D11ShaderResourceView *none[4]{};
+        context->PSSetShaderResources(0, 4, none);
         ID3D11RenderTargetView *noTarget = nullptr;
         context->OMSetRenderTargets(1, &noTarget, nullptr);
     }
@@ -144,7 +150,8 @@ struct EffectChain::State {
     bool Reduce(Constants c, int kind, int w, int h, const Surface &in, const MaskView *mask, int soft, double sigma,
                 Surface **out, int *factor, int *ow, int *oh, std::wstring *why) {
         int lw = (w + soft - 1) / soft, lh = (h + soft - 1) / soft, total = soft;
-        Surface *level = Take(lw, lh);
+        const bool fine = kind == kWater;
+        Surface *level = Take(lw, lh, fine);
         if (!level) return Fail(why, L"cannot allocate an effect picture");
         c.level[0] = (float)soft;
         Pass(prefilter.Get(), c, *level, lw, lh, in.view.Get(), mask ? mask->view : nullptr, nullptr);
@@ -158,7 +165,7 @@ struct EffectChain::State {
         } else {
             while (s > 4 && lw > 8 && lh > 8) {
                 const int nw = (lw + 1) / 2, nh = (lh + 1) / 2;
-                Surface *next = Take(nw, nh);
+                Surface *next = Take(nw, nh, fine);
                 if (!next) return Fail(why, L"cannot allocate an effect picture");
                 Low(&c, *level, lw, lh);
                 Pass(down.Get(), c, *next, nw, nh, nullptr, nullptr, level->view.Get());
@@ -168,7 +175,7 @@ struct EffectChain::State {
             // the Gaussian adds only the rest, so every quality spreads about as far.
             s = std::sqrt(std::max(0.0, sigma * sigma - (total * total - 1) / 4.0)) / total;
             if (s > .3) {
-                Surface *t = Take(lw, lh);
+                Surface *t = Take(lw, lh, fine);
                 if (!t) return Fail(why, L"cannot allocate an effect picture");
                 Low(&c, *level, lw, lh);
                 Put(c.level, {(float)total, (float)s, 1, 0});
@@ -182,8 +189,26 @@ struct EffectChain::State {
         return true;
     }
 
+    // The horizon, and how the patterns of ripples lie and have moved by now. They repeat after 1024 cells, so
+    // that however long the scene runs their places are told exactly.
+    static void Ripples(Constants *c, const sg::PlacedEffect &pe, double across, double time) {
+        const auto v = [&](const wchar_t *name) { return (double)Get(pe, name)[0]; };
+        const auto ends = Get(pe, L"horizon");
+        const double rise = (double)ends[1] - ends[0], length = std::hypot(across, rise), ux = across / length, uy = rise / length;
+        Put(c->p0, {(float)ux, (float)uy, (float)(ends[0] * ux), (float)(across / 2 * ux + (ends[0] + ends[1]) / 2 * uy)});
+        const double size = std::max(.01, v(L"size")), cellsAcross = 1.8 / size, cellsDown = 11.8 / size;
+        Put(c->p1, {(float)v(L"strength"), (float)cellsAcross, (float)cellsDown, (float)v(L"glints")});
+        const double at = time * v(L"speed"), angle = v(L"direction") * 3.14159265358979 / 180;
+        const double x = -std::cos(angle) * .12 * cellsAcross * at, y = -std::sin(angle) * .045 * cellsDown * at;
+        const auto cells = [](double n) { return (float)std::fmod(n, 1024); };
+        const auto cycle = [&](double seconds) { return (float)(at / seconds - std::floor(at / seconds)); };
+        // Each pattern goes at a pace and a slant of its own, so that they never move as one.
+        Put(c->moved, {cells(x), cells(y), cells(x * 2.4 - y * .2 + 17.3), cells(y * 2.7 + 5.9)});
+        Put(c->moved2, {cells(x * 3.2 + y * .3 + 41.7), cells(y * 3.4 + 23.1), cycle(40), cycle(26)});
+    }
+
     bool BuiltIn(const sg::PlacedEffect &pe, const EffectBox &box, const Surface &in, const Surface &out, const MaskView *mask,
-                 const sg::Inputs &data, int soft, std::wstring *why) {
+                 const sg::Inputs &data, int soft, ID3D11ShaderResourceView *reach, std::wstring *why) {
         const int kind = KindOf(pe.effect->type);
         if (kind < 0) return Fail(why, L"unknown effect " + pe.effect->type);
         const int w = box.Used(true), h = box.Used(false);
@@ -194,6 +219,7 @@ struct EffectChain::State {
         if (mask) Put(c.maskRect, {mask->u, mask->v, mask->padded ? 2.f : 1.f, 0});
         c.time = (float)data.time; c.kind = (float)kind; c.extend = box.extend ? 1.f : 0.f;
         c.seed = (float)((pe.effect->line * 7919u) % 65536u);
+        for (int i = 0; i < 4; ++i) c.room[i] = reach ? box.room.sides[i] * (i % 2 ? box.height : box.width) : Room::kFree;
         const auto v = [&](const wchar_t *name) { return Get(pe, name)[0]; };
         const auto pair = [&](const wchar_t *name) { return Get(pe, name); };
         // Periods and lengths are kept off zero, where a motion could take them.
@@ -217,13 +243,14 @@ struct EffectChain::State {
         case kHaze: Put(c.p0, {v(L"amount"), std::max(.001f, v(L"scale")), v(L"speed")}); break;
         case kSplit: Put(c.p0, {v(L"amount"), v(L"angle")}); break;
         case kGrain: Put(c.p0, {v(L"amount"), v(L"size")}); break;
+        case kWater: Ripples(&c, pe, W / H, data.time); sigma = .03 * H; break;
         }
         if (kind == kGlow || kind == kRays || kind == kSheen || kind == kTint) {
             const auto color = Get(pe, L"color");
             std::copy(color.begin(), color.end(), c.tint);
         }
         ID3D11ShaderResourceView *lowView = nullptr;
-        if (kind == kGlow || kind == kRays || kind == kBlur) {
+        if (kind == kGlow || kind == kRays || kind == kBlur || kind == kWater) {
             Surface *level = nullptr;
             int factor = 1, lw = 0, lh = 0;
             if (!Reduce(c, kind, w, h, in, mask, soft, std::max(0.0, sigma), &level, &factor, &lw, &lh, why)) return false;
@@ -231,7 +258,7 @@ struct EffectChain::State {
             Low(&c, *level, lw, lh);
             lowView = level->view.Get();
         }
-        Pass(effect.Get(), c, out, w, h, in.view.Get(), mask ? mask->view : nullptr, lowView);
+        Pass(kind == kWater ? water.Get() : effect.Get(), c, out, w, h, in.view.Get(), mask ? mask->view : nullptr, lowView, reach);
         return true;
     }
 
@@ -279,9 +306,11 @@ bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
     if (FAILED(device->CreateVertexShader(g_effects_vs, sizeof(g_effects_vs), nullptr, &s->vertex)))
         return Fail(why, L"cannot create the scene effects");
     struct Entry { const BYTE *code; size_t size; ComPtr<ID3D11PixelShader> *shader; };
-    const Entry entries[]{{g_effects_effect, sizeof(g_effects_effect), &s->effect}, {g_effects_prefilter, sizeof(g_effects_prefilter), &s->prefilter},
+    const Entry entries[]{{g_effects_effect, sizeof(g_effects_effect), &s->effect}, {g_effects_water, sizeof(g_effects_water), &s->water},
+                          {g_effects_prefilter, sizeof(g_effects_prefilter), &s->prefilter},
                           {g_effects_down, sizeof(g_effects_down), &s->down}, {g_effects_blur, sizeof(g_effects_blur), &s->blur},
-                          {g_effects_rays, sizeof(g_effects_rays), &s->rays}, {g_effects_maskcopy, sizeof(g_effects_maskcopy), &s->maskCopy}};
+                          {g_effects_rays, sizeof(g_effects_rays), &s->rays}, {g_effects_sides, sizeof(g_effects_sides), &s->sides},
+                          {g_effects_maskcopy, sizeof(g_effects_maskcopy), &s->maskCopy}};
     for (const Entry &e : entries)
         if (FAILED(device->CreatePixelShader(e.code, e.size, nullptr, e.shader->GetAddressOf()))) return Fail(why, L"cannot create the scene effects");
     D3D11_BUFFER_DESC cb{};
@@ -316,6 +345,25 @@ bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
 
 bool EffectChain::Spreads(const sg::Effect &effect) { return effect.type == L"glow" || effect.type == L"rays" || effect.type == L"blur"; }
 
+bool EffectChain::Pushes(const sg::Effect &effect) {
+    for (const wchar_t *type : {L"bend", L"wave", L"rings", L"flow", L"jitter", L"haze", L"split", L"water"})
+        if (effect.type == type) return true;
+    return false;
+}
+
+ID3D11ShaderResourceView *EffectChain::Sides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
+                                             const std::array<double, 4> &crop, const MaskView *over) {
+    auto &s = *s_;
+    if (!s.reaching.Fit(s.device.Get(), 256, 4, false, DXGI_FORMAT_R8_UNORM)) return nullptr;
+    Constants c;
+    Put(c.size, {(float)width, (float)height, 1.f / textureWidth, 1.f / textureHeight});
+    const double w = width / crop[2], h = height / crop[3];  // the box's, in the picture's pixels
+    Put(c.box, {(float)(-crop[0] * w), (float)(-crop[1] * h), (float)w, (float)h});
+    if (over) Put(c.maskRect, {over->u, over->v, 1, 0});
+    s.Pass(s.sides.Get(), c, s.reaching, 256, 4, picture, over ? over->view : nullptr, nullptr);
+    return s.reaching.view.Get();
+}
+
 int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height) { return Margin(effects, width, height, 0); }
 
 int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height, double reach) {
@@ -343,11 +391,17 @@ bool EffectChain::Run(const std::vector<sg::PlacedEffect> &effects, const Effect
     auto &s = *s_;
     if (!b->Fit(s.device.Get(), box.Used(true), box.Used(false))) return Fail(why, L"cannot allocate an effect picture");
     Surface *in = a, *out = b;
+    ID3D11ShaderResourceView *reach = nullptr;
     for (const auto &pe : effects) {
         for (auto &p : s.pool) p.busy = false;
         const MaskView *mask = nullptr;
         if (const auto it = pe.mask.empty() ? masks.end() : masks.find(pe.mask); it != masks.end()) mask = &it->second;
-        const bool done = pe.effect->source.empty() ? s.BuiltIn(pe, box, *in, *out, mask, data, std::clamp(soft, 1, 4), why)
+        // Made from the picture as it is before anything pushes it, and good for all that do.
+        if (!reach && box.room.Tight() && Pushes(*pe.effect)) {
+            const double mx = (double)box.margin / box.width, my = (double)box.margin / box.height;
+            reach = Sides(in->view.Get(), box.Used(true), box.Used(false), in->width, in->height, {-mx, -my, 1 + 2 * mx, 1 + 2 * my}, box.over);
+        }
+        const bool done = pe.effect->source.empty() ? s.BuiltIn(pe, box, *in, *out, mask, data, std::clamp(soft, 1, 4), Pushes(*pe.effect) ? reach : nullptr, why)
                                                     : s.Custom(pe, box, *in, *out, mask, shaders, data, why);
         if (!done) return false;
         std::swap(in, out);

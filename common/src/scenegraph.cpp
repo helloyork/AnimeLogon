@@ -161,6 +161,11 @@ const std::vector<EffectSpec> &Effects() {
                     {L"length", Type::Number, 0.01, 1, nullptr, true, L"0.1"}, {L"speed", Type::Number, 0, 10, nullptr, true, L"1"}}},
         {L"flow", {{L"direction", Type::Number, -360, 360, nullptr, false, L"90"}, {L"speed", Type::Number, 0, 10, nullptr, true, L"0.2"},
                    {L"amount", Type::Number, 0, 0.2, nullptr, true, L"0.02"}}},
+        // The speed multiplies the time, and the others lay out the pattern of ripples: moved by a motion, they
+        // would make it jump.
+        {L"water", {{L"horizon", Type::Pair, -1, 2, nullptr, false, L"0.5 0.5"}, {L"strength", Type::Number, 0, 1, nullptr, true, L"0.5"},
+                    {L"size", Type::Number, 0.1, 10, nullptr, false, L"1"}, {L"speed", Type::Number, 0, 10, nullptr, false, L"1"},
+                    {L"direction", Type::Number, -360, 360, nullptr, false, L"60"}, {L"glints", Type::Number, 0, 1, nullptr, true, L"0.5"}}},
         {L"pan", {{L"speed-x", Type::Number, -10, 10, nullptr, true, L"0"}, {L"speed-y", Type::Number, -10, 10, nullptr, true, L"0"}}},
         {L"jitter", {{L"amount", Type::Number, 0, 0.1, nullptr, true, L"0.005"}, {L"rate", Type::Number, 0.1, 60, nullptr, true, L"12"}}},
         {L"glow", {{L"strength", Type::Number, 0, 4, nullptr, true, L"1"}, {L"radius", Type::Number, 0, 1, nullptr, true, L"0.02"},
@@ -184,7 +189,7 @@ const std::vector<EffectSpec> &Effects() {
 }
 // Effects whose look changes from frame to frame without any motion.
 bool TimeDriven(const std::wstring &type) {
-    for (const wchar_t *t : {L"bend", L"breathe", L"wave", L"rings", L"flow", L"pan", L"jitter", L"sheen", L"flicker", L"haze", L"grain"})
+    for (const wchar_t *t : {L"bend", L"breathe", L"wave", L"rings", L"flow", L"water", L"pan", L"jitter", L"sheen", L"flicker", L"haze", L"grain"})
         if (type == t) return true;
     return false;
 }

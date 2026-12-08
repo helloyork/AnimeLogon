@@ -258,17 +258,27 @@ export function handlePoint(q: Quad, handle: string): Point {
   return corners[handle] ?? mix(...sides[handle]);
 }
 
+// A value dragged on the stage from `p`: `at` says what it is with the pointer somewhere, null for no change, and
+// `put` how it is written. `was` is what it goes back to with Esc.
+export function dragValue(p: Point, event: PointerEvent, put: (value: string | null) => Edit[], was: string | null, at: (to: Point, e: PointerEvent) => string | null, done = () => {}) {
+  const g = gesture();
+  follow(event, p, () => (to, e) => {
+    const value = at(to, e);
+    if (value !== null) g.step(put(value));
+  }, cancelled => {
+    g.end(cancelled ? put(was) : null);
+    done();
+  }, done);
+}
 // The point an effect starts from, dragged in its layer's box.
 export function pressPoint(layer: string, effect: string, name: string, p: Point, size: Size, event: PointerEvent) {
   const q = boxOf(layer, size, true), was = findLayer(layer)?.layer.effects.find(e => e.id === effect)?.params[name] ?? null;
   if (!q) return;
-  const g = gesture();
-  const put = (value: string | null): Edit[] => [{ do: 'effectSet', effect, values: { [name]: value } }];
   const one = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-  follow(event, p, () => to => {
+  dragValue(p, event, value => [{ do: 'effectSet', effect, values: { [name]: value } }], was, to => {
     const at = within(q, to);
-    if (at) g.step(put(`${one(at.x)} ${one(at.y)}`));
-  }, cancelled => g.end(cancelled ? put(was) : null), () => {});
+    return at && `${one(at.x)} ${one(at.y)}`;
+  });
 }
 
 /* --- the arrow keys --- */

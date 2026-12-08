@@ -12,10 +12,15 @@ cbuffer Effect : register(b0) {
     float4 lowSize;   // xy: the used size of the low-resolution picture being read; zw: 1 / its texture's size
     float4 level;     // x: picture pixels per low-resolution pixel; y: blur sigma; zw: blur direction
     float time, kind, extend, seed;
+    float4 moved, moved2;  // for water: how far each of the three patterns has moved, in its cells, and in
+                           // moved2.zw how far through their cycles they are, 0 to 1
+    float4 room;      // how far the picture goes on out of sight beyond the box's left, top, right and bottom
+                      // side, in pixels; far more than it can be pushed where a side is not at the end (Free)
 };
 Texture2D<float4> picture : register(t0);
 Texture2D<float4> maskPicture : register(t1);
 Texture2D<float4> low : register(t2);
+Texture2D<float> sides : register(t3);  // what of the picture reaches the box's sides (Sides)
 SamplerState linearClamp : register(s0);
 static const float kTau = 6.28318531;
 static const float3 kLuma = float3(.2126, .7152, .0722);
@@ -36,6 +41,25 @@ float MaskAt(float2 uv) {
     if (maskRect.z > 1.5) uv = (uv * box.zw + box.xy) / size.xy;
     if (any(uv < 0) || any(uv > 1)) return 0;
     return maskPicture.SampleLevel(linearClamp, uv * maskRect.xy, 0).r;
+}
+// Where a side of the box is the end of what there is to see, there is nothing beyond the picture to push into
+// view: pushed away from there it would leave a gap, or its last pixels drawn out into streaks. So where the
+// picture reaches such a side, the push across it eases out towards it, over four times as far as it ever gets
+// here (`most`), which stretches the picture by three eighths at the most, and at the side is no farther than there is
+// room for. Along the side it goes on as it was. A push of a pixel or less eases out as two do, or the last pixel would
+// let a little through. This is how much is left of it, across and down, 0 to 1.
+float2 Free(float2 px, float2 most) {
+    float2 left = 1;
+    float4 from = float4(px - box.xy, box.xy + box.zw - px);
+    most = max(abs(most), 2);
+    float4 hold = (1 - saturate(room / most.xyxy)) * (1 - smoothstep(0, 4 * most.xyxy, from));
+    [branch] if (any(hold > 0)) {
+        float2 uv = from.xy / box.zw;
+        hold *= float4(sides.SampleLevel(linearClamp, float2(uv.y, .125), 0), sides.SampleLevel(linearClamp, float2(uv.x, .375), 0),
+                       sides.SampleLevel(linearClamp, float2(uv.y, .625), 0), sides.SampleLevel(linearClamp, float2(uv.x, .875), 0));
+        left = (1 - hold.xy) * (1 - hold.zw);
+    }
+    return left;
 }
 // The low-resolution picture under a position in the picture's pixels.
 float4 Low(float2 px) {
@@ -62,6 +86,8 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
     [branch] if (k == 0) {  // bend: sways more the farther from its root, the tip lagging by `waves`
         float root = p0.z;
         float s = saturate(root < .5 ? uv.y : root < 1.5 ? 1 - uv.y : root < 2.5 ? uv.x : 1 - uv.x);
+        float2 free = Free(px, p0.x * .12 * (root < 1.5 ? H : W) * s * s * m);
+        m *= root < 1.5 ? free.x : free.y;
         float d = p0.x * .12 * (root < 1.5 ? H : W) * s * s * sin(kTau * (time / p0.y - p0.w * s)) * m;
         return At(px - (root < 1.5 ? float2(d, 0) : float2(0, d)));
     }
@@ -71,14 +97,15 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
         return At(pivot + (px - pivot) / (1 + g * float2(.5, 1)));
     }
     [branch] if (k == 2) {  // wave: a sine travelling across or down
-        if (p0.w < .5) return At(px - float2(0, p0.x * H * sin(kTau * ((px.x - box.x) / H / p0.y - time / p0.z)) * m));
-        return At(px - float2(p0.x * H * sin(kTau * ((px.y - box.y) / H / p0.y - time / p0.z)) * m, 0));
+        float2 free = Free(px, p0.x * H * m) * m;
+        if (p0.w < .5) return At(px - float2(0, p0.x * H * sin(kTau * ((px.x - box.x) / H / p0.y - time / p0.z)) * free.y));
+        return At(px - float2(p0.x * H * sin(kTau * ((px.y - box.y) / H / p0.y - time / p0.z)) * free.x, 0));
     }
     [branch] if (k == 3) {  // rings: ripples spreading from a centre
         float2 d = px - (box.xy + p0.xy * box.zw);
         float r = length(d) / H;
         float a = p0.z * H * sin(kTau * (r / p0.w - p1.x * time)) * smoothstep(0, p0.w * .5, r) * m;
-        return At(px - (r > 0 ? d / (r * H) : 0) * a);
+        return At(px - (r > 0 ? d / (r * H) : 0) * (a * Free(px, p0.z * H * m)));
     }
     [branch] if (k == 4) {  // flow: streaks of disturbance running along a direction
         float a = radians(p0.x);
@@ -86,7 +113,7 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
         float2 P = (px - box.xy) / H;
         float2 q = float2((dot(P, dir) - p0.y * time) * 4, dot(P, across) * 16) + seed;
         float2 off = dir * (Noise(q) * 2 - 1) + across * .3 * (Noise(q + 31.7) * 2 - 1);
-        return At(px - off * p0.z * H * m);
+        return At(px - off * p0.z * H * (m * Free(px, (abs(dir) + .3 * abs(across)) * p0.z * H * m)));
     }
     [branch] if (k == 5) {  // pan: the picture scrolls within its box and wraps around
         if (any(uv < 0) || any(uv > 1)) return At(px);
@@ -96,7 +123,7 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
     [branch] if (k == 6) {  // jitter: jumps to a new nearby place `rate` times a second
         float step = floor(time * p0.y);
         float2 j = float2(Hash(float2(step, seed)), Hash(float2(seed, step + 7))) * 2 - 1;
-        return At(px - j * p0.x * H * m);
+        return At(px - j * p0.x * H * (m * Free(px, p0.x * H * m)));
     }
     [branch] if (k == 7) {  // glow: the bright parts, blurred, added as light
         float4 c = At(px);
@@ -136,11 +163,11 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
         float2 P = (px - box.xy) / H / p0.y;
         P.y += p0.z * time / p0.y;
         float2 d = float2(Noise(P + seed), Noise(P + seed + 19.1)) * 2 - 1;
-        return At(px - d * float2(1, .5) * p0.x * H * m);
+        return At(px - d * float2(1, .5) * p0.x * H * (m * Free(px, float2(1, .5) * p0.x * H * m)));
     }
     [branch] if (k == 15) {  // split: red and blue pulled apart
         float a = radians(p0.y);
-        float2 o = float2(cos(a), sin(a)) * p0.x * H * m;
+        float2 o = float2(cos(a), sin(a)) * p0.x * H * (m * Free(px, p0.x * H * m));
         float4 r = At(px - o), g = At(px), b = At(px + o);
         return float4(r.r, g.g, b.b, max(max(r.a, g.a), b.a));
     }
@@ -153,6 +180,63 @@ float4 Effect(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Tar
     return At(px);
 }
 
+// Two smooth patterns over a lattice, xy, each about -0.7 to 0.7, and how steeply they rise down it, zw. They
+// change in place while `cycle` goes from 0 to 1 and are then as they were: each corner of the lattice has a
+// slope of its own, which turns a whole number of times, some oftener than others and either way round.
+float4 Ripple(float2 p, float cycle) {
+    float2 i = floor(p), f = p - i, u = f * f * f * (f * (f * 6 - 15) + 10);
+    float4 v[4];
+    [unroll] for (int k = 0; k < 4; ++k) {
+        float2 corner = float2(k & 1, k >> 1), r = f - corner, g;
+        uint2 q = uint2(int2(i + corner) & 1023);  // effects.cpp moves the lattice by this many at most
+        uint h = q.x * 1597334677u ^ q.y * 3812015801u;
+        h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+        float turns = 5 + (float)(h % 3u);
+        sincos(kTau * ((h >> 8) * (1.0 / 16777216.0) + (h & 16u ? turns : -turns) * cycle), g.y, g.x);
+        v[k] = float4(dot(g, r), dot(float2(-g.y, g.x), r), g.y, g.x);
+    }
+    float4 above = lerp(v[0], v[1], u.x), below = lerp(v[2], v[3], u.x), n = lerp(above, below, u.y);
+    n.zw += (below.xy - above.xy) * 30 * f.y * f.y * (f.y * (f.y - 2) + 1);
+    return n;
+}
+// How far below the horizon of `water` a place is, in heights of the box.
+float Below(float2 px) { return dot((px - box.xy) / box.w, float2(-p0.y, p0.x)) - p0.z; }
+// water: the surface of water below a horizon. p0: the horizon's direction, how far below the box's corner
+// it runs and where along it its middle is; p1: strength, the cells of the pattern of ripples across and down,
+// glints; moved, moved2: how far the pattern has moved.
+float4 Water(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target {
+    float2 px = position.xy, along = p0.xy, down = float2(-p0.y, p0.x);
+    float4 own = At(px);
+    // Seen in perspective, a ripple is the smaller the nearer to the horizon: all of it is laid out in
+    // proportion to how far below that it is. Where they would be finer than pixels there are none.
+    float d = Below(px), ripple = d * box.w / p1.z;  // its height in pixels
+    float m = MaskAt((px - box.xy) / box.zw) * smoothstep(1.5, 5, ripple);
+    [branch] if (d <= 0 || m <= 0 || own.a <= 0) return own;
+    float2 q = float2((dot((px - box.xy) / box.w, along) - p0.w) / d, log(d)) * p1.yz;
+    float4 a = Ripple(q + moved.xy, moved2.z), b = Ripple(q * float2(1.9, 2.3) + moved.zw, moved2.w);
+    // What is mirrored in it, or lies under it, is pushed sideways in thin rows; nothing from outside the mask in.
+    float2 off = float2(a.x + .45 * b.x, .25 * (a.y + .45 * b.y)) * (.12 * p1.x * d * box.w * m);
+    off = along * off.x + down * off.y;
+    off *= MaskAt((px - off - box.xy) / box.zw) * Free(px, .06 * p1.x * d * box.w);
+    float4 c = At(px - off);
+    float3 color = lerp(own.rgb / own.a, c.rgb / max(c.a, 1e-4), c.a);
+    // A slope mirrors what is farther off, or nearer: the tones there, without shapes.
+    float4 near = Low(px), far = Low(px + down * ((a.y + .5 * b.y) * .3 * d * box.w));
+    float3 tone = near.rgb / max(near.a, 1e-3);
+    color = saturate(color + (far.rgb / max(far.a, 1e-3) - tone) * (1.2 * p1.x * m));
+    // Glints: lines of light along the ripples, in places that come and go; the brighter the water there, the
+    // more of them. Light only fills up what is left to white, so nothing shines past the layer's own outline.
+    [branch] if (p1.w > 0) {
+        float bright = saturate((near.a - .1) / .9), least = lerp(.5, -.15, bright);
+        float4 e = Ripple(q * float2(2.6, 2.9) + moved2.xy, moved2.w);
+        float place = smoothstep(least, least + .55, e.x * .8 + a.y * .6) * smoothstep(0, .2, bright);
+        float wide = max(.2, 6.5 / ripple);  // at least about three pixels, and then fainter
+        float ridge = (1 - smoothstep(0, wide, abs(a.x * .5 + b.x))) * smoothstep(.15, .7, abs(a.z * .22 + b.z));
+        color += (1 - color) * lerp(tone, 1, .3) * (saturate(1.4 * p1.w * place * (.2 + ridge * ridge * .3 / wide)) * m);
+    }
+    return float4(color * own.a, own.a);
+}
+
 // The first low-resolution picture: the average of the picture's pixels under each one, keeping
 // only the bright parts for a glow (above its threshold) and for rays, where the mask lets them.
 float4 Bright(float2 px) {
@@ -160,6 +244,8 @@ float4 Bright(float2 px) {
     int k = (int)kind;
     if (k == 13) return c;
     float l = dot(c.rgb, kLuma) / max(c.a, 1e-4);
+    // The water alone, its alpha how much of it is bright; a tenth of the rest, so that there is a tone everywhere.
+    if (k == 17) return Below(px) > 0 ? c * lerp(.1, 1, smoothstep(.25, .9, l)) * MaskAt((px - box.xy) / box.zw) : 0;
     float w = k == 7 ? saturate((l - p0.z) / max(1 - p0.z, 1e-3)) : smoothstep(.3, 1, l);
     return c * w * MaskAt((px - box.xy) / box.zw);
 }
@@ -205,6 +291,24 @@ float4 Rays(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Targe
         weight *= .97;
     }
     return sum / total;
+}
+// What of a picture reaches its box's sides, for Free: a row for each side, along it from 0 to 1. Each place has
+// the most there is near it, less the farther off, so that the hold sets in gently; nothing where nothing is near.
+float4 Sides(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target {
+    int side = (int)position.y;
+    float2 inside = .5 / box.zw;  // the outermost pixels
+    float most = 0;
+    for (int i = -16; i <= 16; ++i) {
+        float there = 0;
+        for (int j = 0; j < 8; ++j) {
+            float t = saturate((position.x + i + (j - 3.5) / 8) / 256);
+            float2 uv = side == 0 ? float2(0, t) : side == 1 ? float2(t, 0) : side == 2 ? float2(1, t) : float2(t, 1);
+            uv = clamp(uv, inside, 1 - inside);
+            there = max(there, At(box.xy + uv * box.zw).a * MaskAt(uv));
+        }
+        most = max(most, smoothstep(.02, .25, there) * (1 - smoothstep(4, 16, abs(i))));
+    }
+    return most;
 }
 // The mask over a box-sized picture, for an author's effect shader to read at its own uv.
 float4 MaskCopy(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target {

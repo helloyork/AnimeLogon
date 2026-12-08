@@ -104,6 +104,8 @@
 .scene-marks .handle { left: -5px; top: -5px; pointer-events: auto; touch-action: none; will-change: transform; }
 .scene-marks .handle.turn { left: -6px; top: -6px; }
 .scene-marks .point { width: 20px; height: 20px; left: -10px; top: -10px; border: 2px solid #fff; border-radius: 50%; background: radial-gradient(circle, #fff 0 2.5px, rgba(0, 0, 0, .25) 3px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; }
+.horizon-marks line.grip { stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: ns-resize; touch-action: none; }
+.horizon-marks .handle { position: absolute; padding: 0; cursor: ns-resize; }
 .scene-marks .why { position: absolute; max-width: 312px; padding: 6px 10px; border-radius: var(--r-xs); background: rgba(16, 16, 18, .92); color: #fff; font-size: 12px; line-height: 18px; }
 .scene-marks .why[hidden] { display: none; }
 .props.area-edge { margin-top: var(--s3); }

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
+import { HorizonMarks } from './HorizonMarks';
 import { unwritten, chosen, effectInfo, effectOf, findLayer, isGround } from './scene';
 import { boxOf, fills, handlePoint, HANDLES, nowDoing, onPlaces, type Size } from './scenepointer';
 import { mix, pointAt, spanOf, type Quad } from './scenesnap';
@@ -18,7 +19,7 @@ export function SceneMarks({ width, height }: Size) {
   const s = useStore();
   const root = useRef<HTMLDivElement>(null);
   const layer = findLayer(s.sel.inst)?.layer, effect = effectOf(layer, s.sel.part), ids = effect ? [] : chosen().filter(id => !isGround(id) && !fills(id));
-  // Handles for one layer that has a place of its own; the point of an effect that has one.
+  // Handles for one layer that has a place of its own; the point, or the horizon, of an effect that has one.
   const single = ids.length === 1 && chosen().length === 1;
   const pair = effect && effectInfo(effect.type)?.params.find(a => a.type === 'pair'), value = pair && layer ? effect.params[pair.name] ?? unwritten(pair, {}) : '';
   const over = s.hover && findLayer(s.hover.inst) && !ids.includes(s.hover.inst) && !isGround(s.hover.inst) ? s.hover.inst : null;
@@ -88,7 +89,8 @@ export function SceneMarks({ width, height }: Size) {
       </svg>
       {single && HANDLES.map(h => <span key={h} data-layer-handle={h} className="handle" />)}
       {single && <span data-layer-handle="turn" className="handle turn" title={tr('canvas.rotate_hint')} />}
-      {pair && layer && effect && (
+      {pair?.name === 'horizon' && layer && effect && !value.startsWith('$') && <HorizonMarks key={effect.id} layer={layer} effect={effect} name={pair.name} value={value} width={width} height={height} />}
+      {pair && pair.name !== 'horizon' && layer && effect && (
         <span data-layer-point={`${layer.id} ${effect.id} ${pair.name}`} className={cx('handle', 'point')} title={valueName(effect.type, pair.name)} />
       )}
       <div className="why" role="status" hidden />
