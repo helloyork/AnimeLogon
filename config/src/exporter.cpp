@@ -369,17 +369,15 @@ bool Export(const std::wstring &themeId, const Settings &settings, const ThemeSt
     return ok;
 }
 
-FontsUsed FontsOf(const std::wstring &themeId, const Settings &settings, const ThemeStore &store) {
-    FontsUsed used;
+std::vector<files::File> FontsOf(const std::wstring &themeId, const Settings &settings, const ThemeStore &store) {
+    std::vector<files::File> used;
     theme::Theme own;
     std::wstring why;
     if (!store.LoadTheme(themeId, &own, &why)) return used;
     std::set<std::wstring> seen;
     auto add = [&](const std::wstring &font) {
-        if (font.empty() || !seen.insert(font).second) return;
         files::File f;
-        if (!files::IsFileId(font)) used.families.push_back(font);
-        else if (store.LoadFont(font, &f, &why)) used.files.push_back(std::move(f));
+        if (files::IsFileId(font) && seen.insert(font).second && store.LoadFont(font, &f, &why)) used.push_back(std::move(f));
     };
     for (const theme::Instance &i : theme::Edited(own, settings.OverridesFor(themeId)).components) {
         skin::Skin c;
@@ -487,8 +485,7 @@ FontsCopied CopyFonts(const std::vector<files::File> &files, const std::wstring 
         const fonts::FileInfo info = fonts::Describe(bytes.data(), bytes.size());
         std::wstring name = info.family.empty() ? f.family : info.family;
         if (!info.style.empty()) name += L" " + info.style;
-        if (info.mayPassOn) copies.push_back({&f, name});
-        else copied.restricted.push_back(name);
+        copies.push_back({&f, name});
     }
     if (copies.empty()) return copied;
 

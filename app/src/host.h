@@ -772,15 +772,15 @@ private:
     bool closing_ = false;  // the page was told the window closes, and its answer is awaited
 
     // An export, written on `exporter_`. The worker writes only the atomics and, before it says it is
-    // done, exportOk_, exportError_, the fonts copied beside the package and the installed ones to name. Cancelled (from the busy bar, or by closing the window), it
-    // stops before packing if it can, and the file it wrote is deleted either way.
+    // done, exportOk_, exportError_ and the fonts copied beside the package. Cancelled (from the busy
+    // bar, or by closing the window), it stops before packing if it can, and what it wrote is deleted
+    // either way.
     std::thread exporter_;
     std::atomic<bool> exporting_{false};
     std::atomic<bool> exportCancel_{false};
     std::atomic<bool> exportOk_{false};
     std::wstring exportPath_, exportError_;
     exporter::FontsCopied exportFonts_;
-    std::vector<std::wstring> exportInstalled_;  // fonts the theme uses that did not come with Windows
     // A theme's preview being made (ExportPreview): the worker writes only the atomics and, before it
     // says it is done, previewMade_.
     static constexpr UINT kPreviewProgress = WM_APP + 30, kPreviewDone = WM_APP + 31;

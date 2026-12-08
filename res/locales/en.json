@@ -1325,8 +1325,6 @@
   "msg.exported_fonts": "Theme package and {n} font files exported to {folder}",
   "msg.exported_fonts.one": "Theme package and 1 font file exported to {folder}",
   "msg.fonts_failed": "Not exported, because the font files couldn't be written: {names}",
-  "msg.fonts_installed": "This theme uses fonts that don't come with Windows, which have to be installed for all users on the other PC: {names}",
-  "msg.fonts_restricted": "Not exported, because the fonts' embedding permissions don't allow sharing: {names}",
   "msg.preview_busy": "A preview is being exported. Try again after it finishes.",
   "msg.preview_cancelled": "Preview export canceled",
   "msg.preview_exported": "Preview picture and video exported to {path}",

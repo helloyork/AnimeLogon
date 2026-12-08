@@ -95,28 +95,14 @@ using List = std::vector<std::wstring>;
 TEST(AFontFilesNameIsItsFamilyAndStyle) {
     auto describe = [](const std::vector<uint8_t> &bytes) { return fonts::Describe(bytes.data(), bytes.size()); };
     fonts::FileInfo info = describe(fontmaker::Font({L"Moon Sans", L"Regular", 400}));
-    CHECK(info.family == L"Moon Sans" && info.style == L"Regular" && info.mayPassOn);
+    CHECK(info.family == L"Moon Sans" && info.style == L"Regular");
     info = describe(fontmaker::Font({L"Moon Sans", L"Bold", 700}));
     CHECK(info.family == L"Moon Sans" && info.style == L"Bold");
     info = describe(fontmaker::Collection({{L"Moon Sans JP", L"Bold", 700}, {L"Moon Sans SC", L"Bold", 700}}));
-    CHECK(info.family == L"Moon Sans JP" && info.style == L"Bold" && info.mayPassOn);
+    CHECK(info.family == L"Moon Sans JP" && info.style == L"Bold");
     info = describe(fontmaker::Collection({{L"Moon Sans", L"Regular", 400}, {L"Moon Sans", L"Bold", 700}}));
     CHECK(info.family == L"Moon Sans" && info.style.empty());
     CHECK(describe(std::vector<uint8_t>(200, 7)).family.empty());
-}
-
-// Only a font that may be installed by whoever receives it is passed on, and a collection only when every
-// font in it is.
-TEST(AFontsEmbeddingPermissionsSayWhetherItMayBePassedOn) {
-    auto may = [](const std::vector<uint8_t> &bytes) {
-        const fonts::FileInfo info = fonts::Describe(bytes.data(), bytes.size());
-        CHECK(!info.family.empty());
-        return info.mayPassOn;
-    };
-    for (unsigned allowed : {0x0000u, 0x0001u, 0x0100u}) CHECK(may(fontmaker::Font({L"Moon", L"Regular", 400, allowed})));
-    for (unsigned refused : {0x0002u, 0x0004u, 0x0008u, 0x000Cu, 0x0108u, 0x0200u}) CHECK(!may(fontmaker::Font({L"Moon", L"Regular", 400, refused})));
-    CHECK(may(fontmaker::Font({L"Moon", L"Regular", 400, 0, false})));
-    CHECK(!may(fontmaker::Collection({{L"Moon", L"Regular", 400, 0}, {L"Moon", L"Bold", 700, 2}})));
 }
 
 // One font file goes beside the package under the name people know it by, several into a folder named
@@ -132,7 +118,7 @@ TEST(FontFilesAreCopiedBesideThePackage) {
 
     for (int again = 0; again < 2; ++again) {
         done = exporter::CopyFonts({bold}, package, kGoOn);
-        CHECK(done.count == 1 && done.restricted.empty() && done.failed.empty() && done.made.size() == (again ? 0u : 1u));
+        CHECK(done.count == 1 && done.failed.empty() && done.made.size() == (again ? 0u : 1u));
         CHECK(box.Out() == Names{L"Moon Sans Bold.ttf"});
         CHECK(Box::Read(box.out + L"\\Moon Sans Bold.ttf") == Box::Read(bold.path));
     }
@@ -144,7 +130,7 @@ TEST(FontFilesAreCopiedBesideThePackage) {
     const Names three{folder, folder + L"Moon Sans Regular.ttf", folder + L"Moon Sans Bold.ttf", folder + L"Star Serif.ttc"};
     for (int again = 0; again < 2; ++again) {
         done = exporter::CopyFonts({regular, bold, both}, package, kGoOn);
-        CHECK(done.count == 3 && done.restricted.empty() && done.failed.empty() && done.made.size() == (again ? 0u : 4u));
+        CHECK(done.count == 3 && done.failed.empty() && done.made.size() == (again ? 0u : 4u));
         CHECK(box.Out() == three);
         CHECK(Box::Read(box.out + L"\\" + folder + L"Star Serif.ttc") == Box::Read(both.path));
     }
@@ -156,7 +142,7 @@ TEST(FontFilesOverwriteNothing) {
     const Box box;
     const std::wstring package = box.out + L"\\Lake.altheme";
     const std::vector<uint8_t> mine{1, 2, 3};
-    const files::File one = box.Keep(Spec{L"Moon", L"Regular", 400}), other = box.Keep(Spec{L"Moon", L"Regular", 400, 0x100});
+    const files::File one = box.Keep(Spec{L"Moon", L"Regular", 400}), other = box.Keep(Spec{L"Moon", L"Regular", 400, 2});
     CHECK(one.id != other.id);
     CHECK(Box::Write(box.out + L"\\moon regular.ttf", mine));  // the same name to Windows
     CHECK(Box::Write(box.out + L"\\Lake 字体", mine));
@@ -198,38 +184,29 @@ TEST(FontFilesGetNamesWindowsTakes) {
     CHECK(name({L"nul.1", L"Regular"}) == L"_nul.1 Regular.ttf");
 }
 
-// A font that may not be passed on is not copied and is named; the others are. What cannot be read or
-// written is named too, and no empty folder stays.
+// What cannot be read or written is named, and no empty folder stays.
 TEST(FontFilesNotCopiedAreNamed) {
     const Box box;
     const std::wstring package = box.out + L"\\Lake.altheme";
-    const files::File free = box.Keep(Spec{L"Moon", L"Regular", 400}), bold = box.Keep(Spec{L"Moon", L"Bold", 700}),
-                      kept = box.Keep(Spec{L"Sun", L"Bold", 700, 2});
-    exporter::FontsCopied done = exporter::CopyFonts({kept}, package, kGoOn);
-    CHECK(done.count == 0 && done.restricted == List{L"Sun Bold"} && done.failed.empty() && box.Out().empty());
-    // One left to copy goes beside the package, not into a folder.
-    done = exporter::CopyFonts({kept, free}, package, kGoOn);
-    CHECK(done.count == 1 && done.restricted == List{L"Sun Bold"} && box.Out() == Names{L"Moon Regular.ttf"});
-    exporter::TakeBack(done);
-
-    files::File gone = free;
+    const files::File regular = box.Keep(Spec{L"Moon", L"Regular", 400}), bold = box.Keep(Spec{L"Moon", L"Bold", 700});
+    files::File gone = regular;
     gone.path += L".gone";
-    done = exporter::CopyFonts({gone}, package, kGoOn);
+    exporter::FontsCopied done = exporter::CopyFonts({gone}, package, kGoOn);
     CHECK(done.count == 0 && done.failed == List{L"Moon"} && box.Out().empty());
     // A folder that is not there takes neither a file nor a folder.
-    for (const std::vector<files::File> &fonts : {std::vector<files::File>{free}, std::vector<files::File>{free, bold}}) {
+    for (const std::vector<files::File> &fonts : {std::vector<files::File>{regular}, std::vector<files::File>{regular, bold}}) {
         done = exporter::CopyFonts(fonts, box.out + L"\\none\\Lake.altheme", kGoOn);
         CHECK(done.count == 0 && done.failed.size() == fonts.size() && done.failed[0] == L"Moon Regular" && done.made.empty());
     }
     // Cancelled before it began, it writes nothing.
     const std::atomic<bool> cancelled{true};
-    done = exporter::CopyFonts({free, bold}, package, cancelled);
+    done = exporter::CopyFonts({regular, bold}, package, cancelled);
     CHECK(done.count == 0 && done.made.empty() && box.Out().empty());
 }
 
-// The fonts a theme uses are what its components' font settings have: the person's value over the theme's,
-// each once; those of the library apart from the installed ones, and one the library lacks in neither.
-TEST(TheFontsAThemeUses) {
+// The font files a theme uses are what its components' font settings have: the person's value over the
+// theme's, each once. An installed font and a file the library lacks are not among them.
+TEST(TheFontFilesAThemeUses) {
     struct Store : ThemeStore {
         theme::Theme theme;
         std::map<std::wstring, files::File> fonts;
@@ -250,28 +227,21 @@ TEST(TheFontsAThemeUses) {
     const std::wstring a(64, L'a'), b(64, L'b'), c(64, L'c'), missing(64, L'd'), id = L"1234567890abcdef";
     for (const std::wstring &f : {a, b, c}) store.fonts[f].id = f;
     auto used = [&](const Settings &settings) {
-        const exporter::FontsUsed u = exporter::FontsOf(id, settings, store);
         List ids;
-        for (const files::File &f : u.files) ids.push_back(f.id);
-        return std::pair(ids, u.families);
+        for (const files::File &f : exporter::FontsOf(id, settings, store)) ids.push_back(f.id);
+        return ids;
     };
     store.theme.components = {{L"one", L"clock", true, {}}};
-    CHECK(used({}) == std::pair(List{}, List{}));
+    CHECK(used({}) == List{});
     store.theme.components = {{L"one", L"clock", true, {{L"font", a}}},
                               {L"two", L"clock", false, {{L"font", b}}},
                               {L"three", L"clock", true, {{L"font", a}}},
                               {L"four", L"clock", true, {{L"font", L"Georgia"}}},
                               {L"five", L"clock", true, {{L"font", missing}}}};
-    CHECK(used({}) == std::pair(List{a, b}, List{L"Georgia"}));
+    CHECK(used({}) == List({a, b}));
     Settings mine;
     mine.themeOverrides[id].instances[L"two"].values[L"font"] = L"Georgia";
-    CHECK(used(mine) == std::pair(List{a}, List{L"Georgia"}));
+    CHECK(used(mine) == List{a});
     store.theme.components = {{L"one", L"own", true, {}}};
-    CHECK(used({}) == std::pair(List{c}, List{}));
-}
-
-// A font Windows brings needs no mention, nor one that is not installed here.
-TEST(AFontOfWindowsIsNotNamed) {
-    CHECK(fonts::NotFromWindows({}).empty());
-    CHECK(fonts::NotFromWindows({L"Arial", L"Segoe UI", L"No Such Font 7"}).empty());
+    CHECK(used({}) == List{c});
 }

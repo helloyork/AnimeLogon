@@ -1325,8 +1325,6 @@
   "msg.exported_fonts": "テーマ パッケージと {n} 個のフォント ファイルを {folder} にエクスポートしました",
   "msg.exported_fonts.one": "テーマ パッケージと {n} 個のフォント ファイルを {folder} にエクスポートしました",
   "msg.fonts_failed": "次のフォント ファイルは書き込めなかったため、エクスポートされませんでした: {names}",
-  "msg.fonts_installed": "このテーマは、Windows に付属していない次のフォントを使用しています。相手の PC ですべてのユーザー用にインストールする必要があります: {names}",
-  "msg.fonts_restricted": "次のフォントは、埋め込みのアクセス許可で配布が許可されていないため、エクスポートされませんでした: {names}",
   "msg.preview_busy": "プレビューをエクスポートしています。完了してから、もう一度お試しください。",
   "msg.preview_cancelled": "プレビューのエクスポートをキャンセルしました",
   "msg.preview_exported": "プレビュー画像と動画を {path} にエクスポートしました",

@@ -1325,8 +1325,6 @@
   "msg.exported_fonts": "已将主题包和 {n} 个字体文件导出到 {folder}",
   "msg.exported_fonts.one": "已将主题包和 {n} 个字体文件导出到 {folder}",
   "msg.fonts_failed": "以下字体文件无法写入，未导出：{names}",
-  "msg.fonts_installed": "此主题使用了以下并非 Windows 自带的字体，需在对方的电脑上为所有用户安装：{names}",
-  "msg.fonts_restricted": "以下字体的嵌入权限不允许分发，未导出：{names}",
   "msg.preview_busy": "正在导出预览，请在完成后重试。",
   "msg.preview_cancelled": "已取消导出预览",
   "msg.preview_exported": "已将预览图和视频导出到 {path}",

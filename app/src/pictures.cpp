@@ -483,6 +483,7 @@ void Pictures::Forget() {
     stills_.clear();
     shapes_.clear();
     placed_.clear();
+    ForgetFonts();
     if (loader_) QueueStills(preloadFirst_);
 }
 

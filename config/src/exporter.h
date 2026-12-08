@@ -67,21 +67,16 @@ bool Export(const std::wstring &themeId, const animelogon::Settings &settings, c
 bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
             const std::wstring &path, std::wstring *error, bool pictures, const std::atomic<bool> &cancel);
 
-// The fonts theme `themeId`'s components are set to, hidden ones too: what each font setting has, the
-// person's value, the theme's or the component's default, and each text a format 1 component lets be
-// adjusted. A font a format 2 component's own style names is not among them.
-struct FontsUsed {
-    std::vector<animelogon::files::File> files;  // the library's font files, each once
-    std::vector<std::wstring> families;          // and installed fonts, by the name the value has, each once
-};
-FontsUsed FontsOf(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store);
+// The font files of the library that theme `themeId`'s components are set to, hidden ones too, each once:
+// what each font setting has, the person's value, the theme's or the component's default, and each text a
+// format 1 component lets be adjusted. A font a format 2 component's own style names is not among them.
+std::vector<animelogon::files::File> FontsOf(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store);
 
 // What CopyFonts did.
 struct FontsCopied {
-    size_t count = 0;                      // the fonts that are there now
-    std::vector<std::wstring> restricted;  // those not copied, by name: they may not be passed on (fonts.h)
-    std::vector<std::wstring> failed;      // or they could not be read or written
-    std::vector<std::wstring> made;        // every folder and file made, a folder before what is in it
+    size_t count = 0;                  // the fonts that are there now
+    std::vector<std::wstring> failed;  // those that could not be read or written, by name
+    std::vector<std::wstring> made;    // every folder and file made, a folder before what is in it
 };
 // Copies font files of the library beside the package at `package`, each named by the family and style
 // its fonts have, as "Family Bold.ttf" (fonts::Describe): one into the package's folder, several into a

@@ -2,7 +2,6 @@
 
 #include <windows.h>
 #include <dwrite_3.h>
-#include <sfc.h>
 #include <shlobj.h>
 #include <wrl/client.h>
 
@@ -30,13 +29,13 @@ std::wstring Name(IDWriteLocalizedStrings *names, const wchar_t *locale) {
     return s;
 }
 
-// The file behind a family's face `index`, if it is a local file.
-std::wstring FileOf(IDWriteFontFamily *family, UINT32 index) {
+// The file behind a family's first face, if it is a local file.
+std::wstring FirstFile(IDWriteFontFamily *family) {
     ComPtr<IDWriteFont> font;
     ComPtr<IDWriteFontFace> face;
     UINT32 count = 1;
     ComPtr<IDWriteFontFile> file;
-    if (FAILED(family->GetFont(index, &font)) || FAILED(font->CreateFontFace(&face)) ||
+    if (FAILED(family->GetFont(0, &font)) || FAILED(font->CreateFontFace(&face)) ||
         FAILED(face->GetFiles(&count, &file)) || !file)
         return {};
     const void *key = nullptr;
@@ -102,34 +101,6 @@ bool WithFonts(const void *bytes, size_t size, Read read) {
     return ok;
 }
 
-// Whether font `index` of `set` may be passed on, by its OS/2 table's fsType, the fifth 16-bit number of it.
-bool PassesOn(IDWriteFontSet *set, UINT32 index) {
-    ComPtr<IDWriteFontFaceReference> reference;
-    ComPtr<IDWriteFontFace3> face;
-    const void *table = nullptr;
-    void *context = nullptr;
-    UINT32 size = 0;
-    BOOL exists = FALSE;
-    if (FAILED(set->GetFontFaceReference(index, &reference)) || FAILED(reference->CreateFontFace(&face)) ||
-        FAILED(face->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('O', 'S', '/', '2'), &table, &size, &context, &exists)) || !exists)
-        return true;
-    const uint8_t *at = static_cast<const uint8_t *>(table);
-    const bool may = size < 10 || MayPassOn((unsigned)at[8] << 8 | at[9]);
-    face->ReleaseFontTable(context);
-    return may;
-}
-
-// Whether Windows protects the file as its own, as it does the fonts it brings and no font installed since.
-bool IsFromWindows(const std::wstring &file) {
-    // Read from Windows' own folder, and only when asked: nothing else here needs it.
-    static const auto isProtected = [] {
-        const HMODULE sfc = LoadLibraryExW(L"sfc.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        return sfc ? reinterpret_cast<decltype(&SfcIsFileProtected)>(GetProcAddress(sfc, "SfcIsFileProtected")) : nullptr;
-    }();
-    // Where it cannot be asked, nothing is said of any font.
-    return !isProtected || isProtected(nullptr, file.c_str());
-}
-
 }  // namespace
 
 std::vector<Family> MachineFamilies() {
@@ -159,7 +130,7 @@ std::vector<Family> MachineFamilies() {
         if (f.stored.empty() || f.stored[0] == L'@' || !animelogon::IsFontFamilyName(f.stored) ||
             animelogon::files::IsFileId(f.stored))
             continue;
-        if (StartsWithNoCase(FileOf(family.Get(), 0), perUser)) continue;
+        if (StartsWithNoCase(FirstFile(family.Get()), perUser)) continue;
         if (f.name.empty()) f.name = f.stored;
         out.push_back(std::move(f));
     }
@@ -188,41 +159,9 @@ FileInfo Describe(const void *bytes, size_t size) {
                 style = Shown(Name(names.Get(), L"en-us"));
             if (i == 0) info.style = style;
             else if (info.style != style) info.style.clear();
-            info.mayPassOn = info.mayPassOn && PassesOn(set, i);
         }
     });
     return info;
-}
-
-std::vector<std::wstring> NotFromWindows(const std::vector<std::wstring> &families) {
-    std::vector<std::wstring> out;
-    ComPtr<IDWriteFactory> write;
-    ComPtr<IDWriteFontCollection> collection;
-    if (families.empty() ||
-        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                   reinterpret_cast<IUnknown **>(write.GetAddressOf()))) ||
-        FAILED(write->GetSystemFontCollection(&collection)))
-        return out;
-    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
-    GetUserDefaultLocaleName(locale, ARRAYSIZE(locale));
-    for (const std::wstring &wanted : families) {
-        UINT32 index = 0;
-        BOOL exists = FALSE;
-        ComPtr<IDWriteFontFamily> family;
-        ComPtr<IDWriteLocalizedStrings> names;
-        if (FAILED(collection->FindFamilyName(wanted.c_str(), &index, &exists)) || !exists ||
-            FAILED(collection->GetFontFamily(index, &family)) || FAILED(family->GetFamilyNames(&names)))
-            continue;
-        bool windows = false;
-        for (UINT32 i = 0; !windows && i < family->GetFontCount(); ++i) {
-            const std::wstring file = FileOf(family.Get(), i);
-            windows = !file.empty() && IsFromWindows(file);
-        }
-        if (windows) continue;
-        const std::wstring name = Shown(Name(names.Get(), locale));
-        out.push_back(name.empty() ? wanted : name);
-    }
-    return out;
 }
 
 }  // namespace fonts

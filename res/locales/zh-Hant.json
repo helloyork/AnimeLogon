@@ -1325,8 +1325,6 @@
   "msg.exported_fonts": "已將主題套件和 {n} 個字型檔案匯出至 {folder}",
   "msg.exported_fonts.one": "已將主題套件和 {n} 個字型檔案匯出至 {folder}",
   "msg.fonts_failed": "以下字型檔案無法寫入，未匯出：{names}",
-  "msg.fonts_installed": "此主題使用了以下並非 Windows 內建的字型，需在對方的電腦上為所有使用者安裝：{names}",
-  "msg.fonts_restricted": "以下字型的內嵌權限不允許散佈，未匯出：{names}",
   "msg.preview_busy": "正在匯出預覽，請在完成後重試。",
   "msg.preview_cancelled": "已取消匯出預覽",
   "msg.preview_exported": "已將預覽圖和影片匯出至 {path}",

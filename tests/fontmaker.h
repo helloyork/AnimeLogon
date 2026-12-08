@@ -1,5 +1,5 @@
-// Small TrueType fonts made in memory, with the names and embedding permissions a test wants: one square
-// as the glyph of every letter from A to Z, and a collection of several such fonts in one file.
+// Small TrueType fonts made in memory, with the names a test wants: one square as the glyph of every
+// letter from A to Z, and a collection of several such fonts in one file.
 #pragma once
 
 #include <cstdint>
@@ -14,8 +14,7 @@ struct Spec {
     std::wstring family = L"Made";
     std::wstring style = L"Regular";
     unsigned weight = 400;
-    unsigned fsType = 0;  // OS/2's embedding permissions
-    bool os2 = true;      // whether it has an OS/2 table at all
+    unsigned revision = 1;  // fonts alike in all else are different files by it
 };
 
 class Bytes : public std::vector<uint8_t> {
@@ -29,7 +28,7 @@ public:
 
 inline std::map<std::string, Bytes> Tables(const Spec &s) {
     std::map<std::string, Bytes> t;
-    t["head"].U32(0x10000).U32(0x10000).U32(0).U32(0x5F0F3CF5).U16(3).U16(1000).Zeros(16).U16(0).U16(0).U16(700).U16(700).U16(0).U16(8).U16(2).U16(0).U16(0);
+    t["head"].U32(0x10000).U32(s.revision << 16).U32(0).U32(0x5F0F3CF5).U16(3).U16(1000).Zeros(16).U16(0).U16(0).U16(700).U16(700).U16(0).U16(8).U16(2).U16(0).U16(0);
     t["hhea"].U32(0x10000).U16(800).U16((unsigned)-200).U16(0).U16(800).U16(0).U16(0).U16(700).U16(1).U16(0).Zeros(10).U16(0).U16(2);
     t["maxp"].U32(0x10000).U16(2).U16(4).U16(1).U16(0).U16(0).U16(2).Zeros(16);
     t["hmtx"].U16(800).U16(0).U16(800).U16(0);
@@ -44,9 +43,8 @@ inline std::map<std::string, Bytes> Tables(const Spec &s) {
     cmap.U16(0).U16(1).U16(3).U16(1).U32(12).U16(4).U16(16 + 16 + 52).U16(0).U16(4).U16(4).U16(1).U16(0);
     cmap.U16('Z').U16(0xFFFF).U16(0).U16('A').U16(0xFFFF).U16(0).U16(1).U16(4).U16(0);
     for (int i = 0; i < 26; ++i) cmap.U16(1);
-    if (s.os2)
-        t["OS/2"].U16(4).U16(800).U16(s.weight).U16(5).U16(s.fsType).Zeros(20).U16(0).Zeros(10).Zeros(16).Tag("MADE").U16(s.weight == 400 ? 0x40 : 0)
-            .U16('A').U16('Z').U16(800).U16((unsigned)-200).U16(0).U16(800).U16(200).U32(1).U32(0).U16(500).U16(700).U16(0).U16(32).U16(0);
+    t["OS/2"].U16(4).U16(800).U16(s.weight).U16(5).U16(0).Zeros(20).U16(0).Zeros(10).Zeros(16).Tag("MADE").U16(s.weight == 400 ? 0x40 : 0)
+        .U16('A').U16('Z').U16(800).U16((unsigned)-200).U16(0).U16(800).U16(200).U32(1).U32(0).U16(500).U16(700).U16(0).U16(32).U16(0);
     t["post"].U32(0x30000).Zeros(28);
     const std::vector<std::pair<unsigned, std::wstring>> names = {{1, s.family + L" " + s.style}, {2, L"Regular"}, {4, s.family + L" " + s.style},
                                                                   {6, L"Made-" + std::to_wstring(s.weight)}, {16, s.family}, {17, s.style}};
