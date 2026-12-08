@@ -3,7 +3,7 @@
 #include <cstdint>
 namespace animelogon::scene::ipc {
 // The parent and scene.exe are installed together; a renderer refuses a command of another version.
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 6;
 // The words of the state data, in this order, as the command carries them.
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};
@@ -11,8 +11,10 @@ constexpr const wchar_t *kMediaStates[] = {L"none", L"playing", L"paused"};
 // What Command::importing asks for: a scene drawn from its library files (0), a package's files
 // turned into the library's first (kImportScene), or no scene at all but a component's Lottie
 // animation drawn into frames (kBakeLottie, lottiebake.h DrawLottieFiles), which needs no graphics
-// card and leaves the shared textures alone.
-constexpr uint32_t kImportScene = 1, kBakeLottie = 2;
+// card and leaves the shared textures alone; or a scene being made (kLiveScene), whose input is no
+// files but the updates that make and change it while it is drawn (updates.h). A live scene has no
+// video, so it is given no video texture.
+constexpr uint32_t kImportScene = 1, kBakeLottie = 2, kLiveScene = 3;
 struct Command {
     uint32_t version = kVersion, width = 0, height = 0, inputBytes = 0, outputBytes = 0, importing = 0;
     LUID adapter{};
@@ -45,5 +47,15 @@ struct Status {
     uint64_t textureBytes = 0;
     uint32_t reducedLevels = 0;
     wchar_t error[512]{};
+    // A live scene's. How much of the updates has been read (updates.h), so that the parent may write
+    // there again; the newest update done with, shown or refused; and the one the frame in the shared
+    // texture was drawn after, written while the frame is held.
+    volatile LONG64 taken = 0;
+    volatile LONG applied = 0, shown = 0;
+    // The newest update refused, and why: the text is written first.
+    volatile LONG refused = 0;
+    wchar_t refusal[512]{};
+    // The graphics card's memory this process uses, every picture, effect and frame of it together.
+    volatile LONG64 videoMemoryUsed = 0;
 };
 }  // namespace animelogon::scene::ipc

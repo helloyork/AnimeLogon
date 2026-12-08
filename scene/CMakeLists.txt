@@ -1,4 +1,4 @@
-add_library(animelogon_scene_host STATIC src/host.cpp src/pluginhost.cpp src/pluginpreview.cpp)
+add_library(animelogon_scene_host STATIC src/host.cpp src/live.cpp src/updates.cpp src/pluginhost.cpp src/pluginpreview.cpp)
 # Lottie animations drawn by ThorVG: scene layers, and a component's Lottie images drawn into frames
 # (in scene.exe for the settings app's import; in authors' tools directly).
 add_library(animelogon_lottie STATIC src/lottie.cpp src/lottiebake.cpp)
@@ -15,7 +15,7 @@ target_link_libraries(animelogon_scene_preview PUBLIC animelogon_scene_host mf m
 include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
 animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl VS vs_5_0 g_preview_vs preview_video_vs.h)
 animelogon_compile_shader(animelogon_scene_preview ${PROJECT_SOURCE_DIR}/overlay/shaders/video.hlsl PS ps_5_0 g_preview_ps preview_video_ps.h)
-animelogon_add_executable(scene SOURCES src/main.cpp src/renderer.cpp src/contract.cpp src/effects.cpp src/particles.cpp src/import.cpp src/texencode.cpp
+animelogon_add_executable(scene SOURCES src/main.cpp src/childside.cpp src/updates.cpp src/renderer.cpp src/contract.cpp src/effects.cpp src/particles.cpp src/import.cpp src/texencode.cpp
     DESCRIPTION "AnimeLogon Scene Renderer"
     LIBS d3d11 dxgi dxguid d3dcompiler winmm animelogon_lottie thorvg directxtex windowscodecs ole32)
 include(shaders/shaders.cmake)

@@ -346,3 +346,5 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 # Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
 # and refused where a component may not read them or writes one out.
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
+# A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
+target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
