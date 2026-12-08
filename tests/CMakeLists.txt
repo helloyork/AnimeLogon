@@ -367,3 +367,5 @@ target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.
 target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# An area of a picture painted, picked, changed and cut out.
+target_sources(animelogon_tests PRIVATE paint_tests.cpp)

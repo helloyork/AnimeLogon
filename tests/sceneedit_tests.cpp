@@ -2,11 +2,14 @@
 // whatever is done in whatever order leaves a scene the importer reads.
 #include "check.h"
 
+#include <array>
+#include <cmath>
 #include <functional>
 #include <random>
 #include <set>
 
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenestage.h"
 #include "animelogon/text.h"
 #include "json.h"
 #include "project_box.h"
@@ -268,6 +271,211 @@ TEST(SceneEditWritesWhatThePageNeeds) {
     CHECK(n > 80);
 }
 
+// What whoever uses the theme sets: made and taken by a property in one edit, its id its own for good.
+TEST(SceneEditSettings) {
+    MomentRef m = Start();
+    m = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"bend","values":{"strength":0.2}})");
+    const std::wstring wind = LR"({"do":"setting","kind":"number","label":"Wind","min":0,"max":0.8,"step":0.1,"default":0.4,"on":"bend-1","name":"strength"})";
+    edit::Result made = Do(*m, wind);
+    CHECK(made && made.made.size() == 1);
+    const std::wstring id = made.made[0];
+    const MomentRef with = made.moment;
+    sg::Document d = Read(with);
+    CHECK(d.settings.size() == 1 && d.settings[0].base.label == L"Wind" && d.settings[0].base.max == 0.8 && d.settings[0].base.fallback == L"0.4");
+    CHECK(d.nodes[0].effects[0].params == (sg::Attributes{{L"strength", L"$" + id}}));
+    json::Writer w;
+    w.BeginObject();
+    edit::Write(w, *with, [](const std::wstring &, int *, int *) { return false; });
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v) && v[L"settings"].size() == 1 && v[L"settings"][0][L"id"].Str() == id && v[L"settings"][0][L"kind"].Str() == L"number" && v[L"settings"][0][L"max"].Num() == 0.8);
+
+    // Another name and range: the same setting, which the property still takes.
+    const std::wstring by = L"\"id\":\"" + id + L"\"";
+    d = Read(Done(with, L"{\"do\":\"setting\"," + by + LR"(,"kind":"number","label":"Strength","min":0.1,"max":1,"step":0.1,"default":0.5})"));
+    CHECK(d.settings.size() == 1 && d.settings[0].base.id == id && d.settings[0].base.label == L"Strength" && d.nodes[0].effects[0].params[0].second == L"$" + id);
+    // Taken away: its default where it was. One made after it is another.
+    m = Done(with, L"{\"do\":\"settingRemove\"," + by + L"}");
+    d = Read(m);
+    CHECK(d.settings.empty() && d.nodes[0].effects[0].params == (sg::Attributes{{L"strength", L"0.4"}}));
+    made = Do(*m, wind);
+    CHECK(made && made.made[0] != id);
+    // One that drives a motion leaves what the motion came to.
+    m = Done(with, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"drive","property":"opacity","by":"$)" + id + LR"(","from":0.5,"to":1}})");
+    d = Read(Done(m, L"{\"do\":\"settingRemove\"," + by + L"}"));
+    CHECK(d.nodes[0].motions.empty() && *d.nodes[0].Find(L"opacity") == L"0.75");
+    // Without a property that takes it, it goes.
+    CHECK(Read(Done(with, LR"({"do":"effectRemove","effect":"bend-1"})")).settings.empty());
+
+    // A colour.
+    m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#102030"})");
+    d = Read(Done(m, LR"({"do":"setting","kind":"color","label":"Sky","default":"#405060","on":"fill-1","name":"color"})"));
+    CHECK(d.settings.size() == 1 && d.settings[0].base.kind == skin::SettingKind::Color && d.settings[0].base.fallback == L"#405060");
+
+    // Refused, with a reason that says which.
+    std::set<std::wstring> reasons;
+    for (const wchar_t *bad : {
+             LR"("kind":"number","label":"a","min":0,"max":1,"default":2,"on":"fill-1","name":"opacity")",
+             LR"("kind":"number","label":"a","min":1,"max":1,"default":1,"on":"fill-1","name":"opacity")",
+             LR"("kind":"color","label":"a","default":"#405060","on":"fill-1","name":"opacity")",
+             LR"("kind":"number","label":" ","min":0,"max":1,"default":1,"on":"fill-1","name":"opacity")"}) {
+        const edit::Result r = Do(*m, std::wstring(L"{\"do\":\"setting\",") + bad + L"}");
+        CHECK(!r && !r.why.empty() && r.why.find(L"project.") == std::wstring::npos);
+        reasons.insert(r.why);
+    }
+    CHECK(reasons.size() == 4);
+    CHECK(Refused(m, LR"({"do":"setting","kind":"number","label":"a","min":0,"max":9,"default":1,"on":"fill-1","name":"opacity"})"));
+    CHECK(Refused(m, LR"({"do":"setting","kind":"number","label":"a","min":0,"max":1,"default":1,"on":"fill-1","name":"id"})"));
+    CHECK(Refused(m, LR"({"do":"setting","id":"nobody","kind":"number","label":"a","min":0,"max":1,"default":1})") && Refused(m, LR"({"do":"settingRemove","id":"nobody"})"));
+}
+
+// An effect is known by what it was added as, and by the name it is given.
+TEST(SceneEditNamesEffects) {
+    MomentRef m = Done(Start(), LR"({"do":"effectAdd","id":"layer-1","type":"wave","as":"water"})");
+    m = Done(m, LR"({"do":"rename","id":"water-1","name":"Sea"})");
+    CHECK(Read(m).nodes[0].effects[0].id == L"water-1" && m->names.at(L"water-1") == L"Sea");
+    const MomentRef two = Done(m, LR"({"do":"duplicate","id":"layer-1"})");
+    CHECK(Read(two).nodes[1].effects[0].id == L"water-2" && two->names.at(L"water-2") == L"Sea");
+    CHECK(Done(m, LR"({"do":"effectRemove","effect":"water-1"})")->names.empty() && Done(m, LR"({"do":"rename","id":"water-1","name":""})")->names.empty());
+    CHECK(Refused(m, LR"({"do":"effectAdd","id":"layer-1","type":"wave","as":"a b"})"));
+}
+
+// The ready-made areas: soft, of the size asked for, and known until they are painted over.
+TEST(SceneEditAreas) {
+    const auto at = [](const wchar_t *area, double u, double v) {
+        const scenedraft::Pixels p = edit::AreaOf(area, 200, 100);
+        CHECK(scenedraft::Valid(p) && p.format == scenedraft::Format::Mask);
+        return (int)p.bytes[(size_t)(v * 99) * 200 + (size_t)(u * 199)];
+    };
+    CHECK(at(L"whole", 0, 0) == 255 && at(L"lower", .5, .9) == 255 && at(L"lower", .5, .1) == 0 && at(L"upper", .5, .1) == 255 && at(L"upper", .5, .9) == 0);
+    CHECK(at(L"left", .1, .5) == 255 && at(L"left", .9, .5) == 0 && at(L"right", .9, .5) == 255 && at(L"middle", .5, .5) == 255 && at(L"middle", 0, 0) == 0);
+    // Nothing beyond its edge, which is soft, wherever that is.
+    CHECK(at(L"lower", .5, .49) == 0 && std::abs(at(L"lower", .5, .6) - 128) < 12 && std::abs(at(L"right", .6, .5) - 128) < 12 && std::abs(at(L"left", .4, .5) - 128) < 12);
+    const scenedraft::Pixels low = edit::AreaOf(L"lower", 10, 100, 70);
+    CHECK(low.bytes[69 * 10] == 0 && std::abs(low.bytes[80 * 10] - 128) < 12 && low.bytes[91 * 10] == 255);
+    CHECK(!scenedraft::Valid(edit::AreaOf(L"cloud", 200, 100)) && !scenedraft::Valid(edit::AreaOf(L"whole", 0, 100)));
+
+    const auto area = [](const MomentRef &m) {
+        json::Writer w;
+        w.BeginObject();
+        edit::Write(w, *m, [](const std::wstring &, int *, int *) { return false; });
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        const json::Value &assets = v[L"assets"];
+        return assets.size() == 2 ? assets[1][L"area"].Str() : std::wstring(L"?");
+    };
+    MomentRef m = Done(Start(), LR"({"do":"effectAdd","id":"layer-1","type":"wave"})");
+    m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"lower"})");
+    CHECK(area(m) == L"lower");
+    // Another shape in the place of the first, which goes.
+    m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"left"})");
+    m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"left","edge":30})");
+    CHECK(area(m) == L"left" && Read(m).assets[1].files[0].find(L"masks/left-30-") == 0 && Whole(*m) && area(edit::Replace(*m, Read(m).nodes[0].effects[0].mask, Pixels(77)).moment).empty());
+    CHECK(Refused(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"cloud"})"));
+}
+
+TEST(SceneEditWear) {
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"particles","preset":"petals"})");
+    m = Done(m, LR"({"do":"add","kind":"particles","preset":"snow"})");
+    // The same pixels have the same name.
+    const auto wear = [&](const Moment &on, const wchar_t *id, int width, int height, const wchar_t *bytes) {
+        json::Value v;
+        CHECK(json::Parse(Format(LR"({"do":"wear","id":"%ls","width":%d,"height":%d,"bytes":"%ls"})", id, width, height, bytes), &v));
+        return edit::Apply(on, v, {[](const scenedraft::Pixels &p) { return Pixels(100 + p.bytes[0]); }, nullptr, {}});
+    };
+    const edit::Result one = wear(*m, L"particles-1", 2, 1, L"AQIDBAUGBwg=");
+    CHECK(one && *Read(one.moment).nodes[1].Find(L"source") == L"image-2");
+    const edit::Result both = wear(*one.moment, L"particles-2", 2, 1, L"AQIDBAUGBwg=");
+    CHECK(both && *Read(both.moment).nodes[2].Find(L"source") == L"image-2" && Read(both.moment).assets.size() == 2 && Whole(*both.moment));
+    // Another picture on one: the other keeps its own.
+    const edit::Result other = wear(*both.moment, L"particles-1", 1, 1, L"CQIDBA==");
+    CHECK(other && Read(other.moment).assets.size() == 3 && Whole(*other.moment));
+    // A picture of another length, too large a one, none, and what does not wear any.
+    CHECK(!wear(*m, L"particles-1", 1, 1, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 2, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 1, L"AQIDBAUG"));
+    CHECK(!wear(*m, L"particles-1", 257, 1, L"AQIDBAUGBwg=") && !wear(*m, L"particles-1", 2, 1, L"") && !wear(*m, L"particles-1", 2, 1, L"?") && !wear(*m, L"layer-1", 2, 1, L"AQIDBAUGBwg="));
+}
+
+namespace {
+
+// Where everything is that is drawn, by its id, at rest and at a moment.
+std::map<std::wstring, std::array<sg::Point, 4>> Drawn(const std::string &text, const sg::OwnSize &own, double time) {
+    sg::Document d;
+    CHECK(sg::Parse(text, sg::Mode::Package, &d, nullptr));
+    sg::Inputs in;
+    in.time = time;
+    const sg::Frame f = time < 0 ? sg::AtRest(d) : sg::EvaluateAll(d, {}, in);
+    std::map<std::wstring, std::array<sg::Point, 4>> out;
+    for (const sg::Place &p : sg::Places(f, own, sg::StageOn(d, 1920, 1080, {})))
+        if (!p.hidden && p.placed->node->kind != sg::NodeKind::Group) out[p.placed->node->id] = p.Corners();
+    return out;
+}
+double Apart(const std::map<std::wstring, std::array<sg::Point, 4>> &a, const std::map<std::wstring, std::array<sg::Point, 4>> &b) {
+    if (a.size() != b.size()) return 1e9;
+    double most = 0;
+    for (const auto &[id, corners] : a) {
+        const auto it = b.find(id);
+        if (it == b.end()) return 1e9;
+        for (int i = 0; i < 4; ++i) most = std::max(most, std::hypot(corners[i].x - it->second[i].x, corners[i].y - it->second[i].y));
+    }
+    return most;
+}
+
+}  // namespace
+
+// A hidden layer is not drawn and everything else stays where it is, in the project and in what is built,
+// which has nothing of the hidden left in it.
+TEST(SceneHiddenLayersAndEffects) {
+    const sg::OwnSize own = [](const sg::Placed &) { return sg::Size{640, 360}; };
+    MomentRef m = Start();
+    for (const wchar_t *e : {
+             LR"({"do":"add","kind":"group"})", LR"({"do":"set","id":"group-1","values":{"x":700,"y":500,"rotation":20}})",
+             LR"({"do":"add","kind":"fill","color":"#FF0000","parent":"group-1"})", LR"({"do":"set","id":"fill-1","values":{"x":0,"y":0,"width":100,"height":80}})",
+             LR"({"do":"add","kind":"fill","color":"#00FF00","parent":"group-1"})", LR"({"do":"set","id":"fill-2","values":{"x":300,"y":200,"width":200,"height":100,"when":"clock.day"}})",
+             LR"({"do":"motionAdd","id":"fill-1","motion":{"kind":"wander","property":"rotation","amplitude":20,"period":3}})",
+             LR"({"do":"effectAdd","id":"layer-1","type":"wave"})", LR"({"do":"maskAdd","id":"wave-1","width":8,"height":4})",
+             LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"wave-1.amplitude","amplitude":0.1,"period":3}})",
+             LR"({"do":"effectAdd","id":"layer-1","type":"glow"})"})
+        m = Done(m, e);
+    CHECK(Refused(m, LR"({"do":"set","id":"fill-2","values":{"hidden":"false"}})") && edit::Built(*m, own) == m->scene);
+    const auto when = [](const MomentRef &at) { return *Read(at).nodes[1].children[1].Find(L"when"); };
+    const std::wstring condition = when(m);
+    const MomentRef hidden = Done(m, LR"({"do":"set","id":"fill-2","values":{"hidden":true}})");
+    CHECK(when(hidden) == condition && Done(hidden, LR"({"do":"set","id":"fill-2","values":{"hidden":null}})")->scene == m->scene);
+    for (const double time : {-1.0, 4.2}) {
+        auto whole = Drawn(m->scene.document, own, time);
+        CHECK(whole.erase(L"fill-2") == 1);
+        CHECK(Apart(whole, Drawn(hidden->scene.document, own, time)) < 1e-6);
+        const std::string built = edit::Built(*hidden, own).document;
+        CHECK(built.find("hidden") == std::string::npos && built.find("#00FF00") == std::string::npos && Apart(whole, Drawn(built, own, time)) < 1e-3);
+    }
+    // An effect goes with its mask and what moves it, and leaves the ones beside it.
+    const MomentRef still = Done(m, LR"({"do":"effectSet","effect":"wave-1","values":{"hidden":true}})");
+    const scenedraft::State built = edit::Built(*still, own);
+    sg::Document d;
+    CHECK(sg::Parse(built.document, sg::Mode::Package, &d, nullptr) && d.nodes[0].effects.size() == 1 && d.nodes[0].effects[0].type == L"glow" && d.nodes[0].motions.empty());
+    CHECK(built.pixels.size() == 1 && d.assets.size() == 1 && m->scene.pixels.size() == 2);
+    sg::Inputs in;
+    in.time = 1;
+    d = Read(still);
+    CHECK(sg::Evaluate(d, {}, in).nodes[0].effects.size() == 1);
+    // In groups as deep as they may be.
+    MomentRef deep = Done(Start(), LR"({"do":"add","kind":"fill","color":"#00FF00"})");
+    deep = Done(deep, LR"({"do":"set","id":"fill-1","values":{"x":10,"y":10,"width":100,"height":80}})");
+    std::wstring inner = L"fill-1";
+    for (size_t i = 1; i <= sg::kMaxNesting; ++i) {
+        deep = Done(deep, L"{\"do\":\"group\",\"ids\":[\"" + inner + L"\"]}");
+        inner = L"group-" + std::to_wstring(i);
+    }
+    deep = Done(deep, LR"({"do":"set","id":"fill-1","values":{"hidden":true}})");
+    CHECK(edit::Built(*deep, own).document.find("hidden") == std::string::npos);
+    // All of it hidden is still a scene.
+    MomentRef none = Done(m, LR"({"do":"set","id":"layer-1","values":{"hidden":true}})");
+    none = Done(none, LR"({"do":"set","id":"group-1","values":{"hidden":true}})");
+    const scenedraft::State empty = edit::Built(*none, own);
+    CHECK(empty.pixels.empty() && Drawn(empty.document, own, 1).empty());
+}
+
 // Anything in any order. Each edit comes out a scene that reads, with just the pixels it names, or is
 // refused with a reason; what went in is never touched; and the project takes a whole run back to the
 // first moment and forward to the last.
@@ -354,6 +562,10 @@ TEST(SceneEditStandsAnyEdits) {
         case 9: e = L"{\"do\":\"group\",\"ids\":[" + id() + L"," + id() + L"]}"; break;
         case 10: e = L"{\"do\":\"ungroup\",\"id\":" + id() + L"}"; break;
         case 11: case 12: case 13: {
+            if (!below(5)) {
+                e = L"{\"do\":\"set\",\"id\":\"" + layer.id + (below(2) ? L"\",\"values\":{\"hidden\":true}}" : L"\",\"values\":{\"hidden\":null}}");
+                break;
+            }
             const sg::AttributeInfo &a = pick(kind);
             e = L"{\"do\":\"set\",\"id\":\"" + layer.id + L"\",\"values\":{\"" + a.name + L"\":" + value(a) + L"}}";
             break;
@@ -397,6 +609,19 @@ TEST(SceneEditStandsAnyEdits) {
                 std::printf("  not whole after %ls\n", e.c_str());
                 CHECK(false);
                 return;
+            }
+            // What is built of it shows the same, with nothing hidden in it.
+            if (done % 20 == 0) {
+                const sg::OwnSize own = [](const sg::Placed &p) { return p.source.empty() ? sg::Size{} : sg::Size{640, 360}; };
+                const scenedraft::State built = edit::Built(*m, own);
+                Moment as = *m;
+                as.scene = built;
+                const double apart = std::max(Apart(Drawn(m->scene.document, own, -1), Drawn(built.document, own, -1)), Apart(Drawn(m->scene.document, own, 7.3), Drawn(built.document, own, 7.3)));
+                if (built.document.find(" hidden=") != std::string::npos || !Whole(as) || apart > 0.05) {
+                    std::printf("  built differs by %g after %ls\n%s\n%s\n", apart, e.c_str(), m->scene.document.c_str(), built.document.c_str());
+                    CHECK(false);
+                    return;
+                }
             }
             // The first of a gesture that changes anything is the step.
             if (gesture != stepped && page.Now() != was) {

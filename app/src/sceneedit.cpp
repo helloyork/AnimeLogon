@@ -8,8 +8,12 @@
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenestage.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/xml.h"
+
+#include "base64.h"
 
 using namespace animelogon;
 namespace sg = animelogon::scenegraph;
@@ -20,6 +24,8 @@ namespace {
 
 // The stage's shorter side, in points.
 constexpr double kStageSide = 1080;
+// The longest side of a picture particles wear: they are small, and there are many.
+constexpr int kMaxWorn = 256;
 
 bool IsLayer(const Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; }
 bool IsMotion(const Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
@@ -114,18 +120,45 @@ public:
         return stem + L"-" + std::to_wstring(most + 1);
     }
 
-    std::wstring AddAsset(const wchar_t *kind, const wchar_t *folder, const std::wstring &pixels) {
+    // `stem` begins the name of its file, which nobody sees; the number is its id's.
+    std::wstring AddAsset(const wchar_t *kind, const wchar_t *folder, const std::wstring &pixels, std::wstring stem = L"") {
         Element *assets = nullptr;
         for (Element &c : root.children)
             if (c.name == L"assets") assets = &c;
         if (!assets) assets = &*root.children.insert(root.children.begin(), Element{L"assets", {}, {}, 0});
         const std::wstring id = NewId(kind);
-        assets->children.push_back({kind, {{L"id", id}, {L"file", std::wstring(folder) + L"/" + id + L".png"}}, {}, 0});
+        stem = stem.empty() ? id : stem + id.substr(id.rfind(L'-'));
+        assets->children.push_back({kind, {{L"id", id}, {L"file", std::wstring(folder) + L"/" + stem + L".png"}}, {}, 0});
         pixels_[id] = pixels;
         return id;
     }
     bool HasAsset(const std::wstring &id) const { return pixels_.count(id) > 0; }
-    void SetPixels(const std::wstring &asset, const std::wstring &pixels) { pixels_[asset] = pixels; }
+    void SetPixels(const std::wstring &asset, const std::wstring &pixels) {
+        pixels_[asset] = pixels;
+        // No longer the ready-made shape its file was called after.
+        for (Element &c : root.children)
+            for (Element &a : c.children)
+                if (a.name == L"mask" && Get(a, L"id") == asset) Put(&a, L"file", L"masks/" + asset + L".png");
+    }
+    // Whether it is an asset of that kind: "image", "mask", "rig".
+    bool IsAsset(const std::wstring &id, const wchar_t *kind) const {
+        for (const Element &c : root.children)
+            for (const Element &a : c.children)
+                if (c.name == L"assets" && a.name == kind && Get(a, L"id") == id) return true;
+        return false;
+    }
+    // The image that has just these pixels, or empty.
+    std::wstring ImageOf(const std::wstring &pixels) const {
+        for (const auto &[id, name] : pixels_)
+            if (name == pixels && IsAsset(id, L"image")) return id;
+        return {};
+    }
+    Element *Settings(bool make) {
+        for (Element &c : root.children)
+            if (c.name == L"settings") return &c;
+        if (!make) return nullptr;
+        return &*root.children.insert(root.children.begin(), Element{L"settings", {}, {}, 0});
+    }
     void Name(const std::wstring &id, const std::wstring &name) {
         if (name.empty()) names_.erase(id);
         else names_[id] = name;
@@ -159,13 +192,14 @@ public:
         std::wstring why;
         if (!sg::Parse(m->scene.document, sg::Mode::Package, &d, &why)) {
             ALOG(L"project: refused: %s", why.c_str());
-            return Refuse(why.find(L"only one keys or drive") != std::wstring::npos ? "project.refused.moved" : "project.refused.value");
+            const auto says = [&](const wchar_t *words) { return why.find(words) != std::wstring::npos; };
+            return Refuse(says(L"only one keys or drive") ? "project.refused.moved" : says(L"unsuitable kind or range") ? "project.refused.setting_use" : "project.refused.value");
         }
         m->scene.pixels = std::move(pixels_);
-        // A layer that has gone takes its name with it.
+        // A layer or an effect that has gone takes its name with it.
         std::set<std::wstring> layers;
         Each(root, [&](const Element &e) {
-            if (IsLayer(e)) layers.insert(Get(e, L"id"));
+            if (IsLayer(e) || IsEffect(e)) layers.insert(Get(e, L"id"));
         });
         for (const auto &[id, name] : names_)
             if (layers.count(id)) m->names[id] = name;
@@ -183,11 +217,11 @@ private:
         return {};
     }
 
-    // Takes out the pictures and masks nothing names any more.
+    // Takes out the pictures, masks and rigs nothing names any more.
     void DropUnused() {
         std::set<std::wstring> used;
         Each(root, [&](const Element &e) {
-            for (const wchar_t *name : {L"source", L"mask"})
+            for (const wchar_t *name : {L"source", L"mask", L"rig"})
                 if (const std::wstring *v = e.Find(name)) used.insert(*v);
         });
         for (size_t i = 0; i < root.children.size(); ++i) {
@@ -198,6 +232,21 @@ private:
             break;
         }
         for (auto it = pixels_.begin(); it != pixels_.end();) it = used.count(it->first) ? std::next(it) : pixels_.erase(it);
+        // So with the settings nothing takes its value from.
+        std::set<std::wstring> taken;
+        for (const Element &c : root.children)
+            if (c.name != L"settings")
+                Each(c, [&](const Element &e) {
+                    for (const auto &[name, value] : e.attributes)
+                        // A condition names one as `$id`, `!$id` or `$id=word`.
+                        if (const size_t at = value.compare(0, 2, L"!$") == 0 ? 2 : 1; value.size() >= at && value[at - 1] == L'$')
+                            taken.insert(value.substr(at, value.find(L'=', at) - at));
+                });
+        if (Element *settings = Settings(false)) {
+            auto &list = settings->children;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &e) { return !taken.count(Get(e, L"id")); }), list.end());
+            if (list.empty()) root.children.erase(root.children.begin() + (settings - root.children.data()));
+        }
     }
 
     // What there is too much of, or too little, which the reader says only in words for an author.
@@ -235,7 +284,10 @@ private:
         if (effects > sg::kMaxEffects) refuse("project.refused.effects", sg::kMaxEffects);
         if (emitters > sg::kMaxEmitters) refuse("project.refused.emitters", sg::kMaxEmitters);
         if (particles > (double)sg::kMaxParticles) refuse("project.refused.particles", sg::kMaxParticles);
-        if (pixels_.size() > sg::kMaxImages) refuse("project.refused.pictures", sg::kMaxImages);
+        size_t pictures = 0;
+        for (const Element &c : root.children)
+            for (const Element &a : c.children) pictures += c.name == L"assets" && a.name != L"rig";
+        if (pictures > sg::kMaxImages) refuse("project.refused.pictures", sg::kMaxImages);
         return over;
     }
 
@@ -282,6 +334,10 @@ bool Fixed(const Values &values, bool effect) {
         return v.first == L"id" || (effect && (v.first == L"type" || v.first == L"source"));
     });
 }
+
+// Puts what `to` has of the places, sizes and turns of the layers `concerned` into the document, where `was`,
+// the document as it is read, has something else.
+bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const std::function<bool(const sg::Node &)> &concerned);
 
 Element MotionElement(const Motion &m) {
     Element e{m.kind, m.attributes, {}, 0};
@@ -369,8 +425,9 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
         s.Name(given, s.NameOf(old));
         for (Element &c : e->children)
             if (IsEffect(c)) {
-                const std::wstring was = Get(c, L"id"), now = s.NewId(Get(c, L"type"));
+                const std::wstring was = Get(c, L"id"), now = s.NewId(was.substr(0, was.rfind(L'-')));
                 Put(&c, L"id", now);
+                s.Name(now, s.NameOf(was));
                 for (Element &motion : e->children)
                     if (const std::wstring p = Get(motion, L"property"); IsMotion(motion) && p.compare(0, was.size() + 1, was + L".") == 0)
                         Put(&motion, L"property", now + p.substr(was.size()));
@@ -383,7 +440,7 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
     return s.Done();
 }
 
-Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place) {
+Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place, const scenedrag::Canvas &canvas) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const std::set<std::wstring> moving(ids.begin(), ids.end());
@@ -424,7 +481,20 @@ Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &
         if (const Scene::At at = s.Layer(under)) at.parent->children.insert(at.parent->children.begin() + at.index, std::move(e));
         else Scene::Insert(parent, -1, std::move(e));
     }
-    return s.Done();
+    Result done = s.Done();
+    if (!done || !(canvas.width > 0)) return done;
+    sg::Document before, now;
+    if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
+    sg::Document carried = now;
+    switch (scenedrag::Carry(&carried, before, canvas, ids)) {
+    case scenedrag::Refusal::None: break;
+    case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
+    case scenedrag::Refusal::Shape: return Refuse("project.refused.move_shape");
+    default: return Refuse("project.refused.value");
+    }
+    Scene placed(*done.moment);
+    if (!placed.ok() || !PutPlaces(placed, carried, now, [](const sg::Node &) { return true; })) return placed.Broken();
+    return placed.Done();
 }
 
 Result Group(const Moment &m, const std::vector<std::wstring> &ids) {
@@ -496,14 +566,32 @@ Result Ungroup(const Moment &m, const std::wstring &id) {
     return s.Done();
 }
 
-Result Set(const Moment &m, const std::wstring &id, const Values &values) {
+Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const Scene::At at = s.Layer(id);
     if (!at) return Refuse("project.refused.gone");
     if (Fixed(values, false)) return Refuse("project.refused.value");
+    const bool room = std::any_of(values.begin(), values.end(), [](const auto &v) {
+        return v.first == L"x" || v.first == L"y" || v.first == L"width" || v.first == L"height" || v.first == L"anchor" || v.first == L"full" || v.first == L"fit";
+    });
+    const bool inGroup = at.parent != &s.root;
     Change(&*at, values);
-    return s.Done();
+    Result done = s.Done();
+    if (!done || !room || !inGroup || !(canvas.width > 0)) return done;
+    sg::Document before, now;
+    if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
+    sg::Document kept = now;
+    switch (scenedrag::Keep(&kept, before, canvas, id)) {
+    case scenedrag::Refusal::None: break;
+    case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
+    default: return Refuse("project.refused.value");
+    }
+    Scene placed(*done.moment);
+    if (!placed.ok()) return placed.Broken();
+    const std::function<bool(const sg::Node &)> round = [&](const sg::Node &n) { return n.id == id || std::any_of(n.children.begin(), n.children.end(), round); };
+    if (!PutPlaces(placed, kept, now, round)) return Refuse("project.refused.gone");
+    return placed.Done();
 }
 
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name) {
@@ -515,20 +603,21 @@ Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name)
     if (id.empty()) {
         Put(&s.root, L"name", called);
     } else {
-        if (!s.Layer(id)) return Refuse("project.refused.gone");
+        if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
         s.Name(id, called);
     }
     return s.Done();
 }
 
-Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values) {
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values, const std::wstring &as) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const Scene::At layer = s.Layer(id);
     if (!layer) return Refuse("project.refused.gone");
     const auto types = sg::EffectTypes();
     if (std::find(types.begin(), types.end(), type) == types.end() || Fixed(values, true)) return Refuse("project.refused.value");
-    Element e{L"effect", {{L"id", s.NewId(type)}, {L"type", type}}, {}, 0};
+    if (as.size() > 20 || std::any_of(as.begin(), as.end(), [](wchar_t c) { return c < L'a' || c > L'z'; })) return Refuse("project.refused.value");
+    Element e{L"effect", {{L"id", s.NewId(as.empty() ? type : as)}, {L"type", type}}, {}, 0};
     Change(&e, values);
     s.made.push_back(Get(e, L"id"));
     // Among the effects; the others of a layer's children have no order with them.
@@ -624,11 +713,11 @@ Result RemoveMotion(const Moment &m, const std::wstring &id, int at) {
     return s.Done();
 }
 
-Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
+Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
-    const std::wstring mask = s.AddAsset(L"mask", L"masks", pixels);
+    const std::wstring mask = s.AddAsset(L"mask", L"masks", pixels, area);
     // Found after the asset is in: that may have moved the layers along.
     const Scene::At layer = s.Layer(id), at = layer ? layer : s.Effect(id);
     Put(&*at, L"mask", mask);
@@ -636,10 +725,233 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
     return s.Done();
 }
 
+scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge) {
+    scenedraft::Pixels p;
+    p.format = scenedraft::Format::Mask;
+    if (width < 1 || height < 1 || width > scenedraft::kMaxSide || height > scenedraft::kMaxSide) return p;
+    // From 0 to 1 over a fifth of the picture, without a corner at either end.
+    const double from = std::clamp(edge, 0, 100) / 100.0;
+    const auto soft = [](double v) {
+        const double t = std::clamp(v / 0.2, 0.0, 1.0);
+        return t * t * (3 - 2 * t);
+    };
+    std::function<double(double, double)> at;
+    if (area == L"whole") at = [](double, double) { return 1.0; };
+    else if (area == L"lower") at = [&](double, double v) { return soft(v - from); };
+    else if (area == L"upper") at = [&](double, double v) { return soft(from - v); };
+    else if (area == L"left") at = [&](double u, double) { return soft(from - u); };
+    else if (area == L"right") at = [&](double u, double) { return soft(u - from); };
+    else if (area == L"middle") at = [&](double u, double v) { return soft(0.42 - std::hypot(u - 0.5, v - 0.5)); };
+    else return p;
+    p.width = width;
+    p.height = height;
+    p.bytes.resize((size_t)width * height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) p.bytes[(size_t)y * width + x] = (uint8_t)std::lround(255 * at((x + 0.5) / width, (y + 0.5) / height));
+    return p;
+}
+
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (const Scene::At at = s.Layer(id); !at || at->name != L"particles") return Refuse("project.refused.gone");
+    std::wstring image = s.ImageOf(pixels);
+    if (image.empty()) image = s.AddAsset(L"image", L"pictures", pixels);
+    // Found after the asset is in: that may have moved the layers along.
+    Put(&*s.Layer(id), L"source", image);
+    return s.Done();
+}
+
+Result PutSetting(const Moment &m, const Setting &setting) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const std::wstring label(Trim(setting.label));
+    if (label.empty() || label.size() > 64 || std::any_of(label.begin(), label.end(), [](wchar_t c) { return c < 32 || c == 127; })) return Refuse("project.refused.name");
+    if (!setting.color) {
+        double v = 0;
+        if (!(setting.min < setting.max)) return Refuse("project.refused.setting_range");
+        if (!Number(setting.fallback, &v) || v < setting.min || v > setting.max) return Refuse("project.refused.setting_default");
+    }
+    Element *settings = s.Settings(true);
+    const auto find = [&](const std::wstring &id) {
+        return std::find_if(settings->children.begin(), settings->children.end(), [&](const Element &e) { return Get(e, L"id") == id; });
+    };
+    std::wstring id = setting.id;
+    Element e{setting.color ? L"color" : L"number", {}, {}, 0};
+    if (id.empty()) {
+        // By chance, so that one taken away does not give its id, and what a person set for it, to the next.
+        do id = L"setting-" + RandomHex(4);
+        while (find(id) != settings->children.end());
+    } else if (const auto at = find(id); at == settings->children.end()) {
+        return Refuse("project.refused.gone");
+    } else if (at->name != e.name) {
+        return Refuse("project.refused.value");
+    }
+    e.attributes = {{L"id", id}, {L"label", label}};
+    if (!setting.color) {
+        Put(&e, L"min", Text(setting.min));
+        Put(&e, L"max", Text(setting.max));
+        Put(&e, L"step", Text(setting.step > 0 ? setting.step : (setting.max - setting.min) / 100));
+    }
+    Put(&e, L"default", setting.fallback);
+    if (const auto at = find(id); at != settings->children.end()) *at = std::move(e);
+    else settings->children.push_back(std::move(e));
+    if (!setting.on.empty()) {
+        const Scene::At layer = s.Layer(setting.on), at = layer ? layer : s.Effect(setting.on);
+        if (!at) return Refuse("project.refused.gone");
+        if (Fixed({{setting.name, std::nullopt}}, !layer)) return Refuse("project.refused.value");
+        Put(&*at, setting.name, L"$" + id);
+    }
+    s.made.push_back(id);
+    return s.Done();
+}
+
+Result RemoveSetting(const Moment &m, const std::wstring &id) {
+    Scene s(m);
+    sg::Document d;
+    if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
+    const sg::Setting *setting = d.FindSetting(id);
+    if (!setting) return Refuse("project.refused.gone");
+    const std::wstring by = L"$" + id, &value = setting->base.fallback;
+    for (Element &c : s.root.children) {
+        if (c.name == L"settings") continue;
+        // What it drives takes the value it comes to at the default.
+        Each(c, [&](Element &e) {
+            for (size_t i = 0; i < e.children.size();) {
+                const Element &motion = e.children[i];
+                if (motion.name != L"drive" || Get(motion, L"by") != by) {
+                    ++i;
+                    continue;
+                }
+                double v = 0, from = 0, to = 0;
+                const std::wstring property = Get(motion, L"property");
+                std::wstring comes = Get(motion, L"from");
+                if (Number(value, &v) && Number(comes, &from) && Number(Get(motion, L"to"), &to) && setting->base.max > setting->base.min)
+                    comes = Text(from + (to - from) * (v - setting->base.min) / (setting->base.max - setting->base.min));
+                const size_t dot = property.find(L'.');
+                e.children.erase(e.children.begin() + i);
+                if (dot == std::wstring::npos) Put(&e, property, comes);
+                else if (e.name == L"bone") {
+                    for (Element &sway : e.children)
+                        if (sway.name == property.substr(0, dot)) Put(&sway, property.substr(dot + 1), comes);
+                } else
+                    for (Element &fx : e.children)
+                        if (IsEffect(fx) && Get(fx, L"id") == property.substr(0, dot)) Put(&fx, property.substr(dot + 1), comes);
+            }
+        });
+        Each(c, [&](Element &e) {
+            for (auto &[name, written] : e.attributes)
+                if (written == by) written = value;
+        });
+    }
+    // Nothing takes it any more: it goes with what is not used.
+    return s.Done();
+}
+
+scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
+    Scene s(m);
+    sg::Document d;
+    if (!s.ok() || !sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return m.scene;
+    bool any = false;
+    Each(s.root, [&](const Element &e) { any = any || ((IsLayer(e) || IsEffect(e)) && e.Find(L"hidden")); });
+    if (!any) return m.scene;
+
+    const sg::Frame rest = sg::AtRest(d);
+    const std::vector<sg::Place> places = sg::Places(rest, own, sg::StageOn(d, d.width, d.height, {}));
+    // The last thing chance moves: what is before it keeps its number.
+    size_t numbered = 0;
+    {
+        size_t n = 0;
+        const std::function<void(const Element &)> walk = [&](const Element &e) {
+            ++n;
+            for (const Element &c : e.children) {
+                // A bone's motions are drawn by its layer's number.
+                const bool bone = c.name == L"bone";
+                for (const Element *motion = bone ? c.children.data() : &c, *end = motion + (bone ? c.children.size() : 1); motion != end; ++motion)
+                    if (motion->name == L"wander" || (motion->name == L"keys" && motion->Find(L"gap"))) numbered = n;
+                if (IsLayer(c)) walk(c);
+            }
+        };
+        for (const Element &c : s.root.children)
+            if (IsLayer(c)) walk(c);
+    }
+    const Element nothing{L"fill", {{L"opacity", L"0"}}, {}, 0};
+    // As large as what it stands for, whatever that is in: a group for a group, with the same in it, as that is as
+    // large as what it holds; a picture's own size written; a fill and particles have the size of what they are in.
+    const std::function<Element(const Element &)> standFor = [&](const Element &c) {
+        Element stand = c.name == L"group" ? Element{L"group", {}, {}, 0} : nothing;
+        const std::wstring id = Get(c, L"id");
+        for (const wchar_t *name : {L"id", L"x", L"y", L"width", L"height", L"anchor", L"full", L"fit", L"when"})
+            if (const std::wstring *v = c.Find(name)) Put(&stand, name, *v);
+        for (const Element &in : c.children)
+            if (IsLayer(in)) stand.children.push_back(standFor(in));
+        const auto at = std::find_if(places.begin(), places.end(), [&](const sg::Place &p) { return p.placed->node->id == id; });
+        if (c.name != L"layer" || Get(c, L"full") == L"true" || at == places.end()) return stand;
+        const auto written = [&](const wchar_t *k) {
+            const auto it = at->placed->text.find(k);
+            const std::vector<float> v = it == at->placed->text.end() ? std::vector<float>() : sg::Components(it->second);
+            return v.empty() ? 0.0 : (double)v[0];
+        };
+        // As its group reckons it (scenegraph::Extent).
+        const double width = written(L"width"), height = written(L"height");
+        const sg::Size box = sg::BoxOf(*at->placed, width, height, at->ground.box, own);
+        if (width <= 0) Put(&stand, L"width", Text(box.w));
+        if (height <= 0) Put(&stand, L"height", Text(box.h));
+        return stand;
+    };
+    size_t number = 0;
+    const auto layers = [](const Element &e) {
+        size_t n = 0;
+        Each(e, [&](const Element &c) { n += IsLayer(c); });
+        return n;
+    };
+    const std::function<void(Element *, bool)> clean = [&](Element *in, bool group) {
+        // A hidden effect goes, with what moves it.
+        std::set<std::wstring> gone;
+        for (const Element &c : in->children)
+            if (IsEffect(c) && c.Find(L"hidden")) gone.insert(Get(c, L"id"));
+        auto &list = in->children;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) {
+            const std::wstring property = Get(c, L"property");
+            return IsEffect(c) ? c.Find(L"hidden") != nullptr : IsMotion(c) && property.find(L'.') != std::wstring::npos && gone.count(property.substr(0, property.find(L'.')));
+        }), list.end());
+        for (size_t i = 0; i < in->children.size();) {
+            Element &c = in->children[i];
+            if (!IsLayer(c)) {
+                ++i;
+                continue;
+            }
+            const size_t held = layers(c);
+            if (!c.Find(L"hidden")) {
+                ++number;
+                clean(&c, true);
+                ++i;
+                continue;
+            }
+            number += held;
+            const bool room = group && Get(c, L"full") != L"true", counts = number < numbered;
+            if (!room && !counts) {
+                in->children.erase(in->children.begin() + i);
+                continue;
+            }
+            c = standFor(c);
+            ++i;
+        }
+    };
+    clean(&s.root, false);
+    // A scene is something, even with everything in it hidden.
+    if (std::none_of(s.root.children.begin(), s.root.children.end(), IsLayer)) s.root.children.push_back(nothing);
+    const Result done = s.Done();
+    if (done) return done.moment->scene;
+    ALOG(L"project: the scene is built with what is hidden in it: %s", done.why.c_str());
+    return m.scene;
+}
+
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (!s.HasAsset(asset)) return Refuse("project.refused.gone");
+    if (s.IsAsset(asset, L"rig")) return Refuse("project.refused.value");
     s.SetPixels(asset, pixels);
     return s.Done();
 }
@@ -654,6 +966,10 @@ Result RemoveAsset(const Moment &m, const std::wstring &asset) {
         // Particles that wear it go back to their own shape.
         if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
         if (Get(e, L"mask") == asset) Put(&e, L"mask", std::nullopt);
+        if (Get(e, L"rig") == asset) {
+            Put(&e, L"rig", std::nullopt);
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+        }
     });
     return s.Done();
 }
@@ -667,6 +983,7 @@ Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canv
     case scenedrag::Refusal::Gone: return Refuse("project.refused.gone");
     case scenedrag::Refusal::Fills: return Refuse("project.refused.fills");
     case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
+    case scenedrag::Refusal::Shape:
     case scenedrag::Refusal::Not: return Refuse("project.refused.value");
     }
     // Everything a drag can set, of the layers dragged and the groups round them, as it is in the scene
@@ -676,6 +993,13 @@ Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canv
     };
     sg::Document was;
     sg::Parse(m.scene.document, sg::Mode::Package, &was, nullptr);
+    if (!PutPlaces(s, d, was, concerned)) return Refuse("project.refused.gone");
+    return s.Done();
+}
+
+namespace {
+
+bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const std::function<bool(const sg::Node &)> &concerned) {
     const std::function<const sg::Node *(const std::vector<sg::Node> &, const std::wstring &)> find = [&](const std::vector<sg::Node> &in, const std::wstring &id) {
         for (const sg::Node &n : in) {
             if (n.id == id) return &n;
@@ -689,7 +1013,7 @@ Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canv
             const sg::Node *there = find(was.nodes, n.id);
             const Scene::At at = s.Layer(n.id);
             if (!there || !at) return false;
-            for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"rotation", L"full", L"fit"}) {
+            for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"rotation", L"scale", L"scale-x", L"scale-y", L"full", L"fit"}) {
                 const std::wstring *to = n.Find(name), *from = there->Find(name);
                 if ((to ? *to : L"") != (from ? *from : L"")) Put(&*at, name, to ? std::optional(*to) : std::nullopt);
             }
@@ -707,9 +1031,10 @@ Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canv
         }
         return true;
     };
-    if (!put(d.nodes)) return Refuse("project.refused.gone");
-    return s.Done();
+    return put(to.nodes);
 }
+
+}  // namespace
 
 // --- the page ------------------------------------------------------------------------------------
 
@@ -747,13 +1072,32 @@ std::vector<std::wstring> Ids(const json::Value &v) {
     return out;
 }
 int IndexOf(const json::Value &v) { return v.IsNumber() && v.Num() >= 0 && v.Num() < 1e6 ? (int)v.Num() : -1; }
-// A mask that lets the same through everywhere.
+int EdgeOf(const json::Value &v) { return v[L"edge"].IsNumber() ? (int)std::clamp(v[L"edge"].Num(), 0.0, 100.0) : kAreaEdge; }
+// A mask that lets the same through everywhere, or with an `area` in that shape.
 std::wstring Flat(const json::Value &v, const Keep &keep) {
+    if (const std::wstring area = v[L"area"].Str(); !area.empty()) {
+        const scenedraft::Pixels shape = AreaOf(area, (int)std::clamp(v[L"width"].Num(), 0.0, 1e5), (int)std::clamp(v[L"height"].Num(), 0.0, 1e5), EdgeOf(v));
+        return scenedraft::Valid(shape) ? keep(shape) : std::wstring();
+    }
     scenedraft::Pixels p;
     p.format = scenedraft::Format::Mask;
     p.width = (int)std::clamp(v[L"width"].Num(), 1.0, (double)scenedraft::kMaxSide);
     p.height = (int)std::clamp(v[L"height"].Num(), 1.0, (double)scenedraft::kMaxSide);
     p.bytes.assign((size_t)p.width * p.height, (uint8_t)std::clamp(v[L"fill"].Num(255), 0.0, 255.0));
+    return keep(p);
+}
+
+// A small picture the page has drawn: blue, green, red and alpha, the colours as they are, not weighted by
+// the alpha, which is how a project keeps pictures. Empty when it is none, with the reason.
+std::wstring Worn(const json::Value &v, const Keep &keep, const char **why) {
+    scenedraft::Pixels p;
+    *why = "project.refused.picture";
+    const double width = v[L"width"].Num(), height = v[L"height"].Num();
+    if (!(width >= 1 && height >= 1 && width <= kMaxWorn && height <= kMaxWorn) || !FromBase64(v[L"bytes"].Str(), &p.bytes)) return {};
+    p.width = (int)width;
+    p.height = (int)height;
+    if (p.bytes.size() != (size_t)p.width * p.height * 4 || !scenedraft::Valid(p)) return {};
+    *why = "project.refused.disk";
     return keep(p);
 }
 
@@ -799,7 +1143,9 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
         w.Key(L"effects").BeginArray();
         for (const Element &fx : e.children) {
             if (!IsEffect(fx)) continue;
+            const auto called = m.names.find(Get(fx, L"id"));
             w.BeginObject().Member(L"id", Get(fx, L"id")).Member(L"type", Get(fx, L"type")).Member(L"mask", Get(fx, L"mask"));
+            w.Member(L"name", called == m.names.end() ? std::wstring() : called->second);
             w.Key(L"params").BeginObject();
             for (const auto &[name, value] : fx.attributes)
                 if (name != L"id" && name != L"type" && name != L"mask") w.Member(name, value);
@@ -843,7 +1189,9 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
 // values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
-// height, fill}; maskFill {asset, width, height, fill}; assetRemove {asset}; drag {ids, from, to, free}; size
+// height, fill} or with {area, edge} in place of {fill} (AreaOf); maskFill {asset, width, height, fill}; assetRemove
+// {asset}; wear {id, width, height, bytes}: base64, see Worn; setting {id, kind: number|color, label, min, max,
+// step, default, on, name}, a new one without an `id`; settingRemove {id}; drag {ids, from, to, free}; size
 // {id, handle, from, to, keep, middle, free}; turn {id, from, to, step, free}. In `values` null puts a value
 // back to what it is unwritten. A motion is {kind, property, ...its attributes, keys: [{at, value, ease}]};
 // without an `id` it is the camera's, and a name is the scene's. The last three are the pointer's: from where
@@ -860,12 +1208,12 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     }
     if (what == L"remove") return Remove(m, Ids(v[L"ids"]));
     if (what == L"duplicate") return Duplicate(m, id);
-    if (what == L"move") return Move(m, Ids(v[L"ids"]), place);
+    if (what == L"move") return Move(m, Ids(v[L"ids"]), place, with.canvas);
     if (what == L"group") return Group(m, Ids(v[L"ids"]));
     if (what == L"ungroup") return Ungroup(m, id);
-    if (what == L"set") return Set(m, id, ValuesOf(v[L"values"]));
+    if (what == L"set") return Set(m, id, ValuesOf(v[L"values"]), with.canvas);
     if (what == L"rename") return Rename(m, id, v[L"name"].Str());
-    if (what == L"effectAdd") return AddEffect(m, id, v[L"type"].Str(), at, ValuesOf(v[L"values"]));
+    if (what == L"effectAdd") return AddEffect(m, id, v[L"type"].Str(), at, ValuesOf(v[L"values"]), v[L"as"].Str());
     if (what == L"effectRemove") return RemoveEffect(m, effect);
     if (what == L"effectMove") return MoveEffect(m, effect, at);
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
@@ -878,8 +1226,21 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         if (!add && asset.compare(0, 5, L"mask-") != 0) return Refuse("project.refused.gone");
         const std::wstring pixels = Flat(v, with.keep);
         if (pixels.empty()) return Refuse("project.refused.disk");
-        return add ? AddMask(m, id, pixels) : Replace(m, asset, pixels);
+        // The name of its file says which shape it has (Write).
+        const std::wstring area = v[L"area"].Str();
+        return add ? AddMask(m, id, pixels, area.empty() ? area : area + L"-" + std::to_wstring(EdgeOf(v))) : Replace(m, asset, pixels);
     }
+    if (what == L"wear") {
+        const char *why = nullptr;
+        const std::wstring pixels = Worn(v, with.keep, &why);
+        return pixels.empty() ? Refuse(why) : Wear(m, id, pixels);
+    }
+    if (what == L"setting") {
+        Setting s{id, v[L"kind"].Str() == L"color", v[L"label"].Str(), v[L"min"].Num(), v[L"max"].Num(), v[L"step"].Num(), {}, v[L"on"].Str(), v[L"name"].Str()};
+        s.fallback = ValueOf(v[L"default"]).value_or(L"");
+        return PutSetting(m, s);
+    }
+    if (what == L"settingRemove") return RemoveSetting(m, id);
     if (what == L"assetRemove") return RemoveAsset(m, asset);
     if (what == L"drag" || what == L"size" || what == L"turn") {
         scenedrag::Drag drag;
@@ -912,8 +1273,26 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         const auto pixels = m.scene.pixels.find(a.id);
         int width = 0, height = 0;
         if (pixels != m.scene.pixels.end() && size) size(pixels->second, &width, &height);
-        w.BeginObject().Member(L"id", a.id).Member(L"kind", a.kind == sg::AssetKind::Mask ? L"mask" : L"image");
-        w.Member(L"pixels", pixels == m.scene.pixels.end() ? std::wstring() : pixels->second).Member(L"width", width).Member(L"height", height).EndObject();
+        w.BeginObject().Member(L"id", a.id).Member(L"kind", a.kind == sg::AssetKind::Mask ? L"mask" : a.kind == sg::AssetKind::Rig ? L"rig" : L"image");
+        w.Member(L"pixels", pixels == m.scene.pixels.end() ? std::wstring() : pixels->second).Member(L"width", width).Member(L"height", height);
+        if (a.kind == sg::AssetKind::Mask) {
+            // masks/<area>-<edge>-<n>.png, or masks/mask-<n>.png.
+            const std::wstring file = a.files.front().substr(a.files.front().rfind(L'/') + 1), stem = file.substr(0, file.rfind(L'-'));
+            const size_t dash = stem.find(L'-');
+            long long edge = 0;
+            const bool shaped = dash != std::wstring::npos && ParseInt(std::wstring_view(stem).substr(dash + 1), &edge);
+            w.Member(L"area", shaped ? stem.substr(0, dash) : std::wstring()).Member(L"edge", (int)edge);
+        }
+        w.EndObject();
+    }
+    w.EndArray();
+    w.Key(L"settings").BeginArray();
+    for (const sg::Setting &s : d.settings) {
+        const bool number = s.base.kind == skin::SettingKind::Number;
+        if (!number && s.base.kind != skin::SettingKind::Color) continue;
+        w.BeginObject().Member(L"id", s.base.id).Member(L"kind", number ? L"number" : L"color").Member(L"label", s.base.label).Member(L"default", s.base.fallback);
+        if (number) w.Member(L"min", s.base.min).Member(L"max", s.base.max).Member(L"step", s.base.step);
+        w.EndObject();
     }
     w.EndArray();
 }

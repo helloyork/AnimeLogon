@@ -4,8 +4,9 @@
 // be built, and the moment that went in is left as it was.
 //
 // Layers are what the person sees of the scene's nodes: pictures, fills, particles and groups. Everything
-// is named by its id, which it keeps: "layer-2", "group-1", "bend-1", "mask-3". A picture or a mask that
-// nothing shows any more goes with whatever showed it last.
+// is named by its id, which it keeps: "layer-2", "group-1", "bend-1", "mask-3". A picture, a mask or a rig that
+// nothing has any more goes with whatever had it last. A layer's bones go wherever the layer goes; a copy of it
+// is bent by the same rig.
 #pragma once
 
 #include <functional>
@@ -59,18 +60,22 @@ Result AddGroup(const Moment &m, const Place &place);
 Result AddParticles(const Moment &m, const std::wstring &preset, const Place &place);
 Result Remove(const Moment &m, const std::vector<std::wstring> &ids);
 Result Duplicate(const Moment &m, const std::wstring &id);  // over the one it copies
-// Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now.
-Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place);
+// Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now. Into a
+// group or out of one they stay where they are on the picture, and so does everything else; it is refused where
+// they could not.
+Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place, const scenedrag::Canvas &canvas = {});
 // Layers of one parent put into a new group where the topmost was; and a group's layers put back in its
 // place. Both leave the picture as it was, and are refused where they could not.
 Result Group(const Moment &m, const std::vector<std::wstring> &ids);
 Result Ungroup(const Moment &m, const std::wstring &id);
-Result Set(const Moment &m, const std::wstring &id, const Values &values);
-// A layer's name, or with no `id` the scene's. An empty one takes a layer's name away again.
+// Another place or size typed in leaves what is in a group with the layer where it is, as a drag does.
+Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
+// A layer's or an effect's name, or with no `id` the scene's. An empty one takes a name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
 
-// Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others.
-Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values);
+// Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others. `as` is
+// what its id begins with, its type when empty: what it was added as is known by that for good.
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values, const std::wstring &as = L"");
 Result RemoveEffect(const Moment &m, const std::wstring &effect);  // and what moves its parameters
 Result MoveEffect(const Moment &m, const std::wstring &effect, int at);
 Result SetEffect(const Moment &m, const std::wstring &effect, const Values &values);
@@ -80,11 +85,40 @@ Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion);
 Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion);
 Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
 
-// A new mask over a layer or an effect, in place of the one it had.
-Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels);
-// Other pixels for a picture or a mask, wherever it is used.
+// A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
+// made with (AreaOf), which it is known by until it is painted on.
+Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
+// A mask in one of the ready-made shapes: "whole", "lower", "upper", "left", "right" or "middle", or not valid for
+// any other word. The four at a side begin at `edge`, in percent of the way across or down the picture, and
+// are full a fifth of the picture farther; nothing of them is beyond it.
+constexpr int kAreaEdge = 50;
+animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
+// The picture a layer of particles wears. A picture the scene has already is not taken in twice.
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+
+// What whoever uses the theme can set (scenegraph::Setting): a number within a range, or a colour.
+struct Setting {
+    std::wstring id;     // empty for a new one, which gets an id no setting of this project had before
+    bool color = false;
+    std::wstring label;
+    double min = 0, max = 1, step = 0.01;
+    std::wstring fallback;
+    // The property that takes its value: an attribute of a layer, or a parameter of an effect. Empty to leave
+    // what takes it as it is; one that nothing takes is not kept.
+    std::wstring on, name;
+};
+Result PutSetting(const Moment &m, const Setting &setting);
+// Takes a setting away: wherever its value stood, its default stands.
+Result RemoveSetting(const Moment &m, const std::wstring &id);
+
+// The scene as it is built: without what is hidden, and the pictures and settings only that used. What is left
+// is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
+// among the layers that chance is drawn by.
+animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
+// Other pixels for a picture or a mask, wherever it is used. A rig is none of them, and is refused.
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
-// Takes a mask off everything it is over, or a picture with the layers that show it.
+// Takes a mask off everything it is over, a picture with the layers that show it, or a rig with the bones of the
+// layers it bends, which stay.
 Result RemoveAsset(const Moment &m, const std::wstring &asset);
 
 // Moves, sizes or turns layers by the pointer (scenedrag.h). The drag is reckoned from `before`, the scene as
@@ -105,7 +139,8 @@ Result Apply(const Moment &m, const json::Value &edit, const With &with);
 
 // The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
-// `mask` and a group's own `layers`; `camera`, its motions; and `assets`, the pictures and masks.
+// `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
+// its ready-made `area` and that one's `edge` until it is painted on; and `settings`.
 using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
 void Write(json::Writer &w, const Moment &m, const SizeOf &size);
 // What everything takes, from the reader's own tables: for each kind of layer and each effect, every

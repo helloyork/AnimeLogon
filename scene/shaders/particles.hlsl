@@ -6,6 +6,10 @@
 // Each particle drifts with the wind, carries its own velocity (slowed by drag towards the speed
 // gravity alone would give it, or under plain gravity without drag), sways, spins, and changes
 // size, opacity and colour over its life.
+//
+// Those born along an edge of a box whose sides are out of sight go round: what drifts out at one side comes in
+// at the other. Born evenly along the edge they stay so wherever they drift, as if they had also been born
+// beyond the side they come from, and as many of them are seen at every place across.
 cbuffer Emitter : register(b0) {
     float4 toTarget0, toTarget1;  // target pixel = (dot(toTarget0.xyz, (x, y, 1)), dot(toTarget1.xyz, (x, y, 1)))
     float4 target;                // xy: the target's size in pixels; zw: the box's size in its units
@@ -18,7 +22,8 @@ cbuffer Emitter : register(b0) {
     float4 art;                   // xy: the used part of the texture; z: 1 with a texture; w: 1 when it is premultiplied
     float4 artCrop;               // the part of a particle the used part covers: xy where it starts, zw its size
     float4 maskRect;              // xy: the used part of the mask; z: 1 with a mask; w: the node's opacity
-    float4 frameNow;              // x: the frame this draw covers; y: frames a second
+    float4 frameNow;              // x: the frame this draw covers; y: frames a second; z: how far beyond the sides of
+                                  // the box a particle is out of sight, or less than 0 where the sides are seen
     uint4 numbers;                // x: the first candidate's number; y: seed
 };
 Texture2D<float4> picture : register(t0);
@@ -49,6 +54,9 @@ V Vertex(uint corner : SV_VertexID, uint id : SV_InstanceID) {
     float W = target.z, H = target.w;
     float size = lerp(look.x, look.y, f) * (.7 + .6 * Rand(n, 4));
     float e = extra.z, r5 = Rand(n, 5), r6 = Rand(n, 6);
+    float edge = frameNow.z, across = e < 1.5 ? W : H;
+    bool round = edge >= 0 && e < 3.5;
+    if (round) r5 = (r5 * (across + 2 * edge) - edge) / across;
     float2 at = e < .5 ? float2(r5 * W, -size) : e < 1.5 ? float2(r5 * W, H + size) : e < 2.5 ? float2(-size, r5 * H) :
                 e < 3.5 ? float2(W + size, r5 * H) : e < 4.5 ? float2(W, H) * .5 : e < 5.5 ? float2(r5 * W, H * .5) : float2(r5 * W, r6 * H);
     float theta = motion.y + (Rand(n, 7) - .5) * motion.z;
@@ -69,6 +77,12 @@ V Vertex(uint corner : SV_VertexID, uint id : SV_InstanceID) {
     float period = 2 + 3 * Rand(n, 9), phase = Rand(n, 10) * kTau;
     pos += motion2.w * float2(sin(kTau * age / period + phase), .5 * sin(kTau * age / (period * 1.3) + phase * 2));
     pos += at;
+    if (round) {
+        float way = across + 2 * edge, along = (e < 1.5 ? pos.x : pos.y) + edge;
+        along -= floor(along / way) * way + edge;
+        if (e < 1.5) pos.x = along;
+        else pos.y = along;
+    }
     float alpha = lerp(1, look.z, f);
     if (look.w > 0) alpha *= saturate(f / look.w) * saturate((1 - f) / look.w);
     alpha *= 1 - extra.x * (.5 + .5 * sin(kTau * age * (.5 + 1.5 * Rand(n, 11)) + Rand(n, 12) * kTau));

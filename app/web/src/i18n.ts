@@ -29,6 +29,9 @@ export function setLang(next: string) {
   document.documentElement.dataset.lang = next;
 }
 
+// Whether there is a string of that key, for one made from a name that may be newer than the strings.
+export const known = (key: string): key is Key => key in zhHans;
+
 type Vars = Record<string, string | number>;
 const fill = (s: string, vars?: Vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : s);
 

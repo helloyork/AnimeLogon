@@ -450,6 +450,49 @@ TEST(SceneParticlesFallWhereTheirEmitterSays) {
     CHECK(p.At(150, 50)[0] > 200 && p.At(130, 50)[0] < 10 && p.At(150, 70)[0] < 10);
 }
 
+// Rain at a slant falls on the whole stage alike: as many drops in each tenth of it, whichever edge they come from
+// and whatever carries them aside.
+TEST(SceneParticlesAtASlantReachEveryPlaceAlike) {
+    const auto shares = [](const std::string &attributes, bool down, double *least, double *most) {
+        Stage s;
+        // Small still dots of full brightness; counted in the half away from the edge they come from.
+        const int w = down ? 300 : 600, h = down ? 600 : 300;
+        const std::string xml = Scene("<fill color=\"#000000\"/><particles rate=\"2000\" lifetime=\"1.4\" max=\"4000\" speed=\"400\" spread=\"0\" size=\"3\" fade=\"0\" " + attributes + "/>", w, h);
+        if (!s.Open({{L"scene.xml", Bytes(xml)}}, w, h)) return false;
+        std::array<double, 10> lit{};
+        double all = 0;
+        for (int i = 0; i < 24; ++i) {
+            const Picture p = s.Draw(5 + i * 3.7);
+            if (p.width != w) return false;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    if (const int v = p.At(x, y)[0]) lit[(down ? y * 10 / h : x * 10 / w)] += v, all += v;
+        }
+        *least = *std::min_element(lit.begin(), lit.end()) / all;
+        *most = *std::max_element(lit.begin(), lit.end()) / all;
+        return all > 0;
+    };
+    for (const auto &[attributes, down] : {std::pair("emit=\"top\" angle=\"70\"", false), std::pair("emit=\"top\" angle=\"90\"", false), std::pair("emit=\"top\" angle=\"110\"", false),
+                                           std::pair("emit=\"top\" angle=\"90\" wind=\"150\"", false), std::pair("emit=\"bottom\" angle=\"-70\"", false),
+                                           std::pair("emit=\"left\" angle=\"20\"", true), std::pair("emit=\"right\" angle=\"200\" gravity=\"150\"", true),
+                                           std::pair("emit=\"top\" angle=\"110\" stretch=\"0.03\"", false)}) {
+        double least = 0, most = 0;
+        CHECK(shares(attributes, down, &least, &most));
+        std::printf("  %s: %.3f to %.3f of them in a tenth\n", attributes, least, most);
+        CHECK(least > 0.092 && most < 0.108);
+    }
+    // From a box of its own on the stage they fly as they are sent, and none comes in at its other side.
+    Stage s;
+    CHECK(s.Open({{L"scene.xml", Bytes(Scene("<fill color=\"#000000\"/><particles x=\"100\" y=\"0\" width=\"100\" height=\"100\" rate=\"400\" lifetime=\"0.8\" max=\"800\" speed=\"100\" "
+                                             "angle=\"45\" spread=\"0\" size=\"3\" fade=\"0\"/>", 300, 100))}}, 300, 100));
+    const Picture p = s.Draw(5);
+    int left = 0, right = 0;
+    if (p.width != 300) { CHECK(false); return; }
+    for (int y = 40; y < 100; ++y)
+        for (int x = 0; x < 300; ++x) (x < 100 + y - 8 ? left : right) += x < 100 + y - 8 || x > 200 ? p.At(x, y)[0] > 60 : 0;
+    CHECK(left == 0 && right > 20);
+}
+
 TEST(SceneParticlePresetsFillInWhatIsNotWritten) {
     Stage s;
     // Stars twinkle where they are born; rain falls in streaks. Both from presets alone.

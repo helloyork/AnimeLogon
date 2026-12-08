@@ -414,6 +414,16 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     CHECK(reader.Read(*reader.Wallpaper(), 1 << 28, &bytes, &page.why) && scene.OpenBytes(std::move(bytes), &page.why) && scene.Find("pictures/image-1.png") && scene.Find("masks/mask-1.png"));
     const std::wstring import = staging::NewImportDir();
     CHECK(staging::Package(file, import, cancel, {}).ok == staging::kTakesScenes);
+
+    // What is hidden is left out, with the files only it used.
+    CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"hidden":true}})"));
+    const auto without = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+    package::Reader less, shown;
+    CHECK(without && projectbuild::WriteTheme(*without, box.dir + L"\\less.altheme", false, cancel, &page.why) && less.Open(box.dir + L"\\less.altheme", &page.why) && less.Wallpaper());
+    std::vector<uint8_t> xml;
+    CHECK(less.Read(*less.Wallpaper(), 1 << 28, &bytes, &page.why) && shown.OpenBytes(std::move(bytes), &page.why) && shown.Find("pictures/image-1.png") && !shown.Find("masks/mask-1.png"));
+    CHECK(shown.Find("scene.xml") && shown.Read(*shown.Find("scene.xml"), 1 << 20, &xml, &page.why));
+    CHECK(std::string(xml.begin(), xml.end()).find("hidden") == std::string::npos && std::string(xml.begin(), xml.end()).find("bend") == std::string::npos);
     secure::RemoveTree(import);
 }
 

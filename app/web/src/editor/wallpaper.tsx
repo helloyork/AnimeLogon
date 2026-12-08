@@ -10,6 +10,7 @@ import type { Setting, WallpaperHealth } from '../types';
 import { Button, cx, ResetButton } from '../ui/controls';
 import { ChoiceField, NumberField, Prop, SettingField, ToggleField, writer } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
+import { settingView } from './scenewords';
 import { OpenRow, Says } from './sections';
 import { PluginSoundOff } from './sound';
 
@@ -56,7 +57,7 @@ export function WallpaperFields() {
           )}
           {scene?.web && <InteractiveField on={!!scene.interactive} />}
           {scene?.web && <StillField chosen={!!scene.chosenStill} />}
-          {scene && sceneFields(scene.settings)}
+          {scene && !authored(wp) && sceneFields(scene.settings)}
         </div>
       )}
       {scene && <SceneMenus settings={scene.settings} />}
@@ -78,6 +79,12 @@ export function WallpaperFields() {
       )}
     </>
   );
+}
+
+// A scene made of layers has nothing but what its author leaves to the person: a section of its own.
+export const authored = (wp: { kind: string; scene?: { settings: Setting[] } | null }) => wp.kind === 'scene' && !!wp.scene?.settings.length;
+export function AuthorSettings() {
+  return <div className="props">{sceneFields(useStore().open!.wallpaper.scene!.settings)}</div>;
 }
 
 // A scene's settings under the headings of its own groups, leaving out those of a group that is a
@@ -112,6 +119,12 @@ export function wallpaperFields(settings: Setting[], headings: boolean) {
     flush();
     if (st.kind === 'note') {
       out.push(<p key={st.id} className="inote pnote selectable">{st.label}</p>);
+      continue;
+    }
+    if (st.uses) {
+      const view = settingView(st);
+      out.push(<NumberField key={st.id} id={'set-wallpaper-' + st.id} label={st.label} detail={st.detail || undefined} min={st.min} max={st.max} step={view.step} value={st.value} modified={st.modified}
+        view={view} write={writer('wallpaper', st.id)} onReset={() => clearValues('wallpaper', [st.id])} />);
       continue;
     }
     out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);

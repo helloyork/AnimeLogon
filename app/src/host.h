@@ -473,6 +473,10 @@ private:
     bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
                       std::wstring *headers, size_t *pictureBytes);
     void ProjectHit(const json::Value &m, int seq);
+    std::shared_ptr<const project::Animation> stageScene_;  // the scene `stageFrames_.hears` is of
+    // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
+    const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);
+    std::map<std::wstring, std::vector<uint8_t>> thumbs_;
     void ProjectPaint(const json::Value &m, int seq);
 
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
@@ -622,6 +626,8 @@ private:
         bool failed = false;
         bool still = false;    // a scene's: the page shows single frames of it, not one after another
         animelogon::data::Media media;  // a scene's: what played when that was last known
+        bool hears = false;                  // a scene's: something in it follows the sound
+        animelogon::spectrum::Sound sound;   // and what it has heard
         bool unheard = false;  // a web wallpaper's sound has no output to play on: said once
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
         // page last gave them; a web wallpaper's pointer.
@@ -636,6 +642,8 @@ private:
         int sharedToken = 0;
         bool unshared = false;
     };
+    // What a scene hears now: what this computer plays, or with `sample` and nothing playing, a made-up beat.
+    std::array<double, 4> SceneSound(SceneEntry *entry, double time, bool sample);
     std::map<std::wstring,SceneEntry> scenePreviews_;
     LiveStage stage_;
     SceneEntry stageFrames_;     // how its frames go to the page, and when one was last asked for
@@ -682,6 +690,10 @@ private:
     std::wstring card_;           // the `render_gpu` the previews draw by (FollowCard)
     LUID cardDisplay_{};          // and the adapter the main display was on
     ULONGLONG browserAsked_ = 0;  // when StartBrowser was first called
+    // The browser ended and took the page with it: when, and how often lately.
+    ULONGLONG browserEnded_ = 0;
+    int browserEnds_ = 0;
+    void BrowserEnded();
     std::wstring lockKey_;
     ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.

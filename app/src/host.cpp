@@ -651,6 +651,16 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kBrowserTimer) {
             KillTimer(hwnd_, kBrowserTimer);
+            if (controller_) {
+                // The browser there was has ended (BrowserEnded): the page comes back with what is kept here.
+                StopStage();
+                scenePreviews_.clear();
+                view_.Reset();
+                controller_.Reset();
+                env_.Reset();
+                ready_ = false;
+                browserAsked_ = 0;
+            }
             StartBrowser();
             return 0;
         }
@@ -866,6 +876,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
+        // So that the log tells a window that was closed from a program that ended.
+        ALOG(L"app: the window is closed");
         StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
@@ -900,6 +912,16 @@ void Host::StartWebView() {
     // The browser's profile lives with the app's own files, not beside the program.
     paths::CreateDirectories(paths::UserDataDir());
     StartBrowser();
+}
+
+void Host::BrowserEnded() {
+    // Not over and over, should it not stay.
+    const ULONGLONG now = GetTickCount64();
+    browserEnds_ = now - browserEnded_ < 60000 ? browserEnds_ + 1 : 1;
+    browserEnded_ = now;
+    if (browserEnds_ > 3) return;
+    // Everything made by it goes, outside its own call.
+    SetTimer(hwnd_, kBrowserTimer, 300, nullptr);
 }
 
 void Host::StartBrowser() {
@@ -1019,6 +1041,28 @@ void Host::StartBrowser() {
                                                }
                                                CoTaskMemFree(source);
                                                CoTaskMemFree(text);
+                                               return S_OK;
+                                           })
+                                           .Get(),
+                                       &token);
+                                   // A process of the browser's that ends by itself is written down. The one that runs the
+                                   // page takes the page with it, which is loaded again: what it showed is kept here. So does
+                                   // the browser itself, which is started again.
+                                   view_->add_ProcessFailed(
+                                       Callback<ICoreWebView2ProcessFailedEventHandler>(
+                                           [this](ICoreWebView2 *view, ICoreWebView2ProcessFailedEventArgs *args) {
+                                               COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                                               COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+                                               int code = 0;
+                                               args->get_ProcessFailedKind(&kind);
+                                               ComPtr<ICoreWebView2ProcessFailedEventArgs2> more;
+                                               if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&more)))) {
+                                                   more->get_Reason(&reason);
+                                                   more->get_ExitCode(&code);
+                                               }
+                                               ALOG(L"WebView2: a process ended by itself: kind %d, reason %d, code 0x%08X", (int)kind, (int)reason, (unsigned)code);
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) view->Reload();
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) BrowserEnded();
                                                return S_OK;
                                            })
                                            .Get(),
@@ -1554,6 +1598,8 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
                                           library_.settings().render.quality);
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
+        scenegraph::Document document;
+        entry.hears = library_.LoadScene(id, &document) && scenegraph::ReadsSound(document);
     }
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
@@ -2019,6 +2065,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
         *headers = kSameFrame;
         return true;
     }
+    if (entry->hears && motion) input.data.audio = SceneSound(entry, time, false);
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
@@ -2362,6 +2409,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }
         }
+        type = L"image/png";
+    } else if (path.rfind(L"pixels/", 0) == 0 && EndsWith(path, L".png")) {
+        // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
+        body = ProjectThumb(path.substr(7, path.size() - 11));
         type = L"image/png";
     } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
         // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last

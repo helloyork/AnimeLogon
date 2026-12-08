@@ -746,6 +746,7 @@ public:
             if (k == L"id") { if (!IsId(v) || !ids.insert(v).second) return Fail(e, L"ids must be unique"); fx.id = v; }
             else if (k == L"mask") { if (!Value(e.line, mask, v, {AssetKind::Mask})) return false; fx.mask = v; }
             else if (k == L"when") { if (!CheckCondition(e.line, v, false)) return false; fx.when = v; }
+            else if (k == L"hidden") { if (v != L"true") return Fail(e, L"hidden is true or not written"); fx.hidden = true; }
             else if (spec) {
                 const Prop *p = nullptr;
                 for (const auto &q : spec->props) if (k == q.name) p = &q;
@@ -856,6 +857,7 @@ public:
         for (const auto &[k, v] : e.attributes) {
             if (k == L"id") { if (!IsId(v) || !ids.insert(v).second) return Fail(e, L"ids must be unique"); n.id = v; continue; }
             if (k == L"when") { if (!CheckCondition(e.line, v, false)) return false; n.attributes.emplace_back(k, v); continue; }
+            if (k == L"hidden") { if (v != L"true") return Fail(e, L"hidden is true or not written"); n.attributes.emplace_back(k, v); continue; }
             const Prop *p = nullptr;
             for (const Prop &q : kCommon) if (k == q.name) p = &q;
             for (const Prop *q = own; q && q != ownEnd; ++q) if (k == q->name) p = q;
@@ -1249,6 +1251,9 @@ struct Evaluator {
         p.full = p.text[L"full"] == L"true";
         p.mask = p.text[L"mask"];
         p.localTime = in.time;
+        // Not drawn, but placed as ever: what is in a group with it stays where it is.
+        const bool hidden = n.Find(L"hidden") != nullptr;
+        if (hidden) p.opacity = p.values[L"opacity"][0] = 0;
         if (n.kind == NodeKind::Layer) {
             p.rig = p.text[L"rig"];
             for (const Bone &b : n.bones) p.bones.push_back(Hold(b, salt));
@@ -1269,7 +1274,7 @@ struct Evaluator {
             }
         } else if (n.kind == NodeKind::Particles) p.source = p.text[L"source"];
         for (const Effect &fx : n.effects) {
-            if (!Holds(d, values, in, fx.when)) continue;
+            if (hidden || fx.hidden || !Holds(d, values, in, fx.when)) continue;
             PlacedEffect pe;
             pe.effect = &fx;
             pe.mask = Resolve(d, values, fx.mask);

@@ -19,6 +19,7 @@
 #include "commit.h"
 #include "exporter.h"
 #include "projects.h"
+#include "sceneedit.h"
 #include "sceneimport.h"
 
 using namespace animelogon;
@@ -122,8 +123,13 @@ bool PackScene(const scenedraft::State &state, const project::Folder &folder, co
         if (cancel) return false;
         const auto name = state.pixels.find(a.id);
         const PixelsRef p = name == state.pixels.end() ? nullptr : folder.Get(name->second);
-        const bool mask = a.kind == scenegraph::AssetKind::Mask;
-        if (!p || (!mask && a.kind != scenegraph::AssetKind::Image) || mask != (p->format == scenedraft::Format::Mask)) {
+        const auto is = [&](scenegraph::AssetKind kind, scenedraft::Format format) { return a.kind == kind && p && p->format == format; };
+        // What bends a layer is kept as the file it is.
+        if (is(scenegraph::AssetKind::Rig, scenedraft::Format::Rig)) {
+            items.push_back({ToUtf8(a.files.front()), L"", p->bytes});
+            continue;
+        }
+        if (!is(scenegraph::AssetKind::Image, scenedraft::Format::Color) && !is(scenegraph::AssetKind::Mask, scenedraft::Format::Mask)) {
             *why = a.id + L" has no pixels";
             return false;
         }
@@ -183,7 +189,13 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
     std::wstring why;
     std::string text;
     const std::vector<uint8_t> &xml = items->front().bytes;
-    if (!PackScene(p.moment.animation->scene, *p.folder, workDir, cancel, &scene.bytes, &why) ||
+    const scenedraft::State shown = sceneedit::Built(*p.moment.animation, [&](const scenegraph::Placed &placed) {
+        const auto named = p.moment.animation->scene.pixels.find(placed.source);
+        int width = 0, height = 0;
+        return named != p.moment.animation->scene.pixels.end() && p.folder->SizeOf(named->second, &width, &height) ? scenegraph::Size{(double)width, (double)height}
+                                                                                                                : scenegraph::Size{};
+    });
+    if (!PackScene(shown, *p.folder, workDir, cancel, &scene.bytes, &why) ||
         !NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kSceneFile, &text, &why)) {
         if (!cancel) {
             ALOG(L"project: %s is not packed: %s", p.info.id.c_str(), why.c_str());
