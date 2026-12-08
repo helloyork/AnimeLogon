@@ -1,6 +1,7 @@
 // Wallpapers that move play in the page: a video from the wallpaper store, or a scene's frames,
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { blendOf, type Blend } from './blend';
 import { CENTRE, objectPosition } from './focus';
 import { Covered } from './covers';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
@@ -189,21 +190,24 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
 // is shown again. `rev` numbers the theme's picture meanwhile: a newer one is asked after at once, rather
-// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `cover`: where what covers it is served, when a layer of the theme is over it
-// (covers.tsx), which covers its glass too.
-export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, cover }: {
+// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `onGlass` is told its
+// glass whenever that changes. `cover`: where what covers it is served, when a layer of the theme is over it
+// (covers.tsx), which covers its glass too. One that blends with the wallpaper (X-Part-Blend) is blended
+// with what is under it here (blend.ts).
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, onGlass, cover }: {
   theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
-  rev?: number; onFrame?: (part: string, rev: number) => void; cover?: string;
+  rev?: number; onFrame?: (part: string, rev: number) => void; onGlass?: (part: string, glass: PictureGlass | null) => void; cover?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ rev, onFrame });
+  const latest = useRef({ rev, onFrame, onGlass });
   const askNow = useRef(() => {});
   useEffect(() => {
     const newer = latest.current.rev !== undefined && rev !== undefined && rev !== latest.current.rev;
-    latest.current = { rev, onFrame };
+    latest.current = { rev, onFrame, onGlass };
     if (newer) askNow.current();
   });
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
+  const [blend, setBlend] = useState<Blend>();
   useEffect(() => {
     // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
     let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false;
@@ -254,12 +258,15 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
           const glassText = response.headers.get('X-Part-Glass') || '';
           if (glassText !== glassSaid) {
             glassSaid = glassText;
-            setShownGlass(glassOf(response));
+            const said = glassOf(response);
+            setShownGlass(said);
+            latest.current.onGlass?.(part, said);
           }
           fresh = false;
         }
         if (response.status === 200 || response.status === 204) {
           fails = 0;
+          setBlend(blendOf(response));
           wait = Number.isFinite(said) && response.headers.has('X-Live-Next') ? Math.max(0, said - (performance.now() - asked)) : 250;
           if (of !== undefined) latest.current.onFrame?.(part, of);
         } else wait = ++fails < 20 ? 250 : 2000;
@@ -307,8 +314,8 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined}
           covers={cover ? { [part.slice(0, part.lastIndexOf('.'))]: cover } : undefined} />
       )}
-      <Covered by={cover}>
-        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      <Covered by={cover} blend={blend}>
+        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', mixBlendMode: blend, visibility: hidden ? 'hidden' : undefined }} />
       </Covered>
     </>
   );
@@ -409,9 +416,10 @@ listen(m => {
 // are in it: `onLayers` hears of them as the frame is put on the canvas. Such frames follow one another
 // faster (X-Scene-Step), so that an edit is seen at once; where one is shown, it is fetched again after an
 // edit.
+// `stopped` stops its time, at which edits are still shown as they are made.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, stopped, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -427,6 +435,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   audio?: boolean;
   query?: () => string;
   paused?: boolean;
+  stopped?: boolean;
   still?: boolean;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -434,6 +443,12 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const kick = useRef<() => void>(() => {});
   const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front });
   callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front };
+  // How long it has been stopped, and since when it is.
+  const stop = useRef({ since: 0, past: 0 });
+  if (!!stopped !== !!stop.current.since) {
+    const now = performance.now(), { since, past } = stop.current;
+    stop.current = stopped ? { since: now, past } : { since: 0, past: past + now - since };
+  }
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -452,7 +467,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   }, []);
 
   useEffect(() => {
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, usual = 33, missed = 0;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -471,14 +486,16 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         timer = window.setTimeout(next, 500);
         return;
       }
-      const ticket = ++serial, asked = performance.now(), time = moving ? asked - started : 0;
+      const ticket = ++serial, asked = performance.now(), time = moving ? Math.max(0, (stop.current.since || asked) - stop.current.past - started) : 0;
       let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '';
         const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
-          timer = window.setTimeout(next, 8);
+          // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
+          // there may be nothing new to draw.
+          timer = window.setTimeout(next, usual < 20 && ++missed < 4 ? 1 : 8);
           return;
         }
         if (response.ok && response.headers.get('X-Scene-Shared')) {
@@ -551,7 +568,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             callbacks.current.onLayers?.(JSON.parse(layers));
             if (!moving) edited.add(again);
           }
-          step = Number(response.headers.get('X-Scene-Step')) || step;
+          missed = 0;
+          step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;

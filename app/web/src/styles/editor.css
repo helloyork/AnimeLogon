@@ -139,8 +139,8 @@
 }
 .stage-foot > svg { width: 14px; height: 14px; }
 /* How far the stage is zoomed, across from the line about the display. */
-.stage-zoom { position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
-.stage-zoom .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
+.stage-zoom { display: flex; align-items: center; position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.stage-zoom .btn.num { min-width: 52px; font-variant-numeric: tabular-nums; }
 
 /* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {
@@ -196,6 +196,10 @@
 .sec-h > svg { flex: none; margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
 .sec-h > .sec-sum + svg { margin-left: 0; }
 .sec.closed .sec-h > svg { transform: rotate(-90deg); }
+.sec.turned { position: relative; }
+.sec-turn { position: absolute; z-index: 1; right: 34px; top: 10px; display: flex; }
+.sec.turned .sec-h > .sec-sum { padding-right: 44px; }
+.sec-h:disabled { cursor: default; }
 .sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
 .sec-b[hidden] { display: none; }
 

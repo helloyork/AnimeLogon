@@ -13,6 +13,7 @@
 #include "animelogon/files.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
+#include "junction.h"
 
 using namespace projectbox;
 using namespace app;
@@ -484,9 +485,12 @@ TEST(ProjectKeepsItsThemesLayers) {
     const std::string xml = theme::Normalize(t);
     CHECK(scratch::WriteFileBytes(ThemeDir(kTheme) + L"\\theme.xml", xml.data(), xml.size()));
 
+    // The folder the project is put in is another one behind a junction, as where Documents was moved.
+    CHECK(paths::CreateDirectories(box.dir + L"\\real") && MakeJunction(box.dir + L"\\moved", box.dir + L"\\real"));
+    const std::wstring dir = box.dir + L"\\moved\\p";
     Page page;
-    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
-    CHECK(Bytes(box.dir + L"\\p\\files\\" + id + L".shape") == std::string(bytes.begin(), bytes.end()));
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(dir), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
+    CHECK(Bytes(dir + L"\\files\\" + id + L".shape") == std::string(bytes.begin(), bytes.end()));
     secure::RemoveTree(files::Dir());
     page.library.Reload();
     files::File kept;

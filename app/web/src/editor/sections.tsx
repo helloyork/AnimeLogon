@@ -24,9 +24,10 @@ export function useSections(scope: string, initial: string[]) {
 export type Sections = ReturnType<typeof useSections>;
 
 // A card: its heading folds it. Folded, the fields inside are still drawn, hidden, so that the
-// heading can say the values they show (summary.ts).
-export function Section({ value, title, sections, children }: { value: string; title: string; sections?: Sections; children: ReactNode }) {
-  const open = sections ? sections.isOpen(value) : true;
+// heading can say the values they show (summary.ts). What the whole card is about may be turned on and off by a
+// switch in the heading; off, there is nothing to unfold.
+export function Section({ value, title, sections, turn, children }: { value: string; title: string; sections?: Sections; turn?: { on: boolean; set: (on: boolean) => void }; children: ReactNode }) {
+  const open = (sections ? sections.isOpen(value) : true) && turn?.on !== false;
   const said = useRef(new Map<string, Said>());
   const [summary, setSummary] = useState('');
   const report = useCallback<Report>((id, s) => {
@@ -37,8 +38,9 @@ export function Section({ value, title, sections, children }: { value: string; t
     setSummary(was => (was === text ? was : text));
   }, []);
   return (
-    <section className={cx('sec', !open && 'closed')}>
-      <button type="button" className="sec-h" aria-expanded={open} onClick={() => sections?.toggle(value)}>
+    <section className={cx('sec', !open && 'closed', turn && 'turned')}>
+      {turn && <span className="sec-turn"><Switch checked={turn.on} label={title} onChange={on => { turn.set(on); if (on && sections && !sections.isOpen(value)) sections.toggle(value); }} /></span>}
+      <button type="button" className="sec-h" aria-expanded={open} disabled={turn?.on === false} onClick={() => sections?.toggle(value)}>
         <span className="tt">{title}</span>
         {!open && summary && <span className="sec-sum ellipsis num" title={summary}>{summary}</span>}
         <ChevronDown12Regular />

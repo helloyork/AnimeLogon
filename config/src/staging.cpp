@@ -70,6 +70,12 @@ std::wstring WithDetail(const std::wstring &message, const std::wstring &detail)
     return detail.empty() ? message : message + L"\n" + animelogon::i18n::Tr("import.error.detail", {{L"why", detail}});
 }
 
+// A component whose markup is refused. What this version does not know may come with a later one, which the
+// person can install; anything else is its author's to fix.
+std::wstring MarkupError(bool unknown, const std::wstring &detail) {
+    return WithDetail(animelogon::i18n::Tr(unknown ? "component.error.newer" : "component.error.markup"), detail);
+}
+
 std::wstring Extension(const std::wstring &path) {
     const size_t slash = path.find_last_of(L"\\/");
     const size_t dot = path.find_last_of(L'.');
@@ -692,11 +698,11 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             continue;
         }
         skin::Skin parsed;
+        bool unknown = false;
         if (!reader.Read(*reader.Find(ToUtf8(file)), package::kMaxXmlBytes, &bytes, &why) ||
-            !skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why)) {
+            !skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why, &unknown)) {
             ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), why.c_str());
-            return Error(animelogon::i18n::Tr("package.error.component",
-                                              {{L"name", file}, {L"why", WithDetail(animelogon::i18n::Tr("component.error.markup"), why)}}));
+            return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", MarkupError(unknown, why)}}));
         }
         const std::wstring out = dir + L"\\components\\" + file.substr(file.find(L'/') + 1);
         if (!WriteNew(out, skin::Normalize(parsed))) return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -1049,7 +1055,8 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
         return false;
     };
     const std::string_view alcText((const char *)alcBytes.data(), alcBytes.size());
-    if (!alc::Parse(alcText, &parsed, &why, imports)) return Error(WithDetail(animelogon::i18n::Tr("component.error.markup"), why));
+    alc::ParseFailure failure;
+    if (!alc::Parse(alcText, &parsed, &why, imports, nullptr, &failure)) return Error(MarkupError(failure.unknown, why));
     if (manifest && !alc::CheckManifest(parsed, alcText, *manifest, &why))
         return Error(WithDetail(animelogon::i18n::Tr("component.error.manifest"), why));
     // A .alc file beside it that it does not import is a mistake, not something to carry along.
@@ -1144,8 +1151,8 @@ Result Component(const std::wstring &source, const std::wstring &dir, const std:
     skin::Skin parsed;
     std::wstring why;
     if (!secure::ReadFileBytes(source, &bytes, kMaxComponentBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
-    if (!skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why))
-        return Error(WithDetail(animelogon::i18n::Tr("component.error.markup"), why));
+    bool unknown = false;
+    if (!skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why, &unknown)) return Error(MarkupError(unknown, why));
     if (!WriteNew(dir + L"\\component.xml", skin::Normalize(parsed))) return Error(animelogon::i18n::Tr("error.temp_file"));
     Result r;
     r.ok = true;

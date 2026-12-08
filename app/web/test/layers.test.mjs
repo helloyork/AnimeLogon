@@ -31,6 +31,17 @@ test('the list is top first, with what is in groups and the effects set in', () 
   assert.deepEqual(layerRows(stack, scene, new Set(['group', 'sky'])).map(r => r.key), ['clock', 'petals', 'group', 'fill', '#ground']);
 });
 
+test('the bones of a layer are under it, before its effects, and fold with it', () => {
+  const chain = id => ({ id, name: id, named: false, stiff: false, on: '', bone: 0, joints: [[0, 0], [0, 1]] });
+  const figure = { ...scene, layers: [scene.layers[0], layer('girl', 'layer', { attributes: { rig: 'rig-1' }, effects: [effect('glow-2')] })], rigs: { 'rig-1': [chain('rest'), chain('bone-1')] } };
+  const all = layerRows(stack, figure, new Set(['sky']));
+  assert.deepEqual(all.map(r => [r.key, r.kind, r.depth]), [['clock', 'component', 0], ['girl', 'layer', 0], ['girl/rest', 'bone', 1], ['girl/bone-1', 'bone', 1], ['girl/glow-2', 'effect', 1], ['#ground', 'ground', 0]]);
+  assert.deepEqual(layerRows(stack, figure, new Set(['sky', 'girl'])).map(r => r.key), ['clock', 'girl', '#ground']);
+  // Nothing is dropped on them but what goes beside their layer.
+  const boxes = all.map((_, i) => ({ top: i * 40, height: 40 })), d = dropLayers(all, boxes, ['girl'], 2 * 40 + 5, 30);
+  assert.ok(!d || d.parent === '');
+});
+
 test('layers that the stack has are where the stack has them', () => {
   const both = layerRows([{ ...stack[0], id: 'petals' }, stack[0]], scene, new Set(['group', 'sky']));
   assert.deepEqual(both.map(r => r.key), ['clock', 'petals', 'group', 'fill', '#ground']);

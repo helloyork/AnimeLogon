@@ -1,0 +1,145 @@
+// The bones of a layer of the project's picture outside the stage: the tool's settings in the strip over it, and in
+// the right column the chain that is selected.
+import { MenuItem } from '@fluentui/react-components';
+import { Add16Regular, Cursor16Regular, Subtract16Regular } from '@fluentui/react-icons';
+import { t as tr } from '../i18n';
+import { select, useStore } from '../store';
+import type { BoneChain, SceneLayer } from '../types';
+import { Button, Segmented, Select } from '../ui/controls';
+import { joinBones, splitBone } from './bonepointer';
+import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush } from './bonetool';
+import { WeightSections } from './BoneWeights';
+import { ChoiceField } from './fields';
+import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
+import { askCatalog, canAnimate, chainOf, chainsOf, edit, theCatalog, type Values } from './scene';
+import { boneIcon } from './sceneicons';
+import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
+import { Head, StrengthRow } from './SceneView';
+import { layerName, valueDetail, valueName } from './scenewords';
+import { Section, useSections, type Sections } from './sections';
+
+const MOST = 12;  // bones in a chain (app/src/rigedit.cpp kMostParts)
+
+/* --- the strip over the stage --- */
+export function StageTools() {
+  const s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  return (
+    <div className="tools" role="toolbar" aria-label={tr('tools.label')}>
+      <Button size="sm" variant={tool.on ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={leaveBones}>
+        <span className="word">{tr('tools.select')}</span>
+      </Button>
+      <Button size="sm" variant={tool.on ? 'primary' : 'ghost'} icon={boneIcon} aria-pressed={tool.on} disabled={!canAnimate()} title={tr('tools.bones.tip')} aria-label={tr('tools.bones')} onClick={() => void takeBones()}>
+        <span className="word">{tr('tools.bones')}</span>
+      </Button>
+      {tool.on && (
+        <>
+          <span className="vsep" />
+          <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
+            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, ...(chainsOf(layer).length ? [{ value: 'weights', label: tr('bones.weights') }] : [])]} />
+          {tool.mode === 'weights' && (
+            <Segmented label={tr('bones.brush')} value={tool.brush} onChange={v => setBoneTool({ brush: v as Brush })}
+              options={[{ value: 'raise', label: tr('bones.raise') }, { value: 'lower', label: tr('bones.lower') }, { value: 'smooth', label: tr('bones.smooth') }]} />
+          )}
+          {tool.mode === 'add' && (
+            <>
+              <Segmented label={tr('bones.kind')} value={tool.stiff ? 'stiff' : 'soft'} onChange={v => setBoneTool({ stiff: v === 'stiff' })} options={kinds()} />
+              <label className="tool-field"><span>{tr('bones.parts')}</span>
+                <Select size="sm" label={tr('bones.parts')} value={String(tool.parts)} onChange={v => setBoneTool({ parts: +v })}
+                  options={Array.from({ length: MOST + 1 }, (_, i) => ({ value: String(i), label: i ? String(i) : tr('bones.parts.auto') }))} />
+              </label>
+            </>
+          )}
+          {tool.mode === 'adjust' && (
+            <>
+              <Button size="sm" variant="ghost" aria-label={tr('bones.split')} title={`${tr('bones.split')} (Insert)`} icon={<Add16Regular />} disabled={!layer || !chain || at === null || chain.joints.length > MOST}
+                onClick={() => void splitBone(layer!.id, chain!.id, Math.min(at!, chain!.joints.length - 2))}>
+                <span className="word">{tr('bones.split')}</span>
+              </Button>
+              <Button size="sm" variant="ghost" aria-label={tr('bones.join')} title={`${tr('bones.join')} (Delete)`} icon={<Subtract16Regular />} disabled={!layer || !chain || at === null || chain.joints.length < 3}
+                onClick={() => { void joinBones(layer!.id, chain!.id, at!); setBoneTool({ joint: null }); }}>
+                <span className="word">{tr('bones.join')}</span>
+              </Button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+const kinds = () => [{ value: 'soft', label: tr('bones.soft') }, { value: 'stiff', label: tr('bones.stiff') }];
+
+/* --- the chain that is selected --- */
+export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChain }) {
+  useStore();
+  askCatalog();
+  const tool = useBoneTool();
+  const sections = useSections('bone', ['sway', 'breath', 'head', 'bone']), list = theCatalog()?.layers.sway ?? [], bone = boneOf(layer, chain.id), id = boneId(layer, chain.id);
+  const values = Object.fromEntries(Object.entries(bone.values).filter(([k]) => k.startsWith('sway.')).map(([k, v]) => [k.slice(5), v]));
+  const o: Owner = { layer, of: 'sway', bone: { id, name: chain.name, values, motions: bone.motions, before: 'sway.' } };
+  const find = (name: string) => list.find(a => a.name === name), set = (v: Values) => edit([{ do: 'boneSet', id, values: Object.fromEntries(Object.entries(v).map(([k, x]) => ['sway.' + k, x])) }]);
+  const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), parents = parentsFor(layer, chain);
+  // What a wind sets is free to be set: no sound or setting has it.
+  const free = !values.strength?.startsWith('$') && !bone.motions.some(m => m.property === 'sway.strength' && (m.kind === 'drive' || m.kind === 'keys'));
+  const head = <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />;
+  if (tool.on && tool.mode === 'weights') return <>{head}<WeightSections layer={layer} chain={chain} /></>;
+  return (
+    <>
+      {head}
+      {isBody(chain) && <BodySection layer={layer} chain={chain} m={BREATH} value="breath" title={tr('ready.breathing')} sections={sections} scale={range(0.001, 0.04, 100, 1, '%', { max: 0.1 })} />}
+      {isBody(chain) && <BodySection layer={layer} chain={chain} m={HEAD} value="head" title={tr('bones.head')} sections={sections} scale={range(0.1, 8, 1, 1, '\u00b0', { max: 30 })} />}
+      <Section value="sway" title={tr('bones.sway')} sections={sections} turn={{ on: bone.sways, set: on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id)) }}>
+        {bone.sways && period && (
+          <>
+            <div className="props scene-props">
+              {/* The period is said for one swing, whatever the number of them after which it repeats. */}
+              {free && <StrengthRow label={tr('bones.wind')} s={WINDS} has={name => (name === 'period' ? String((+valueOf(o, period) / swings) * 3) : valueOf(o, find(name)!))} set={v => set({ ...v, period: (+v.period! / 3) * swings })} />}
+              <SceneField o={o} a={find('strength')!} />
+              <span />
+              <SceneNumber id="bone-period" label={valueName('sway', 'period')} detail={valueDetail('sway', 'period')} value={+valueOf(o, period) / swings} scale={range(0.5, 12, 1, 1, tr('unit.seconds'), { min: 0.2, max: 60, bend: 1.6 })}
+                change={v => [{ do: 'boneSet', id, values: { 'sway.period': +(v * swings).toFixed(4) } }]} />
+              {['lag', 'phase', 'irregularity', 'lean'].map(n => find(n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
+            </div>
+            {others.length > 0 && <Button size="sm" className="in-section" onClick={() => void swayBeside(layer, chain)}>{tr('bones.sway.beside')}</Button>}
+          </>
+        )}
+      </Section>
+      <Section value="bone" title={tr('bones.bone')} sections={sections}>
+        <div className="props">
+          <ChoiceField id="bone-kind" label={tr('bones.kind')} value={chain.stiff ? 'stiff' : 'soft'} modified={false} onReset={() => {}} options={kinds()} write={v => void bend(layer.id, [{ do: 'stiff', chain: chain.id, on: v === 'stiff' }])} />
+          <ChoiceField id="bone-parts" label={tr('bones.parts')} value={String(chain.joints.length - 1)} modified={false} onReset={() => {}}
+            options={Array.from({ length: Math.max(MOST, chain.joints.length - 1) }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))} write={v => void bend(layer.id, [{ do: 'parts', chain: chain.id, parts: +v }])} />
+          {parents.length > 0 && (
+            <ChoiceField id="bone-parent" label={tr('bones.parent')} value={chain.on} modified={false} onReset={() => {}}
+              options={[{ value: '', label: tr('unit.none') }, ...parents.map(c => ({ value: c.id, label: c.name }))]} write={on => void hang(layer, chain, on)} />
+          )}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+function BodySection({ layer, chain, m, value, title, sections, scale }: { layer: SceneLayer; chain: BoneChain; m: BodyMotion; value: string; title: string; sections: Sections; scale: ReturnType<typeof range> }) {
+  const now = bodyMotion(layer, chain, m);
+  return (
+    <Section value={value} title={title} sections={sections} turn={{ on: !!now, set: on => void turnBodyMotion(layer, chain, m, on) }}>
+      {now && (
+        <div className="props scene-props">
+          <span />
+          <SceneNumber id={`${value}-amplitude`} label={valueName('sway', 'strength')} value={now.amplitude} scale={scale} change={amplitude => setBodyMotion(layer, chain, m, { amplitude })} />
+          <span />
+          <SceneNumber id={`${value}-period`} label={valueName('sway', 'period')} value={now.period} scale={range(1, 12, 1, 1, tr('unit.seconds'), { min: 0.5, max: 60 })} change={period => setBodyMotion(layer, chain, m, { period })} />
+        </div>
+      )}
+    </Section>
+  );
+}
+
+export function ChainItems({ layer, chain, onRename }: { layer: SceneLayer; chain: BoneChain; onRename?: () => void }) {
+  return (
+    <>
+      {onRename && <MenuItem secondaryContent="F2" onClick={onRename}>{tr('layers.rename')}</MenuItem>}
+      {!holds(chain) && beside(layer, chain).length > 0 && boneOf(layer, chain.id).sways && <MenuItem onClick={() => void swayBeside(layer, chain)}>{tr('bones.sway.beside')}</MenuItem>}
+      <MenuItem secondaryContent="Delete" onClick={() => void removeChain(layer, chain.id)}>{tr('layers.delete')}</MenuItem>
+    </>
+  );
+}

@@ -1,4 +1,5 @@
 #include "animelogon/exprtree.h"
+#include "animelogon/timeformat.h"
 
 #include <windows.h>
 
@@ -148,6 +149,7 @@ const BuiltinInfo kBuiltins[] = {
     {L"tonumber", Builtin::ToNumber, 1, 1},  {L"tween", Builtin::Tween, 1, 2},
     {L"spring", Builtin::Spring, 1, 3},      {L"days", Builtin::Days, 1, 1},
     {L"t", Builtin::Translate, 1, 2},        {L"Time.at", Builtin::TimeAt, 1, 1},
+    {L"Time.format", Builtin::TimeFormat, 0, 3},
 };
 
 const BuiltinInfo *FindBuiltin(const std::wstring &name) {
@@ -266,6 +268,8 @@ public:
         }
         return true;
     }
+
+    bool unknown() const { return unknown_; }  // what failed is a function there is none of
 
 private:
     bool Failed(std::wstring *error) {
@@ -656,7 +660,10 @@ private:
             node.builtin = info->builtin;
             return Add(std::move(node));
         }
-        if (mode_ != Mode::Action) return Fail(L"unknown function " + path);
+        if (mode_ != Mode::Action) {
+            if (!failed_) unknown_ = true;
+            return Fail(L"unknown function " + path);
+        }
         node.op = Op::UserCall;
         node.name = path;
         return Add(std::move(node));
@@ -668,7 +675,7 @@ private:
     Token token_;
     size_t position_ = 0;
     int depth_ = 0;
-    bool failed_ = false;
+    bool failed_ = false, unknown_ = false;
     std::wstring message_;
     size_t failAt_ = 0;
 };
@@ -784,7 +791,7 @@ bool IsName(std::wstring_view name) {
     return !IsKeyword(name);
 }
 
-bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error) {
+bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error, bool *unknown) {
     if (source.size() > kMaxSource) {
         if (error) *error = L"the expression is too long";
         return false;
@@ -794,7 +801,10 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
     e.mode_ = mode;
     Parser parser(source, mode, &e.nodes_);
     int root = -1;
-    if (!parser.Run(&root, error)) return false;
+    if (!parser.Run(&root, error)) {
+        if (unknown) *unknown = parser.unknown();
+        return false;
+    }
     e.root_ = root;
     auto fail = [&](const wchar_t *what) {
         if (error) *error = what;
@@ -826,6 +836,8 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
         e.paths_.push_back(L"Time.day");
     if (ContainsCall(e.nodes_, root, Builtin::TimeAt) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.at") == e.paths_.end())
         e.paths_.push_back(L"Time.at");
+    if (ContainsCall(e.nodes_, root, Builtin::TimeFormat) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.format") == e.paths_.end())
+        e.paths_.push_back(L"Time.format");
     // tween() and spring() wrap a whole attribute value.
     const Node &top = e.nodes_[root];
     const bool topMotion = mode == Mode::Value && top.op == Op::Call && (top.builtin == Builtin::Tween || top.builtin == Builtin::Spring);
@@ -1153,6 +1165,13 @@ private:
                 return words;
             }
             case Builtin::TimeAt: return scope_.TimeAt(args[0]);
+            case Builtin::TimeFormat: {
+                args.resize(3);
+                // It changes with the seconds only where the pattern writes them.
+                if (Value time; watch_ && scope_.Lookup(L"Time", &time) && time.table())
+                    watch_->Field(time.table(), args[0].type() == Value::Type::String && timeformat::HasSeconds(args[0].string()) ? L"second" : L"minute");
+                return scope_.TimeFormat(args[0], args[1], args[2]);
+            }
         }
         return {};
     }
@@ -1171,6 +1190,7 @@ Value Scope::Translate(const Value &key, const Value &) const {
 }
 
 Value Scope::TimeAt(const Value &) const { return {}; }
+Value Scope::TimeFormat(const Value &, const Value &, const Value &) const { return {}; }
 
 Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget, Watch *watch) {
     if (expression.root_ < 0 || expression.mode_ != Mode::Value) return {};

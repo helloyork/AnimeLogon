@@ -94,8 +94,21 @@ public:
         const At at = Layer(id);
         return at && at->name == L"group" ? &*at : nullptr;
     }
+    // What a document says of a bone, "<layer>/<bone>"; made when `make` and it says nothing yet.
+    Element *Bone(const std::wstring &id, bool make) {
+        const size_t slash = id.find(L'/');
+        const At at = slash == std::wstring::npos ? At{} : Layer(id.substr(0, slash));
+        if (!at || !at->Find(L"rig")) return nullptr;
+        const std::wstring bone = id.substr(slash + 1);
+        for (Element &c : at->children)
+            if (c.name == L"bone" && Get(c, L"id") == bone) return &c;
+        if (!make) return nullptr;
+        at->children.push_back({L"bone", {{L"id", bone}}, {}, 0});
+        return &at->children.back();
+    }
     // The element a motion goes in: the camera for an empty id, made when `make`.
     Element *Mover(const std::wstring &id, bool make) {
+        if (id.find(L'/') != std::wstring::npos) return Bone(id, make);
         if (!id.empty()) {
             const At at = Layer(id);
             return at ? &*at : nullptr;
@@ -128,7 +141,7 @@ public:
         if (!assets) assets = &*root.children.insert(root.children.begin(), Element{L"assets", {}, {}, 0});
         const std::wstring id = NewId(kind);
         stem = stem.empty() ? id : stem + id.substr(id.rfind(L'-'));
-        assets->children.push_back({kind, {{L"id", id}, {L"file", std::wstring(folder) + L"/" + stem + L".png"}}, {}, 0});
+        assets->children.push_back({kind, {{L"id", id}, {L"file", std::wstring(folder) + L"/" + stem + (kind == std::wstring(L"rig") ? L".rig" : L".png")}}, {}, 0});
         pixels_[id] = pixels;
         return id;
     }
@@ -163,6 +176,9 @@ public:
         if (name.empty()) names_.erase(id);
         else names_[id] = name;
     }
+    void ForgetNames(const std::wstring &before) {
+        for (auto it = names_.begin(); it != names_.end();) it = it->first.compare(0, before.size(), before) == 0 ? names_.erase(it) : std::next(it);
+    }
     std::wstring NameOf(const std::wstring &id) const {
         const auto it = names_.find(id);
         return it == names_.end() ? std::wstring() : it->second;
@@ -196,13 +212,13 @@ public:
             return Refuse(says(L"only one keys or drive") ? "project.refused.moved" : says(L"unsuitable kind or range") ? "project.refused.setting_use" : "project.refused.value");
         }
         m->scene.pixels = std::move(pixels_);
-        // A layer or an effect that has gone takes its name with it.
+        // A layer or an effect that has gone takes its name with it, and a rig those of its chains.
         std::set<std::wstring> layers;
         Each(root, [&](const Element &e) {
             if (IsLayer(e) || IsEffect(e)) layers.insert(Get(e, L"id"));
         });
         for (const auto &[id, name] : names_)
-            if (layers.count(id)) m->names[id] = name;
+            if (layers.count(id) || m->scene.pixels.count(id.substr(0, id.find(L'/')))) m->names[id] = name;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -217,8 +233,12 @@ private:
         return {};
     }
 
-    // Takes out the pictures, masks and rigs nothing names any more.
+    // Takes out the pictures, masks and rigs nothing names any more, and bones nothing is said of.
     void DropUnused() {
+        Each(root, [](Element &e) {
+            auto &list = e.children;
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" && c.children.empty() && c.attributes.size() < 2; }), list.end());
+        });
         std::set<std::wstring> used;
         Each(root, [&](const Element &e) {
             for (const wchar_t *name : {L"source", L"mask", L"rig"})
@@ -284,9 +304,11 @@ private:
         if (effects > sg::kMaxEffects) refuse("project.refused.effects", sg::kMaxEffects);
         if (emitters > sg::kMaxEmitters) refuse("project.refused.emitters", sg::kMaxEmitters);
         if (particles > (double)sg::kMaxParticles) refuse("project.refused.particles", sg::kMaxParticles);
-        size_t pictures = 0;
+        size_t pictures = 0, rigs = 0;
         for (const Element &c : root.children)
-            for (const Element &a : c.children) pictures += c.name == L"assets" && a.name != L"rig";
+            for (const Element &a : c.children)
+                if (c.name == L"assets") ++(a.name == L"rig" ? rigs : pictures);
+        if (rigs > sg::kMaxRigs) refuse("project.refused.rigs", sg::kMaxRigs);
         if (pictures > sg::kMaxImages) refuse("project.refused.pictures", sg::kMaxImages);
         return over;
     }
@@ -603,7 +625,9 @@ Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name)
     if (id.empty()) {
         Put(&s.root, L"name", called);
     } else {
-        if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
+        // A chain of bones is "<rig>/<chain>".
+        const size_t slash = id.find(L'/');
+        if (slash == std::wstring::npos ? !s.Layer(id) && !s.Effect(id) : !s.IsAsset(id.substr(0, slash), L"rig")) return Refuse("project.refused.gone");
         s.Name(id, called);
     }
     return s.Done();
@@ -713,6 +737,72 @@ Result RemoveMotion(const Moment &m, const std::wstring &id, int at) {
     return s.Done();
 }
 
+Result SetBone(const Moment &m, const std::wstring &id, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element *bone = s.Bone(id, true);
+    if (!bone) return Refuse("project.refused.gone");
+    for (const auto &[name, value] : values) {
+        if (name == L"id") return Refuse("project.refused.value");
+        const bool whole = name == L"sway", part = name.compare(0, 5, L"sway.") == 0;
+        auto &list = bone->children;
+        const auto is = [](const Element &c) { return c.name == L"sway"; };
+        if (whole && !value) {
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) {
+                           return is(c) || (IsMotion(c) && Get(c, L"property").compare(0, 5, L"sway.") == 0);
+                       }), list.end());
+            continue;
+        }
+        auto sway = std::find_if(list.begin(), list.end(), is);
+        if ((whole || part) && sway == list.end()) sway = list.insert(list.begin(), Element{L"sway", {}, {}, 0});
+        if (!whole) Put(part ? &*sway : bone, part ? name.substr(5) : name, value);
+    }
+    return s.Done();
+}
+
+Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Scene::At at = s.Layer(layer);
+    if (!at || at->name != L"layer") return Refuse("project.refused.gone");
+    const std::wstring was = Get(*at, L"rig");
+    size_t users = 0;
+    Each(s.root, [&](const Element &e) { users += !was.empty() && Get(e, L"rig") == was; });
+
+    // What moves a bone stays with it, under the id it has now, and goes with it.
+    std::vector<Element> bones;
+    for (const Element &c : at->children) {
+        if (c.name != L"bone") continue;
+        const auto now = std::find_if(made.bones.begin(), made.bones.end(), [&](const auto &b) { return b.first == Get(c, L"id"); });
+        if (!made.rig || now == made.bones.end()) continue;
+        bones.push_back(c);
+        Put(&bones.back(), L"id", now->second);
+    }
+    for (const auto &[id, sway] : made.sways) {
+        auto bone = std::find_if(bones.begin(), bones.end(), [&, of = id](const Element &e) { return Get(e, L"id") == of; });
+        if (bone == bones.end()) bone = bones.insert(bones.end(), Element{L"bone", {{L"id", id}}, {}, 0});
+        bone->children.insert(bone->children.begin(), Element{L"sway", sway, {}, 0});
+    }
+    // The names of the chains, by the rig they are in.
+    std::vector<std::pair<std::wstring, std::wstring>> names;
+    for (const auto &[old, now] : made.chains) names.emplace_back(now, s.NameOf(was + L"/" + old));
+    if (users == 1) s.ForgetNames(was + L"/");
+    // A layer that had its rig together with a copy of it gets one of its own.
+    const std::wstring asset = !made.rig ? std::wstring() : users == 1 ? was : s.AddAsset(L"rig", L"rigs", rig);
+    if (!asset.empty()) {
+        s.SetPixels(asset, rig);
+        for (const auto &[chain, name] : names) s.Name(asset + L"/" + chain, name);
+    }
+    // Found again: an asset may have moved the layers along.
+    at = s.Layer(layer);
+    Put(&*at, L"rig", asset.empty() ? std::nullopt : std::optional(asset));
+    auto &list = at->children;
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+    list.insert(list.end(), bones.begin(), bones.end());
+    s.made = made.drawn;
+    return s.Done();
+}
+
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
@@ -796,7 +886,17 @@ Result PutSetting(const Moment &m, const Setting &setting) {
     Put(&e, L"default", setting.fallback);
     if (const auto at = find(id); at != settings->children.end()) *at = std::move(e);
     else settings->children.push_back(std::move(e));
-    if (!setting.on.empty()) {
+    if (setting.on.find(L'/') != std::wstring::npos) {
+        Element *bone = s.Bone(setting.on, true);
+        const bool sway = setting.name.compare(0, 5, L"sway.") == 0;
+        const auto of = [&](Element &e) { return e.name == L"sway"; };
+        if (sway && bone) {
+            const auto at = std::find_if(bone->children.begin(), bone->children.end(), of);
+            bone = at == bone->children.end() ? nullptr : &*at;
+        }
+        if (!bone) return Refuse("project.refused.gone");
+        Put(bone, sway ? setting.name.substr(5) : setting.name, L"$" + id);
+    } else if (!setting.on.empty()) {
         const Scene::At layer = s.Layer(setting.on), at = layer ? layer : s.Effect(setting.on);
         if (!at) return Refuse("project.refused.gone");
         if (Fixed({{setting.name, std::nullopt}}, !layer)) return Refuse("project.refused.value");
@@ -1153,6 +1253,25 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
         }
         w.EndArray();
         WriteMotions(w, e);
+        if (e.Find(L"rig")) {
+            w.Key(L"bones").BeginArray();
+            for (const Element &b : e.children) {
+                if (b.name != L"bone") continue;
+                bool sways = false;
+                w.BeginObject().Member(L"id", Get(b, L"id")).Key(L"values").BeginObject();
+                for (const auto &[name, value] : b.attributes)
+                    if (name != L"id") w.Member(name, value);
+                for (const Element &c : b.children) {
+                    if (c.name != L"sway") continue;
+                    sways = true;
+                    for (const auto &[name, value] : c.attributes) w.Member(L"sway." + name, value);
+                }
+                w.EndObject().Member(L"sways", sways);
+                WriteMotions(w, b);
+                w.EndObject();
+            }
+            w.EndArray();
+        }
         if (e.name == L"group") WriteLayers(w, e, m);
         w.EndObject();
     }
@@ -1194,7 +1313,8 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // step, default, on, name}, a new one without an `id`; settingRemove {id}; drag {ids, from, to, free}; size
 // {id, handle, from, to, keep, middle, free}; turn {id, from, to, step, free}. In `values` null puts a value
 // back to what it is unwritten. A motion is {kind, property, ...its attributes, keys: [{at, value, ease}]};
-// without an `id` it is the camera's, and a name is the scene's. The last three are the pointer's: from where
+// without an `id` it is the camera's, and a name is the scene's; with "<layer>/<bone>" it is a bone's, as is boneSet's
+// {id, values}. The last three are the pointer's: from where
 // it was pressed to where it is, each [x, y] in fractions of the picture (scenedrag::Drag has the rest).
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
@@ -1217,6 +1337,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"effectRemove") return RemoveEffect(m, effect);
     if (what == L"effectMove") return MoveEffect(m, effect, at);
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
+    if (what == L"boneSet") return SetBone(m, id, ValuesOf(v[L"values"]));
     if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
     if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
     if (what == L"motionRemove") return RemoveMotion(m, id, at);
@@ -1300,7 +1421,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
 void WriteCatalog(json::Writer &w) {
     const auto table = sg::AttributeTable();
     w.Key(L"layers").BeginObject();
-    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles"}) {
+    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles", L"bone", L"sway"}) {
         w.Key(element);
         WriteTable(w, table, element);
     }

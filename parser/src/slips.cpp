@@ -11,6 +11,7 @@
 #include "animelogon/css.h"
 #include "animelogon/exprtree.h"
 #include "animelogon/text.h"
+#include "animelogon/timeformat.h"
 
 namespace animelogon::checker {
 namespace {
@@ -1049,6 +1050,16 @@ private:
             case Builtin::TimeAt:
                 s = roots_[L"Time.at()"];
                 s.nil = Nil::Unknown;  // nil for a zone Windows does not know
+                return s;
+            case Builtin::TimeFormat:
+                // Letters that are no field are shown as they are: seldom what was meant.
+                if (!n.items.empty() && e.nodes()[n.items[0]].op == Op::Const && e.nodes()[n.items[0]].constant.type() == Value::Type::String)
+                    for (const std::wstring &run : timeformat::Unknown(e.nodes()[n.items[0]].constant.string()))
+                        if (said_.insert(std::to_wstring(visiting_) + L" format " + run).second)
+                            Warn(PlaceOf(visiting_), L"Time.format does not know " + run + L" and shows it as it is written: the fields are yyyy yy MMMM MMM MM M dd d EEEE EEE HH H hh h mm m ss s a, "
+                                L"and words go in single quotes");
+                s = TextShape();
+                s.nil = Nil::Unknown;  // nil without a date in the clock settings, or for a zone Windows does not know
                 return s;
             case Builtin::ToString: return TextShape();
             case Builtin::Translate: s = TextShape(); break;

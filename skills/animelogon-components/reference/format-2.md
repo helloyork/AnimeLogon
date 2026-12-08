@@ -587,9 +587,11 @@ A panel whose box may change should place what it holds by the box rather than s
 
 The glass is cut to the element's border box, every corner rounded as its top left one is; it fades in and out with its panel, not with the element's own `opacity`. The built-in cover card is an acrylic card by default, a place to start from.
 
-`mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel.
+`mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper, its reflection too; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel. For the person to choose how a panel is blended, declare the ready-made `<blend/>` and name it in the panel's `extend`; see [Settings](#settings-ready-made).
 
-Both act on the wallpaper and on panels drawn before. In the settings app, a preview over a picture wallpaper is as the lock screen shows it; a video, scene or web wallpaper plays in the page, drawn apart from the components: the page draws the glass over the wallpaper as it plays, with the same filters, and a panel's blending with the wallpaper does not show in such a preview.
+A panel's glass is drawn first, as without blending, and the rest of the panel is blended over it.
+
+Both act on the wallpaper and on panels drawn before, and previews in the settings app show them as the lock screen does. Over a video, a scene or a web page, which the preview plays itself, a panel that is blended is drawn over those that are not, whatever their order; where a theme spans several displays, it is shown there without blending.
 
 <a id="graphics"></a>
 
@@ -861,6 +863,7 @@ AnimeLogon evaluates expressions itself, with a bound on the work one evaluation
 | `days(date)` | Days from today to a date written `YYYY-MM-DD`: 0 on the day, negative once it is past, `nil` for anything that is not a date. |
 | `t(key, args)` | The component's words in the lock screen language, `args` filling in placeholders; see [Translation](#translation-t). |
 | `Time.at(zone)` | The time in a time zone now; see [Runtime data](#runtime-data-time-zones). |
+| `Time.format(pattern, language, zone)` | The date and time written by a pattern such as `"MM.dd"`; see [Runtime data](#runtime-data-time-format). |
 | `tween(value, seconds)`, `spring(value, stiffness, damping)` | When an element's words are one such number, it counts its way to each new value; see [Motion](#motion-counting). For attributes and styles that ease, use CSS's `transition`. |
 
 `days()` goes well with a `<date>` setting and `t()` in a countdown, the component's [tables](#translation-plurals) giving each language's words and plural forms:
@@ -950,7 +953,7 @@ The limits of CSS are in the [CSS reference](css.md).
 
 AnimeLogon works a component out again, and draws it, when what it read the last time it was worked out changes:
 
-- Each minute; each second if the last time read `Time.second`, or the `second` of a `Time.at(…)`.
+- Each minute; each second if the last time read `Time.second`, the `second` of a `Time.at(…)`, or wrote seconds with `Time.format(…)`.
 - Each second while music plays, if the last time read where playback is.
 - When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network or the keyboard the last time read changes; when its Feed or its store changes.
 - When a reading of how busy the machine is (`System.cpu` and the rest) the last time read moves, at most each second. Each second if it read `System.uptime`, which is as of each evaluation; `System.restart` only when it changes itself.
@@ -1541,10 +1544,12 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
 | `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
 | `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
+| `<blend/>` | `mode` (`normal`, `overlay`, `soft-light`, `screen`, `multiply` or `difference`; `normal`) | How the panel is laid over the wallpaper: its `mix-blend-mode`. |
+| `<datetime/>` | see [Date and language](#settings-datetime) | Named by no element: it is for the whole component. |
 
 **The component's own CSS wins.** What a ready-made group gives is below the style sheet and the element's `style`. For an element that differs from its text style in one thing, write that one thing: `<p extend="date" style="font-weight: 700">`.
 
-**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
+**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `<blend/>`; `<datetime/>`; `Time.format()`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
 
 **Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
 
@@ -1654,10 +1659,35 @@ These are the author's alone and are not on the page:
 | `recolors={Settings.color}` | Gives the text the `ink` color while the plate is light; see below. |
 | `glow-reach="0.4 0.3 1.5"` | How far a glow goes past the content: a share of its height, a share of its width, and em on top. |
 | `sheen="0.07"` | How strong the light on the top of the plate is, 0 to 1. By default it depends on the fill; `color`, `gradient` and `picture` have none. |
+| `around="content"` | Makes the plate wider where something the element holds stands out beside it, on that side alone, such as an AM/PM placed past the time with `position: absolute`. Nothing else moves. `box`, the default, goes round the element's own box. |
 
 **Text on a light plate.** White text cannot be read on a light plate. With `recolors={Settings.color}`, `Settings.color` reads as the `ink` color whenever the plate is on and its fill is `light`; the markup, the styles and the text styles that follow it need nothing more.
 
 **Every other color setting with the same value as `Settings.color` changes with it**, whether it follows `Settings.color` or happens to be set to the same color. So a date and a progress bar that follow the component's color turn dark together, and what is set to another color stays as it is. The colors of the ready-made shadow, reflection, text effects and background plate are not affected. For a text that must always keep its own color, write the color in its style instead of taking it from a setting: `<p extend="title" style="color: #FFFFFF">`.
+
+<a id="settings-datetime"></a>
+
+### Date and language
+
+`<datetime/>` lets the person give one component a date format and a language of its own, whatever the clock settings say: 12.07, or Monday on a Chinese lock screen. It is written once, in `<settings>`, and no `extend` names it.
+
+```svelte
+<settings>
+  <datetime/>
+</settings>
+
+<div anchor="top" size="4">{Time.date}</div>
+```
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `format` | `auto` `MM.dd` `M/d` `yyyy.MM.dd` `EEEE` `MMMM` `custom` | `auto` | What `Time.date` is written by. `auto` is the clock settings' date style. |
+| `pattern` | a [pattern](#runtime-data-time-format) | `MM.dd EEE` | The pattern for `custom`. While it is empty, the date is as with `auto`. |
+| `language` | `auto` `en` `zh-Hans` `zh-Hant` `ja` | `auto` | The component's language. `auto` is the lock screen's. |
+
+- `Time.date` follows the format, and so does `Time.format()` without a pattern.
+- All the component's words follow the language: `Time.date`, `Time.long`, `Time.dayname`, `Time.monthname`, `Time.ampm`, `Time.language`, `Locale`, [`t()`](#translation-t) and the names of places. Whether the clock has 12 or 24 hours stays as the clock settings say.
+- A component that puts its date together from `Time.month` and `Time.day` does not follow the format. Use `Time.date` where `Settings.datetime.format ~= "auto"`, or leave the format out: `<datetime without="format pattern"/>` has the language alone.
 
 <a id="settings-extend"></a>
 
@@ -1667,7 +1697,7 @@ These are the author's alone and are not on the page:
 
 | Written on | May name |
 |---|---|
-| A panel (a `<div>` at the top) | Every ready-made group |
+| A panel (a `<div>` at the top) | Every ready-made group but `<datetime/>` |
 | `<div>`, `<p>`, `<span>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<small>`, `<button>` in a panel | `<textstyle>`, `<texteffects/>`, `<backdrop/>` |
 
 ```svelte
@@ -1687,7 +1717,7 @@ These are the author's alone and are not on the page:
 - `extend="…"` names at most one `<textstyle>`. With `extend:<id>={condition}` an element can name others, which go over the ones before while their conditions hold; what such a style does not say (left out with `without`, and no attribute written) stays as the ones before have it.
 - An inline element (such as a `<span>`) that names a background plate, or a text style with a most width, is laid out as an `inline-block`.
 - Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
-- A panel comes in one way: it names at most one `<animation/>`.
+- A panel comes in one way and is blended one way: it names at most one `<animation/>` and one `<blend/>`.
 - Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no element names is drawn with by none, and `parser` notes it.
 
 <a id="settings-reflection"></a>
@@ -1913,8 +1943,40 @@ The built-in objects give the system's live data. Components read them and never
 | `language` | The lock screen language, such as `zh-CN`, `ja-JP` or `en-US`; the same as `Locale.language`. A component's own words are shown with [t()](#translation-t). |
 | `offset` | This computer's offset from UTC, in minutes, such as `480` for UTC+8. |
 | `at(zone)` | A function: the time in a time zone now; see [Other time zones](#runtime-data-time-zones). |
+| `format(pattern, language, zone)` | A function: the date and time written by a pattern; see [Dates by a pattern](#runtime-data-time-format). |
 
-Fields of words are in the lock screen language: Chinese, Japanese or English.
+Fields of words are in the lock screen language: Chinese, Japanese or English. With a [`<datetime/>`](#settings-datetime) they are in the language the person chose for the component, and `date` is in the format chosen there.
+
+<a id="runtime-data-time-format"></a>
+
+#### Dates by a pattern
+
+`Time.format(pattern, language, zone)` writes the date and time as the pattern says. AnimeLogon 1.2 and earlier do not import a component that uses it.
+
+```svelte
+<p>{Time.format("MM.dd")}</p>                          <!-- 12.07 -->
+<p>{Time.format("EEEE", "en")}</p>                     <!-- Monday, also on a Chinese lock screen -->
+<p>{Time.format("HH:mm", nil, "Asia/Tokyo")}</p>       <!-- the time in Tokyo -->
+<p>{Time.format("d MMMM 'at' h:mm a", "en")}</p>       <!-- 7 December at 9:05 PM -->
+```
+
+| In the pattern | Gives |
+|---|---|
+| `yyyy`, `yy` | 2026, 26 |
+| `MMMM`, `MMM`, `MM`, `M` | December, Dec, 12, 12; in January, `MM` gives 01 and `M` gives 1 |
+| `dd`, `d` | 07, 7 |
+| `EEEE`, `EEE` | Monday, Mon |
+| `HH`, `H` | The hour from 0 to 23, with two digits or as it is |
+| `hh`, `h` | The hour from 1 to 12, with two digits or as it is |
+| `mm`, `m`, `ss`, `s` | Minutes and seconds, with two digits or as they are |
+| `a` | AM or PM, in the language |
+| `'words'` | The words as they are; `''` is a quote |
+
+- Everything that is not a letter from A to Z stands as it is written: `yyyy年M月d日` needs no quotes. `alc check` warns of letters that are none of these.
+- `language` is a language tag such as `en`, `ja` or `zh-Hant`. Left out, it is the component's.
+- `zone` is a time zone, as for `Time.at`; one Windows does not know gives `nil`. Left out, it is this computer's.
+- Without a pattern it gives the date as `Time.date` does, in the language given.
+- A pattern has at most 128 characters. One with seconds in it works the component out once a second.
 
 <a id="runtime-data-time-zones"></a>
 

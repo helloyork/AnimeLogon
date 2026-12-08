@@ -1,0 +1,376 @@
+#include "rigpaint.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+
+using namespace animelogon;
+
+namespace app::rigedit {
+namespace {
+
+// A difference smaller than this is none: numbers are rounded, and only the largest weights are kept.
+constexpr float kNothing = 0.02f;
+
+// The chains of a rig, in the order of their first bones; the bones of one are its id and a number.
+struct Chains {
+    std::vector<std::wstring> ids;
+    std::vector<int> of;  // by bone
+    explicit Chains(const rig::Rig &r) {
+        for (const rig::BoundBone &b : r.bones) {
+            const std::wstring id = b.id.substr(0, b.id.rfind(L'-'));
+            const auto at = std::find(ids.begin(), ids.end(), id);
+            of.push_back((int)(at - ids.begin()));
+            if (at == ids.end()) ids.push_back(id);
+        }
+    }
+    int Find(const std::wstring &id) const {
+        const auto at = std::find(ids.begin(), ids.end(), id);
+        return at == ids.end() ? -1 : (int)(at - ids.begin());
+    }
+    size_t size() const { return ids.size(); }
+};
+
+void AddTotals(const rig::Binding &b, const Chains &chains, double *out) {
+    for (int i = 0; i < rig::kWeights; ++i)
+        if (b.weight[i]) out[chains.of[b.bone[i]]] += (double)b.weight[i] / rig::kWholeWeight;
+}
+
+// Which bones of a chain a place follows that follows no other chain.
+class Alone {
+public:
+    Alone(const rig::Rig &r, const Chains &chains) : rig_(r), chains_(chains), made_(chains.size()) {}
+    // Adds `total` of chain `c` at vertex `v`, shared among its bones, to `row`.
+    void Share(int c, size_t v, double total, double *row) {
+        One &one = made_[c];
+        if (!one.made) Make(c, &one);
+        if (!one.rig.bindings.empty()) {
+            const rig::Binding &b = one.rig.bindings[v];
+            for (int i = 0; i < rig::kWeights; ++i)
+                if (b.weight[i]) row[one.bones[b.bone[i]]] += total * b.weight[i] / rig::kWholeWeight;
+            return;
+        }
+        // No bone of it touches the mesh: the nearest.
+        int best = one.bones.front();
+        double least = 1e300;
+        for (const int i : one.bones) {
+            const rig::BoundBone &b = rig_.bones[i];
+            const double off = std::hypot((b.headX + b.tailX) / 2.0 - rig_.mesh.vertices[v].x, (b.headY + b.tailY) / 2.0 - rig_.mesh.vertices[v].y);
+            if (off < least) least = off, best = i;
+        }
+        row[best] += total;
+    }
+
+private:
+    struct One {
+        bool made = false;
+        rig::Rig rig;
+        std::vector<int> bones;
+    };
+    void Make(int c, One *one) const {
+        one->made = true;
+        std::vector<rig::Bone> bones;
+        for (size_t i = 0; i < rig_.bones.size(); ++i) {
+            if (chains_.of[i] != c) continue;
+            const rig::BoundBone &b = rig_.bones[i];
+            const double w = rig_.mesh.width, h = rig_.mesh.height;
+            bones.push_back({b.id, (int)bones.size() - 1, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
+            one->bones.push_back((int)i);
+        }
+        if (!rig::Bind(rig_.mesh, bones, &one->rig, nullptr)) one->rig = {};
+    }
+    const rig::Rig &rig_;
+    const Chains &chains_;
+    std::vector<One> made_;
+};
+
+// A vertex with other totals: what a chain loses it loses in proportion, what it gains goes where its bones are.
+bool Put(rig::Rig *r, const Chains &chains, size_t v, const std::vector<double> &was, const std::vector<double> &now, Alone *alone) {
+    std::vector<double> row(r->bones.size(), 0);
+    const rig::Binding old = r->bindings[v];
+    for (int i = 0; i < rig::kWeights; ++i) {
+        if (!old.weight[i]) continue;
+        const int c = chains.of[old.bone[i]];
+        row[old.bone[i]] += (double)old.weight[i] / rig::kWholeWeight * std::min(1.0, now[c] / was[c]);
+    }
+    for (size_t c = 0; c < chains.size(); ++c)
+        if (now[c] > was[c] + 1e-6) alone->Share((int)c, v, now[c] - was[c], row.data());
+    std::array<std::pair<double, int>, rig::kWeights> most{};
+    double sum = 0;
+    for (int i = 0; i < rig::kWeights; ++i) {
+        const auto at = std::max_element(row.begin(), row.end());
+        if (*at <= 1e-4) break;
+        most[i] = {*at, (int)(at - row.begin())};
+        sum += *at;
+        *at = 0;
+    }
+    if (!(sum > 0)) return false;
+    rig::Binding b;
+    int left = rig::kWholeWeight;
+    for (int i = 0; i < rig::kWeights; ++i) {
+        const int w = std::min(left, (int)(most[i].first / sum * rig::kWholeWeight + 0.5));
+        if (!w) continue;
+        b.bone[i] = (uint8_t)most[i].second;
+        b.weight[i] = (uint16_t)w;
+        left -= w;
+    }
+    b.weight[0] = (uint16_t)(b.weight[0] + left);
+    if (b.bone == old.bone && b.weight == old.weight) return false;
+    r->bindings[v] = b;
+    return true;
+}
+
+// The triangle a place lies in, by squares of the box.
+class Finder {
+public:
+    explicit Finder(const rig::Mesh &m) : mesh_(m), cells_((size_t)kAcross * kAcross) {
+        for (size_t t = 0; t < m.triangles.size(); t += 3) {
+            int x0 = kAcross, y0 = kAcross, x1 = 0, y1 = 0;
+            for (int i = 0; i < 3; ++i) {
+                const rig::Vertex v = m.vertices[m.triangles[t + i]];
+                x0 = std::min(x0, Cell(v.x)), x1 = std::max(x1, Cell(v.x));
+                y0 = std::min(y0, Cell(v.y)), y1 = std::max(y1, Cell(v.y));
+            }
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) cells_[(size_t)y * kAcross + x].push_back((int)t);
+        }
+    }
+    // Its first index, or -1; `part`, what each corner has of the place.
+    int At(double x, double y, double *part) const {
+        if (x < 0 || y < 0 || x > rig::kUnits || y > rig::kUnits) return -1;
+        for (const int t : cells_[(size_t)Cell(y) * kAcross + Cell(x)]) {
+            double sum = 0;
+            bool in = true;
+            for (int i = 0; i < 3 && in; ++i) {
+                const rig::Vertex a = mesh_.vertices[mesh_.triangles[(size_t)t + (i + 1) % 3]], b = mesh_.vertices[mesh_.triangles[(size_t)t + (i + 2) % 3]];
+                part[i] = ((double)b.x - a.x) * (y - a.y) - ((double)b.y - a.y) * (x - a.x);
+                in = part[i] >= 0;
+                sum += part[i];
+            }
+            if (!in || !(sum > 0)) continue;
+            for (int i = 0; i < 3; ++i) part[i] /= sum;
+            return t;
+        }
+        return -1;
+    }
+
+private:
+    static constexpr int kAcross = 64;
+    static int Cell(double v) { return std::clamp((int)(v * kAcross / (rig::kUnits + 1)), 0, kAcross - 1); }
+    const rig::Mesh &mesh_;
+    std::vector<std::vector<int>> cells_;
+};
+
+int Nearest(const rig::Mesh &m, double x, double y, double *away) {
+    int best = -1;
+    *away = 1e300;
+    for (size_t v = 0; v < m.vertices.size(); ++v)
+        if (const double off = std::hypot(m.vertices[v].x - x, m.vertices[v].y - y); off < *away) *away = off, best = (int)v;
+    return best;
+}
+
+// What a stroke comes to: how much of each vertex each chain had and has, and which vertices it touched. Empty
+// where it can change nothing.
+struct Course {
+    std::vector<double> before, total;
+    std::vector<uint8_t> touched;
+};
+Course Follow(const rig::Rig &r, const Chains &chains, const Stroke &s) {
+    Course out;
+    const int c = chains.Find(s.chain);
+    if (c < 0 || !(s.radius > 0) || !(s.strength > 0)) return out;
+    std::vector<uint8_t> locked(chains.size(), 0);
+    for (const std::wstring &id : s.locked)
+        if (const int l = chains.Find(id); l >= 0) locked[l] = 1;
+    if (locked[c]) return out;
+    // The chain it hangs from, for what it alone held.
+    int parent = -1;
+    for (size_t i = 0; i < r.bones.size() && parent < 0; ++i)
+        if (chains.of[i] == c && r.bones[i].parent >= 0 && chains.of[r.bones[i].parent] != c) parent = chains.of[r.bones[i].parent];
+
+    const rig::Mesh &mesh = r.mesh;
+    const size_t n = mesh.vertices.size(), k = chains.size();
+    std::vector<std::vector<int>> beside(n);
+    for (size_t t = 0; t < mesh.triangles.size(); ++t) {
+        const int a = mesh.triangles[t], b = mesh.triangles[t % 3 == 2 ? t - 2 : t + 1];
+        beside[a].push_back(b), beside[b].push_back(a);
+    }
+    auto &[before, total, touched] = out;
+    total.assign(n * k, 0);
+    touched.assign(n, 0);
+    for (size_t v = 0; v < n; ++v) AddTotals(r.bindings[v], chains, &total[v * k]);
+    before = total;
+    const Finder finder(mesh);
+    const double radius = s.radius * rig::kUnits;
+    std::vector<int> seen(n, -1), reached;
+    for (size_t d = 0; d < s.dabs.size(); ++d) {
+        const double x = s.dabs[d].first * mesh.width, y = s.dabs[d].second * mesh.height;
+        const auto off = [&](int v) { return std::hypot(mesh.vertices[v].x - x, mesh.vertices[v].y - y); };
+        // From what is under its middle, as far as edges inside it lead: not the strand beside it.
+        reached.clear();
+        double part[3], away = 0;
+        if (const int t = finder.At(x, y, part); t >= 0) {
+            for (int i = 0; i < 3; ++i) reached.push_back(mesh.triangles[(size_t)t + i]);
+        } else if (const int v = Nearest(mesh, x, y, &away); v >= 0 && away < radius) {
+            reached.push_back(v);
+        }
+        for (const int v : reached) seen[v] = (int)d;
+        for (size_t i = 0; i < reached.size(); ++i)
+            for (const int to : beside[reached[i]])
+                if (seen[to] != (int)d && off(to) < radius) seen[to] = (int)d, reached.push_back(to);
+        std::vector<std::pair<int, double>> wishes;
+        for (const int v : reached) {
+            const double f = off(v) / radius;
+            if (f >= 1) continue;
+            const double amount = std::min(1.0, s.strength) * (1 - f * f) * (1 - f * f), now = total[(size_t)v * k + c];
+            double wish = now + (s.kind == rig::BrushKind::Raise ? amount : -amount);
+            if (s.kind == rig::BrushKind::Smooth) {
+                double sum = 0;
+                for (const int to : beside[v]) sum += total[(size_t)to * k + c];
+                wish = beside[v].empty() ? now : now + (sum / (double)beside[v].size() - now) * amount;
+            }
+            wishes.emplace_back(v, wish);
+        }
+        for (const auto &[v, wish] : wishes) {
+            double *row = &total[(size_t)v * k], open = 1, others = 0;
+            for (size_t o = 0; o < k; ++o) {
+                if (locked[o]) open -= row[o];
+                else if ((int)o != c) others += row[o];
+            }
+            const double now = std::clamp(wish, 0.0, std::max(0.0, open)), rest = open - now;
+            if (others > 1e-9) {
+                for (size_t o = 0; o < k; ++o)
+                    if (!locked[o] && (int)o != c) row[o] *= rest / others;
+            } else if (rest > 1e-9) {
+                if (parent < 0 || locked[parent]) continue;
+                row[parent] = rest;
+            }
+            row[c] = now;
+            touched[v] = 1;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+Stroke StrokeOf(const json::Value &v) {
+    Stroke s;
+    const std::wstring kind = v[L"kind"].Str();
+    s.kind = kind == L"lower" ? rig::BrushKind::Lower : kind == L"smooth" ? rig::BrushKind::Smooth : rig::BrushKind::Raise;
+    s.chain = v[L"chain"].Str();
+    s.radius = std::clamp(v[L"radius"].Num(0.05), 0.002, 0.5);
+    s.strength = std::clamp(v[L"strength"].Num(0.25), 0.0, 1.0);
+    for (const json::Value &p : v[L"points"].Items())
+        if (p.size() == 2 && s.dabs.size() < 2000) s.dabs.emplace_back(std::clamp(p[(size_t)0].Num(), -1.0, 2.0), std::clamp(p[(size_t)1].Num(), -1.0, 2.0));
+    for (const json::Value &c : v[L"locked"].Items()) s.locked.push_back(c.Str());
+    return s;
+}
+
+size_t Paint(rig::Rig *r, const Stroke &s) {
+    const Chains chains(*r);
+    const Course course = Follow(*r, chains, s);
+    const size_t k = chains.size();
+    Alone alone(*r, chains);
+    std::vector<double> was(k), now(k);
+    size_t changed = 0;
+    for (size_t v = 0; v < course.touched.size(); ++v) {
+        if (!course.touched[v]) continue;
+        std::copy_n(&course.before[v * k], k, was.begin());
+        std::copy_n(&course.total[v * k], k, now.begin());
+        changed += Put(r, chains, v, was, now, &alone);
+    }
+    if (changed) rig::SortTriangles(r);
+    return changed;
+}
+
+std::vector<double> TotalsOf(const rig::Rig &r, const std::wstring &chain, const Stroke *stroke) {
+    const Chains chains(r);
+    const int c = chains.Find(chain);
+    std::vector<double> row(chains.size()), out(r.bindings.size(), 0);
+    if (c < 0) return out;
+    if (const Course course = stroke ? Follow(r, chains, *stroke) : Course{}; !course.total.empty()) {
+        for (size_t v = 0; v < out.size(); ++v) out[v] = course.total[v * chains.size() + c];
+        return out;
+    }
+    for (size_t v = 0; v < out.size(); ++v) {
+        std::fill(row.begin(), row.end(), 0.0);
+        AddTotals(r.bindings[v], chains, row.data());
+        out[v] = row[c];
+    }
+    return out;
+}
+
+Painted PaintedOf(const rig::Rig &r) {
+    Painted out;
+    std::vector<rig::Bone> bones;
+    const double w = r.mesh.width, h = r.mesh.height;
+    for (const rig::BoundBone &b : r.bones) bones.push_back({b.id, b.parent, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
+    rig::Rig plain;
+    if (!rig::Bind(r.mesh, bones, &plain, nullptr)) return out;
+    const Chains chains(r);
+    const size_t k = chains.size();
+    std::vector<float> more(r.bindings.size() * k, 0);
+    std::vector<double> is(k), itself(k);
+    bool any = false;
+    for (size_t v = 0; v < r.bindings.size(); ++v) {
+        std::fill(is.begin(), is.end(), 0.0);
+        std::fill(itself.begin(), itself.end(), 0.0);
+        AddTotals(r.bindings[v], chains, is.data());
+        AddTotals(plain.bindings[v], chains, itself.data());
+        for (size_t c = 0; c < k; ++c) {
+            const float d = (float)(is[c] - itself[c]);
+            if (std::abs(d) < kNothing) continue;
+            more[v * k + c] = d;
+            any = true;
+        }
+    }
+    if (any) out = {r.mesh, chains.ids, std::move(more)};
+    return out;
+}
+
+void Carry(const Painted &p, const std::vector<std::pair<std::wstring, std::wstring>> &ids, rig::Rig *r) {
+    if (p.more.empty()) return;
+    const Chains chains(*r);
+    const size_t from = p.chains.size(), k = chains.size();
+    std::vector<int> to(from, -1);
+    for (size_t i = 0; i < from; ++i)
+        for (const auto &[was, is] : ids)
+            if (was == p.chains[i]) to[i] = chains.Find(is);
+    const Finder finder(p.mesh);
+    Alone alone(*r, chains);
+    std::vector<double> was(k), now(k);
+    bool any = false;
+    for (size_t v = 0; v < r->bindings.size(); ++v) {
+        // Where it was on the mesh there was; the box may have another shape.
+        const double x = (double)r->mesh.vertices[v].x * p.mesh.width / r->mesh.width, y = (double)r->mesh.vertices[v].y * p.mesh.height / r->mesh.height;
+        double part[3]{1, 0, 0}, away = 0;
+        int corner[3]{};
+        if (const int t = finder.At(x, y, part); t >= 0) {
+            for (int i = 0; i < 3; ++i) corner[i] = p.mesh.triangles[(size_t)t + i];
+        } else {
+            corner[0] = corner[1] = corner[2] = Nearest(p.mesh, x, y, &away);
+            if (corner[0] < 0 || away > 0.03 * rig::kUnits) continue;
+            part[0] = 1, part[1] = part[2] = 0;
+        }
+        std::fill(was.begin(), was.end(), 0.0);
+        AddTotals(r->bindings[v], chains, was.data());
+        now = was;
+        bool differs = false;
+        for (size_t c = 0; c < from; ++c) {
+            double d = 0;
+            for (int i = 0; i < 3; ++i) d += part[i] * p.more[(size_t)corner[i] * from + c];
+            if (to[c] < 0 || std::abs(d) < kNothing / 2) continue;
+            now[to[c]] = std::max(0.0, now[to[c]] + d);
+            differs = true;
+        }
+        const double sum = std::accumulate(now.begin(), now.end(), 0.0);
+        if (!differs || sum < 1e-3) continue;
+        for (double &t : now) t /= sum;
+        any |= Put(r, chains, v, was, now, &alone);
+    }
+    if (any) rig::SortTriangles(r);
+}
+
+}  // namespace app::rigedit

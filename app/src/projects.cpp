@@ -445,6 +445,24 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
     return Set(all, made, why);
 }
 
+bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
+                    std::vector<std::wstring> *made, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
+    Take(library);
+    file->clear();
+    if (rig.rig) {
+        std::vector<uint8_t> bytes = rig::Write(*rig.rig);
+        const int size = (int)bytes.size();
+        *file = open_->folder->Put({scenedraft::Format::Rig, size, 1, std::move(bytes)});
+        if (file->empty()) return Refuse("project.refused.disk", why);
+    }
+    const sceneedit::Result r = sceneedit::Bend(*open_->now.animation, layer, *file, rig);
+    if (!again || !r) return Set(r, made, why);
+    open_->now.animation = r.moment;
+    return true;
+}
+
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                        std::vector<std::wstring> *made, std::wstring *why) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
@@ -470,6 +488,18 @@ void Projects::Write(json::Writer &w) const {
     if (open_->now.animation) {
         w.BeginObject();
         sceneedit::Write(w, *open_->now.animation, [this](const std::wstring &name, int *width, int *height) { return open_->folder->SizeOf(name, width, height); });
+        const sceneedit::Moment &scene = *open_->now.animation;
+        w.Key(L"rigs").BeginObject();
+        for (const auto &[id, name] : scene.scene.pixels) {
+            int size = 0, rows = 0;
+            if (!open_->folder->SizeOf(name, &size, &rows) || rows != 1) continue;
+            const scenedraft::PixelsRef file = open_->folder->Get(name);
+            rig::Rig r;
+            if (!file || file->format != scenedraft::Format::Rig || !rig::Read(file->bytes.data(), file->bytes.size(), &r, nullptr)) continue;
+            w.Key(id);
+            rigedit::Write(w, r, id, scene.names);
+        }
+        w.EndObject();
         w.EndObject();
     } else {
         w.Null();

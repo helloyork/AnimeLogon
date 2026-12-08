@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "animelogon/files.h"
+#include "animelogon/hanforms.h"
 #include "animelogon/log.h"
 #include "animelogon/skinview.h"
 #include "skinparts.h"
@@ -570,6 +571,39 @@ private:
             if (c->box && c->box->tag == L"img") Reach(item, *c);
         }
         if (item.paragraph) PlaceInline(item);
+        Enclose(item);
+    }
+
+    // Widens the plates of `item` that enclose what it holds (skin::Box::encloses) to take in what stands out
+    // beside it, such as a hung AM/PM. Nothing else moves.
+    void Enclose(Item &item) {
+        auto encloses = [](const std::unique_ptr<Item> &c) { return c->box && c->box->encloses; };
+        if (std::none_of(item.children.begin(), item.children.end(), encloses)) return;
+        float left = item.rect.left, right = item.rect.right;
+        for (const auto &c : item.children)
+            if (!encloses(c)) Extent(*c, D2D1::IdentityMatrix(), &left, &right);
+        for (auto &c : item.children) {
+            if (!encloses(c)) continue;
+            Widen(*c, item.rect.left - left, right - item.rect.right);
+            for (auto &picture : c->children) Widen(*picture, item.rect.left - left, right - item.rect.right);
+        }
+    }
+    static void Widen(Item &item, float left, float right) { item.rect.left -= std::ceil(left), item.rect.right += std::ceil(right); }
+
+    // How far `item` and what it holds reach to the left and the right, through their transforms.
+    void Extent(const Item &item, const D2D1_MATRIX_3X2_F &outer, float *left, float *right) const {
+        if (item.dropped || (item.box && item.box->style.display == css::Display::None)) return;
+        const D2D1_MATRIX_3X2_F through = item.box ? BoxTransform(item.rect, item.box->style, u_) * outer : outer;
+        const D2D1::Matrix3x2F &world = *D2D1::Matrix3x2F::ReinterpretBaseType(&through);
+        for (const D2D1_POINT_2F corner : {D2D1::Point2F(item.rect.left, item.rect.top), D2D1::Point2F(item.rect.right, item.rect.top),
+                                           D2D1::Point2F(item.rect.left, item.rect.bottom), D2D1::Point2F(item.rect.right, item.rect.bottom)}) {
+            const D2D1_POINT_2F at = world.TransformPoint(corner);
+            *left = std::min(*left, at.x), *right = std::max(*right, at.x);
+        }
+        if (item.box && item.box->style.overflowX != css::Overflow::Visible) return;
+        for (const auto &c : item.children) Extent(*c, world, left, right);
+        for (const auto &a : item.atoms) Extent(*a, world, left, right);
+        for (const Item::Floating &f : item.floating) Extent(*f.item, world, left, right);
     }
 
     // A picture laid out to the inside of the border of the box that holds it ends where that edge is
@@ -2988,7 +3022,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
     for (int pass = 0; pass < 3; ++pass) {
-        layout = std::make_unique<Layout>(write_.Get(), font, format_.locale, han_, u, natural);
+        // A component's own language, where it has one, or the clock's.
+        const std::wstring &language = skin_.language.empty() ? format_.locale : skin_.language;
+        layout = std::make_unique<Layout>(write_.Get(), font, language, skin_.language.empty() ? han_ : han::FormsFor(language), u, natural);
         laid = layout->Run(root, w - 2.0f * margin);
         if (!laid) return false;
         // A panel that holds a spectrum may be as wide as the display, as format 1's spectra may;

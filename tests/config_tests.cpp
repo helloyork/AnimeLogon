@@ -41,6 +41,7 @@
 #include "exporter.h"
 #include "format1_builtins.h"
 #include "h264_fixture.h"
+#include "junction.h"
 #include "sceneimport.h"
 #include "scratch.h"
 #include "staging.h"
@@ -101,31 +102,6 @@ size_t CountEntries(const std::wstring &dir) {
     } while (FindNextFileW(f, &fd));
     FindClose(f);
     return n;
-}
-
-// A junction at `link` pointing at the directory `target`. Unprivileged accounts may make these.
-bool MakeJunction(const std::wstring &link, const std::wstring &target) {
-    if (!CreateDirectoryW(link.c_str(), nullptr)) return false;
-    HANDLE h = CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    const std::wstring sub = L"\\??\\" + target;
-    const std::wstring print = target;
-    std::vector<uint8_t> buf(8 + 8 + (sub.size() + 1 + print.size() + 1) * 2);
-    auto put16 = [&](size_t at, size_t v) { buf[at] = (uint8_t)v, buf[at + 1] = (uint8_t)(v >> 8); };
-    const DWORD tag = IO_REPARSE_TAG_MOUNT_POINT;
-    std::memcpy(buf.data(), &tag, 4);
-    put16(4, buf.size() - 8);
-    put16(8, 0);
-    put16(10, sub.size() * 2);
-    put16(12, (sub.size() + 1) * 2);
-    put16(14, print.size() * 2);
-    std::memcpy(buf.data() + 16, sub.c_str(), (sub.size() + 1) * 2);
-    std::memcpy(buf.data() + 16 + (sub.size() + 1) * 2, print.c_str(), (print.size() + 1) * 2);
-    DWORD got = 0;
-    const bool ok = DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, buf.data(), (DWORD)buf.size(), nullptr, 0, &got, nullptr);
-    CloseHandle(h);
-    return ok;
 }
 
 using scratch::PlainTarget;
@@ -1704,10 +1680,19 @@ TEST(ImportFormat2Component) {
     // line of its own, as the developer tools print it, for the component's author.
     const std::wstring wrong = scratch + L"\\wrong";
     paths::CreateDirectories(wrong);
-    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement/>\n"));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement>\n"));
+    const staging::Result newer = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<div align=\"nosuchvalue\">a</div>\n"));
     const staging::Result misread = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
     const std::wstring said = i18n::Tr("component.error.markup") + L"\n";
-    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"nosuchelement") != std::wstring::npos);
+    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"align") != std::wstring::npos);
+    // What this version does not know may come with a later one: the sentence says so, the detail after it.
+    const std::wstring later = i18n::Tr("component.error.newer") + L"\n";
+    CHECK(!newer.ok && newer.error.compare(0, later.size(), later) == 0 && newer.error.find(L"nosuchelement") != std::wstring::npos);
+    const std::wstring old = wrong + L"\\old.xml";
+    WriteAll(old, std::string("<component format=\"1\" name=\"x\"><panel><line><text value=\"a\" sparkle=\"1\"/></line></panel></component>"));
+    const staging::Result first = staging::Component(old, ImportDir(scratch));
+    CHECK(!first.ok && first.error.compare(0, later.size(), later) == 0);
     items.push_back(ManifestFor(alcText));
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;

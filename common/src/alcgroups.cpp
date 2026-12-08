@@ -240,6 +240,9 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
         Give(&top, L"background", L"linear-gradient(to bottom, " + Faded(L"#FFFFFF", sheen) + L", transparent 55%)");
         out.sheen.push_back(Made(L"::sheen", std::move(top)));
     }
+    if (v.Text(L"around") == L"content")
+        for (auto *boxes : {&out.behind, &out.sheen})
+            for (skin::Box &b : *boxes) b.encloses = true;
     return out;
 }
 

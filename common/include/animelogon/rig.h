@@ -190,6 +190,9 @@ inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
     return {(float)v.x / (float)mesh.width, (float)v.y / (float)mesh.height};
 }
 
+// Where a place at rest, in units, is that one bone alone holds: its joints, say.
+Place Moved(const Mesh &mesh, const BoneMotion &motion, double x, double y);
+
 // --- The fringe ---
 
 // The mesh ends where its picture does, and between two strands close together, where it leaves the one for
