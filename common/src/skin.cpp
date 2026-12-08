@@ -444,14 +444,14 @@ public:
                     // As theme.xml says it: a later format is one this version cannot read yet.
                     double n = 0;
                     const bool newer = ParseNumber(value, &n) && n > 1 && n == std::floor(n);
-                    return Fail(root, newer ? L"format " + value + L" needs a newer AnimeLogon" : L"unsupported format " + value);
+                    return newer ? FailUnknown(root, L"format " + value + L" needs a newer AnimeLogon") : Fail(root, L"unsupported format " + value);
                 }
             } else if (name == L"name" || name == L"author") {
                 if (!IsLabel(value) && !(name == L"author" && value.empty()))
                     return Fail(root, L"a bad " + name);
                 (name == L"name" ? skin_->name : skin_->author) = value;
             } else {
-                return Fail(root, L"unknown attribute " + name);
+                return FailUnknown(root, L"unknown attribute " + name);
             }
         }
         if (!root.Find(L"format") || skin_->name.empty()) return Fail(root, L"<" + root.name + L"> needs format and name");
@@ -466,7 +466,7 @@ public:
                 if (++panels > kMaxPanels) return Fail(e, L"too many panels");
                 if (!Panel(e)) return false;
             } else {
-                return Fail(e, L"unknown element <" + e.name + L">");
+                return FailUnknown(e, L"unknown element <" + e.name + L">");
             }
         }
         if (!panels) return Fail(root, L"a skin needs a <panel>");
@@ -474,11 +474,16 @@ public:
     }
 
     const std::wstring &error() const { return error_; }
+    bool unknown() const { return unknown_; }
 
 private:
     bool Fail(const xml::Element &e, const std::wstring &what) {
         if (error_.empty()) error_ = Format(L"line %d: %s", e.line, what.c_str());
         return false;
+    }
+    bool FailUnknown(const xml::Element &e, const std::wstring &what) {
+        if (error_.empty()) unknown_ = true;
+        return Fail(e, what);
     }
 
     bool Settings(const xml::Element &list) {
@@ -493,7 +498,7 @@ private:
             else if (e.name == L"font") s.kind = SettingKind::Font;
             else if (e.name == L"date") s.kind = SettingKind::Date;
             else if (e.name == L"colors") s.kind = SettingKind::Colors;
-            else return Fail(e, L"unknown setting <" + e.name + L">");
+            else return FailUnknown(e, L"unknown setting <" + e.name + L">");
             const std::wstring *on = nullptr, *off = nullptr, *min = nullptr, *max = nullptr, *step = nullptr;
             bool hasDefault = false;
             for (const auto &[name, value] : e.attributes) {
@@ -506,7 +511,7 @@ private:
                 else if (name == L"min" && s.kind == SettingKind::Number) min = &value;
                 else if (name == L"max" && s.kind == SettingKind::Number) max = &value;
                 else if (name == L"step" && s.kind == SettingKind::Number) step = &value;
-                else return Fail(e, L"unknown attribute " + name);
+                else return FailUnknown(e, L"unknown attribute " + name);
             }
             if (!IsSettingId(s.id)) return Fail(e, L"a bad setting id");
             // settings.ini keeps a theme's edits to one of its components under
@@ -546,7 +551,7 @@ private:
             const AttributeSpec *spec = nullptr;
             for (const AttributeSpec &s : specs)
                 if (name == s.name) spec = &s;
-            if (!spec) return Fail(e, L"unknown attribute " + name + L" on <" + e.name + L">");
+            if (!spec) return FailUnknown(e, L"unknown attribute " + name + L" on <" + e.name + L">");
             if (!value.empty() && value[0] == L'$' && spec->type != Type::Label) {
                 const Setting *setting = skin_->Find(value.substr(1));
                 if (!setting) return Fail(e, L"no setting " + value);
@@ -583,7 +588,7 @@ private:
                     return Fail(e, L"too many <" + e.name + L">");
                 if (e.name == L"shadow" ? !Attributes(e, kShadow) : !Attributes(e, kBackdrop)) return false;
             } else {
-                return Fail(e, L"unknown element <" + e.name + L">");
+                return FailUnknown(e, L"unknown element <" + e.name + L">");
             }
         }
         if (!lines) return Fail(panel, L"a panel needs a <line>");
@@ -592,6 +597,7 @@ private:
 
     Skin *skin_;
     std::wstring error_;
+    bool unknown_ = false;
 };
 
 // Reads attributes once their settings are applied.
@@ -2254,6 +2260,18 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
         mode.detail = L"整个组件与下方画面混合的方式。叠加、柔光、滤色适合浅色文字，正片叠底适合深色文字，差值使文字与画面反色。";
         mode.options = {{L"normal", L"正常"}, {L"overlay", L"叠加"}, {L"soft-light", L"柔光（混合）"}, {L"screen", L"滤色"}, {L"multiply", L"正片叠底"}, {L"difference", L"差值"}};
         out.push_back(mode);
+    } else if (preset == L"datetime") {
+        PresetField format;
+        format.id = L"format", format.label = L"日期格式", format.fallback = L"auto", format.control = Control::Choice;
+        format.options = {{L"auto", L"跟随时钟设置"}, {L"MM.dd", L"12.07"}, {L"M/d", L"12/7"}, {L"yyyy.MM.dd", L"2026.12.07"}, {L"EEEE", L"星期"}, {L"MMMM", L"月份"}, {L"custom", L"自定义"}};
+        PresetField pattern;
+        pattern.id = L"pattern", pattern.label = L"自定义格式", pattern.fallback = L"MM.dd EEE", pattern.control = Control::Text;
+        pattern.detail = L"yyyy 年，MM 月，MMMM 月份名称，dd 日，EEEE 星期；单引号中的文字原样显示。";
+        pattern.parent = L"format", pattern.option = L"custom";
+        PresetField language;
+        language.id = L"language", language.label = L"语言", language.fallback = L"auto", language.control = Control::Choice;
+        language.options = {{L"auto", L"跟随时钟设置"}, {L"en", L"English"}, {L"zh-Hans", L"简体中文"}, {L"zh-Hant", L"繁體中文"}, {L"ja", L"日本語"}};
+        out.insert(out.end(), {format, pattern, language});
     }
     return out;
 }
@@ -2370,12 +2388,13 @@ void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std
     g_stores = std::move(source);
 }
 
-bool Parse(std::string_view utf8, Skin *skin, std::wstring *error) {
+bool Parse(std::string_view utf8, Skin *skin, std::wstring *error, bool *unknown) {
     Skin parsed;
     if (!xml::Parse(utf8, &parsed.document, error)) return false;
     Checker checker(&parsed);
     if (!checker.Run()) {
         if (error) *error = checker.error();
+        if (unknown) *unknown = checker.unknown();
         return false;
     }
     *skin = std::move(parsed);

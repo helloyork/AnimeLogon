@@ -41,6 +41,17 @@ int Weekday(int y, int m, int d) {
     return sunday0 == 0 ? 7 : sunday0;
 }
 
+// The locale whose standard formats a language's dates take: the clock's own for the four AnimeLogon speaks.
+std::wstring StandardLocale(const std::wstring &language) {
+    std::wstring tag = language;
+    for (wchar_t &c : tag) c = (wchar_t)towlower(c);
+    if (tag == L"en") return L"en-US";
+    if (tag == L"ja") return L"ja-JP";
+    if (tag == L"zh" || tag == L"zh-hans") return L"zh-CN";
+    if (tag == L"zh-hant") return L"zh-TW";
+    return language;
+}
+
 // `instant` is the moment the clock's time is (zones::MomentOf).
 Value TimeTable(const Moment &m, uint64_t instant) {
     const SYSTEMTIME &t = m.local;
@@ -55,7 +66,7 @@ Value TimeTable(const Moment &m, uint64_t instant) {
     auto words = [&](const wchar_t *name) { return Words(FillText(name, m.format, m.style, t)); };
     Put(time, L"text", words(L"{time}"));
     Put(time, L"ampm", words(L"{ampm}"));
-    Put(time, L"date", words(L"{date}"));
+    Put(time, L"date", m.date.empty() ? words(L"{date}") : Words(timeformat::Format(m.date, m.format.locale, t)));
     Put(time, L"long", words(L"{date.long}"));
     Put(time, L"dayname", words(L"{weekday}"));
     Put(time, L"monthname", words(L"{month}"));
@@ -442,17 +453,19 @@ public:
         zoned_.emplace(zone.string(), v);
         return v;
     }
-    // Time.format(pattern, language, zone): without a pattern the date as the clock settings write it, without
+    // Time.format(pattern, language, zone): without a pattern the date as Time.date is written, without
     // a language in the clock's, without a zone here. Nil for a zone Windows does not know, and where the clock
     // settings show no date.
     Value TimeFormat(const Value &pattern, const Value &language, const Value &zone) const override {
         auto given = [](const Value &v) { return v.type() == Value::Type::String ? v.string() : std::wstring(); };
         SYSTEMTIME t = moment_.local;
         if (!zone.nil() && (zone.type() != Value::Type::String || !zones::TimeIn(zone.string(), instant_, &t, nullptr))) return {};
-        const std::wstring tongue = given(language).substr(0, LOCALE_NAME_MAX_LENGTH - 1), words = given(pattern);
+        const std::wstring tongue = given(language).substr(0, LOCALE_NAME_MAX_LENGTH - 1), words = given(pattern).empty() ? moment_.date : given(pattern);
         if (!words.empty()) return Words(timeformat::Format(words, tongue.empty() ? moment_.format.locale : tongue, t));
         return Words(FillText(L"{date}", FormatFor(moment_.format, StandardLocale(tongue)), moment_.style, t));
     }
+    // Whether Time.date changes with the seconds: a date pattern of the component's own that writes them.
+    bool DateHasSeconds() const { return timeformat::HasSeconds(moment_.date); }
     // Whether `t` is a table Time.at gave in this evaluation.
     bool Zoned(const expr::Table *t) const {
         for (const auto &[name, v] : zoned_)
@@ -467,17 +480,6 @@ public:
     }
 
 private:
-    // The locale whose standard formats a language's dates take: the clock's own for the four AnimeLogon speaks.
-    static std::wstring StandardLocale(const std::wstring &language) {
-        std::wstring tag = language;
-        for (wchar_t &c : tag) c = (wchar_t)towlower(c);
-        if (tag == L"en") return L"en-US";
-        if (tag == L"ja") return L"ja-JP";
-        if (tag == L"zh" || tag == L"zh-hans") return L"zh-CN";
-        if (tag == L"zh-hant") return L"zh-TW";
-        return language;
-    }
-
     // The zones one evaluation may ask the time in; past them Time.at gives nil.
     static constexpr size_t kMaxZones = 64;
 
@@ -531,7 +533,7 @@ private:
         Reads &r = read_;
         if (root == L"Time") {
             // The rest of Time changes with the minute, which always evaluates it again.
-            if (whole || field == L"second") r.seconds = true;
+            if (whole || field == L"second" || (field == L"date" && rootsOf_.DateHasSeconds())) r.seconds = true;
         } else if (root == L"Battery" || root == L"Power") {
             r.battery = true;
         } else if (root == L"Media") {
@@ -1879,6 +1881,11 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
         } else if (g.preset == Preset::Blend) {
             for (const auto &[name, value] : made.attributes)
                 if (name == L"mode" && value != L"normal") made.css.push_back({L"mix-blend-mode", value, 0, false});
+        } else if (g.preset == Preset::DateTime) {
+            std::wstring format, pattern;
+            for (const auto &[name, value] : made.attributes) (name == L"format" ? format : name == L"pattern" ? pattern : language_) = value;
+            date_ = format == L"custom" ? pattern : format == L"auto" ? L"" : format;
+            if (language_ == L"auto") language_.clear();
         } else if (g.preset == Preset::Backdrop && on) {
             made.backdrop = std::make_shared<const BackdropBoxes>(MakeBackdrop(made.attributes, g.filled));
         }
@@ -1893,6 +1900,7 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     // The entries of its sources this placement reads, for sources fetched once per setting.
     views_ = SourceKeys(component_->sources, settings_);
     reads_ = ReadsOf(*component_);
+    if (timeformat::HasSeconds(date_)) reads_.seconds = true;
     ids_ = NumberElements(component_->markup);
     const std::vector<const Node *> panels = PanelNodes(component_->markup);
     for (size_t i = 0; i < panels.size(); ++i) placements_.index.emplace(panels[i], i);
@@ -1906,11 +1914,24 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     }
 }
 
-skin::Resolved Instance::Render(const Moment &moment, Reads *read) const {
+const Moment &Instance::Own(const Moment &moment, Moment *own) const {
+    if (date_.empty() && language_.empty()) return moment;
+    *own = moment;
+    own->date = date_;
+    // Another language's words and dates, the time still as the clock settings write it, 12- or 24-hour.
+    own->format = FormatFor(moment.format, StandardLocale(language_));
+    own->format.shortTime = moment.format.shortTime;
+    return *own;
+}
+
+skin::Resolved Instance::Render(const Moment &given, Reads *read) const {
+    Moment own;
+    const Moment &moment = Own(given, &own);
     const Roots roots(moment, *component_, settings_, views_);
-    if (!read) return Renderer(*component_, ids_, placements_, moment).Run(roots);
     Tracker tracker(roots);
-    skin::Resolved out = Renderer(*component_, ids_, placements_, moment, nullptr, &tracker).Run(roots);
+    skin::Resolved out = Renderer(*component_, ids_, placements_, moment, nullptr, read ? &tracker : nullptr).Run(roots);
+    if (!language_.empty()) out.language = moment.format.locale;
+    if (!read) return out;
     // What it read of the clock and the data; the rest as its source says.
     const Reads &seen = tracker.read();
     Reads r = reads_;
@@ -1933,7 +1954,9 @@ skin::Resolved Instance::Render(const Moment &moment, Reads *read) const {
     return out;
 }
 
-std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {
+std::map<std::wstring, std::wstring> Instance::Authored(const Moment &given) const {
+    Moment own;
+    const Moment &moment = Own(given, &own);
     const Roots roots(moment, *component_, settings_, views_);
     std::map<std::wstring, std::wstring> out;
     Renderer(*component_, ids_, placements_, moment, &out).Run(roots);

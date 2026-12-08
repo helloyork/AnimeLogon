@@ -391,6 +391,7 @@ const Style &InitialStyle();
 struct Error {
     int line = 0;
     std::wstring message;
+    bool unknown = false;  // a property this version does not know, rather than one it refuses for a reason
 };
 
 // One declaration: a property (a longhand, a shorthand or a custom --name) and its value, as the
@@ -440,7 +441,7 @@ bool ParseSheet(std::wstring_view text, int firstLine, Sheet *out, Error *error)
 bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration> *out, Error *error,
                        const std::set<std::wstring> *pictures = nullptr);
 // Whether `name` is a property this module takes (longhand, shorthand or --custom), and why not.
-bool IsProperty(std::wstring_view name, std::wstring *why = nullptr);
+bool IsProperty(std::wstring_view name, std::wstring *why = nullptr, bool *unknown = nullptr);
 // Whether `value` is one `property` takes (a value holding var() is taken: it is read once
 // computed). `why` says what is wrong. Read as the markup is read at import, so a url() whose
 // address is one expression of a style="..." template, url(kPlaceholder), is taken: what it names

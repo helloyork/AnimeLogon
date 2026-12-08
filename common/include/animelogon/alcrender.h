@@ -69,6 +69,7 @@ struct Moment {
     const data::Snapshot *data = nullptr;  // the battery and what is playing; null: neither
     ClockStyle style;                      // what the clock says
     RegionalFormat format;                 // in the style's language already (FormatFor)
+    std::wstring date;                     // a pattern (timeformat.h) Time.date is written by; empty for the style's date. Instance sets it, for a <datetime/>
     bool locked = false;                   // session.state
     std::wstring user;                     // session.user, while locked
     // The placement's own state on the screen: its page (component.page), the elements the pointer
@@ -247,8 +248,13 @@ public:
     };
 
 private:
+    // `moment` with the date's format and the language this placement has of its own (<datetime/>); `moment`
+    // itself where it has none, `own` the room for one otherwise.
+    const Moment &Own(const Moment &moment, Moment *own) const;
+
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
+    std::wstring date_, language_;  // the pattern and the language of its <datetime/>; empty for the clock settings'
     expr::Value settings_;  // a table, as SettingsTable makes it
     std::vector<std::wstring> pictures_;
     bool unchosen_ = false;

@@ -322,7 +322,13 @@ public:
             for (size_t k = begin; k < end; ++k)
                 if (t_[k].type == Type::Placeholder) d.hasPlaceholder = true;
             std::wstring why;
-            if (!IsProperty(d.property, &why)) return Fail(d.line, why);
+            bool unknown = false;
+            if (!IsProperty(d.property, &why, &unknown)) {
+                const bool first = error_ && error_->message.empty();
+                Fail(d.line, why);
+                if (first) error_->unknown = unknown;
+                return false;
+            }
             if (d.property.rfind(L"--", 0) != 0) {
                 std::wstring lower = d.property;
                 for (wchar_t &c : lower) c = (wchar_t)std::towlower(c);
@@ -669,7 +675,7 @@ bool ParseDeclarations(std::wstring_view text, int line, std::vector<Declaration
     return ok;
 }
 
-bool IsProperty(std::wstring_view name, std::wstring *why) {
+bool IsProperty(std::wstring_view name, std::wstring *why, bool *unknown) {
     if (name.size() > 2 && name[0] == L'-' && name[1] == L'-') {
         for (size_t i = 2; i < name.size(); ++i) {
             const wchar_t c = name[i];
@@ -681,10 +687,9 @@ bool IsProperty(std::wstring_view name, std::wstring *why) {
         return true;
     }
     if (detail::FindProperty(name)) return true;
-    if (why) {
-        const wchar_t *reason = detail::Unsupported(name);
-        *why = reason ? std::wstring(reason) : std::wstring(name) + L" is not a property AnimeLogon takes";
-    }
+    const wchar_t *reason = detail::Unsupported(name);
+    if (why) *why = reason ? std::wstring(reason) : std::wstring(name) + L" is not a property AnimeLogon takes";
+    if (unknown) *unknown = !reason;
     return false;
 }
 

@@ -52,6 +52,7 @@ const wchar_t *PresetName(Preset preset) {
         case Preset::TextEffects: return L"texteffects";
         case Preset::TextStyle: return L"textstyle";
         case Preset::Blend: return L"blend";
+        case Preset::DateTime: return L"datetime";
         default: return L"";
     }
 }
@@ -63,7 +64,7 @@ bool ForAnyElement(const std::wstring &tag) {
 }
 
 bool IsReadyMade(const std::wstring &tag) {
-    for (const Preset p : {Preset::Animation, Preset::Shadow, Preset::Reflection, Preset::Blend})
+    for (const Preset p : {Preset::Animation, Preset::Shadow, Preset::Reflection, Preset::Blend, Preset::DateTime})
         if (tag == PresetName(p)) return true;
     return ForAnyElement(tag);
 }
@@ -2086,6 +2087,14 @@ private:
         return false;
     }
 
+    // Fail, for something this version does not know (ParseFailure::unknown).
+    bool FailUnknown(size_t at, const std::wstring &message) {
+        const bool first = message_.empty();
+        Fail(at, message);
+        if (first) failure_.unknown = true;
+        return false;
+    }
+
     // The column of `at` on its line, from 1, in the UTF-16 code units the text is held in. An import
     // puts whole lines in place, so the column is the same in the file the line came from.
     int ColumnAt(size_t at) const {
@@ -2219,8 +2228,10 @@ private:
         }
         expr::Expression e;
         std::wstring error;
-        if (!expr::Compile(source, mode, &e, &error)) {
-            Fail(at, L"{" + source + L"}: " + error);
+        bool unknown = false;
+        if (!expr::Compile(source, mode, &e, &error, &unknown)) {
+            const std::wstring what = L"{" + source + L"}: " + error;
+            unknown ? FailUnknown(at, what) : Fail(at, what);
             return -1;
         }
         out_->expressions.push_back(std::move(e));
@@ -2476,7 +2487,7 @@ private:
                         std::initializer_list<const wchar_t *> references = {}) {
         for (const auto &a : e.attributes) {
             if (std::none_of(names.begin(), names.end(), [&](const wchar_t *n) { return a.first == n; }))
-                return Fail(starts_[e.line - 1], L"<" + e.name + L"> has no attribute " + a.first);
+                return FailUnknown(starts_[e.line - 1], L"<" + e.name + L"> has no attribute " + a.first);
             if (!a.second.empty() && a.second[0] == kReference &&
                 std::none_of(references.begin(), references.end(), [&](const wchar_t *n) { return a.first == n; }))
                 return Fail(starts_[e.line - 1], L"<" + e.name + L" " + a.first + L"> is written out, not computed: give it in quotes");
@@ -2516,7 +2527,8 @@ private:
         if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview", L"paused", L"lang", L"description"})) return false;
         const std::wstring format = Get(e, L"format");
         if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
-        if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
+        if (format.empty()) return Fail(at, L"<meta> needs format=\"2\"");
+        if (format != L"2") return FailUnknown(at, L"format " + format + L" needs a newer AnimeLogon");
         out_->name = Get(e, L"name");
         out_->author = Get(e, L"author");
         if (out_->name.empty() || out_->name.size() > kMaxLabel || HasControl(out_->name)) return Fail(at, L"<meta> needs a name of at most 80 characters");
@@ -2601,6 +2613,7 @@ private:
                : tag == L"texteffects" ? Preset::TextEffects
                : tag == L"textstyle"  ? Preset::TextStyle
                : tag == L"blend"      ? Preset::Blend
+               : tag == L"datetime"   ? Preset::DateTime
                                       : Preset::None;
     }
 
@@ -2706,6 +2719,7 @@ private:
             case skin::Control::Toggle: return SettingKind::Toggle;
             case skin::Control::Colors: return SettingKind::Colors;
             case skin::Control::Picture: return SettingKind::Picture;
+            case skin::Control::Text: return SettingKind::Text;
             default: return SettingKind::Number;
         }
     }
@@ -2726,7 +2740,8 @@ private:
 
     // What only the author of a <backdrop/> sets: recolors={Settings...}, the colour a light plate's ink
     // takes the place of; glow-reach="0.4 0.3 1.5", how far a glow goes past what it is behind, in shares of
-    // its height and its width and in em; sheen="0.07", how strong the light from the plate's top is.
+    // its height and its width and in em; sheen="0.07", how strong the light from the plate's top is;
+    // around="content", a plate round what the element holds also where that stands out beside the element.
     bool AuthorsOwn(const xml::Element &e, size_t at, Group *g) {
         if (const std::wstring *v = e.Find(L"recolors")) {
             std::wstring key;
@@ -2748,17 +2763,24 @@ private:
             if (!ParseNumber(*v, &n) || n < 0 || n > 1) return Fail(at, L"<backdrop sheen> is how strong the light from the plate's top is, 0 to 1");
             g->fixed.push_back({L"sheen", *v, L""});
         }
+        if (const std::wstring *v = e.Find(L"around")) {
+            if (*v != L"box" && *v != L"content") return Fail(at, L"<backdrop around> is box, the element's own, or content, also what stands out beside it");
+            g->fixed.push_back({L"around", *v, L""});
+        }
         return true;
     }
 
     // A ready-made group (Preset): a group whose settings are AnimeLogon's (skin::PresetFields), its
-    // attributes their defaults, written out or following a setting. A <textstyle> and a <backdrop> also
-    // take `without`, the fields the person is not offered; `toggle`, as a <group> does; and settings inside:
+    // attributes their defaults, written out or following a setting. A <textstyle>, a <backdrop> and a <datetime>
+    // also take `without`, the fields the person is not offered; the first two `toggle`, as a <group> does; and settings inside:
     // one with a field's id stands in its place, any other is the component's own, after the fields.
     bool ReadyMade(const xml::Element &e, const Place &place, Preset preset) {
         const size_t eat = starts_[e.line - 1];
         const std::wstring tag = PresetName(preset);
         const bool style = preset == Preset::TextStyle, backdrop = preset == Preset::Backdrop, open = style || backdrop;
+        const bool leaves = open || preset == Preset::DateTime;  // takes `without`
+        if (preset == Preset::DateTime && std::any_of(out_->groups.begin(), out_->groups.end(), [](const Group &g) { return g.preset == Preset::DateTime; }))
+            return Fail(eat, L"<datetime/> is for the whole component: it is written once");
         if (!place.group.empty() || !place.parent.empty())
             return Fail(eat, L"<" + tag + L"/> is written in <settings> or in <properties>, not in a group or a toggle");
         if (!open && !e.children.empty()) return Fail(eat, L"<" + tag + L"> holds nothing: write <" + tag + L" .../>");
@@ -2777,18 +2799,18 @@ private:
             return names;
         };
         for (const auto &[name, value] : e.attributes) {
-            if (name == L"id" || name == L"label" || (open && name == L"without") || (style && name == L"show") || (backdrop && (name == L"glow-reach" || name == L"sheen"))) {
+            if (name == L"id" || name == L"label" || (leaves && name == L"without") || (style && name == L"show") || (backdrop && (name == L"glow-reach" || name == L"sheen" || name == L"around"))) {
                 if (!value.empty() && value[0] == kReference) return Fail(eat, L"<" + tag + L" " + name + L"> is written out, not computed");
                 continue;
             }
             if ((open && name == L"toggle") || (backdrop && name == L"recolors")) continue;
             if (!isField(name))
-                return Fail(eat, L"<" + tag + L"> has no attribute " + name + L": it takes id, label, " + (open ? L"toggle, without, " : L"") +
-                                     (style ? L"show, " : L"") + (backdrop ? L"recolors, glow-reach, sheen, " : L"") + fieldNames());
+                return FailUnknown(eat, L"<" + tag + L"> has no attribute " + name + L": it takes id, label, " + (open ? L"toggle, " : L"") + (leaves ? L"without, " : L"") +
+                                     (style ? L"show, " : L"") + (backdrop ? L"recolors, glow-reach, sheen, around, " : L"") + fieldNames());
         }
         const std::vector<std::wstring> without = WordsOf(Get(e, L"without"));
         for (const std::wstring &name : without)
-            if (!isField(name)) return Fail(eat, L"<" + tag + L" without> names fields of it to leave out, and it has no field " + name + L": " + fieldNames());
+            if (!isField(name)) return FailUnknown(eat, L"<" + tag + L" without> names fields of it to leave out, and it has no field " + name + L": " + fieldNames());
         Group g;
         g.id = e.Find(L"id") ? Get(e, L"id") : tag;
         g.label = Get(e, L"label");
@@ -2921,7 +2943,7 @@ private:
         else if (e.name == L"date") s.kind = SettingKind::Date;
         else if (e.name == L"colors") s.kind = SettingKind::Colors;
         else if (e.name == L"picture") s.kind = SettingKind::Picture;
-        else return Fail(eat, L"unknown setting <" + e.name + L">");
+        else return FailUnknown(eat, L"unknown setting <" + e.name + L">");
         // A picture is the person's to choose, from their own computer: it has no default, and none
         // is chosen until they choose one.
         if (s.kind == SettingKind::Picture) {
@@ -3110,7 +3132,7 @@ private:
             {L"time", ModuleKind::Time},     {L"place", ModuleKind::Place},   {L"status", ModuleKind::Status},
             {L"note", ModuleKind::Note},     {L"secret", ModuleKind::Secret}, {L"host", ModuleKind::Host}};
         const auto kind = std::find_if(std::begin(kKinds), std::end(kKinds), [&](const auto &k) { return e.name == k.first; });
-        if (kind == std::end(kKinds)) return Fail(eat, L"unknown Feed module <" + e.name + L">");
+        if (kind == std::end(kKinds)) return FailUnknown(eat, L"unknown Feed module <" + e.name + L">");
         FeedModule m;
         m.kind = kind->second;
         if (inList && (m.kind == ModuleKind::List || m.kind == ModuleKind::Status || m.kind == ModuleKind::Note || m.kind == ModuleKind::Secret ||
@@ -3138,7 +3160,8 @@ private:
         if (!inList && m.kind != ModuleKind::List && m.kind != ModuleKind::Note) takes.push_back(L"sample");
         for (const auto &a : e.attributes)
             if (std::none_of(takes.begin(), takes.end(), [&](const wchar_t *n) { return a.first == n; }))
-                return Fail(eat, L"<" + e.name + L"> has no attribute " + a.first + (inList && a.first == L"readonly" ? L" inside a list: the list itself may be readonly" : L""));
+                return inList && a.first == L"readonly" ? Fail(eat, L"<" + e.name + L"> has no attribute readonly inside a list: the list itself may be readonly")
+                                                        : FailUnknown(eat, L"<" + e.name + L"> has no attribute " + a.first);
         m.label = Get(e, L"label");
         m.detail = Get(e, L"detail");
         if (m.kind == ModuleKind::Note) {
@@ -3486,7 +3509,7 @@ private:
                 if (ns.events.size() >= kMaxEvents) return Fail(eat, L"a namespace has at most 16 events");
                 ns.events.push_back(std::move(ev));
             } else {
-                return Fail(eat, L"<namespace> holds <action>s and <event>s, not <" + e.name + L">");
+                return FailUnknown(eat, L"<namespace> holds <action>s and <event>s, not <" + e.name + L">");
             }
         }
         if (ns.actions.empty() && ns.events.empty()) return Fail(at, L"<namespace> holds at least one <action> or <event>");
@@ -3894,7 +3917,7 @@ private:
                 }
                 p.descriptions[e.name] = description;
             } else {
-                return Fail(eat, L"<permissions> holds <http>, <websocket>, <keys>, <system>, <media>, <notifications>, <calendar>, "
+                return FailUnknown(eat, L"<permissions> holds <http>, <websocket>, <keys>, <system>, <media>, <notifications>, <calendar>, "
                                  L"<focus> and <user>, not <" + e.name + L">");
             }
         }
@@ -3927,7 +3950,7 @@ private:
             pos_ = end + 1;
             if (name == L"lang") lang = value;
             else if (name == L"context") context = value;
-            else return Fail(at, L"<script> has no attribute " + name);
+            else return FailUnknown(at, L"<script> has no attribute " + name);
         }
         if (lang != L"lua") return Fail(at, L"a script is written lang=\"lua\"");
         if (!context.empty() && context != L"service") return Fail(at, L"a script's context is \"service\" or none");
@@ -4155,7 +4178,7 @@ private:
             node.expression = AddExpression(std::wstring(Trim(rest.substr(eq + 1))), expr::Mode::Value, at);
             if (node.expression < 0) return false;
         } else {
-            return Fail(at, L"unknown block {" + inner.substr(0, inner.find_first_of(L" \t\r\n")) + L"}");
+            return FailUnknown(at, L"unknown block {" + inner.substr(0, inner.find_first_of(L" \t\r\n")) + L"}");
         }
         out->push_back(std::move(node));
         return true;
@@ -4220,7 +4243,7 @@ private:
         if (!ReadName(&node.name, false)) return false;
         if (!OneOf(node.name, kHtml)) {
             if (const wchar_t *hint = OldElementHint(node.name)) return Fail(at, hint);
-            return Fail(at, L"unknown element <" + node.name + L">");
+            return FailUnknown(at, L"unknown element <" + node.name + L">");
         }
         std::wstring why;
         if (!HtmlHolds(parent, node.name, buttonDepth_ > 0, &why)) {
@@ -4262,7 +4285,7 @@ private:
                 bool known = false;
                 for (const auto &d : kDirectives)
                     if (prefix == d.prefix) directive.kind = d.kind, known = true;
-                if (!known) return Fail(attributeAt, L"unknown directive " + prefix + L":");
+                if (!known) return FailUnknown(attributeAt, L"unknown directive " + prefix + L":");
                 isDirective = true;
             }
             Attribute attribute;
@@ -4326,7 +4349,7 @@ private:
         css::Sheet sheet;
         css::Error e;
         if (!css::ParseSheet(std::wstring_view(text_).substr(pos_, end - pos_), LineAt(pos_), &sheet, &e))
-            return Fail(e.line > 0 && (size_t)e.line <= starts_.size() ? starts_[e.line - 1] : at, e.message);
+            return FailCss(e.line > 0 && (size_t)e.line <= starts_.size() ? starts_[e.line - 1] : at, e.message, e);
         for (const css::Keyframes &k : sheet.keyframes)
             if (out_->sheet.FindKeyframes(k.name)) return Fail(at, L"@keyframes " + k.name + L" is written twice");
         auto lineOf = [&](int line) { return line > 0 && (size_t)line <= starts_.size() ? starts_[line - 1] : at; };
@@ -4363,6 +4386,8 @@ private:
         return {};
     }
 
+    bool FailCss(size_t at, const std::wstring &message, const css::Error &e) { return e.unknown ? FailUnknown(at, message) : Fail(at, message); }
+
     // A style="..." attribute: its declarations read as CSS, an expression standing in a value
     // (read once evaluated). A panel's own style does not place it: the person does.
     bool CheckStyle(const Attribute &a, size_t at, bool panel) {
@@ -4376,7 +4401,7 @@ private:
             }
         std::vector<css::Declaration> declarations;
         css::Error e;
-        if (!css::ParseDeclarations(text, LineAt(at), &declarations, &e)) return Fail(at, L"style: " + e.message);
+        if (!css::ParseDeclarations(text, LineAt(at), &declarations, &e)) return FailCss(at, L"style: " + e.message, e);
         for (const css::Declaration &d : declarations)
             if (const std::wstring why = WrittenPicture(d); !why.empty()) return Fail(at, L"style: " + why);
         if (panel)
@@ -4393,7 +4418,7 @@ private:
     }
 
     // What to write instead of an attribute an HTML element does not take: CSS for most of format
-    // 2's earlier attributes.
+    // 2's earlier attributes. Empty for an attribute this version does not know at all.
     static std::wstring AttributeHint(const std::wstring &tag, const std::wstring &name) {
         static const struct {
             const wchar_t *name, *css;
@@ -4408,7 +4433,11 @@ private:
         for (const auto &k : kCss)
             if (name == k.name) return L"<" + tag + L"> takes " + name + L" in CSS now: style=\"" + k.css + L": ...\"";
         if (css::IsProperty(name)) return L"<" + tag + L"> takes " + name + L" in CSS: style=\"" + name + L": ...\"";
-        return L"<" + tag + L"> has no attribute " + name;
+        return {};
+    }
+    bool FailAttribute(size_t at, const std::wstring &tag, const std::wstring &name) {
+        const std::wstring hint = AttributeHint(tag, name);
+        return hint.empty() ? FailUnknown(at, L"<" + tag + L"> has no attribute " + name) : Fail(at, hint);
     }
 
     // An HTML element's attributes and directives, as far as what is written out can be checked.
@@ -4498,7 +4527,7 @@ private:
                     return Fail(at, L"a slider's value goes from 0 to 1 and is bound: bind:value={System.volume}; scale it where you use it");
                 if (tag == L"button" && (n == L"action" || n == L"longpress" || n == L"wheel-up" || n == L"wheel-down"))
                     return Fail(at, L"a button calls what it does: on:click={Media.pause()}, on:longpress, on:wheel-up or on:wheel-down");
-                return Fail(at, AttributeHint(tag, n));
+                return FailAttribute(at, tag, n);
             }
             if (!literal) {
                 if ((tag == L"input" && n == L"type") || n == L"gradientUnits" || n == L"preserveAspectRatio" || n == L"xmlns")
@@ -4597,11 +4626,12 @@ private:
                         return Fail(at, L"extend:" + name + L" needs {an expression}: the element is drawn with " + name + L" while it holds");
                     break;
                 case Directive::Kind::Style: {
-                    std::wstring why;
-                    if (!css::IsProperty(name, &why)) return Fail(at, L"style:" + name + L": " + why);
+                    css::Error e;
+                    if (!css::IsProperty(name, &e.message, &e.unknown)) return FailCss(at, L"style:" + name + L": " + e.message, e);
                     if (panel && PlacesPanel(name, d.value.kind == Attribute::Kind::Literal ? d.value.literal : L""))
                         return Fail(at, PlacedBy(name));
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
+                    std::wstring why;
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))
                         return Fail(at, L"style:" + name + L": " + why);
                     if (d.value.kind != Attribute::Kind::Expression) {
@@ -4642,7 +4672,7 @@ private:
             return Fail(at, L"a <sound> needs a src in assets/, written as words, such as assets/chime.wav");
         for (const Attribute &a : node.attributes) {
             if (a.name == L"src") continue;
-            if (a.name != L"volume") return Fail(at, L"<sound> has no attribute " + a.name);
+            if (a.name != L"volume") return FailUnknown(at, L"<sound> has no attribute " + a.name);
             if (a.kind == Attribute::Kind::Literal) {
                 wchar_t *end = nullptr;
                 const double v = std::wcstod(a.literal.c_str(), &end);
@@ -4765,7 +4795,7 @@ private:
                 if (e.paths().empty() && expr::Arguments(e, none, &args) && !MethodAction(callee, args, out_->pages, &action))
                     return Fail(at, callee + L" takes one value it can carry out");
             } else if (callee.find(L'.') != std::wstring::npos && IsReserved(callee.substr(0, callee.find(L'.')))) {
-                return Fail(at, callee + L" is not a method AnimeLogon has");
+                return FailUnknown(at, callee + L" is not a method AnimeLogon has");
             } else if (!expr::IsName(callee)) {
                 return Fail(at, L"an event handler calls a built-in method, a function of the frontend script or Service.<name>");
             } else if (IsReserved(callee)) {
@@ -4829,7 +4859,8 @@ private:
                 if (std::find(out_->variables.begin(), out_->variables.end(), root) == out_->variables.end()) out_->variables.push_back(root);
                 continue;
             }
-            return Fail(at, L"unknown name " + root);
+            // Data is named with a capital: some this version does not have. Any other name is the component's own.
+            return iswupper(root[0]) ? FailUnknown(at, L"unknown name " + root) : Fail(at, L"unknown name " + root);
         }
         return true;
     }
@@ -4860,6 +4891,8 @@ private:
                                     L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/>, <backdrop/> or <blend/> whose id is " + id);
             if (g->preset == Preset::None)
                 return Fail(at, L"extend=\"" + id + L"\": " + id + L" is a <group> of the component's own, which only it reads; extend takes ready-made groups");
+            if (g->preset == Preset::DateTime)
+                return Fail(at, L"extend=\"" + id + L"\": a <datetime/> is for the whole component, and no element names it");
             if (!panel && !ForAnyElement(PresetName(g->preset)))
                 return Fail(at, L"extend=\"" + id + L"\": an <" + std::wstring(PresetName(g->preset)) + L"/> is a panel's: name it on a <div> at the top of the markup");
             if (g->preset == Preset::Animation) {

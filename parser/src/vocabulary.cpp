@@ -411,6 +411,7 @@ void AddSettings(std::vector<ElementWord> *out) {
                   {L"reflection", L"A panel that names it, mirrored beyond one edge."},
                   {L"backdrop", L"A glow behind an element that names it in extend, or a plate round it: acrylic, glass, a color, a gradient or a picture, with an edge and a shadow."},
                   {L"blend", L"How a panel that names it in extend blends with the wallpaper and what else is under it."},
+                  {L"datetime", L"The date's format and the component's language, which the person may set apart from the clock settings. Time.date, the other words of Time and t() follow them."},
                   {L"texteffects", L"An outline, a glow and a gradient for the words of an element that names it in extend."},
                   {L"textstyle", L"How one text looks: its font, weight, size, color and the rest, for the elements that name it in extend."}};
     for (const auto &r : kReady) {
@@ -422,6 +423,8 @@ void AddSettings(std::vector<ElementWord> *out) {
             words = {Must(W(L"id", L"Its id, which extend names and Settings.<id>.<setting> reads.", L"look")), Must(W(L"label", L"The text's name on the page.", L"Look")),
                      Choose(L"show", L"Gives the text a switch on the page, on or off until the person turns it. While it is off, the elements that extend it are not there.", kBoolean)};
         }
+        if (std::wstring(r.name) == L"datetime")
+            words.push_back(Several(L"without", L"Fields left off the page, apart by spaces. Each keeps the value its attribute gives.", {L"format", L"pattern", L"language"}));
         if (style || backdrop) {
             const std::wstring on = L"<toggle id=\"on\" label=\"On\" default=\"true\"/>\n";
             words.push_back(In(W(L"toggle", backdrop ? L"The <toggle> its row shows as its switch; there is no backdrop while it is off." : L"The <toggle> its row shows as its switch.",
@@ -436,6 +439,7 @@ void AddSettings(std::vector<ElementWord> *out) {
                                  L"{Settings.ink}"),
                                InSettings(L"<color id=\"ink\" label=\"Ink\" default=\"#FFFFFF\"/>\n" + tag + L"@/>")));
             words.push_back(W(L"glow-reach", L"How far a glow goes past the element: a share of its height, a share of its width, and em.", L"0.4 0.3 1.5"));
+            words.push_back(Choose(L"around", L"What a plate goes round: the element's box, or also what it holds that stands out beside it, such as a hung AM/PM.", {L"box", L"content"}));
             words.push_back(W(L"sheen", L"How strong the light from the top of the plate is, 0 to 1; by default as the fill has it.", L"0.07"));
         }
         for (const skin::PresetField &f : skin::PresetFields(r.name)) {
@@ -453,6 +457,7 @@ void AddSettings(std::vector<ElementWord> *out) {
             }
             if (f.control == skin::Control::Font) a.example = L"Segoe UI";
             if (f.control == skin::Control::Toggle) a.values = kBoolean;
+            if (f.control == skin::Control::Text) a.example = f.fallback;
             words.push_back(a);
         }
         out->push_back({L"settings", r.name, r.about, words, InSettings(tag + L"@/>")});

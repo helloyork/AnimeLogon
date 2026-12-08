@@ -269,6 +269,8 @@ public:
         return true;
     }
 
+    bool unknown() const { return unknown_; }  // what failed is a function there is none of
+
 private:
     bool Failed(std::wstring *error) {
         if (error) {
@@ -658,7 +660,10 @@ private:
             node.builtin = info->builtin;
             return Add(std::move(node));
         }
-        if (mode_ != Mode::Action) return Fail(L"unknown function " + path);
+        if (mode_ != Mode::Action) {
+            if (!failed_) unknown_ = true;
+            return Fail(L"unknown function " + path);
+        }
         node.op = Op::UserCall;
         node.name = path;
         return Add(std::move(node));
@@ -670,7 +675,7 @@ private:
     Token token_;
     size_t position_ = 0;
     int depth_ = 0;
-    bool failed_ = false;
+    bool failed_ = false, unknown_ = false;
     std::wstring message_;
     size_t failAt_ = 0;
 };
@@ -786,7 +791,7 @@ bool IsName(std::wstring_view name) {
     return !IsKeyword(name);
 }
 
-bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error) {
+bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error, bool *unknown) {
     if (source.size() > kMaxSource) {
         if (error) *error = L"the expression is too long";
         return false;
@@ -796,7 +801,10 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
     e.mode_ = mode;
     Parser parser(source, mode, &e.nodes_);
     int root = -1;
-    if (!parser.Run(&root, error)) return false;
+    if (!parser.Run(&root, error)) {
+        if (unknown) *unknown = parser.unknown();
+        return false;
+    }
     e.root_ = root;
     auto fail = [&](const wchar_t *what) {
         if (error) *error = what;

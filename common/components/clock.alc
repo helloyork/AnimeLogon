@@ -17,6 +17,7 @@
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
   <blend/>
+  <datetime/>
 
   <group id="layout" label="排版">
     <choice id="align" label="文字对齐" detail="多行文字的对齐方式。" default="auto">
@@ -57,7 +58,7 @@
     <texteffects/>
     <shadow label="阴影" blur="0.08" opacity="0.35" y="0.02"/>
     <backdrop label="背景遮罩" toggle={Settings.shade} opacity={Settings.shade_strength} fill="acrylic" radius="0.28" padding-x="0.22" padding-y="0.16"
-              blur="0.3" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
+              blur="0.3" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color} around="content"/>
     <reflection/>
   </properties>
 </settings>

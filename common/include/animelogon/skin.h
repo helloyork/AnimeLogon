@@ -112,7 +112,9 @@ struct Skin {
 // Values by setting id. Missing or unusable values fall back to the setting's default.
 using Values = std::map<std::wstring, std::wstring>;
 
-bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
+// `unknown` gets whether what is wrong is an element, attribute, setting or format this version does not
+// know, which a later one may.
+bool Parse(std::string_view utf8, Skin *skin, std::wstring *error, bool *unknown = nullptr);
 // A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
 // kinds (a text or a place as Text, a switch with "on" and "off", a picture as Picture), and the
 // component itself.
@@ -144,7 +146,7 @@ bool IsSettingId(const std::wstring &id);
 // element's name and the attribute's, as in p1.l1.t1.weight, and wins over the skin's own
 // value for that attribute.
 
-enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture };
+enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture, Text };
 
 struct Adjustment {
     std::wstring key;  // e.g. p1.l1.t1.weight
@@ -189,8 +191,8 @@ struct PresetField {
     // one shown on its own.
     std::wstring parent, option;
 };
-// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects, textstyle
-// or blend -- in the order offered, one shown under another after it; empty for any other word.
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects, textstyle,
+// blend or datetime -- in the order offered, one shown under another after it; empty for any other word.
 std::vector<PresetField> PresetFields(const std::wstring &preset);
 
 // --- a component's reflection ------------------------------------------------------------
@@ -536,6 +538,8 @@ struct Box {
     // A part of a ready-made backdrop: painted before its holder's own background, and not cut by what
     // the holder clips.
     bool behind = false;
+    // Of a plate: it is as much wider than its insets say, on each side, as what its holder holds stands out there.
+    bool encloses = false;
     // Of those, a plate the panel's reflection is mirrored beyond, as it is beyond the panel's own.
     bool mirrors = false;
     // The gradient that fills the words in it which take one (css::Style::inked), over its border box,
@@ -661,6 +665,8 @@ struct Resolved {
     std::vector<Panel> panels;
     std::vector<Button> buttons;
     std::vector<Sound> sounds;
+    // The locale its words are in, where the component has a language of its own (<datetime/>); empty for the clock's.
+    std::wstring language;
     // A format 2 component's images (alcrender.h), for the images its panels show.
     std::shared_ptr<const alc::Images> images;
     // The pictures from data its images show (alc::IsDataPicture), by the value their src has.

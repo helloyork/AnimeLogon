@@ -85,7 +85,7 @@
     <shadow label="阴影" blur="0.05" opacity="0.25" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0" y="0.06"/>
     <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} shape="plate" fill="acrylic" color="#101218" radius="1.08" padding-x="0.71"
-              padding-y="0.62" blur="1.25" outline="0.14" drop="0.3" without="opacity" recolors={Settings.color}/>
+              padding-y="0.62" blur="1.25" outline="0.14" drop="0.3" without="opacity" around="content" recolors={Settings.color}/>
     <reflection/>
   </properties>
 </settings>

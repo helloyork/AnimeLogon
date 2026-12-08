@@ -21,6 +21,7 @@
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
   <blend/>
+  <datetime/>
 
   <group id="content" label="显示内容">
     <toggle id="date" label="日期" default="true"/>
@@ -69,11 +70,15 @@
      minutes. -->
 {@const time = Time.text and (Time.text .. (Settings.content.seconds and string.format(":%02d", Time.second or 0) or ""))}
 {@const ampm = (Time.ampm or '') ~= '' and Time.ampm or nil}
-<!-- The date and the day of the week, short. Time.weekday is 1 for Monday to 7 for Sunday. -->
+<!-- The date and the day of the week, short; in the date's format of the component's own, Time.date, where the
+     person chose one, with no day of the week beside a day of the week or a format of the person's own, which
+     writes it where it is wanted. Time.weekday is 1 for Monday to 7 for Sunday. -->
+{@const own = Settings.datetime.format ~= "auto" and (Settings.datetime.format ~= "custom" or Settings.datetime.pattern ~= "")}
+{@const whole = own and (Settings.datetime.format == "EEEE" or Settings.datetime.format == "custom")}
 {@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
-{@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
+{@const date = Settings.content.date and Time.month and (own and Time.date or (zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
 {@const names = {t("周一"), t("周二"), t("周三"), t("周四"), t("周五"), t("周六"), t("周日")}}
-{@const weekday = Settings.content.weekday and Time.weekday and names[Time.weekday] or nil}
+{@const weekday = Settings.content.weekday and not (date and whole) and Time.weekday and names[Time.weekday] or nil}
 <!-- English puts the day of the week first, with a comma when the date follows. -->
 {@const english = not (zh or ja)}
 {@const sep = Settings.layout.separator == "dot" and "·" or Settings.layout.separator == "bar" and "|" or ""}
