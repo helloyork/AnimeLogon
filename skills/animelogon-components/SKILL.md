@@ -170,6 +170,9 @@ Expressions are Lua's: `~=` for not equal, `and`, `or`, `not`, `..` to join word
   with an edge and a shadow), `<shadow/>` and `<reflection/>`, and beside it `<animation/>` (how the
   panel comes in). Name them where they apply, or they do nothing:
   `extend="animation texteffects shadow backdrop"` on the panel, `extend="title"` on the text.
+  AnimeLogon 1.2 and earlier refuse a component with a `<textstyle>`, a backdrop's `fill` and other
+  newer attributes, or more than 256 settings (The version they need, in the reference's Settings):
+  for those versions write the texts' settings and CSS yourself, and `<backdrop/>` bare.
 - **Stay readable on any wallpaper:** a soft shadow (`<shadow opacity="0.35"/>`, or
   `filter: drop-shadow(…)`), and a backdrop the person can turn on.
 - **Hide what has no data:** wrap a part in `{#if Media.title}` … `{/if}` rather than showing empty

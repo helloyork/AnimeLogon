@@ -4835,7 +4835,8 @@ private:
     // What an element extends: the ids of ready-made groups <settings> declares, in extend="..." apart by
     // spaces, or each in an extend:id={condition}; each once, at most 8 in all. A panel takes them all, with at
     // most one <animation/> (it comes in one way); any other element that holds words takes text styles, text
-    // effects and backdrops. One text style each: two would say the same things of it.
+    // effects and backdrops. One text style in extend="...", as two would say the same things of it; those of
+    // extend:id={...} each go over the ones before while their conditions hold.
     bool CheckExtend(const Node &node, bool panel) {
         const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
         std::vector<std::wstring> ids;
@@ -4843,6 +4844,7 @@ private:
             ids = WordsOf(a->literal);
             if (ids.empty()) return Fail(at, L"extend names the ready-made groups the element is drawn with: extend=\"animation shadow\"");
         }
+        const size_t always = ids.size();
         for (const Directive &d : node.directives)
             if (d.kind == Directive::Kind::Extend) ids.push_back(d.value.name);
         if (ids.size() > 8) return Fail(at, L"extend names at most 8 ready-made groups");
@@ -4862,8 +4864,8 @@ private:
                 if (animation) return Fail(at, L"a panel comes in one way: its extend names one <animation/>");
                 animation = true;
             }
-            if (g->preset == Preset::TextStyle) {
-                if (style) return Fail(at, L"an element has one text style: its extend names one <textstyle/>");
+            if (g->preset == Preset::TextStyle && i < always) {
+                if (style) return Fail(at, L"an element has one text style: its extend names one <textstyle/>, and extend:" + id + L"={...} another while a condition holds");
                 style = true;
             }
         }

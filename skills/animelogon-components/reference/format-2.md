@@ -1443,7 +1443,7 @@ Every setting has:
 
 **Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention the ready-made groups other than `<animation/>` go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
 
-At most 320 settings (those in groups and ready-made groups included) and 32 groups.
+At most 320 settings (those in groups and ready-made groups included; 256 in AnimeLogon 1.2 and earlier) and 32 groups.
 
 **Settings and data.** A setting belongs to one placement in one theme. What should be the same whichever theme or screen the component is placed in, such as a list of tasks or a home town, belongs on the Component data page instead; see [Data](#data). One `id` is never both a setting and a Feed module.
 
@@ -1543,6 +1543,8 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 | `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
 
 **The component's own CSS wins.** What a ready-made group gives is below the style sheet and the element's `style`. For an element that differs from its text style in one thing, write that one thing: `<p extend="date" style="font-weight: 700">`.
+
+**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
 
 **Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
 
@@ -1682,7 +1684,7 @@ These are the author's alone and are not on the page:
 `extend:<id>={condition}` names a group only while the condition holds: `<p extend="task" extend:late={task.overdue}>`.
 
 - It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
-- An element names at most one `<textstyle>`.
+- `extend="…"` names at most one `<textstyle>`. With `extend:<id>={condition}` an element can name others, which go over the ones before while their conditions hold; what such a style does not say (left out with `without`, and no attribute written) stays as the ones before have it.
 - An inline element (such as a `<span>`) that names a background plate, or a text style with a most width, is laid out as an `inline-block`.
 - Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
 - A panel comes in one way: it names at most one `<animation/>`.

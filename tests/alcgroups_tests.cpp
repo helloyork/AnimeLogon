@@ -255,6 +255,18 @@ TEST(AlcGroupsExtendOnACondition) {
     CHECK(boxes::All(r, L"::backdrop").empty());
     r = Render(c, {{L"big", L"on"}});
     CHECK(boxes::All(r, L"::backdrop").size() == 1);
+
+    // Of several text styles, the last that holds goes over those before it.
+    const auto two = Compile(LR"(<settings>
+  <textstyle id="task" label="Task" size="0.5" weight="400"/>
+  <textstyle id="late" label="Late" weight="700" without="size"/>
+</settings>
+<div>{#each {1, 2} as n}<p extend="task" extend:late={n == 2}>{n}</p>{/each}</div>)");
+    CHECK(two != nullptr);
+    if (!two) return;
+    const skin::Resolved tasks = Render(two);
+    const std::vector<const skin::Box *> rows = boxes::All(tasks, L"p");
+    CHECK(rows.size() == 2 && rows[0]->style.fontWeight == 400 && rows[1]->style.fontWeight == 700 && Near(rows[1]->style.fontSize.rem, 0.5f));
 }
 
 // --- backdrops ------------------------------------------------------------------------------------
