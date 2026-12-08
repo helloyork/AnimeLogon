@@ -1,5 +1,5 @@
 // Themes: what one display looks like -- one wallpaper and up to 64 components placed over it, with up to
-// 8 layers cut out of the wallpaper standing among them.
+// 8 layers cut out of the wallpaper standing among them, or the layers of its scene.
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
@@ -63,6 +63,14 @@
 //   file id (files.h Shape); in a package, layers/<name>.png, <name> matching [a-z0-9][a-z0-9_-]{0,31},
 //   a greyscale picture (image.h DecodeShape). Two layers may have one shape. The built-in wallpaper, none
 //   and a plugin's wallpaper take no layers: theirs are not drawn. Only in format 3.
+//   `own`, true or false without it, for a picture wallpaper alone: the file is no shape but the layer by
+//   itself, what it covers and the light it gives (files.h Shape), for edges that are exact and for light that
+//   lies over the components without covering them.
+// - <layer id name>, without a shape, in a theme whose wallpaper is a scene: a layer of the scene itself, the
+//   one at its top level with that id, above the lowest. It covers as the scene draws it at that moment, and it
+//   lies in the stack where the scene has it, so these are written in the scene's order. At most 64. One the
+//   scene does not have is passed over.
+//   The layers of a theme are all of one kind: with a shape, `own`, or of the scene.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
@@ -107,7 +115,8 @@ constexpr size_t kMaxInstances = 64;
 // AnimeLogon before format 2 took at most 8, so a theme with more says format 2.
 constexpr size_t kMaxFormat1Instances = 8;
 constexpr size_t kMaxSets = 128;  // per instance
-constexpr size_t kMaxLayers = 8;
+constexpr size_t kMaxLayers = 8;        // with shapes
+constexpr size_t kMaxSceneLayers = 64;  // of the wallpaper's scene, without: as many as it can have (scenegraph.h)
 
 enum class Form { Installed, Package };
 
@@ -122,8 +131,11 @@ struct Instance {
 struct Layer {
     std::wstring id;     // its name within the theme, unique among the instances' ids too
     std::wstring name;   // what whoever arranges the theme sees it as
-    std::wstring shape;  // its shape's library file id; in a package, layers/<name>.png
+    std::wstring shape;  // its shape's library file id; in a package, layers/<name>.png; empty for a scene's own
     size_t over = 0;     // how many of Theme::components lie under it, from the first
+    bool own = false;    // the file is the layer by itself rather than its shape
+
+    bool OfScene() const { return shape.empty(); }
 };
 
 struct GreetingSound {

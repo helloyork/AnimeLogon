@@ -503,14 +503,14 @@ TEST(ThemeEditedDrawsInstancesInTheOrderGiven) {
     CHECK(theme::Parse(theme::Normalize(theme::Edited(t, o)), theme::Form::Installed, &back, nullptr));
     CHECK(ids(back) == L"b,clock,c,added");
 
-    // In settings.ini: ids, each once, at most as many as a theme's 64 components and 8 layers.
+    // In settings.ini: ids, each once, at most as many as a theme's 64 components and 64 layers.
     const std::wstring id = L"0123456789abcdef", key = L"theme." + id + L".order = ";
     std::vector<std::wstring> problems;
     Settings s = ParseSettings(L"theme = default\r\n" + key + L"c,added,clock\r\n", &problems);
     CHECK(problems.empty() && s.OverridesFor(id).order == (std::vector<std::wstring>{L"c", L"added", L"clock"}));
     CHECK(SerializeSettings(s).find(key + L"c,added,clock\r\n") != std::wstring::npos);
     std::wstring tooMany;
-    for (int n = 0; n < 73; ++n) tooMany += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
+    for (int n = 0; n < 129; ++n) tooMany += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
     for (const std::wstring bad : {L"", L"c,,clock", L"c,clock,c", L"c,Clock", L"c,", tooMany.c_str()}) {
         problems.clear();
         s = ParseSettings(L"theme = default\r\n" + key + bad + L"\r\n", &problems);

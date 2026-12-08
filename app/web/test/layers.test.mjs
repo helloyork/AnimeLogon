@@ -17,46 +17,61 @@ const scene = {
     layer('petals', 'particles'),
   ],
 };
-const stack = [{ id: 'clock', kind: 'component', lowest: 0, highest: 0, backward: null, forward: null }];
+// The theme's stack: the fill, a clock, the group, the petals and a date over them all.
+const item = (id, kind) => ({ id, kind, lowest: 0, highest: 4, backward: null, forward: null });
+const stack = [item('fill', 'layer'), item('clock', 'component'), item('group', 'layer'), item('petals', 'layer'), item('date', 'component')];
 const rows = layerRows(stack, scene, new Set());
 const boxes = rows.map((_, i) => ({ top: i * 40, height: 40 }));
 const at = key => rows.findIndex(r => r.key === key) * 40;
 const drop = (ids, y, inset = 9) => {
   const d = dropLayers(rows, boxes, ids, y, inset);
-  return d && [d.parent, d.at, d.into ?? ''];
+  return d && (d.over === undefined ? [d.parent, d.at, d.into ?? ''] : d.over);
 };
 
 test('the list is top first, with what is in groups and the effects set in', () => {
-  assert.deepEqual(rows.map(r => `${r.key}:${r.depth}`), ['clock:0', 'petals:0', 'group:0', 'high:1', 'low:1', 'fill:0', '#ground:0', 'sky/water-1:1', 'sky/glow-1:1']);
-  assert.deepEqual(layerRows(stack, scene, new Set(['group', 'sky'])).map(r => r.key), ['clock', 'petals', 'group', 'fill', '#ground']);
+  assert.deepEqual(rows.map(r => `${r.key}:${r.depth}`), ['date:0', 'petals:0', 'group:0', 'high:1', 'low:1', 'clock:0', 'fill:0', '#ground:0', 'sky/water-1:1', 'sky/glow-1:1']);
+  assert.deepEqual(layerRows(stack, scene, new Set(['group', 'sky'])).map(r => r.key), ['date', 'petals', 'group', 'clock', 'fill', '#ground']);
+});
+
+test('a lowest layer that does not fill the picture is under the stack, over an empty background', () => {
+  const free = { ...scene, layers: [layer('sky'), layer('fill')] }, list = layerRows([item('fill', 'layer'), item('clock', 'component')], free, new Set());
+  assert.deepEqual(list.map(r => r.key), ['clock', 'fill', 'sky', '#ground']);
+  const to = (ids, y) => dropLayers(list, boxes, ids, y, 9);
+  assert.equal(to(['sky'], 5).over, 'clock');
+  assert.equal(to(['fill'], 100).over, undefined);
+  assert.deepEqual([to(['fill'], 135).parent, to(['fill'], 135).at], ['', 0]);
+  assert.equal(to(['sky'], 45).over, 'fill');
 });
 
 test('the bones of a layer are under it, before its effects, and fold with it', () => {
   const chain = id => ({ id, name: id, named: false, stiff: false, on: '', bone: 0, joints: [[0, 0], [0, 1]] });
   const figure = { ...scene, layers: [scene.layers[0], layer('girl', 'layer', { attributes: { rig: 'rig-1' }, effects: [effect('glow-2')] })], rigs: { 'rig-1': [chain('rest'), chain('bone-1')] } };
-  const all = layerRows(stack, figure, new Set(['sky']));
+  const own = [item('girl', 'layer'), item('clock', 'component')], all = layerRows(own, figure, new Set(['sky']));
   assert.deepEqual(all.map(r => [r.key, r.kind, r.depth]), [['clock', 'component', 0], ['girl', 'layer', 0], ['girl/rest', 'bone', 1], ['girl/bone-1', 'bone', 1], ['girl/glow-2', 'effect', 1], ['#ground', 'ground', 0]]);
-  assert.deepEqual(layerRows(stack, figure, new Set(['sky', 'girl'])).map(r => r.key), ['clock', 'girl', '#ground']);
+  assert.deepEqual(layerRows(own, figure, new Set(['sky', 'girl'])).map(r => r.key), ['clock', 'girl', '#ground']);
   // Nothing is dropped on them but what goes beside their layer.
   const boxes = all.map((_, i) => ({ top: i * 40, height: 40 })), d = dropLayers(all, boxes, ['girl'], 2 * 40 + 5, 30);
   assert.ok(!d || d.parent === '');
 });
 
-test('layers that the stack has are where the stack has them', () => {
-  const both = layerRows([{ ...stack[0], id: 'petals' }, stack[0]], scene, new Set(['group', 'sky']));
-  assert.deepEqual(both.map(r => r.key), ['clock', 'petals', 'group', 'fill', '#ground']);
-  const over = layerRows([stack[0], { ...stack[0], id: 'petals' }], scene, new Set(['group', 'sky']));
-  assert.deepEqual(over.map(r => r.key), ['petals', 'clock', 'group', 'fill', '#ground']);
-});
-
 test('without a picture that is animated there is the background alone', () => {
-  assert.deepEqual(layerRows(stack, null, new Set()).map(r => [r.key, r.id]), [['clock', 'clock'], ['#ground', '']]);
+  assert.deepEqual(layerRows([item('clock', 'component')], null, new Set()).map(r => [r.key, r.id]), [['clock', 'clock'], ['#ground', '']]);
 });
 
 test('a row goes over or under the one it is dropped on, by its halves', () => {
-  assert.deepEqual(drop(['fill'], at('petals') + 5), ['', 4, '']);
-  assert.deepEqual(drop(['petals'], at('fill') + 5), ['', 2, '']);
-  assert.deepEqual(drop(['petals'], at('fill') + 35), ['', 1, '']);
+  assert.equal(drop(['fill'], at('petals') + 5), 'petals');
+  assert.equal(drop(['petals'], at('fill') + 5), 'fill');
+  assert.equal(drop(['petals'], at('fill') + 35), '');
+});
+
+test('a layer goes among the components, and is not moved where it stays', () => {
+  assert.equal(drop(['fill'], at('date') + 5), 'date');
+  assert.equal(drop(['fill'], at('date') + 35), 'petals');
+  assert.equal(drop(['petals'], at('clock') + 5), 'clock');
+  assert.equal(drop(['petals'], at('clock') + 35), 'fill');
+  assert.equal(drop(['petals'], at('date') + 35), null);
+  assert.equal(drop(['petals'], at('petals') + 35), null);
+  assert.equal(drop(['high', 'petals'], at('clock') + 35), 'fill');
 });
 
 test('into a group by its middle, and among what it holds', () => {
@@ -66,12 +81,11 @@ test('into a group by its middle, and among what it holds', () => {
 });
 
 test('under the last layer of a group, to the left of it, is under the group', () => {
-  assert.deepEqual(drop(['petals'], at('low') + 35, 0), ['', 2, '']);
+  assert.equal(drop(['petals'], at('low') + 35, 0), 'clock');
 });
 
-test('never among the components nor under the background', () => {
-  assert.deepEqual(drop(['fill'], at('clock') + 5), ['', 4, '']);
-  for (const y of [at('#ground') + 35, at('sky/glow-1') + 20, 4000]) assert.deepEqual(drop(['petals'], y), ['', 1, '']);
+test('never under the background', () => {
+  for (const y of [at('#ground') + 35, at('sky/glow-1') + 20, 4000]) assert.equal(drop(['petals'], y), '');
 });
 
 test('a group does not go into itself', () => {
@@ -80,8 +94,8 @@ test('a group does not go into itself', () => {
 });
 
 test('an effect goes among the effects of its layer', () => {
-  assert.deepEqual(dropEffect(rows, boxes, 'sky/water-1', at('sky/glow-1') + 35), { line: 9, at: 1 });
-  assert.deepEqual(dropEffect(rows, boxes, 'sky/glow-1', at('sky/water-1') + 5), { line: 7, at: 0 });
+  assert.deepEqual(dropEffect(rows, boxes, 'sky/water-1', at('sky/glow-1') + 35), { line: 10, at: 1 });
+  assert.deepEqual(dropEffect(rows, boxes, 'sky/glow-1', at('sky/water-1') + 5), { line: 8, at: 0 });
   assert.equal(dropEffect(rows, boxes, 'sky/glow-1', 0)?.at, 0);
   assert.equal(dropEffect(rows, boxes, 'sky/water-1', at('sky/water-1') + 30), null);
 });

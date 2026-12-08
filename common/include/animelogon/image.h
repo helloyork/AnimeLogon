@@ -83,9 +83,10 @@ Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_
 // side at most files::kMaxShapeSide. A picture with any transparency gives its alpha, so that a cut-out
 // of a character serves as its shape; an opaque one its brightness, white where the layer is and black
 // where it is not. `file` gets the file the library keeps it as (files::BuildShape) and
-// `id` that file's id, the SHA-256 of its bytes; `shape` (optional) its pixels.
+// `id` that file's id, the SHA-256 of its bytes; `shape` (optional) its pixels. With `own` the picture is a
+// layer by itself instead: its four channels are taken just as they are, and it may be no larger than that.
 Status DecodeShape(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, files::Shape *shape,
-                  std::wstring *why);
+                  std::wstring *why, bool own = false);
 
 // A PNG of opaque pixels (`bgra` as Picture holds them; the fourth byte is ignored), written
 // as 8-bit RGB without interlacing, for exporting an image wallpaper. The same pixels give the
@@ -99,8 +100,9 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
 // to pixels within a level or so of them.
 bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
                             std::wstring *why);
-// A layer's shape as a PNG, 8-bit greyscale without interlacing, for exporting a theme. The same shape gives the
-// same bytes, and DecodeShape reads it back to exactly this shape.
+// A layer's shape as a PNG, 8-bit greyscale without interlacing, for exporting a theme; a layer by itself as
+// 8-bit RGBA, whose alpha is what it covers and whose colours are its light as it is, not divided by that. The
+// same shape gives the same bytes, and DecodeShape reads it back to exactly this shape.
 bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::wstring *why);
 
 }  // namespace animelogon::image

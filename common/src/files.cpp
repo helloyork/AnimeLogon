@@ -343,44 +343,58 @@ namespace {
 
 uint32_t U32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-// A shape's header, the first kShapeHeaderBytes of a file `size` bytes long.
-bool ShapeHeader(const uint8_t *header, uint64_t size, int *w, int *h, std::wstring *why) {
+// Whether the sides of `m` are a shape's, or a layer's by itself with its part inside it.
+bool Sized(const Shape &m) {
+    if (m.width < 1 || m.height < 1 || m.width > kMaxShapeSide || m.height > kMaxShapeSide) return false;
+    return !m.own || (m.left >= 0 && m.top >= 0 && m.areaWidth >= 1 && m.areaHeight >= 1 && m.areaWidth <= m.width && m.areaHeight <= m.height &&
+                      m.left <= m.width - m.areaWidth && m.top <= m.height - m.areaHeight);
+}
+size_t HeaderBytes(const Shape &m) { return m.own ? kOwnHeaderBytes : kShapeHeaderBytes; }
+size_t PixelBytes(const Shape &m) { return m.own ? (size_t)m.areaWidth * m.areaHeight * 4 : (size_t)m.width * m.height; }
+
+// The header of a file `size` bytes long, of which `header` has the first kOwnHeaderBytes, zeros past its end:
+// all of `m` but its pixels.
+bool ShapeHeader(const uint8_t *header, uint64_t size, Shape *m, std::wstring *why) {
     if (size > kMaxShapeFileBytes) return *why = L"the shape is larger than the library keeps", false;
-    if (std::memcmp(header, kShapeMagic, sizeof(kShapeMagic)) != 0) return *why = L"the file is not a shape", false;
-    const uint32_t width = U32(header + 8), height = U32(header + 12);
-    if (width < 1 || height < 1 || width > (uint32_t)kMaxShapeSide || height > (uint32_t)kMaxShapeSide)
-        return *why = L"the shape's size is out of range", false;
-    if (size != kShapeHeaderBytes + (uint64_t)width * height) return *why = L"the shape is not as long as its size says", false;
-    *w = (int)width;
-    *h = (int)height;
+    m->own = std::memcmp(header, kOwnMagic, sizeof(kOwnMagic)) == 0;
+    if (!m->own && std::memcmp(header, kShapeMagic, sizeof(kShapeMagic)) != 0) return *why = L"the file is not a shape", false;
+    // None of them is so large that it would come out negative.
+    const auto side = [&](size_t at) { return (int)std::min(U32(header + at), (uint32_t)kMaxShapeSide + 1); };
+    m->width = side(8);
+    m->height = side(12);
+    if (m->own) m->left = side(16), m->top = side(20), m->areaWidth = side(24), m->areaHeight = side(28);
+    if (!Sized(*m)) return *why = L"the shape's size is out of range", false;
+    if (size != HeaderBytes(*m) + (uint64_t)PixelBytes(*m)) return *why = L"the shape is not as long as its size says", false;
     return true;
 }
 
-// Opens the shape at `path` and reads its header, and its pixels too when `pixels` is given. In the library
+// Opens the shape at `path` and reads its header, and its pixels too when `pixels` is said. In the library
 // nothing on the way to it may be a link. A project's folder is where its author put it, also behind a
 // junction, a short name or a drive letter that stands for a folder: there the file is opened as it is named.
-bool OpenShape(const std::wstring &path, int *w, int *h, std::vector<uint8_t> *pixels, std::wstring *why) {
+bool OpenShape(const std::wstring &path, Shape *m, bool pixels, std::wstring *why) {
     std::wstring reason;
     const bool kept = paths::IsWithin(path, Dir());
     const HANDLE file = kept ? secure::OpenPlainFile(path, &reason)
                              : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (file == INVALID_HANDLE_VALUE) return *why = L"the shape " + (kept ? reason : L"cannot be opened (" + std::to_wstring(GetLastError()) + L")"), false;
     LARGE_INTEGER size{};
-    uint8_t header[kShapeHeaderBytes]{};
+    uint8_t header[kOwnHeaderBytes]{};
     DWORD got = 0;
-    bool ok = GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &got, nullptr) && got == sizeof(header);
+    bool ok = GetFileSizeEx(file, &size) && ReadFile(file, header, sizeof(header), &got, nullptr) && got >= kShapeHeaderBytes;
     if (!ok) *why = L"the shape cannot be read";
-    else ok = ShapeHeader(header, (uint64_t)size.QuadPart, w, h, why);
+    else ok = ShapeHeader(header, (uint64_t)size.QuadPart, m, why);
     if (ok && pixels) {
-        // Up to 16 MB, the length the header was just held to.
-        const size_t bytes = (size_t)*w * *h;
+        // Up to 64 MB, the length the header was just held to.
+        const size_t bytes = PixelBytes(*m);
+        LARGE_INTEGER from{};
+        from.QuadPart = (LONGLONG)HeaderBytes(*m);
         try {
-            pixels->resize(bytes);
+            m->pixels.resize(bytes);
         } catch (const std::bad_alloc &) {
             ok = false, *why = L"there is not the memory to read the shape";
         }
         if (ok) {
-            ok = ReadFile(file, pixels->data(), (DWORD)bytes, &got, nullptr) && got == bytes;
+            ok = SetFilePointerEx(file, from, nullptr, FILE_BEGIN) && ReadFile(file, m->pixels.data(), (DWORD)bytes, &got, nullptr) && got == bytes;
             if (!ok) *why = L"the shape cannot be read";
         }
     }
@@ -390,26 +404,50 @@ bool OpenShape(const std::wstring &path, int *w, int *h, std::vector<uint8_t> *p
 
 }  // namespace
 
+Shape OwnLayer(int width, int height, const std::vector<uint8_t> &bgra) {
+    Shape m;
+    m.own = true;
+    m.width = width;
+    m.height = height;
+    m.areaWidth = m.areaHeight = 1;
+    if (width < 1 || height < 1 || bgra.size() != (size_t)width * height * 4) return m;
+    int left = width, right = 0, top = height, bottom = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const uint8_t *p = &bgra[((size_t)y * width + x) * 4];
+            if (!(p[0] | p[1] | p[2] | p[3])) continue;
+            left = std::min(left, x), right = std::max(right, x + 1);
+            top = std::min(top, y), bottom = y + 1;
+        }
+    if (right > left) m.left = left, m.top = top, m.areaWidth = right - left, m.areaHeight = bottom - top;
+    const size_t row = (size_t)m.areaWidth * 4;
+    m.pixels.resize(row * m.areaHeight);
+    for (int y = 0; y < m.areaHeight; ++y) std::memcpy(&m.pixels[row * y], &bgra[((size_t)(m.top + y) * width + m.left) * 4], row);
+    return m;
+}
+
 std::vector<uint8_t> BuildShape(const Shape &m) {
-    if (m.width < 1 || m.height < 1 || m.width > kMaxShapeSide || m.height > kMaxShapeSide ||
-        m.pixels.size() != (size_t)m.width * m.height)
-        return {};
+    if (!Sized(m) || m.pixels.size() != PixelBytes(m)) return {};
     std::vector<uint8_t> out;
-    out.reserve(kShapeHeaderBytes + m.pixels.size());
-    out.assign(kShapeMagic, kShapeMagic + sizeof(kShapeMagic));
-    for (const int side : {m.width, m.height})
-        for (int shift = 0; shift < 32; shift += 8) out.push_back((uint8_t)((uint32_t)side >> shift));
+    out.reserve(HeaderBytes(m) + m.pixels.size());
+    const uint8_t *magic = m.own ? kOwnMagic : kShapeMagic;
+    out.assign(magic, magic + sizeof(kShapeMagic));
+    const int sides[]{m.width, m.height, m.left, m.top, m.areaWidth, m.areaHeight};
+    for (size_t i = 0; i < (m.own ? 6u : 2u); ++i)
+        for (int shift = 0; shift < 32; shift += 8) out.push_back((uint8_t)((uint32_t)sides[i] >> shift));
     out.insert(out.end(), m.pixels.begin(), m.pixels.end());
     return out;
 }
 
 bool IsShapeFile(const uint8_t *bytes, size_t size, int *width, int *height, std::wstring *why) {
     std::wstring reason;
-    int w = 0, h = 0;
+    Shape m;
+    uint8_t header[kOwnHeaderBytes]{};
+    if (bytes) std::memcpy(header, bytes, std::min(size, sizeof(header)));
     if (!bytes || size < kShapeHeaderBytes) reason = L"the file is not a shape";
-    else if (ShapeHeader(bytes, size, &w, &h, &reason)) {
-        if (width) *width = w;
-        if (height) *height = h;
+    else if (ShapeHeader(header, size, &m, &reason)) {
+        if (width) *width = m.width;
+        if (height) *height = m.height;
         return true;
     }
     if (why) *why = reason;
@@ -420,9 +458,10 @@ bool LoadShapeInfo(const std::wstring &id, File *out, std::wstring *why) {
     File f;
     if (!Load(id, Kind::Shape, &f, why)) return false;
     std::wstring reason;
-    int w = 0, h = 0;
-    bool ok = OpenShape(f.path, &w, &h, nullptr, &reason);
-    if (ok && (w != f.width || h != f.height)) ok = false, reason = L"the shape is not of the size its .ini says";
+    Shape m;
+    bool ok = OpenShape(f.path, &m, false, &reason);
+    f.own = m.own;
+    if (ok && (m.width != f.width || m.height != f.height)) ok = false, reason = L"the shape is not of the size its .ini says";
     if (!ok) {
         if (why) *why = L"file " + id + L": " + reason;
         return false;
@@ -431,10 +470,10 @@ bool LoadShapeInfo(const std::wstring &id, File *out, std::wstring *why) {
     return true;
 }
 
-bool ReadShape(const std::wstring &path, Shape *out, std::wstring *why) {
+bool ReadShape(const std::wstring &path, Shape *out, std::wstring *why, bool pixels) {
     std::wstring reason;
     Shape m;
-    if (!OpenShape(path, &m.width, &m.height, &m.pixels, &reason)) {
+    if (!OpenShape(path, &m, pixels, &reason)) {
         if (why) *why = reason;
         return false;
     }

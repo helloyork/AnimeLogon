@@ -72,7 +72,12 @@ bool ReadInputs(const ipc::Command &c, Inputs *out) {
         in.framing.focus = {std::clamp(Finite(c.focusX, .5f), 0.f, 1.f), std::clamp(Finite(c.focusY, .5f), 0.f, 1.f)};
         in.videoSequence = c.videoSequence;
         const std::string text(c.values, std::min<size_t>(c.valuesBytes, sizeof(c.values)));
+        const std::string pieces(c.pieces, std::min<size_t>(c.piecesBytes, sizeof(c.pieces)));
         MemoryBarrier(); if (sequence != c.sequence) continue;
+        in.pieces.clear();
+        for (size_t at = 0, end; (end = pieces.find('\n', at)) != std::string::npos; at = end + 1)
+            in.pieces.push_back(FromUtf8(std::string_view(pieces).substr(at, end - at)));
+        in.values.clear();
         size_t start = 0;
         while (start < text.size()) {
             const size_t end = text.find('\n', start), eq = text.find('=', start);
@@ -187,10 +192,12 @@ int DrawLive(const ipc::Command &command, ipc::Status *status, const ipc::Update
         if (hr != S_OK) return fail(L"shared frame synchronization failed", hr);
         ReadInputs(command, &in);
         float cost = 0;
-        if (!renderer.Draw(in, nullptr, output, scale, &cost, &why)) {
+        PiecesDrawn pieces;
+        if (!renderer.Draw(in, nullptr, output, scale, &cost, &why, false, command.room, &pieces)) {
             mutex->ReleaseSync(1);
             return fail(why, E_FAIL);
         }
+        status->pieces = pieces;
         status->milliseconds = cost;
         status->sequence = in.sequence;
         status->shown = applied;

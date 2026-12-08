@@ -394,7 +394,7 @@ std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
 
 }  // namespace
 
-Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height) {
+Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height, const std::vector<Cut> &cuts) {
     if (width <= 0 || height <= 0 || pixels.empty()) return Refuse("project.refused.value");
     const double unit = std::min(kStageSide / std::min(width, height), 16384.0 / std::max(width, height));
     auto side = [unit](int v) { return std::to_wstring(std::clamp((int)std::lround(v * unit), 16, 16384)); };
@@ -402,7 +402,50 @@ Result FromPicture(const std::wstring &name, const std::wstring &pixels, int wid
     if (called.empty()) called = i18n::Tr("project.unnamed");
     Scene s(Element{L"scene", {{L"format", L"2"}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
     const std::wstring image = s.AddAsset(L"image", L"pictures", pixels);
-    return AddLayer(s, {L"layer", {{L"id", s.NewId(L"layer")}, {L"source", image}, {L"full", L"true"}}, {}, 0}, {});
+    for (const Cut &c : cuts) {
+        const std::wstring source = c.picture.empty() ? image : s.AddAsset(L"image", L"pictures", c.picture);
+        const bool usable = !c.id.empty() && c.id.back() != L'-' && !s.Layer(c.id);
+        const std::wstring id = usable ? c.id : s.NewId(L"layer");
+        Element e{L"layer", {{L"id", id}, {L"source", source}, {L"full", L"true"}}, {}, 0};
+        if (!c.mask.empty()) Put(&e, L"mask", s.AddAsset(L"mask", L"masks", c.mask));
+        s.Name(id, c.name);
+        Scene::Insert(&s.root, -1, std::move(e));
+    }
+    return AddLayer(s, {L"layer", {{L"id", s.NewId(L"layer")}, {L"source", image}, {L"full", L"true"}}, {}, 0}, {L"", 0});
+}
+Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height) { return FromPicture(name, pixels, width, height, {}); }
+
+std::vector<Top> Tops(const Moment &m) {
+    std::vector<Top> tops;
+    const Scene s(m);
+    std::map<std::wstring, int> alike;
+    for (const Element &e : s.root.children)
+        if (IsLayer(e)) {
+            const std::wstring id = Get(e, L"id"), preset = e.name == L"particles" ? Get(e, L"preset") : L"";
+            std::wstring name = s.NameOf(id);
+            // Particles are called what falls, and the later ones alike numbered, as the page does (scenewords.ts).
+            if (const std::string key = "particles." + ToUtf8(preset); name.empty() && !preset.empty() && i18n::Has(key)) {
+                name = i18n::Tr(key);
+                if (const int n = ++alike[preset]; n > 1) name += L" " + std::to_wstring(n);
+            }
+            tops.push_back({id, name.empty() ? DefaultName(id, e.name) : name, e.Find(L"hidden") != nullptr});
+        }
+    return tops;
+}
+
+Result GiveIds(const Moment &m, const std::set<std::wstring> &taken) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    for (Element &e : s.root.children) {
+        const std::wstring old = Get(e, L"id");
+        if (!IsLayer(e) || !taken.count(old)) continue;
+        std::wstring id = s.NewId(e.name);
+        for (int n = 1; taken.count(id) || s.Layer(id); ++n) id = e.name + L"-" + std::to_wstring(n);
+        Put(&e, L"id", id);
+        s.Name(id, s.NameOf(old));
+        s.Name(old, L"");
+    }
+    return s.Done();
 }
 
 Result AddPicture(const Moment &m, const std::wstring &pixels, const Place &place) {
@@ -1114,6 +1157,7 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         return stand;
     };
     size_t number = 0;
+    const bool over = std::count_if(s.root.children.begin(), s.root.children.end(), [](const Element &c) { return IsLayer(c) && !c.Find(L"hidden"); }) > 0;
     const auto layers = [](const Element &e) {
         size_t n = 0;
         Each(e, [&](const Element &c) { n += IsLayer(c); });
@@ -1144,7 +1188,8 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
             }
             number += held;
             const bool room = group && Get(c, L"full") != L"true", counts = number < numbered;
-            if (!room && !counts) {
+            const bool ground = !group && std::none_of(in->children.begin(), in->children.begin() + i, IsLayer);
+            if (!room && !counts && !(ground && over)) {
                 in->children.erase(in->children.begin() + i);
                 continue;
             }
@@ -1419,7 +1464,8 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 
 }  // namespace
 
-// add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
+// add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}, either with
+// {over} in place of {parent, at}: directly over that item of the theme's stack, "" for the background; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
 // values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
 // height, fill} or with {area, edge} in place of {fill} (AreaOf); maskFill {asset, width, height, fill}; assetRemove
@@ -1433,7 +1479,7 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
     const int at = IndexOf(v[L"at"]);
-    const Place place{v[L"parent"].Str(), at};
+    const Place place = with.at ? Place{L"", *with.at} : Place{v[L"parent"].Str(), at};
     if (what == L"add") {
         const std::wstring kind = v[L"kind"].Str();
         if (kind == L"fill") return AddFill(m, v[L"color"].Str(), place);

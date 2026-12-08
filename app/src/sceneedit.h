@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,6 +54,24 @@ struct Motion {
 // A scene that shows one picture just as the picture wallpaper shows it: a stage of its shape, 1080 points
 // on the shorter side as the sizes of effects and particles are meant for, and one layer that fills it.
 Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height);
+
+// A layer cut out of the picture, over it: where `mask` has it, or `picture`, as large as the whole one, by
+// itself. `id` is the id it gets unless the scene cannot use it.
+struct Cut {
+    std::wstring id, name, mask, picture;
+};
+Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height, const std::vector<Cut> &cuts);
+
+// The layers that are in no group, from the bottom up; the first is the background. Each has the name the
+// page shows.
+struct Top {
+    std::wstring id, name;
+    bool hidden = false;
+    bool operator==(const Top &o) const { return id == o.id && name == o.name && hidden == o.hidden; }
+};
+std::vector<Top> Tops(const Moment &m);
+// Another id for each of those that has one of `taken`.
+Result GiveIds(const Moment &m, const std::set<std::wstring> &taken);
 
 // Layers. `pixels` is the name of pixels the project has (project::Folder::Put).
 Result AddPicture(const Moment &m, const std::wstring &pixels, const Place &place);
@@ -147,7 +166,7 @@ Result RemoveSetting(const Moment &m, const std::wstring &id);
 
 // The scene as it is built: without what is hidden, and the pictures and settings only that used. What is left
 // is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
-// among the layers that chance is drawn by.
+// among the layers that chance is drawn by, or was the background, which the next one does not become.
 animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
 // Other pixels for a picture or a mask, wherever it is used. A rig is none of them, and is refused.
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
@@ -167,6 +186,7 @@ struct With {
     Keep keep;
     MomentRef before;
     scenedrag::Canvas canvas;
+    std::optional<int> at = {};  // the place at the top level that the edit's `over` comes to (projects.h)
 };
 // An edit as the page sends it, an object whose `do` names it (the list is in the function).
 Result Apply(const Moment &m, const json::Value &edit, const With &with);

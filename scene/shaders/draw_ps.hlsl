@@ -1,8 +1,9 @@
 #include "draw.hlsli"
+#include "light.hlsli"
 Texture2D<float4> picture : register(t0);
 Texture2D<float4> maskPicture : register(t1);
 SamplerState linearClamp : register(s0);
-float4 main(float2 box : TEXCOORD0, float4 position : SV_Position) : SV_Target {
+float4 Color(float2 box, float4 position) {
     float2 uv = whole > .5 ? float2(dot(fromCanvas0.xyz, float3(position.xy, 1)), dot(fromCanvas1.xyz, float3(position.xy, 1))) : box * maskMap.xy + maskMap.zw;
     if (inside > .5 && (any(box < 0) || any(box > 1))) return 0;
     float4 c;
@@ -18,4 +19,11 @@ float4 main(float2 box : TEXCOORD0, float4 position : SV_Position) : SV_Target {
     if (premultiplied < .5) c.rgb *= c.a;
     if (useMask > .5) c *= any(uv < 0) || any(uv > 1) ? 0 : maskPicture.Sample(linearClamp, uv * maskRect.xy).r;
     return c * opacity;
+}
+struct Out { float4 color : SV_Target0; float4 light : SV_Target1; };
+Out main(float2 box : TEXCOORD0, float4 position : SV_Position) {
+    Out o;
+    o.color = Color(box, position);
+    o.light = Light(o.color, blend);
+    return o;
 }

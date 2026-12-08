@@ -144,10 +144,11 @@ public:
         using namespace animelogon;
         files::Shape shape;
         if (!files::IsFileId(id) || !files::Parse(ReadText(store::In(t_, files::InfoPath(id)), files::kMaxInfoBytes), out, why) ||
-            out->kind != files::Kind::Shape || !files::ReadShape(store::In(t_, files::ShapePath(id)), &shape, why))
+            out->kind != files::Kind::Shape || !files::ReadShape(store::In(t_, files::ShapePath(id)), &shape, why, false))
             return false;
         out->id = id;
         out->path = store::In(t_, files::ShapePath(id));
+        out->own = shape.own;
         return true;
     }
 

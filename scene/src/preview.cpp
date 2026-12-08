@@ -47,7 +47,7 @@ struct Preview::State {
     ULONGLONG asked = 0;  // when Newest was first asked
     void Take() {
         if (host.Poll()) { waiting = true; held = host.FrameSequence(); }
-        if (waiting && host.Ready() && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host.View())) {
+        if (waiting && host.Ready() && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host)) {
             waiting = false; reading = held;
         }
     }
@@ -69,7 +69,7 @@ struct Preview::State {
     // Asks for a frame when anything it shows is another than last time.
     void Request(const Inputs &input, bool running, bool videoUpdated) {
         const auto &d=input.data, &was=sentInputs.data;
-        const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning || input.framing != sentInputs.framing;
+        const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning || input.framing != sentInputs.framing || input.pieces != sentInputs.pieces;
         const bool request = marks || d.day != was.day ||
             d.battery != was.battery || d.progress != was.progress || d.mediaState != was.mediaState || d.wake != was.wake ||
             d.audio != was.audio || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;
@@ -106,7 +106,7 @@ struct Preview::State {
 Preview::Preview() = default;
 Preview::~Preview() = default;
 bool Preview::Open(const WallpaperInfo &w, int width, int height, const skin::Values &values, std::wstring *why, bool author,
-                   RenderQuality quality) {
+                   RenderQuality quality, size_t room) {
     s_.reset(); auto s = std::make_unique<State>(); Files files; scenegraph::Document doc;
     const auto dir=w.scenePath.substr(0,w.scenePath.find_last_of(L'\\'));
     // A scene the PC is too slow for, or one in the first scene format, shows its still picture.
@@ -131,6 +131,7 @@ bool Preview::Open(const WallpaperInfo &w, int width, int height, const skin::Va
     // The author's tool always shows the scene as it is, at full resolution.
     options.quality=author ? RenderQuality::Highest : quality;
     options.initial.values=s->values;
+    options.room=room;
     if (!s->host.Start(s->device.Get(),files,width,height,options,why)) return false;
     if (!w.videoPath.empty()) {
         s->videoPath=w.videoPath;
@@ -188,7 +189,7 @@ const plugin::Layers *Preview::Newest(const Inputs &input, bool running, bool *f
     for (int i=0;i<2;++i) {
         const LONG of=s.reading;
         // Until the video's first frame has come, the still under the preview is better than the poster.
-        if (s.readback.Finish(s.context.Get(),&s.last.width,&s.last.height,&s.last.back) && (!s.hasVideo || s.videoReady || s.any)) {
+        if (s.readback.Finish(s.context.Get(),&s.last.width,&s.last.height,&s.last.back,&s.last.pieces) && (!s.hasVideo || s.videoReady || s.any)) {
             *fresh=s.any=true; drawn=of;
         }
         s.Take();

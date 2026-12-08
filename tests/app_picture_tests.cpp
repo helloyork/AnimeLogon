@@ -39,6 +39,7 @@
 #include "format1_builtins.h"
 #include "library.h"
 #include "livepanels.h"
+#include "parts.h"
 #include "pictures.h"
 #include "wall.h"
 
@@ -1253,4 +1254,48 @@ TEST(AppPicturesASceneThemeFromTheStillDrawnWithItsValues) {
     stores.settings = L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper.tint = #ff0000\r\n";
     library.Reload();
     CHECK(pictures.Wallpaper(scene, Scaling::Fill, 64, 36, &p, kTheme) && red(p) && pictures.Drawn().empty());
+}
+
+// A frame that comes with its pieces is blurred only where each reaches, and shows what the whole pictures blurred show:
+// on one display, and on a wall of two, each blurred by itself.
+TEST(AFrameInPiecesIsBlurredAsItsPicture) {
+    constexpr int kW = 320, kH = 180;
+    std::vector<uint8_t> back((size_t)kW * kH * 4);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            uint8_t *q = &back[((size_t)y * kW + x) * 4];
+            q[0] = (uint8_t)(x * 255 / kW), q[1] = (uint8_t)((x / 16 + y / 16) % 2 ? 220 : 30), q[2] = (uint8_t)(y * 255 / kH), q[3] = 255;
+        }
+    // One that covers, with a soft edge, and one of light alone, which reaches the picture's corner.
+    const auto disc = [](RECT area, int covers) {
+        scene::PiecePixels p;
+        p.area = area;
+        const int w = area.right - area.left, h = area.bottom - area.top;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const float d = std::hypot((x + 0.5f) / w * 2 - 1, (y + 0.5f) / h * 2 - 1), a = std::clamp((1 - d) * 4, 0.0f, 1.0f);
+                for (int c : {200, 120, 60, covers}) p.bgra.push_back((uint8_t)std::lround(a * c));
+            }
+        return p;
+    };
+    const std::vector<scene::PiecePixels> pieces{disc({101, 33, 190, 141}, 255), disc({251, 121, 320, 180}, 0)};
+    const std::vector<app::Screen> wall{{{0, 0, 160, 180}, true, true}, {{160, 0, 320, 180}, true, false}};
+    for (const std::vector<app::Screen> &screens : {std::vector<app::Screen>{}, wall})
+        for (float percent : {0.3f, 1.5f, 4.0f}) {
+            app::Parts whole;
+            CHECK(app::PlaceParts(app::PartsOf(kW, kH, back, pieces), Scaling::Stretch, Focus{}, 1.0f, percent, kW, kH, screens, &whole));
+            std::vector<uint8_t> blurred = back;
+            std::vector<scene::PiecePixels> some = pieces;
+            app::BlurFrame(&blurred, &some, kW, kH, percent, screens);
+            const app::Parts got = app::PartsOf(kW, kH, blurred, some);
+            const auto off = [](const Picture &a, const Picture &b) {
+                int most = a.bgra.size() == b.bgra.size() ? 0 : 999;
+                for (size_t i = 0; most < 999 && i < a.bgra.size(); ++i) most = std::max(most, std::abs(a.bgra[i] - b.bgra[i]));
+                return most;
+            };
+            CHECK(got.pieces.size() == 2 && whole.pieces.size() == 2 && off(got.back, whole.back) == 0);
+            for (size_t k = 0; k < 2 && k < got.pieces.size(); ++k) CHECK(off(got.pieces[k], whole.pieces[k]) <= 1);
+            // The smallest blur leaves them small.
+            if (screens.empty() && percent < 1) CHECK(some[0].area.left > 80 && some[0].area.right < 210);
+        }
 }

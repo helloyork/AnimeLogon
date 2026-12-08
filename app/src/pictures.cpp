@@ -18,6 +18,7 @@
 
 #include "animelogon/blur.h"
 #include "animelogon/background.h"
+#include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/layers.h"
 #include "animelogon/log.h"
@@ -25,11 +26,14 @@
 #include "animelogon/placement.h"
 #include "animelogon/resolve.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenepieces.h"
+#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
 #include "library.h"
+#include "scenestill.h"
 
 using Microsoft::WRL::ComPtr;
 using namespace animelogon;
@@ -39,6 +43,8 @@ namespace app {
 namespace {
 
 constexpr UINT kStillWidth = 1920;
+// How many wallpapers in parts are kept, up to 40 MB each.
+constexpr size_t kKeptParts = 6;
 
 // Windows N has no Media Foundation without the Media Feature Pack, and mfplat is delay-loaded,
 // so it is looked for before anything calls into it.
@@ -450,6 +456,95 @@ private:
     std::vector<std::thread> threads_;
 };
 
+class Pictures::Drawer {
+public:
+    struct Job {
+        std::wstring key, theme, directory;
+        scenegraph::Values values;
+        int width = 0, height = 0;
+        std::vector<std::wstring> pieces;
+    };
+
+    Drawer() : thread_([this] { Run(); }) {}
+    ~Drawer() {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        thread_.join();
+    }
+    Drawer(const Drawer &) = delete;
+    Drawer &operator=(const Drawer &) = delete;
+
+    // What was drawn for `job`, once; null until then, and for good where it could not be. Of a theme only what is
+    // wanted last is drawn.
+    std::shared_ptr<const Parts> Take(const Job &job) {
+        std::lock_guard<std::mutex> l(m_);
+        if (const auto it = drawn_.find(job.key); it != drawn_.end()) {
+            const std::shared_ptr<const Parts> parts = std::move(it->second);
+            drawn_.erase(it);
+            return parts;
+        }
+        if (failed_.count(job.key) || doing_ == job.key) return nullptr;
+        queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Job &j) { return j.theme == job.theme; }), queue_.end());
+        queue_.push_back(job);
+        cv_.notify_all();
+        return nullptr;
+    }
+    std::vector<std::wstring> Themes() {
+        std::lock_guard<std::mutex> l(m_);
+        return std::exchange(themes_, {});
+    }
+    void Wait() {
+        std::unique_lock<std::mutex> l(m_);
+        cv_.wait(l, [&] { return queue_.empty() && doing_.empty(); });
+    }
+
+private:
+    void Run() {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::unique_lock<std::mutex> l(m_);
+        for (;;) {
+            cv_.wait(l, [&] { return stop_ || !queue_.empty(); });
+            if (stop_) break;
+            const Job job = std::move(queue_.front());
+            queue_.pop_front();
+            doing_ = job.key;
+            l.unlock();
+            scenestill::Still still;
+            std::wstring why;
+            std::shared_ptr<Parts> parts;
+            if (scenestill::Draw(job.directory, job.values, job.width, job.height, job.pieces, stop_, &still, &why))
+                parts = std::make_shared<Parts>(PartsOf(still.width, still.height, still.back, still.pieces));
+            else if (!stop_) ALOG(L"pictures: the scene of %s is not drawn in parts: %s", job.theme.c_str(), why.c_str());
+            l.lock();
+            doing_.clear();
+            if (parts && parts->back.width) {
+                // Asked for again soon, or not at all.
+                if (drawn_.size() >= kKeptParts) drawn_.clear();
+                drawn_[job.key] = std::move(parts);
+                themes_.push_back(job.theme);
+            } else {
+                failed_.insert(job.key);
+            }
+            cv_.notify_all();
+        }
+        l.unlock();
+        if (SUCCEEDED(co)) CoUninitialize();
+    }
+
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Job> queue_;
+    std::wstring doing_;
+    std::map<std::wstring, std::shared_ptr<const Parts>> drawn_;
+    std::set<std::wstring> failed_;
+    std::vector<std::wstring> themes_;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
+
 Pictures::Pictures(const Library &library) : library_(library) {}
 
 Pictures::~Pictures() = default;
@@ -483,6 +578,8 @@ void Pictures::Forget() {
     stills_.clear();
     shapes_.clear();
     placed_.clear();
+    parts_.clear();
+    placedParts_ = {};
     ForgetFonts();
     if (loader_) QueueStills(preloadFirst_);
 }
@@ -545,6 +642,9 @@ std::vector<std::wstring> Pictures::Drawn() {
     // desktop; one that has not come by then is not coming (a lock screen that cannot draw it).
     constexpr ULONGLONG kGiveUpMs = 120000;
     std::vector<std::wstring> themes;
+    if (drawer_)
+        for (const std::wstring &theme : drawer_->Themes())
+            if (std::find(themes.begin(), themes.end(), theme) == themes.end()) themes.push_back(theme);
     const ULONGLONG now = GetTickCount64();
     for (auto it = awaited_.begin(); it != awaited_.end();) {
         if (GetFileAttributesW(it->first.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -573,6 +673,103 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
     return true;
 }
 
+void Pictures::Wait() {
+    if (drawer_) drawer_->Wait();
+}
+
+std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const std::wstring &themeId, const Division &division) {
+    std::wstring key = theme.wallpaper;
+    const auto kept = [&]() -> std::shared_ptr<const Parts> {
+        const auto it = std::find_if(parts_.begin(), parts_.end(), [&](const auto &p) { return p.first == key; });
+        if (it == parts_.end()) return nullptr;
+        std::rotate(parts_.begin(), it, it + 1);
+        return parts_.front().second;
+    };
+    const auto keep = [&](std::shared_ptr<const Parts> parts) {
+        if (parts_.size() >= kKeptParts) parts_.pop_back();
+        parts_.insert(parts_.begin(), {key, parts});
+        return parts;
+    };
+    if (!division.scene) {
+        for (const Division::Cut &c : division.cuts) {
+            key += L"|";
+            for (const std::wstring &id : c.own) key += L" " + id;
+        }
+        if (auto parts = kept()) return parts;
+        const Picture *still = Still(theme.wallpaper);
+        if (!still) return nullptr;
+        auto parts = std::make_shared<Parts>();
+        parts->back = *still;
+        parts->whole = true;
+        for (const Division::Cut &c : division.cuts) {
+            std::vector<files::Shape> own;
+            for (const std::wstring &id : c.own) {
+                files::File file;
+                files::Shape shape;
+                std::wstring why;
+                if (library_.stores().Store().LoadShape(id, &file, &why) && files::ReadShape(file.path, &shape, &why) && shape.own) own.push_back(std::move(shape));
+                else ALOG(L"pictures: a layer of %s: %s -- drawn without it", theme.wallpaper.c_str(), why.c_str());
+            }
+            // One that is not there covers nothing.
+            files::Shape joined;
+            Picture piece;
+            if (layers::Join(own, &joined)) piece = PieceOf(joined, still->width, still->height);
+            if (!piece.width) piece = Clear(still->width, still->height);
+            parts->pieces.push_back(std::move(piece));
+        }
+        return keep(std::move(parts));
+    }
+    // As the lock screen asks for it (overlay/src/plan.cpp), which has then drawn it already.
+    const auto &all = library_.wallpapers();
+    const auto w = std::find_if(all.begin(), all.end(), [&](const WallpaperInfo &i) { return i.id == theme.wallpaper; });
+    scenegraph::Document scene;
+    if (themeId.empty() || w == all.end() || w->width <= 0 || w->height <= 0 || !library_.LoadScene(themeId, &scene)) return nullptr;
+    const std::vector<std::wstring> pieces = division.Layers();
+    if (scene::PiecesFor(w->width, w->height, pieces.size()) < pieces.size()) return nullptr;
+    const scenegraph::Values values = scenegraph::Changed(scene, library_.settings().OverridesFor(themeId).wallpaperValues);
+    for (const std::wstring &id : pieces) key += L"|" + id;
+    for (const auto &[name, value] : values) key += L"\n" + name + L"=" + value;
+    if (auto parts = kept()) return parts;
+    const UINT width = std::min<UINT>((UINT)w->width, kStillWidth), height = std::max(1u, (UINT)((uint64_t)w->height * width / w->width));
+    Parts files;
+    for (const std::wstring &path : SceneStillParts(themeId, theme.wallpaper, values, pieces)) {
+        std::vector<uint8_t> bytes;
+        int wide = 0, high = 0;
+        if (!secure::ReadFileBytes(path, &bytes, 256ull * 1024 * 1024) || !bitmap::ReadSize(bytes.data(), std::min(bytes.size(), bitmap::kHeaderBytes), bytes.size(), &wide, &high) ||
+            (files.back.width && ((UINT)wide != files.back.width || (UINT)high != files.back.height)))
+            break;
+        Picture p{(UINT)wide, (UINT)high, std::vector<uint8_t>(bytes.begin() + bitmap::kHeaderBytes, bytes.end())};
+        if (files.back.width) files.pieces.push_back(std::move(p));
+        else files.back = std::move(p);
+    }
+    if (auto parts = std::make_shared<Parts>(); files.pieces.size() == pieces.size() && ScaleParts(files, width, height, parts.get())) return keep(std::move(parts));
+    if (!drawer_) drawer_ = std::make_unique<Drawer>();
+    const size_t slash = w->scenePath.find_last_of(L'\\');
+    auto parts = drawer_->Take({key, themeId, w->scenePath.substr(0, slash), values, (int)width, (int)height, pieces});
+    return parts ? keep(std::move(parts)) : nullptr;
+}
+
+std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, const std::wstring &themeId, const Division &division, UINT width,
+                                                   UINT height, const std::vector<Screen> &screens) {
+    std::shared_ptr<const Parts> from;
+    if (given_.second && !themeId.empty() && given_.first == themeId) {
+        from = given_.second;
+        if (from->pieces.size() != division.cuts.size()) return nullptr;
+    } else if (division.any()) {
+        from = PartsFor(theme, themeId, division);
+    }
+    if (!from) return nullptr;
+    std::wstring key = Format(L"%p %ux%u %s %s %g %g", from.get(), width, height, ToString(theme.fit), FocusText(theme.focus).c_str(), theme.brightness, theme.blur);
+    if (theme.blur > 0.0f)
+        for (const Screen &s : screens)
+            key += Format(L" %ld,%ld,%ld,%ld%s", s.rect.left, s.rect.top, s.rect.right, s.rect.bottom, s.primary ? L"*" : L"");
+    if (placedParts_.second && placedParts_.first == key) return placedParts_.second;
+    auto placed = std::make_shared<Parts>();
+    if (!PlaceParts(*from, theme.fit, theme.focus, theme.brightness, theme.blur, width, height, screens, placed.get())) return nullptr;
+    placedParts_ = {key, placed};
+    return placed;
+}
+
 const files::Shape *Pictures::ReadLayer(const std::wstring &id) {
     auto shape = shapes_.find(id);
     if (shape == shapes_.end()) {
@@ -590,6 +787,11 @@ bool Pictures::LayerShape(const std::wstring &id, UINT height, Picture *out) {
     if (!shape || !height) return false;
     const uint32_t w0 = (uint32_t)shape->width, h0 = (uint32_t)shape->height, h = std::min<uint32_t>(height, h0);
     const uint32_t w = std::max(1u, (uint32_t)std::lround((double)w0 * h / h0));
+    if (shape->own) {
+        *out = PieceOf(*shape, w, h);
+        for (size_t i = 0; i < out->bgra.size(); i += 4) out->bgra[i + 3] = *std::max_element(&out->bgra[i], &out->bgra[i] + 4);
+        return out->width > 0;
+    }
     out->width = w;
     out->height = h;
     out->bgra.resize((size_t)w * h * 4);
@@ -612,7 +814,8 @@ const Picture *Pictures::CutFrom(const theme::Theme &theme, const std::wstring &
     const WallpaperInfo *wallpaper = nullptr;
     for (const WallpaperInfo &w : library_.wallpapers())
         if (w.id == theme.wallpaper) wallpaper = &w;
-    if (theme.layers.empty() || !wallpaper || !TakesLayers(*wallpaper)) return nullptr;
+    // Layers that are no shapes are in the wallpaper's own parts (PartsFor).
+    if (theme.layers.empty() || theme.layers.front().own || theme.layers.front().OfScene() || !wallpaper || !TakesLayers(*wallpaper)) return nullptr;
     // Over the picture the wallpaper is drawn from here, whose sides are whole pixels of their own. One
     // that cannot be read is drawn as the default wallpaper, which the layers were not cut out of.
     const Picture *still = themeId.empty() ? nullptr : OwnStill(themeId, theme.wallpaper);
@@ -696,19 +899,35 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
                      const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen,
-                     std::vector<Glass> *glasses, bool samples) {
+                     std::vector<Glass> *glasses, bool samples, const size_t *level) {
     const size_t dot = only.find(L'.');
     const std::wstring onlyInstance = only.substr(0, dot);
     const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
     if (!width || !height) return false;
+    const std::vector<Screen> wall = screens ? *screens : std::vector<Screen>();
+    const Division whole = DivisionOf(library_, themeId, theme);
+    Division division;
+    std::shared_ptr<const Parts> parts;
+    // A scene given in parts is shown as it is even where nothing lies between them.
+    if (draw != Draw::ComponentsOnly) {
+        division = whole.For(theme);
+        if (given_.second && given_.first == themeId) division = given_.second->pieces.empty() ? Division{} : whole;
+        parts = draw == Draw::Everything || given_.second ? PlacedParts(theme, themeId, division, width, height, wall) : nullptr;
+        if (!parts) division = {};
+    }
     Picture drawn;
     if (draw == Draw::ComponentsOnly) drawn = Clear(width, height);
+    else if (parts) {
+        drawn = parts->back;
+        if (draw == Draw::WallpaperOnly)
+            for (const Picture &p : parts->pieces) layers::LayOver(drawn.bgra.data(), p.bgra.data(), p.bgra.size() / 4);
+    }
     else if (!Wallpaper(theme.wallpaper, theme.fit, width, height, &drawn, themeId, theme.focus)) return false;
     else {
         // At the theme's brightness and blur, as the logon screen draws it; the components over it
         // are neither darkened nor blurred.
         animelogon::ApplyBrightness(drawn.bgra.data(), drawn.bgra.size() / 4, 4, theme.brightness);
-        BlurWallpaper(drawn.bgra.data(), width, height, theme.blur, screens ? *screens : std::vector<Screen>());
+        BlurWallpaper(drawn.bgra.data(), width, height, theme.blur, wall);
     }
     if (draw != Draw::WallpaperOnly) {
         const RECT all{0, 0, (LONG)width, (LONG)height};
@@ -724,28 +943,38 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
         // The components that are shown, in the steps the logon screen draws the stack in, its layers
         // between them.
         std::vector<Placed> shapes;
-        if (only.empty()) shapes = Shapes(theme, width, height, screens ? *screens : std::vector<Screen>(), themeId);
+        if (only.empty() && !whole.any()) shapes = Shapes(theme, width, height, wall, themeId);
         std::vector<const theme::Instance *> shown;
         std::vector<size_t> over;
         std::vector<bool> there;
         for (const theme::Instance &i : theme.components)
-            if (i.visible) shown.push_back(&i);
+            if (i.visible && (!level || whole.LevelOf((size_t)(&i - theme.components.data())) == *level)) shown.push_back(&i);
+        const auto under = [&](size_t components) {
+            return (size_t)std::count_if(shown.begin(), shown.end(), [&](const theme::Instance *i) { return (size_t)(i - theme.components.data()) < components; });
+        };
         for (size_t l = 0; l < shapes.size(); ++l) {
-            over.push_back((size_t)std::count_if(shown.begin(), shown.end(), [&](const theme::Instance *i) {
-                return (size_t)(i - theme.components.data()) < theme.layers[l].over;
-            }));
+            over.push_back(under(theme.layers[l].over));
             there.push_back(shapes[l] != nullptr);
         }
-        const std::vector<layers::Step> steps = layers::Steps(shown.size(), over, there);
+        // Every piece is laid over, also one with nothing under it, as the wallpaper is not whole without.
+        std::vector<layers::Step> steps;
+        for (size_t k = 0; k < division.cuts.size(); ++k)
+            steps.push_back({k ? steps.back().last : 0, under(division.cuts[k].over), (int)k});
+        if (parts) steps.push_back({steps.empty() ? 0 : steps.back().last, shown.size(), layers::kNone});
+        else steps = layers::Steps(shown.size(), over, there);
+        // Where no components are shown, what lies over them is there all the same.
+        const bool everywhere = parts && where.size() == 1 && where[0].components && EqualRect(&where[0].rect, &all);
+        if (parts && !everywhere)
+            for (const Picture &p : parts->pieces) layers::LayOver(drawn.bgra.data(), p.bgra.data(), p.bgra.size() / 4);
         for (size_t s = 0; s < where.size(); ++s) {
             if (!where[s].components) continue;
             RECT r{};
             if (!IntersectRect(&r, &where[s].rect, &all)) continue;
             // Each screen is drawn on as a display of its own size.
-            const bool whole = EqualRect(&r, &all);
-            Picture part = whole ? std::move(drawn) : Crop(drawn, r);
+            const bool full = EqualRect(&r, &all);
+            Picture part = full && (!parts || everywhere) ? std::move(drawn) : Crop(parts ? parts->back : drawn, r);
             Picture wallpaper;  // as it is under the components, for the layers
-            if (steps.size() > 1 && draw == Draw::Everything) wallpaper = part;
+            if (steps.size() > 1 && draw == Draw::Everything && !parts) wallpaper = part;
             for (const layers::Step &step : steps) {
                 for (size_t n = step.first; n < step.last; ++n) {
                     const theme::Instance &i = *shown[n];
@@ -803,6 +1032,11 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                         }
                 }
                 if (step.layer == layers::kNone) break;
+                if (parts) {
+                    for (UINT y = 0; y < part.height; ++y)
+                        layers::LayOver(&part.bgra[(size_t)y * part.width * 4], &parts->pieces[(size_t)step.layer].bgra[(((size_t)r.top + y) * width + r.left) * 4], part.width);
+                    continue;
+                }
                 for (UINT y = 0; y < part.height; ++y) {
                     const uint8_t *shape = &(*shapes[(size_t)step.layer])[((size_t)r.top + y) * width + r.left];
                     uint8_t *row = &part.bgra[(size_t)y * part.width * 4];
@@ -810,7 +1044,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                     else layers::Cover(row, &wallpaper.bgra[(size_t)y * part.width * 4], shape, part.width);
                 }
             }
-            if (whole) drawn = std::move(part);
+            if (full) drawn = std::move(part);
             else Paste(&drawn, part, r);
         }
     }
@@ -846,11 +1080,11 @@ data::Snapshot LockSnapshot(const data::Snapshot &read, unsigned known, uint64_t
     return s;
 }
 
-void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens) {
+void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens, bool fourth) {
     if (percent <= 0 || !width || !height) return;
     const float sigma = WallSigma(percent, screens, height);
     if (screens.empty()) {
-        animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma);
+        animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma, kBlurThreads, fourth);
         return;
     }
     Picture whole;
@@ -868,7 +1102,7 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
         covered += (uint64_t)(r.right - r.left) * (r.bottom - r.top);
     }
     // Where the displays leave part of the wall's bounds bare, that part is blurred as one piece.
-    if (covered < (uint64_t)width * height) animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma);
+    if (covered < (uint64_t)width * height) animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma, kBlurThreads, fourth);
     // Each display as the logon screen blurs it: its part with the wall around it as far as the blur
     // reaches, so that the blur runs on across the seams (blur.h Reach), then cut back to the part.
     for (const RECT &r : parts) {
@@ -876,7 +1110,7 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
             animelogon::blur::Reach({0, 0, (int)width, (int)height}, {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom}, sigma);
         const RECT wide{r.left - m.left, r.top - m.top, r.right + m.right, r.bottom + m.bottom};
         Picture part = Crop(whole, wide);
-        animelogon::blur::Apply(part.bgra.data(), (int)part.width, (int)part.height, 4, sigma);
+        animelogon::blur::Apply(part.bgra.data(), (int)part.width, (int)part.height, 4, sigma, kBlurThreads, fourth);
         const UINT partW = (UINT)(r.right - r.left), partH = (UINT)(r.bottom - r.top);
         for (UINT y = 0; y < partH; ++y)
             memcpy(bgra + (((size_t)r.top + y) * width + r.left) * 4, &part.bgra[(((size_t)y + m.top) * part.width + m.left) * 4],

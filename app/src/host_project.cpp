@@ -35,6 +35,7 @@
 #include <algorithm>
 
 #include "animelogon/i18n.h"
+#include "animelogon/layers.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -249,6 +250,12 @@ void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, co
     ShowProject();
     SendProject();
     AnswerProject(op, seq, ok, why, made);
+    // The layers of the scene are the theme's, and the components lie among them.
+    if (projects_.StackChanged() && library_.open() == projects_.id()) {
+        SendState();
+        RenderPreview();
+        SendPreview(seq);
+    }
     if (ok && !live) CheckRigs();
 }
 
@@ -279,7 +286,20 @@ void Host::KeepProjectPicture() {
     Shape(id, kWidth, &height);
     const std::vector<Screen> wall = Wall(kWidth, height);
     Picture p;
-    if (!pictures_.Theme(library_.Edited(id), kWidth, height, Draw::Everything, &p, nullptr, &wall, L"", nullptr, id)) return;
+    const theme::Theme t = library_.Edited(id);
+    // Its scene as the stage showed it last.
+    if (const plugin::Layers *f = ProjectAnimated(id) ? stage_.Last() : nullptr) {
+        auto parts = std::make_shared<Parts>(PartsOf(f->width, f->height, f->back, f->pieces));
+        if (parts->pieces.size() != DivisionOf(library_, id, t).cuts.size()) {
+            for (const Picture &piece : parts->pieces) layers::LayOver(parts->back.bgra.data(), piece.bgra.data(), piece.bgra.size() / 4);
+            parts->pieces.clear();
+        }
+        parts->placed = true;
+        if (parts->back.width) pictures_.Show(id, std::move(parts));
+    }
+    const bool drawn = pictures_.Theme(t, kWidth, height, Draw::Everything, &p, nullptr, &wall, L"", nullptr, id);
+    pictures_.Show(L"", nullptr);
+    if (!drawn) return;
     const std::vector<uint8_t> png = Png(p);
     // Without one the list shows an empty frame: nothing to trouble the person with.
     const std::wstring path = projects_.folder()->dir() + kProjectPicture;

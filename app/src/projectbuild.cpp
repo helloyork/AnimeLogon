@@ -5,9 +5,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
@@ -21,6 +23,7 @@
 #include "projects.h"
 #include "sceneedit.h"
 #include "sceneimport.h"
+#include "scenestill.h"
 
 using namespace animelogon;
 using Microsoft::WRL::ComPtr;
@@ -143,13 +146,99 @@ bool PackScene(const scenedraft::State &state, const project::Folder &folder, co
     return package::WriteToMemory(items, archive, why);
 }
 
-// theme.xml of `items` or of a staged package, naming `wallpaper`.
-bool NameWallpaper(std::string_view text, const std::wstring &wallpaper, std::string *out, std::wstring *why) {
+// theme.xml of `items` or of a staged package, naming `wallpaper` and having `layers`.
+bool NameWallpaper(std::string_view text, const std::wstring &wallpaper, const std::vector<theme::Layer> &layers, std::string *out, std::wstring *why) {
     theme::Theme t;
     if (!theme::Parse(text, theme::Form::Package, &t, why)) return false;
     t.wallpaper = wallpaper;
+    t.layers = layers;
     *out = theme::Normalize(t);
     return theme::Parse(*out, theme::Form::Package, &t, why);
+}
+
+// The layers of the project's scene that are seen, where `t`, the theme it is built as, has them among its
+// components.
+std::vector<theme::Layer> LayersIn(const theme::Theme &t, const theme::Theme &project, const project::Moment &moment) {
+    std::set<std::wstring> hidden;
+    for (const sceneedit::Top &l : LayersOf(moment))
+        if (l.hidden) hidden.insert(l.id);
+    std::vector<theme::Layer> layers;
+    size_t over = 0;
+    for (const std::wstring &item : project.Stack())
+        if (t.Find(item)) {
+            ++over;
+        } else if (const theme::Layer *l = project.FindLayer(item); l && !hidden.count(item)) {
+            layers.push_back(*l);
+            layers.back().over = over;
+        }
+    return layers;
+}
+
+// No more than a theme has with files of their own: the lowest that have no component between them become one,
+// which goes by the upper one's name. Each entry is the ids of the layers one has in it. False when there are
+// still more.
+bool Fewer(std::vector<theme::Layer> *layers, std::vector<std::wstring> *begins) {
+    begins->clear();
+    for (const theme::Layer &l : *layers) begins->push_back(l.id);
+    for (size_t i = 1; layers->size() > theme::kMaxLayers && i < layers->size();) {
+        if ((*layers)[i].over != (*layers)[i - 1].over) {
+            ++i;
+            continue;
+        }
+        layers->erase(layers->begin() + (ptrdiff_t)i - 1);
+        begins->erase(begins->begin() + (ptrdiff_t)i);
+    }
+    return layers->size() <= theme::kMaxLayers;
+}
+
+constexpr int kPictureSide = 4096, kLeastSide = 1920;
+
+// How large a picture that stands for the scene is: as fine as the finest of its pictures.
+void PictureSize(const scenegraph::Document &d, const scenedraft::State &state, const project::Folder &folder, int *width, int *height) {
+    int side = kLeastSide;
+    for (const scenegraph::Asset &a : d.assets) {
+        const auto named = state.pixels.find(a.id);
+        int w = 0, h = 0;
+        if (a.kind == scenegraph::AssetKind::Image && named != state.pixels.end() && folder.SizeOf(named->second, &w, &h)) side = std::max({side, w, h});
+    }
+    const double scale = std::min({std::min(side, kPictureSide) / (double)std::max(d.width, d.height), (double)bitmap::kMaxShortSide / std::min(d.width, d.height)});
+    *width = std::max(1, (int)std::lround(d.width * scale));
+    *height = std::max(1, (int)std::lround(d.height * scale));
+}
+
+// The picture that stands for the scene and each of its layers by itself, as items; `layers` are given their files.
+bool PackPicture(const scenegraph::Document &d, const scenedraft::State &state, const project::Folder &folder, const std::wstring &workDir,
+                 const std::atomic<bool> &cancel, std::vector<theme::Layer> *layers, const std::vector<std::wstring> &begins,
+                 std::vector<package::Item> *items, std::wstring *why) {
+    int width = 0, height = 0;
+    PictureSize(d, state, folder, &width, &height);
+    const scenedraft::Source pixels = [&folder](const std::wstring &name) { return folder.Get(name); };
+    scenestill::Still whole, parts;
+    if (!scenestill::Draw(state, pixels, width, height, {}, {}, cancel, &whole, why)) return false;
+    if (!begins.empty() && !scenestill::Draw(state, pixels, width, height, {}, begins, cancel, &parts, why)) return false;
+    Pixels picture;
+    picture.width = width;
+    picture.height = height;
+    picture.bytes = std::move(whole.back);
+    const std::wstring file = workDir + L"\\picture.png";
+    if (picture.bytes.size() != (size_t)width * height * 4 || !WritePng(picture, file)) {
+        *why = L"cannot write " + file;
+        return false;
+    }
+    items->push_back({"wallpaper.png", file, {}});
+    for (size_t i = 0; i < parts.pieces.size(); ++i) {
+        const scene::PiecePixels &p = parts.pieces[i];
+        std::vector<uint8_t> all((size_t)width * height * 4, 0);
+        const size_t row = (size_t)(p.area.right - p.area.left) * 4;
+        for (LONG y = p.area.top; y < p.area.bottom; ++y)
+            std::copy_n(p.bgra.data() + row * (size_t)(y - p.area.top), row, all.data() + ((size_t)y * width + p.area.left) * 4);
+        package::Item item{"layers/" + ToUtf8((*layers)[i].id) + ".png", L"", {}};
+        if (!image::EncodeShapePng(files::OwnLayer(width, height, all), &item.bytes, why)) return false;
+        (*layers)[i].shape = FromUtf8(item.name);
+        (*layers)[i].own = true;
+        items->push_back(std::move(item));
+    }
+    return true;
 }
 
 // A directory of its own for a while.
@@ -177,7 +266,7 @@ std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Mom
 
 bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const std::atomic<bool> &cancel, std::vector<package::Item> *items,
            std::wstring *error) {
-    const ProjectStore store(p.folder->dir(), p.info, p.moment.theme);
+    const ProjectStore store(p.folder->dir(), p.info, p.moment);
     Settings settings = p.settings;
     // The exporter packs the wallpapers a library keeps, which the project's scene is not one of: the
     // theme goes without one, and is given the scene after.
@@ -185,18 +274,36 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
     if (!exporter::Build(p.info.id, settings, store, workDir, items, error, true, pictures)) return false;
     if (cancel) return false;
     if (!p.moment.animation) return true;
-    package::Item scene{ToUtf8(kSceneFile), L"", {}};
     std::wstring why;
-    std::string text;
-    const std::vector<uint8_t> &xml = items->front().bytes;
     const scenedraft::State shown = sceneedit::Built(*p.moment.animation, [&](const scenegraph::Placed &placed) {
         const auto named = p.moment.animation->scene.pixels.find(placed.source);
         int width = 0, height = 0;
         return named != p.moment.animation->scene.pixels.end() && p.folder->SizeOf(named->second, &width, &height) ? scenegraph::Size{(double)width, (double)height}
                                                                                                                 : scenegraph::Size{};
     });
-    if (!PackScene(shown, *p.folder, workDir, cancel, &scene.bytes, &why) ||
-        !NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kSceneFile, &text, &why)) {
+    const std::vector<uint8_t> &xml = items->front().bytes;
+    const std::string_view built((const char *)xml.data(), xml.size());
+    theme::Theme t, project;
+    std::vector<package::Item> made;
+    std::string text;
+    const auto pack = [&] {
+        scenegraph::Document d;
+        if (!theme::Parse(built, theme::Form::Package, &t, &why) || !store.LoadTheme(p.info.id, &project, &why) ||
+            !scenegraph::Parse(shown.document, scenegraph::Mode::Package, &d, &why))
+            return false;
+        std::vector<theme::Layer> layers = LayersIn(t, theme::Edited(project, p.settings.OverridesFor(p.info.id)), p.moment), own = layers;
+        std::vector<std::wstring> begins;
+        if (scenestill::IsPicture(d) && Fewer(&own, &begins)) {
+            if (PackPicture(d, shown, *p.folder, workDir, cancel, &own, begins, &made, &why)) return NameWallpaper(built, L"wallpaper.png", own, &text, &why);
+            if (cancel) return false;
+            // It is a scene all the same.
+            ALOG(L"project: no picture stands for the scene of %s: %s", p.info.id.c_str(), why.c_str());
+            made.clear();
+        }
+        made.push_back({ToUtf8(kSceneFile), L"", {}});
+        return PackScene(shown, *p.folder, workDir, cancel, &made.front().bytes, &why) && NameWallpaper(built, kSceneFile, layers, &text, &why);
+    };
+    if (!pack()) {
         if (!cancel) {
             ALOG(L"project: %s is not packed: %s", p.info.id.c_str(), why.c_str());
             *error = i18n::Tr("project.build.failed");
@@ -204,7 +311,7 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
         return false;
     }
     items->front().bytes.assign(text.begin(), text.end());
-    items->insert(items->begin() + 1, std::move(scene));
+    items->insert(items->begin() + 1, std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
     return true;
 }
 
@@ -240,12 +347,16 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     // A scene goes in by the same door as an author's, and the rest of the package without it.
     const auto scene = std::find_if(items.begin(), items.end(), [](const package::Item &i) { return i.name == ToUtf8(kSceneFile); });
     std::vector<uint8_t> archive;
+    std::vector<theme::Layer> layers;
     if (scene != items.end()) {
         archive = std::move(scene->bytes);
         items.erase(scene);
         std::string text;
         std::vector<uint8_t> &xml = items.front().bytes;
-        if (!NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kNoWallpaper, &text, &why)) return failed;
+        const std::string_view built((const char *)xml.data(), xml.size());
+        theme::Theme t;
+        if (!theme::Parse(built, theme::Form::Package, &t, &why) || !NameWallpaper(built, kNoWallpaper, {}, &text, &why)) return failed;
+        layers = t.layers;
         xml.assign(text.begin(), text.end());
     }
     const std::wstring file = work.dir + L"\\project.altheme";
@@ -266,7 +377,7 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     std::vector<uint8_t> xml;
     std::string text;
     if (!secure::ReadFileBytes(dir + L"\\theme.xml", &xml, theme::kMaxBytes) ||
-        !NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kSceneFile, &text, &why) || !DeleteFileW((dir + L"\\theme.xml").c_str()) ||
+        !NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kSceneFile, layers, &text, &why) || !DeleteFileW((dir + L"\\theme.xml").c_str()) ||
         !WriteNew(dir + L"\\theme.xml", text)) {
         ALOG(L"project: the staged theme cannot be given its scene: %s", why.c_str());
         return failed;

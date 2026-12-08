@@ -11,9 +11,12 @@
 #include <thread>
 
 #include "animelogon/files.h"
+#include "animelogon/layers.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
 #include "junction.h"
+#include "pictures.h"
+#include "scenestill.h"
 
 using namespace projectbox;
 using namespace app;
@@ -71,6 +74,27 @@ bool CanImport() {
         return true;
     std::printf("  skipped: no hardware adapter to import a scene with\n");
     return false;
+}
+
+// The stack of the page's theme, checked against the scene: its layers with their names, each once, in the
+// scene's order, and the components the theme has.
+std::vector<std::wstring> StackOf(const Page &page) {
+    const theme::Theme t = page.library.Edited(page.projects.id());
+    const std::vector<sceneedit::Top> tops = LayersOf(page.projects.now());
+    bool agree = t.layers.size() + 1 == tops.size();
+    for (size_t n = 0; agree && n < t.layers.size(); ++n) agree = t.layers[n].id == tops[n + 1].id && t.layers[n].name == tops[n + 1].name && t.layers[n].OfScene() && !t.Find(t.layers[n].id);
+    CHECK(agree);
+    // What the project keeps says the same as what the library holds.
+    theme::Theme own;
+    const std::vector<std::wstring> stack = t.Stack();
+    CHECK(ProjectStore(page.projects.folder()->dir(), page.projects.folder()->info(), page.projects.now()).LoadTheme(page.projects.id(), &own, nullptr) &&
+          theme::Edited(own, OverridesOf(*page.projects.now().edits)).Stack() == stack);
+    return stack;
+}
+std::wstring Words(const std::vector<std::wstring> &ids) {
+    std::wstring all;
+    for (const std::wstring &id : ids) all += id + L" ";
+    return all;
 }
 
 std::vector<std::wstring> Built(const std::wstring &name) {
@@ -416,8 +440,8 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     const std::wstring import = staging::NewImportDir();
     CHECK(staging::Package(file, import, cancel, {}).ok == staging::kTakesScenes);
 
-    // What is hidden is left out, with the files only it used.
-    CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"hidden":true}})"));
+    // What is hidden is left out, with the files only it used. Without anything that moves it would be a picture.
+    CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"hidden":true}},{"do":"add","kind":"particles","preset":"dust"})"));
     const auto without = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
     package::Reader less, shown;
     CHECK(without && projectbuild::WriteTheme(*without, box.dir + L"\\less.altheme", false, cancel, &page.why) && less.Open(box.dir + L"\\less.altheme", &page.why) && less.Wallpaper());
@@ -426,6 +450,123 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     CHECK(shown.Find("scene.xml") && shown.Read(*shown.Find("scene.xml"), 1 << 20, &xml, &page.why));
     CHECK(std::string(xml.begin(), xml.end()).find("hidden") == std::string::npos && std::string(xml.begin(), xml.end()).find("bend") == std::string::npos);
     secure::RemoveTree(import);
+}
+
+int Off(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+    int most = a.size() == b.size() ? 0 : 999;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+        if (i % 4 != 3) most = std::max(most, std::abs(a[i] - b[i]));
+    return most;
+}
+
+// The layers of a scene are those of the theme built from it, the hidden ones left out; whoever has the theme
+// moves components between them, and the layers stay in their order.
+TEST(ProjectBuiltWithItsScenesLayers) {
+    if (!CanImport()) return;
+    using Ids = std::vector<std::wstring>;
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#802040"},{"do":"set","id":"fill-1","values":{"width":1920,"height":1080}},{"do":"add","kind":"group"},{"do":"add","kind":"particles","preset":"petals"})"));
+    CHECK(page.Edit(LR"({"do":"rename","id":"particles-1","name":"Petals"},{"do":"set","id":"group-1","values":{"hidden":true}})"));
+    CHECK(page.Edited(!page.library.AddInstance(L"battery", 0).empty()) && page.Edited(page.library.MoveTo(L"clock", 2)));
+    CHECK(Words(StackOf(page)) == L"battery fill-1 clock group-1 particles-1 ");
+    std::wstring built;
+    CHECK(page.Build(&built) == Outcome::Done && Made().size() == 1 && Made()[0].kind == WallpaperKind::Scene);
+    theme::Theme t;
+    CHECK(LoadTheme(built, &t, nullptr) && t.Stack() == (Ids{L"battery", L"fill-1", L"clock", L"particles-1"}) && t.layers[0].OfScene() && t.layers[1].name == L"Petals");
+    Settings s;
+    s.theme = built;
+    std::vector<std::wstring> problems;
+    const ResolvedTheme r = ResolveTheme(s, L"", &problems);
+    CHECK(problems.empty() && r.layers.size() == 2 && r.layers[0].id == L"fill-1" && r.layers[1].id == L"particles-1");
+    // Its picture has the battery in front of everything until the scene has been drawn in parts, and then, with the
+    // second layer all over it, not at all.
+    page.library.Reload();
+    Pictures pictures(page.library);
+    theme::Theme without = t;
+    for (theme::Instance &i : without.components) i.visible = i.id != L"battery";
+    const auto drawn = [&](const theme::Theme &of) {
+        Picture p;
+        CHECK(pictures.Theme(of, 960, 540, Draw::Everything, &p, nullptr, nullptr, L"", nullptr, built));
+        return p.bgra;
+    };
+    const std::vector<uint8_t> before = drawn(t);
+    CHECK(Off(before, drawn(without)) > 40 && pictures.Drawn().empty());
+    pictures.Wait();
+    CHECK(pictures.Drawn() == Ids{built} && pictures.Drawn().empty());
+    for (const theme::Theme *of : {&t, &without}) {
+        drawn(*of);
+        pictures.Wait();
+        drawn(*of);
+    }
+    CHECK(Off(drawn(t), drawn(without)) <= 1 && Off(drawn(t), before) > 40);
+    // As a person who has the theme.
+    Page other;
+    CHECK(other.library.Open(built) && other.Edited(other.library.MoveTo(L"battery", 2)) && other.library.Edited(built).Stack() == (Ids{L"fill-1", L"clock", L"battery", L"particles-1"}));
+    CHECK(other.Edited(other.library.MoveTo(L"particles-1", 0)) && other.library.Edited(built).Stack() == (Ids{L"fill-1", L"particles-1", L"clock", L"battery"}));
+    // Built again, what they moved is where they moved it.
+    page.library.Reload();
+    CHECK(page.Edit(LR"({"do":"rename","id":"particles-1","name":"Snow"})") && page.Build(&built) == Outcome::Done);
+    CHECK(page.library.Edited(built).Stack() == (Ids{L"fill-1", L"particles-1", L"clock", L"battery"}) && page.library.Edited(built).layers[1].name == L"Snow");
+}
+
+// A scene in which nothing moves is built as a picture, and each of its layers by itself: more than the
+// renderer gives at once, and no more than a theme has.
+TEST(ProjectWithoutMotionBuiltAsAPicture) {
+    if (!CanImport()) return;
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    for (int n = 1; n <= 10; ++n) {
+        const std::wstring id = L"fill-" + std::to_wstring(n);
+        const wchar_t *const blends[]{L"normal", L"add", L"screen", L"normal"};
+        CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#)" + std::to_wstring(100000 + n * 81234) + LR"("},{"do":"set","id":")" + id + LR"(","values":{"width":500,"height":400,"x":)" +
+                        std::to_wstring(300 + n * 120) + LR"(,"opacity":0.8,"blend":")" + blends[n % 4] + LR"("}})"));
+        if (n == 3 || n == 8) CHECK(page.Edit(LR"({"do":"effectAdd","id":")" + id + LR"(","type":"blur","values":{"radius":0.02}})"));
+    }
+    CHECK(page.Edited(page.library.MoveTo(L"clock", 5)) && page.Edit(LR"({"do":"set","id":"fill-9","values":{"hidden":true}})"));
+    const project::Moment before = page.projects.now();
+    std::wstring built;
+    CHECK(page.Build(&built) == Outcome::Done && Made().size() == 1 && Made()[0].kind == WallpaperKind::Image);
+    CHECK(page.projects.now() == before && page.projects.now().animation);
+    theme::Theme t;
+    CHECK(LoadTheme(built, &t, nullptr) && Words(t.Stack()) == L"fill-2 fill-3 fill-4 fill-5 clock fill-6 fill-7 fill-8 fill-10 " && t.layers.size() == theme::kMaxLayers);
+    std::vector<files::Shape> shapes(t.layers.size());
+    for (size_t i = 0; i < shapes.size(); ++i) {
+        files::File file;
+        CHECK(t.layers[i].own && page.projects.Store().LoadShape(t.layers[i].shape, &file, nullptr) && files::ReadShape(file.path, &shapes[i], nullptr) && shapes[i].own);
+    }
+    // What the scene shows, the picture shows, and so do its layers laid over what is under them.
+    const scenedraft::PixelsRef picture = projectbuild::ReadWallpaper(Made()[0]);
+    CHECK(picture && picture->width == 1920 && picture->height == 1080);
+    const std::atomic<bool> cancel{false};
+    const scenedraft::Source pixels = [&](const std::wstring &name) { return page.projects.folder()->Get(name); };
+    scenestill::Still scene;
+    std::wstring why;
+    CHECK(scenestill::Draw(page.projects.now().animation->scene, pixels, 1920, 1080, {}, {L"fill-1"}, cancel, &scene, &why) && scene.pieces.size() == 1);
+    std::vector<uint8_t> over = scene.back, placed((size_t)1920 * 1080 * 4);
+    for (const files::Shape &shape : shapes) {
+        std::fill(placed.begin(), placed.end(), (uint8_t)0);
+        for (int y = 0; y < shape.areaHeight; ++y)
+            std::copy_n(&shape.pixels[(size_t)y * shape.areaWidth * 4], (size_t)shape.areaWidth * 4, &placed[((size_t)(shape.top + y) * 1920 + shape.left) * 4]);
+        layers::LayOver(over.data(), placed.data(), (size_t)1920 * 1080);
+    }
+    scenestill::Still whole;
+    CHECK(scenestill::Draw(page.projects.now().animation->scene, pixels, 1920, 1080, {}, {}, cancel, &whole, &why));
+    std::printf("  the picture is %d off the scene, its layers laid over one another %d\n", Off(picture->bytes, whole.back), Off(over, whole.back));
+    CHECK(Off(picture->bytes, whole.back) <= 2 && Off(over, whole.back) <= 2);
+    // Nothing of it needs a scene, so anyone can import it.
+    const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+    const std::wstring file = box.dir + L"\\out.altheme", import = staging::NewImportDir();
+    CHECK(taken && projectbuild::WriteTheme(*taken, file, false, cancel, &page.why) && staging::Package(file, import, cancel, {}).ok);
+    secure::RemoveTree(import);
+    // Made a project of again, its layers are the scene's.
+    Page again;
+    CHECK(again.Opened(again.projects.Begin(project::Folder::New(box.dir + L"\\again"), Projects::FromTheme(again.library, built), L"Again", &again.why)) && again.Animate());
+    CHECK(StackOf(again) == t.Stack());
+    // With something that moves it is a scene.
+    CHECK(page.Edit(LR"({"do":"effectAdd","id":"fill-3","type":"bend"})") && page.Build(&built) == Outcome::Done && LoadTheme(built, &t, nullptr) && t.layers[0].OfScene());
 }
 
 // A project of an installed theme keeps what the theme uses, and builds with it once it is gone.
@@ -457,6 +598,187 @@ TEST(ProjectKeepsWhatItsThemeUses) {
 // A project of a theme with a layer: the layer's shape is the project's as well, and stays when the library
 // loses it; the layer and the components are moved, and a component added at a place, each in one step to
 // undo; built, the theme has them so.
+TEST(ProjectStackFollowsItsScene) {
+    using Ids = std::vector<std::wstring>;
+    const auto to = [](const Ids &stack, const Ids &was, const Ids &now) {
+        std::wstring all;
+        for (const std::wstring &id : Restacked(stack, was, now)) all += id + L" ";
+        return all;
+    };
+    const Ids was{L"bg", L"a", L"b"}, stack{L"bg", L"1", L"a", L"2", L"b", L"3"};
+    CHECK(to(stack, was, was) == L"bg 1 a 2 b 3 ");
+    // A new one lies directly over the one under it; one that goes leaves its components where they are.
+    CHECK(to(stack, was, {L"bg", L"a", L"n", L"b"}) == L"bg 1 a n 2 b 3 " && to(stack, was, {L"bg", L"a", L"b", L"n"}) == L"bg 1 a 2 b n 3 ");
+    CHECK(to(stack, was, {L"bg", L"n", L"a", L"b"}) == L"bg n 1 a 2 b 3 " && to(stack, was, {L"bg", L"b"}) == L"bg 1 2 b 3 " && to(stack, was, {L"bg"}) == L"bg 1 2 3 ");
+    // A group is where its topmost was, and what it held where it was.
+    CHECK(to(stack, was, {L"bg", L"g"}) == L"bg 1 2 g 3 " && to({L"bg", L"1", L"g", L"2"}, {L"bg", L"g"}, was) == L"bg 1 a b 2 ");
+    // Nothing is under the background, whichever layer that is.
+    CHECK(to(stack, was, {L"a", L"b"}) == L"a 1 2 b 3 " && to(stack, was, {L"n", L"bg", L"a", L"b"}) == L"n bg 1 a 2 b 3 " && to(stack, was, {L"a", L"b", L"bg"}) == L"a 1 2 b bg 3 ");
+    CHECK(to({L"", L"1", L"a", L"2"}, {L"", L"a"}, {L"layer-1", L"a"}) == L"layer-1 1 a 2 ");
+}
+
+TEST(ProjectLayersAreTheThemes) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && StackOf(page) == std::vector<std::wstring>{L"clock"} && page.Animate() && Words(StackOf(page)) == L"clock ");
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill"},{"do":"add","kind":"group"},{"do":"add","kind":"particles","preset":"petals"})"));
+    CHECK(Words(StackOf(page)) == L"fill-1 group-1 particles-1 clock " && page.projects.StackChanged() && !page.projects.StackChanged());
+    CHECK(sceneedit::Tops(*page.projects.now().animation).back().name == i18n::Tr("particles.petals"));
+    // A component goes between any two, and a layer past others, which moves it in the scene in the same step.
+    CHECK(page.Edited(page.library.MoveTo(L"clock", 1)) && Words(StackOf(page)) == L"fill-1 clock group-1 particles-1 ");
+    const std::string before = page.Now();
+    CHECK(page.projects.MoveTo(page.library, L"fill-1", 3) && Words(StackOf(page)) == L"clock group-1 particles-1 fill-1 " && page.Undo() && page.Now() == before);
+    CHECK(page.projects.MoveTo(page.library, L"particles-1", 0) && Words(StackOf(page)) == L"particles-1 fill-1 clock group-1 " && page.Undo() && Words(StackOf(page)) == L"fill-1 clock group-1 particles-1 ");
+    // Past a component alone, the scene stays as it is.
+    const project::AnimationRef scene = page.projects.now().animation;
+    CHECK(page.projects.MoveTo(page.library, L"fill-1", 1) && Words(StackOf(page)) == L"clock fill-1 group-1 particles-1 " && *page.projects.now().animation == *scene && page.Undo());
+    CHECK(!page.projects.MoveTo(page.library, L"fill-1", 0) && !page.projects.MoveTo(page.library, L"layer-1", 2) && !page.projects.MoveTo(page.library, L"clock", 0));
+    // The page is told that they may.
+    json::Writer w;
+    w.BeginObject();
+    page.library.WriteOpen(w);
+    w.EndObject();
+    CHECK(w.text().find(LR"({"id":"fill-1","kind":"layer","lowest":0,"highest":3)") != std::wstring::npos);
+    // Over an item named, several at once, and a new one.
+    CHECK(page.Edit(LR"({"do":"move","ids":["fill-1","particles-1"],"over":"clock"})") && Words(StackOf(page)) == L"clock fill-1 particles-1 group-1 ");
+    CHECK(page.Edit(LR"({"do":"move","ids":["group-1"],"over":""})") && Words(StackOf(page)) == L"group-1 clock fill-1 particles-1 ");
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","over":"clock"})") && Words(StackOf(page)) == L"group-1 clock fill-2 fill-1 particles-1 ");
+    CHECK(page.Edit(LR"({"do":"move","ids":["fill-2"],"parent":"group-1","at":-1})") && Words(StackOf(page)) == L"group-1 clock fill-1 particles-1 ");
+    CHECK(page.Edit(LR"({"do":"move","ids":["fill-2"],"over":"clock"})") && Words(StackOf(page)) == L"group-1 clock fill-2 fill-1 particles-1 ");
+    CHECK(!page.Edit(LR"({"do":"move","ids":["fill-2"],"over":"nobody"})") && page.Edit(LR"({"do":"rename","id":"fill-1","name":"The sky, red at first and then darker and darker"})"));
+    CHECK(page.library.Edited(page.projects.id()).FindLayer(L"fill-1")->name.size() == theme::kMaxLabel);
+    CHECK(page.Edit(LR"({"do":"rename","id":"fill-1","name":"Sky"},{"do":"set","id":"fill-1","values":{"hidden":true}})") && Words(StackOf(page)) == L"group-1 clock fill-2 fill-1 particles-1 ");
+    // It is so when it is opened again.
+    const std::wstring dir = page.projects.folder()->dir();
+    page.Close();
+    CHECK(page.Open(dir) && Words(StackOf(page)) == L"group-1 clock fill-2 fill-1 particles-1 ");
+    // Another wallpaper has none of them, until it is undone.
+    CHECK(page.Edited(page.library.SetWallpaper(kOther)) && !page.projects.now().animation && Words(StackOf(page)) == L"clock ");
+    CHECK(page.Undo() && Words(StackOf(page)) == L"group-1 clock fill-2 fill-1 particles-1 " && page.Redo());
+    // That one animated, they are its own.
+    CHECK(page.Animate() && page.Edit(LR"({"do":"add","kind":"fill"})") && Words(StackOf(page)) == L"fill-1 clock " && page.library.Edited(page.projects.id()).wallpaper == kOther);
+}
+
+// A layer never has the id of a component, whichever of them came first.
+TEST(ProjectLayersHaveIdsOfTheirOwn) {
+    const Box box;
+    Page page;
+    Moment m = Projects::Plain();
+    theme::Theme t;
+    CHECK(theme::Parse(*m.theme, theme::Form::Installed, &t, nullptr));
+    t.wallpaper = kPicture;
+    t.components[0].id = L"fill-1";
+    t.components.push_back({L"layer-1", kClockComponent, true, {}});
+    m.theme = project::Text(theme::Normalize(t));
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(Projects::NewDir(L"Ids")), m, L"Ids", &page.why)) && page.Animate());
+    CHECK(Words(StackOf(page)) == L"fill-1 layer-1 " && LayersOf(page.projects.now()).front().id == L"layer-2");
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill"},{"do":"rename","id":"layer-2","name":"Ground"})") && page.made == std::vector<std::wstring>{L"fill-2"});
+    CHECK(Words(StackOf(page)) == L"fill-2 fill-1 layer-1 " && LayersOf(page.projects.now()).front().name == L"Ground");
+}
+
+// Any edits of the scene and of the theme, mixed and undone: the stack and the scene agree after each, and a
+// component is still over the layers it was over and under those it was under.
+TEST(ProjectStackStaysInStep) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    unsigned seed = 20261208;
+    const auto below = [&seed](size_t n) {
+        seed = seed * 1664525u + 1013904223u;
+        return (size_t)((seed >> 8) % (n ? n : 1));
+    };
+    struct Seen {
+        std::string now;
+        std::vector<std::wstring> stack;
+    };
+    std::vector<Seen> steps{{page.Now(), StackOf(page)}};
+    size_t at = 0, edits = 0, refused = 0, undone = 0, moved = 0, most = 0;
+    const std::wstring id = page.projects.id();
+    while (edits < 2000) {
+        const std::vector<sceneedit::Top> tops = LayersOf(page.projects.now());
+        const std::vector<std::wstring> stack = StackOf(page);
+        most = std::max(most, stack.size());
+        const std::wstring top = tops[below(tops.size())].id, other = tops[below(tops.size())].id, item = stack.empty() ? L"" : stack[below(stack.size())];
+        const auto quoted = [](const std::wstring &s) { return L"\"" + s + L"\""; };
+        std::vector<std::wstring> groups;
+        for (const sceneedit::Top &l : tops)
+            if (l.id.compare(0, 5, L"group") == 0) groups.push_back(l.id);
+        const size_t what = below(16);
+        bool ok = false, moves = false;
+        if (what <= 2 && tops.size() < 24) {
+            const wchar_t *const kinds[]{LR"("fill")", LR"("group")", LR"("particles","preset":"dust")"};
+            ok = page.Edit(std::wstring(LR"({"do":"add","kind":)") + kinds[below(3)] + (below(2) ? LR"(,"over":)" + quoted(item) : LR"(,"at":)" + std::to_wstring(below(tops.size() + 1))) + L"}");
+        } else if (what == 3) {
+            ok = page.Edit(LR"({"do":"remove","ids":[)" + quoted(top) + (below(3) ? L"" : L"," + quoted(other)) + L"]}");
+        } else if (what == 4) {
+            ok = page.Edit(LR"({"do":"duplicate","id":)" + quoted(top) + L"}");
+        } else if (what == 5) {
+            ok = page.Edit(LR"({"do":"group","ids":[)" + quoted(top) + L"," + quoted(other) + L"]}");
+        } else if (what == 6 && !groups.empty()) {
+            ok = page.Edit(LR"({"do":"ungroup","id":)" + quoted(groups[below(groups.size())]) + L"}");
+        } else if (what == 7 && !groups.empty()) {
+            ok = page.Edit(LR"({"do":"move","ids":[)" + quoted(top) + LR"(],"parent":)" + quoted(groups[below(groups.size())]) + LR"(,"at":-1})");
+        } else if (what == 8) {
+            moves = true;
+            ok = page.Edit(LR"({"do":"move","ids":[)" + quoted(top) + L"," + quoted(other) + LR"(],"over":)" + quoted(below(4) ? item : L"") + L"}");
+            // They are where they were put, unless the background moved.
+            if (ok && top != tops[0].id && other != tops[0].id && item != top && item != other && !item.empty()) ++moved;
+        } else if (what == 9) {
+            moves = true;
+            const size_t to = below(stack.size());
+            const bool layer = page.library.Edited(id).FindLayer(item) != nullptr;
+            ok = layer ? page.projects.MoveTo(page.library, item, to) && page.projects.Save() : page.Edited(page.library.MoveTo(item, to));
+            if (ok) CHECK(StackOf(page)[to] == item);
+        } else if (what == 10 && page.library.Edited(id).components.size() < 12) {
+            moves = true;
+            ok = page.Edited(!page.library.AddInstance(below(2) ? L"battery" : kClockComponent, below(2) ? std::optional<size_t>(below(stack.size() + 1)) : std::nullopt).empty());
+        } else if (what == 11) {
+            moves = true;
+            ok = page.Edited(page.library.RemoveInstance(item));
+        } else if (what == 12) {
+            ok = page.Edit(LR"({"do":"rename","id":)" + quoted(top) + LR"(,"name":"N)" + std::to_wstring(edits) + L"\"}");
+        } else if (what == 13) {
+            ok = page.Edit(LR"({"do":"set","id":)" + quoted(top) + LR"(,"values":{"hidden":)" + (below(2) ? L"true" : L"null") + L"}}");
+        } else {
+            // Back a few steps, or forward again.
+            const bool back = below(3) != 0;
+            for (size_t n = 1 + below(5); n-- > 0 && (back ? at > 0 : at + 1 < steps.size());) {
+                CHECK(back ? page.Undo() : page.Redo());
+                at += back ? -1 : 1;
+                ++undone;
+                if (page.Now() != steps[at].now || StackOf(page) != steps[at].stack) {
+                    std::printf("  step %zu of %zu is not what it was\n", at, steps.size());
+                    CHECK(false);
+                    return;
+                }
+            }
+            continue;
+        }
+        ++edits;
+        refused += !ok;
+        const std::vector<std::wstring> now = StackOf(page);
+        if (!ok) CHECK(now == stack && page.Now() == steps[at].now);
+        if (ok && !moves) {
+            const theme::Theme t = page.library.Edited(id);
+            const auto place = [](const std::vector<std::wstring> &in, const std::wstring &i) { return (size_t)(std::find(in.begin(), in.end(), i) - in.begin()); };
+            size_t wrong = 0;
+            for (const theme::Instance &c : t.components)
+                for (const std::wstring &l : stack)
+                    if (place(now, l) < now.size()) wrong += (place(stack, l) < place(stack, c.id)) != (place(now, l) < place(now, c.id));
+            if (wrong) std::printf("  %zu wrong: %s-> %s\n", wrong, ToUtf8(Words(stack)).c_str(), ToUtf8(Words(now)).c_str());
+            CHECK(!wrong);
+        }
+        if (page.Now() == steps[at].now) continue;
+        steps.resize(at + 1);
+        steps.push_back({page.Now(), now});
+        // Undo holds so many.
+        if (steps.size() > 201) steps.erase(steps.begin());
+        at = steps.size() - 1;
+    }
+    std::printf("  %zu edits, %zu of them refused, %zu steps undone or redone, up to %zu in the stack\n", edits, refused, undone, most);
+    CHECK(refused < edits / 3 && undone > 200 && moved > 10);
+}
+
 TEST(ProjectKeepsItsThemesLayers) {
     const Box box;
     files::Shape shape;
@@ -508,6 +830,13 @@ TEST(ProjectKeepsItsThemesLayers) {
     CHECK(page.projects.Redo(page.library) && stack() == (Ids{L"clock", L"moon", L"middle"}));
     CHECK(page.library.MoveTo(L"middle", 0) && page.library.Save() && page.library.MoveTo(L"moon", 0) && page.library.Save());
     CHECK(stack() == (Ids{L"moon", L"middle", L"clock"}));
+    // Animated, the layer is one of the scene: the picture where its shape has it.
+    CHECK(page.Animate() && StackOf(page) == (Ids{L"moon", L"middle", L"clock"}) && page.library.Edited(own).layers[0].name == L"The middle");
+    const std::map<std::wstring, std::wstring> pixels = page.projects.now().animation->scene.pixels;
+    const auto mask = std::find_if(pixels.begin(), pixels.end(), [](const auto &p) { return p.first.compare(0, 4, L"mask") == 0; });
+    const scenedraft::PixelsRef cut = mask == pixels.end() ? nullptr : page.projects.folder()->Get(mask->second);
+    CHECK(pixels.size() == 2 && cut && cut->width == 64 && cut->height == 36 && cut->bytes == shape.pixels);
+    CHECK(page.Undo() && stack() == (Ids{L"moon", L"middle", L"clock"}) && !page.library.Edited(own).layers[0].OfScene());
     std::wstring built;
     CHECK(page.Build(&built) == Outcome::Done && LoadTheme(built, &t, &why));
     CHECK(t.Stack() == (Ids{L"moon", L"middle", L"clock"}) && t.layers[0].name == L"The middle" && files::LoadShapeInfo(t.layers[0].shape, &kept, &why));

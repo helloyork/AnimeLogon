@@ -28,6 +28,10 @@ struct ParticleTarget {
     double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;  // x' = a x + c y + e, y' = b x + d y + f
     double boxWidth = 0, boxHeight = 0;
     ID3D11BlendState *blend = nullptr;
+    // The piece of the scene it is in, drawn into along with the target (scenepieces.h), or null; `landing` is
+    // the blend by its number in scenegraph::Blend, which that needs.
+    ID3D11RenderTargetView *light = nullptr;
+    int landing = 0;
     float opacity = 1;
     ID3D11ShaderResourceView *mask = nullptr;
     float maskU = 1, maskV = 1;

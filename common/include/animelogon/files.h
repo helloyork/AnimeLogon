@@ -33,7 +33,11 @@
 //   each a little-endian uint32 -- then one byte a pixel, rows top to bottom without padding, from 0 (no
 //   part of the layer) to 255 (wholly part of it), and nothing more; its longer side at most
 //   kMaxShapeSide. It lies over the whole of the wallpaper's picture, whatever the size of either. And
-//   its .ini as a picture's, with kind = shape.
+//   its .ini as a picture's, with kind = shape. A layer by itself (theme.h <layer own>) is kept likewise:
+//   kOwnHeaderBytes of header -- the eight bytes of kOwnMagic, the width and the height, then the left, the
+//   top, the width and the height of the part of it that is kept, outside which it is nothing -- and four
+//   bytes a pixel of that part: the blue, green and red light it gives, already weighted by how far it is
+//   there, and what it covers of what lies under it. Light that covers nothing has 0 there.
 // A component's font setting names a kept font file by its id where it would name a family, and its
 // picture setting names a kept picture (.picture) by its id: the lock screen reads that picture's
 // pixels (LoadPicture) and decodes nothing. A web wallpaper's file setting (websettings.h) names a
@@ -74,7 +78,9 @@ constexpr uint64_t kMaxPictureFileBytes = 54 + (uint64_t)kMaxPictureSide * kMaxP
 constexpr int kMaxShapeSide = 4096;
 constexpr uint8_t kShapeMagic[8] = {'A', 'L', 'S', 'H', 'A', 'P', 'E', 1};
 constexpr size_t kShapeHeaderBytes = 16;
-constexpr uint64_t kMaxShapeFileBytes = kShapeHeaderBytes + (uint64_t)kMaxShapeSide * kMaxShapeSide;
+constexpr uint8_t kOwnMagic[8] = {'A', 'L', 'L', 'A', 'Y', 'E', 'R', 1};
+constexpr size_t kOwnHeaderBytes = 32;
+constexpr uint64_t kMaxShapeFileBytes = kOwnHeaderBytes + (uint64_t)kMaxShapeSide * kMaxShapeSide * 4;
 
 // Image and Video: kept for a web wallpaper's page, as chosen. Picture: kept for a component, decoded.
 // Shape: kept for a theme's layer, decoded.
@@ -90,13 +96,19 @@ struct File {
     std::wstring path;    // the .wav, the font file, the image, the video, the .picture or the .shape, filled in when loaded
     uint64_t bytes = 0;   // that file's size, filled in when loaded
     int width = 0, height = 0;  // a picture's, 1 to kMaxPictureSide each; a shape's, 1 to kMaxShapeSide
+    bool own = false;           // a shape's file holds a layer by itself, filled in when loaded
 };
 
-// A shape's pixels: `width` * `height` bytes, rows top to bottom.
+// A shape's pixels: `width` * `height` bytes, rows top to bottom. Or a layer by itself (`own`): four bytes a
+// pixel, B G R and what it covers, of the `areaWidth` x `areaHeight` pixels at (`left`, `top`) alone.
 struct Shape {
     int width = 0, height = 0;
     std::vector<uint8_t> pixels;
+    bool own = false;
+    int left = 0, top = 0, areaWidth = 0, areaHeight = 0;
 };
+// The layer by itself that `bgra`, width * height pixels, is: the part kept is as small as it can be.
+Shape OwnLayer(int width, int height, const std::vector<uint8_t> &bgra);
 
 bool IsFileId(std::wstring_view id);
 
@@ -152,8 +164,9 @@ bool IsShapeFile(const uint8_t *bytes, size_t size, int *width = nullptr, int *h
 bool LoadShapeInfo(const std::wstring &id, File *out, std::wstring *why = nullptr);
 // The pixels of the shape file at `path`, which LoadShapeInfo gave, or a project's own: opened once, refusing
 // links in the library and keeping writers out, checked as IsShapeFile checks it before its pixels are read.
-// No decoder runs: the lock screen, which is only given the library's, reads it as SYSTEM.
-bool ReadShape(const std::wstring &path, Shape *out, std::wstring *why = nullptr);
+// No decoder runs: the lock screen, which is only given the library's, reads it as SYSTEM. Without `pixels`, all
+// but those.
+bool ReadShape(const std::wstring &path, Shape *out, std::wstring *why = nullptr, bool pixels = true);
 // What a web wallpaper's page may be given `id` as: a picture, a video or a sound the library keeps,
 // likewise; empty when it keeps none. Its name there is PageName.
 bool LoadForPage(const std::wstring &id, File *out, std::wstring *why = nullptr);

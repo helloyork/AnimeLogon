@@ -9,8 +9,9 @@ public:
     Preview();
     ~Preview();
     // `quality` is the user's (settings.h RenderQuality); the author's tool always draws at the highest.
+    // `room` is for the pieces the scene may be asked for in (scenepieces.h).
     bool Open(const WallpaperInfo &wallpaper, int width, int height, const skin::Values &values, std::wstring *why, bool author = false,
-              RenderQuality quality = RenderQuality::Auto);
+              RenderQuality quality = RenderQuality::Auto, size_t room = 0);
     void SetValues(const skin::Values &values);
     // The frame of exactly these inputs when not `running`, as the author's tool saves it, else a
     // finished one, as a bitmap; false until it is there.

@@ -17,7 +17,9 @@
 // - an instance's values are its sets in theme.xml, then its overrides in settings.ini; values
 //   the component does not take are dropped.
 // - a layer (theme.h) is kept when a component that is shown lies under it; one whose shape does not
-//   load is left out of the stack.
+//   load is left out of the stack. Of a scene's own layers those are kept that it is divided at
+//   (layers.h Divided), also where every component between two of them is hidden; layers by themselves
+//   are kept in as many pieces.
 // Everything replaced or dropped is reported in `problems`.
 #pragma once
 
@@ -41,14 +43,24 @@ struct ResolvedComponent {
     skin::Values values;  // for skin::Resolve: only values the component takes
 };
 
-// Whether layers can be cut out of this wallpaper: a picture, a video, a web wallpaper, or a scene, whose
-// layers' shapes stand still. A plugin's has a front layer of its own, and the built-in one nothing to cut.
+// Whether layers can be cut out of this wallpaper: a picture, a video, a web wallpaper, or a scene, where
+// shapes stand still and its own layers move with it. A plugin's has a front layer of its own, and the built-in one nothing to cut.
 bool TakesLayers(const WallpaperInfo &wallpaper);
+
+// The layers of `theme` that its wallpaper, of this `kind`, is divided at for the components between them
+// (layers.h Divided), from the bottom, by their places among its layers: those of a scene whose nodes at the top
+// level are `nodes`, from the bottom, or a picture's by themselves. `strange` gets the layers the wallpaper does not
+// have in that place.
+std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes,
+                              std::vector<size_t> *strange = nullptr);
 
 struct ResolvedLayer {
     std::wstring id;
-    std::wstring shape;  // its shape's file (files.h ReadShape)
+    std::wstring shape;  // its shape's file (files.h ReadShape); empty for a scene's own, the node `id`
     size_t over = 0;     // how many of ResolvedTheme::components lie under it, from the first: at least one
+    // Layers by themselves (theme.h Layer::own): the files of this one and of those over it up to the next that
+    // is kept, from the bottom, to be laid over the components under it as one.
+    std::vector<std::wstring> own;
 };
 
 struct ResolvedTheme {

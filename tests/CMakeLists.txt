@@ -228,7 +228,8 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/rigpaint.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.
@@ -249,7 +250,7 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 # app lists of what a component coming in can do.
 target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/agentpictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/stagedcapabilities.cpp)
-target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
+target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/parts.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livepanels.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
 # The lock-screen preview's components that take input, on the logon screen's own component layer

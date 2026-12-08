@@ -6,6 +6,7 @@
 #include <memory>
 #include <string_view>
 #include "animelogon/scenehost.h"
+#include "animelogon/scenepieces.h"
 #include "contract.h"
 namespace animelogon::scene {
 
@@ -41,8 +42,10 @@ public:
     // of this frame's CPU time and the card's time for the newest earlier frame it has finished.
     // A card that gives no timestamps, or whose clock changed while it drew, never fails a frame:
     // it is measured by when its work finished, or by the CPU's time.
+    // With `pieces`, `output` is laid out for a frame and `room` pieces (scenepieces.h), and gets those
+    // `inputs` asks for, which are then in `*pieces`; without, the whole scene is one picture.
     bool Draw(const Inputs &inputs, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *milliseconds, std::wstring *why,
-              bool wait = false);
+              bool wait = false, size_t room = 0, PiecesDrawn *pieces = nullptr);
     // The user's quality (settings.h): how coarse the resolution of blurs, glows and rays may be.
     void SetQuality(RenderQuality quality);
     // The user's particle density, 10..100 percent of what each emitter would give off.

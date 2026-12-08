@@ -125,7 +125,10 @@ int wmain(int argc, wchar_t **argv) {
     // consuming that frame, just as in the main loop, rather than returning the imported poster.
     hr = readVideo(first, 1500);
     if (hr != S_OK) { mutex->ReleaseSync(0); return fail(L"cannot read the first video input", hr); }
-    if (!renderer.Draw(first, videoCopy.Get(), output.Get(), scale, &cost, &why, true)) { mutex->ReleaseSync(1); return fail(why); }
+    const size_t room = command->room;
+    PiecesDrawn pieces;
+    if (!renderer.Draw(first, videoCopy.Get(), output.Get(), scale, &cost, &why, true, room, &pieces)) { mutex->ReleaseSync(1); return fail(why); }
+    status->pieces = pieces;
     status->sequence = first.sequence;
     context->Flush(); mutex->ReleaseSync(1); InterlockedIncrement(&status->frames);
     // Measure actual GPU completion and CPU work, independently of the parent and refresh timer.
@@ -135,8 +138,8 @@ int wmain(int argc, wchar_t **argv) {
     std::vector<float> samples;
     const bool measure = adapts && !command->calibrated;
     for (int i = 0; measure && i < 32 && !command->stop; ++i) {
-        Inputs in; in.values = first.values; in.data.time = renderer.TrialSeconds()*i/32;
-        if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true)) return fail(why);
+        Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/32;
+        if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true, room, &pieces)) return fail(why);
         samples.push_back(cost);
     }
     if (measure && samples.empty()) return 0;
@@ -146,8 +149,8 @@ int wmain(int argc, wchar_t **argv) {
     while (measure && scale < 1) {
         samples.clear();
         for (int i = 0; i < 16 && !command->stop; ++i) {
-            Inputs in; in.values = first.values; in.data.time = renderer.TrialSeconds()*i/16;
-            if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true)) return fail(why);
+            Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/16;
+            if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true, room, &pieces)) return fail(why);
             samples.push_back(cost);
         }
         if (samples.empty()) return 0;
@@ -176,7 +179,8 @@ int wmain(int argc, wchar_t **argv) {
         if (hr == WAIT_TIMEOUT) { mutex->ReleaseSync(0); Sleep(1); continue; }
         if (hr != S_OK) { mutex->ReleaseSync(0); return fail(L"cannot read the video input", hr); }
         const ULONGLONG frameStart = GetTickCount64();
-        if (!renderer.Draw(in, videoCopy.Get(), output.Get(), scale, &cost, &why)) { mutex->ReleaseSync(1); return fail(why); }
+        if (!renderer.Draw(in, videoCopy.Get(), output.Get(), scale, &cost, &why, false, room, &pieces)) { mutex->ReleaseSync(1); return fail(why); }
+        status->pieces = pieces;
         status->sequence = in.sequence;
         context->Flush(); mutex->ReleaseSync(1); InterlockedIncrement(&status->frames);
         // The user's cap for the power state the PC is in now, held lower while the automatic

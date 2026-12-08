@@ -107,12 +107,15 @@ with its wallpaper, component, music, greeting, font and layer files, for sharin
     built-in component but `clock`, `battery`, `media`, `countdown` and `spectrum`, the five
     AnimeLogon 1.0 has, says `format="2"`.
   - `visible`: `true` (default) or `false`.
-- `<layer id name shape>`, up to 8, format 3 only, among the components and not counted with them: a piece
+- `<layer id name shape own>`, up to 8, format 3 only, among the components and not counted with them: a piece
   of the wallpaper that covers the components written before it ([below](#layers)).
   - `id`: as a component's, and not the id of any component or other layer of the theme.
   - `name`: what the piece is, 1–40 characters, such as `Far hills`. Whoever arranges the theme sees it.
   - `shape`: `layers/<name>.png` in the package, where `<name>` is 1–32 characters of lowercase letters,
-    digits, `_` and `-`, starting with a letter or digit. Two layers may name one file.
+    digits, `_` and `-`, starting with a letter or digit. Two layers may name one file. Left out only for a
+    layer of a moving picture ([below](#layers)).
+  - `own`: `true` when the file is the layer itself and not its shape ([below](#layers)); `false` (default).
+    Only over a picture.
 - `<set key value>`, up to 128 per component: a setting id of the component with one of its values,
   or an adjustment such as `p1.l1.t1.weight` with a value of that attribute
   ([component-format.md](component-format.md#element-keys-and-adjustments)). Values the component
@@ -155,6 +158,15 @@ the clock is in front of everything.
   smaller. A PNG with transparency serves as well: then what is not transparent is the layer, so a cut-out
   of the character is its own shape. A half-covered pixel at an edge shows some of what was behind the edge
   in the wallpaper: if a bright rim appears around a layer, make its shape a pixel or two smaller.
+- With `own="true"` the file holds the layer as it is drawn, which the Editor writes for a project in which
+  nothing moves: an 8-bit RGBA PNG whose longer side is at most 4096 pixels. Its alpha is how far the layer
+  covers what is under it, and its colors are the light it gives, already multiplied by that (premultiplied).
+  Light without alpha is added to what is under it, as a glow is. The wallpaper's picture has the layers in it
+  too, so a theme without components between them shows the same.
+- In a theme the Editor makes of a moving picture, the layers are those of the picture: `<layer id name>`
+  without a shape, up to 64, `id` being that of the layer in the picture. Each covers what is under it as it
+  is drawn at that moment, its motion included. They are written in the order the picture has them.
+- All the layers of a theme are of one kind: with a shape, with `own`, or of a moving picture.
 - The shape goes where the wallpaper goes: with its `fit` and `focus`, over several displays, and blurred
   with it. It does not move: in a video, cut out what stays in its place.
 - A picture, a video or a web wallpaper can have layers. `default`, `none` and a plug-in's wallpaper cannot.

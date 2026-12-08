@@ -23,9 +23,11 @@ cbuffer Emitter : register(b0) {
     float4 artCrop;               // the part of a particle the used part covers: xy where it starts, zw its size
     float4 maskRect;              // xy: the used part of the mask; z: 1 with a mask; w: the node's opacity
     float4 frameNow;              // x: the frame this draw covers; y: frames a second; z: how far beyond the sides of
-                                  // the box a particle is out of sight, or less than 0 where the sides are seen
+                                  // the box a particle is out of sight, or less than 0 where the sides are seen;
+                                  // w: how each lands on what is below it (light.hlsli)
     uint4 numbers;                // x: the first candidate's number; y: seed
 };
+#include "light.hlsli"
 Texture2D<float4> picture : register(t0);
 Texture2D<float4> maskPicture : register(t1);
 SamplerState linearClamp : register(s0);
@@ -108,7 +110,8 @@ V Vertex(uint corner : SV_VertexID, uint id : SV_InstanceID) {
     o.color = float4(c.rgb * c.a, c.a);
     return o;
 }
-float4 Pixel(V v) : SV_Target {
+struct Out { float4 color : SV_Target0; float4 light : SV_Target1; };
+Out Pixel(V v) {
     float4 c;
     if (art.z > .5) {
         // A picture whose transparent margins were cut away covers only part of the particle.
@@ -125,5 +128,8 @@ float4 Pixel(V v) : SV_Target {
     }
     c *= v.color;
     if (maskRect.z > .5) c *= any(v.box < 0) || any(v.box > 1) ? 0 : maskPicture.Sample(linearClamp, v.box * maskRect.xy).r;
-    return c;
+    Out o;
+    o.color = c;
+    o.light = Light(c, frameNow.w);
+    return o;
 }

@@ -71,6 +71,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
+        src/parts.cpp
         src/pictures.cpp
         src/placesearch.cpp
         src/callcli.cpp
@@ -83,6 +84,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/rigpaint.cpp
         src/scenedrag.cpp
         src/sceneedit.cpp
+        src/scenestill.cpp
         src/stagedcapabilities.cpp
         src/steam_authors.cpp
         src/steam_client.cpp

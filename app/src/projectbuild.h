@@ -42,7 +42,9 @@ std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Mom
 
 // The .altheme's items: theme.xml with the author's changes made its own values, the wallpaper -- the
 // scene, when the project has one, as wallpaper.alscene with its pictures as PNG -- and the components,
-// fonts and sounds it uses. `pictures`: also the pictures chosen for its components. Files they are read
+// fonts and sounds it uses. The scene's layers are the theme's, but for the hidden ones, which go with what is
+// hidden in the scene. A scene a picture can stand for (scenestill.h) is built as that picture, as fine as its
+// own pictures, with each layer by itself beside it (theme.h), so that showing it takes no renderer. `pictures`: also the pictures chosen for its components. Files they are read
 // from may be in `workDir`, an existing directory the caller removes afterwards.
 bool Items(const Snapshot &project, const std::wstring &workDir, bool pictures, const std::atomic<bool> &cancel,
            std::vector<animelogon::package::Item> *items, std::wstring *error);

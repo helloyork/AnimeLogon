@@ -7,7 +7,9 @@
 // picture may reach past the window on some sides (blur.h Reach): Up then takes the window's part.
 // BoxShape and GaussShape do the same to the fourth channel too, where the shape of a layer cut out of
 // the wallpaper lies (video.hlsl WithShape), so that it is blurred as the picture is; UpShape then draws
-// the wallpaper through it, premultiplied, to blend over the components under the layer.
+// the wallpaper through it, premultiplied, to blend over the components under the layer. For a scene divided
+// for the components between its layers the picture is the scene up to and with one of its pieces, the fourth
+// channel what the piece covers, and UpPiece gives what makes that of the blurred scene without the piece.
 
 cbuffer Blur : register(b0) {
     int2 size;       // the texels read: the picture (Box) or the cells (Gauss)
@@ -93,4 +95,18 @@ float4 GaussShape(float4 pos : SV_Position) : SV_Target {
 float4 UpShape(float4 pos : SV_Position) : SV_Target {
     float4 c = source.Sample(linearClamp, (pos.xy + offset) * scale);
     return float4(c.rgb * c.a, c.a);
+}
+
+Texture2D<float4> before : register(t1);  // Up for a piece: the cells of the scene up to it
+
+// The light and the cover of a piece, blurred. Blurring the two by themselves and laying them over the blurred
+// rest is not the blurred scene where the piece ends: the light is whatever makes it that.
+float4 UpPiece(float4 pos : SV_Position) : SV_Target {
+    float2 uv = (pos.xy + offset) * scale;
+    float4 now = source.Sample(linearClamp, uv);
+    float3 was = before.Sample(linearClamp, uv).rgb;
+    // Light takes nothing away: where the scene got darker the piece covers at least as much as that takes.
+    float3 left = (now.rgb + 1 / 255.) / max(was, 1 / 255.);
+    float cover = max(now.a, 1 - saturate(min(left.r, min(left.g, left.b))));
+    return float4(saturate(now.rgb - (1 - cover) * was), cover);
 }

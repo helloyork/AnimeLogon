@@ -1256,11 +1256,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         for (const Presenter::Target &t : targets)
             if ((t.wallpaper.source == plan::Source::Image || t.wallpaper.source == plan::Source::Scene ||
                  t.wallpaper.source == plan::Source::Plugin || t.wallpaper.source == plan::Source::Web) &&
-                images.insert(t.wallpaper.path).second)
+                !presenter.HasStillParts(t.wallpaper) && images.insert(t.wallpaper.path).second)
                 presenter.RequestImage(t.wallpaper.path, t.wallpaper.path, t.wallpaper.coverGain, t.wallpaper.coverOffset);
         for (const Presenter::Target &t : targets)
             for (const plan::Layer &l : t.wallpaper.layers)
-                if (images.insert(l.shape).second) presenter.RequestShape(l.shape);
+                if (!l.shape.empty() && images.insert(l.shape).second) presenter.RequestShape(l);
+        for (const Presenter::Target &t : targets)
+            if (t.wallpaper.hasStillParts)
+                for (const std::wstring &part : t.wallpaper.stillParts)
+                    if (images.insert(part).second) presenter.RequestImage(part, part);
         presenter.KeepImages(images);
     };
     requestImages();
@@ -1274,7 +1278,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     for (const auto &target : targets)
         if (target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin ||
             target.wallpaper.source == plan::Source::Web)
-        presenter.LoadImageNow(target.wallpaper.path, target.wallpaper.path, target.wallpaper.coverGain, target.wallpaper.coverOffset);
+        if (!presenter.HasStillParts(target.wallpaper)) presenter.LoadImageNow(target.wallpaper.path, target.wallpaper.path, target.wallpaper.coverGain, target.wallpaper.coverOffset);
     for (const Presenter::Target &t : targets) {
         const plan::Source s = t.wallpaper.source;
         allReady = allReady && s != plan::Source::Video &&
@@ -1372,7 +1376,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             if (p.kind != drawn[i]) *changed = true;
             // The components come in once the layers over them are there.
             for (const plan::Layer &l : targets[i].wallpaper.layers)
-                if (presenter.ImageStatus(l.shape) == Presenter::ImageState::Reading) *ready = false;
+                if (!l.shape.empty() && presenter.ImageStatus(l.shape) == Presenter::ImageState::Reading) *ready = false;
+            if (targets[i].wallpaper.hasStillParts)
+                for (const std::wstring &part : targets[i].wallpaper.stillParts)
+                    if (presenter.ImageStatus(part) == Presenter::ImageState::Reading) *ready = false;
         }
         return pictures;
     };

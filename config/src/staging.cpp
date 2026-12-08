@@ -868,7 +868,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         std::vector<uint8_t> kept;
         image::Status status = image::Status::CannotOpen;
         if (reader.Read(*reader.Find(ToUtf8(file)), package::kMaxLayerBytes, &bytes, &why))
-            status = image::DecodeShape(bytes.data(), bytes.size(), &kept, nullptr, &shape, &why);
+            status = image::DecodeShape(bytes.data(), bytes.size(), &kept, nullptr, &shape, &why, t.layers.front().own);
         std::vector<uint8_t>().swap(bytes);
         if (status != image::Status::Ok) {
             ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), file.c_str(), why.c_str());

@@ -3,7 +3,7 @@
 // here knows what an effect is or which values it takes: that is the catalogue's to say.
 import { send } from '../native';
 import { newGesture, pv } from '../preview';
-import { duringSteps, getState, onProjectAnswer, select, setState, toast, type Restack } from '../store';
+import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
 import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 
 export type Edit = { do: string } & Record<string, unknown>;
@@ -243,9 +243,10 @@ export async function ungroupLayer(id: string) {
   const a = await edit([{ do: 'ungroup', id }]);
   if (a.ok && held.length) select(held[0], null, held.slice(1));
 }
-// Where `how` takes a layer among those it is with, or null where it would stay. Nothing goes under the
-// background.
+// Where `how` takes a layer among those it is with, or null where it would stay: one of the theme's stack among
+// the components too, one in a group among what the group holds. Nothing goes under the background.
 export function layerPlace(id: string, how: Restack): number | null {
+  if (stackItem(id)) return placeFor(id, how);
   const at = findLayer(id);
   if (!at || isGround(id)) return null;
   const least = at.groups.length || !groundOf() ? 0 : 1, most = at.among.length - 1;
@@ -253,11 +254,15 @@ export function layerPlace(id: string, how: Restack): number | null {
   return to === at.index || to < least || to > most ? null : to;
 }
 export function restackLayer(id: string, how: Restack) {
+  if (stackItem(id)) return restack(id, how);
   const at = findLayer(id), to = layerPlace(id, how);
   // The place is counted with the layer still in it (sceneedit.h Move).
   if (at && to !== null) moveLayers([id], at.groups.at(-1)?.id ?? '', to > at.index ? to + 1 : to);
 }
-export const moveLayers = (ids: string[], parent: string, at: number) => edit([{ do: 'move', ids: outermost(ids), parent, at }]);
+// Into a group or under every other, to a place among the layers there; with `over`, right over that component or
+// layer of the theme's stack (layerrows.ts Drop).
+export const moveLayers = (ids: string[], parent: string, at: number, over?: string) =>
+  edit([{ do: 'move', ids: outermost(ids), ...(over === undefined ? { parent, at } : { over }) }]);
 
 // A picture the person picks, over the other layers.
 export async function addPicture() {

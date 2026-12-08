@@ -36,6 +36,7 @@ private:
         std::wstring id;
         animelogon::skin::Values values;
         animelogon::scenegraph::Framing framing;
+        std::vector<std::wstring> pieces;  // the layers it is divided at (plan::Wallpaper::Pieces)
         std::unique_ptr<animelogon::scene::Host> host;
         int width = 0, height = 0, failures = 0;
         ULONGLONG last = 0, fade = 0;

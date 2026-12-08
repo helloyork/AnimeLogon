@@ -1,9 +1,8 @@
 // The rows of the Editor's list of layers, and where one that is dragged goes (LayerList.tsx). Top first, as
-// everything is drawn: the theme's stack, then the layers of the project's picture that are not in it, the
-// background last. Under an unfolded layer are its bones, a chain in a row, then its effects, in the order they are
-// applied, and under a group also what it holds.
+// everything is drawn: the theme's stack, in which the layers of the project's picture lie among the components,
+// then the lowest of them, which is not in it, the background last. Under an unfolded layer are its bones, a chain in
+// a row, then its effects, in the order they are applied, and under a group also what it holds.
 import type { ProjectScene, SceneLayer, StackItem } from '../types';
-
 
 export interface Row {
   key: string;      // the layer's or component's id, `<layer>/<effect>` or `<layer>/<chain>`
@@ -44,14 +43,16 @@ export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded
 }
 
 // What a drag over the list comes to: where the line is drawn (over the row `line`, or after the last one),
-// how far it is set in, or the group it goes into; and the place, counted from the bottom with everything
-// still where it is.
+// how far it is set in, or the group it goes into; and the place: in a group or under the lowest layer, counted
+// from the bottom with everything still where it is, and elsewhere `over` which component or layer, none for the
+// lowest layer.
 export interface Drop {
   line: number;
   depth: number;
   into?: string;
   parent: string;
   at: number;
+  over?: string;
 }
 export interface Box { top: number; height: number }
 
@@ -63,26 +64,23 @@ export function past(rows: Row[], i: number) {
 }
 
 // Layers dropped with the pointer at `y`, `inset` telling how deep it is: over or under the row it is on, by
-// its halves, or into a group by its middle. Null where they cannot go: among the components, under the
-// background, into themselves.
+// its halves, or into a group by its middle. Null where they cannot go, under the background or into themselves,
+// and where one stays.
 export function dropLayers(rows: Row[], boxes: Box[], ids: string[], y: number, inset: number): Drop | null {
   const layer = (r: Row) => r.kind === 'layer';
-  const first = rows.findIndex(layer), ground = rows.findIndex(r => r.kind === 'ground');
-  if (first < 0) return null;
+  const ground = rows.findIndex(r => r.kind === 'ground');
   let i = boxes.findIndex(b => y < b.top + b.height);
   if (i < 0) i = rows.length - 1;
-  // Above the topmost layer and on the background or below it: the ends of the list they have.
   const top = (n: number): Drop => ({ line: n, depth: rows[n].depth, parent: rows[n].parent, at: rows[n].at + 1 });
   let drop: Drop | null = null;
-  if (i < first) drop = top(first);
-  else if (ground >= 0 && i >= ground) drop = { line: ground, depth: 0, parent: '', at: rows[ground].id ? 1 : 0 };
+  // On the background or below it: the end of the list they have.
+  if (ground >= 0 && i >= ground) drop = { line: ground, depth: 0, parent: '', at: rows[ground].id ? 1 : 0 };
   else {
     // An effect and a chain of bones stand for the layer they are of, and are under its middle.
     let under = (y - boxes[i].top) / boxes[i].height;
-    while (!layer(rows[i])) {
+    while (rows[i].kind === 'effect' || rows[i].kind === 'bone') {
       i--;
       under = 1;
-      if (i < first) return null;
     }
     const r = rows[i];
     if (r.group && under > 0.25 && (under < 0.75 || (r.open && under <= 1))) {
@@ -105,7 +103,12 @@ export function dropLayers(rows: Row[], boxes: Box[], ids: string[], y: number, 
     if (ids.includes(p)) return null;
     p = rows.find(x => x.id === p && layer(x))?.parent ?? '';
   }
-  return drop;
+  if (drop.parent) return drop;
+  // Over what comes next below the line; under the lowest layer there is nothing to lie over.
+  const tops = rows.map((r, n) => ({ r, n })).filter(x => x.r.depth === 0 && (x.r.kind !== 'ground' || !!x.r.id)), next = tops.findIndex(x => x.n >= drop.line);
+  if (next < 0) return drop;
+  if (ids.length === 1 && (tops[next].r.id === ids[0] || tops[next - 1]?.r.id === ids[0])) return null;
+  return { ...drop, over: tops[next].r.kind === 'ground' ? '' : tops[next].r.id };
 }
 
 // The place among its layer's effects for one dragged to `y`, after it is taken out; null where it stays.

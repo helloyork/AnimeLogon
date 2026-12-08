@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "animelogon/pluginipc.h"
+#include "animelogon/scenepieces.h"
 #include "animelogon/wallpaper.h"
 
 namespace animelogon::plugin {
@@ -28,6 +29,7 @@ struct Layers {
     int width = 0, height = 0;
     std::vector<uint8_t> back;   // the whole picture: opaque on the lock screen, the characters over nothing on the sign-in screen
     std::vector<uint8_t> front;  // the characters alone, for the components to go under; empty when the frame has none
+    std::vector<scene::PiecePixels> pieces;  // a scene's, for the components between them, the lowest first
     // Drawn once the program had been told the phase asked for last (SetPhase): a frame or two
     // after a change still shows the phase before it.
     bool current = true;
