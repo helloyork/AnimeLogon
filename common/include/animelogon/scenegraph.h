@@ -175,6 +175,7 @@ struct Placed {
     float x = 0, y = 0, width = 0, height = 0;  // width/height 0: the source's own size
     float pivotX = .5f, pivotY = .5f, rotation = 0, scaleX = 1, scaleY = 1, opacity = 1, depth = 1;
     int anchor = 0;  // 0..8, top-left to bottom-right
+    bool shown = true;  // its condition holds; only AtRest and EvaluateAll have nodes whose does not
     Space space = Space::Stage;
     Blend blend = Blend::Normal;
     Fit fit = Fit::Cover;
@@ -192,6 +193,11 @@ struct Frame {
     std::vector<Placed> nodes;  // only the visible ones, in drawing order
 };
 Frame Evaluate(const Document &document, const Values &values, const Inputs &inputs);
+// The same with the nodes whose condition does not hold, which are not drawn (Placed::shown).
+Frame EvaluateAll(const Document &document, const Values &values, const Inputs &inputs);
+// Every node as it is without its motions, the camera too: as it is written, except that a property set by
+// keys has the first one's value, and one driven by data the value it starts `from`.
+Frame AtRest(const Document &document, const Values &values = {});
 
 // --- Layout ----------------------------------------------------------------------------------
 // How big a node's box is, in its parent's units: the rules the renderer draws by.

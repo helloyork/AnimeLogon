@@ -38,7 +38,7 @@ edit::Result Do(const Moment &m, const std::wstring &text) {
     json::Value v;
     CHECK(json::Parse(text, &v));
     static int made = 1000;
-    return edit::Apply(m, v, [](const scenedraft::Pixels &) { return Pixels(++made); });
+    return edit::Apply(m, v, {[](const scenedraft::Pixels &) { return Pixels(++made); }, nullptr, {}});
 }
 MomentRef Done(const MomentRef &m, const std::wstring &text) {
     const edit::Result r = Do(*m, text);

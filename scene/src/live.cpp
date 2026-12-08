@@ -1,6 +1,7 @@
 #include "animelogon/scenelive.h"
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <utility>
 #include "animelogon/log.h"
@@ -128,6 +129,7 @@ struct Live::State {
     Shows reading, waiting;
     bool fresh = false;  // the host holds a frame not read back yet
     Inputs inputs;
+    std::deque<std::pair<LONG, Inputs>> asks;  // those given, by their sequence, from the last one shown on
     bool gave = false, ran = false;
     LONG asked = 0;  // the sequence of the newest inputs
 
@@ -477,8 +479,11 @@ bool Live::Frame(const Inputs &inputs, bool running, LiveFrame *frame, std::wstr
     if (Failed(why)) return false;
     State &s = *s_;
     s.Pump();
-    if (!s.gave || running != s.ran || !Same(inputs.data, s.inputs.data) || inputs.values != s.inputs.values) {
+    if (!s.gave || running != s.ran || !Same(inputs.data, s.inputs.data) || inputs.values != s.inputs.values || inputs.framing != s.inputs.framing) {
         s.asked = s.host.SetRunning(running, inputs, 60, true);
+        s.asks.emplace_back(s.asked, inputs);
+        // A renderer that shows none of them for this long is starting, or stuck.
+        if (s.asks.size() > 600) s.asks.pop_front();
         s.inputs = inputs;
         s.gave = true;
         s.ran = running;
@@ -494,9 +499,12 @@ bool Live::Frame(const Inputs &inputs, bool running, LiveFrame *frame, std::wstr
         }
         s.Take();
     }
-    if (!got) return false;
+    // One drawn before any inputs were given lies on the canvas as nobody said.
+    if (!got || s.asks.empty() || shows.sequence < s.asks.front().first) return false;
     frame->revision = shows.revision;
     frame->current = shows.revision == s.revision && shows.sequence >= s.asked;
+    while (s.asks.size() > 1 && s.asks[1].first <= shows.sequence) s.asks.pop_front();
+    frame->inputs = s.asks.front().second;
     return true;
 }
 

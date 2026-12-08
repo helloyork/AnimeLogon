@@ -1009,3 +1009,62 @@ TEST(AStackIsDrawnAlikeEverywhere) {
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }
+
+// A scene's frames are pictures of the display, on which it lies as the theme's fit and focal point say: its
+// layers cover the components where the same wallpaper's do, still or moving, sharp or blurred.
+TEST(LayersLieOverASceneAsOverItsPicture) {
+    using Microsoft::WRL::ComPtr;
+    Sandbox box;
+    theme::Theme t;
+    t.name = L"t";
+    t.wallpaper = FromUtf8(box.Wallpaper(Smooth(1200, 500)));
+    t.focus = {0.3f, 0.5f};
+    t.components.push_back(Ring(L"ring", L"center"));
+    t.layers.push_back({L"girl", L"girl", FromUtf8(box.Shape(Disc(1200, 500, 0.35, 0.45, 0.06, 0.004))), 1});
+    const std::vector<MonitorInfo> monitors{Monitor(1, {0, 0, 600, 600})};
+    for (const float blur : {0.0f, 1.0f})
+        for (const Scaling fit : {Scaling::Fill, Scaling::Fit, Scaling::Stretch}) {
+            t.blur = blur;
+            t.fit = fit;
+            Settings s;
+            s.theme = box.Theme(t);
+            const Picture still = Locked(s, monitors, 1);
+            theme::Theme bare = t;
+            bare.components.clear();
+            bare.layers.clear();
+            bare.blur = 0;
+            Settings alone;
+            alone.theme = box.Theme(bare);
+            Picture frame = Locked(alone, monitors, 0);
+            bare.components = t.components;
+            bare.blur = blur;
+            alone.theme = box.Theme(bare);
+            const Picture uncovered = Locked(alone, monitors, 0);
+
+            offscreen::Screen screen;
+            std::wstring why;
+            Picture live;
+            CHECK(screen.Open(plan::Build(s, monitors, DiskStore()), s, app::UserFormat(), &why));
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width = d.Height = 600;
+            d.MipLevels = d.ArraySize = 1;
+            d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            d.SampleDesc.Count = 1;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            const D3D11_SUBRESOURCE_DATA pixels{frame.bgra.data(), 2400, 0};
+            ComPtr<ID3D11Texture2D> texture;
+            ComPtr<ID3D11ShaderResourceView> view;
+            CHECK(SUCCEEDED(screen.presenter().device()->CreateTexture2D(&d, &pixels, &texture)) &&
+                  SUCCEEDED(screen.presenter().device()->CreateShaderResourceView(texture.Get(), nullptr, &view)));
+            Presenter::Picture p;
+            p.kind = Presenter::Picture::Kind::Scene;
+            p.scene = view.Get();
+            p.sceneW = p.sceneH = 600;
+            p.sceneFramed = true;
+            p.sceneMix = 1;
+            screen.Show(0, p);
+            CHECK(screen.Draw(0, 600, 600, &live));
+            if (Apart(still, live) > 3 || Apart(still, uncovered) < 40) std::printf("  blur %g, fit %d: %d apart, %d covered\n", blur, (int)fit, Apart(still, live), Apart(still, uncovered));
+            CHECK(Apart(still, live) <= 3 && Apart(still, uncovered) >= 40);
+        }
+}

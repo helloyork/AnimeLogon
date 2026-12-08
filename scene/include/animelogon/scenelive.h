@@ -21,6 +21,7 @@ struct LiveFrame {
     int width = 0, height = 0;
     std::vector<uint8_t> bgra;
     LONG revision = 0;     // the newest change in it (Live::Revision)
+    Inputs inputs;         // what it was drawn with: one given to Live::Frame, most often a call or two ago
     bool current = false;  // it shows the newest change and the newest inputs: nothing more is coming
 };
 

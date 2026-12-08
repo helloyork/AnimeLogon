@@ -205,11 +205,15 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
     ComPtr<ID3D11Device> device; scene::Host renderer;
     const auto [trialWidth,trialHeight] = TrialSize();
-    const double posterScale = std::min({1.0,1920.0/trialWidth,1080.0/trialHeight});
-    info.width = std::max(1,(int)std::lround(trialWidth*posterScale));
-    info.height = std::max(1,(int)std::lround(trialHeight*posterScale));
     // The still picture, the thumbnail and the sign-in background are the scene at the moment its
-    // author chose, with every setting at its default.
+    // author chose, with every setting at its default. The still is the whole stage, which themes lay on
+    // the display by their fit and focal point as they do a picture, at the size that covers this PC's
+    // display, up to 1920 x 1080 of it.
+    const double posterScale = std::min({1.0,1920.0/trialWidth,1080.0/trialHeight});
+    const double cover = std::max(trialWidth*posterScale/d.width,trialHeight*posterScale/d.height);
+    const double stillScale = std::min({cover,3840.0/std::max(d.width,d.height),2160.0/std::min(d.width,d.height)});
+    info.width = std::max(1,(int)std::lround(d.width*stillScale));
+    info.height = std::max(1,(int)std::lround(d.height*stillScale));
     scene::Options options; options.importing = true; options.initial.data.time = d.still;
     if (!scene::Device(&device, &why) || !renderer.Start(device.Get(), files, trialWidth, trialHeight, options, &why)) return Error(why);
     const ULONGLONG deadline = GetTickCount64()+60000;

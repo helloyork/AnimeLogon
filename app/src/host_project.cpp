@@ -13,6 +13,7 @@
 //   projectBuild                             its theme goes into the library
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectCatalog, projectRecent            answered by messages of those names
+//   projectHit, projectPaint                 on the stage: host_stage.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
 // (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
 //
@@ -95,6 +96,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         if (library_.open() != id || (op != L"undo" && op != L"redo")) return false;
         const bool ok = op == L"undo" ? projects_.Undo(library_) : projects_.Redo(library_);
         if (ok && !projects_.Save()) Problem(i18n::Tr("project.refused.disk"));
+        ShowStage();
         SendState();
         if (ok) RenderPreview();
         SendPreview(seq);
@@ -107,6 +109,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         Save();
         KeepProjectPicture();
     }
+    // The stage reads the folder of the project it shows.
+    if (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose") StopStage();
     if (op == L"projectNew") {
         NewProject(m, seq);
     } else if (op == L"projectOpen") {
@@ -131,7 +135,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         const bool ok = projects_.Animate(library_, &why);
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectEdit") {
-        const bool ok = projects_.Edit(library_, m[L"edits"].Items(), &made, &why);
+        const bool ok = projects_.Edit(library_, m[L"edits"].Items(), &made, &why, StageCanvas());
         ProjectEdited(op, ok, m[L"live"].Bool(), seq, made, why);
     } else if (op == L"projectPicture") {
         std::wstring file = SandboxPath(m[L"file"]);
@@ -143,6 +147,10 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why);
         SetCursor(was);
         ProjectEdited(op, ok, false, seq, made, why);
+    } else if (op == L"projectHit") {
+        ProjectHit(m, seq);
+    } else if (op == L"projectPaint") {
+        ProjectPaint(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {
@@ -203,7 +211,12 @@ void Host::SendProject() {
 
 void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why) {
     // Written as it is, an unsaved slider on its components with it.
-    if (ok && !live && !projects_.Save()) why = i18n::Tr("project.refused.disk");
+    if (ok && !live && !projects_.Save()) {
+        why = i18n::Tr("project.refused.disk");
+        // A stroke that could not be kept is not shown as if it had been.
+        stage_.TakeBack();
+    }
+    ShowProject();
     SendProject();
     AnswerProject(op, seq, ok, why, made);
 }
@@ -366,6 +379,7 @@ void Host::ProjectDone() {
 }
 
 void Host::StopProject() {
+    StopStage();
     // Closed while a file was brought into a new project, which is none yet.
     project::Folder::Discard(std::move(newProject_));
     if (!projectDir_.empty()) secure::RemoveTree(projectDir_);

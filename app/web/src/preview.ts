@@ -26,6 +26,7 @@ export const pv = {
   bounds: [] as Bound[],
   screens: [] as ScreenRect[],
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
+  animated: false,  // the scene under it is the open project's, as it is edited
   moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
   covers: {} as Covers,     // what covers the components the page draws itself that have a layer over them (covers.tsx)
   asked: '',        // the size last asked for
@@ -86,18 +87,18 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, moving: [], covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; covers?: Covers }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; covers?: Covers }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own; in this picture's pixels.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
   if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, moving: m.moving || [], covers: m.covers || {}, waiting: false });
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], covers: m.covers || {}, waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
   if (pv.pending) pump();

@@ -57,9 +57,11 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_preview.cpp
         src/host_project.cpp
         src/host_publish.cpp
+        src/host_stage.cpp
         src/host_steam.cpp
         src/library.cpp
         src/livepanels.cpp
+        src/livestage.cpp
         src/previewyield.cpp
         src/lockscreen.cpp
         src/locksession.cpp
@@ -75,6 +77,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/projectbuild.cpp
         src/projects.cpp
         src/resources.cpp
+        src/scenedrag.cpp
         src/sceneedit.cpp
         src/stagedcapabilities.cpp
         src/steam_authors.cpp
@@ -105,7 +108,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"
     LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
-         dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
+         crypt32 dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
 # steam/src for the app id the Steam helper is started with (appid.h) and the Workshop's age ratings (rating.h).
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
 # A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:

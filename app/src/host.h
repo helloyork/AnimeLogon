@@ -24,6 +24,7 @@
 #include "frame.h"
 #include "importable.h"
 #include "json.h"
+#include "livestage.h"
 #include "library.h"
 #include "livepanels.h"
 #include "previewyield.h"
@@ -456,6 +457,24 @@ private:
     // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
     void KeepProjectPicture();
 
+    // --- its scene on the stage (host_stage.cpp)
+    // Whether `theme` is the open project, and its picture a scene.
+    bool ProjectAnimated(const std::wstring &theme) const;
+    // After anything done to the project: the stage shows its scene as it is now, or is let go of. ShowProject
+    // also draws the preview picture again where the scene has just come or gone under it.
+    void ShowStage();
+    void ShowProject();
+    void StopStage();
+    void SayStage();  // tells the page why the scene is not drawn, when that is another reason than before
+    animelogon::scenedraft::Source StagePixels() const;
+    // What the page's pointer is over.
+    scenedrag::Canvas StageCanvas() const;
+    // SceneFrame for the open project.
+    bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
+                      std::wstring *headers, size_t *pictureBytes);
+    void ProjectHit(const json::Value &m, int seq);
+    void ProjectPaint(const json::Value &m, int seq);
+
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
     // the main one).
@@ -618,6 +637,18 @@ private:
         bool unshared = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
+    LiveStage stage_;
+    SceneEntry stageFrames_;     // how its frames go to the page, and when one was last asked for
+    std::wstring stageSaid_;     // SayStage's last
+    bool previewAnimated_ = false;  // the preview picture lies over the project's scene
+    // SceneFrame's answer when nothing has been drawn since the frame sent last: OnResource sends 204 with
+    // this header, and the page asks again shortly (media.tsx SceneFrames).
+    static constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
+    // The page asks again though it wants only one picture.
+    static constexpr const wchar_t *kMoreFrames = L"X-Scene-More: 1";
+    // What a scene reads now, and how theme `id` has it lie on the display; false while what plays is not
+    // known yet and no frame was sent before.
+    bool SceneInputs(const std::wstring &id, double time, SceneEntry *entry, animelogon::scene::Inputs *inputs);
     // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
     // preview mode, or the theme's still where it cannot draw.
     // `asked` is the page's own size (width), which its bounds are in; the program draws at one of a
