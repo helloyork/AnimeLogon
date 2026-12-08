@@ -908,7 +908,7 @@ Result CutOut(const Moment &m, const Cut &cut, const scenedrag::Canvas &canvas) 
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (const Scene::At at = s.Layer(cut.layer); !at || at->name != L"layer") return Refuse("project.refused.gone");
-    if (cut.width < 1 || cut.height < 1 || cut.part.left < 0 || cut.part.top < 0 || cut.part.right > cut.width || cut.part.bottom > cut.height ||
+    if (cut.width < 1 || cut.height < 1 || cut.part.left < -cut.width || cut.part.top < -cut.height || cut.part.right > 2 * cut.width || cut.part.bottom > 2 * cut.height ||
         cut.part.right <= cut.part.left || cut.part.bottom <= cut.part.top)
         return Refuse("project.refused.value");
     const std::wstring front = s.AddAsset(L"image", L"pictures", cut.front);

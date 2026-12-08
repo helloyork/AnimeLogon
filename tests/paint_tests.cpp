@@ -534,6 +534,27 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     CHECK(!paint::Cut(mask, mask, {}, &one));
 }
 
+// What the picture's side cuts off goes on past it, so that it can be moved without showing a straight edge there.
+TEST(PaintACutOutGoesOnPastThePicturesSides) {
+    auto picture = Picture(400, 300, [](double x, double y) { return x < 120 && y > 100 ? Rgb{(int)x, (int)y / 2, 30} : kSky; }, 0);
+    Pixels mask = Mask(400, 300);
+    for (int y = 100; y < 300; ++y)
+        for (int x = 0; x < 120; ++x) mask.bytes[(size_t)y * 400 + x] = 255;
+    paint::CutOut cut;
+    CHECK(paint::Cut(*picture, mask, {}, &cut));
+    CHECK(cut.area.left == -20 && cut.area.bottom == 320 && cut.area.right <= 120 && cut.area.top >= 100);
+    CHECK(cut.layer.width == cut.area.right + 20 && cut.layer.height == 320 - cut.area.top && scenedraft::Valid(cut.layer));
+    const auto at = [&](int x, int y) { return &cut.layer.bytes[((size_t)(y - cut.area.top) * cut.layer.width + x + 20) * 4]; };
+    const auto was = [&](int x, int y) { return &picture->bytes[((size_t)y * 400 + x) * 4]; };
+    for (int i = 0; i < 20; ++i) CHECK(!std::memcmp(at(-1 - i, 200), was(i, 200), 4) && !std::memcmp(at(60, 300 + i), was(60, 299 - i), 4));
+    CHECK(!std::memcmp(at(-1, 300), was(0, 299), 4) && !std::memcmp(at(0, 200), was(0, 200), 4));
+    // A picture that was itself cut out ends where it ends.
+    scenedraft::Pixels open = *picture;
+    for (int y = 0; y < 50; ++y) open.bytes[(size_t)y * 400 * 4 + 3] = 0;
+    for (int x = 300; x < 400; ++x) open.bytes[((size_t)299 * 400 + x) * 4 + 3] = 0;
+    CHECK(paint::Cut(open, mask, {}, &cut) && cut.area.left == 0 && cut.area.bottom == 300);
+}
+
 TEST(PaintTheCheapestDivisionIsFound) {
     // Against every division there is of three by four cells.
     constexpr int kW = 4, kH = 3, kCells = kW * kH;
@@ -587,7 +608,7 @@ TEST(PaintTakesWhateverNumbersComeIn) {
         paint::Feather(&m, bad);
         paint::Refine(*guide, bad, &m);
         paint::CutOut cut;
-        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad}, &cut);
+        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad, bad}, &cut);
     }
     // The smallest mask, and one of nothing.
     const auto dot = Picture(1, 1, [](double, double) { return kHair; });

@@ -207,6 +207,33 @@ Half Halved(const scenedraft::Pixels &p, int threads, const F &weight) {
     return out;
 }
 std::array<float, 4> At(const Half &cells, int x, int y) { return Between(cells, ((float)x + 0.5f) / 2 - 0.5f, ((float)y + 0.5f) / 2 - 0.5f); }
+// The layer going on past the sides of the picture that cut it off, mirrored there.
+void GoOn(const scenedraft::Pixels &picture, double beyond, CutOut *out) {
+    const int w = picture.width, h = picture.height, reach = (int)std::lround(beyond * std::max(w, h));
+    const RECT r = out->area;
+    const auto cutOff = [&](int x, int y, int dx, int dy) {
+        for (; x < w && y < h; x += dx, y += dy)
+            if (picture.bytes[((size_t)y * w + x) * 4 + 3] < 255) return false;
+        return true;
+    };
+    const auto more = [&](bool reached, int size) { return reached ? std::clamp(reach, 0, std::min(size, (scenedraft::kMaxSide - size) / 2)) : 0; };
+    const int across = out->layer.width, down = out->layer.height;
+    const int left = more(r.left == 0 && cutOff(0, 0, 0, 1), across), right = more(r.right == w && cutOff(w - 1, 0, 0, 1), across);
+    const int top = more(r.top == 0 && cutOff(0, 0, 1, 0), down), bottom = more(r.bottom == h && cutOff(0, h - 1, 1, 0), down);
+    if (!left && !right && !top && !bottom) return;
+    const auto mirrored = [](int at, int size) { return at < 0 ? -1 - at : at >= size ? 2 * size - 1 - at : at; };
+    scenedraft::Pixels larger{scenedraft::Format::Color, left + across + right, top + down + bottom, {}};
+    larger.bytes.resize((size_t)larger.width * larger.height * 4);
+    for (int y = 0; y < larger.height; ++y) {
+        const uint8_t *from = &out->layer.bytes[(size_t)mirrored(y - top, down) * across * 4];
+        uint8_t *to = &larger.bytes[(size_t)y * larger.width * 4];
+        for (int x = 0; x < left; ++x) std::copy_n(from + (size_t)mirrored(x - left, across) * 4, 4, to + (size_t)x * 4);
+        std::copy_n(from, (size_t)across * 4, to + (size_t)left * 4);
+        for (int x = 0; x < right; ++x) std::copy_n(from + (size_t)mirrored(across + x, across) * 4, 4, to + (size_t)(left + across + x) * 4);
+    }
+    out->layer = std::move(larger);
+    out->area = {r.left - left, r.top - top, r.right + right, r.bottom + bottom};
+}
 uint8_t Byte(float v) { return (uint8_t)(std::clamp(v, 0.0f, 255.0f) + 0.5f); }
 
 }  // namespace
@@ -361,6 +388,7 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
                 to[3] = (uint8_t)((shape.bytes[from] * p[3] + 127) / 255);
             }
     });
+    GoOn(picture, std::isfinite(options.beyond) ? std::clamp(options.beyond, 0.0, 0.25) : 0, out);
     return true;
 }
 

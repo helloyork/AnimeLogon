@@ -141,9 +141,13 @@ struct CutOptions {
     // How far past the area the background is filled, so that no rim of what was cut out stays in it; as
     // a part of the picture's width.
     double grow = 0.004;
+    // How far the layer goes on, mirrored, past a side of the picture that cuts it off, so that no straight edge
+    // comes into view when it sways or is moved a little; as a part of the picture's longer side. A picture has
+    // such a side where it is opaque all along it: what was cut out before ends where it ends.
+    double beyond = 0.05;
 };
 struct CutOut {
-    RECT area{};                // where the layer lies in the picture, in its pixels
+    RECT area{};                // where the layer lies in the picture, in its pixels; past its sides too (beyond)
     scenedraft::Pixels layer;   // the cut-out, of that size, the old background's colour taken out of its edge
     scenedraft::Pixels behind;  // the whole picture with the place behind it filled
 };

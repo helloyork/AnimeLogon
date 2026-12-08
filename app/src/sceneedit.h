@@ -118,7 +118,7 @@ bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::w
 Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks = {});
 
 // Part of a layer's picture made a layer of its own, just over it and lying where it lay. `front` is the part's
-// pixels, from `part` of the picture, which is `width` by `height`; `behind` the picture without it, or empty
+// pixels, from `part` of the picture, which is `width` by `height` and may be less than the part; `behind` the picture without it, or empty
 // to leave that as it is. What was chosen is cut out with that, and no longer chosen.
 struct Cut {
     std::wstring layer, front, behind;

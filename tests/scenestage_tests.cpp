@@ -555,7 +555,9 @@ TEST(CutOutLayersLieWhereTheyLay) {
         const sg::OwnSize own = [](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : sg::Size{}; };
         const drag::Canvas canvas{1920, (double)(800 + make.random() % 600), make.Framing(), own};
         const sg::Document before = Read(text);
-        edit::Cut cut{L"target", L"bb", L"cc", {40, 60, 220, 270}, 400, 300};
+        // Every other one goes on past the picture's sides.
+        const bool beyond = n % 2 == 1;
+        edit::Cut cut{L"target", L"bb", L"cc", beyond ? RECT{-20, 60, 220, 315} : RECT{40, 60, 220, 270}, 400, 300};
         const edit::Result r = edit::CutOut(a, cut, canvas);
         CHECK(r && r.made == std::vector<std::wstring>{L"layer-1"});
         if (!r) {
@@ -565,14 +567,15 @@ TEST(CutOutLayersLieWhereTheyLay) {
         const sg::Document after = Read(r.moment->scene.document);
         const sg::Stage stage = sg::StageOn(before, canvas.width, canvas.height, canvas.framing);
         const sg::Frame was = sg::AtRest(before), now = sg::AtRest(after);
-        const sg::OwnSize sizes = [](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : p.source == L"image-2" ? sg::Size{180, 210} : sg::Size{}; };
+        const sg::OwnSize sizes = [beyond](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : p.source == L"image-2" ? (beyond ? sg::Size{240, 255} : sg::Size{180, 210}) : sg::Size{}; };
         const std::vector<sg::Place> places = sg::Places(was, own, stage), there = sg::Places(now, sizes, stage);
         const sg::Place *target = Find(places, L"target"), *front = Find(there, L"layer-1");
         CHECK(target && front && there.size() == places.size() + 1);
         if (!target || !front) continue;
         double off = 0;
         const auto corners = front->Corners();
-        const double part[4][2] = {{.1, .2}, {.55, .2}, {.55, .9}, {.1, .9}};
+        const double left = beyond ? -.05 : .1, bottom = beyond ? 1.05 : .9;
+        const double part[4][2] = {{left, .2}, {.55, .2}, {.55, bottom}, {left, bottom}};
         for (int i = 0; i < 4; ++i) off = std::max(off, Off(corners[i], target->map({part[i][0] * target->box.w, part[i][1] * target->box.h})));
         for (const sg::Place &p : places) {
             // A group may be larger for it.
