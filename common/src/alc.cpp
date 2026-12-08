@@ -1181,6 +1181,18 @@ bool IsSettingId(const std::wstring &id) {
 }
 
 // p and a number name a panel (p1.size), so no group is called that.
+// What to write for an id of words run together or apart otherwise (dateSize, date-size), as a setting's
+// is written: ": date_size rather than dateSize". Empty when there is no such id, or none is written.
+static std::wstring LowercaseId(const std::wstring &id) {
+    std::wstring out;
+    for (wchar_t c : id) {
+        const bool upper = c >= L'A' && c <= L'Z';
+        if (upper && !out.empty() && out.back() >= L'a' && out.back() <= L'z') out += L'_';
+        out += upper ? (wchar_t)(c - L'A' + L'a') : c == L'-' || c == L' ' || c == L'.' ? L'_' : c;
+    }
+    return out != id && IsSettingId(out) ? L": " + out + L" rather than " + id : L"";
+}
+
 bool IsPanelName(const std::wstring &id) {
     return id.size() > 1 && id[0] == L'p' && std::all_of(id.begin() + 1, id.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
 }
@@ -1761,6 +1773,15 @@ public:
     }
     // The text as read, every import in place.
     const std::wstring &Text() const { return text_; }
+    // Where what was read stands in the files.
+    Written TakeWritten() {
+        for (size_t at : where_) written_.expressions.push_back(PlaceAt(at));
+        for (size_t at : starts_) {
+            written_.lines.push_back(PlaceAt(at));
+            written_.lines.back().column = 0;
+        }
+        return std::move(written_);
+    }
 
     bool Run(std::wstring *error) {
         Stop stop;
@@ -1970,6 +1991,13 @@ private:
         const Span &s = SpanAt(at);
         *file = s.file;
         *line = s.line + (LineAt(at) - LineAt(s.begin));
+    }
+
+    WrittenAt PlaceAt(size_t at) const {
+        WrittenAt p;
+        Origin(at, &p.file, &p.line);
+        p.column = ColumnAt(at);
+        return p;
     }
 
     bool Fail(size_t at, const std::wstring &message) {
@@ -2551,7 +2579,7 @@ private:
         g.id = Get(e, L"id");
         g.label = Get(e, L"label");
         g.properties = place.properties;
-        if (!IsSettingId(g.id)) return Fail(eat, L"a group needs an id of lowercase letters, digits and _");
+        if (!IsSettingId(g.id)) return Fail(eat, L"a group needs an id of lowercase letters, digits and _" + LowercaseId(g.id));
         if (!TakeName(g.id, eat)) return false;
         if (g.label.empty() || g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the group " + g.id + L" needs a label");
         if (e.Find(L"toggle")) {
@@ -2679,7 +2707,7 @@ private:
         s.detail = Get(e, L"detail");
         s.group = place.group;
         s.parent = place.parent;
-        if (!IsSettingId(s.name)) return Fail(eat, L"a setting needs an id of lowercase letters, digits and _");
+        if (!IsSettingId(s.name)) return Fail(eat, L"a setting needs an id of lowercase letters, digits and _" + LowercaseId(s.name));
         s.id = place.group.empty() ? s.name : place.group + L"." + s.name;
         if (out_->FindSetting(s.id)) return Fail(eat, L"the setting " + s.id + L" is declared twice");
         if (place.group.empty() && !TakeName(s.name, eat)) return false;
@@ -2768,6 +2796,11 @@ private:
         }
         if (follows.empty() && !IsValue(s, s.fallback)) return Fail(eat, L"the default of " + s.id + L" is not a value it can take");
         const std::wstring key = s.id;
+        if (numeric) {
+            size_t tag = eat;
+            while (tag < text_.size() && IsSpace(text_[tag])) ++tag;
+            written_.numbers[key] = {PlaceAt(tag), e.Find(L"min") != nullptr, e.Find(L"max") != nullptr, e.Find(L"step") != nullptr};
+        }
         if (!AddSetting(std::move(s), eat)) return false;
         // Those written in it, in the order written, after it.
         Place inside = place;
@@ -2875,7 +2908,7 @@ private:
                 if ((c < 0x20 && c != L'\n') || c == 0x7F) return Fail(eat, L"a note's text holds no control characters but line breaks");
         } else {
             m.id = Get(e, L"id");
-            if (!IsSettingId(m.id)) return Fail(eat, L"a Feed module needs an id of lowercase letters, digits and _");
+            if (!IsSettingId(m.id)) return Fail(eat, L"a Feed module needs an id of lowercase letters, digits and _" + LowercaseId(m.id));
             if (m.label.empty()) return Fail(eat, L"the Feed module " + m.id + L" needs a label");
         }
         if (m.label.size() > kMaxLabel || HasControl(m.label)) return Fail(eat, L"a Feed module's label has at most 80 characters");
@@ -4108,8 +4141,14 @@ private:
         if (panel)
             for (const css::Declaration &d : declarations)
                 if (PlacesPanel(d.property, d.value))
-                    return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + d.property);
+                    return Fail(at, PlacedBy(d.property));
         return true;
+    }
+
+    // Why a panel takes no `property` in its style: its margin and place are attributes.
+    static std::wstring PlacedBy(const std::wstring &property) {
+        return L"a panel is placed by its anchor, margin, offset-x and offset-y attributes, which the person can change, not by " + property +
+               L" in its style: <div anchor=\"center\" margin=\"7\">. To move what it holds, put it in a <div> inside the panel and style that";
     }
 
     // What to write instead of an attribute an HTML element does not take: CSS for most of format
@@ -4308,7 +4347,7 @@ private:
                     std::wstring why;
                     if (!css::IsProperty(name, &why)) return Fail(at, L"style:" + name + L": " + why);
                     if (panel && PlacesPanel(name, d.value.kind == Attribute::Kind::Literal ? d.value.literal : L""))
-                        return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + name);
+                        return Fail(at, PlacedBy(name));
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))
                         return Fail(at, L"style:" + name + L": " + why);
@@ -4644,6 +4683,7 @@ private:
     Component *out_;
     std::vector<size_t> starts_;
     std::vector<size_t> where_;  // where each expression was written
+    Written written_;
     // Sliders bound to a name alone, and where: a variable of the frontend script (CheckSlider).
     std::vector<std::pair<size_t, std::wstring>> scriptBinds_;
     std::vector<size_t> keysAt_;            // where each key was declared
@@ -4706,7 +4746,7 @@ Imports ImportsFrom(const std::wstring &dir, bool trusted) {
 }
 
 bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded,
-           ParseFailure *failure) {
+           ParseFailure *failure, Written *written) {
     auto fail = [&](const std::wstring &what) {
         if (error) *error = what;
         if (failure) *failure = {L"", 0, 0, what};
@@ -4726,6 +4766,7 @@ bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imp
         return false;
     }
     if (expanded) *expanded = ToUtf8(reader.Text());
+    if (written) *written = reader.TakeWritten();
     *out = std::move(component);
     return true;
 }

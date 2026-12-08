@@ -137,7 +137,7 @@ export interface SteamState {
   status: SteamStatus | null;
   filters: Filters;
   layout: Layout;
-  // The person said they are old enough for mature items. Kept while the window is open and nowhere else.
+  // The person said they are old enough for mature items: asked once (dialogs/Age.tsx).
   adult: boolean;
   authors: Record<string, string>;  // names Steam said after the items they belong to, by owner
   results: Results;
@@ -159,21 +159,26 @@ export interface SteamState {
   publish: Publishing | null;
 }
 
-// The layout chosen stays, in the page's own storage.
-const LAYOUT = 'discover.layout';
-function savedLayout(): Layout {
+// The layout chosen and that the person is old enough stay, in the page's own storage.
+const LAYOUT = 'discover.layout', ADULT = 'discover.adult';
+function saved(key: string) {
   try {
-    return localStorage.getItem(LAYOUT) === 'squares' ? 'squares' : 'wall';
+    return localStorage.getItem(key);
   } catch {
-    return 'wall';
+    return null;
   }
+}
+function save(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch { /* holds while the window is open */ }
 }
 
 let state: SteamState = {
   status: null,
   filters: DEFAULT_FILTERS,
-  layout: savedLayout(),
-  adult: false,
+  layout: saved(LAYOUT) === 'squares' ? 'squares' : 'wall',
+  adult: saved(ADULT) === '1',
   authors: {},
   results: { seq: 0, items: [], total: 0, hidden: 0, next: null, loading: false, error: null },
   chosen: null,
@@ -287,14 +292,13 @@ export function setRating(rating: string, on: boolean) {
 }
 export function saidAdult() {
   set({ adult: true });
+  save(ADULT, '1');
   setRating('Mature', true);
 }
 
 export function setLayout(layout: Layout) {
   set({ layout });
-  try {
-    localStorage.setItem(LAYOUT, layout);
-  } catch { /* shown all the same */ }
+  save(LAYOUT, layout);
 }
 
 export const authorOf = (i: Pick<WorkshopEntry, 'author' | 'owner'>) => i.author || state.authors[i.owner] || '';

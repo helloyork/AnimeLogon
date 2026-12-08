@@ -34,6 +34,7 @@
 
 #include "fonts.h"
 #include "recovery.h"
+#include "slips.h"
 
 namespace animelogon::checker {
 namespace fs = std::filesystem;
@@ -572,6 +573,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     };
     Recovery recovery;
     std::shared_ptr<alc::Component> c;
+    alc::Written places;
     std::vector<Diagnostic> refused;
     int refusals = 0;
     for (int reading = 0;; ++reading) {
@@ -580,7 +582,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         alc::ParseFailure failure;
         const auto main = setAside.find(L"component.alc");
         const std::string text = main != setAside.end() ? ToUtf8(main->second) : std::string(alcFile->second.begin(), alcFile->second.end());
-        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure)) {
+        if (alc::Parse(text, read.get(), &why, imports, nullptr, &failure, &places)) {
             c = std::move(read);
             break;
         }
@@ -618,6 +620,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     if (!c) return;
     if (!recovery.any()) {
         CheckReadComponent(files, c, r, summary);
+        FindSlips(*c, places, [&files](const std::wstring &name) { return files.count(ToUtf8(name)) > 0; }, r);
         if (out) *out = c;
         return;
     }
@@ -679,17 +682,12 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
         }
         decoded.emplace(wide, std::move(a));
     }
-    // Images the markup names outright must be there; a name built from data is checked when drawn.
-    // Sounds are always named outright.
+    // Sounds, which are always named outright, must be there (images: slips.h).
     bool plays = false;
     std::function<void(const std::vector<alc::Node> &)> scan = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
-            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
-                if (const alc::Attribute *src = n.Find(L"src");
-                    src && src->kind == alc::Attribute::Kind::Literal && !files.count(ToUtf8(src->literal)))
-                    r->Error(L"component.alc", L"<image src=\"" + src->literal + L"\"> names an asset that is not there");
-            // A part named outright must be one the image has; a still image plays nothing.
-            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
+            // A part named outright that the image does not have, or a still image's, plays nothing.
+            if (n.kind == alc::Node::Kind::Element && n.name == L"img")
                 if (const alc::Attribute *src = n.Find(L"src"), *segment = n.Find(L"segment");
                     src && segment && src->kind == alc::Attribute::Kind::Literal && segment->kind == alc::Attribute::Kind::Literal)
                     if (const auto image = decoded.find(src->literal); image != decoded.end()) {
@@ -698,10 +696,10 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
                         const bool named = std::any_of(image->second.segments.begin(), image->second.segments.end(),
                                                        [&](const alc::Segment &p) { return p.name == s.name; });
                         if (image->second.frames.size() < 2)
-                            r->Note(L"component.alc", L"<image src=\"" + src->literal + L"\"> is a still image: its segment plays nothing");
+                            r->Note(L"component.alc", L"<img src=\"" + src->literal + L"\"> is a still image: its segment plays nothing");
                         else if (s.kind == skin::Segment::Kind::Name && !named)
-                            r->Error(L"component.alc", L"<image src=\"" + src->literal + L"\" segment=\"" + segment->literal +
-                                                           L"\">: the image has no part of that name");
+                            r->Warning(L"component.alc", L"<img src=\"" + src->literal + L"\" segment=\"" + segment->literal +
+                                                             L"\">: the image has no part of that name");
                     }
             if (n.kind == alc::Node::Kind::Element && (n.name == L"sound" || n.name == L"button"))
                 if (const alc::Attribute *a = n.Find(n.name == L"sound" ? L"src" : L"sound"); a && a->kind == alc::Attribute::Kind::Literal) {
