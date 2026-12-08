@@ -67,8 +67,9 @@ import { LayerMark } from './LayerMark';
 import { BoneMarks } from './BoneMarks';
 import { endJoint, pointLine, pressBones } from './bonepointer';
 import { useBoneTool } from './bonetool';
+import { pointBrush, pressWeights } from './weightbrush';
 import { boneLayer } from './rig';
-import { bonePart, stageSound } from './scene';
+import { bonePart, chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
@@ -562,7 +563,7 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
-    if (bones) return pointLine(local(e), stage);
+    if (bones) return tool.mode === 'weights' ? pointBrush(local(e)) : pointLine(local(e), stage);
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (layered) {
       // Under the components, the layers of the project's picture.
@@ -625,6 +626,7 @@ export function Canvas() {
     endNudge();
     if (bones) {
       endJoint();
+      if (tool.mode === 'weights') return pressWeights(boneLayer()?.id, chainPart(getState().sel.part) ?? undefined, local(e), stage, e.nativeEvent);
       return pressBones((e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent, n);
     }
     const { layerHandle, layerPoint, handle } = (e.target as HTMLElement).dataset;

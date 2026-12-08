@@ -10,6 +10,8 @@
 
 #include "animelogon/rig.h"
 
+#include "json.h"
+
 namespace app::rigedit {
 
 struct Stroke {
@@ -20,8 +22,14 @@ struct Stroke {
     double strength = 0.25;                       // of one dab at its middle; nothing at its rim
     std::vector<std::wstring> locked;             // chains that keep what they have
 };
+// As the page sends it: rigedit.h Make, weigh.
+Stroke StrokeOf(const json::Value &edit);
 // As rig::Brush, for a chain. What nothing else holds goes to the chain it hangs from. Returns how many vertices changed.
 size_t Paint(animelogon::rig::Rig *rig, const Stroke &stroke);
+
+// How much of each vertex a chain has, 0 to 1, or would have after `stroke`, which is told sooner than it is
+// painted; nothing for a chain there is not.
+std::vector<double> TotalsOf(const animelogon::rig::Rig &rig, const std::wstring &chain, const Stroke *stroke = nullptr);
 
 // How much more of each vertex each chain has than by itself, less where others took it.
 struct Painted {

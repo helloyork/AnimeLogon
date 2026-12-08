@@ -484,6 +484,7 @@ private:
     struct RigJob;
     void ProjectRig(const json::Value &m, int seq);
     void ProjectBones(const json::Value &m);
+    void ProjectWeights(const json::Value &m, int seq);
     void StartRig(std::shared_ptr<RigJob> job);
     // Waits for the rig being made, if any, and puts it into the scene.
     void FinishRig();

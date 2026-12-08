@@ -8,7 +8,7 @@ import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
-import { CAMERA, chainOf, effectOf, findLayer, isGround, setCatalog, setHit } from './editor/scene';
+import { CAMERA, chainOf, effectOf, findLayer, isGround, setCatalog, setHit, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
@@ -819,6 +819,7 @@ function receive(m: FromNative) {
     case 'projectRecent': setState({ recent: m.projects }); break;
     case 'projectCatalog': setCatalog(m); break;
     case 'projectHit': setHit(m); break;
+    case 'projectWeights': setWeights(m); break;
     case 'projectStage': setState({ stageWhy: m.why }); break;
     case 'projectAnswer': {
       const waits = answers.get(m.seq);

@@ -4,7 +4,7 @@
 import { send } from '../native';
 import { newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, select, setState, toast, type Restack } from '../store';
-import type { BoneChain, CatalogAttribute, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 
 export type Edit = { do: string } & Record<string, unknown>;
 export type Values = Record<string, string | number | boolean | null>;
@@ -129,6 +129,21 @@ export function askHit(x: number, y: number): Promise<string[]> {
   return new Promise(done => {
     hits.set(seq, done);
     send('projectHit', { x, y, seq });
+  });
+}
+
+// The weights of a chain of a layer's bones, or as they would be after a stroke of the brush.
+type Weights = Extract<FromNative, { type: 'projectWeights' }>;
+const weighing = new Map<number, (a: Weights) => void>();
+export function setWeights(a: Weights) {
+  weighing.get(a.seq)?.(a);
+  weighing.delete(a.seq);
+}
+export function askWeights(layer: string, chain: string, mesh: boolean, stroke?: Edit): Promise<Weights> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    weighing.set(seq, done);
+    send('projectWeights', { layer, chain, mesh, seq, ...(stroke ? { stroke } : {}) });
   });
 }
 

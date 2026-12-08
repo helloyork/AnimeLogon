@@ -406,18 +406,6 @@ std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
 
 // --- the edits --------------------------------------------------------------------------------------
 
-Stroke StrokeOf(const json::Value &v) {
-    Stroke s;
-    const std::wstring kind = v[L"kind"].Str();
-    s.kind = kind == L"lower" ? rig::BrushKind::Lower : kind == L"smooth" ? rig::BrushKind::Smooth : rig::BrushKind::Raise;
-    s.chain = v[L"chain"].Str();
-    s.radius = std::clamp(v[L"radius"].Num(0.05), 0.002, 0.5);
-    s.strength = std::clamp(v[L"strength"].Num(0.25), 0.0, 1.0);
-    for (const json::Value &p : v[L"points"].Items())
-        if (p.size() == 2 && s.dabs.size() < 2000) s.dabs.emplace_back(std::clamp(p[(size_t)0].Num(), -1.0, 2.0), std::clamp(p[(size_t)1].Num(), -1.0, 2.0));
-    for (const json::Value &c : v[L"locked"].Items()) s.locked.push_back(c.Str());
-    return s;
-}
 Point PointOf(const json::Value &v) {
     if (v.size() != 2 || !v[(size_t)0].IsNumber() || !v[(size_t)1].IsNumber()) return {std::nan(""), std::nan("")};
     return {std::clamp(v[(size_t)0].Num(), -0.95, 1.95), std::clamp(v[(size_t)1].Num(), -0.95, 1.95)};

@@ -24,7 +24,7 @@ export const moved = () => joint;
 const ON_MS = 350;
 let on = '', said = '', pointed = false, later = 0;
 function say() {
-  const m = { layer: on, rest: !!line || !!joint || pointed }, text = JSON.stringify(m);
+  const m = { layer: on, rest: !!line || !!joint || pointed || (!!on && boneTool().mode === 'weights') }, text = JSON.stringify(m);
   if (text !== said) send('projectBones', m);
   said = text;
   tell();
@@ -64,7 +64,7 @@ const onStage = (layer: string, at: number[], size: Size): Point | null => {
 };
 
 /* --- following the pointer --- */
-function track(event: PointerEvent, step: (by: Point) => void, end: (cancelled: boolean) => void) {
+export function track(event: PointerEvent, step: (by: Point) => void, end: (cancelled: boolean) => void) {
   const move = (e: PointerEvent) => {
     const all = e.getCoalescedEvents?.() ?? [];
     (all.length ? all : [e]).forEach(c => step({ x: c.clientX - event.clientX, y: c.clientY - event.clientY }));

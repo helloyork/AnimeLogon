@@ -7,10 +7,11 @@ import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
 import { Button, Segmented, Select } from '../ui/controls';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneTool, takeBones, useBoneTool, type BoneMode } from './bonetool';
+import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush } from './bonetool';
+import { WeightSections } from './BoneWeights';
 import { ChoiceField } from './fields';
 import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
-import { askCatalog, canAnimate, chainOf, edit, theCatalog, type Values } from './scene';
+import { askCatalog, canAnimate, chainOf, chainsOf, edit, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
 import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { Head, StrengthRow } from './SceneView';
@@ -33,8 +34,12 @@ export function StageTools() {
       {tool.on && (
         <>
           <span className="vsep" />
-          <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneTool({ mode: mode as BoneMode, joint: null })}
-            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }]} />
+          <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
+            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, ...(chainsOf(layer).length ? [{ value: 'weights', label: tr('bones.weights') }] : [])]} />
+          {tool.mode === 'weights' && (
+            <Segmented label={tr('bones.brush')} value={tool.brush} onChange={v => setBoneTool({ brush: v as Brush })}
+              options={[{ value: 'raise', label: tr('bones.raise') }, { value: 'lower', label: tr('bones.lower') }, { value: 'smooth', label: tr('bones.smooth') }]} />
+          )}
           {tool.mode === 'add' && (
             <>
               <Segmented label={tr('bones.kind')} value={tool.stiff ? 'stiff' : 'soft'} onChange={v => setBoneTool({ stiff: v === 'stiff' })} options={kinds()} />
@@ -67,6 +72,7 @@ const kinds = () => [{ value: 'soft', label: tr('bones.soft') }, { value: 'stiff
 export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChain }) {
   useStore();
   askCatalog();
+  const tool = useBoneTool();
   const sections = useSections('bone', ['sway', 'breath', 'head', 'bone']), list = theCatalog()?.layers.sway ?? [], bone = boneOf(layer, chain.id), id = boneId(layer, chain.id);
   const values = Object.fromEntries(Object.entries(bone.values).filter(([k]) => k.startsWith('sway.')).map(([k, v]) => [k.slice(5), v]));
   const o: Owner = { layer, of: 'sway', bone: { id, name: chain.name, values, motions: bone.motions, before: 'sway.' } };
@@ -74,9 +80,11 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
   const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), parents = parentsFor(layer, chain);
   // What a wind sets is free to be set: no sound or setting has it.
   const free = !values.strength?.startsWith('$') && !bone.motions.some(m => m.property === 'sway.strength' && (m.kind === 'drive' || m.kind === 'keys'));
+  const head = <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />;
+  if (tool.on && tool.mode === 'weights') return <>{head}<WeightSections layer={layer} chain={chain} /></>;
   return (
     <>
-      <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />
+      {head}
       {isBody(chain) && <BodySection layer={layer} chain={chain} m={BREATH} value="breath" title={tr('ready.breathing')} sections={sections} scale={range(0.001, 0.04, 100, 1, '%', { max: 0.1 })} />}
       {isBody(chain) && <BodySection layer={layer} chain={chain} m={HEAD} value="head" title={tr('bones.head')} sections={sections} scale={range(0.1, 8, 1, 1, '\u00b0', { max: 30 })} />}
       <Section value="sway" title={tr('bones.sway')} sections={sections} turn={{ on: bone.sways, set: on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id)) }}>

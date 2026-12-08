@@ -170,35 +170,40 @@ int Nearest(const rig::Mesh &m, double x, double y, double *away) {
     return best;
 }
 
-}  // namespace
-
-size_t Paint(rig::Rig *r, const Stroke &s) {
-    const Chains chains(*r);
+// What a stroke comes to: how much of each vertex each chain had and has, and which vertices it touched. Empty
+// where it can change nothing.
+struct Course {
+    std::vector<double> before, total;
+    std::vector<uint8_t> touched;
+};
+Course Follow(const rig::Rig &r, const Chains &chains, const Stroke &s) {
+    Course out;
     const int c = chains.Find(s.chain);
-    if (c < 0 || !(s.radius > 0) || !(s.strength > 0)) return 0;
+    if (c < 0 || !(s.radius > 0) || !(s.strength > 0)) return out;
     std::vector<uint8_t> locked(chains.size(), 0);
     for (const std::wstring &id : s.locked)
         if (const int l = chains.Find(id); l >= 0) locked[l] = 1;
-    if (locked[c]) return 0;
+    if (locked[c]) return out;
     // The chain it hangs from, for what it alone held.
     int parent = -1;
-    for (size_t i = 0; i < r->bones.size() && parent < 0; ++i)
-        if (chains.of[i] == c && r->bones[i].parent >= 0 && chains.of[r->bones[i].parent] != c) parent = chains.of[r->bones[i].parent];
+    for (size_t i = 0; i < r.bones.size() && parent < 0; ++i)
+        if (chains.of[i] == c && r.bones[i].parent >= 0 && chains.of[r.bones[i].parent] != c) parent = chains.of[r.bones[i].parent];
 
-    const rig::Mesh &mesh = r->mesh;
+    const rig::Mesh &mesh = r.mesh;
     const size_t n = mesh.vertices.size(), k = chains.size();
     std::vector<std::vector<int>> beside(n);
     for (size_t t = 0; t < mesh.triangles.size(); ++t) {
         const int a = mesh.triangles[t], b = mesh.triangles[t % 3 == 2 ? t - 2 : t + 1];
         beside[a].push_back(b), beside[b].push_back(a);
     }
-    std::vector<double> total(n * k, 0);
-    for (size_t v = 0; v < n; ++v) AddTotals(r->bindings[v], chains, &total[v * k]);
-    const std::vector<double> before = total;
+    auto &[before, total, touched] = out;
+    total.assign(n * k, 0);
+    touched.assign(n, 0);
+    for (size_t v = 0; v < n; ++v) AddTotals(r.bindings[v], chains, &total[v * k]);
+    before = total;
     const Finder finder(mesh);
     const double radius = s.radius * rig::kUnits;
     std::vector<int> seen(n, -1), reached;
-    std::vector<uint8_t> touched(n, 0);
     for (size_t d = 0; d < s.dabs.size(); ++d) {
         const double x = s.dabs[d].first * mesh.width, y = s.dabs[d].second * mesh.height;
         const auto off = [&](int v) { return std::hypot(mesh.vertices[v].x - x, mesh.vertices[v].y - y); };
@@ -245,17 +250,56 @@ size_t Paint(rig::Rig *r, const Stroke &s) {
             touched[v] = 1;
         }
     }
+    return out;
+}
+
+}  // namespace
+
+Stroke StrokeOf(const json::Value &v) {
+    Stroke s;
+    const std::wstring kind = v[L"kind"].Str();
+    s.kind = kind == L"lower" ? rig::BrushKind::Lower : kind == L"smooth" ? rig::BrushKind::Smooth : rig::BrushKind::Raise;
+    s.chain = v[L"chain"].Str();
+    s.radius = std::clamp(v[L"radius"].Num(0.05), 0.002, 0.5);
+    s.strength = std::clamp(v[L"strength"].Num(0.25), 0.0, 1.0);
+    for (const json::Value &p : v[L"points"].Items())
+        if (p.size() == 2 && s.dabs.size() < 2000) s.dabs.emplace_back(std::clamp(p[(size_t)0].Num(), -1.0, 2.0), std::clamp(p[(size_t)1].Num(), -1.0, 2.0));
+    for (const json::Value &c : v[L"locked"].Items()) s.locked.push_back(c.Str());
+    return s;
+}
+
+size_t Paint(rig::Rig *r, const Stroke &s) {
+    const Chains chains(*r);
+    const Course course = Follow(*r, chains, s);
+    const size_t k = chains.size();
     Alone alone(*r, chains);
     std::vector<double> was(k), now(k);
     size_t changed = 0;
-    for (size_t v = 0; v < n; ++v) {
-        if (!touched[v]) continue;
-        std::copy_n(&before[v * k], k, was.begin());
-        std::copy_n(&total[v * k], k, now.begin());
+    for (size_t v = 0; v < course.touched.size(); ++v) {
+        if (!course.touched[v]) continue;
+        std::copy_n(&course.before[v * k], k, was.begin());
+        std::copy_n(&course.total[v * k], k, now.begin());
         changed += Put(r, chains, v, was, now, &alone);
     }
     if (changed) rig::SortTriangles(r);
     return changed;
+}
+
+std::vector<double> TotalsOf(const rig::Rig &r, const std::wstring &chain, const Stroke *stroke) {
+    const Chains chains(r);
+    const int c = chains.Find(chain);
+    std::vector<double> row(chains.size()), out(r.bindings.size(), 0);
+    if (c < 0) return out;
+    if (const Course course = stroke ? Follow(r, chains, *stroke) : Course{}; !course.total.empty()) {
+        for (size_t v = 0; v < out.size(); ++v) out[v] = course.total[v * chains.size() + c];
+        return out;
+    }
+    for (size_t v = 0; v < out.size(); ++v) {
+        std::fill(row.begin(), row.end(), 0.0);
+        AddTotals(r.bindings[v], chains, row.data());
+        out[v] = row[c];
+    }
+    return out;
 }
 
 Painted PaintedOf(const rig::Rig &r) {

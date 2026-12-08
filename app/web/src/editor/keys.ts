@@ -3,7 +3,8 @@ import { useEffect } from 'react';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
 import { getState, instOf, multiPanel, panelKey, panelOf, restack, select, setState, stackItem } from '../store';
 import { cancelLine, drawn, dropPoint, endJoint, endLine } from './bonepointer';
-import { escapeBones } from './bonetool';
+import { boneTool, escapeBones } from './bonetool';
+import { sizeBrush } from './weightbrush';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
 import { endNudge, nudgeLayers } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
@@ -65,6 +66,7 @@ export function useKeys() {
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       const sel = s.sel;
+      if ((e.key === '[' || e.key === ']') && !mod && boneTool().on && boneTool().mode === 'weights') return sizeBrush(e.key === ']' ? 1.15 : 1 / 1.15);
       if (e.key === 'Escape') {
         if (escapeBones()) return;
         // Out of an effect to its layer, out of a layer to the group it is in, and then to nothing.

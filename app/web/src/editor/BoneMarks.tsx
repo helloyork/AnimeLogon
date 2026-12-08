@@ -9,6 +9,7 @@ import type { BoneChain } from '../types';
 import { cx } from '../ui/controls';
 import { bonesOn, cancelLine, dropPoint, drawn, endLine, joinBones, nudgeJoint, pointAtBones, setPoint, shownJoints, splitBone } from './bonepointer';
 import { setBoneTool, useBoneTool } from './bonetool';
+import { WeightMarks } from './BoneWeights';
 import { boneLayer, holds, removeChain } from './rig';
 import { chainPart, chainsOf } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
@@ -28,7 +29,7 @@ export function BoneMarks({ width, height }: Size) {
   const root = useRef<HTMLDivElement>(null);
   const layer = boneLayer(), chains = chainsOf(layer), picked = chainPart(s.sel.part), id = layer?.id ?? '', size = { width, height };
   const hover = s.hover?.inst === id ? s.hover.pk : null;
-  useEffect(() => { bonesOn(id); }, [id]);
+  useEffect(() => { bonesOn(id); }, [id, tool.mode]);
   useEffect(() => () => bonesOn(''), []);
   // The one selected is over the others.
   const order = [...chains.filter(c => c.id !== picked), ...chains.filter(c => c.id === picked)];
@@ -71,6 +72,7 @@ export function BoneMarks({ width, height }: Size) {
 
   return (
     <div ref={root} className={cx('bone-marks', tool.mode, chains.some(c => c.id === picked && !holds(c)) && 'some')}>
+      {tool.mode === 'weights' && layer && <WeightMarks layer={layer} size={size} />}
       <svg aria-hidden="true">
         {order.map(c => (
           <g key={c.id} className={cx('chain', c.id === picked && 'on', c.id === hover && 'hover', holds(c) && 'holds')} onPointerEnter={() => pointAtBones(true)} onPointerLeave={() => pointAtBones(false)}>

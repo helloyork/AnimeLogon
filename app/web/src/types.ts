@@ -716,6 +716,9 @@ export type FromNative =
   // Answers projectHit: the layers of the project's scene that can be seen at a point of the frame shown,
   // in fractions of it, the topmost first.
   | { type: 'projectHit'; seq: number; x: number; y: number; layers: string[] }
+  // Answers projectWeights: how much of each vertex of a layer's mesh a chain of its bones has, two hexadecimal digits
+  // each, and when it was asked for the mesh: x and y of the vertices in the layer's box, and three a triangle.
+  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { points: number[]; triangles: number[] } }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`

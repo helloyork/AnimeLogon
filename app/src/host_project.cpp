@@ -14,7 +14,7 @@
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectCatalog, projectRecent            answered by messages of those names
 //   projectHit, projectPaint                 on the stage: host_stage.cpp
-//   projectRig, projectBones                 the bones of a layer: host_rig.cpp
+//   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
 // (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
 //
@@ -163,6 +163,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectRig(m, seq);
     } else if (op == L"projectBones") {
         ProjectBones(m);
+    } else if (op == L"projectWeights") {
+        ProjectWeights(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {
