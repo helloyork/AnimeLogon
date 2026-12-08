@@ -22,7 +22,8 @@ using namespace animelogon;
 namespace app {
 namespace {
 
-constexpr size_t kMostSteps = 200, kMostRecent = 20, kMostKnown = 200;
+// Painting takes many small steps, each a few names beside the scene's text.
+constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200;
 // The id the changes are written under on their way through settings.ini's form.
 const std::wstring kAnyTheme = L"0000000000000000";
 
@@ -438,33 +439,45 @@ project::Moment Projects::FromTheme(const Library &library, const std::wstring &
     return {project::Text(theme::Normalize(library.Own(id))), project::Text(EditsOf(library.settings().OverridesFor(id))), nullptr};
 }
 
-animelogon::scenedraft::PixelsRef Projects::Paint(Library &library, const std::wstring &mask, const RECT &area, const std::vector<uint8_t> &bytes) {
-    if (!open_ || !open_->now.animation) return nullptr;
-    auto &stroke = open_->stroke;
-    if (stroke.pixels && (stroke.mask != mask || stroke.gesture != open_->asked)) EndStroke();
-    if (!stroke.pixels) {
-        Take(library);
-        const auto &named = open_->now.animation->scene.pixels;
-        const auto it = named.find(mask);
-        const scenedraft::PixelsRef was = it == named.end() ? nullptr : open_->folder->Get(it->second);
-        if (!was || was->format != scenedraft::Format::Mask) return nullptr;
-        stroke = {mask, std::make_shared<scenedraft::Pixels>(*was), open_->asked};
-    }
-    scenedraft::Pixels &p = *stroke.pixels;
-    const size_t width = (size_t)(area.right - area.left);
-    if (area.left < 0 || area.top < 0 || area.right <= area.left || area.bottom <= area.top || area.right > p.width || area.bottom > p.height ||
-        bytes.size() != width * (size_t)(area.bottom - area.top))
+std::shared_ptr<scenedraft::Pixels> Projects::BeginStroke(Library &library, const sceneedit::AreaId &id, int width, int height, bool full,
+                                                          std::wstring *mask, std::wstring *why) {
+    const auto refuse = [&](const char *key) {
+        Refuse(key, why);
         return nullptr;
-    for (LONG y = area.top; y < area.bottom; ++y)
-        std::copy_n(bytes.data() + (size_t)(y - area.top) * width, width, p.bytes.data() + (size_t)y * p.width + area.left);
-    return stroke.pixels;
+    };
+    if (!open_ || !open_->now.animation) return refuse("project.refused.gone");
+    if (!EndStroke()) return refuse("project.refused.disk");
+    Take(library);
+    std::wstring layer, picture;
+    if (!sceneedit::PictureUnder(*open_->now.animation, id, &layer, &picture)) return refuse("project.refused.gone");
+    bool shared = false;
+    std::wstring name = sceneedit::AreaPixels(*open_->now.animation, id, mask, &shared);
+    std::shared_ptr<scenedraft::Pixels> pixels;
+    if (name.empty()) {
+        if (width < 1 || height < 1 || width > scenedraft::kMaxSide || height > scenedraft::kMaxSide) return refuse("project.refused.value");
+        pixels = std::make_shared<scenedraft::Pixels>(
+            scenedraft::Pixels{scenedraft::Format::Mask, width, height, std::vector<uint8_t>((size_t)width * height, full ? 255 : 0)});
+    } else if (const scenedraft::PixelsRef was = open_->folder->Get(name); was && was->format == scenedraft::Format::Mask) {
+        pixels = std::make_shared<scenedraft::Pixels>(*was);
+    } else {
+        return refuse("project.refused.gone");
+    }
+    if (!id.chosen && (name.empty() || shared)) {
+        // It gets a mask of its own first, in the same step: the scene shows the stroke on that.
+        if (name.empty()) name = open_->folder->Put(*pixels);
+        if (name.empty()) return refuse("project.refused.disk");
+        if (!Set(library, sceneedit::SetArea(*open_->now.animation, id, name), nullptr, why)) return nullptr;
+        sceneedit::AreaPixels(*open_->now.animation, id, mask);
+    }
+    open_->stroke = {id, pixels, open_->asked};
+    return pixels;
 }
 
 bool Projects::EndStroke() const {
     if (!open_ || !open_->stroke.pixels) return true;
     const auto stroke = std::exchange(open_->stroke, {});
     const std::wstring name = open_->folder->Put(*stroke.pixels);
-    const sceneedit::Result r = name.empty() || !open_->now.animation ? sceneedit::Result{} : sceneedit::Replace(*open_->now.animation, stroke.mask, name);
+    const sceneedit::Result r = name.empty() || !open_->now.animation ? sceneedit::Result{} : sceneedit::SetArea(*open_->now.animation, stroke.on, name);
     if (!r) return false;
     project::Moment next = open_->now;
     next.animation = r.moment;
@@ -472,6 +485,22 @@ bool Projects::EndStroke() const {
     Step(std::move(next));
     open_->asked = asked;
     return true;
+}
+
+bool Projects::SetArea(Library &library, const sceneedit::AreaId &id, const scenedraft::Pixels *pixels, const project::Clicks &clicks, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
+    Take(library);
+    const std::wstring name = pixels ? open_->folder->Put(*pixels) : std::wstring();
+    if (pixels && name.empty()) return Refuse("project.refused.disk", why);
+    return Set(library, sceneedit::SetArea(*open_->now.animation, id, name, clicks), nullptr, why);
+}
+
+bool Projects::CutOut(Library &library, const sceneedit::CutPart &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
+    Take(library);
+    return Set(library, sceneedit::CutOut(*open_->now.animation, cut, canvas), made, why);
 }
 
 void Projects::Close() {

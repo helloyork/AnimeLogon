@@ -6,9 +6,6 @@
 //
 // From the page:
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
-//   projectPaint {mask, left, top, width, height, bytes, gesture, live}
-//                            one byte a pixel, as base64, into part of a mask: shown at once; without `live`
-//                            the stroke is over, which is one step. Without `bytes` it only ends.
 // To the page:
 //   projectHit {x, y, seq, layers}   the ids of the layers there, the topmost first
 //   projectStage {why}       the scene is not drawn as it is now, and why, for the person; empty once it is
@@ -20,8 +17,6 @@
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
-
-#include "base64.h"
 
 using namespace animelogon;
 
@@ -40,6 +35,7 @@ void Host::ShowStage() {
     if (!ProjectAnimated(projects_.id())) StopStage();
     else if (stage_.Running()) stage_.Show(StageScene(), StagePixels());
     SayStage();
+    ShowArea(false);
 }
 
 void Host::ShowProject() {
@@ -196,33 +192,6 @@ void Host::ProjectHit(const json::Value &m, int seq) {
     for (const std::wstring &id : stage_.Under(m[L"x"].Num(-1), m[L"y"].Num(-1))) w.String(id);
     w.EndArray().EndObject();
     Send(w);
-}
-
-void Host::ProjectPaint(const json::Value &m, int seq) {
-    const std::wstring mask = m[L"mask"].Str();
-    const auto side = [&](const wchar_t *name) { return (LONG)std::clamp(m[name].Num(), -1.0, (double)scenedraft::kMaxSide); };
-    const RECT area{side(L"left"), side(L"top"), side(L"left") + side(L"width"), side(L"top") + side(L"height")};
-    std::wstring why;
-    bool ok = projects_.open();
-    if (std::vector<uint8_t> bytes; ok && !m[L"bytes"].IsNull()) {
-        const scenedraft::PixelsRef now = FromBase64(m[L"bytes"].Str(), &bytes) ? projects_.Paint(library_, mask, area, bytes) : nullptr;
-        ok = now != nullptr;
-        if (!ok) why = i18n::Tr("project.refused.gone");
-        if (ok) {
-            // What it ended, another stroke, is shown first.
-            ShowStage();
-            stage_.Paint(mask, now, area);
-        }
-    }
-    const bool live = m[L"live"].Bool();
-    if (ok && !live && !projects_.EndStroke()) {
-        ok = false;
-        why = i18n::Tr("project.refused.disk");
-        stage_.TakeBack();
-    }
-    // A piece of a stroke changes nothing the page has not.
-    if (live && ok) return AnswerProject(L"projectPaint", seq, ok, why, {});
-    ProjectEdited(L"projectPaint", ok, live, seq, {}, why);
 }
 
 }  // namespace app

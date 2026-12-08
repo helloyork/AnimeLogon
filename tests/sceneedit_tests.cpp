@@ -8,6 +8,8 @@
 #include <random>
 #include <set>
 
+#include "animelogon/i18n.h"
+#include "animelogon/paint.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/scenestage.h"
 #include "animelogon/text.h"
@@ -19,6 +21,8 @@ using namespace animelogon;
 using app::sceneedit::Moment;
 using app::sceneedit::MomentRef;
 namespace edit = app::sceneedit;
+namespace project = app::project;
+namespace sd = animelogon::scenedraft;
 namespace sg = animelogon::scenegraph;
 
 namespace {
@@ -373,6 +377,112 @@ TEST(SceneEditAreas) {
     m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"left","edge":30})");
     CHECK(area(m) == L"left" && Read(m).assets[1].files[0].find(L"masks/left-30-") == 0 && Whole(*m) && area(edit::Replace(*m, Read(m).nodes[0].effects[0].mask, Pixels(77)).moment).empty());
     CHECK(Refused(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"cloud"})"));
+}
+
+namespace {
+// The pixels of an area, and their names, as the page's project has them.
+std::wstring AreaName(const projectbox::Page &page, const edit::AreaId &id, std::wstring *mask = nullptr) {
+    return edit::AreaPixels(*page.projects.now().animation, id, mask);
+}
+bool Stroke(projectbox::Page &page, const edit::AreaId &id, int gesture, double x, double y, bool erase = false) {
+    std::wstring mask;
+    page.projects.Gesture(gesture);
+    const auto pixels = page.projects.BeginStroke(page.library, id, 320, 180, erase, &mask, &page.why);
+    if (!pixels || mask.empty() != id.chosen) return false;
+    paint::Brush brush;
+    brush.radius = 12;
+    brush.erase = erase;
+    const paint::Point way[] = {{x, y}, {x + 20, y + 6}};
+    {
+        paint::Stroke s(pixels.get(), brush);
+        s.Add(way, 2);
+        s.End();
+    }
+    return page.projects.EndStroke() && page.projects.Save();
+}
+}  // namespace
+
+TEST(AreasArePaintedWhereThereWasNone) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Edit(LR"({"do":"effectAdd","id":"layer-1","type":"wave"})"));
+    const std::wstring effect = page.made.empty() ? L"" : page.made[0];
+    const std::string start = page.Now();
+    std::wstring mask;
+    // Painting begins from nothing, erasing from all of it; both are one step with the mask they need.
+    for (const bool erase : {false, true}) {
+        CHECK(Stroke(page, {effect}, erase ? 2 : 1, 100, 100, erase));
+        const sd::PixelsRef p = page.projects.folder()->Get(AreaName(page, {effect}, &mask));
+        CHECK(p && p->width == 320 && (p->bytes[0] == 255) == erase && (p->bytes[100 * 320 + 105] == 0) == erase && !mask.empty());
+        CHECK(page.Undo() && page.Now() == start && AreaName(page, {effect}).empty());
+    }
+    // A mask two have becomes the own one of what is painted.
+    CHECK(Stroke(page, {effect}, 3, 100, 100) && page.Edit(LR"({"do":"set","id":"layer-1","values":{"mask":")" + mask + LR"("}})"));
+    const std::wstring both = AreaName(page, {effect});
+    CHECK(AreaName(page, {L"layer-1"}) == both && Stroke(page, {effect}, 4, 200, 60));
+    CHECK(AreaName(page, {L"layer-1"}) == both && AreaName(page, {effect}) != both);
+    // And with none at all an effect is everywhere again.
+    CHECK(page.projects.SetArea(page.library, {effect}, nullptr, {}, &page.why) && AreaName(page, {effect}).empty() && AreaName(page, {L"layer-1"}) == both);
+}
+
+TEST(WhatIsChosenStaysUntilItIsCutOut) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const edit::AreaId id{L"layer-1", true};
+    CHECK(Stroke(page, id, 1, 100, 100) && Stroke(page, id, 2, 200, 60));
+    const std::wstring chosen = AreaName(page, id), dir = page.projects.folder()->dir();
+    CHECK(!chosen.empty() && AreaName(page, {L"layer-1"}).empty());
+    // Through a project closed and opened again.
+    page.Close();
+    CHECK(page.Open(dir) && AreaName(page, id) == chosen && page.projects.folder()->Get(chosen));
+    const std::string before = page.Now();
+    // Clicks go on from each other until the area is another.
+    project::Clicks clicks;
+    clicks.on = L"layer-1";
+    clicks.chosen = true;
+    clicks.clicks.push_back({.5, .5, true});
+    sd::Pixels all{sd::Format::Mask, 320, 180, std::vector<uint8_t>(320 * 180, 255)};
+    page.projects.Gesture(3);
+    CHECK(page.projects.SetArea(page.library, id, &all, clicks, &page.why));
+    // The same once more is no step, and forgets no click.
+    page.projects.Gesture(5);
+    CHECK(page.projects.SetArea(page.library, id, &all, {}, &page.why));
+    CHECK(page.projects.now().animation->clicks.after == AreaName(page, id) && page.Edit(LR"({"do":"add","kind":"fill"})"));
+    CHECK(page.projects.now().animation->clicks.clicks.size() == 1 && Stroke(page, id, 4, 60, 60, true));
+    CHECK(page.projects.now().animation->clicks.on.empty() && page.Undo() && page.projects.now().animation->clicks.clicks.size() == 1);
+    CHECK(page.Undo() && page.Undo() && page.Now() == before && page.projects.now().animation->clicks.on.empty());
+    // Cut out: one step, with the picture behind filled, which brings the area back when it is undone.
+    const std::wstring picture = page.projects.now().animation->scene.pixels.at(L"image-1");
+    paint::CutOut out;
+    CHECK(paint::Cut(*page.projects.folder()->Get(picture), *page.projects.folder()->Get(chosen), {}, &out));
+    edit::CutPart cut{L"layer-1", page.projects.folder()->Put(out.layer), page.projects.folder()->Put(out.behind), out.area, 640, 360};
+    const app::scenedrag::Canvas canvas{1920, 1080, {}, [](const sg::Placed &) { return sg::Size{640, 360}; }};
+    for (int i = 1; i <= 2; ++i) {
+        page.projects.Gesture(10 + i);
+        CHECK(page.projects.CutOut(page.library, cut, canvas, &page.made, &page.why) && page.projects.Save() && page.made.size() == 1);
+        const project::Animation &now = *page.projects.now().animation;
+        const std::wstring layer = page.made.empty() ? L"" : page.made[0];
+        CHECK(now.chosen.pixels.empty() && now.scene.pixels.at(L"image-1") == cut.behind && now.names.at(layer) == (i == 1 ? i18n::Tr("project.layer.cut") : i18n::Tr("project.layer.cut") + L" 2"));
+    }
+    CHECK(page.Undo() && page.Undo() && page.Now() == before && AreaName(page, id) == chosen);
+}
+
+// Five hundred strokes are five hundred steps; all taken back, every byte is as it was.
+TEST(ManyStrokesAreTakenBack) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const edit::AreaId id{L"layer-1", true};
+    CHECK(Stroke(page, id, 1, 100, 100));
+    const std::string start = page.Now();
+    const std::vector<uint8_t> first = page.projects.folder()->Get(AreaName(page, id))->bytes;
+    int painted = 0;
+    for (int i = 0; i < 500; ++i) painted += Stroke(page, id, i + 2, 10 + i * 37 % 290, 10 + i * 23 % 160, i % 3 == 2);
+    CHECK(painted == 500);
+    int steps = 0;
+    while (page.Now() != start && page.projects.Undo(page.library)) ++steps;
+    CHECK(steps > 450 && steps <= 500 && page.Now() == start && page.projects.folder()->Get(AreaName(page, id))->bytes == first);
 }
 
 TEST(SceneEditWear) {

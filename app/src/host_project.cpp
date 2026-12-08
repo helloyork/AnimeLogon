@@ -14,7 +14,9 @@
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectPublish                           the publish dialog for it (host_publish.cpp); not answered
 //   projectCatalog, projectRecent            answered by messages of those names
-//   projectHit, projectPaint                 on the stage: host_stage.cpp
+//   projectHit                               on the stage: host_stage.cpp
+//   projectArea, projectBrush, projectPick, projectShape, projectCut
+//                                            areas of its picture: host_area.cpp
 //   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
 // (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
@@ -84,10 +86,13 @@ std::wstring Stem(const std::wstring &path) {
 }  // namespace
 
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
-    // A rig being made is a step of its own, before anything done after it.
+    // An area or a rig being made is a step of its own, before anything done after it.
     static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent"};
-    if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo")
+    if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo") {
+        if (op != L"projectBrush") EndBrush();
+        FinishArea();
         FinishRig();
+    }
     projects_.Gesture((int)m[L"gesture"].Num());
     const int seq = (int)m[L"seq"].Num();
     const std::wstring id = projects_.id();
@@ -120,7 +125,10 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         KeepProjectPicture();
     }
     // The stage reads the folder of the project it shows.
-    if (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose") StopStage();
+    if (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose") {
+        StopArea();
+        StopStage();
+    }
     if (op == L"projectNew") {
         NewProject(m, seq);
     } else if (op == L"projectOpen") {
@@ -159,8 +167,16 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectEdited(op, ok, false, seq, made, why);
     } else if (op == L"projectHit") {
         ProjectHit(m, seq);
-    } else if (op == L"projectPaint") {
-        ProjectPaint(m, seq);
+    } else if (op == L"projectArea") {
+        ProjectArea(m);
+    } else if (op == L"projectBrush") {
+        ProjectBrush(m, seq);
+    } else if (op == L"projectPick") {
+        ProjectPick(m, seq);
+    } else if (op == L"projectShape") {
+        ProjectShape(m, seq);
+    } else if (op == L"projectCut") {
+        ProjectCut(m, seq);
     } else if (op == L"projectRig") {
         ProjectRig(m, seq);
     } else if (op == L"projectBones") {
@@ -419,6 +435,7 @@ void Host::ProjectDone() {
 }
 
 void Host::StopProject() {
+    StopArea();
     FinishRig();
     StopStage();
     // Closed while a file was brought into a new project, which is none yet.
