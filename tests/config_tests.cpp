@@ -1723,10 +1723,19 @@ TEST(AnUpdatedComponentKeepsItsData) {
         CloseHandle(held);
         CHECK(says("Three") && whole());
     }
-    // Cut short with the old version moved aside and half of its data carried over, the next one finds it all.
-    CHECK(MoveFileW(installed.c_str(), (installed + L".old").c_str()) && CreateDirectoryW((installed + L".new").c_str(), nullptr));
-    CHECK(MoveFileW((installed + L".old\\store.data").c_str(), (installed + L".new\\store.data").c_str()));
+    // Cut short with the old version's files moved out: its data never left, and another update repairs it.
+    CHECK(CreateDirectoryW((installed + L".old").c_str(), nullptr) && MoveFileW((installed + L"\\component.alc").c_str(), (installed + L".old\\component.alc").c_str()));
     CHECK(store::UpdateComponent(t, kIdA, version("Five")) == commit::kOk && says("Five") && whole());
+    // The data's files are never opened, moved or written: only the service may.
+    {
+        std::vector<HANDLE> held;
+        for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data"})
+            held.push_back(CreateFileW((installed + L"\\" + name).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr));
+        CHECK(std::none_of(held.begin(), held.end(), [](HANDLE h) { return h == INVALID_HANDLE_VALUE; }));
+        CHECK(store::UpdateComponent(t, kIdA, version("Held")) == commit::kOk && says("Held"));
+        for (HANDLE h : held) CloseHandle(h);
+        CHECK(whole());
+    }
     // As the window asks for it.
     std::vector<commit::Command> commands;
     CHECK(commit::Parse({L"--update-component", kIdA, version("Six")}, &commands) == commit::kOk && commands.size() == 1);

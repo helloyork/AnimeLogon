@@ -1568,6 +1568,27 @@ int CommitComponent(const Target &t, const std::wstring &id, const std::wstring 
     return commit::kOk;
 }
 
+// The names in `dir`, component.alc last, without a component's data.
+static std::vector<std::wstring> InstalledNames(const std::wstring &dir) {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW fd;
+    const HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return names;
+    do {
+        const std::wstring name = fd.cFileName;
+        if (name == L"." || name == L".." ||
+            std::any_of(std::begin(componentdata::kDataNames), std::end(componentdata::kDataNames), [&](const wchar_t *d) { return _wcsicmp(d, name.c_str()) == 0; }))
+            continue;
+        names.push_back(name);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    std::stable_partition(names.begin(), names.end(), [](const std::wstring &n) { return n != L"component.alc"; });
+    return names;
+}
+
+// Its data stays where it is, in the component's folder: only the service may touch those files (an
+// administrator cannot even move them). The files it was installed with are moved out and the new ones in,
+// component.alc first out and last in: without it, nothing reads the folder as a component.
 int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring &dir) {
     if (!IsHex16(id) || !IsImportDir(dir)) return commit::kBadArgs;
     std::wstring why;
@@ -1575,49 +1596,54 @@ int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring 
     StagedFormat2 c;
     if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
     const std::wstring target = In(t, ComponentDir(id)), incoming = target + L".new", outgoing = target + L".old";
-    // A folder that is being read from cannot be moved; whoever reads it (a preview, the service) is
-    // done at once.
-    auto move = [&t](const std::wstring &from, const std::wstring &to) {
-        DWORD e = ERROR_SUCCESS;
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            e = t.Move(from, to);
-            if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
-            Sleep(50);
-        }
-        return e;
-    };
-    // The data in `from` into `to`, which has none.
-    auto carry = [&move](const std::wstring &from, const std::wstring &to) {
-        for (const wchar_t *name : componentdata::kDataNames) {
-            const std::wstring file = from + L"\\" + name, there = to + L"\\" + name;
-            if (!Exists(file) || Exists(there)) continue;
-            if (const DWORD e = move(file, there); e != ERROR_SUCCESS) return e;
+    if (!Exists(target)) return Refused(L"component", id + L" is not installed");
+    // Moves `names` from one folder to another; those moved are put back when one cannot be. What is being
+    // read cannot be moved; whoever reads it (a preview, the service) is done at once.
+    auto move = [&t](const std::vector<std::wstring> &names, const std::wstring &from, const std::wstring &to) {
+        for (size_t i = 0; i < names.size(); ++i) {
+            DWORD e = ERROR_SUCCESS;
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                e = t.Move(from + L"\\" + names[i], to + L"\\" + names[i]);
+                if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+                Sleep(50);
+            }
+            if (e == ERROR_SUCCESS) continue;
+            while (i-- > 0) t.Move(to + L"\\" + names[i], from + L"\\" + names[i]);
+            return e;
         }
         return (DWORD)ERROR_SUCCESS;
     };
-    // An update that was cut short: what was installed, and its data, where they were.
-    if (!Exists(target) && Exists(outgoing)) move(outgoing, target);
-    if (!Exists(target)) return Refused(L"component", id + L" is not installed");
-    if (Exists(incoming) && carry(incoming, target) != ERROR_SUCCESS) return Refused(L"component", L"the data of " + id + L" cannot be put back");
+    // Left by an update that was cut short: files of a component, never its data.
     t.RemoveTree(incoming);
     t.RemoveTree(outgoing);
-
     if (!WriteFormat2(t, incoming, c, &why)) return Refused(L"component", why);
-    DWORD e = move(target, outgoing);
-    if (e != ERROR_SUCCESS) {
-        t.RemoveTree(incoming);
-        return Refused(L"component", Format(L"the installed component %s cannot be moved aside (%lu)", id.c_str(), e));
+    std::vector<std::wstring> old = InstalledNames(target);
+    std::reverse(old.begin(), old.end());
+    DWORD e = t.MakeDirectory(outgoing);
+    if (e == ERROR_SUCCESS) e = move(old, target, outgoing);
+    if (e == ERROR_SUCCESS) {
+        e = move(InstalledNames(incoming), incoming, target);
+        if (e != ERROR_SUCCESS) {
+            std::reverse(old.begin(), old.end());
+            move(old, outgoing, target);
+        }
     }
-    e = carry(outgoing, incoming);
-    if (e == ERROR_SUCCESS) e = move(incoming, target);
+    const DWORD ignored = t.RemoveTree(incoming);
     if (e != ERROR_SUCCESS) {
-        // Its data is not let go of with the version that was not installed.
-        const bool back = carry(incoming, outgoing) == ERROR_SUCCESS;
-        move(outgoing, target);
-        if (back) t.RemoveTree(incoming);
+        // Emptied again, unless the files could not be put back: then they are kept beside it.
+        RemoveDirectoryW(outgoing.c_str());
         return Refused(L"component", Format(L"component %s cannot be put in place (%lu)", id.c_str(), e));
     }
-    if (t.RemoveTree(outgoing) != ERROR_SUCCESS) ALOG(L"component: %s could not be removed", outgoing.c_str());
+    if (t.RemoveTree(outgoing) != ERROR_SUCCESS || ignored != ERROR_SUCCESS) ALOG(L"component: what was left of updating %s could not be removed", id.c_str());
+    // Installed now, for the library, which tells its pictures apart by that (components.h ComponentEntry).
+    if (const HANDLE h = CreateFileW(target.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        h != INVALID_HANDLE_VALUE) {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        SetFileTime(h, &now, nullptr, nullptr);
+        CloseHandle(h);
+    }
     ALOG(L"component: %s updated", id.c_str());
     return commit::kOk;
 }
