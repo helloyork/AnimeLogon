@@ -301,6 +301,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Read(kMeta + L"<div style=\"position: relative\"></div>", &c));
     CHECK(Fails(kMeta + L"<div style=\"position: absolute\"></div>", L"a panel is placed by its anchor"));
     CHECK(Fails(kMeta + L"<div style=\"left: 1em\"></div>", L"a panel is placed by its anchor"));
+    CHECK(Fails(kMeta + L"<div style=\"margin: 1rem\"></div>", L"not by margin in its style: <div anchor=\"center\" margin=\"7\">"));
     // A panel the person resizes freely has the box they resize; any other is sized by CSS.
     CHECK(Read(kMeta + L"<div resize=\"free\" width=\"3\" height=\"2\"></div>", &c));
     CHECK(Fails(kMeta + L"<div width=\"3\"></div>", L"takes width in CSS"));

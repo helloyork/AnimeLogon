@@ -4125,8 +4125,14 @@ private:
         if (panel)
             for (const css::Declaration &d : declarations)
                 if (PlacesPanel(d.property, d.value))
-                    return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + d.property);
+                    return Fail(at, PlacedBy(d.property));
         return true;
+    }
+
+    // Why a panel takes no `property` in its style: its margin and place are attributes.
+    static std::wstring PlacedBy(const std::wstring &property) {
+        return L"a panel is placed by its anchor, margin, offset-x and offset-y attributes, which the person can change, not by " + property +
+               L" in its style: <div anchor=\"center\" margin=\"7\">. To move what it holds, put it in a <div> inside the panel and style that";
     }
 
     // What to write instead of an attribute an HTML element does not take: CSS for most of format
@@ -4325,7 +4331,7 @@ private:
                     std::wstring why;
                     if (!css::IsProperty(name, &why)) return Fail(at, L"style:" + name + L": " + why);
                     if (panel && PlacesPanel(name, d.value.kind == Attribute::Kind::Literal ? d.value.literal : L""))
-                        return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + name);
+                        return Fail(at, PlacedBy(name));
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))
                         return Fail(at, L"style:" + name + L": " + why);

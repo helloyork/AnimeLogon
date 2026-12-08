@@ -1,6 +1,7 @@
 // A component written in one language with <strings> tables for others, rewritten in one of those: its
 // words where they are written, and no table but one in that language for the words an attribute or a
-// string cannot hold by itself: plural forms, and a detail longer than one may be. A built-in component is written in Simplified Chinese, half of it tables; this is the one an author who reads English
+// string cannot hold by itself: plural forms, and a detail longer than one may be. A built-in component
+// is written in Simplified Chinese, half of it tables; this is the one an author who reads English
 // starts from (parser builtin <id> --lang en).
 //
 // The words are replaced in the text, so that everything else -- the comments, the layout -- stays as its
