@@ -67,7 +67,7 @@ Result Refuse(const char *key, size_t n) { return {nullptr, i18n::Tr(key, {{L"n"
 // moment of them again (Done).
 class Scene {
 public:
-    explicit Scene(const Moment &m) : names_(m.names), pixels_(m.scene.pixels) {
+    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), names_(m.names), pixels_(m.scene.pixels) {
         sg::Document d;
         std::wstring why;
         ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
@@ -78,6 +78,8 @@ public:
 
     Element root;
     std::vector<std::wstring> made;
+    project::Chosen chosen;
+    project::Clicks clicks;
 
     struct At {
         Element *parent = nullptr;
@@ -146,6 +148,14 @@ public:
         return id;
     }
     bool HasAsset(const std::wstring &id) const { return pixels_.count(id) > 0; }
+    // How many elements name an asset.
+    int Uses(const std::wstring &asset) const {
+        int n = 0;
+        Each(root, [&](const Element &e) {
+            for (const wchar_t *name : {L"source", L"mask", L"rig"}) n += Get(e, name) == asset;
+        });
+        return n;
+    }
     void SetPixels(const std::wstring &asset, const std::wstring &pixels) {
         pixels_[asset] = pixels;
         // No longer the ready-made shape its file was called after.
@@ -219,6 +229,8 @@ public:
         });
         for (const auto &[id, name] : names_)
             if (layers.count(id) || m->scene.pixels.count(id.substr(0, id.find(L'/')))) m->names[id] = name;
+        if (layers.count(chosen.layer)) m->chosen = chosen;
+        if (layers.count(clicks.on)) m->clicks = clicks;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -841,6 +853,105 @@ scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int e
     return p;
 }
 
+std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, bool *shared) {
+    if (mask) mask->clear();
+    if (shared) *shared = false;
+    if (id.chosen) return m.chosen.layer == id.on ? m.chosen.pixels : std::wstring();
+    Scene s(m);
+    if (!s.ok()) return {};
+    const Scene::At layer = s.Layer(id.on), at = layer ? layer : s.Effect(id.on);
+    const std::wstring asset = at ? Get(*at, L"mask") : std::wstring();
+    const auto named = m.scene.pixels.find(asset);
+    if (asset.empty() || named == m.scene.pixels.end()) return {};
+    if (mask) *mask = asset;
+    if (shared) *shared = s.Uses(asset) > 1;
+    return named->second;
+}
+
+bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::wstring *pixels) {
+    Scene s(m);
+    if (!s.ok()) return false;
+    const Scene::At at = s.Layer(id.on), effect = at || id.chosen ? Scene::At{} : s.Effect(id.on);
+    if (!at && !effect) return false;
+    const Element &e = at ? *at : *effect.parent;
+    *layer = Get(e, L"id");
+    const auto named = e.name == L"layer" ? m.scene.pixels.find(Get(e, L"source")) : m.scene.pixels.end();
+    *pixels = named == m.scene.pixels.end() ? std::wstring() : named->second;
+    return !id.chosen || !pixels->empty();
+}
+
+Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks) {
+    std::wstring layer, picture, mask;
+    bool shared = false;
+    if (!PictureUnder(m, id, &layer, &picture)) return Refuse("project.refused.gone");
+    AreaPixels(m, id, &mask, &shared);
+    Scene s(m);
+    s.clicks = clicks;
+    s.clicks.after = clicks.on.empty() ? std::wstring() : pixels;
+    if (id.chosen) {
+        s.chosen = pixels.empty() ? project::Chosen{} : project::Chosen{id.on, pixels};
+    } else if (!mask.empty() && !shared && !pixels.empty()) {
+        s.SetPixels(mask, pixels);
+    } else {
+        const std::wstring own = pixels.empty() ? std::wstring() : s.AddAsset(L"mask", L"masks", pixels);
+        // Found after the asset is in: that may have moved the layers along.
+        const Scene::At at = s.Layer(id.on), on = at ? at : s.Effect(id.on);
+        Put(&*on, L"mask", own.empty() ? std::nullopt : std::optional(own));
+    }
+    return s.Done();
+}
+
+Result CutOut(const Moment &m, const Cut &cut, const scenedrag::Canvas &canvas) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (const Scene::At at = s.Layer(cut.layer); !at || at->name != L"layer") return Refuse("project.refused.gone");
+    if (cut.width < 1 || cut.height < 1 || cut.part.left < 0 || cut.part.top < 0 || cut.part.right > cut.width || cut.part.bottom > cut.height ||
+        cut.part.right <= cut.part.left || cut.part.bottom <= cut.part.top)
+        return Refuse("project.refused.value");
+    const std::wstring front = s.AddAsset(L"image", L"pictures", cut.front);
+    if (!cut.behind.empty()) {
+        // Another layer may show the same picture: that one stays whole.
+        const std::wstring was = Get(*s.Layer(cut.layer), L"source");
+        if (s.Uses(was) > 1) {
+            const std::wstring own = s.AddAsset(L"image", L"pictures", cut.behind);
+            Put(&*s.Layer(cut.layer), L"source", own);
+        } else {
+            s.SetPixels(was, cut.behind);
+        }
+    }
+    // It is drawn as the layer is. What moves that one, and its effects, stay with it: they are the background's,
+    // nearly always.
+    const Scene::At at = s.Layer(cut.layer);
+    Element e{L"layer", at->attributes, {}, 0};
+    for (const wchar_t *name : {L"mask", L"rig", L"hidden", L"full", L"fit"}) Put(&e, name, std::nullopt);
+    const std::wstring id = s.NewId(L"layer");
+    Put(&e, L"id", id);
+    Put(&e, L"source", front);
+    at.parent->children.insert(at.parent->children.begin() + at.index + 1, std::move(e));
+    // The first is the foreground; those after it are numbered.
+    std::set<std::wstring> taken;
+    for (const auto &[named, name] : m.names) taken.insert(name);
+    const std::wstring called = i18n::Tr("project.layer.cut");
+    std::wstring name = called;
+    for (int n = 2; taken.count(name); ++n) name = called + L" " + std::to_wstring(n);
+    s.Name(id, name);
+    s.made.push_back(id);
+    s.chosen = {};
+    s.clicks = {};
+    const Result done = s.Done();
+    if (!done) return done;
+    sg::Document now, before;
+    if (!sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr) || !sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr)) return s.Broken();
+    sg::Document placed = now;
+    const double w = cut.width, h = cut.height;
+    if (scenedrag::Cover(&placed, before, canvas, id, cut.layer, {cut.part.left / w, cut.part.top / h}, {cut.part.right / w, cut.part.bottom / h}) != scenedrag::Refusal::None)
+        return Refuse("project.refused.value");
+    Scene last(*done.moment);
+    if (!last.ok() || !PutPlaces(last, placed, now, [](const sg::Node &) { return true; })) return last.Broken();
+    last.made = done.made;
+    return last.Done();
+}
+
 Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
@@ -1407,6 +1518,19 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.EndObject();
     }
     w.EndArray();
+    w.Key(L"chosen");
+    if (m.chosen.pixels.empty()) w.Null();
+    else w.BeginObject().Member(L"layer", m.chosen.layer).Member(L"pixels", m.chosen.pixels).EndObject();
+    w.Key(L"clicks");
+    if (m.clicks.on.empty()) {
+        w.Null();
+    } else {
+        w.BeginObject().Member(L"on", m.clicks.on).Member(L"chosen", m.clicks.chosen).Key(L"at").BeginArray();
+        // As the person meant them: where they take away, what is inside to the picking is outside.
+        for (const project::Clicks::Click &c : m.clicks.clicks)
+            w.BeginObject().Member(L"x", c.x).Member(L"y", c.y).Member(L"inside", c.inside != m.clicks.takes).EndObject();
+        w.EndArray().EndObject();
+    }
     w.Key(L"settings").BeginArray();
     for (const sg::Setting &s : d.settings) {
         const bool number = s.base.kind == skin::SettingKind::Number;

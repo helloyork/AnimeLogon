@@ -817,6 +817,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         // One held back comes without its number.
         if (!wp || wp == rigNumber_) FinishRig();
         return 0;
+    case kAreaDone:
+        if (Hold(msg)) return 0;
+        if (!wp || wp == areaNumber_) FinishArea();
+        return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
         return 0;
@@ -2419,6 +2423,13 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
         body = ProjectThumb(path.substr(7, path.size() - 11));
         type = L"image/png";
+    } else if (path.rfind(L"pixels/", 0) == 0 && projects_.open()) {
+        // pixels/<name>: the same as it is, four bytes a pixel, B G R A, or one.
+        if (const scenedraft::PixelsRef pixels = projects_.folder()->Get(path.substr(7))) body = pixels->bytes;
+        type = L"application/octet-stream";
+    } else if (path == L"area.bin") {
+        body = AreaBytes(query);
+        type = L"application/octet-stream";
     } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
         // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last
         // sent>.png (host_project.cpp projectRecent).

@@ -229,7 +229,7 @@ void Host::ProjectBones(const json::Value &m) {
 }
 
 scenedraft::StateRef Host::StageScene() {
-    const scenedraft::StateRef now = project::SceneOf(projects_.now().animation);
+    const scenedraft::StateRef now = HeldForArea(project::SceneOf(projects_.now().animation));
     const double at = Now(), step = std::clamp((at - heldAt_) / kRestMs, 0.0, 0.25);
     heldAt_ = at;
     heldPart_ = std::clamp(heldPart_ + (rest_ ? -step : step), 0.0, 1.0);

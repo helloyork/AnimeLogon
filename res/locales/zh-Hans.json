@@ -1667,6 +1667,7 @@
 
   "project.build.failed": "无法生成主题。",
   "project.layer.bone": "骨骼 {n}",
+  "project.layer.cut": "前景",
   "project.layer.fill": "填充 {n}",
   "project.layer.group": "分组 {n}",
   "project.layer.layer": "图层 {n}",
@@ -1674,6 +1675,7 @@
   "project.layer.torso": "躯干",
   "project.pick_new": "选择用于存放工程的空文件夹",
   "project.pick_open": "选择工程文件夹",
+  "project.refused.area": "请先选择一个区域。",
   "project.refused.bone_loop": "骨骼不能以自身的子骨骼为父骨骼。",
   "project.refused.bone_short": "骨骼过短。",
   "project.refused.bones": "一个图层最多 {n} 节骨骼。",

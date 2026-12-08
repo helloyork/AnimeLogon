@@ -1667,6 +1667,7 @@
 
   "project.build.failed": "The theme couldn't be built.",
   "project.layer.bone": "Bone {n}",
+  "project.layer.cut": "Foreground",
   "project.layer.fill": "Fill {n}",
   "project.layer.group": "Group {n}",
   "project.layer.layer": "Layer {n}",
@@ -1674,6 +1675,7 @@
   "project.layer.torso": "Torso",
   "project.pick_new": "Choose an empty folder for the project",
   "project.pick_open": "Choose a project folder",
+  "project.refused.area": "Choose an area first.",
   "project.refused.bone_loop": "A bone cannot hang from one of its own children.",
   "project.refused.bone_short": "The bone is too short.",
   "project.refused.bones": "A layer can have at most {n} bones.",

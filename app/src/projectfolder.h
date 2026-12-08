@@ -28,6 +28,7 @@
 
 #include <windows.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -45,12 +46,40 @@ namespace app::project {
 constexpr int kFormat = 1;
 constexpr size_t kMaxStateBytes = 4 * 1024 * 1024;
 
+// An area of a layer's picture that is being chosen, to be cut out of it: a mask over the picture, by the name of
+// its pixels. Empty while there is none.
+struct Chosen {
+    std::wstring layer, pixels;
+    bool operator==(const Chosen &o) const { return layer == o.layer && pixels == o.pixels; }
+};
+// The clicks an area was picked with last, for the next one to go on from: until it is changed in another way.
+// They are not written to the disk.
+struct Clicks {
+    struct Click {
+        double x = 0, y = 0;  // 0 to 1 across and down the picture
+        bool inside = true;
+        bool operator==(const Click &o) const { return x == o.x && y == o.y && inside == o.inside; }
+    };
+    std::wstring on;      // the layer or the effect whose area it is
+    bool chosen = false;  // it is the layer's Chosen one, not its mask
+    std::wstring before;  // the area as it was before the first of them, or empty for none
+    std::wstring after;   // and as they made it: once it is another, they are over
+    bool takes = false;   // what they mean is taken out of it, not added
+    std::vector<Click> clicks;
+    std::array<double, 4> box{};  // left, top, right, bottom of what they are within; all 0 for none
+    bool operator==(const Clicks &o) const {
+        return on == o.on && chosen == o.chosen && before == o.before && after == o.after && takes == o.takes && clicks == o.clicks && box == o.box;
+    }
+};
+
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the
 // scene format has only ids; they stay in the project.
 struct Animation {
     animelogon::scenedraft::State scene;
     std::map<std::wstring, std::wstring> names;  // a layer's id -> what the person calls it
-    bool operator==(const Animation &other) const { return scene == other.scene && names == other.names; }
+    Chosen chosen;
+    Clicks clicks;
+    bool operator==(const Animation &o) const { return scene == o.scene && names == o.names && chosen == o.chosen && clicks == o.clicks; }
 };
 using AnimationRef = std::shared_ptr<const Animation>;
 // The scene alone, for whoever draws it: the same object, kept alive by either.

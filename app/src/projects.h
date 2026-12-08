@@ -108,12 +108,20 @@ public:
     // With `again` the bones are as they were, and it belongs to the step there is.
     bool Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
               std::vector<std::wstring> *made, std::wstring *why);
-    // Painting on a mask: `bytes`, one a pixel, rows `area` wide, go into it. Nothing is a step, or written,
-    // before EndStroke, which anything else done to the project calls first. Returns the mask as it is now,
-    // for who shows it; null when there is none such.
-    animelogon::scenedraft::PixelsRef Paint(Library &library, const std::wstring &mask, const RECT &area, const std::vector<uint8_t> &bytes);
-    // False when what was painted could not be kept: the mask is as it was before.
+    // Painting on an area, in the gesture asked: its pixels, for the caller to paint on until EndStroke, which
+    // anything else done to the project calls first. Nothing is a step, or written, before that. What has no area
+    // yet gets one of `width` x `height`, all of it or nothing. `mask` is the scene's that shows it, empty for one
+    // that is only chosen. Null, with a sentence for the person, when it cannot be.
+    std::shared_ptr<animelogon::scenedraft::Pixels> BeginStroke(Library &library, const sceneedit::AreaId &id, int width, int height, bool full,
+                                                                std::wstring *mask, std::wstring *why);
+    // Whether these are the pixels being painted on.
+    bool Strokes(const animelogon::scenedraft::Pixels *pixels) const { return pixels && open_ && open_->stroke.pixels.get() == pixels; }
+    // False when what was painted could not be kept: the area is as it was before.
     bool EndStroke() const;
+    // An area picked or changed as a whole, as one step; without pixels it is none again.
+    bool SetArea(Library &library, const sceneedit::AreaId &id, const animelogon::scenedraft::Pixels *pixels, const project::Clicks &clicks, std::wstring *why);
+    // A part of a layer's picture becomes a layer of its own (sceneedit::CutOut); the pixels are the project's already.
+    bool CutOut(Library &library, const sceneedit::Cut &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why);
     // A picture as a new layer, or with `asset` in place of one the scene has.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                  std::vector<std::wstring> *made, std::wstring *why);
@@ -141,7 +149,7 @@ private:
         std::vector<project::Moment> undo, redo;
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
         struct {
-            std::wstring mask;
+            sceneedit::AreaId on;
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
             int gesture = 0;
         } stroke;

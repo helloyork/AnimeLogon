@@ -1667,6 +1667,7 @@
 
   "project.build.failed": "テーマを作成できませんでした。",
   "project.layer.bone": "ボーン {n}",
+  "project.layer.cut": "前景",
   "project.layer.fill": "塗りつぶし {n}",
   "project.layer.group": "グループ {n}",
   "project.layer.layer": "レイヤー {n}",
@@ -1674,6 +1675,7 @@
   "project.layer.torso": "胴体",
   "project.pick_new": "プロジェクトを保存する空のフォルダーを選択",
   "project.pick_open": "プロジェクトのフォルダーを選択",
+  "project.refused.area": "先に範囲を選択してください。",
   "project.refused.bone_loop": "ボーンを自身の子ボーンの下に置くことはできません。",
   "project.refused.bone_short": "ボーンが短すぎます。",
   "project.refused.bones": "1 つのレイヤーに追加できるボーンは {n} 個までです。",
