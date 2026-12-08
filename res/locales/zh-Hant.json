@@ -1307,7 +1307,7 @@
   "project.refused.elsewhere": "此專案已在另一個視窗中開啟。",
   "project.refused.emitters": "最多 {n} 個粒子圖層。",
   "project.refused.folder": "無法在此資料夾中建立專案。請選擇空資料夾。",
-  "project.refused.gone": "該項目已不存在。",
+  "project.refused.gone": "該內容已不存在。",
   "project.refused.group_mixed": "將這些圖層設為群組會改變畫面，無法建立群組。",
   "project.refused.into_itself": "無法將群組移動到其自身內。",
   "project.refused.keys": "一個動畫最多 {n} 個關鍵影格。",
