@@ -11,11 +11,14 @@ Changes merged into the develop branch for the next release.
 
 ### Added
 
+- The Editor, a window of its own for making themes. **Create themes** in the theme library opens it. Work in it is kept as a project, a folder you can back up or copy, in Documents unless you choose another. A project starts from a picture, a video or nothing, or from a theme of your own with **New project from this theme** in the theme's menu. The Editor lists the layers on the left, shows the lock screen in the middle and the properties of what is selected on the right. It saves as you go. **Build theme** puts the theme in the theme library, and building again replaces it. A project can also be exported as a theme package (.altheme).
 - Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library and theme previews show them. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 
 ### Changed
 
-- Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
+- A theme's page starts with its outline: everything on the lock screen, top first, over the background. Components are dragged to another place in it as before. In a theme with layers they can also go between the layers or under all of them, and a layer can be moved past components, but not past another layer. **Background music**, **Wake transition** and **Greeting** are folded at first and say what they are set to.
+- A theme made by someone else that you have changed has **Restore the author's version** at the top of its page. It removes all your changes, and can be undone.
+- Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
 
 ### Fixed
 

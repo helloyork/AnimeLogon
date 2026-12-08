@@ -146,7 +146,7 @@ export interface SteamState {
   picked: string[];                 // items chosen in the library to install
   own: Own;
   deleting: Record<string, boolean>;
-  editorTab: 'themes' | 'published';
+  editorTab: 'projects' | 'published';
   component: string;                // one of the library's to show as the component library opens
   publish: Publishing | null;
 }
@@ -177,7 +177,7 @@ let state: SteamState = {
   picked: [],
   own: { asking: false, error: null, items: null, components: [] },
   deleting: {},
-  editorTab: 'themes',
+  editorTab: 'projects',
   component: '',
   publish: null,
 };

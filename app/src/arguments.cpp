@@ -76,7 +76,9 @@ bool IsShowTarget(std::wstring_view what) {
         const size_t colon = rest.find(L':');
         return colon != std::wstring_view::npos && IsPlainId(rest.substr(0, colon)) && IsPlainId(rest.substr(colon + 1));
     }
-    for (const wchar_t *known : {L"", L"switch", L"lock", L"feed", L"components", L"sound", L"video-sound", L"greeting-sound"})
+    constexpr std::wstring_view kTheme = L"theme:";
+    if (what.substr(0, kTheme.size()) == kTheme) return IsPlainId(what.substr(kTheme.size()));
+    for (const wchar_t *known : {L"", L"switch", L"lock", L"feed", L"components", L"sound", L"video-sound", L"greeting-sound", L"library"})
         if (what == known) return true;
     return false;
 }

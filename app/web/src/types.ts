@@ -236,6 +236,28 @@ export interface Library {
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];
   components: ComponentEntry[];
+  forProjects: string[];  // the themes a project may be made of: the person's own
+}
+
+// The project open in the Editor (app/src/projects.h): its theme is the open one, under the project's id,
+// and is undone by the project's own steps. `built` is the theme it was last built as, `item` its Workshop
+// item, each empty for none.
+export interface Project {
+  id: string;
+  name: string;
+  folder: string;
+  built: string;
+  item: string;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+// One opened before, as its folder says it is; `picture` is served from ORIGIN, empty when it has none.
+export interface RecentProject {
+  folder: string;
+  name: string;
+  built: string;
+  item: string;
+  picture: string;
 }
 
 export type Fit = 'fill' | 'fit' | 'stretch';
@@ -581,9 +603,15 @@ export type FromNative =
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number; cancellable?: boolean }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
+  | MovedMessage
+  | { type: 'project'; project: Project | null }
+  // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when
+  // they declined or picked nothing.
+  | { type: 'projectAnswer'; op: string; seq: number; ok: boolean; why: string; made: string[] }
+  | { type: 'projectRecent'; projects: RecentProject[] }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
-  | { type: 'edit'; theme: string }
+  | { type: 'edit'; theme: string }  // the Editor: a new project of this theme
   | { type: 'show'; what: string }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities

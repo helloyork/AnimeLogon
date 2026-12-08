@@ -11,6 +11,7 @@
 //                  what its theme names of those, laid out as the library has them: the picture or video
 //                  it was made from, and copies of what it took from the library (Folder::Gather), so
 //                  that the project stays whole whatever goes from there
+//   picture.png    how it looked when it was last opened, built or closed, for the Editor's list of projects
 //   lock           held while a window has the project open
 //
 // Every file is written beside itself as <name>.new, flushed to the disk and then renamed over the one

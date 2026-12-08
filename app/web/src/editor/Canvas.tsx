@@ -51,7 +51,7 @@ import {
   wantLifts,
   type Lift,
 } from '../preview';
-import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
+import { addComponent, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
 import { GlassLayer } from '../glass';
 import { mocks, SignIn } from '../lock/LockPreview';
@@ -61,6 +61,7 @@ import { Button, cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
+import { LayerMark } from './LayerMark';
 import { OrderMenu, type MenuAt } from './stacking';
 import {
   adjustment,
@@ -469,11 +470,13 @@ export function Canvas() {
   const step = stepFor(stage.width, stage.height);
 
   /* --- lifting: what the pointer is over and what is selected are made ready to drag --- */
-  const hoverInst = s.hover?.inst ?? null;
+  // A layer is no component to lift: the list of them points at it, and the stage marks its shape.
+  const lifts = (id: string | null | undefined) => (id && !layerOf(id) && instOf(id) ? id : null);
+  const hoverInst = lifts(s.hover?.inst), marked = layerOf(s.hover?.inst ?? null) ?? layerOf(s.sel.inst);
   // Not while a drag holds a lift; again once it has settled, for the next one.
   const busy = !!drag;
   useEffect(() => {
-    if (!busy) wantLifts([s.sel.inst, hoverInst]);
+    if (!busy) wantLifts([lifts(s.sel.inst), hoverInst]);
   }, [s.sel.inst, hoverInst, pv.rev, pv.url, busy]);
   // A lift of a way not drawn yet, for what is selected or pointed at, is warmed as it comes (Warm).
   const [warm, setWarm] = useState<Warm | null>(null);
@@ -1113,6 +1116,7 @@ export function Canvas() {
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
             </svg>}
 
+            {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
             {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
             {!picking && selRect && (

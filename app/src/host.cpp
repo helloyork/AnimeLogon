@@ -1082,6 +1082,14 @@ void Host::SendState() {
     w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
     w.Key(L"library").BeginObject();
     library_.WriteLibrary(w);
+    // The themes a project may be made of, which the library's menus offer.
+    w.Key(L"forProjects").BeginArray();
+    {
+        const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+        for (const ThemeEntry &e : library_.themes())
+            if (ForProject(e.id, records)) w.String(e.id);
+    }
+    w.EndArray();
     w.EndObject();
     w.Key(L"open");
     library_.WriteOpen(w);
@@ -1098,7 +1106,7 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         return true;
     }
     if (cd.dwData == kAskEdit || cd.dwData == kAskShow) {
-        // Each only of the window it is for: themes are shown in the Editor, everything else in the other.
+        // Each only of the window it is for: projects are made in the Editor, everything else is the other's.
         if ((cd.dwData == kAskEdit) != editor_ || cd.cbData % sizeof(wchar_t) || cd.cbData > 160 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
             return false;
         const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
@@ -1132,6 +1140,8 @@ void Host::Reveal() {
     if (editor_ && !library_.Entry(what)) Reread();
     if (editor_ && !library_.Entry(what)) return;
     if (editor_) return Edit(what);
+    // Nor one the Editor built.
+    if (what.rfind(L"theme:", 0) == 0 && !library_.Entry(what.substr(6))) Reread();
     json::Writer w;
     w.BeginObject().Member(L"type", L"show").Member(L"what", what).EndObject();
     Send(w);
@@ -2270,6 +2280,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
+        // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last
+        // sent>.png (host_project.cpp projectRecent).
+        const size_t n = (size_t)wcstoul(path.c_str() + 7, nullptr, 10);
+        if (n < recent_.size() && !secure::ReadFileBytes(recent_[n] + kProjectPicture, &body, 8 * 1024 * 1024)) body.clear();
+        type = L"image/png";
     } else if (path.rfind(L"shape/", 0) == 0 && EndsWith(path, L".png")) {
         // The shape of one of a theme's layers, as Library::WriteOpen names it: shape/<theme>/<layer>/
         // <the start of its shape's id>.png?h=<pixels>, white with the shape as its alpha.
@@ -2642,6 +2658,8 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring instance = m[L"instance"].Str();
 
     if (op == L"ready") {
+        // A page loaded again knows of no project yet.
+        projectSent_.clear();
         SendEnvironment();
         SendState();
         ready_ = true;
@@ -2652,7 +2670,7 @@ void Host::OnMessage(const json::Value &m) {
         // The page has written what its fields held (WM_CLOSE).
         if (closing_ && !commit::Elevating()) CloseNow();
     } else if (op == L"editor") {
-        // The Editor, at a theme's page or as it is.
+        // The Editor, to make a new project of a theme, or as it is.
         const std::wstring id = m[L"theme"].Str();
         if (!editor_ && (id.empty() || (IsPlainId(id) && library_.Entry(id)))) ShowEditor(id);
     } else if (op == L"showMain") {
@@ -3277,7 +3295,6 @@ int Host::RunGroups(const std::vector<std::wstring> &groups) {
 }
 
 void Host::FinishImport() {
-    std::wstring opened;  // the theme the Editor goes to
     if (worker_.joinable()) worker_.join();
     importing_ = false;
     Busy(L"", 0);
@@ -3365,9 +3382,8 @@ void Host::FinishImport() {
             } else if (importJobs_.size() == 1) {
                 // What was just imported is what the person wants to see next.
                 if (code == commit::kOk) {
-                    // One theme is put in use at once; brought into the Editor, it is opened there instead.
-                    if (editor_ && added.size() == 1) opened = added[0];
-                    const bool applied = !editor_ && added.size() == 1 && library_.Apply(added[0], L"all");
+                    // One theme is put in use at once.
+                    const bool applied = added.size() == 1 && library_.Apply(added[0], L"all");
                     if (applied) Save();
                     Toast(i18n::Tr(applied ? "msg.imported_applied" : "msg.imported", {{L"name", results[staged[0]].name}}));
                 }
@@ -3400,7 +3416,6 @@ void Host::FinishImport() {
     if (steam_ && !steamShown_.empty()) SendSteamItems();
     if (edited) Edited(true, false, 0);
     else SendState();
-    if (!opened.empty()) Edit(opened);
 }
 
 // The installed wallpaper of `id`, or null.

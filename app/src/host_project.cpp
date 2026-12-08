@@ -20,7 +20,9 @@
 //   project {project}                        the project whenever it changed, or null
 //   projectAnswer {op, seq, ok, why, made}   `why` is a sentence for the person, empty when they did it
 //                                            themselves (declined, picked nothing)
-//   projectCatalog {...}, projectRecent {projects}
+//   projectCatalog {...}
+//   projectRecent {projects}                 the last opened first: {folder, name, built, item, picture}, the
+//                                            picture a path of the page's origin, empty when there is none
 #include "host.h"
 
 #include <commdlg.h>
@@ -35,6 +37,7 @@
 
 #include "commit.h"
 #include "importable.h"
+#include "scratch.h"
 
 using namespace animelogon;
 
@@ -100,7 +103,10 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     std::vector<std::wstring> made;
     std::wstring why;
     // What the library holds of the project open now that was not saved, before another takes its place.
-    if (projects_.open() && (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose")) Save();
+    if (projects_.open() && (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose")) {
+        Save();
+        KeepProjectPicture();
+    }
     if (op == L"projectNew") {
         NewProject(m, seq);
     } else if (op == L"projectOpen") {
@@ -155,10 +161,18 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     } else if (op == L"projectRecent") {
         json::Writer w;
         w.BeginObject().Member(L"type", L"projectRecent").Key(L"projects").BeginArray();
-        for (const std::wstring &dir : Projects::Recent()) {
+        recent_ = Projects::Recent();
+        for (size_t n = 0; n < recent_.size(); ++n) {
             project::Info info;
-            project::ReadInfo(dir, &info);
-            w.BeginObject().Member(L"folder", dir).Member(L"name", info.name).Member(L"built", info.built).Member(L"item", info.item).EndObject();
+            project::ReadInfo(recent_[n], &info);
+            // Named by when it was drawn, so that a newer one is loaded.
+            WIN32_FILE_ATTRIBUTE_DATA file{};
+            std::wstring picture;
+            if (GetFileAttributesExW((recent_[n] + kProjectPicture).c_str(), GetFileExInfoStandard, &file))
+                picture = L"recent/" + std::to_wstring(n) + L".png?r=" + std::to_wstring(file.ftLastWriteTime.dwHighDateTime) + L"." +
+                          std::to_wstring(file.ftLastWriteTime.dwLowDateTime);
+            w.BeginObject().Member(L"folder", recent_[n]).Member(L"name", info.name).Member(L"built", info.built).Member(L"item", info.item);
+            w.Member(L"picture", picture).EndObject();
         }
         w.EndArray().EndObject();
         Send(w);
@@ -198,9 +212,34 @@ void Host::ProjectOpened(const std::wstring &op, bool ok, int seq, const std::ws
     if (ok) {
         library_.Reload();
         library_.Open(projects_.id());
+        KeepProjectPicture();
         Reshow();
     }
     AnswerProject(op, seq, ok, why, {});
+}
+
+bool Host::ForProject(const std::wstring &id, const steam_workshop::Records &records) const {
+    const ThemeEntry *e = library_.Entry(id);
+    steam_workshop::ThemeSource theme;
+    theme.id = id;
+    theme.builtIn = !e || e->builtIn || id == projects_.id();
+    theme.plugin = !library_.PluginOf(id).empty();
+    return steam_workshop::RefusalFor(theme, records) == steam_workshop::Refusal::None;
+}
+
+void Host::KeepProjectPicture() {
+    const std::wstring id = projects_.id();
+    if (id.empty() || !library_.Entry(id)) return;
+    constexpr UINT kWidth = 640;
+    UINT height = 0;
+    Shape(id, kWidth, &height);
+    const std::vector<Screen> wall = Wall(kWidth, height);
+    Picture p;
+    if (!pictures_.Theme(library_.Edited(id), kWidth, height, Draw::Everything, &p, nullptr, &wall, L"", nullptr, id)) return;
+    const std::vector<uint8_t> png = Png(p);
+    // Without one the list shows an empty frame: nothing to trouble the person with.
+    const std::wstring path = projects_.folder()->dir() + kProjectPicture;
+    if (png.empty() || !scratch::WriteFileBytes(path, png.data(), png.size())) ALOG(L"project: %s could not be written", path.c_str());
 }
 
 void Host::NewProject(const json::Value &m, int seq) {
@@ -217,16 +256,9 @@ void Host::NewProject(const json::Value &m, int seq) {
         if (source.empty()) return AnswerProject(op, seq, false, L"", {});
         if (name.empty()) name = Stem(source);
     } else if (from == L"theme") {
-        // One that is the person's own: not what came with AnimeLogon, with a plugin or from someone's
-        // Workshop item.
-        const ThemeEntry *e = library_.Entry(id);
-        steam_workshop::ThemeSource theme;
-        theme.id = id;
-        theme.builtIn = !e || e->builtIn || id == projects_.id();
-        theme.plugin = !library_.PluginOf(id).empty();
-        if (steam_workshop::RefusalFor(theme, steam_workshop::LoadRecords(steam_workshop::RecordsPath())) != steam_workshop::Refusal::None)
+        if (!ForProject(id, steam_workshop::LoadRecords(steam_workshop::RecordsPath())))
             return AnswerProject(op, seq, false, i18n::Tr("project.refused.theme"), {});
-        if (name.empty()) name = e->name;
+        if (name.empty()) name = library_.Entry(id)->name;
         moment = Projects::FromTheme(library_, id);
     } else {
         if (name.empty()) name = i18n::Tr("project.unnamed");
@@ -323,6 +355,7 @@ void Host::ProjectDone() {
                 ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
         }
         pictures_.Forget();
+        KeepProjectPicture();
         Reshow();
     }
     projectTaken_.reset();
@@ -337,6 +370,7 @@ void Host::StopProject() {
     project::Folder::Discard(std::move(newProject_));
     if (!projectDir_.empty()) secure::RemoveTree(projectDir_);
     projectTaken_.reset();
+    KeepProjectPicture();
     projects_.Close();
 }
 

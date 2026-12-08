@@ -289,12 +289,14 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--sandbox"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--tray", L"--tray"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--sandbox", L"D:\\box", L"--commit-package", L"D:\\x"}, &a) == app::Role::Unrecognized);
-    CHECK(app::IsShowTarget(L"") && app::IsShowTarget(L"lock") && !app::IsShowTarget(L"library"));
+    CHECK(app::IsShowTarget(L"") && app::IsShowTarget(L"lock") && !app::IsShowTarget(L"elsewhere"));
     // What the Editor sends the person to in the other window.
+    CHECK(app::IsShowTarget(L"library") && app::IsShowTarget(L"theme:0123456789abcdef") && !app::IsShowTarget(L"theme:") &&
+          !app::IsShowTarget(L"theme:a:b") && !app::IsShowTarget(L"theme:..\\x"));
     CHECK(app::IsShowTarget(L"components") && app::IsShowTarget(L"video-sound"));
     CHECK(app::IsShowTarget(L"feed:0123456789abcdef:default") && !app::IsShowTarget(L"feed:") && !app::IsShowTarget(L"feed:a") &&
           !app::IsShowTarget(L"feed:a:b:c") && !app::IsShowTarget(L"feed:a b:c"));
-    // The Editor, at a theme or not; never with what only the other window takes.
+    // The Editor, to make a project of a theme or not; never with what only the other window takes.
     CHECK(Read({L"--editor"}, &a) == app::Role::App && a.editor && a.theme.empty());
     CHECK(Read({L"--sandbox", L"D:\\box", L"--editor", L"--theme", L"0123456789abcdef"}, &a) == app::Role::App && a.editor &&
           a.theme == L"0123456789abcdef" && a.dir == L"D:\\box");

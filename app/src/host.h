@@ -102,7 +102,7 @@ private:
     // And what a second start of the program asks: import a theme package (kAskOpen).
     bool OnAsked(const COPYDATASTRUCT &cd);
     void Reveal();
-    // Takes the Editor's page to theme `id`'s.
+    // Has the Editor's page make a new project of theme `id`.
     void Edit(const std::wstring &id);
     // Imports the theme packages given on the command line (opening_), as the library's import of a
     // theme package does, with the page at the library.
@@ -444,6 +444,11 @@ private:
     void ProjectWork(const std::wstring &op, const std::wstring &label, int seq, std::function<staging::Result(const staging::Progress &)> work);
     void ProjectDone();
     void StopProject();  // the window is gone
+    // Whether a project may be made of an installed theme: one that is the person's own, not what came with
+    // AnimeLogon, with a plugin or from someone's Workshop item.
+    bool ForProject(const std::wstring &theme, const steam_workshop::Records &records) const;
+    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
+    void KeepProjectPicture();
 
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
@@ -522,6 +527,8 @@ private:
     // The stores the library is over: those on disk, and the open project (projects.h).
     Projects projects_{DiskStores()};
     std::wstring projectSent_;  // the last `project` message
+    std::vector<std::wstring> recent_;  // the folders of the recent projects as the page was last told
+    static constexpr const wchar_t *kProjectPicture = L"\\picture.png";  // in a project's folder
     // What ProjectWork is at, and the page's number for it: a new project's folder until it is one, or the
     // project as it was when it was to be built, and the import directory it is staged in. The worker
     // writes projectResult_ before it says it is done.

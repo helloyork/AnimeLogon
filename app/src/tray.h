@@ -33,7 +33,7 @@ std::wstring EditorTitle();
 constexpr ULONG_PTR kAskShow = 0x414C5301;    // come forward at what the data names (IsShowTarget)
 constexpr ULONG_PTR kAskReread = 0x414C5302;  // settings.ini has changed: read it again
 constexpr ULONG_PTR kAskOpen = 0x414C5303;    // import the theme package whose full path the data is
-// And of the Editor's window: come forward, at the page of the theme whose id the data is, if any.
+// And of the Editor's window: come forward, and make a new project of the theme whose id the data is, if any.
 constexpr ULONG_PTR kAskEdit = 0x414C5304;
 
 HWND FindAppWindow();
@@ -46,7 +46,8 @@ bool AskApp(HWND app, const std::wstring &what);
 // Asks a running settings app to import the theme package at `path`, a full path; false if it did
 // not answer.
 bool AskAppToOpen(HWND app, const std::wstring &path);
-// Brings the Editor forward at `theme`'s page, or as it is when empty, starting it if it is not running.
+// Brings the Editor forward, starting it if it is not running: to make a new project of `theme`, or as it
+// is when empty.
 bool ShowEditor(const std::wstring &theme);
 bool AskEditor(HWND editor, const std::wstring &theme);
 // Starts the icon unless it is already there, as this process's own user; closes it.

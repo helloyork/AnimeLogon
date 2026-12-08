@@ -1,0 +1,155 @@
+/* Everything a theme's lock screen is made of, top first (editor/Outline.tsx): the first section of a
+   theme's page, and the left column of the Editor. */
+
+/* A row of the stack: its icon box, outside its button, is its grip. Under the pointer, or
+   with the keyboard on it, it shows the grip's dots in place of the icon; the name is where the names
+   of the other lists are. Dragged, the row follows the pointer and those it passes make room. */
+.item > .grip { margin-left: var(--s2); padding: 0; border: 0; font: inherit; cursor: grab; touch-action: none; }
+.item > .grip + .go { padding-left: 2px; }
+.item > .grip .glyph { display: grid; place-items: center; }
+.item > .grip .dots { display: none; color: var(--text-2); }
+.item:hover > .grip .glyph, .item > .grip:focus-visible .glyph, .item.lifted > .grip .glyph { display: none; }
+.item:hover > .grip .dots, .item > .grip:focus-visible .dots, .item.lifted > .grip .dots { display: block; }
+.item > .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.list.reordering, .list.reordering * { cursor: grabbing; }
+.list.reordering > .item:not(.lifted) { background: transparent; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
+.list.reordering > .item.lifted { position: relative; z-index: 1; background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+@media (prefers-reduced-motion: reduce) { .list.reordering > .item:not(.lifted) { transition: none; } }
+/* A row of the one selected; a component that is not shown. */
+.stack > .item.on, .layers .item.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.item.hidden .tx, .item.hidden .glyph { opacity: .5; }
+
+/* The part of the wallpaper a layer is, over the rest of it, dimmed. */
+.layer-pic { position: relative; display: block; flex: none; width: 64px; height: 36px; overflow: hidden; border-radius: var(--r-xs); background: #000; }
+.layer-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; mask-size: cover; mask-position: center; mask-repeat: no-repeat; }
+.layer-pic img:first-child { opacity: .22; filter: grayscale(1); }
+.layer-pic.layer-large { width: 100%; height: auto; aspect-ratio: 16 / 9; margin-bottom: var(--s3); border-radius: var(--r-sm); }
+
+/* A layer held at the next one: the line it is held at, and beside the list what holds it. */
+.stop-line { position: fixed; z-index: 5; height: 3px; border-radius: 2px; background: var(--warn); pointer-events: none; }
+.stop-tip:not(.sr) {
+  position: fixed;
+  z-index: 20;
+  padding: 4px 10px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 18, .92);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* --- on a theme's page --- */
+/* With layers, each a card of its own, the components are set in a little between them. */
+.outline { display: flex; flex-direction: column; gap: var(--s1); margin: 0 -4px; }
+.outline > .stack { margin: 0; gap: var(--s1); }
+.outline.layered > .stack > .item:not(.layer-row), .outline.layered > .add-row { margin-left: 14px; }
+.outline .layer-row, .outline .ground { padding: 5px var(--s2) 5px 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface-3); }
+.outline .layer-row:hover, .outline .layer-row.hover { background: var(--surface-hover); }
+.outline .layer-row.on { border-color: var(--accent); background: var(--surface-hover); }
+.outline .layer-row > .go { min-height: 36px; padding: 0; }
+.outline .layer-row .tx > :first-child, .outline .ground .tx > :first-child { font-weight: 600; }
+.stack > .item > .lgrip { display: grid; place-items: center; width: 24px; height: 28px; padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-3); cursor: grab; touch-action: none; }
+.stack > .item:hover > .lgrip, .stack > .item.lifted > .lgrip { color: var(--text-1); }
+.stack > .item > .lgrip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.outline .list.reordering > .layer-row:not(.lifted) { background: var(--surface-3); }
+.outline .ground { gap: 10px; }
+.outline .ground .pic { flex: none; width: 64px; height: 36px; border-radius: var(--r-xs); object-fit: cover; background: #000; }
+.outline .ground .tx { font-size: 13px; line-height: 18px; }
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 var(--s3);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+.add-row:hover { color: var(--text-1); background: var(--surface-3); }
+.add-row:disabled { opacity: .4; cursor: default; background: transparent; }
+.outline-copy { align-self: flex-start; }
+.wpchange { flex: none; display: flex; align-items: center; gap: var(--s1); }
+.ihead .top > .wpchange { margin-left: auto; }
+
+/* --- the Editor with a project open: the list, the stage under its tools, what is selected --- */
+/* The columns as wide as they were dragged (editor/columns.tsx), but never so wide that they leave the stage
+   too little; --usual-* until then. */
+.project {
+  --usual-left: 232px;
+  --usual-right: 320px;
+  --l: min(var(--left, var(--usual-left)), 26vw);
+  --r: min(var(--right, var(--usual-right)), 33vw);
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / var(--l) minmax(0, 1fr) var(--r);
+}
+.project.no-left { --l: 0px; }
+.project.no-right { --r: 0px; }
+.project.no-left > .layers, .project.no-right > .inspector { display: none; }
+.project > .layers { grid-area: 1 / 1; }
+.project > .middle { grid-area: 1 / 2; }
+.project > .inspector { grid-area: 1 / 3; }
+/* The edge a column shares with the stage: a line, with room around it to take hold of. */
+.edge { position: absolute; top: 0; bottom: 0; z-index: 6; width: 9px; cursor: col-resize; touch-action: none; }
+.edge.left { left: -5px; }
+.edge.right { right: -5px; }
+.edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background-color .12s; }
+.edge.right::after { left: 3px; }
+.edge:hover::after, .edge.held::after, .edge:focus-visible::after { width: 2px; background: var(--accent); }
+.edge:focus-visible { outline: none; }
+.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); }
+.toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.toolstrip > .fold { flex: none; color: var(--text-2); }
+.toolstrip > .fold.right { margin-left: auto; }
+.toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.layers { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 13px; line-height: 20px; }
+.layers-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.layers-list { flex: 1; min-height: 0; padding: var(--s2); overflow-x: hidden; overflow-y: auto; }
+.layers .list { margin: 0; }
+.layers .item { flex: none; padding-right: var(--s1); }
+.layers .item > .go { min-height: 38px; }
+.layers .ground > .go, .layers-foot > .go { padding-left: var(--s2); }
+.layers .ic { overflow: hidden; }
+.layers .ic > img { width: 100%; height: 100%; object-fit: cover; }
+.layers .glyph > .layer-pic { width: 28px; height: 28px; }
+.layers .eye { color: var(--text-3); }
+.layers .item:hover .eye, .layers .eye:focus-visible { color: var(--text-1); }
+.layers-foot { flex: none; padding: var(--s2); border-top: 1px solid var(--border); border-radius: 0; }
+.layers-list > .inote { padding: var(--s2); }
+
+/* Narrower, the columns give way before the stage does: the tools lose their words, and then the list
+   goes over what is selected, in one column beside the stage. */
+@media (max-width: 1200px) {
+  .project { --usual-left: 196px; --usual-right: 288px; }
+  .toolstrip .word { display: none; }
+}
+@media (max-width: 960px) {
+  .subhead .restore .word { display: none; }
+}
+@media (max-width: 880px) {
+  .project { grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr) 288px; }
+  .project > .middle { grid-area: 1 / 1 / 3 / 2; }
+  .project > .layers { grid-area: 1 / 2; border-right: 0; border-left: 1px solid var(--border); }
+  .project > .inspector { grid-area: 2 / 2; border-top: 1px solid var(--border-strong); }
+  .project.no-left > .inspector, .project.no-right > .layers { grid-row: 1 / 3; }
+  .project.no-left.no-right { grid-template-columns: minmax(0, 1fr) 0; }
+  .edge { display: none; }
+}
+
+/* --- the Editor before a project is open --- */
+.new-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--s3); }
+.new-tiles .kind:disabled { opacity: .5; cursor: default; }
+.new-where { display: flex; align-items: center; gap: var(--s2); margin-left: auto; min-width: 0; }
+.new-where .select { min-width: 240px; }
+.tcard .thumb-none { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
+.tcard .hit:disabled { opacity: .5; cursor: default; }
+.projects-note { margin-top: var(--s8); color: var(--text-3); }
