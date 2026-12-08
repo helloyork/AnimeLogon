@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 ### Changed
 
 - Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
+- While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 
 ### Fixed
 
