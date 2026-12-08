@@ -150,9 +150,9 @@ bool IsShapeFile(const uint8_t *bytes, size_t size, int *width = nullptr, int *h
 // .shape are there and administrators-only and the .shape, opened refusing links, has the header and the
 // length its .ini's size gives it: what the lock screen asks before it counts on the shape.
 bool LoadShapeInfo(const std::wstring &id, File *out, std::wstring *why = nullptr);
-// The pixels of the shape file at `path`, which LoadShapeInfo gave: opened once, refusing links and
-// keeping writers out, checked as IsShapeFile checks it before its pixels are read. No decoder runs: the
-// lock screen reads it as SYSTEM.
+// The pixels of the shape file at `path`, which LoadShapeInfo gave, or a project's own: opened once, refusing
+// links in the library and keeping writers out, checked as IsShapeFile checks it before its pixels are read.
+// No decoder runs: the lock screen, which is only given the library's, reads it as SYSTEM.
 bool ReadShape(const std::wstring &path, Shape *out, std::wstring *why = nullptr);
 // What a web wallpaper's page may be given `id` as: a picture, a video or a sound the library keeps,
 // likewise; empty when it keeps none. Its name there is PageName.

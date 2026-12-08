@@ -352,7 +352,11 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     CHECK(!same && next == 1000 / app::kLivePreviewFps && where.left > 480 && where.top > 270);
     CHECK(live.Frame(L"stage", t, L"two", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
     CHECK(!same && next == app::kLiveIdleMs && where.right < 480 && where.bottom < 270);
-    // A clock showing no seconds moves not at all: asked again in a while, and not drawn again.
+    // A clock showing no seconds moves not at all: asked again in a while, and not drawn again. All within
+    // one minute, which changes what it shows.
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    if (now.wSecond >= 50) Sleep((60 - now.wSecond) * 1000);
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &first, &where, &same, &next));
     CHECK(!same && next == app::kLiveIdleMs && first.width > 0);
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, &same, &next));
