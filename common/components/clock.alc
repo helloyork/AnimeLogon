@@ -1,7 +1,8 @@
 <meta format="2" lang="zh-CN" description="显示当前时间，下方可附带日期；格式遵循时钟设置。" name="时钟" author="AnimeLogon" category="time"/>
 <!-- The time, large, with the AM/PM marker beside it where the clock is 12-hour, and the date under
      it: as the clock settings say (12- or 24-hour, which date, which language), the same in every
-     component that tells the time. A soft shade under it keeps it readable on a light wallpaper.
+     component that tells the time. A soft shade under it keeps it readable on a light wallpaper. Each
+     digit that changes can fade into the next.
 
      AnimeLogon's own clock, written only with what any component may write, so that it can be the
      start of one of your own. Its size and where it is are the panel's, which the theme page always
@@ -26,6 +27,15 @@
     <choice id="date_position" label="日期位置" detail="日期显示在时间的上方还是下方。" default="above">
       <option value="above" label="时间上方"/>
       <option value="below" label="时间下方"/>
+    </choice>
+  </group>
+
+  <group id="change" label="切换动画">
+    <choice id="effect" label="效果" detail="数字变化时的过渡效果。" default="none">
+      <option value="none" label="无"/>
+      <option value="fade" label="交叉淡化">
+        <number id="duration" label="时长" default="0.6" min="0.2" max="2" step="0.05" unit="seconds"/>
+      </option>
     </choice>
   </group>
 
@@ -164,8 +174,12 @@
      style="opacity: {Settings.opacity}; --shade: {Settings.shade and Settings.shade_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
   <div class="row">
     {#if Settings.time.show}
+      <!-- Fading, the characters one by one, counted from the last so that the minutes keep their places when
+           the hour takes another digit: each in a box as wide as the character itself, unseen there, over
+           which the new one comes in as the old one goes out. No spaces between: they would be drawn. -->
       {#if (Time.text or '') ~= ''}<span class="text" class:capped={Settings.time.max > 0} style:max-width={Settings.time.max > 0 and (Settings.time.max .. 'rem') or nil} style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil}
-        style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {(cardInk and Settings.time.color == Settings.color and cardInk or Settings.time.color)}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}; text-transform: {Settings.time.case == 'upper' and 'uppercase' or Settings.time.case == 'lower' and 'lowercase' or 'none'}">{Time.text}</span>{/if}
+        style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {(cardInk and Settings.time.color == Settings.color and cardInk or Settings.time.color)}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}; text-transform: {Settings.time.case == 'upper' and 'uppercase' or Settings.time.case == 'lower' and 'lowercase' or 'none'}">{#if Settings.change.effect == 'fade'}{#each {8, 7, 6, 5, 4, 3, 2, 1} as place}{@const figure = sub(Time.text, -place, -place)}<span
+          class="figure"><span class="room">{figure}</span>{#key figure}<span class="shown" transition:fade={{ duration = Settings.change.duration }}>{figure}</span>{/key}</span>{/each}{:else}{Time.text}{/if}</span>{/if}
     {/if}
     {#if Settings.ampm.show}
       {#if (Time.ampm or '') ~= ''}<span class="text" class:hang={Settings.ampm.hang == true or Settings.ampm.hang == 'true'} class:capped={Settings.ampm.max > 0} style:max-width={Settings.ampm.max > 0 and (Settings.ampm.max .. 'rem') or nil} style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
@@ -189,6 +203,11 @@
      baseline, as its ink is; the space before it is a setting. */
   .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
   .row > .text:first-child { margin-left: 0; }
+  /* One character of a time whose digits fade, and what is shown of it. The tracking is put after its
+     box, as after any character, and so not in it too. */
+  .figure { display: inline-block; position: relative; letter-spacing: 0; }
+  .room { visibility: hidden; }
+  .shown { position: absolute; left: 0; top: 0; }
   /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
      its box, so that letters reaching above their capitals, below the baseline or past their
      advance are not cut. */
@@ -323,6 +342,12 @@
   <string key="日期显示在时间的上方还是下方。">Whether the date is shown above or below the time.</string>
   <string key="时间上方">Above the time</string>
   <string key="时间下方">Below the time</string>
+  <string key="切换动画">Transition animation</string>
+  <string key="效果">Effect</string>
+  <string key="数字变化时的过渡效果。">The transition when a digit changes.</string>
+  <string key="无">None</string>
+  <string key="交叉淡化">Crossfade</string>
+  <string key="时长">Duration</string>
 </strings>
 
 <strings lang="ja">
@@ -411,6 +436,12 @@
   <string key="日期显示在时间的上方还是下方。">日付を時刻の上と下のどちらに表示するかです。</string>
   <string key="时间上方">時刻の上</string>
   <string key="时间下方">時刻の下</string>
+  <string key="切换动画">切り替えアニメーション</string>
+  <string key="效果">効果</string>
+  <string key="数字变化时的过渡效果。">数字が変わるときのトランジション効果です。</string>
+  <string key="无">なし</string>
+  <string key="交叉淡化">クロスフェード</string>
+  <string key="时长">継続時間</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -499,4 +530,10 @@
   <string key="日期显示在时间的上方还是下方。">日期顯示在時間的上方還是下方。</string>
   <string key="时间上方">時間上方</string>
   <string key="时间下方">時間下方</string>
+  <string key="切换动画">切換動畫</string>
+  <string key="效果">效果</string>
+  <string key="数字变化时的过渡效果。">數字變化時的轉場效果。</string>
+  <string key="无">無</string>
+  <string key="交叉淡化">交叉淡化</string>
+  <string key="时长">持續時間</string>
 </strings>

@@ -14,6 +14,8 @@ set(parser_examples ${PROJECT_SOURCE_DIR}/skills/animelogon-components/examples)
 set(parser_templates
     "minimal|format2-minimal"
     "clock|format2-clock"
+    "adjustable-clock|format2-adjustable-clock"
+    "picture-ring|format2-picture-ring"
     "todo|format2-todo-backend"
     "weather|format2-weather-sources"
     "theme|theme")
@@ -46,7 +48,7 @@ configure_file(${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new
                ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc COPYONLY)
 
 add_library(animelogon_checker STATIC src/checker.cpp src/plugins.cpp src/reference.cpp src/schema.cpp src/templates.cpp src/output.cpp
-    src/lspsource.cpp src/lspdocs.cpp src/lspservice.cpp src/vocabulary.cpp src/recovery.cpp)
+    src/lspsource.cpp src/lspdocs.cpp src/lspservice.cpp src/vocabulary.cpp src/recovery.cpp src/slips.cpp src/onelanguage.cpp)
 target_include_directories(animelogon_checker PUBLIC src ${PROJECT_SOURCE_DIR}/config/src ${PROJECT_SOURCE_DIR}/app/src
                            PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 # The language server finds a file's project as alc does (alc/src/project.cpp).

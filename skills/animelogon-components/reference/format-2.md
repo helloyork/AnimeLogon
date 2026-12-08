@@ -4,7 +4,7 @@
 
 Components are what sits over a theme's wallpaper: a clock, the date, the battery, the music playing, tasks, the weather. This reference describes the component format (format 2) and how to write, debug and publish components.
 
-AnimeLogon's built-in components use nothing but the public format this reference describes, and make good starting points: `parser builtin` lists them all, and `parser builtin clock` prints the clock's `component.alc`. Their source files are in the `common/components/` folder of the AnimeLogon repository.
+AnimeLogon's built-in components use nothing but the public format this reference describes, and make good starting points: `parser builtin` lists them all, and `parser builtin clock` prints the clock's `component.alc` (`--lang en` with its words in English alone). Their source files are in the `common/components/` folder of the AnimeLogon repository.
 
 > Components in AnimeLogon 1.0's format (`component.xml`) can still be imported and used. Write new components in format 2, as described here.
 
@@ -455,8 +455,8 @@ Styles are written four ways, which may be mixed:
 
 | Written | What it does |
 |---|---|
-| `style="..."` | The element's own style. It may hold expressions: `style="width: {Battery.level * 100}%"`. |
-| `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:color={Settings.ink}`. |
+| `style="..."` | The element's own style. It may hold expressions, each with its unit after it: `style="font-size: {Settings.size}em; color: {Settings.ink}"`. See below for one without a value. |
+| `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:width={Battery.percent .. "%"}`. |
 | `class:name={condition}` | Gives the element the class while the condition holds: `class:low={Battery.percent < 20}`. |
 | `<style>` | The sheet, at the end of the file, one for the component. The sheet is static: it holds no expressions. |
 
@@ -487,11 +487,11 @@ The font, size, weight, colour, letter spacing and the rest of the words are CSS
 .time { font-family: "Segoe UI Variable Display"; font-size: 2em; font-weight: 600; letter-spacing: -0.02em; }
 ```
 
-- **Fonts.** The lock screen can use only fonts installed for all users. A font file imported into AnimeLogon is named by the SHA-256 of its contents (lowercase hexadecimal) instead of a family name. Without a font, or with one the computer does not have, Segoe UI Variable Display or Segoe UI is used.
+- **Fonts.** The lock screen can use only fonts installed for all users. A font file imported into AnimeLogon is named by the SHA-256 of its contents (lowercase hexadecimal) instead of a family name. Such a name may begin with a digit, which CSS takes only in quotes: write the value of a `<font>` setting in quotes, `font-family: '{Settings.font}'`. Without a font, or with one the computer does not have, Segoe UI Variable Display or Segoe UI is used.
 - **Icons.** `font-family: "Segoe Fluent Icons"` (Segoe MDL2 Assets on Windows 10), written as a character reference such as `&#xE95F;`, or as `"\u{E95F}"` in an expression.
 - **Line height.** A line's box is as tall as in a browser. For words whose box runs from the top of their capitals to their baseline, close to the letters, write `text-box: trim-both cap alphabetic`.
 - **Cutting short.** With `overflow: hidden`, `white-space: nowrap` and `text-overflow: ellipsis`, words wider than their box end in an ellipsis; `line-clamp: 3` shows three lines at most. `text-overflow: -al-marquee` scrolls them round in their box; see [Motion](#motion-marquee).
-- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow.
+- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow. For the person to set both, declare the ready-made `<texteffects/>`; see [Settings](#settings-ready-made).
 - **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md).
 
 <a id="markup-shadow-backdrop"></a>
@@ -823,12 +823,22 @@ A `{…}` in the markup is an expression, written as the expression part of Lua 
 - Values: numbers, strings, `true`, `false`, `nil`, tables `{1, 2, x = 3}`
 - Fields: `a.b`, `a[1]`
 - Operators: `+ - * / // % ^`, concatenation `..`, comparison `== ~= < <= > >=`, `and`, `or`, `not`, length `#`
+- Not equal is `~=`, not `!=`; `and`, `or` and `not` stand for `&&`, `||` and `!`; and `condition and a or b` chooses between two values, as `condition ? a : b` does in JavaScript
 
 ```svelte
 <p>{Battery.percent and Battery.percent .. "%" or "No battery"}</p>
 ```
 
 **`nil`.** Data without a value is `nil`. `nil` in arithmetic or concatenation gives `nil`, and `nil` draws nothing: `{wx.current.temperature_2m .. "°"}` shows nothing until there is a temperature. Fall back with `or`: `{Battery.percent or "--"}%`.
+
+**`nil` in a style.** In a `style="..."`, one expression without a value leaves out the whole attribute, its other declarations too, and so does a value its property does not take, such as a length without a unit. Give the expression a value to fall back on, or write the declaration apart with `style:property={…}`, which leaves out only itself:
+
+```svelte
+<p style="width: {Battery.percent or 0}%; color: #FF8080">…</p>
+<p style:width={Battery.percent .. "%"} style="color: #FF8080">…</p>
+```
+
+`parser check` warns of both; see [Developing and debugging](#tools-parser).
 
 AnimeLogon evaluates expressions itself, with a bound on the work one evaluation may do; see [Limits of one evaluation](#expressions-limits).
 
@@ -1335,7 +1345,7 @@ Where a panel is and how large need no declaration; the theme editor always offe
 
 <div anchor="top" size="10" extend="animation shadow" class="clock"
      style="--shade: {Settings.shade and Settings.strength or 0}">
-  <p style:font-family={Settings.font ~= "" and Settings.font or nil} style:color={Settings.color}>{Time.text}</p>
+  <p style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil} style:color={Settings.color}>{Time.text}</p>
   {#if Settings.content.date}
     <p style:color={Settings.date.color} style:font-size={Settings.date.size .. "em"}>{Time.date}</p>
   {/if}
@@ -1354,14 +1364,14 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 
 | Element | Value in expressions | Attributes |
 |---|---|---|
-| `<number>` | a number | `min`, `max`, `step`; `unit`, `zero` (below) |
+| `<number>` | a number | `min`, `max`, `step`: without them the slider goes from 0 to 100 in steps of 1, so write all three, such as `min="0" max="1" step="0.01"`; `unit`, `zero` (below) |
 | `<toggle>` | `true` or `false` | children: the settings shown under it |
 | `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children, each of which may hold settings shown while it is chosen; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
 | `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); the page shows a gradient editor | `default` is required |
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
-| `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
+| `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256, so CSS takes the value in quotes: `style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil}` | |
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
 | `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src` or a CSS background image's `url()`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
 
@@ -1506,6 +1516,9 @@ Each is written as an empty element whose attributes are its settings' defaults,
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
 | `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A glow behind what the panel holds, or a plate round it; `blur` frosts what is under a plate. |
+| `<texteffects/>` | `outline` (0 to 0.5 em; 0), `outline-color` (`#000000`), `outline-opacity` (1), `glow` (0 to 1 em; 0), `glow-color` (`#FFFFFF`), `glow-opacity` (0.8) | An outline and a glow round the letters of all the panel's words, both off at 0. Words whose own CSS sets `-webkit-text-stroke` or `text-shadow` keep theirs. |
+
+Offer `<texteffects/>` in any component with words: `<texteffects/>` in `<properties>` and `texteffects` in the panel's `extend` are all it takes.
 
 A component may also write a group of its own instead and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`; in place of `<backdrop/>`, a plate's CSS written with the settings' values; see [Markup and styles](#markup-shadow-backdrop).
 
@@ -1790,7 +1803,7 @@ A component that reads only the hours and minutes is worked out once a minute, o
 | `Battery.state` | `none`, `charging`, `discharging`, or `plugged` (on mains power and not charging: full, or held by a charge limit). |
 | `Battery.remaining`, `Battery.remainingLong` | Time left as words: `h:mm`, or written out in hours and minutes. |
 | `Battery.status` | Words saying it is charging or plugged in, while on mains power; `nil` on battery or without one. |
-| `Battery.glyph` | An icon character for the charge and whether it charges; draw it with `font="Segoe Fluent Icons"`. |
+| `Battery.glyph` | An icon character for the charge and whether it charges; draw it with `font-family: "Segoe Fluent Icons"`. |
 | `Power.source` | `none` (Windows cannot tell), `battery`, or `mains` (plugged in, or a computer without a battery). |
 | `Power.status` | Words saying whether it runs on AC power or on battery; `nil` when Windows cannot tell. |
 
@@ -2169,7 +2182,7 @@ Rules:
 
 - The arguments are the values as the component shows them. The last argument, `caller`, is the placement that called: `{id, theme, display, settings}`.
 - What the function returns is the answer; `return nil, "why"` is a failure.
-- While the call is out, the button and what it holds take their `pending:` attributes. The answer arrives after what the call changed in the Feed and the store, so the component already shows the new data when the button lets go of `pending:`.
+- While the call is out, the button takes the sheet's `:state(pending)` styles (`button:state(pending) { opacity: 0.5; }`). The answer arrives after what the call changed in the Feed and the store, so the component already shows the new data when the button lets go of them.
 - A call waits up to 3 seconds for a background script that is still starting, then up to 10 seconds for its answer.
 - It fails with `unavailable` (no background script runs, it stopped, or the person's session is not there), `timeout` (it took too long), `undefined` (there is no such function) or `error` (the function failed).
 - The markup reads `Service.ready`, `true` while the background script runs.
@@ -3140,15 +3153,33 @@ parser pack my-component my-component.alcomp  # checked, then packed
 parser check theme-folder                     # a theme package's folder
 parser pack theme-folder out.altheme
 parser builtin clock                          # a built-in component's component.alc, to start from
+parser builtin clock --lang en                # the same with its words in English alone, half as long
 parser templates                              # the templates a new project can start from
 parser template clock my-clock                # the clock template, written into the folder my-clock
 ```
 
 - What begins with a dot in a folder (`.alc\`, `.git\`, `.gitignore` and the like) is neither checked nor packed, and the same folder always packs into the same bytes.
 - Every command takes `--json`, for editors and scripts to read what it says.
-- It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. A `segment` naming a part the image does not have is an error.
+- It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. It warns of a `segment` naming a part the image does not have.
 - It prints the component's [install confirmation](#permissions-confirmation).
 - It notes things to look at: a ready-made group outside `<properties>`, a ready-made group no panel names, functions the markup calls that a script does not seem to define, and the like.
+- It warns of what is accepted and then shows nothing, or not what was meant: a value in a style that its property never takes, such as a length without a unit; an expression in a `style="..."` that can be `nil`, `true` or `false`; a font's name without quotes; a field an object does not have, such as `{Time.txt}`; a picture that is not in `assets/`; a `<number>` whose slider moves in steps too large for its default. Each warning says what to write instead.
+
+<a id="tools-templates"></a>
+
+#### Templates
+
+`alc new <folder> --template <name>`, or `parser template <name> <folder>`, starts a component from one of these:
+
+| Template | What it is |
+|---|---|
+| `minimal` | Words of the person's own in a colour they pick: the smallest start. |
+| `clock` | The time and date in a corner, with settings for the seconds, the colour and the corner. |
+| `adjustable-clock` | The time and date with a font, a weight and the date's place to choose, and the ready-made text effects, shadow and backdrop. |
+| `picture-ring` | A picture the person chooses, with the sound that plays as bars around it. |
+| `todo` | Tasks filled in on the Component data page and ticked on the lock screen, with a background script. |
+| `weather` | The temperature from a public weather service, with a `<fetch>` and no script. |
+| `theme` | A theme package's folder. |
 
 <a id="tools-skin-preview"></a>
 
@@ -3574,4 +3605,4 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-weather` | The weather from a background script, with an optional token |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
 
-The built-in components are good references too: `parser builtin` lists them all, and `parser builtin <id>` (`parser builtin clock`, for one) prints its `component.alc`.
+The built-in components are good references too: `parser builtin` lists them all, and `parser builtin <id>` (`parser builtin clock`, for one) prints its `component.alc`; `--lang en` prints it with its words in English alone.

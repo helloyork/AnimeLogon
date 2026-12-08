@@ -13,6 +13,7 @@
 #include "checker.h"
 #include "lspsource.h"
 #include "project.h"
+#include "slips.h"
 #include "vocabulary.h"
 
 namespace fs = std::filesystem;
@@ -235,22 +236,6 @@ std::wstring FunctionMarkdown(const FunctionWord &f) { return L"`" + f.signature
 int LuaKind(const LuaWord &w) {
     if (!w.signature.empty()) return w.name.find(L'.') == std::wstring::npos ? kFunction : kMethod;
     return w.name.find(L'.') == std::wstring::npos ? kModule : kValue;
-}
-
-// How far apart two words are: the fewest characters put in, taken out or changed to make one the other.
-size_t Distance(const std::wstring &a, const std::wstring &b) {
-    std::vector<size_t> row(b.size() + 1);
-    for (size_t j = 0; j <= b.size(); ++j) row[j] = j;
-    for (size_t i = 1; i <= a.size(); ++i) {
-        size_t diagonal = row[0];
-        row[0] = i;
-        for (size_t j = 1; j <= b.size(); ++j) {
-            const size_t above = row[j];
-            row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
-            diagonal = above;
-        }
-    }
-    return row[b.size()];
 }
 
 // A diagnostic's code, and what its quick fix needs, read from the readers' own words (alc.cpp,
@@ -1299,7 +1284,7 @@ std::wstring Service::Actions(const Document &d, const json::Value &params) cons
             if (const ElementWord *word = FindWord(Section(e->parent), e->name)) {
                 std::vector<std::pair<size_t, std::wstring>> likely;
                 for (const AttributeWord &w : word->attributes)
-                    if (!e->Find(w.name) && Distance(w.name, a->name) <= 2) likely.emplace_back(Distance(w.name, a->name), w.name);
+                    if (const size_t far_ = checker::WordDistance(w.name, a->name); !e->Find(w.name) && far_ <= 2) likely.emplace_back(far_, w.name);
                 std::sort(likely.begin(), likely.end());
                 for (size_t i = 0; i < likely.size() && i < 3; ++i)
                     actions.push_back(ActionJson(L"Change to " + likely[i].second, uri, t, {{a->nameStart, a->nameStart + a->name.size(), likely[i].second}}, diagnostic, i == 0));

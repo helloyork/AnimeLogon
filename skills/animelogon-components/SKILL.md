@@ -16,7 +16,9 @@ of the format. The folder may also hold `assets/` (images, Lottie animations, so
 modules) and other `.alc` files; it is shared packed as an `.alcomp`.
 
 AnimeLogon reads a component with a strict reader. What a component can do is what it declares, and
-anything the format does not allow is an error on its line, never silently ignored.
+anything the format does not allow is an error on its line. What an expression gives is only known on
+the lock screen, and a value that cannot be used there is left out without a word: `parser check`
+warns of those it can see coming. Fix its warnings as you would errors.
 
 **Format 1** (`component.xml`, root `<component format="1">`) is AnimeLogon 1.0's static format:
 panels of text, bars and spectra bound to settings, with nothing computed. AnimeLogon 1.1 and later
@@ -43,12 +45,12 @@ Read these as you need them:
    should be able to change (colour, font, parts on or off). Ask only what you cannot decide from the
    request; a clock in the top-left corner needs no questions.
 2. **Start from something close:** the nearest example below, a built-in component's source
-   (`parser builtin` lists them, `parser builtin clock` prints one), or a template
-   (`alc new my-clock --template clock`; `alc templates` lists them).
+   (`parser builtin` lists them, `parser builtin clock --lang en` prints one with its words in English
+   alone), or a template (`alc new my-clock --template adjustable-clock`; `alc templates` lists them).
 3. **Write `component.alc`**: `<meta>` first, then `<settings>` and any other declarations, then the
    panels and `<style>`. Check each element, attribute and property in `format-2.md` and `css.md`.
-4. **Check it** (`parser check my-clock`, or `alc check`) and fix every error. Errors name the file
-   and the line.
+4. **Check it** (`parser check my-clock`, or `alc check`) and fix every error and every warning. Each
+   names the file and the line, and a warning says what to write instead.
 5. **Look at it**: `parser shot my-clock out.png` (or `alc shot -o out.png`) runs the component for a
    few seconds, scripts and all, and saves what it shows. Look at the picture before you deliver.
 6. **Deliver it**: pack it (`parser pack my-clock my-clock.alcomp`, or `alc pack`) and say how to add
@@ -58,6 +60,8 @@ Read these as you need them:
 |---|---|
 | `format2-minimal` | Words of the person's own in a colour they pick: the smallest start. |
 | `format2-clock` | The time with optional seconds and AM/PM, and the date. |
+| `format2-adjustable-clock` | The same with a `<font>`, a weight and the date's place to choose, and the ready-made text effects, shadow and backdrop (`extend`). |
+| `format2-picture-ring` | A picture the person chooses (`<picture>`) with a ring spectrum around it. |
 | `format2-dial` | An analogue dial: marks and hands placed absolutely and turned. |
 | `format2-battery-ring` | An SVG ring filled with the charge. |
 | `format2-media` | What is playing, with play, pause and seeking. |
@@ -134,14 +138,37 @@ The full rules are in `format-2.md`; most refusals come from these.
   existing ones: what the person and themes set is kept by setting id, and where they put each panel
   by the panels' order (Revising a published component in the reference).
 
+## What goes wrong without an error
+
+`parser check` warns of each of these; the first three lose a whole `style="..."`, its other
+declarations too.
+
+- **A number without its unit.** `style="font-size: {Settings.size}"` is no length: write
+  `{Settings.size}em`, `rem` or `%` after it, `deg` for an angle, `s` for a time.
+- **A missing value in `style="..."`.** Much of the data is `nil` at times: `Battery` on a desktop,
+  `Media` while nothing plays, a `<picture>` until one is chosen. Fall back
+  (`{Battery.percent or 0}%`), or write the declaration apart, where `nil` leaves out only itself:
+  `style:width={Battery.percent .. "%"}`. `x and 0.5` is `false` while `x` is: write `x and 0.5 or 1`.
+- **A font's name without quotes.** An imported font file is named by a hash, which may begin with a
+  digit: `style:font-family={Settings.font ~= "" and ('"' .. Settings.font .. '"') or nil}`.
+- **A field there is not.** `{Time.txt}` draws nothing. Runtime data in the reference lists the fields.
+- **A `<number>` without `min`, `max` and `step`.** Its slider goes from 0 to 100 in steps of 1.
+
+Expressions are Lua's: `~=` for not equal, `and`, `or`, `not`, `..` to join words, and
+`condition and a or b` to choose.
+
 ## Design
 
 - **Sizes:** a large clock is a panel `size` of 8–14, a corner widget 2–4.
 - **Give the person settings** for what they will want to change: colour and font at least, switches
   for optional parts. Labels show in the AnimeLogon app as written; give them translations
   (Translation in the reference) or write them in your audience's language.
-- **Stay readable on any wallpaper:** a soft shadow (`filter: drop-shadow(…)` or the ready-made
-  shadow group), and a backdrop the person can turn on.
+- **Use the ready-made groups** rather than settings of your own for the same thing: in
+  `<properties>`, `<texteffects/>` (an outline and a glow round the letters), `<shadow/>`,
+  `<backdrop/>` and `<reflection/>`, and beside it `<animation/>` (how the panel comes in). Name them
+  in the panel's `extend="animation texteffects shadow backdrop"`, or they do nothing.
+- **Stay readable on any wallpaper:** a soft shadow (`<shadow opacity="0.35"/>`, or
+  `filter: drop-shadow(…)`), and a backdrop the person can turn on.
 - **Hide what has no data:** wrap a part in `{#if Media.title}` … `{/if}` rather than showing empty
   words.
 - **Fonts** must be installed for all users, or imported into AnimeLogon, to appear on the lock
@@ -156,14 +183,14 @@ later on the computer, run in the component's folder:
 alc check --json             # the installed AnimeLogon's verdict: each diagnostic's severity, file and line
 alc shot -o out.png          # runs the component, scripts and all, for 3 seconds and saves what it shows
 alc pack                     # .alc\build\<folder>.alcomp or .altheme, checked first
-alc builtin media            # a built-in component's component.alc, to start from
-alc new my-clock --template clock   # a new component from a template (alc templates lists them)
+alc builtin media --lang en  # a built-in component's component.alc to start from, its words in English alone
+alc new my-clock --template adjustable-clock   # a new component from a template (alc templates lists them)
 ```
 
 Without alc, run the parser itself. AnimeLogon 1.1 and later install it as `parser.exe` in the
 install folder (`& "C:\Program Files\AnimeLogon\parser.exe" check my-clock`; also
 `parser shot my-clock out.png`, `parser pack my-clock my-clock.alcomp`, `parser check theme-folder`,
-`parser pack theme-folder out.altheme`, `parser builtin media`). A build of AnimeLogon
+`parser pack theme-folder out.altheme`, `parser builtin media --lang en`). A build of AnimeLogon
 (`cmake --preset x64`, then `cmake --build --preset x64-release --target parser alc skin_preview`;
 the programs are in `build\x64\bin\Release\`) has a parser of its own: set `ALC_PARSER` to that
 folder's `parser.exe` for alc to use it. The build also has `skin_preview`, which draws a component
