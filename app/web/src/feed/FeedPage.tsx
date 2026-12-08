@@ -379,7 +379,7 @@ function TextModule({ module: m, value, write, disabled }: { module: FeedModule;
   };
   return (
     <>
-      <label className={cx('field', m.multiline && 'area', problem && 'bad')}>
+      <label className={cx('field', m.multiline && 'multiline', problem && 'bad')}>
         {m.multiline ? <textarea rows={3} {...props} />
           : <input type="text" {...props} onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { draft.forget(); setText(value); setProblem(null); } }} />}
       </label>

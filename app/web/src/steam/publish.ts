@@ -20,6 +20,7 @@ export interface OwnItem {
   votesUp: number;
   timeUpdated: number;
   source: string;       // the theme or component of this library it was made from, or empty
+  project: string;      // the folder of the project it was published from, or empty
 }
 
 export const VISIBILITIES = ['public', 'friends', 'unlisted', 'private'] as const;
@@ -44,6 +45,7 @@ export interface PublishForm {
   preview: Preview;
   pictures: boolean;    // the pictures chosen for the theme's components go with it
   rights: boolean;      // the author may share what is in it
+  undecided?: boolean;  // which item is not chosen yet: of a copied project, whose first one has an item
 }
 
 export const newForm = (name: string, description = ''): PublishForm => ({
@@ -86,6 +88,14 @@ export function itemFor(own: OwnItem[], kind: Kind, item: string, name: string):
   return named.length === 1 ? named[0] : undefined;
 }
 
+// How the form starts. `copied`: `item` is that of the project this one was copied from, and whether this is
+// another item or the next version of that one is the author's to say; unless it is none of the account's.
+export function startForm(own: OwnItem[], p: { kind: Kind; item: string; name: string; description: string; copied?: boolean }): PublishForm {
+  const item = itemFor(own, p.kind, p.item, p.name);
+  if (item && !p.copied) return formOf(item, p.name);
+  return item ? { ...newForm(p.name, p.description), undecided: true } : newForm(p.name, p.description);
+}
+
 // Steam's limits, in bytes of UTF-8 (app/src/workshop_item.h).
 export const MAX_TITLE = 128;
 export const MAX_TEXT = 7999;
@@ -96,6 +106,7 @@ export type Wrong = 'required' | 'too_long';
 // rights were confirmed with them, and whose rating stays unless it is rated again.
 export function wrongIn(f: PublishForm, details = false, kind: Kind = 'theme'): Partial<Record<keyof PublishForm, Wrong>> {
   const wrong: Partial<Record<keyof PublishForm, Wrong>> = {};
+  if (f.undecided) wrong.item = 'required';
   if (!f.title.trim()) wrong.title = 'required';
   else if (bytes(f.title) > MAX_TITLE) wrong.title = 'too_long';
   if (bytes(f.description) > MAX_TEXT) wrong.description = 'too_long';

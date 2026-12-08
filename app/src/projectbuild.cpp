@@ -14,6 +14,7 @@
 #include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/package.h"
+#include "animelogon/paths.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -24,6 +25,9 @@
 #include "sceneedit.h"
 #include "sceneimport.h"
 #include "scenestill.h"
+#include "scratch.h"
+#include "steam_workshop.h"
+#include "store.h"
 
 using namespace animelogon;
 using Microsoft::WRL::ComPtr;
@@ -251,6 +255,16 @@ struct Work {
 
 constexpr const wchar_t *kSceneFile = L"wallpaper.alscene";
 
+// The project's scene without what is hidden in it.
+scenedraft::State Shown(const project::Folder &folder, const project::Animation &animation) {
+    return sceneedit::Built(animation, [&](const scenegraph::Placed &placed) {
+        const auto named = animation.scene.pixels.find(placed.source);
+        int width = 0, height = 0;
+        return named != animation.scene.pixels.end() && folder.SizeOf(named->second, &width, &height) ? scenegraph::Size{(double)width, (double)height}
+                                                                                                      : scenegraph::Size{};
+    });
+}
+
 }  // namespace
 
 std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Moment &moment, Settings settings) {
@@ -275,12 +289,7 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
     if (cancel) return false;
     if (!p.moment.animation) return true;
     std::wstring why;
-    const scenedraft::State shown = sceneedit::Built(*p.moment.animation, [&](const scenegraph::Placed &placed) {
-        const auto named = p.moment.animation->scene.pixels.find(placed.source);
-        int width = 0, height = 0;
-        return named != p.moment.animation->scene.pixels.end() && p.folder->SizeOf(named->second, &width, &height) ? scenegraph::Size{(double)width, (double)height}
-                                                                                                                : scenegraph::Size{};
-    });
+    const scenedraft::State shown = Shown(*p.folder, *p.moment.animation);
     const std::vector<uint8_t> &xml = items->front().bytes;
     const std::string_view built((const char *)xml.data(), xml.size());
     theme::Theme t, project;
@@ -325,6 +334,69 @@ bool WriteTheme(const Snapshot &p, const std::wstring &path, bool pictures, cons
     ALOG(L"project: %s", why.c_str());
     *error = i18n::Tr("export.error.write", {{L"path", path}});
     return false;
+}
+
+AsScene BuiltAsScene(const project::Folder &folder, const project::Moment &moment) {
+    if (!moment.animation) return AsScene::No;
+    scenegraph::Document d;
+    theme::Theme t;
+    std::wstring why;
+    if (!scenegraph::Parse(Shown(folder, *moment.animation).document, scenegraph::Mode::Package, &d, &why) ||
+        !ProjectStore(folder.dir(), folder.info(), moment).LoadTheme(folder.info().id, &t, &why))
+        return AsScene::Other;
+    if (scenegraph::Moves(d) || scenegraph::ReadsSound(d)) return AsScene::Moves;
+    t = theme::Edited(t, OverridesOf(*moment.edits));
+    std::vector<theme::Layer> layers = LayersIn(t, t, moment);
+    std::vector<std::wstring> begins;
+    return scenestill::IsPicture(d) && Fewer(&layers, &begins) ? AsScene::No : AsScene::Other;
+}
+
+std::wstring DataIn(const std::wstring &root) { return root + L"\\ProgramData\\AnimeLogon"; }
+
+Packed Pack(const Snapshot &p, const std::wstring &dir, bool pictures, const std::atomic<bool> &cancel) {
+    Packed packed, failed;
+    failed.error = i18n::Tr("error.temp_dir");
+    const std::wstring parts = dir + L"\\parts";
+    struct Import {
+        std::wstring dir;
+        ~Import() {
+            if (!dir.empty()) secure::RemoveTree(dir);
+        }
+    } import;
+    packed.root = dir + L"\\library";
+    packed.package = dir + L"\\theme.altheme";
+    secure::RemoveTree(dir);
+    if (!CreateDirectoryW(dir.c_str(), nullptr) || !CreateDirectoryW(parts.c_str(), nullptr) || !paths::CreateDirectories(DataIn(packed.root)) ||
+        (import.dir = staging::NewImportDir()).empty())
+        return failed;
+    std::vector<package::Item> items;
+    std::wstring why;
+    failed.error.clear();
+    if (!Items(p, parts, pictures, cancel, &items, &failed.error) || cancel) return failed;
+    // No picture could be drawn of a scene one could have stood for, either.
+    if (!staging::kTakesScenes && std::any_of(items.begin(), items.end(), [](const package::Item &i) { return i.name == ToUtf8(kSceneFile); })) {
+        failed.error = i18n::Tr("project.publish.scene");
+        return failed;
+    }
+    packed.ownComponents = steam_workshop::CarriesOwnComponents(items);
+    if (!package::Write(items, packed.package, &why)) {
+        ALOG(L"project: %s", why.c_str());
+        failed.error = i18n::Tr("export.error.write", {{L"path", packed.package}});
+        return failed;
+    }
+    items.clear();
+    secure::RemoveTree(parts);
+    const staging::Result staged = staging::Package(packed.package, import.dir, cancel, {});
+    if (cancel) return failed;
+    store::PackageResult result;
+    if (!staged.ok || store::CommitPackage(scratch::PlainTarget(DataIn(packed.root)), import.dir, &result) != commit::kOk) {
+        ALOG(L"project: the theme of %s cannot be imported: %s", p.info.id.c_str(), staged.error.c_str());
+        failed.error = staged.ok || staged.error.empty() ? i18n::Tr("project.build.failed") : staged.error;
+        return failed;
+    }
+    packed.theme = result.themeId;
+    packed.ok = true;
+    return packed;
 }
 
 staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::atomic<bool> &cancel, const staging::Progress &progress) {

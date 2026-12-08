@@ -396,6 +396,8 @@ export const newProject = (from: 'picture' | 'video' | 'empty' | 'theme', theme 
 export const openProject = (folder?: string) => send('projectOpen', folder ? { folder } : {});
 export const closeProject = () => send('projectClose');
 export const buildProject = () => send('projectBuild');
+// Opens the publish dialog for it (steam/state.ts).
+export const publishProject = () => send('projectPublish');
 // Its theme, written to a file the person names: whether the pictures they chose for its components go
 // with it is asked first, as when a theme is exported.
 export function writeProject() {

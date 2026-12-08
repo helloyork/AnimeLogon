@@ -47,6 +47,7 @@
 
 #include "parts.h"
 #include "pictures.h"
+#include "scenestill.h"
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -365,10 +366,11 @@ class Stage {
 public:
     Stage(UINT width, UINT height) : width_(width), height_(height) {}
 
-    bool Open(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, std::wstring *error) {
+    // `moving`: for more than how it first comes up.
+    bool Open(const Settings &settings, const std::wstring &themeId, const ThemeStore &store, bool moving, std::wstring *error) {
         theme_ = Resolve(settings, themeId, store);
         if (theme_.themeId != themeId) return *error = Error("export.error.theme"), false;
-        if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene)
+        if (moving && theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene)
             return *error = Error("preview.error.scene"), false;
         if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Plugin)
             return *error = Error("preview.error.plugin"), false;
@@ -546,7 +548,7 @@ private:
         if (!theme_.layers.empty() && !theme_.layers.front().own.empty()) {
             // Layers by themselves: the picture is taken apart into what lies under them and each as it lies over
             // that (parts.h).
-            Parts parts, placed;
+            Parts parts;
             parts.back = std::move(image_);
             parts.whole = true;
             for (const ResolvedLayer &l : theme_.layers) {
@@ -564,16 +566,25 @@ private:
                 over.push_back(l.over);
                 parts.pieces.push_back(std::move(piece));
             }
-            there.assign(over.size(), true);
-            if (!over.empty() && PlaceParts(parts, theme_.fit, theme_.focus, theme_.brightness, theme_.blur, width_, height_, {}, &placed)) {
-                still_ = std::move(placed.back);
-                pieces_ = std::move(placed.pieces);
-            } else {
-                over.clear();
-                there.clear();
+            return InParts(parts, over);
+        }
+        if (theme_.wallpaper && !theme_.wallpaper->builtIn && theme_.wallpaper->kind == WallpaperKind::Scene) {
+            // Its own layers: the renderer draws it in as many pieces (scenestill.h).
+            std::vector<std::wstring> ids;
+            for (const ResolvedLayer &l : theme_.layers) {
+                ids.push_back(l.id);
+                over.push_back(l.over);
             }
-            steps_ = layers::Steps(theme_.components.size(), over, there);
-            return;
+            const std::wstring &scene = theme_.wallpaper->scenePath;
+            const std::atomic<bool> never{false};
+            scenestill::Still drawn;
+            std::wstring why;
+            Parts parts;
+            if (!ids.empty() && scenestill::Draw(scene.substr(0, scene.find_last_of(L'\\')), theme_.wallpaperValues, (int)imageW_, (int)imageH_, ids, never, &drawn, &why))
+                parts = PartsOf(drawn.width, drawn.height, drawn.back, drawn.pieces);
+            else if (!ids.empty()) ALOG(L"preview: the scene is drawn in one piece: %s", why.c_str());
+            if (parts.pieces.size() != over.size()) over.clear();
+            return InParts(parts, over);
         }
         for (const ResolvedLayer &l : theme_.layers) {
             files::Shape shape;
@@ -587,6 +598,18 @@ private:
             shapes_.push_back(std::move(placed));
         }
         steps_ = layers::Steps(theme_.components.size(), over, there);
+    }
+
+    // The wallpaper in parts, each piece over as many components as `over` says; none, and it stays whole.
+    void InParts(const Parts &parts, std::vector<size_t> over) {
+        Parts placed;
+        if (!over.empty() && PlaceParts(parts, theme_.fit, theme_.focus, theme_.brightness, theme_.blur, width_, height_, {}, &placed)) {
+            still_ = std::move(placed.back);
+            pieces_ = std::move(placed.pieces);
+        } else {
+            over.clear();
+        }
+        steps_ = layers::Steps(theme_.components.size(), over, std::vector<bool>(over.size(), true));
     }
 
     // A wallpaper that does not move, placed and looked as the theme says once.
@@ -983,7 +1006,7 @@ Made Cover(const Settings &settings, const std::wstring &themeId, const ThemeSto
     Stage stage(square ? kSide : kWidth, square ? kSide : kHeight);
     Picture picture;
     std::vector<uint8_t> jpeg;
-    if (!stage.Open(settings, themeId, store, &made.error)) {
+    if (!stage.Open(settings, themeId, store, false, &made.error)) {
         // said
     } else {
         stage.Settle(spectrum::Sample());
@@ -1023,7 +1046,7 @@ Made Clip(const Settings &settings, const std::wstring &themeId, const ThemeStor
     Made made;
     const MediaFoundation mf;
     auto stage = std::make_unique<Stage>(kWidth, kHeight);
-    if (!stage->Open(settings, themeId, store, &made.error)) return made;
+    if (!stage->Open(settings, themeId, store, true, &made.error)) return made;
 
     // A video's own rate, from 24 to 60 frames a second; 30 for anything else.
     UINT32 fpsNum = stage->fpsNum(), fpsDen = stage->fpsDen();
@@ -1066,7 +1089,7 @@ Made Clip(const Settings &settings, const std::wstring &themeId, const ThemeStor
             // The processor starting again from the first frame: so does everything that moves.
             stage = std::make_unique<Stage>(kWidth, kHeight);
             std::wstring why;
-            if (!stage->Open(settings, themeId, store, &why)) return false;
+            if (!stage->Open(settings, themeId, store, true, &why)) return false;
         }
         drawn = true;
         const double t = (double)index * fpsDen / fpsNum;
@@ -1137,7 +1160,7 @@ void NamesIn(const std::wstring &folder, const std::wstring &name, std::wstring 
 
 Made MakeApart(const Settings &settings, const std::wstring &themeId, const std::wstring &coverPath,
                const std::wstring &clipPath, const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-               const std::wstring &program) {
+               const std::wstring &program, const std::wstring &root) {
     Made made;
     auto fail = [&](const std::wstring &why) {
         made.error = why.empty() ? Error("preview.error.failed") : why;
@@ -1172,7 +1195,7 @@ Made MakeApart(const Settings &settings, const std::wstring &themeId, const std:
     if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) return fail(L"");
     const bool listed = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handed, sizeof(handed), nullptr, nullptr);
     std::wstring command = Quote(exe) + L" " + kChildSwitch;
-    for (const std::wstring &a : {std::wstring(i18n::Tag(i18n::Current())), log::Path(), paths::Sandbox(), settingsPath, themeId,
+    for (const std::wstring &a : {std::wstring(i18n::Tag(i18n::Current())), log::Path(), root.empty() ? paths::Sandbox() : root, settingsPath, themeId,
                                   cover, clipPath.empty() ? std::wstring() : clip, std::to_wstring((unsigned long long)(uintptr_t)stop.h)})
         command += L" " + Quote(a.empty() ? L"-" : a);
     STARTUPINFOEXW si{};

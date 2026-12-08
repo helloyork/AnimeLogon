@@ -240,14 +240,14 @@ export interface Library {
 }
 
 // The project open in the Editor (app/src/projects.h): its theme is the open one, under the project's id,
-// and is undone by the project's own steps. `built` is the theme it was last built as, `item` its Workshop
-// item, each empty for none.
+// and is undone by the project's own steps. `built` is the theme it was last built as, empty for none, and
+// `asScene` why its theme has a scene for its wallpaper, empty when it has none.
 export interface Project {
   id: string;
   name: string;
   folder: string;
   built: string;
-  item: string;
+  asScene: '' | 'moves' | 'other';
   canUndo: boolean;
   canRedo: boolean;
   scene: ProjectScene | null;  // what its picture has become once it is animated
@@ -355,7 +355,6 @@ export interface RecentProject {
   folder: string;
   name: string;
   built: string;
-  item: string;
   picture: string;
 }
 
