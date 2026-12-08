@@ -2523,14 +2523,14 @@ TEST(alcmotion_settings_tree_and_ready_made_groups) {
                 L"is a <group> of the component's own"));
     CHECK(Fails(L"<settings><animation/><animation id=\"b\"/></settings><div extend=\"animation b\">a</div>", L"names one <animation/>"));
     CHECK(Fails(L"<settings><shadow/></settings><div extend=\"shadow shadow\">a</div>", L"names shadow twice"));
-    CHECK(Fails(L"<settings><shadow/></settings><div><p extend=\"shadow\">a</p></div>", L"extend is a panel's"));
+    CHECK(Fails(L"<settings><shadow/></settings><div><p extend=\"shadow\">a</p></div>", L"is a panel's"));
     CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><div>{Settings.g.u}</div>",
                 L"the group g has no setting u"));
     CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><div>{Settings.t}</div>",
                 L"there is no setting t"));
     std::wstring many = L"<settings>";
-    for (int i = 0; i < 257; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
-    CHECK(Fails(many + L"</settings>", L"at most 256 settings"));
+    for (int i = 0; i < 321; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
+    CHECK(Fails(many + L"</settings>", L"at most 320 settings"));
 }
 
 // The options of a choice hold the settings shown while each is chosen: read as the others where

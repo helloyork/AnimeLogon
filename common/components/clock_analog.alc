@@ -77,30 +77,9 @@
         <option value="butt" label="平头"/>
       </choice>
     </group>
-    <group id="date" label="日期" toggle={Settings.content.date}>
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+    <textstyle id="date" label="日期" toggle={Settings.content.date} font={Settings.font} weight="500" size="0.36" color={Settings.color} opacity="0.72">
       <number id="gap" label="行距" detail="与表盘的距离，相对于组件大小。" default="0.4" min="-1" max="2" step="0.01" unit="em"/>
-      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
-      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
-      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
-        <option value="proportional" label="比例"/>
-        <option value="tabular" label="等宽"/>
-      </choice>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
+    </textstyle>
     <texteffects/>
     <shadow label="阴影" blur="0.03" opacity="0.45" y="0.015"/>
     <shadow id="halo" label="外围阴影" blur="0.25" opacity="0" y="0.05"/>
@@ -178,8 +157,7 @@
   </div>
   {#if Settings.content.date and (Time.date or '') ~= ''}
     <div class="row" style="--gap: {Settings.date.gap}rem">
-      <span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
-        style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{Time.date}</span>
+      <span class="text" extend="date">{Time.date}</span>
     </div>
   {/if}
 </div>
@@ -207,8 +185,6 @@
   /* Each text is an inline-block of its own style, its box from the top of its capitals to its
      baseline, as its ink is. */
   .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
-  /* Cut short with an ellipsis where it is wider than its most. */
-  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
   /* The glass face's light edge and the soft shadow under it. */
   .face.glass { border: max(1px, 0.03rem) solid color-mix(in srgb, #FFFFFF 14%, transparent); box-shadow: 0 0.55vh 2.4vh color-mix(in srgb, #000000 30%, transparent); }
 </style>
@@ -276,29 +252,8 @@
   <string key="端点">Ends</string>
   <string key="圆头">Round</string>
   <string key="平头">Flat</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
-  <string key="字重">Weight</string>
-  <string key="相对大小">Relative size</string>
-  <string key="字距">Letter spacing</string>
-  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
   <string key="行距">Line spacing</string>
   <string key="与表盘的距离，相对于组件大小。">Distance from the dial, relative to the component's size.</string>
-  <string key="基线偏移">Baseline shift</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
-  <string key="最大宽度">Maximum width</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
-  <string key="数字宽度">Figure width</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
-  <string key="比例">Proportional</string>
-  <string key="等宽">Tabular</string>
-  <string key="字形">Style</string>
-  <string key="常规">Regular</string>
-  <string key="斜体">Italic</string>
-  <string key="大小写">Case</string>
-  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
-  <string key="不转换">As written</string>
-  <string key="全部大写">Uppercase</string>
-  <string key="全部小写">Lowercase</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
 </strings>
@@ -363,29 +318,8 @@
   <string key="端点">端の形</string>
   <string key="圆头">丸い端</string>
   <string key="平头">フラット</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
-  <string key="字重">太さ</string>
-  <string key="相对大小">相対サイズ</string>
-  <string key="字距">文字間隔</string>
-  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
   <string key="行距">行間</string>
   <string key="与表盘的距离，相对于组件大小。">文字盤との距離です。コンポーネントのサイズを基準とします。</string>
-  <string key="基线偏移">ベースライン シフト</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
-  <string key="最大宽度">最大幅</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
-  <string key="数字宽度">数字の幅</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
-  <string key="比例">プロポーショナル</string>
-  <string key="等宽">等幅</string>
-  <string key="字形">スタイル</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜体</string>
-  <string key="大小写">大文字/小文字</string>
-  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
-  <string key="不转换">変換しない</string>
-  <string key="全部大写">すべて大文字</string>
-  <string key="全部小写">すべて小文字</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
 </strings>
@@ -450,29 +384,8 @@
   <string key="端点">端點</string>
   <string key="圆头">圓頭</string>
   <string key="平头">平頭</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
-  <string key="字重">粗細</string>
-  <string key="相对大小">相對大小</string>
-  <string key="字距">字元間距</string>
-  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
   <string key="行距">行距</string>
   <string key="与表盘的距离，相对于组件大小。">與錶盤的距離，相對於元件大小。</string>
-  <string key="基线偏移">基線位移</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
-  <string key="最大宽度">最大寬度</string>
-  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
-  <string key="数字宽度">數字寬度</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
-  <string key="比例">比例</string>
-  <string key="等宽">等寬</string>
-  <string key="字形">字型樣式</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜體</string>
-  <string key="大小写">大小寫</string>
-  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
-  <string key="不转换">不轉換</string>
-  <string key="全部大写">全部大寫</string>
-  <string key="全部小写">全部小寫</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
 </strings>

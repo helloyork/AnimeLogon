@@ -405,7 +405,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `resize` | `scale` `none` `free` | `scale` | How the person may resize the panel in the theme editor; see [Where the person puts it](#markup-placement). |
 | `width`, `height` | em | — | With `resize="free"`, the box the person resizes. |
 | `label` | 1 to 40 characters | — | The panel's name in the theme editor. Words, never an expression. |
-| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (shadow, reflection, backdrop, entrance, text effects); see [Settings](#settings-extend). |
+| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (text style, text effects, background plate, shadow, reflection, entrance); see [Settings](#settings-extend). |
 
 A panel is placed by its anchor, margin and offsets, which the person can change. So a panel takes no CSS that would move it: `position: absolute`, the offsets such as `top` and `left`, and `margin`. `position: relative` does not move it and may be written: it makes the panel the box its absolutely positioned elements are placed in.
 
@@ -481,7 +481,7 @@ The properties and values AnimeLogon takes, and what it does not, are in the [CS
 
 ### Words
 
-The font, size, weight, colour, letter spacing and the rest of the words are CSS.
+The font, size, weight, colour, letter spacing and the rest of the words are CSS. For the person to adjust a text, declare the ready-made `<textstyle>` and name it in the element's `extend`, with none of that CSS to write; see [Settings](#settings-textstyle).
 
 ```css
 .time { font-family: "Segoe UI Variable Display"; font-size: 2em; font-weight: 600; letter-spacing: -0.02em; }
@@ -491,8 +491,8 @@ The font, size, weight, colour, letter spacing and the rest of the words are CSS
 - **Icons.** `font-family: "Segoe Fluent Icons"` (Segoe MDL2 Assets on Windows 10), written as a character reference such as `&#xE95F;`, or as `"\u{E95F}"` in an expression.
 - **Line height.** A line's box is as tall as in a browser. For words whose box runs from the top of their capitals to their baseline, close to the letters, write `text-box: trim-both cap alphabetic`.
 - **Cutting short.** With `overflow: hidden`, `white-space: nowrap` and `text-overflow: ellipsis`, words wider than their box end in an ellipsis; `line-clamp: 3` shows three lines at most. `text-overflow: -al-marquee` scrolls them round in their box; see [Motion](#motion-marquee).
-- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow. For the person to set both, declare the ready-made `<texteffects/>`; see [Settings](#settings-ready-made).
-- **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md).
+- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow. For the person to set both, declare the ready-made `<texteffects/>`; see [Settings](#settings-texteffects).
+- **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md). `<texteffects/>` offers a gradient too, for the person to turn on and adjust.
 
 <a id="markup-shadow-backdrop"></a>
 
@@ -507,7 +507,7 @@ Shadows and backdrops are CSS:
 | A plate with round corners | `background`, `border-radius` and `padding`. |
 | A soft glow | A `::before` placed behind what the panel holds, its background a `radial-gradient()`. |
 
-For the person to adjust a shadow or a backdrop under Properties, declare the ready-made `<shadow/>` or `<backdrop/>` group in `<settings>` and name it in the panel's `extend`; see [Settings](#settings-ready-made).
+For the person to adjust a shadow or a backdrop under Properties, declare the ready-made `<shadow/>` or `<backdrop/>` group in `<settings>` and name it in the panel's `extend`; see [Settings](#settings-backdrop). Acrylic, a gradient, a picture as the plate and an edge that glows are all in `<backdrop/>`, with nothing to write yourself.
 
 <a id="markup-layout"></a>
 
@@ -1441,9 +1441,9 @@ Every setting has:
 
 **Groups.** `<group id="…" label="…">` holds settings. `toggle={Settings…}` names the switch the group's row (or card) carries, which usually also decides in the markup whether that part is drawn.
 
-**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention ready-made shadows, reflections and backdrops go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
+**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention the ready-made groups other than `<animation/>` go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
 
-At most 256 settings (those in groups and ready-made groups included) and 32 groups.
+At most 320 settings (those in groups and ready-made groups included; 256 in AnimeLogon 1.2 and earlier) and 32 groups.
 
 **Settings and data.** A setting belongs to one placement in one theme. What should be the same whichever theme or screen the component is placed in, such as a list of tasks or a home town, belongs on the Component data page instead; see [Data](#data). One `id` is never both a setting and a Feed module.
 
@@ -1506,27 +1506,169 @@ A place's value is a table:
 
 ### Ready-made groups
 
-A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them: a panel that names it in `extend` is drawn with its values.
+A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them: an element that names it in `extend` is drawn with its values, without any CSS for them. AnimeLogon names its settings on the page, in the person's own language.
 
-Each is written as an empty element whose attributes are its settings' defaults, written out or following another setting (`color={Settings.color}`). Its `id` is its tag unless it gives another, and its `label` the page's own name for it unless it gives one. Its values are read as any group's: `Settings.shadow.opacity`, `Settings.backdrop.padding_x`.
+Here is a whole component. The time and the date each have a page of text settings, the date can be turned off, and the background, the shadow and a gradient can be adjusted under Properties:
 
-| Element | Its settings, with their defaults | On a panel that names it |
+```svelte
+<meta format="2" name="Time and date" category="time"/>
+
+<settings>
+  <font id="font" label="Font"/>
+  <color id="color" label="Color" default="#FFFFFF"/>
+  <properties>
+    <textstyle id="time" label="Time" font={Settings.font} color={Settings.color} weight="600" figures="tabular"/>
+    <textstyle id="date" label="Date" show="true" font={Settings.font} color={Settings.color} size="0.36" opacity="0.8"/>
+    <texteffects/>
+    <backdrop/>
+    <shadow blur="0.08" opacity="0.3" y="0.02"/>
+  </properties>
+</settings>
+
+<div anchor="top" size="10" extend="texteffects backdrop shadow">
+  <p extend="time">{Time.text}</p>
+  <p extend="date">{Time.date}</p>
+</div>
+```
+
+The attributes of a ready-made group are its settings' defaults, written out or following another setting (`color={Settings.color}`). Its `id` is its tag unless it gives another, and its `label` the page's own name for it unless it gives one; only `<textstyle>` must give both. Its values are read as any group's, with `_` in an expression where the attribute has `-`: `Settings.shadow.opacity`, `Settings.backdrop.padding_x`.
+
+| Element | Its settings, with their defaults | On an element that names it |
 |---|---|---|
+| `<textstyle>` | see [Text styles](#settings-textstyle) | The font, size, color and the rest of one text. |
 | `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. |
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
-| `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A glow behind what the panel holds, or a plate round it; `blur` frosts what is under a plate. |
-| `<texteffects/>` | `outline` (0 to 0.5 em; 0), `outline-color` (`#000000`), `outline-opacity` (1), `glow` (0 to 1 em; 0), `glow-color` (`#FFFFFF`), `glow-opacity` (0.8) | An outline and a glow round the letters of all the panel's words, both off at 0. Words whose own CSS sets `-webkit-text-stroke` or `text-shadow` keep theirs. |
+| `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
+| `<texteffects/>` | see [Text effects](#settings-texteffects) | An outline, a glow and a gradient for all the words in it. |
 
-Offer `<texteffects/>` in any component with words: `<texteffects/>` in `<properties>` and `texteffects` in the panel's `extend` are all it takes.
+**The component's own CSS wins.** What a ready-made group gives is below the style sheet and the element's `style`. For an element that differs from its text style in one thing, write that one thing: `<p extend="date" style="font-weight: 700">`.
 
-A component may also write a group of its own instead and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`; in place of `<backdrop/>`, a plate's CSS written with the settings' values; see [Markup and styles](#markup-shadow-backdrop).
+**The version they need.** AnimeLogon 1.2 and earlier do not import a component, or a theme package with one, that uses any of these: `<textstyle>`; the newer attributes of `<backdrop>`, such as `fill`, `outline`, `drop`, `toggle` and `without`, or settings written in it; `gradient` and its attributes on `<texteffects>`; `extend` on an element other than a panel; `extend:<id>`; more than 256 settings. A component that writes `<backdrop/>` and `<texteffects/>` with the attributes they had before works there as ever, without the newer settings.
+
+**Without ready-made groups.** A component may also write a group of its own and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`.
+
+<a id="settings-textstyle"></a>
+
+### Text styles
+
+`<textstyle id="…" label="…">` holds all the settings for how one text looks. Write one for each text of the component that is to be adjusted on its own, each with an `id` and a `label`; several elements may name the same one.
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `font` | a font family | the component's default font | The font. |
+| `weight` | 100 to 900 | `400` | The font's weight. |
+| `size` | 0.05 to 2 | `1` | The font size, relative to the panel's. |
+| `color` | a color | `#FFFFFF` | The color. |
+| `opacity` | 0 to 1 | `1` | The opacity. |
+| `tracking` | -0.2 to 0.5 | `0` | The space between letters, relative to this text's font size. |
+| `rise` | -0.5 to 0.5 | `0` | How far it is raised in its line, or lowered when negative, relative to the panel's font size. |
+| `max` | 0 to 30 | `0` | The most it may be wide, relative to the panel's font size. Longer text stays on one line and is cut short with an ellipsis; 0 is no limit. |
+| `figures` | `proportional` `tabular` | `proportional` | The width of digits; with `tabular` it stays the same as a number changes. |
+| `style` | `normal` `italic` | `normal` | Upright or italic. |
+| `case` | `none` `upper` `lower` | `none` | Capitals or small letters, for Latin letters. |
+
+A few more say what the page offers:
+
+| Attribute | Description |
+|---|---|
+| `show="true"` or `show="false"` | Gives the text a switch, Show, and says whether it is on to begin with. While it is off, the elements that name the style are not there, as if written in an `{#if}`. Read as `Settings.<id>.show`. |
+| `toggle={Settings…}` | Shows a switch there is already on the text's row. Whether the text is shown is still for the markup to say. Not together with `show`. |
+| `without="max case"` | Settings not offered, apart by spaces. They are not on the page and have no key. One whose attribute is written keeps that value, which may follow another setting; for one whose attribute is not, the element keeps what its own CSS gives. |
+
+**Declaring a setting again.** A setting written in the `<textstyle>` with the name of one of these attributes takes the place of the ready-made one, to change its range, its name or its options. It must be of the same kind.
+
+**Settings of your own.** Any other setting written in the `<textstyle>` comes after the ready-made ones, for the component's own use.
+
+```svelte
+<settings>
+  <properties>
+    <textstyle id="quote" label="Quote" weight="300" without="rise case">
+      <number id="size" label="Relative size" default="3" min="0.2" max="8" step="0.1" unit="times"/>
+      <number id="gap" label="Space above" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+    </textstyle>
+  </properties>
+</settings>
+
+<div anchor="center" size="4">
+  <p extend="quote" style="margin-top: {Settings.quote.gap}rem">…</p>
+</div>
+```
+
+<a id="settings-texteffects"></a>
+
+### Text effects
+
+`<texteffects/>` applies to all the words in the element that names it. As a rule the panel names it, and any component with words can offer it.
+
+| Attribute | Default | Description |
+|---|---|---|
+| `outline`, `outline-color`, `outline-opacity` | `0`, `#000000`, `1` | The outline's width (0 to 0.5 em), color and opacity. |
+| `glow`, `glow-color`, `glow-opacity` | `0`, `#FFFFFF`, `0.8` | How far the glow reaches (0 to 1 em), its color and opacity. |
+| `gradient` | `false` | Whether a gradient takes the place of the text's color. |
+| `gradient-colors`, `gradient-angle` | `#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%`, `90` | The gradient's stops and angle; 0 degrees runs from bottom to top, 90 from left to right. |
+| `gradient-span` | `text` | `text`: each text has a gradient of its own; `panel`: all the words in the element that names `<texteffects/>` share one. |
+
+- A text is an element that names a `<textstyle>`; without one, the block the words are written in.
+- Words whose own CSS sets `-webkit-text-stroke` or `text-shadow` keep their own outline or glow.
+- The gradient takes the place of the text's color. An element that names a `<textstyle>` and whose own CSS sets `color` as well keeps that color, such as an "overdue" in the accent color; so does a part of a text that is given a `color` of its own. The `currentColor` that graphics and borders use is not affected.
+
+<a id="settings-backdrop"></a>
+
+### Background plate
+
+`<backdrop/>` draws a glow or a plate behind the element that names it. Its opacity is 0 by default, so a component that writes `<backdrop/>` shows no background until the person turns it up.
+
+| Attribute | Values | Default | Description |
+|---|---|---|---|
+| `opacity` | 0 to 1 | `0` | The opacity of all of it. |
+| `shape` | `glow` `plate` | `glow` | A glow that fades out all round, or a plate with round corners. All that follows but `color` is for a plate. |
+| `fill` | see below | `color` | How the plate is filled. |
+| `color` | a color | `#000000` | The base color, and the glow's. |
+| `radius` | 0 to 2 | `0.35` | Its corners (em). |
+| `padding-x`, `padding-y` | 0 to 3 | `0.6`, `0.4` | From the content to the plate's edge (em). The plate takes no room and moves nothing. |
+| `blur` | 0 to 2 | `0` | Blurs what is under the plate (em). |
+| `saturation` | 1 to 3 | `1.6` | How vivid what is blurred is, with the three fills that are glass. |
+| `outline` | 0 to 1 | `0` | How strong the line round the plate's edge is. |
+| `outline-color`, `outline-width` | a color, 0.005 to 0.3 | `#FFFFFF`, `0.0625` | That line's color and thickness (em). |
+| `outline-glow` | 0 to 2 | `0` | How far that line glows outward (em). |
+| `drop` | 0 to 1 | `0` | How dark the shadow under the plate is. |
+
+| `fill` | The plate | Settings shown while it is chosen |
+|---|---|---|
+| `acrylic` | What is under it, blurred, with the base color over it | `tint`: how strong the base color is, `0.4` by default |
+| `clear` | Glass that is almost transparent | |
+| `light` | Milky glass | `ink`: the color of dark text on it, `#16181D` by default; see `recolors` below |
+| `color` | The base color | |
+| `gradient` | A gradient | `colors`, `angle`: its stops and its angle, `135` degrees by default |
+| `picture` | A picture the person chooses | `picture`: the picture; `picture-blur`, `picture-dim`: its blur (em) and brightness, `0` and `1` by default. The base color until one is chosen |
+
+`acrylic`, `clear` and `light` need a `blur`: `<backdrop opacity="1" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.14" drop="0.3"/>` is the card of the built-in components.
+
+`toggle`, `without`, declaring a setting again and settings of your own work as in a [text style](#settings-textstyle), except that there is no background while the switch `toggle` names is off. A `fill` declared again can leave out fills and add options of its own; an option AnimeLogon does not know is drawn as `color`, and the component puts its own content on the plate (`position: absolute; z-index: -1`).
+
+These are the author's alone and are not on the page:
+
+| Attribute | Description |
+|---|---|
+| `recolors={Settings.color}` | Gives the text the `ink` color while the plate is light; see below. |
+| `glow-reach="0.4 0.3 1.5"` | How far a glow goes past the content: a share of its height, a share of its width, and em on top. |
+| `sheen="0.07"` | How strong the light on the top of the plate is, 0 to 1. By default it depends on the fill; `color`, `gradient` and `picture` have none. |
+
+**Text on a light plate.** White text cannot be read on a light plate. With `recolors={Settings.color}`, `Settings.color` reads as the `ink` color whenever the plate is on and its fill is `light`; the markup, the styles and the text styles that follow it need nothing more.
+
+**Every other color setting with the same value as `Settings.color` changes with it**, whether it follows `Settings.color` or happens to be set to the same color. So a date and a progress bar that follow the component's color turn dark together, and what is set to another color stays as it is. The colors of the ready-made shadow, reflection, text effects and background plate are not affected. For a text that must always keep its own color, write the color in its style instead of taking it from a setting: `<p extend="title" style="color: #FFFFFF">`.
 
 <a id="settings-extend"></a>
 
 ### extend
 
-`extend` is written on a panel (a `<div>` at the top): the ids of ready-made groups, apart by spaces, each once, at most 8.
+`extend` lists the ids of the ready-made groups an element is drawn with, apart by spaces, each once, at most 8.
+
+| Written on | May name |
+|---|---|
+| A panel (a `<div>` at the top) | Every ready-made group |
+| `<div>`, `<p>`, `<span>`, `<b>`, `<strong>`, `<i>`, `<em>`, `<s>`, `<small>`, `<button>` in a panel | `<textstyle>`, `<texteffects/>`, `<backdrop/>` |
 
 ```svelte
 <settings>
@@ -1539,10 +1681,14 @@ A component may also write a group of its own instead and put its values into th
 <div anchor="bottom" size="8" extend="near far">…</div>
 ```
 
+`extend:<id>={condition}` names a group only while the condition holds: `<p extend="task" extend:late={task.overdue}>`.
+
 - It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
+- `extend="…"` names at most one `<textstyle>`. With `extend:<id>={condition}` an element can name others, which go over the ones before while their conditions hold; what such a style does not say (left out with `without`, and no attribute written) stays as the ones before have it.
+- An inline element (such as a `<span>`) that names a background plate, or a text style with a most width, is laid out as an `inline-block`.
 - Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
 - A panel comes in one way: it names at most one `<animation/>`.
-- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no panel names is drawn with by none, and `parser` notes it.
+- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no element names is drawn with by none, and `parser` notes it.
 
 <a id="settings-reflection"></a>
 
@@ -3175,7 +3321,7 @@ parser template clock my-clock                # the clock template, written into
 |---|---|
 | `minimal` | Words of the person's own in a colour they pick: the smallest start. |
 | `clock` | The time and date in a corner, with settings for the seconds, the colour and the corner. |
-| `adjustable-clock` | The time and date with a font, a weight and the date's place to choose, and the ready-made text effects, shadow and backdrop. |
+| `adjustable-clock` | The time and date, each with a text style of its own, and text effects, a shadow and a background plate: the ready-made groups. |
 | `picture-ring` | A picture the person chooses, with the sound that plays as bars around it. |
 | `todo` | Tasks filled in on the Component data page and ticked on the lock screen, with a background script. |
 | `weather` | The temperature from a public weather service, with a `<fetch>` and no script. |

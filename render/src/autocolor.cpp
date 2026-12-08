@@ -68,8 +68,8 @@ std::wstring Shade(const Region &r, float lightness, float most) {
 // --- what the component has --------------------------------------------------------------------
 
 // What of a format 2 panel autocolor may set: the ready-made shadows its extend names, in that
-// order, after the shadows its markup writes, and the ready-made backdrop it names, by the id each
-// group's settings are kept under (alc.h).
+// order, after the shadows its markup writes, and the ready-made backdrop it names where its opacity is
+// the person's to set, by the id each group's settings are kept under (alc.h).
 struct ReadyMade {
     std::vector<std::wstring> shadows;
     std::wstring backdrop;
@@ -84,7 +84,7 @@ ReadyMade ReadyMadeOf(const alc::Component &c, int part) {
     for (std::wstring id; words >> id;) {
         const alc::Group *g = c.FindGroup(id);
         if (g && g->preset == alc::Preset::Shadow) out.shadows.push_back(id);
-        else if (g && g->preset == alc::Preset::Backdrop) out.backdrop = id;
+        else if (g && g->preset == alc::Preset::Backdrop && c.FindSetting(id + L".opacity")) out.backdrop = id;
     }
     return out;
 }

@@ -139,7 +139,7 @@ std::vector<Declared> Declarations(const Element &root, const ImportedRoot &impo
 
 // Where a name the component declares is read: each place an expression or a script writes its path
 // ("Settings.date.color", "Feed.city", "Store.items", with anything after it), and, with `extend`, each
-// panel's extend="..." that names it (a ready-made group at the top of the settings). Each extent is the
+// element's extend="..." or extend:id={...} that names it (a ready-made group). Each extent is the
 // part of the path the declaration names: "color" in Settings.date.color, "date" for the group date.
 // In an .alc file only the code is read: what is in {braces} in the markup and in attributes, and the
 // scripts; Lua's strings and comments are passed over.

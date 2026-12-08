@@ -1207,9 +1207,10 @@ std::vector<Property> Make() {
             Color c;
             if (!v.ColorValue(&c, &current) || !v.End()) return false;
             s.color = current && v.context().parent ? v.context().parent->color : current ? InitialStyle().color : c;
+            s.inked = false;
             return true;
         },
-        Copy<Color, &Style::color>);
+        [](Style &s, const Style &from) { s.color = from.color, s.inked = from.inked; });
     add(L"font-family", true, false, [](Style &s, Values &v) { return FontFamily(v, &s.fontFamily) && v.End(); }, Copy<std::vector<std::wstring>, &Style::fontFamily>);
     add(L"font-size", true, true, [](Style &s, Values &v) { return FontSize(v, &s.fontSize) && v.End(); }, Copy<L, &Style::fontSize>);
     add(L"font-weight", true, true, [](Style &s, Values &v) { return FontWeight(v, &s.fontWeight) && v.End(); }, Copy<int, &Style::fontWeight>);
