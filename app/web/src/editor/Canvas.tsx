@@ -992,7 +992,7 @@ export function Canvas() {
   const wallpaper = t.wallpaper;
   // A plugin's program draws its frames as a scene's renderer does (its settings come as a scene's), and
   // so does a web wallpaper's page in web.exe.
-  const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene;
+  const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene || pv.animated && { static: false };
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
   const lockShown = !signIn;  // what only the lock screen has: the components, the wallpaper's own picture
   const m = screenOf(t.id);
