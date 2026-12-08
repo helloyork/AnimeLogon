@@ -1,10 +1,10 @@
 // The publish dialog's form (src/steam/publish.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formOf, newForm, ratingOf, wrongIn } from '../src/steam/publish.ts';
+import { formOf, itemFor, newForm, ratingOf, wrongIn } from '../src/steam/publish.ts';
 
 const item = (patch = {}) => ({
-  id: '700', title: 'Night', description: 'Rain.', visibility: 'unlisted', rating: 'Everyone',
+  id: '700', kind: 'theme', title: 'Night', description: 'Rain.', visibility: 'unlisted', rating: 'Everyone',
   tags: ['Theme', 'Video', 'Landscape', '4K', 'Everyone'], descriptors: [], preview: 'https://example.invalid/p.jpg', ...patch,
 });
 
@@ -26,6 +26,23 @@ test('an update keeps the preview the item has, if it has one', () => {
   assert.equal(formOf(item(), 'Theme').preview, 'kept');
   assert.equal(formOf(item({ preview: '' }), 'Theme').preview, 'drawn');
   assert.equal(newForm('Theme').preview, 'drawn');
+});
+
+test('changing only the details keeps the rating unless it is rated again', () => {
+  const f = formOf(item({ rating: 'Questionable' }), 'Theme');
+  assert.deepEqual(wrongIn(f, true), {});
+  assert.deepEqual(wrongIn({ ...f, rerate: true }, true), { sexual: 'required', violence: 'required' });
+  assert.deepEqual(wrongIn({ ...f, rerate: true, sexual: 'none', violence: 'mild' }, true), {});
+});
+
+test('a component has no genre, and its new version goes to the item with its name', () => {
+  assert.deepEqual(wrongIn({ ...newForm('Dial', 'A dial.'), sexual: 'none', violence: 'none', rights: true }, false, 'component'), {});
+  const own = [item({ id: '1', kind: 'component', title: 'Dial' }), item({ id: '2', title: 'Dial' }), item({ id: '3', kind: 'component', title: 'Ring' })];
+  assert.equal(itemFor(own, 'component', '', 'Dial').id, '1');
+  assert.equal(itemFor(own, 'component', '3', 'Dial').id, '3');
+  assert.equal(itemFor(own, 'component', '2', 'Other'), undefined);
+  assert.equal(itemFor(own, 'theme', '', 'Dial'), undefined);
+  assert.equal(itemFor([...own, item({ id: '4', kind: 'component', title: 'Dial' })], 'component', '', 'Dial'), undefined);
 });
 
 test('only the answers Steam keeps are read back from a rating', () => {

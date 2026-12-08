@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/package.h"
@@ -25,6 +27,7 @@
 #include "format1_builtins.h"
 #include "json.h"
 #include "scratch.h"
+#include "staging.h"
 #include "steam_workshop.h"
 #include "workshop_publish.h"
 
@@ -34,7 +37,7 @@ namespace wp = app::workshop_publish;
 
 namespace {
 
-const std::wstring kTheme = L"7b7b7b7b7b7b7b7b", kImage = L"2222222222222222", kOwn = L"3333333333333333", kSong = std::wstring(64, L'a');
+const std::wstring kTheme = L"7b7b7b7b7b7b7b7b", kImage = L"2222222222222222", kOwn = L"3333333333333333", kDial = L"4444444444444444", kSong = std::wstring(64, L'a');
 
 // A theme on a picture, with a clock of its own.
 class Store : public ThemeStore {
@@ -43,6 +46,7 @@ public:
     WallpaperInfo wallpaper;
     skin::Skin clock;
     bool song = false;
+    std::wstring dial;  // the folder of a format 2 component, kDial
 
     explicit Store(const std::wstring &dir) {
         theme.name = L"夜樱";
@@ -68,6 +72,15 @@ public:
         return id == kImage;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *) const override {
+        if (id == kDial && !dial.empty()) {
+            auto parsed = std::make_shared<alc::Component>();
+            std::vector<uint8_t> bytes;
+            CHECK(secure::ReadFileBytes(dial + L"\\component.alc", &bytes, alc::kMaxBytes));
+            CHECK(alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), nullptr));
+            s->format2 = parsed;
+            s->folder = dial;
+            return true;
+        }
         if (id != kOwn) return false;
         *s = clock;
         return true;
@@ -104,6 +117,25 @@ std::wstring With(const std::wstring &from, const std::wstring &to) {
 bool Has(const std::vector<std::wstring> &list, const wchar_t *what) { return std::find(list.begin(), list.end(), what) != list.end(); }
 
 }  // namespace
+
+TEST(AnItemsDetailsChangeWithoutItsFiles) {
+    auto parse = [](const wchar_t *more, wp::Form *f) {
+        json::Value v;
+        CHECK(json::Parse(std::wstring(LR"({"item":"700","title":" Night ","description":"a\r\nb","visibility":"private","genre":"Anime")") + more + L"}", &v));
+        return wp::ParseDetails(v, f);
+    };
+    wp::Form f;
+    // Nothing is said about rights or the two questions: the item keeps its rating.
+    CHECK(parse(LR"(,"preview":"kept")", &f) && f.item == L"700" && f.title == L"Night" && f.description == L"a\nb" && !f.rated);
+    const std::vector<std::wstring> tags = {L"Theme", L"Video", L"Landscape", L"4K", L"Questionable"};
+    CHECK(wp::Retagged(tags, f) == (std::vector<std::wstring>{L"Theme", L"Video", L"4K", L"Questionable", L"Anime"}));
+    // Rated again, both are answered.
+    CHECK(parse(LR"(,"preview":"own","rerate":true,"sexual":"none","violence":"severe")", &f) && f.rated);
+    CHECK(wp::Retagged(tags, f) == (std::vector<std::wstring>{L"Theme", L"Video", L"4K", L"Anime", L"Mature"}));
+    CHECK(!parse(LR"(,"preview":"own","rerate":true,"sexual":"none")", &f));
+    // Its preview cannot be drawn without its theme, and it is an item that exists.
+    CHECK(!parse(LR"(,"preview":"drawn")", &f) && !parse(LR"(,"preview":"kept","item":"")", &f));
+}
 
 TEST(PublishTakesOnlyWhatTheWorkshopTakes) {
     wp::Form f;
@@ -203,6 +235,49 @@ TEST(WhatIsUploadedIsAnItemTheLibraryReads) {
         const wp::Made made = wp::MakeFolder(kTheme, form, Settings(), store, dir.path + L"\\none.jpg", work.path, go);
         CHECK(!made.ok && !made.error.empty());
     }
+}
+
+TEST(AComponentIsUploadedAsItsOwnPackage) {
+    Dir dir, work;
+    Store store(dir.path);
+    const std::string source = "<meta format=\"2\" name=\"Dial\" category=\"time\"/>\n<div><span>12</span></div>\n";
+    CHECK(scratch::WriteFileBytes(dir.path + L"\\component.alc", source.data(), source.size()));
+    store.dial = dir.path;
+    const std::wstring cover = dir.path + L"\\cover.jpg";
+    CHECK(scratch::WriteFileBytes(cover, "jpeg", 4));
+    // It has no genre, whatever the page says.
+    wp::Form form;
+    CHECK(!wp::ParseForm(Page(With(L"Landscape", L"")), &form) && wp::ParseForm(Page(With(L"Landscape", L"")), &form, sw::Kind::Component));
+    CHECK(wp::ParseForm(Page(kAnswers), &form, sw::Kind::Component) && form.genre.empty() && form.kind == sw::Kind::Component);
+    const wp::Made made = wp::MakeComponentFolder(kDial, form, store, cover, work.path);
+    CHECK(made.ok);
+    const sw::Folder folder = sw::Inspect(made.folder);
+    CHECK(folder.contents == sw::Contents::Ok && folder.item.kind == sw::Kind::Component && folder.item.preview == L"preview.jpg");
+    CHECK(folder.item.tags == (std::vector<std::wstring>{L"Component", L"Time and date", L"Questionable"}));
+    // What is uploaded is what the importer takes.
+    const std::wstring staged = staging::NewImportDir();
+    CHECK(!staged.empty() && staging::Component(folder.package, staged).ok);
+    secure::RemoveTree(staged);
+    // Its details change without a genre, and its category stays.
+    form.rated = false;
+    CHECK(wp::Retagged(folder.item.tags, form) == folder.item.tags);
+    // One in the old format has no package of its own.
+    Dir other;
+    CHECK(!wp::MakeComponentFolder(kOwn, form, store, cover, other.path).ok);
+}
+
+TEST(OnlyAComponentOfOnesOwnIsPublished) {
+    sw::Records r;
+    r.installed[L"800"] = {kDial, L"Theirs", 1, 1, sw::Kind::Component};
+    r.installed[L"801"] = {kOwn, L"Mine, back from the Workshop", 1, 1, sw::Kind::Component};
+    r.published[L"801"] = {kOwn, 5, sw::Kind::Component};
+    const auto refusal = [&r](const std::wstring &id, bool builtIn, bool plugin, bool brought, bool format2) {
+        return sw::RefusalFor(sw::ComponentSource{id, builtIn, plugin, brought, format2}, r);
+    };
+    CHECK(refusal(kImage, false, false, false, true) == sw::Refusal::None && refusal(kOwn, false, false, false, true) == sw::Refusal::None);
+    CHECK(refusal(kDial, false, false, false, true) == sw::Refusal::Subscribed);
+    CHECK(refusal(L"clock", true, false, false, true) == sw::Refusal::BuiltIn && refusal(kImage, false, true, true, true) == sw::Refusal::Plugin);
+    CHECK(refusal(kImage, false, false, true, true) == sw::Refusal::Brought && refusal(kImage, false, false, false, false) == sw::Refusal::OldFormat);
 }
 
 TEST(AThemeRewrittenUnderANewIdKeepsItsItems) {

@@ -249,6 +249,8 @@ public:
     // The theme an imported component came with: the first installed theme whose theme.xml names it,
     // unless the person installed it on their own. Empty for a built-in one and for one on its own.
     std::wstring BroughtBy(const std::wstring &component) const;
+    // Whether an installed plugin brought it to the library, or the theme it came with is a plugin's.
+    bool CameWithPlugin(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
     // Draws the open theme's instances in the order `ids` gives, the one at the bottom first (settings.h

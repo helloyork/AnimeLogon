@@ -216,13 +216,13 @@ Folder Inspect(const std::wstring &dir) {
     return f;
 }
 
-const char *ProblemKey(Contents contents) {
+const char *ProblemKey(Contents contents, Kind kind) {
     switch (contents) {
     case Contents::Missing: return "steam.problem.missing";
     case Contents::Undescribed: return "steam.problem.undescribed";
     case Contents::Newer: return "steam.problem.newer";
-    case Contents::None: return "steam.problem.none";
-    case Contents::NotPlain: return "steam.problem.not_plain";
+    case Contents::None: return kind == Kind::Component ? "steam.problem.none_component" : "steam.problem.none";
+    case Contents::NotPlain: return kind == Kind::Component ? "steam.problem.not_plain_component" : "steam.problem.not_plain";
     default: return "";
     }
 }
@@ -448,14 +448,28 @@ bool CarriesOwnComponents(const std::vector<package::Item> &items) {
     return std::any_of(items.begin(), items.end(), [](const package::Item &i) { return i.name.rfind("components/", 0) == 0; });
 }
 
+// Whether `id` was installed from someone's item. One's own, installed back from the Workshop, is still
+// one's own.
+static bool FromSomeone(Kind kind, const std::wstring &id, const Records &records) {
+    return std::any_of(records.installed.begin(), records.installed.end(),
+                       [&](const auto &r) { return r.second.kind == kind && r.second.id == id && !records.published.count(r.first); });
+}
+
 Refusal RefusalFor(const ThemeSource &theme, const Records &records) {
     if (theme.builtIn) return Refusal::BuiltIn;
     if (theme.plugin) return Refusal::Plugin;
     if (theme.scene && !staging::kTakesScenes) return Refusal::Scene;
-    // One's own item, installed back from the Workshop, is still one's own.
-    for (const auto &[item, r] : records.installed)
-        if (r.kind == Kind::Theme && r.id == theme.id && !records.published.count(item)) return Refusal::Subscribed;
+    if (FromSomeone(Kind::Theme, theme.id, records)) return Refusal::Subscribed;
     if (!theme.workshop.empty()) return Refusal::Credited;
+    return Refusal::None;
+}
+
+Refusal RefusalFor(const ComponentSource &component, const Records &records) {
+    if (component.builtIn) return Refusal::BuiltIn;
+    if (component.plugin) return Refusal::Plugin;
+    if (FromSomeone(Kind::Component, component.id, records)) return Refusal::Subscribed;
+    if (component.brought) return Refusal::Brought;
+    if (!component.format2) return Refusal::OldFormat;
     return Refusal::None;
 }
 

@@ -5,10 +5,11 @@
 // itself, apart from store.ts, and is read with useSteam.
 import { useSyncExternalStore } from 'react';
 import { listen, send } from '../native';
-import { openDialog, toast } from '../store';
-import { t } from '../i18n';
-import type { OwnItem, PublishForm } from './publish';
+import { openDialog, setTab, toast } from '../store';
+import { list, t, tn } from '../i18n';
+import type { Kind, OwnItem, PublishForm } from './publish';
 import { TAGS } from './tags';
+import { withRating } from './wall';
 
 // What Steam is, as the helper last said: ok, not_running, missing_dll, no_appid, init_failed, or
 // the helper's own helper_failed (it could not be started) and helper_exited.
@@ -49,11 +50,13 @@ export type ShelfState = 'downloading' | 'notDownloaded' | 'unreadable' | 'notIn
 
 export interface ShelfItem {
   id: string;
+  kind: Kind;
   title: string;
   preview: string;
   state: ShelfState;
   problem: string;      // why it is unreadable, could not be downloaded or installed; or empty
   theme: string;        // the theme installed from it, or empty
+  component: string;    // the component installed from it, or empty
   subscribed: boolean;
   size: number;
   timeUpdated: number;
@@ -68,32 +71,29 @@ export interface Shelf {
   items: ShelfItem[];
 }
 
-// What is popular comes first, by how items did over this many days.
-const TREND_DAYS = 7;
+export type Sort = 'trend' | 'recent' | 'subscribed' | 'rating';
+// The time range of what is popular, in days; 0 for all time.
+export type Days = 1 | 7 | 30 | 90 | 365 | 0;
 // How the results are laid out: each preview in its own proportions, or all of them square.
 export type Layout = 'wall' | 'squares';
-// The age ratings shown: Everyone only, Questionable as well, or all of them, Mature included.
-export type Age = 'everyone' | 'questionable' | 'mature';
-export const AGES: Age[] = ['everyone', 'questionable', 'mature'];
-const SHOWN: Record<Age, string[]> = {
-  everyone: ['Everyone'],
-  questionable: ['Everyone', 'Questionable'],
-  mature: ['Everyone', 'Questionable', 'Mature'],
-};
 
 export interface Filters {
   text: string;
+  kind: Kind;
+  sort: Sort;
+  days: Days;
+  category: string;    // of components: a tag of TAGS.category, or empty
   type: string;        // a tag of TAGS.type, or empty for any
   genre: string;       // a tag of TAGS.genre, or empty
   resolution: string;  // a tag of TAGS.resolution, or empty
   sound: boolean;
   components: boolean;
   custom: boolean;     // with components of its own
-  age: Age;            // Everyone only until the person shows more, on every start of the app
+  ratings: string[];   // the age ratings shown: any of TAGS.rating, at least one
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  text: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
+  text: '', kind: 'theme', sort: 'trend', days: 7, category: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, ratings: ['Everyone'],
 };
 
 export interface Results {
@@ -106,13 +106,22 @@ export interface Results {
   error: { code: string; message: string } | null;
 }
 
-// The theme in the publish dialog (PublishDialog.tsx).
+// The items the account published, as Steam last described them.
+export interface Own {
+  asking: boolean;      // asked again: what is here may have changed
+  error: { code: string; message: string } | null;  // of the last answer
+  items: OwnItem[] | null;  // null until Steam said
+  components: string[];     // the components of this library that can be published
+}
+
+// The theme or component in the publish dialog (PublishDialog.tsx), or an item whose details are changed there.
 export interface Publishing {
-  theme: string;
+  kind: Kind;
+  source: string;     // the theme or component; empty for an item's details
+  description: string;  // what a component says it is
   name: string;
   pictures: number;   // how many pictures the person chose for its components
-  item: string;       // the item it was published as, as this computer remembers, or empty
-  own: { ok: boolean; error: string; message: string; items: OwnItem[] } | null;  // the account's items; null until Steam said
+  item: string;       // the item it was published as, as this computer remembers, or empty; the item whose details they are
   // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
   covers: [Cover?, Cover?];
   picture: number;    // the author's own picture for it, a number that changes with it; 0 for none
@@ -135,6 +144,10 @@ export interface SteamState {
   shelf: Shelf | null;
   libraryTab: 'themes' | 'workshop';
   picked: string[];                 // items chosen in the library to install
+  own: Own;
+  deleting: Record<string, boolean>;
+  editorTab: 'themes' | 'published';
+  component: string;                // one of the library's to show as the component library opens
   publish: Publishing | null;
 }
 
@@ -162,6 +175,10 @@ let state: SteamState = {
   shelf: null,
   libraryTab: 'themes',
   picked: [],
+  own: { asking: false, error: null, items: null, components: [] },
+  deleting: {},
+  editorTab: 'themes',
+  component: '',
   publish: null,
 };
 const listeners = new Set<() => void>();
@@ -190,11 +207,12 @@ let emptyRun = 0;
 
 function query(page: number) {
   const f = state.filters;
-  // Themes only: components are for the component library.
-  const required = ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
+  const required = f.kind === 'component' ? ['Component', f.category].filter(Boolean) : ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
+  // Popular over all time is the most subscribed: Steam ranks by trend over a number of days only.
+  const sort: Sort = f.sort === 'trend' && f.days === 0 ? 'subscribed' : f.sort;
   send('steamQuery', {
-    seq: state.results.seq, sort: 'trend', trendDays: TREND_DAYS, text: f.text.trim(), requiredTags: required,
-    matchAnyTag: false, ratings: SHOWN[f.age], page, perPage: PER_PAGE,
+    seq: state.results.seq, sort, trendDays: f.days || 7, text: f.text.trim(), requiredTags: required,
+    matchAnyTag: false, ratings: f.ratings, page, perPage: PER_PAGE,
   });
 }
 
@@ -220,23 +238,37 @@ export function setFilters(patch: Partial<Filters>) {
   if ('text' in patch && Object.keys(patch).length === 1) typing = window.setTimeout(search, 350);
   else search();
 }
-// Every filter off, the words typed aside; the age ratings go back to Everyone with them.
+// Every filter off, the words typed and the order aside; the age ratings go back to Everyone with them.
 export function clearFilters(words = false) {
-  set({ filters: { ...DEFAULT_FILTERS, text: words ? '' : state.filters.text } });
+  const { text, kind, sort, days } = state.filters;
+  set({ filters: { ...DEFAULT_FILTERS, kind, sort, days, text: words ? '' : text } });
   search();
 }
 // How many filters are on, the words typed aside.
 export const filtersOn = (f: Filters) =>
-  [f.type, f.genre, f.resolution, f.sound, f.components, f.custom, f.age !== 'everyone'].filter(Boolean).length;
+  [f.category, f.type, f.genre, f.resolution, f.sound, f.components, f.custom, f.ratings.join() !== 'Everyone'].filter(Boolean).length;
 
-// The age ratings shown. Mature ones only once the person said they are old enough (dialogs/Age.tsx).
-export function setAge(age: Age) {
-  if (age === 'mature' && !state.adult) openDialog({ kind: 'age' });
-  else setFilters({ age });
+// Themes or components: the filters of the one say nothing of the other, but for the age ratings.
+export function setKind(kind: Kind) {
+  if (kind === state.filters.kind) return;
+  const { text, sort, days, ratings } = state.filters;
+  set({ chosen: null });
+  setFilters({ ...DEFAULT_FILTERS, kind, text, sort, days, ratings });
+}
+// The discover page, from a library that has none of them yet.
+export function browse(kind: Kind) {
+  setKind(kind);
+  setTab('discover');
+}
+
+// An age rating, shown or not. Mature ones only once the person said they are old enough (dialogs/Age.tsx).
+export function setRating(rating: string, on: boolean) {
+  if (rating === 'Mature' && on && !state.adult) openDialog({ kind: 'age' });
+  else setFilters({ ratings: withRating(TAGS.rating, state.filters.ratings, rating, on) });
 }
 export function saidAge(adult: boolean) {
   set({ adult });
-  if (adult) setFilters({ age: 'mature' });
+  if (adult) setRating('Mature', true);
 }
 
 export function setLayout(layout: Layout) {
@@ -263,7 +295,31 @@ export const install = (ids: string[]) => {
   set({ picked: state.picked.filter(id => !ids.includes(id)) });
   send('steamInstall', { items: ids });
 };
-export const openInSteam = (what: 'workshop' | 'item' | 'agreement' | 'steam', itemId?: string) => send('steamOpen', { what, itemId });
+// Installs items of one kind, asking first: what they are, and what becomes of the versions they replace.
+export function installFlow(chosen: ShelfItem[]) {
+  if (!chosen.length) return;
+  const component = chosen[0].kind === 'component';
+  const updates = chosen.filter(i => i.state === 'update').length;
+  openDialog({
+    kind: 'confirm',
+    title: chosen.length === 1 ? t('dialog.steam_install.title', { name: chosen[0].title || chosen[0].id })
+      : t(component ? 'dialog.steam_install.title_components' : 'dialog.steam_install.title_n', { n: chosen.length }),
+    body: [
+      ...(chosen.length > 1 || !updates ? [list(chosen.map(i => i.title || i.id))] : []),
+      ...(updates ? [component ? t('dialog.steam_install.updates_component', { names: list(chosen.filter(i => i.state === 'update').map(i => i.title || i.id)) }) : tn('dialog.steam_install.updates', updates)] : []),
+    ],
+    action: t(updates === chosen.length ? 'dialog.steam_install.update' : 'dialog.steam_install.action'),
+    elevated: true,
+    run: () => install(chosen.map(i => i.id)),
+  });
+}
+// The component library, at a component of it.
+export function showComponent(component: string) {
+  set({ component });
+  setTab('components');
+}
+export const shownComponent = () => { if (state.component) set({ component: '' }); };
+export const openInSteam = (what: 'workshop' | 'item' | 'agreement' | 'rules' | 'steam', itemId?: string) => send('steamOpen', { what, itemId });
 
 export const setLibraryTab = (libraryTab: SteamState['libraryTab']) => {
   set({ libraryTab });
@@ -275,14 +331,28 @@ export function togglePick(id: string) {
 export const setPicked = (picked: string[]) => set({ picked });
 
 /* --- publishing --- */
-// What was filled in for a theme whose upload was started, until Steam has it or the person gives up:
-// an upload that fails opens the dialog with it again.
+// What was filled in for a theme or component whose upload was started, or with '' for an item's details, until Steam
+// has it or the person gives up: an upload that fails opens the dialog with it again.
 const filled = new Map<string, { form: PublishForm; error: string }>();
 
-export const openPublish = (theme: string) => send('steamPublishOpen', { theme });
+// `item`: the one of its items to update, when it was published as several.
+export const openPublish = (kind: Kind, source: string, item?: string) => send('steamPublishOpen', { [kind]: source, itemId: item });
+export const openDetails = (item: string) => send('steamDetailsOpen', { itemId: item });
 export function askOwn() {
-  if (state.publish) set({ publish: { ...state.publish, own: null } });
-  send('steamPublishOwn');
+  set({ own: { ...state.own, asking: true } });
+  send('steamOwn');
+}
+export const setEditorTab = (editorTab: SteamState['editorTab']) => set({ editorTab });
+// Asked first: an item deleted does not come back.
+export function deleteFlow(item: OwnItem) {
+  openDialog({
+    kind: 'confirm', title: t('published.delete.title', { name: item.title }), action: t('published.delete.action'),
+    body: [t('published.delete.body')],
+    run: () => {
+      set({ deleting: { ...state.deleting, [item.id]: true } });
+      send('steamDelete', { itemId: item.id });
+    },
+  });
 }
 function setCover(pictures: boolean, cover?: Cover) {
   const p = state.publish;
@@ -297,14 +367,14 @@ export function askCover(pictures: boolean) {
 }
 export const pickPreview = () => send('steamPublishPicture');
 export function closePublish() {
-  if (state.publish) filled.delete(state.publish.theme);
+  if (state.publish) filled.delete(state.publish.source);
   set({ publish: null });
   send('steamPublishClose');
 }
-export function publish(theme: string, form: PublishForm) {
-  filled.set(theme, { form, error: '' });
+export function publish(source: string, form: PublishForm) {
+  filled.set(source, { form, error: '' });
   set({ publish: null });
-  send('steamPublish', { theme, ...form, changeNote: form.item ? form.changeNote : '' });
+  send('steamPublish', { source, ...form, changeNote: form.item ? form.changeNote : '' });
 }
 
 /* --- what the native side says --- */
@@ -317,12 +387,13 @@ type SteamMessage =
   | { type: 'steamProgress'; id: string; done: number; total: number }
   | { type: 'steamInstalled'; id: string }
   | ({ type: 'steamItems' } & Shelf)
-  | { type: 'steamPublishDraft'; theme: string; name: string; pictures: number; item: string }
-  | { type: 'steamPublishOwn'; theme: string; ok: boolean; error: string; message: string; items: OwnItem[] }
-  | { type: 'steamPublishCover'; theme: string; pictures: boolean; rev: number; error: string }
-  | { type: 'steamPublishPicture'; theme: string; rev: number }
-  | { type: 'steamPublished'; theme: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
-  | { type: 'steamPublished'; theme: string; name: string; ok: false; itemId: string; why: string };
+  | { type: 'steamPublishDraft'; kind: Kind; source: string; name: string; description: string; pictures: number; item: string }
+  | { type: 'steamOwn'; ok: boolean; error: string; message: string; items: OwnItem[]; components: string[] }
+  | { type: 'steamDeleted'; itemId: string; ok: boolean; why: string }
+  | { type: 'steamPublishCover'; source: string; pictures: boolean; rev: number; error: string }
+  | { type: 'steamPublishPicture'; source: string; rev: number }
+  | { type: 'steamPublished'; kind: Kind; source: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
+  | { type: 'steamPublished'; kind: Kind; source: string; name: string; ok: false; itemId: string; why: string };
 
 // An item's subscription in what is shown of it.
 function marked(id: string, subscribed: boolean): Partial<SteamState> {
@@ -401,31 +472,44 @@ function receive(m: SteamMessage) {
     }
     case 'steamPublishDraft': {
       const { type: _type, ...draft } = m;
-      const before = filled.get(m.theme);
-      set({ publish: { ...draft, own: null, covers: [], picture: 0 } });
-      openDialog({ kind: 'publish', theme: m.theme, form: before?.form, error: before?.error });
+      const before = filled.get(m.source);
+      // The native side asks Steam for the account's items with it.
+      set({ publish: { ...draft, covers: [], picture: 0 }, own: { ...state.own, asking: true, error: null } });
+      openDialog({ kind: 'publish', source: m.source, form: before?.form, error: before?.error });
       break;
     }
-    case 'steamPublishOwn': {
-      const { type: _type, theme, ...own } = m;
-      if (state.publish?.theme === theme) set({ publish: { ...state.publish, own } });
+    case 'steamOwn':
+      set({ own: m.ok ? { asking: false, error: null, items: m.items, components: m.components } : { ...state.own, asking: false, error: { code: m.error, message: m.message } } });
+      break;
+    case 'steamDeleted': {
+      const deleting = { ...state.deleting };
+      delete deleting[m.itemId];
+      const { own } = state;
+      const title = own.items?.find(i => i.id === m.itemId)?.title ?? '';
+      set({ deleting, own: m.ok && own.items ? { ...own, items: own.items.filter(i => i.id !== m.itemId) } : own });
+      if (m.ok) toast(t('published.deleted', { name: title }));
+      else if (m.why) toast(t('published.delete_failed', { name: title, why: m.why }));
       break;
     }
     case 'steamPublishCover':
-      if (state.publish?.theme === m.theme) setCover(m.pictures, { rev: m.rev, error: m.error });
+      if (state.publish?.source === m.source) setCover(m.pictures, { rev: m.rev, error: m.error });
       break;
     case 'steamPublishPicture':
-      if (state.publish?.theme === m.theme) set({ publish: { ...state.publish, picture: m.rev } });
+      if (state.publish?.source === m.source) set({ publish: { ...state.publish, picture: m.rev } });
       break;
     case 'steamPublished': {
       if (!m.ok) {
         // An item made before the upload failed is the one to go on with.
-        const was = filled.get(m.theme);
-        if (was) filled.set(m.theme, { form: { ...was.form, item: m.itemId || was.form.item }, error: m.why });
-        openPublish(m.theme);
+        const was = filled.get(m.source);
+        const item = m.itemId || was?.form.item || '';
+        if (was) filled.set(m.source, { form: { ...was.form, item }, error: m.why });
+        if (m.source) openPublish(m.kind, m.source);
+        else openDetails(item);
         break;
       }
-      filled.delete(m.theme);
+      filled.delete(m.source);
+      // The list shows it as it is now.
+      if (state.own.items) askOwn();
       if (m.needsLegalAgreement) {
         openDialog({
           kind: 'confirm', title: t('publish.agreement.title'), body: [t('publish.agreement.body', { name: m.name })],
@@ -448,3 +532,4 @@ export const TYPE_TAGS: string[] = TAGS.type;
 export const GENRE_TAGS: string[] = TAGS.genre;
 export const RESOLUTION_TAGS: string[] = TAGS.resolution;
 export const RATING_TAGS: string[] = TAGS.rating;
+export const CATEGORY_TAGS: string[] = TAGS.category;

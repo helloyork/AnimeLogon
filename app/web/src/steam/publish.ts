@@ -2,9 +2,13 @@
 // The native side checks every answer again (app/src/workshop_publish.h). Nothing here touches the page.
 import tags from '../../../../steam/tags.json';
 
+// What an item is: a theme, or a component.
+export type Kind = 'theme' | 'component';
+
 // An item of the account's, as Steam describes it now.
 export interface OwnItem {
   id: string;
+  kind: Kind;
   title: string;
   description: string;
   visibility: string;
@@ -12,6 +16,10 @@ export interface OwnItem {
   tags: string[];
   descriptors: string[];
   preview: string;      // its preview picture's address, or empty
+  subscriptions: number;
+  votesUp: number;
+  timeUpdated: number;
+  source: string;       // the theme or component of this library it was made from, or empty
 }
 
 export const VISIBILITIES = ['public', 'friends', 'unlisted', 'private'] as const;
@@ -29,16 +37,17 @@ export interface PublishForm {
   description: string;
   changeNote: string;
   visibility: string;
-  genre: string;        // a tag of the genre group, or empty until chosen
+  genre: string;        // of a theme: a tag of the genre group, or empty until chosen
   sexual: string;       // one of SEXUAL, or empty until answered
   violence: string;     // one of VIOLENCE, or empty until answered
+  rerate: boolean;      // of an item's details: the two questions are answered again
   preview: Preview;
   pictures: boolean;    // the pictures chosen for the theme's components go with it
   rights: boolean;      // the author may share what is in it
 }
 
-export const newForm = (name: string): PublishForm => ({
-  item: '', title: name, description: '', changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', preview: 'drawn', pictures: false, rights: false,
+export const newForm = (name: string, description = ''): PublishForm => ({
+  item: '', title: name, description, changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', rerate: false, preview: 'drawn', pictures: false, rights: false,
 });
 
 // The form for updating `item`: as it is on Steam now. Of its age rating only what Steam keeps can be
@@ -67,19 +76,31 @@ export function ratingOf(f: Pick<PublishForm, 'sexual' | 'violence'>) {
   return f.sexual === 'suggestive' || f.violence === 'mild' ? 'Questionable' : 'Everyone';
 }
 
+// The item a theme or component is published as again: the one it was published as from this computer.
+// A component's new version is imported as another component, so without that record its item is the one
+// of the account's components that has its name, if just one has.
+export function itemFor(own: OwnItem[], kind: Kind, item: string, name: string): OwnItem | undefined {
+  const known = own.find(i => i.id === item && i.kind === kind);
+  if (known || kind === 'theme') return known;
+  const named = own.filter(i => i.kind === kind && i.title === name);
+  return named.length === 1 ? named[0] : undefined;
+}
+
 // Steam's limits, in bytes of UTF-8 (app/src/workshop_item.h).
 export const MAX_TITLE = 128;
 export const MAX_TEXT = 7999;
 const bytes = (s: string) => new TextEncoder().encode(s.trim().replace(/\r/g, '')).length;
 
 export type Wrong = 'required' | 'too_long';
-// What keeps the form from being published, by field.
-export function wrongIn(f: PublishForm): Partial<Record<keyof PublishForm, Wrong>> {
+// What keeps the form from being published, by field. `details`: of an item that keeps its files, whose
+// rights were confirmed with them, and whose rating stays unless it is rated again.
+export function wrongIn(f: PublishForm, details = false, kind: Kind = 'theme'): Partial<Record<keyof PublishForm, Wrong>> {
   const wrong: Partial<Record<keyof PublishForm, Wrong>> = {};
   if (!f.title.trim()) wrong.title = 'required';
   else if (bytes(f.title) > MAX_TITLE) wrong.title = 'too_long';
   if (bytes(f.description) > MAX_TEXT) wrong.description = 'too_long';
   if (f.item && bytes(f.changeNote) > MAX_TEXT) wrong.changeNote = 'too_long';
-  for (const key of ['genre', 'sexual', 'violence', 'rights'] as const) if (!f[key]) wrong[key] = 'required';
+  const asked = [...(kind === 'theme' ? ['genre'] as const : []), ...(details && !f.rerate ? [] : ['sexual', 'violence'] as const), ...(details ? [] : ['rights'] as const)] as const;
+  for (const key of asked) if (!f[key]) wrong[key] = 'required';
   return wrong;
 }

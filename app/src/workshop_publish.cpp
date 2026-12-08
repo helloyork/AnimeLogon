@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
 #include "animelogon/i18n.h"
@@ -49,21 +50,22 @@ std::wstring Lines(std::wstring text) {
     return std::wstring(Trim(text));
 }
 
-}  // namespace
-
-bool ParseForm(const json::Value &m, Form *out) {
+// Reads what both forms have; `rated`: with the answers to the two questions.
+bool Parse(const json::Value &m, steam_workshop::Kind kind, bool rated, Form *out) {
     Form f;
+    f.kind = kind;
+    f.rated = rated;
     f.item = m[L"item"].Str();
     if (!f.item.empty() && !steam::IsItemId(f.item)) return false;
     f.title = std::wstring(Trim(m[L"title"].Str()));
     f.description = Lines(m[L"description"].Str());
     f.changeNote = Lines(m[L"changeNote"].Str());
     f.visibility = m[L"visibility"].Str();
-    f.genre = m[L"genre"].Str();
+    if (kind == steam_workshop::Kind::Theme) f.genre = m[L"genre"].Str();
     f.pictures = m[L"pictures"].Bool();
     int visibility = 0, sexual = 0, violence = 0, preview = 0;
-    if (!m[L"rights"].Bool() || !steam_workshop::IsGenre(f.genre) || !IndexOf(kVisibilities, f.visibility, &visibility) ||
-        !IndexOf(kSexual, m[L"sexual"].Str(), &sexual) || !IndexOf(kViolence, m[L"violence"].Str(), &violence) ||
+    if ((kind == steam_workshop::Kind::Theme && !steam_workshop::IsGenre(f.genre)) || !IndexOf(kVisibilities, f.visibility, &visibility) ||
+        (rated && (!IndexOf(kSexual, m[L"sexual"].Str(), &sexual) || !IndexOf(kViolence, m[L"violence"].Str(), &violence))) ||
         !IndexOf(kPreviews, m[L"preview"].Str(), &preview) || (preview == (int)Preview::Kept && f.item.empty()) ||
         ToUtf8(f.changeNote).size() > workshop_item::kMaxDescriptionBytes)
         return false;
@@ -78,6 +80,27 @@ bool ParseForm(const json::Value &m, Form *out) {
     if (workshop_item::Write(d).empty()) return false;
     *out = std::move(f);
     return true;
+}
+
+}  // namespace
+
+bool ParseForm(const json::Value &m, Form *out, steam_workshop::Kind kind) { return m[L"rights"].Bool() && Parse(m, kind, true, out); }
+
+bool ParseDetails(const json::Value &m, Form *out, steam_workshop::Kind kind) {
+    Form f;
+    if (!Parse(m, kind, m[L"rerate"].Bool(), &f) || f.item.empty() || f.preview == Preview::Drawn) return false;
+    f.pictures = false;
+    *out = std::move(f);
+    return true;
+}
+
+std::vector<std::wstring> Retagged(const std::vector<std::wstring> &tags, const Form &form) {
+    std::vector<std::wstring> out;
+    for (const std::wstring &t : tags)
+        if (!steam_workshop::IsGenre(t) && !(form.rated && steam_workshop::IsRating(t))) out.push_back(t);
+    if (form.kind == steam_workshop::Kind::Theme) out.push_back(form.genre);
+    if (form.rated) out.push_back(steam_workshop::RatingFor(form.sexual, form.violence).rating);
+    return out;
 }
 
 steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const Settings &settings, const ThemeStore &store) {
@@ -112,49 +135,72 @@ steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const Settings &setti
     return facts;
 }
 
-Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settings, const ThemeStore &store, const std::wstring &cover,
-                const std::wstring &workDir, const std::atomic<bool> &cancel) {
-    Made made;
-    auto fail = [&made](const std::wstring &message, const std::wstring &detail) {
-        ALOG(L"publish: %s", detail.c_str());
-        made.error = message;
-        return made;
-    };
-    // The exporter's own files beside the item's, which alone are uploaded.
-    const std::wstring parts = workDir + L"\\parts", folder = workDir + L"\\item";
-    for (const std::wstring &dir : {parts, folder})
-        if (!CreateDirectoryW(dir.c_str(), nullptr)) return fail(i18n::Tr("error.temp_dir"), dir + L" cannot be made");
-    std::vector<package::Item> items;
-    if (!exporter::Build(id, settings, store, parts, &items, &made.error, true, form.pictures)) return made;
-    if (cancel) return made;
-    const std::wstring package = folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Theme);
-    std::wstring why;
-    if (!package::Write(items, package, &why)) return fail(i18n::Tr("export.error.write", {{L"path", package}}), why);
+namespace {
 
+Made Failed(const std::wstring &message, const std::wstring &detail) {
+    ALOG(L"publish: %s", detail.c_str());
+    Made made;
+    made.error = message;
+    return made;
+}
+
+// Describes the package in `folder` as the author's answers and `tags` say, with `cover` as its preview.
+Made Describe(const std::wstring &folder, const Form &form, const std::wstring &cover, std::vector<std::wstring> tags) {
+    Made made;
     workshop_item::Description &d = made.item;
-    d.kind = workshop_item::Kind::Theme;
+    d.kind = form.kind;
     d.title = form.title;
     d.description = form.description;
     if (!cover.empty()) d.preview = L"preview" + cover.substr(cover.find_last_of(L'.'));
     d.app = L"" ANIMELOGON_VERSION;
-    const steam_workshop::Rated rated = steam_workshop::RatingFor(form.sexual, form.violence);
-    d.descriptors = rated.descriptors;
-    steam_workshop::ThemeFacts facts = FactsOf(id, settings, store);
-    facts.customComponents = steam_workshop::CarriesOwnComponents(items);
-    facts.genre = form.genre;
-    facts.rating = rated.rating;
-    d.tags = steam_workshop::TagsFor(facts);
-
+    d.descriptors = steam_workshop::RatingFor(form.sexual, form.violence).descriptors;
+    d.tags = std::move(tags);
     const std::wstring preview = folder + L"\\" + d.preview;
     if (!cover.empty() && !CopyFileW(cover.c_str(), preview.c_str(), TRUE))
-        return fail(i18n::Tr("export.error.write", {{L"path", preview}}), Format(L"%s cannot be copied (%lu)", cover.c_str(), GetLastError()));
+        return Failed(i18n::Tr("export.error.write", {{L"path", preview}}), Format(L"%s cannot be copied (%lu)", cover.c_str(), GetLastError()));
     const std::string text = workshop_item::Write(d);
     const std::wstring json = folder + L"\\" + workshop_item::kFileName;
     if (text.empty() || !scratch::WriteFileBytes(json, text.data(), text.size()))
-        return fail(i18n::Tr("export.error.write", {{L"path", json}}), L"workshop.json cannot be written");
+        return Failed(i18n::Tr("export.error.write", {{L"path", json}}), L"workshop.json cannot be written");
     made.folder = folder;
     made.ok = true;
     return made;
+}
+
+}  // namespace
+
+Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settings, const ThemeStore &store, const std::wstring &cover,
+                const std::wstring &workDir, const std::atomic<bool> &cancel) {
+    // The exporter's own files beside the item's, which alone are uploaded.
+    const std::wstring parts = workDir + L"\\parts", folder = workDir + L"\\item";
+    for (const std::wstring &dir : {parts, folder})
+        if (!CreateDirectoryW(dir.c_str(), nullptr)) return Failed(i18n::Tr("error.temp_dir"), dir + L" cannot be made");
+    std::vector<package::Item> items;
+    Made made;
+    if (!exporter::Build(id, settings, store, parts, &items, &made.error, true, form.pictures)) return made;
+    if (cancel) return made;
+    const std::wstring package = folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Theme);
+    std::wstring why;
+    if (!package::Write(items, package, &why)) return Failed(i18n::Tr("export.error.write", {{L"path", package}}), why);
+    steam_workshop::ThemeFacts facts = FactsOf(id, settings, store);
+    facts.customComponents = steam_workshop::CarriesOwnComponents(items);
+    facts.genre = form.genre;
+    facts.rating = steam_workshop::RatingFor(form.sexual, form.violence).rating;
+    return Describe(folder, form, cover, steam_workshop::TagsFor(facts));
+}
+
+Made MakeComponentFolder(const std::wstring &id, const Form &form, const ThemeStore &store, const std::wstring &cover, const std::wstring &workDir) {
+    const std::wstring folder = workDir + L"\\item";
+    if (!CreateDirectoryW(folder.c_str(), nullptr)) return Failed(i18n::Tr("error.temp_dir"), folder + L" cannot be made");
+    skin::Skin component;
+    std::vector<package::Item> items;
+    std::wstring why;
+    if (!store.LoadComponent(id, &component, &why) || !exporter::ComponentParts(component, &items, &why))
+        return Failed(i18n::Tr("export.error.component"), L"component " + id + L": " + why);
+    const std::wstring package = folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Component);
+    if (!package::Write(items, package, &why)) return Failed(i18n::Tr("export.error.write", {{L"path", package}}), why);
+    return Describe(folder, form, cover,
+                    steam_workshop::ComponentTagsFor(component.format2->category, steam_workshop::RatingFor(form.sexual, form.violence).rating));
 }
 
 }  // namespace app::workshop_publish

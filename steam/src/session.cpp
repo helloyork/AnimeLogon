@@ -469,6 +469,8 @@ bool Session::Handle(std::string_view line) {
         Download(id, request);
     else if (op == L"publish")
         Publish(id, request);
+    else if (op == L"delete")
+        Delete(id, request);
     else
         Fail(id, L"unknown_op", L"no operation \"" + op + L"\"");
     return true;
@@ -797,10 +799,13 @@ void Session::Publish(long long request, const json::Value &args) {
     const json::Value &item = args[L"itemId"];
     if (!item.IsNull() && !ParseItemId(item, &job->item))
         return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
-    const std::wstring folder = args[L"folder"].Str();
-    if (!FullPath(folder) || !IsDirectory(folder))
-        return Fail(request, L"bad_request", L"\"folder\" is the full path of a folder that exists");
-    job->folder = ToUtf8(folder);
+    // An item that exists keeps its files when no folder is given.
+    const json::Value &folder = args[L"folder"];
+    if (!folder.IsNull() || !job->item) {
+        if (!FullPath(folder.Str()) || !IsDirectory(folder.Str()))
+            return Fail(request, L"bad_request", L"\"folder\" is the full path of a folder that exists");
+        job->folder = ToUtf8(folder.Str());
+    }
     const json::Value &preview = args[L"preview"];
     if (!preview.IsNull()) {
         if (!FullPath(preview.Str()) || !IsFile(preview.Str()))
@@ -892,7 +897,7 @@ void Session::Update(const std::shared_ptr<PublishJob> &job) {
                 set = set && api_.SteamAPI_ISteamUGC_RemoveContentDescriptor(ugc_, job->update, d.value);
         }
     }
-    set = set && api_.SteamAPI_ISteamUGC_SetItemContent(ugc_, job->update, job->folder.c_str());
+    if (!job->folder.empty()) set = set && api_.SteamAPI_ISteamUGC_SetItemContent(ugc_, job->update, job->folder.c_str());
     if (!job->preview.empty()) set = set && api_.SteamAPI_ISteamUGC_SetItemPreview(ugc_, job->update, job->preview.c_str());
     if (!set) return Fail(job->request, L"call_failed", L"Steam refused a field of the update", itemFields);
     const steam::APICall call =
@@ -908,6 +913,20 @@ void Session::Update(const std::shared_ptr<PublishJob> &job) {
         if (r.result != steam::kResultOk) return FailResult(job->request, r.result, itemFields);
         Reply(job->request, itemFields);
     });
+}
+
+void Session::Delete(long long request, const json::Value &args) {
+    steam::PublishedFileId id = 0;
+    if (!ParseItemId(args[L"itemId"], &id)) return Fail(request, L"bad_request", L"\"itemId\" is an item id as a string of digits");
+    if (!Ready(request)) return;
+    if (!api_.SteamAPI_ISteamUGC_DeleteItem) return Fail(request, L"unsupported", L"this steam_api64.dll cannot delete items");
+    Await(request, api_.SteamAPI_ISteamUGC_DeleteItem(ugc_, id), steam::kCallDeleteItemResult, kCallTimeoutMs,
+          [this, request](const std::vector<uint8_t> *result) {
+              if (!result) return FailCall(request);
+              const steam::SubscriptionResult r = As<steam::SubscriptionResult>(*result);
+              if (r.result != steam::kResultOk) return FailResult(request, r.result);
+              Reply(request, {});
+          });
 }
 
 // ---- Items ----

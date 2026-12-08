@@ -154,7 +154,7 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
         </div>
       </div>
       <div role="tabpanel" id={'lib-panel-' + steam.libraryTab} aria-labelledby={'lib-tab-' + steam.libraryTab}>
-        {steam.libraryTab === 'workshop' ? <WorkshopShelf /> : (
+        {steam.libraryTab === 'workshop' ? <WorkshopShelf kind="theme" /> : (
           <div className="grid">
             {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
           </div>
@@ -340,7 +340,7 @@ function ManageItems({ theme, first }: { theme: ThemeEntry; first: boolean }) {
         onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>
       {/* A theme of the person's own, in the Steam edition; one that came from elsewhere says so when asked. */}
       {env.steam && !theme.builtIn && !theme.plugin && (
-        <MenuItem disabled={!!busy} onClick={() => openPublish(theme.id)}>{tr('theme.publish')}</MenuItem>
+        <MenuItem disabled={!!busy} onClick={() => openPublish('theme', theme.id)}>{tr('theme.publish')}</MenuItem>
       )}
       {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
     </>

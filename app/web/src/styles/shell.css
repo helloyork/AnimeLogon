@@ -44,9 +44,12 @@
 
 /* The bar's end, before the window's buttons. */
 .bar-end { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: var(--s1); min-width: 0; margin-right: calc(var(--s5) * -1); }
-/* With nothing that can be cut short in it, the window's title gives way instead. */
+/* With nothing that can be cut short in it, the window's title gives way instead, then the pages' names:
+   the window's buttons always have their place. */
 .bar-end:not(:has(.busy)) { flex: 1 0 auto; }
-.brand { min-width: 0; }
+.brand { flex-shrink: 1000; min-width: 0; }
+.topbar > .nav { flex: 0 1 auto; min-width: 0; }
+.topbar > .nav button { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 720px) {
   .topbar { gap: var(--s3); }
   .nav button { padding: 0 8px; }
