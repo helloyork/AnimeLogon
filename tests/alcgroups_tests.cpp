@@ -363,6 +363,26 @@ TEST(AlcGroupsABackdropIsDrawnBehindTheElement) {
     CHECK(std::abs(green - (4 * 2 - 1) * em * em) < 600 && std::abs(blue - em * em) < 200);
 }
 
+TEST(AlcGroupsAReflectionBeginsBeyondThePlate) {
+    // Whether the plate writes its fill or not: nothing of the reflection is over it, and it begins at its foot.
+    for (const wchar_t *fill : {L"", L" fill=\"color\"", L" outline=\"0.2\""}) {
+        const auto c = Compile(L"<settings><backdrop opacity=\"1\" shape=\"plate\" color=\"#FF0000\" padding-x=\"1\" padding-y=\"1\" radius=\"0\"" + std::wstring(fill) +
+                               L"/><reflection edge=\"bottom\" opacity=\"1\" gap=\"0\" length=\"1\"/></settings>"
+                               L"<div anchor=\"center\" size=\"10\" extend=\"backdrop reflection\" style=\"width: 2rem; height: 1rem; background: #00FF00\"></div>");
+        CHECK(c != nullptr);
+        Drawn d;
+        if (!c || !d.Of(c)) {
+            CHECK(false);
+            continue;
+        }
+        // The panel is 162 to 198 down the middle, its plate 126 to 234; the green of the panel comes again a
+        // padding below the plate's foot.
+        auto green = [&](int y) { return d.Px(320, y)[1] > 60 && d.Px(320, y)[2] < 40; };
+        auto red = [&](int y) { return d.Px(320, y)[2] > 60 && d.Px(320, y)[1] < 40; };
+        CHECK(green(180) && red(205) && red(228) && red(240) && red(264) && green(276) && green(290));
+    }
+}
+
 TEST(AlcGroupsABackdropShowsThePictureChosen) {
     const auto c = Compile(LR"(<settings>
   <backdrop opacity="1" shape="plate" fill="picture" color="#00FF00" padding-x="0" padding-y="0" radius="0" outline="1" outline-color="#FF0000"/>

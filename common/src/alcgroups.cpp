@@ -232,7 +232,7 @@ BackdropBoxes MakeBackdrop(const skin::Evaluated &attributes, bool filled) {
         }
     }
     for (skin::Box &b : out.behind) b.behind = true;
-    out.behind.front().mirrors = !filled;
+    out.behind.front().mirrors = true;
 
     const double sheen = v.Number(L"sheen", clear ? 0.16 : light ? 0.3 : acrylic ? 0.07 : 0.0);
     if (sheen > 0) {
