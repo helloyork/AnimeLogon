@@ -33,6 +33,8 @@ constexpr size_t kZip64LocatorBytes = 20;
 // A theme package's entries, with whitelisted names, need a few kilobytes; this leaves room for
 // the extra fields zip tools add, and no more.
 constexpr uint32_t kMaxCentralDirectory = 64 * 1024;
+// What KeepTheme looks through for theme.xml: a package of a newer format may hold more.
+constexpr uint32_t kMaxRefusedDirectory = 1024 * 1024;
 
 constexpr uint16_t kFlagEncrypted = 0x0001;
 constexpr uint16_t kFlagDescriptor = 0x0008;
@@ -678,6 +680,7 @@ bool Reader::OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why) {
 bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
     Close();
     compressed_ = false;
+    refusedTheme_.clear();
     std::wstring local;
     if (!why) why = &local;
     // Others may read it too, but no one may change it while it is open.
@@ -695,6 +698,7 @@ bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
     }
     size_ = (uint64_t)size.QuadPart;
     if (!Check(why)) {
+        KeepTheme();
         Close();
         return false;
     }
@@ -703,11 +707,13 @@ bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
 
 bool Reader::OpenMemory(std::vector<uint8_t> bytes, std::wstring *why) {
     Close();
+    refusedTheme_.clear();
     std::wstring local;
     if (!why) why = &local;
     memory_ = std::move(bytes);
     size_ = memory_.size();
     if (!Check(why)) {
+        KeepTheme();
         Close();
         return false;
     }
@@ -746,6 +752,30 @@ bool Reader::CrcOf(const Entry &entry, uint32_t *crc) const {
     }
     *crc = c;
     return true;
+}
+
+void Reader::KeepTheme() {
+    uint8_t end[kEndBytes];
+    if (plugin_ || size_ < kEndBytes || !ReadAt(size_ - kEndBytes, end, sizeof(end)) || U32(end) != kEndSig) return;
+    const uint32_t directorySize = U32(end + 12), directoryAt = U32(end + 16);
+    if (directorySize > kMaxRefusedDirectory || (uint64_t)directoryAt + directorySize > size_ - kEndBytes) return;
+    std::vector<uint8_t> dir(directorySize);
+    if (!ReadAt(directoryAt, dir.data(), dir.size())) return;
+    constexpr std::string_view kTheme = "theme.xml";
+    for (size_t at = 0; dir.size() - at >= kCentralBytes && U32(&dir[at]) == kCentralSig;) {
+        const uint8_t *c = &dir[at];
+        const size_t nameBytes = U16(c + 28), more = nameBytes + U16(c + 30) + U16(c + 32);
+        if (dir.size() - at - kCentralBytes < more) return;
+        at += kCentralBytes + more;
+        if (std::string_view((const char *)c + kCentralBytes, nameBytes) != kTheme) continue;
+        const uint32_t crc = U32(c + 16), size = U32(c + 24), start = U32(c + 42);
+        uint8_t h[kLocalBytes];
+        if (U16(c + 10) != 0 || U32(c + 20) != size || !size || size > kMaxXmlBytes || !ReadAt(start, h, sizeof(h)) || U32(h) != kLocalSig) return;
+        std::vector<uint8_t> bytes(size);
+        if (ReadAt((uint64_t)start + kLocalBytes + U16(h + 26) + U16(h + 28), bytes.data(), size) && Crc32(bytes.data(), size) == crc)
+            refusedTheme_ = std::move(bytes);
+        return;
+    }
 }
 
 bool Reader::Check(std::wstring *why) {

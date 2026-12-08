@@ -480,6 +480,14 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
     std::wstring why;
     if (!reader.Open(source, &why)) {
         ALOG(L"import: %s %s", source.c_str(), why.c_str());
+        // Of a format newer than this program reads, it may hold files this program has no name for.
+        const std::vector<uint8_t> &xml = reader.RefusedTheme();
+        theme::Theme t;
+        bool newer = false;
+        if (!xml.empty() && !theme::Parse(std::string_view((const char *)xml.data(), xml.size()), theme::Form::Package, &t, &why, &newer) && newer) {
+            ALOG(L"import: its theme.xml %s", why.c_str());
+            return Error(animelogon::i18n::Tr("package.error.newer"));
+        }
         if (reader.Compressed())
             return Error(animelogon::i18n::Tr("package.error.compressed"));
         return Error(animelogon::i18n::Tr("package.error.invalid"));
