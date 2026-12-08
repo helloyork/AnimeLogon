@@ -266,6 +266,9 @@ export interface ProjectScene {
   assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
   settings: SceneSetting[];
   rigs?: Record<string, BoneChain[]>;  // the bones in each of the assets that is a rig
+  chosen: { layer: string; pixels: string } | null;  // what is being chosen of a layer's picture, to be cut out
+  // The clicks an area was picked with last, 0 to 1 across and down the picture.
+  clicks: { on: string; chosen: boolean; at: { x: number; y: number; inside: boolean }[] } | null;
 }
 // Bones in a line, as the person drew them (app/src/rigedit.h): a lock of hair, an arm. Places are in the box of
 // the layer that has them.
@@ -719,6 +722,9 @@ export type FromNative =
   // Answers projectWeights: how much of each vertex of a layer's mesh a chain of its bones has, two hexadecimal digits
   // each, and when it was asked for the mesh: x and y of the vertices in the layer's box, and three a triangle.
   | { type: 'projectWeights'; seq: number; weights: string; mesh?: { points: number[]; triangles: number[] } }
+  // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
+  // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
+  | { type: 'projectArea'; on: string; chosen: boolean; width: number; height: number; part: [number, number, number, number]; empty: boolean }
   // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
   | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`

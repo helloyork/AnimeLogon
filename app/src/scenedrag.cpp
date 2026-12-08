@@ -163,6 +163,33 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
+    Refusal Cover(const sg::Document &before, const std::wstring &id, const std::wstring &over, Point from, Point to) {
+        const Rest was(before, c_);
+        const int at = was.IndexOf(over);
+        Node *n = Find(&d_.nodes, id);
+        if (at < 0 || !n) return Refusal::Gone;
+        const Place &p = was.places[at];
+        if (!p.sized) return Refusal::Not;
+        const sg::Size box{p.box.w * (to.x - from.x), p.box.h * (to.y - from.y)};
+        Put(n, L"width", Text(box.w));
+        Put(n, L"height", Text(box.h));
+        PutAt(n, p, box, BoxIn(p)({p.box.w * from.x, p.box.h * from.y}));
+        if (p.placed->full && p.parent >= 0) {
+            // Its group may be larger for the new one, turned as that is; it stays as large as it was.
+            const sg::Size now = Rest(d_, c_).places[at].ground.box;
+            if (std::abs(now.w - p.ground.box.w) > 1e-6 || std::abs(now.h - p.ground.box.h) > 1e-6) {
+                Node *whole = Find(&d_.nodes, over);
+                Erase(whole, L"full");
+                Erase(whole, L"fit");
+                Put(whole, L"width", Text(p.box.w));
+                Put(whole, L"height", Text(p.box.h));
+                PutAt(whole, p, p.box, BoxIn(p)({0, 0}));
+            }
+        }
+        if (const Refusal r = Settle(was, at); r != Refusal::None) return r;
+        return wrong_ ? Refusal::Not : Refusal::None;
+    }
+
 private:
     // What is in the group `g` is placed in.
     sg::Ground Within(const Rest &r, int g) const {
@@ -393,6 +420,14 @@ Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &c
 Refusal Carry(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids) {
     sg::Document next = *document;
     if (const Refusal r = Making(&next, canvas).Carry(before, ids); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Cover(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id, const std::wstring &over, Point from, Point to) {
+    if (!(canvas.width > 0 && canvas.height > 0)) return Refusal::Not;
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas).Cover(before, id, over, from, to); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }
