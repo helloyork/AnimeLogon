@@ -348,6 +348,11 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 # Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
 # and refused where a component may not read them or writes one out.
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
+# A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
+target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
+# The settings app's scene preview, in the sandbox, while its values change.
+target_sources(animelogon_tests PRIVATE scenepreview_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
 # Layers cut out of a theme's wallpaper: the format, the order the person gives them, their shapes in the
 # library and in packages, and a stack of layers and components drawn by the logon screen's presenter, the
 # settings app's pictures and a theme's cover alike.

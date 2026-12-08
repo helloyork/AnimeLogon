@@ -1,0 +1,16 @@
+# A 4K draft of two pictures and a mask, edited as fast as a slider and a brush go: run with
+#   scene_preview --live tools/live/edits.txt <output directory> --width 3840 --height 2160
+open generated 3840 2160
+memory at the start
+record 10
+# Each turn: the stroke so far becomes the draft's, the figure moves, and the next dab is painted.
+run 300 at 60: settle hair; set hero x 900 1500; mark; paint hair 240
+report while the document and the mask change together
+compare
+refuse unknown
+refuse pixels
+refuse nodes
+run 60 at 60: set hero rotation 0 12; mark
+report after the refusals
+save last.png
+kill
