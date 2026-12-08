@@ -13,7 +13,8 @@
 namespace animelogon::rig {
 namespace {
 
-constexpr int kGrid = 1536;  // cells along the box's longer side at most
+constexpr int kGrid = 1536;       // cells along the box's longer side at most
+constexpr double kMargin = 0.015;  // the margin when none is asked for, as a part of the box's longer side
 
 struct P {
     int x = 0, y = 0;
@@ -141,9 +142,9 @@ std::vector<int> Nearest(const std::vector<uint8_t> &set, int width, int height)
     return near;
 }
 
-// Clears from `cells` each group of touching cells (corners count) that is nowhere `length` long or
-// tall. With `keepBorder`, groups that reach the grid's border stay.
-void DropShort(std::vector<uint8_t> &cells, int width, int height, int length, bool keepBorder) {
+// Clears from `cells` each group of touching cells (corners count) that is nowhere `length` long or tall and
+// does not reach the grid's border.
+void DropShort(std::vector<uint8_t> &cells, int width, int height, int length) {
     std::vector<uint8_t> seen(cells.size(), 0);
     std::vector<int> group;
     for (int start = 0; start < (int)cells.size(); ++start) {
@@ -163,15 +164,75 @@ void DropShort(std::vector<uint8_t> &cells, int width, int height, int length, b
                     }
                 }
         }
-        if (keepBorder && (left == 0 || top == 0 || right == width - 1 || bottom == height - 1)) continue;
+        if ((left == 0 || top == 0 || right == width - 1 || bottom == height - 1)) continue;
         if (right - left + 1 < length && bottom - top + 1 < length)
             for (int c : group) cells[c] = 0;
     }
 }
 
+// Going round a region of cells with it on the right: the directions east, south, west and north, and the
+// cells ahead of a corner on the left and on the right of each.
+constexpr int kStepX[4] = {1, 0, -1, 0}, kStepY[4] = {0, 1, 0, -1};
+constexpr int kLeftX[4] = {0, 0, -1, -1}, kLeftY[4] = {-1, 0, 0, -1}, kRightX[4] = {0, -1, -1, 0}, kRightY[4] = {0, 0, -1, -1};
+
+// How far apart two visible cells are along the picture's outline. The tips of two strands may lie side by
+// side and yet be the length of both apart, or not be joined at all.
+class AlongOutline {
+public:
+    AlongOutline(const Grid &g) : first_(g.visible.size(), -1) {
+        const int w = g.width, h = g.height;
+        auto seen = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && g.visible[(size_t)y * w + x]; };
+        std::vector<uint8_t> done(g.visible.size(), 0);  // the cells whose top side has been walked
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                if (!seen(x, y) || seen(x, y - 1) || done[(size_t)y * w + x]) continue;
+                const int loop = (int)lengths_.size();
+                int cx = x, cy = y, d = 0, at = 0;
+                do {
+                    if (d == 0) done[(size_t)cy * w + cx] = 1;
+                    const size_t own = (size_t)(cy + kRightY[d]) * w + cx + kRightX[d];
+                    sides_.push_back({loop, at++, first_[own]});
+                    first_[own] = (int)sides_.size() - 1;
+                    cx += kStepX[d];
+                    cy += kStepY[d];
+                    // Cells that touch at a corner go together here: a hair drawn aslant is one hair.
+                    const bool left = seen(cx + kLeftX[d], cy + kLeftY[d]), right = seen(cx + kRightX[d], cy + kRightY[d]);
+                    d = left ? (d + 3) % 4 : right ? d : (d + 1) % 4;
+                } while (cx != x || cy != y || d != 0);
+                lengths_.push_back(at);
+            }
+    }
+    // Whether the way along the outline from one cell to the other is more than `most` longer than the
+    // straight one. Between two outlines there is none; but one no longer than `most` is a speck or a
+    // pinhole, which does not count.
+    bool Apart(int a, int b, int width, double most) const {
+        if (a == b) return false;
+        const double dx = a % width - b % width, dy = a / width - b / width, straight = std::sqrt(dx * dx + dy * dy);
+        for (int i = first_[a]; i >= 0; i = sides_[i].next)
+            for (int k = first_[b]; k >= 0; k = sides_[k].next) {
+                const Side &p = sides_[i], &q = sides_[k];
+                if (p.loop != q.loop) {
+                    if (std::min(lengths_[p.loop], lengths_[q.loop]) <= most) return false;
+                    continue;
+                }
+                const int way = std::abs(p.at - q.at);
+                if (std::min(way, lengths_[p.loop] - way) - straight <= most) return false;
+            }
+        return true;
+    }
+
+private:
+    struct Side {
+        int loop, at, next;  // which outline, how far round it, and another side of the same cell
+    };
+    std::vector<int> first_, lengths_;
+    std::vector<Side> sides_;
+};
+
 // The cells the mesh covers: the visible ones and a margin around them. Where the margins of two parts
-// of the picture would meet, the cells in the middle between them stay free, so that the parts remain
-// apart (two strands of hair), unless the gap is too short to matter or `keepGaps` is false.
+// of the picture would meet, the cells in the middle between them stay free, out to where the margins
+// end, so that the parts remain apart (two strands of hair), unless the gap is too short to matter or
+// `keepGaps` is false.
 void Cover(Grid &g, double margin, int shortest, bool keepGaps) {
     const std::vector<int> near = Nearest(g.visible, g.width, g.height);
     const int w = g.width, h = g.height;
@@ -182,25 +243,27 @@ void Cover(Grid &g, double margin, int shortest, bool keepGaps) {
         return dx * dx + dy * dy;
     };
     std::vector<uint8_t> gap(g.visible.size(), 0);
-    // The middle of a gap: where the nearest visible cells of two neighbours lie in opposite directions.
-    auto compare = [&](int x, int y, int x2, int y2) {
-        const size_t a = (size_t)y * w + x, b = (size_t)y2 * w + x2;
-        if (g.visible[b] || near[a] == near[b]) return;
-        const double ux = near[a] % w - x, uy = near[a] / w - y, vx = near[b] % w - x2, vy = near[b] / w - y2;
-        const double dot = ux * vx + uy * vy;
-        if (dot < 0 && dot * dot > 0.12 * (ux * ux + uy * uy) * (vx * vx + vy * vy)) gap[a] = gap[b] = 1;
-    };
-    auto seen = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && g.visible[(size_t)y * w + x]; };
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            if (g.visible[(size_t)y * w + x] || away(x, y) > looked) continue;
-            // A gap one cell wide has no two neighbours across it.
-            if ((seen(x - 1, y) && seen(x + 1, y)) || (seen(x, y - 1) && seen(x, y + 1))) gap[(size_t)y * w + x] = 1;
-            if (x + 1 < w) compare(x, y, x + 1, y);
-            if (y + 1 < h) compare(x, y, x, y + 1);
-        }
-    if (keepGaps) DropShort(gap, w, h, shortest, false);
-    else std::fill(gap.begin(), gap.end(), (uint8_t)0);
+    if (keepGaps) {
+        const AlongOutline along(g);
+        // A way there and back as deep as the gap must be, and more than round a corner within the margin.
+        const double most = std::max(2.0 * shortest, margin);
+        auto seen = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && g.visible[(size_t)y * w + x]; };
+        // The middle of a gap: where two neighbours are nearest to places far from each other.
+        auto compare = [&](int a, int b) {
+            if (!g.visible[b] && near[a] != near[b] && along.Apart(near[a], near[b], w, most)) gap[a] = gap[b] = 1;
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int i = y * w + x;
+                if (g.visible[i] || away(x, y) > looked) continue;
+                // A gap one cell wide has no two neighbours across it.
+                if ((seen(x - 1, y) && seen(x + 1, y) && along.Apart(i - 1, i + 1, w, most)) ||
+                    (seen(x, y - 1) && seen(x, y + 1) && along.Apart(i - w, i + w, w, most)))
+                    gap[i] = 1;
+                if (x + 1 < w) compare(i, i + 1);
+                if (y + 1 < h) compare(i, i + w);
+            }
+    }
     g.solid.assign(g.visible.size(), 0);
     std::vector<uint8_t> empty(g.visible.size(), 0);
     for (int y = 0; y < h; ++y)
@@ -209,7 +272,7 @@ void Cover(Grid &g, double margin, int shortest, bool keepGaps) {
             g.solid[i] = g.visible[i] || (!gap[i] && away(x, y) <= reach);
             empty[i] = !g.solid[i];
         }
-    DropShort(empty, w, h, shortest, true);
+    DropShort(empty, w, h, shortest);
     for (size_t i = 0; i < empty.size(); ++i) g.solid[i] = !empty[i];
 }
 
@@ -222,12 +285,9 @@ struct Loop {
 // The borders of the covered cells. Cells that touch only at a corner are not joined there: each one's
 // border is drawn a little inside that corner.
 std::vector<Loop> Outline(const Grid &g) {
-    static const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};  // east, south, west, north
-    // The cells ahead of a corner when going in a direction, on the left and on the right of it.
-    static const int lx[4] = {0, 0, -1, -1}, ly[4] = {-1, 0, 0, -1}, rx[4] = {0, -1, -1, 0}, ry[4] = {0, 0, -1, -1};
     const int w = g.width, h = g.height;
     std::vector<uint8_t> done((size_t)w * h, 0);  // the cells whose top border has been walked
-    const int inset = std::max(1, g.UnitsX(1) / 5);
+    constexpr int inset = 1;  // less than half a pixel: no pixel's middle is left out
     std::vector<Loop> loops;
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -236,15 +296,15 @@ std::vector<Loop> Outline(const Grid &g) {
             int cx = x, cy = y, d = 0;
             do {
                 if (d == 0) done[(size_t)cy * w + cx] = 1;
-                cx += dx[d];
-                cy += dy[d];
-                const bool left = g.Solid(cx + lx[d], cy + ly[d]), right = g.Solid(cx + rx[d], cy + ry[d]);
+                cx += kStepX[d];
+                cy += kStepY[d];
+                const bool left = g.Solid(cx + kLeftX[d], cy + kLeftY[d]), right = g.Solid(cx + kRightX[d], cy + kRightY[d]);
                 const int next = !right ? (d + 1) % 4 : left ? (d + 3) % 4 : d;
                 if (next != d) {
                     P p{g.UnitsX(cx), g.UnitsY(cy)};
                     if (!right && left) {  // only a corner is shared: step back into the own cell
-                        p.x -= (dx[d] + dx[(d + 3) % 4]) * inset;
-                        p.y -= (dy[d] + dy[(d + 3) % 4]) * inset;
+                        p.x -= (kStepX[d] + kStepX[(d + 3) % 4]) * inset;
+                        p.y -= (kStepY[d] + kStepY[(d + 3) % 4]) * inset;
                     }
                     loop.points.push_back(p);
                 }
@@ -256,7 +316,7 @@ std::vector<Loop> Outline(const Grid &g) {
 }
 
 // Takes away the corners an outline does not need, those that matter least first. A corner goes when
-// what it leaves stays within `tolerance` of the border, no visible cell loses more than its rim, and no
+// what it leaves stays within `tolerance` of the border, no visible cell loses any of itself, and no
 // other corner would come to lie on the other side: so outlines never cross, however narrow a gap is.
 class Simplifier {
 public:
@@ -348,11 +408,12 @@ private:
                 }
         // A corner that stands out takes a triangle of the covered side with it.
         if (turn > 0) {
-            const double units = (double)kUnits * grid_.cell / std::max(grid_.pixelWidth, grid_.pixelHeight), rim = 0.15;
+            const double units = (double)kUnits * grid_.cell / std::max(grid_.pixelWidth, grid_.pixelHeight);
             for (int y = (int)(top / units); y <= (int)(bottom / units) && y < grid_.height; ++y)
                 for (int x = (int)(left / units); x <= (int)(right / units) && x < grid_.width; ++x) {
                     if (!grid_.visible[(size_t)y * grid_.width + x]) continue;
-                    const double x0 = (x + rim) * units, x1 = (x + 1 - rim) * units, y0 = (y + rim) * units, y1 = (y + 1 - rim) * units;
+                    // Its corners are whole units, as the outline's are.
+                    const double x0 = grid_.UnitsX(x), x1 = grid_.UnitsX(x + 1), y0 = grid_.UnitsY(y), y1 = grid_.UnitsY(y + 1);
                     if (Meets(a, b.p, c, x0, y0, x1, y1)) return false;
                 }
         }
@@ -840,7 +901,7 @@ bool Refine(Triangulation &t, const Sizing &sizing, double shortest) {
 // One try with points `spacing` units apart. 1 done, 0 too many vertices, -1 nothing to mesh.
 int Try(const scenedraft::Pixels &picture, Grid &grid, const Sizing &sizing, double margin, bool keepGaps, Mesh *out) {
     const double cell = (double)kUnits * grid.cell / std::max(picture.width, picture.height);
-    const double marginCells = margin > 0 ? margin / grid.cell : std::max(2.0, sizing.spacing * 0.12 / cell);
+    const double marginCells = margin > 0 ? margin / grid.cell : std::max(2.0, kMargin * kUnits / cell);
     Cover(grid, std::min(marginCells, 64.0), std::max(3, (int)(sizing.spacing * 0.5 / cell)), keepGaps);
     std::vector<Loop> loops = Outline(grid);
     if (loops.size() * 3 > kMaxVertices) return 0;

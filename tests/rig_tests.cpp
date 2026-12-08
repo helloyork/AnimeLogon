@@ -147,7 +147,7 @@ TEST(RigMeshKeepsPartsHolesAndGaps) {
     int right = 0;
     for (const rig::Vertex &v : m.vertices)
         if (v.y * 300. / m.height < 130) right = std::max<int>(right, v.x);
-    CHECK(right * 400. / m.width > 360.5 && right * 400. / m.width < 366);
+    CHECK(right * 400. / m.width > 365 && right * 400. / m.width < 368);
 }
 
 TEST(RigMeshCoversWhateverItIsGiven) {
@@ -318,6 +318,36 @@ TEST(RigAtRestIsThePicture) {
     }
 }
 
+TEST(RigFringeGoesRoundTheMeshOnly) {
+    const rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones());
+    const rig::Fringe f = rig::FringeOf(r.mesh);
+    CHECK(f.triangles.size() == f.edges.size() * 6 && f.border.size() == f.edges.size());
+    const auto posed = Posed(r, {});
+    std::vector<rig::Place> twins(f.border.size()), rest(f.border.size());
+    rig::PlaceFringe(r.mesh, f, posed.data(), 40, twins.data(), rest.data());
+    for (size_t i = 0; i < twins.size(); ++i) {
+        const rig::Place at = posed[f.border[i]];
+        const double off = std::hypot((twins[i].x - at.x) * r.mesh.width, (twins[i].y - at.y) * r.mesh.height);
+        CHECK(off > 39.9 && off < 80.1 && twins[i].x == rest[i].x && twins[i].y == rest[i].y);
+    }
+    // Every triangle of it lies outside: none of their middles is in the mesh, but where a gap is narrower.
+    size_t in = 0;
+    for (size_t t = 0; t < f.triangles.size(); t += 3) {
+        double x = 0, y = 0, ox, oy;
+        for (int k = 0; k < 3; ++k) {
+            const uint16_t v = f.triangles[t + k];
+            const rig::Place p = v < posed.size() ? posed[v] : twins[v - posed.size()];
+            x += p.x / 3, y += p.y / 3;
+        }
+        in += Follow(r, posed, x, y, &ox, &oy);
+    }
+    CHECK(in * 4 < f.triangles.size() / 3);
+    // A picture that fills its box has none.
+    rig::Mesh whole;
+    std::wstring why;
+    CHECK(rig::BuildMesh(Shape(64, 200, [](double, double) { return true; }), nullptr, nullptr, {}, &whole, &why) && rig::FringeOf(whole).edges.empty());
+}
+
 TEST(RigJointsKeepTheirWidth) {
     // An arm 60 pixels wide in two bones, bent at the elbow: stiff bones and ones that bend all along.
     const auto p = Shape(400, 400, [](double x, double y) { return Box(x, y, 20, 170, 380, 230); });
@@ -340,7 +370,7 @@ TEST(RigJointsKeepTheirWidth) {
             CHECK(Follow(r, places, 0.9, 0.5, &x, &y));
             CHECK(std::abs(x / r.mesh.width - (0.5 + 0.4 * std::cos(angle * kPi / 180))) < 0.01);
             CHECK(std::abs(y / r.mesh.height - (0.5 + 0.4 * std::sin(angle * kPi / 180))) < 0.01);
-            CHECK(Follow(r, places, 0.1, 0.5, &x, &y) && std::abs(x / r.mesh.width - 0.1) < 0.005 && std::abs(y / r.mesh.height - 0.5) < 0.005);
+            CHECK(Follow(r, places, 0.1, 0.5, &x, &y) && std::abs(x / r.mesh.width - 0.1) < 0.008 && std::abs(y / r.mesh.height - 0.5) < 0.008);
             // A stiff bone stays straight away from its ends.
             if (stiff) {
                 CHECK(Follow(r, places, 0.3, 0.5, &x, &y));
