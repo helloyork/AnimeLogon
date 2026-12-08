@@ -140,7 +140,7 @@ Image Moved(const paint::CutOut &cut, int shift) {
     for (int y = 0; y < cut.layer.height; ++y)
         for (int x = 0; x < cut.layer.width; ++x) {
             const int tx = cut.area.left + x + shift, ty = cut.area.top + y;
-            if (tx < 0 || tx >= out.width) continue;
+            if (tx < 0 || tx >= out.width || ty < 0 || ty >= out.height) continue;
             const uint8_t *p = &cut.layer.bytes[((size_t)y * cut.layer.width + x) * 4];
             uint8_t *to = &out.bytes[((size_t)ty * out.width + tx) * 4];
             for (int c = 0; c < 3; ++c) to[c] = (uint8_t)((to[c] * (255 - p[3]) + p[c] * p[3] + 127) / 255);
