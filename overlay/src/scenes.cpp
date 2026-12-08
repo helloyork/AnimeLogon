@@ -67,10 +67,11 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
         options.quality = render_.quality; options.videoMemory = render_.videoMemory; options.particles = render_.particles;
         options.initial.framing = e.framing;
         options.initial.pieces = e.pieces; options.room = e.pieces.size();
+        options.aside = true;
         // The user's values become the scene's defaults, so the renderer needs nothing else.
         if (scene::LoadWithValues(wallpapers[id]->sceneDir,e.values,&files,&document,&why) &&
             host->Start(presenter.device(),files,e.width,e.height,options,&why)) {
-            e.host = std::move(host); e.last = GetTickCount64(); e.everReady = false;
+            e.host = std::move(host); e.last = e.asked = GetTickCount64(); e.everReady = false; e.starting = true;
             e.hears = scenegraph::ReadsSound(document);
             e.failed = false;
         } else {
@@ -88,7 +89,26 @@ void Scenes::Begin() {
     for (auto &[id,e] : entries_) {
         e.active = e.failures < 3 && !e.blocked && !e.staticOnly && !stillThisLock_; e.fade = 0; e.last = GetTickCount64(); e.frames = 0;
         if (e.active && e.failed) { e.failed = false; Fail(e.id,L"renderer could not be prepared"); }
+        else if (e.host && !e.failed) Arrived(e,e.last);
     }
+}
+bool Scenes::Arrived(Entry &e, ULONGLONG now) {
+    if (!e.starting) return true;
+    std::wstring why;
+    const auto arrival = e.host->Arrive(&why);
+    e.last = now;
+    if (arrival == scene::Host::Arrival::Waiting) return false;
+    e.starting = false;
+    if (arrival == scene::Host::Arrival::Here) {
+        ALOG(L"scene: %s: scene.exe runs, %llu ms after it was asked for",e.id.c_str(),now-e.asked);
+        return true;
+    }
+    if (live_ && e.active) Fail(e.id,L"scene.exe could not start: "+why);
+    else {
+        ALOG(L"scene: %s could not be prepared (%s); its static image remains available",e.id.c_str(),why.c_str());
+        e.host.reset(); e.failed = true;
+    }
+    return false;
 }
 void Scenes::Fail(const std::wstring &id, const std::wstring &why) {
     if (health_.Blocked(id)) return;
@@ -118,6 +138,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
     const bool moving = draw && rate > 0;
     for (auto &[id,e] : entries_) {
         if (!e.host || e.failed) continue;
+        if (!Arrived(e,now)) { changed = changed || e.failed; continue; }
         // The values are already the scene's defaults (Bake), so none go with the inputs.
         scene::Inputs own = inputs;
         own.framing = e.framing; own.pieces = e.pieces;
@@ -130,11 +151,13 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
         }
         // A running scene that shows no new frame for two seconds has stalled. Until it is ready its
         // process is still starting, reading its textures and timing its trial, which a slow PC can
-        // take longer over while the static image covers the screen; that gets ten seconds.
+        // take longer over while the static image covers the screen; that gets ten seconds, and more
+        // while Windows starts.
         std::wstring why;
         const bool ready = e.host->Ready();
-        if (live_ && e.active && (e.host->Failed(&why) || (moving && now-e.last > (ready ? 2000u : 10000u)))) {
-            if (why.empty()) why = ready ? L"no new frame for two seconds" : L"not ready within ten seconds";
+        const ULONGLONG most = ready ? 2000 : e.last < kWindowsStartsMs ? kPrepareStartingMs : 10000;
+        if (live_ && e.active && (e.host->Failed(&why) || (moving && now-e.last > most))) {
+            if (why.empty()) why = Format(ready ? L"no new frame for %llu seconds" : L"not ready within %llu seconds",most/1000);
             Fail(e.id,why); changed = true;
         }
         if (!moving) e.last = now;

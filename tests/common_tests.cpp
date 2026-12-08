@@ -11,6 +11,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
 #include "animelogon/gpu.h"
+#include "animelogon/library.h"
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
@@ -454,6 +455,16 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
     CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
     put(L"overlay.exe", L"GpuPreference=1;");
     CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    // With the programs once on the library's drive: what was given them there counts until the ones
+    // where they are now are given something.
+    library::UseForTests(L"Q:\\AnimeLogon\\Library");
+    const std::wstring before = L"GpuPreference=2;";
+    RegSetValueExW(entries, L"Q:\\AnimeLogon\\overlay.exe", 0, REG_SZ, reinterpret_cast<const BYTE *>(before.c_str()), (DWORD)((before.size() + 1) * sizeof(wchar_t)));
+    CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    for (const wchar_t *program : {L"overlay.exe", L"animelogon.exe"}) RegDeleteValueW(entries, (paths::ModuleDir() + program).c_str());
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    library::UseForTests(L"");
+    CHECK(gpu::WindowsPreference(hive) == Preference::None);
     RegCloseKey(entries);
     RegCloseKey(hive);
     RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());

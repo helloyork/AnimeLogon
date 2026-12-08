@@ -1,6 +1,6 @@
-// The drives an install can go on: Windows' own (Program Files, with the library in ProgramData)
-// or another local drive (<drive>:\AnimeLogon, with the library in it; library.h). What makes a
-// drive unsuitable is decided by library::Judge from the facts gathered here.
+// The drives the library can go on: Windows' own (in ProgramData) or another local drive (in
+// <drive>:\AnimeLogon; library.h). The programs are in Program Files either way. What makes a drive
+// unsuitable is decided by library::Judge from the facts gathered here.
 #pragma once
 
 #include <string>
@@ -17,7 +17,7 @@ animelogon::library::DriveFacts Probe(wchar_t letter);
 struct Drive {
     wchar_t letter = 0;
     std::wstring label;               // the volume's own name, may be empty
-    std::wstring installDir;          // where an install on it goes
+    std::wstring folder;              // its folder, <drive>:\AnimeLogon; empty for Windows' own
     unsigned long long freeBytes = 0, totalBytes = 0;
     bool system = false;
     animelogon::library::Refusal refusal = animelogon::library::Refusal::None;
@@ -30,8 +30,5 @@ std::vector<Drive> List();
 
 // The drive Windows is on, as a letter.
 wchar_t SystemLetter();
-
-// The install directory on `letter`: Program Files on Windows' drive, <letter>:\AnimeLogon elsewhere.
-std::wstring InstallDirOn(wchar_t letter, const std::wstring &programFiles);
 
 }  // namespace drives

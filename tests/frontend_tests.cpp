@@ -27,6 +27,7 @@
 #include "animelogon/luascan.h"
 #include "animelogon/paths.h"
 #include "animelogon/text.h"
+#include "heldfile.h"
 
 using namespace animelogon;
 
@@ -827,6 +828,34 @@ TEST(FrontendRefusesToRunOutsideItsSandbox) {
     CHECK(code == 2);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+}
+
+// Windows takes its time over frontend.exe, as it may while it starts: a screen that ends meanwhile does
+// not wait for it.
+TEST(FrontendStillBeingMadeDoesNotHoldTheScreensEnd) {
+    const std::wstring dir = Scratch(L"held");
+    const std::string alc = ToUtf8(kMeta + L"<script lang=\"lua\">\nopen = false\n</script>\n<div><p>{open}</p></div>");
+    WriteText(dir + L"\\component.alc", alc);
+    std::wstring why;
+    auto c = std::make_shared<alc::Component>();
+    CHECK(alc::Parse(alc, c.get(), &why) && c->frontend);
+    front::Screen::Options o;
+    o.trusted = false;
+    o.keepDir = dir;
+    o.program = dir + L"\\frontend.exe";
+    CHECK(CopyFileW((paths::ModuleDir() + L"frontend.exe").c_str(), o.program.c_str(), FALSE));
+    {
+        HeldFile held(o.program);
+        CHECK(held.held());
+        front::Screen screen(o);
+        screen.Cover(false, L"", {{4, L"c1", dir, L"i1", L"t1", std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), {}}});
+        CHECK(held.Wanted(10000));
+        const ULONGLONG before = GetTickCount64();
+        screen.End();
+        CHECK(GetTickCount64() - before < 3000);
+        CHECK(held.held());
+    }
+    for (int i = 0; i < 100 && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; ++i, Sleep(50)) RemoveTree(dir);
 }
 
 TEST(FrontendRunsSandboxedForTheScreen) {

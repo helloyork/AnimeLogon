@@ -34,25 +34,44 @@ bool H264Available();
 bool WebView2Installed();
 
 std::wstring ProgramFilesDir();
-std::wstring DefaultInstallDir();
-// The SYSTEM service runs from the install directory, so it must lie inside Program Files, or be
-// <drive>:\AnimeLogon on another local drive that library::Judge does not refuse (drives.h).
-bool InstallDirAllowed(const std::wstring &dir);
-// Why `dir` cannot take an install, in a sentence; empty when it can.
-std::wstring DirRefusal(const std::wstring &dir);
-// A sentence for why a drive cannot hold an install.
+
+// Where an install goes. The programs go into a folder in Program Files whatever drive is chosen, so
+// that the lock screen is up as soon as Windows' logon screen is (library.h says why); the library, and
+// with it the web wallpaper runtime, go on the drive chosen.
+struct Target {
+    std::wstring programs;  // the install directory
+    std::wstring folder;    // <drive>:\AnimeLogon for a library on another drive than Windows'; else empty, for ProgramData
+    // What the runtime's web\ is in.
+    const std::wstring &Runtime() const { return folder.empty() ? programs : folder; }
+};
+// C:\Program Files\AnimeLogon, with the library in ProgramData.
+Target DefaultTarget();
+// Where an update of the installed copy goes: the library stays on its drive, and the programs where
+// they are, or in DefaultTarget's folder for a version that had them on the library's drive (1.2.1 and
+// earlier). DefaultTarget when AnimeLogon is not installed.
+Target InstalledTarget();
+// Why `target` cannot take an install, in a sentence; empty when it can. The SYSTEM service runs from the
+// install directory, so that must lie inside Program Files; the folder must be <drive>:\AnimeLogon on
+// another local drive that library::Judge does not refuse (drives.h).
+std::wstring TargetRefusal(const Target &target);
+// A sentence for why a drive cannot hold the library.
 std::wstring RefusalText(animelogon::library::Refusal why);
 // The version in the uninstall entry; empty when AnimeLogon is not installed.
 std::wstring InstalledVersion();
-// Free space on the volume `dir` would be on (its nearest existing ancestor's).
-unsigned long long FreeBytes(const std::wstring &dir);
-unsigned long long RequiredBytes();
+// The drives without the room an install at `target` takes on them: Windows' for the programs, the
+// chosen one for the runtime and the bundled wallpaper. An update replaces files of about the same
+// size, so a drive that has its files already is not counted.
+struct Short {
+    std::wstring drive;  // "C:"
+    unsigned long long need = 0, free = 0;
+};
+std::vector<Short> ShortOfRoom(const Target &target);
 
 // What stops an install before it starts: each with what to do about it. Empty when it can go.
 struct Blocker {
     std::wstring title, detail;
 };
-std::vector<Blocker> CheckBeforeInstall(const std::wstring &targetDir);
+std::vector<Blocker> CheckBeforeInstall(const Target &target);
 
 struct InstallOptions {
     bool desktopShortcut = false;
@@ -67,29 +86,32 @@ struct InstallOptions {
 // Changes nothing where there are no programs for the processor Windows runs on
 // (payload::InstallMachine), and installs that processor's programs otherwise. Stops the service of
 // an install being updated, and starts it again if the update fails before its own is installed.
-// On a drive other than Windows' own, makes <drive>:\AnimeLogon and its Library administrators-only
-// and pins the library there (library.h), refusing a directory of that name somebody else made; in
-// Program Files, unpins it. Takes %ProgramData%\AnimeLogon and the library's wallpapers\,
+// With a drive chosen for the library, makes <drive>:\AnimeLogon and its Library administrators-only
+// and pins the library there (library.h), refusing a directory of that name somebody else made;
+// without, unpins it. Takes %ProgramData%\AnimeLogon and the library's wallpapers\,
 // components\ and themes\ (then opens install.log in ProgramData), deletes the videos\ and skins\
 // stores from before themes, closes AnimeLogon's own windows on this desktop (the settings app, the
-// icon in the notification area), writes the program files to `targetDir` (InstallDirAllowed; an
-// update does not move to or from another drive) -- a file still in use elsewhere
+// icon in the notification area), writes the programs and the runtime to `target` (TargetRefusal; an
+// update does not take the library to another drive) -- a file still in use elsewhere
 // is moved aside and deleted at the next restart -- and deletes config.exe there (the settings app
 // of earlier versions), bakes the background, writes default settings (the default theme) unless
 // settings.ini already names a theme, registers the uninstall entry and .altheme files (assoc.h),
 // installs the service, switches off other programs that draw the logon screen (others.h) and only
 // then applies the Windows lock-screen changes; a failure there undoes them (with `setupInApp`,
 // neither of those last two: see InstallOptions). Ends with the shortcuts, the Run entry that shows
-// the icon at sign-in and the icon itself for whoever is signed in here (needs COM), and says
-// when the settings app will not find the WebView2 runtime.
-Report Install(const std::wstring &targetDir, const InstallOptions &options = {});
+// the icon at sign-in and the icon itself for whoever is signed in here (needs COM), deletes the
+// programs an earlier version had on the library's drive, and says when the settings app will not find
+// the WebView2 runtime. Until the new programs are registered, the ones on the library's drive are the
+// install: a failure before then leaves them as they were.
+Report Install(const Target &target, const InstallOptions &options = {});
 
 // Closes AnimeLogon's windows on this desktop, removes the shortcuts, the Run entry, the
 // uninstall entry and what registered .altheme files (assoc.h), stops and removes the service,
 // restores the Windows lock screen, and deletes the installed files (at the next restart if in
 // use). `keepData` leaves the themes, their wallpapers and components, and settings.ini in place
 // (a library on another drive keeps <drive>:\AnimeLogon too, for a later install there to find);
-// otherwise all of %ProgramData%\AnimeLogon goes, and the library wherever it is.
+// otherwise all of %ProgramData%\AnimeLogon goes, and the library wherever it is. With that drive away,
+// or another in its place (library::VerifyFolder), nothing on it is touched.
 Report Uninstall(bool keepData, const Progress &progress = {});
 
 }  // namespace engine

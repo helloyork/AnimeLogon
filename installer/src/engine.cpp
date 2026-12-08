@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <vector>
 
 #include "animelogon/background.h"
@@ -262,11 +263,12 @@ HRESULT StartTrayOnDesktop(const std::wstring &targetDir) {
     return hr;
 }
 
-// A quick size of the programs, for the uninstall entry's EstimatedSize: the files in `dir` and in
-// the web wallpaper runtime's folders, the largest part.
-DWORD DirSizeKb(const std::wstring &dir) {
+// A quick size of the programs, for the uninstall entry's EstimatedSize: the files in the install
+// directory and in the web wallpaper runtime's folders, the largest part.
+DWORD SizeKb(const Target &target) {
     uint64_t total = 0;
-    for (const std::wstring &d : {dir, dir + L"\\" + payload::kRuntimeDir, dir + L"\\" + payload::kRuntimeDir + L"\\locales"}) {
+    const std::wstring runtime = target.Runtime() + L"\\" + payload::kRuntimeDir;
+    for (const std::wstring &d : {target.programs, runtime, runtime + L"\\locales"}) {
         WIN32_FIND_DATAW fd;
         HANDLE f = FindFirstFileW((d + L"\\*").c_str(), &fd);
         if (f == INVALID_HANDLE_VALUE) continue;
@@ -279,7 +281,8 @@ DWORD DirSizeKb(const std::wstring &dir) {
     return (DWORD)(total / 1024);
 }
 
-DWORD WriteUninstallEntry(const std::wstring &targetDir) {
+DWORD WriteUninstallEntry(const Target &target) {
+    const std::wstring &targetDir = target.programs;
     HKEY key = nullptr;
     DWORD e = RegCreateKeyExW(HKEY_LOCAL_MACHINE, kUninstallKey, 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY,
                               nullptr, &key, nullptr);
@@ -297,7 +300,7 @@ DWORD WriteUninstallEntry(const std::wstring &targetDir) {
         WriteRegString(key, L"QuietUninstallString", uninstall + L" --quiet"),
         WriteRegDword(key, L"NoModify", 1),
         WriteRegDword(key, L"NoRepair", 1),
-        WriteRegDword(key, L"EstimatedSize", DirSizeKb(targetDir)),
+        WriteRegDword(key, L"EstimatedSize", SizeKb(target)),
     };
     RegCloseKey(key);
     for (DWORD r : results)
@@ -305,12 +308,12 @@ DWORD WriteUninstallEntry(const std::wstring &targetDir) {
     return ERROR_SUCCESS;
 }
 
-// <drive>:\AnimeLogon for an install on a drive other than Windows' own, and the library in it,
+// <drive>:\AnimeLogon for a library on a drive other than Windows' own, and the library in it,
 // pinned in the registry (library.h). The directory is made here with administrators-only
 // permissions, or is one administrators already hold: an earlier install's, or what an uninstall
 // that kept the themes left. One that anybody else made or could change is left alone -- it may
 // be somebody's own folder -- and the install stops, saying so in `why`.
-DWORD PrepareDriveInstall(const std::wstring &dir, std::wstring *why) {
+DWORD PrepareFolder(const std::wstring &dir, std::wstring *why) {
     std::wstring w;
     if (secure::RootIsOpen(dir.substr(0, 3), &w)) {
         ALOG(L"install: %s lets %s remove what is in it", dir.substr(0, 3).c_str(), w.c_str());
@@ -334,7 +337,7 @@ DWORD PrepareDriveInstall(const std::wstring &dir, std::wstring *why) {
 
 // %ProgramData%\AnimeLogon and the directories in it, taken back and emptied if anyone but
 // an administrator could have prepared them: the logs, and the stores themes are made of (which
-// are in the library on the install's own drive when that is not Windows').
+// are in the library, on another drive when one was chosen for it).
 DWORD PrepareDataDir() {
     for (const std::wstring &dir : {paths::DataDir(), paths::LogDir(), WallpapersDir(), ComponentsDir(), ThemesDir()}) {
         const DWORD e = secure::SecureDirectory(dir);
@@ -451,17 +454,6 @@ bool WebView2RuntimePresent(const std::wstring &targetDir, USHORT arch) {
     return present;
 }
 
-// The nearest directory of `path` that exists, for asking about its volume.
-std::wstring ExistingAncestor(std::wstring path) {
-    while (!path.empty() && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        const size_t slash = path.find_last_of(L'\\');
-        if (slash == std::wstring::npos) return L"";
-        path.resize(slash);
-        if (path.size() == 2 && path[1] == L':') path += L'\\';
-    }
-    return path;
-}
-
 // Writes an installed file with `write`. One still running -- the settings app or the tray icon in
 // another account's session, which CloseRunningApp cannot reach -- is moved aside first (a running
 // program's file can be renamed, not replaced) and deleted at the next restart; it goes on running
@@ -498,7 +490,8 @@ DWORD Place(const wchar_t *name, USHORT arch, const std::wstring &to, bool requi
 
 // Deletes what is in `dir` and below but the files `keep` names (full paths), and with `keep`
 // empty `dir` itself: each file now, or at the next restart if it is in use. A link is deleted,
-// never followed. For folders in the install directory, which only administrators can change.
+// never followed. For folders in the install directory and in the library's drive's folder, which only
+// administrators can change.
 // `queued` is set when anything waits for the restart; returns the first failure.
 DWORD RemoveInstalled(const std::wstring &dir, const std::vector<std::wstring> &keep, bool *queued) {
     WIN32_FIND_DATAW fd;
@@ -536,13 +529,46 @@ DWORD RemoveInstalled(const std::wstring &dir, const std::vector<std::wstring> &
     return first;
 }
 
-// The web wallpaper runtime for `arch` into <install>\web\, when this setup program carries it:
+// Deletes the programs and the documents in `dir`, of this version and of earlier ones, and the
+// licences' folder whole; nothing else there. `queued` is set when anything waits for the restart;
+// returns the first failure.
+DWORD RemovePrograms(const std::wstring &dir, bool *queued) {
+    DWORD first = ERROR_SUCCESS;
+    std::vector<const wchar_t *> files = payload::Names(payload::Kind::Program);
+    files.insert(files.end(), std::begin(kRetired), std::end(kRetired));
+    const std::vector<const wchar_t *> documents = payload::Names(payload::Kind::Document);
+    files.insert(files.end(), documents.begin(), documents.end());
+    for (const wchar_t *file : files) {
+        const std::wstring path = dir + L"\\" + file;
+        const bool there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+        const DWORD e = RemoveFileOrQueue(path);
+        if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+        // Still there after a successful delete: queued for the next restart.
+        if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) *queued = true;
+    }
+    // Whatever version put what in it.
+    const DWORD e = RemoveInstalled(dir + L"\\licenses", {}, queued);
+    return first != ERROR_SUCCESS ? first : e;
+}
+
+// Deletes `dir` if it is empty; otherwise after the restart that removes what is still in use in it,
+// which is queued before it, so that it is empty by then.
+DWORD RemoveEmptied(const std::wstring &dir, bool *queued) {
+    if (RemoveDirectoryW(dir.c_str())) return ERROR_SUCCESS;
+    const DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return ERROR_SUCCESS;
+    if (!MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) return GetLastError();
+    *queued = true;
+    return ERROR_SUCCESS;
+}
+
+// The web wallpaper runtime for `arch` into `home`\web\ (Target::Runtime), when this setup program carries it:
 // web.exe and the CEF files beside it, unpacked, which every AppContainer may read. What an earlier
 // version had there and this one does not goes; so does a whole runtime this setup program carries
 // none of (a build made without it), so that no web.exe of another version is left to be started.
 // `moved` gets the share done. Returns the name of a file that could not be written in `failed`.
-DWORD PlaceRuntime(const std::wstring &targetDir, USHORT arch, const std::function<void(double)> &moved, std::wstring *failed) {
-    const std::wstring dir = targetDir + L"\\" + payload::kRuntimeDir;
+DWORD PlaceRuntime(const std::wstring &home, USHORT arch, const std::function<void(double)> &moved, std::wstring *failed) {
+    const std::wstring dir = home + L"\\" + payload::kRuntimeDir;
     const std::vector<const payload::File *> files = payload::Runtime(arch);
     bool queued = false;
     if (files.empty()) {
@@ -553,7 +579,7 @@ DWORD PlaceRuntime(const std::wstring &targetDir, USHORT arch, const std::functi
     }
     std::vector<std::wstring> written;
     for (const payload::File *f : files) {
-        const std::wstring to = targetDir + L"\\" + f->name;
+        const std::wstring to = home + L"\\" + f->name;
         if (!paths::CreateDirectories(to.substr(0, to.find_last_of(L'\\')))) {
             *failed = f->name;
             return GetLastError();
@@ -590,12 +616,12 @@ DWORD PlaceRuntime(const std::wstring &targetDir, USHORT arch, const std::functi
 // How long the installer and the uninstaller wait for the runtime's processes to end.
 constexpr DWORD kRuntimeEndWaitMs = 10000;
 
-// Waits for every process running <install>\web\web.exe to end, up to kRuntimeEndWaitMs. The
+// Waits for every process running `home`\web\web.exe to end, up to kRuntimeEndWaitMs. The
 // lock screen's web wallpapers end with the service, their sandbox's processes with them; Chromium's
 // take a moment longer to go, and until they have, their files can be neither replaced nor deleted.
 // A settings app's preview in another account's session goes on, and its files are moved aside.
-void WaitForRuntimeToEnd(const std::wstring &targetDir) {
-    const std::wstring exe = targetDir + L"\\" + payload::kRuntimeDir + L"\\web.exe";
+void WaitForRuntimeToEnd(const std::wstring &home) {
+    const std::wstring exe = home + L"\\" + payload::kRuntimeDir + L"\\web.exe";
     std::vector<HANDLE> running;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return;
@@ -629,8 +655,8 @@ constexpr DWORD kWarmWaitMs = 120000;
 // takes seconds -- 8-10 s in a virtual machine, where the first web wallpaper after an install
 // waited that long and every later one half a second -- and is better spent here than on the logon
 // screen.
-void WarmRuntime(const std::wstring &targetDir) {
-    const std::wstring dir = targetDir + L"\\" + payload::kRuntimeDir, exe = dir + L"\\web.exe";
+void WarmRuntime(const std::wstring &home) {
+    const std::wstring dir = home + L"\\" + payload::kRuntimeDir, exe = dir + L"\\web.exe";
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
     std::wstring line = L"\"" + exe + L"\" --warm";
     STARTUPINFOW si{sizeof(si)};
@@ -669,26 +695,34 @@ std::wstring RefusalText(library::Refusal why) {
     return L"";
 }
 
-// The SYSTEM service runs from here, so every directory on the way must already be closed
-// to everyone but administrators. Program Files is; so is <drive>:\AnimeLogon on a drive whose
-// root nobody else may delete from (library::Judge), the installer making it itself. An arbitrary
-// --dir may not be: a folder somebody made can be renamed away and replaced, contents and all.
-std::wstring DirRefusal(const std::wstring &dir) {
-    const std::wstring root = ProgramFilesDir();
-    if (paths::IsPlainAbsolute(dir) && paths::IsWithin(dir, root) && dir.size() > root.size()) return L"";
-    if (!library::IsDriveInstallDir(dir) || dir[0] == drives::SystemLetter())
-        return Tr("check.folder.detail", {{L"root", root}});
-    return RefusalText(library::Judge(drives::Probe(dir[0])));
+Target DefaultTarget() { return {ProgramFilesDir() + L"\\AnimeLogon", L""}; }
+
+Target InstalledTarget() {
+    Target p = DefaultTarget();
+    const std::wstring installed = machine::InstallDir();
+    if (installed.empty()) return p;
+    p.folder = library::Folder();
+    if (!library::IsDriveFolder(installed)) p.programs = installed;
+    else if (p.folder.empty()) p.folder = installed;
+    return p;
 }
 
-bool InstallDirAllowed(const std::wstring &dir) { return DirRefusal(dir).empty(); }
+// The SYSTEM service runs from the install directory, so every directory on the way must already be
+// closed to everyone but administrators, as Program Files is. An arbitrary --dir may not be: a folder
+// somebody made can be renamed away and replaced, contents and all. <drive>:\AnimeLogon is as closed
+// on a drive whose root nobody else may delete from (library::Judge), the installer making it itself.
+std::wstring TargetRefusal(const Target &target) {
+    const std::wstring root = ProgramFilesDir();
+    if (!paths::IsPlainAbsolute(target.programs) || !paths::IsWithin(target.programs, root) || target.programs.size() <= root.size() ||
+        (!target.folder.empty() && (!library::IsDriveFolder(target.folder) || target.folder[0] == drives::SystemLetter())))
+        return Tr("check.folder.detail", {{L"root", root}});
+    return target.folder.empty() ? L"" : RefusalText(library::Judge(drives::Probe(target.folder[0])));
+}
 
-std::wstring MoveRefusal(const std::wstring &targetDir) {
-    // The library goes where the install goes; carrying it to another drive is not an update's to do.
-    const std::wstring installed = machine::InstallDir();
-    if (installed.empty() || EqualsNoCase(installed, targetDir)) return L"";
-    if (!library::IsDriveInstallDir(targetDir) && !library::IsDriveInstallDir(installed)) return L"";
-    return Tr("install.error.move", {{L"dir", installed}});
+std::wstring MoveRefusal(const Target &target) {
+    // Carrying the library to another drive is not an update's to do.
+    if (machine::InstallDir().empty() || EqualsNoCase(InstalledTarget().folder, target.folder)) return L"";
+    return Tr("install.error.move", {{L"dir", library::Dir()}});
 }
 
 bool WebView2Installed() {
@@ -717,42 +751,50 @@ std::wstring InstalledVersion() {
     return version;
 }
 
-unsigned long long FreeBytes(const std::wstring &dir) {
-    const std::wstring existing = ExistingAncestor(dir);
-    ULARGE_INTEGER free{};
-    if (existing.empty() || !GetDiskFreeSpaceExW(existing.c_str(), &free, nullptr, nullptr)) return 0;
-    return free.QuadPart;
+std::vector<Short> ShortOfRoom(const Target &target) {
+    const USHORT machine = payload::InstallMachine();
+    const auto there = [](const std::wstring &file) { return GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    // What goes on each volume, by its letter.
+    std::map<wchar_t, unsigned long long> needs;
+    if (!there(AppPath(target.programs))) {
+        // The programs and licences, and room for the logs and the sign-in background. A build without
+        // a payload counts the files beside it.
+        unsigned long long programs = payload::TotalBytes(machine, payload::Kind::Program);
+        if (!programs)
+            for (const wchar_t *c : payload::Names(payload::Kind::Program)) {
+                WIN32_FILE_ATTRIBUTE_DATA a{};
+                if (GetFileAttributesExW((SourceDir() + L"\\" + c).c_str(), GetFileExInfoStandard, &a))
+                    programs += ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+            }
+        needs[target.programs[0]] += programs + payload::TotalBytes(machine, payload::Kind::Document) + 1024 * 1024;
+    }
+    if (!there(target.Runtime() + L"\\" + payload::kRuntimeDir + L"\\web.exe"))
+        needs[target.Runtime()[0]] +=
+            payload::TotalBytes(machine, payload::Kind::Runtime) + payload::TotalBytes(machine, payload::Kind::Wallpaper);
+    std::vector<Short> out;
+    for (const auto &[letter, need] : needs) {
+        const std::wstring drive = std::wstring(1, letter) + L":";
+        ULARGE_INTEGER free{};
+        if (GetDiskFreeSpaceExW((drive + L"\\").c_str(), &free, nullptr, nullptr) && free.QuadPart < need)
+            out.push_back({drive, need, free.QuadPart});
+    }
+    return out;
 }
 
-unsigned long long RequiredBytes() {
-    // The programs and licences, and room for the logs and the sign-in background. A build without
-    // a payload counts the files beside it.
-    unsigned long long total = payload::TotalBytes(payload::InstallMachine());
-    if (!total)
-        for (const wchar_t *c : payload::Names(payload::Kind::Program)) {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            if (GetFileAttributesExW((SourceDir() + L"\\" + c).c_str(), GetFileExInfoStandard, &a))
-                total += ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
-        }
-    return total + 1024 * 1024;
-}
-
-std::vector<Blocker> CheckBeforeInstall(const std::wstring &targetDir) {
+std::vector<Blocker> CheckBeforeInstall(const Target &target) {
     std::vector<Blocker> found;
     if (!payload::InstallMachine())
         found.push_back({Tr("check.machine.title"),
                          Tr("check.machine.detail", {{L"machine", payload::MachineName(payload::NativeMachine())}})});
     if (!H264Available()) found.push_back({Tr("check.h264.title"), Tr("check.h264.detail")});
-    const std::wstring refused = DirRefusal(targetDir), moved = refused.empty() ? MoveRefusal(targetDir) : L"";
+    const std::wstring refused = TargetRefusal(target), moved = refused.empty() ? MoveRefusal(target) : L"";
     if (!refused.empty() || !moved.empty()) {
         found.push_back({Tr("check.folder.title"), refused.empty() ? moved : refused});
     } else {
-        // An update replaces files of about the same size; only a new install needs the room.
-        const unsigned long long need = RequiredBytes(), free = FreeBytes(targetDir);
-        const bool update = GetFileAttributesW((targetDir + L"\\animelogon.exe").c_str()) != INVALID_FILE_ATTRIBUTES;
         auto mb = [](unsigned long long bytes) { return std::to_wstring((bytes + 1024 * 1024 - 1) / (1024 * 1024)) + L" MB"; };
-        if (!update && free && free < need)
-            found.push_back({Tr("check.space.title"), Tr("check.space.detail", {{L"need", mb(need)}, {L"free", mb(free)}})});
+        for (const Short &s : ShortOfRoom(target))
+            found.push_back({Tr("check.space.title"),
+                             Tr("check.space.detail", {{L"drive", s.drive}, {L"need", mb(s.need)}, {L"free", mb(s.free)}})});
     }
     return found;
 }
@@ -785,9 +827,8 @@ bool H264Available() {
     return count > 0;
 }
 
-std::wstring DefaultInstallDir() { return ProgramFilesDir() + L"\\AnimeLogon"; }
-
-Report Install(const std::wstring &targetDir, const InstallOptions &options) {
+Report Install(const Target &target, const InstallOptions &options) {
+    const std::wstring &targetDir = target.programs;
     Report r;
     // Each step moves the bar as it starts, so that it moves before the slow ones.
     auto at = [&](double fraction, const char *key) {
@@ -800,9 +841,17 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     // it was running: until then the previous install is registered as it was, and it is better
     // that its logon screen runs than that Windows' lock screen stays off with nothing drawing it.
     bool restartOnFailure = false;
+    // The programs of the version being updated are on the library's drive, and the new ones go into
+    // Program Files. Until the new ones are registered the old ones are the install, and what was
+    // written of the new ones goes again if that fails.
+    bool moving = library::IsDriveFolder(machine::InstallDir());
     auto fail = [&](const std::wstring &message) {
         r.message = message;
         ALOG(L"install: %s", message.c_str());
+        if (moving) {
+            RemovePrograms(targetDir, &r.restartPending);
+            RemoveEmptied(targetDir, &r.restartPending);
+        }
         if (restartOnFailure) {
             const DWORD started = machine::StartLauncherService();
             ALOG(L"install: the previous service %s (%lu)", started == ERROR_SUCCESS ? L"started again" : L"did not start again", started);
@@ -820,11 +869,11 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
         r.message = Tr("install.error.h264");
         return r;
     }
-    if (const std::wstring refused = DirRefusal(targetDir); !refused.empty()) {
-        r.message = Tr("install.error.dir", {{L"dir", targetDir}, {L"why", refused}});
+    if (const std::wstring refused = TargetRefusal(target); !refused.empty()) {
+        r.message = Tr("install.error.dir", {{L"dir", target.Runtime()}, {L"why", refused}});
         return r;
     }
-    if (const std::wstring moved = MoveRefusal(targetDir); !moved.empty()) {
+    if (const std::wstring moved = MoveRefusal(target); !moved.empty()) {
         r.message = moved;
         return r;
     }
@@ -839,18 +888,19 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     const DWORD stopped = machine::StopLauncherService();
     restartOnFailure = before == SERVICE_RUNNING || before == SERVICE_START_PENDING;
 
-    // On a drive other than Windows' own, <drive>:\AnimeLogon and the library in it first: the
-    // stores below are made in the library. In Program Files the library is ProgramData's.
+    // With a drive chosen for the library, <drive>:\AnimeLogon and the library in it first: the
+    // stores below are made in the library. Without, the library is ProgramData's.
     std::wstring why;
-    DWORD e = library::IsDriveInstallDir(targetDir) ? PrepareDriveInstall(targetDir, &why) : library::Unpin();
+    DWORD e = target.folder.empty() ? library::Unpin() : PrepareFolder(target.folder, &why);
     if (e != ERROR_SUCCESS) return fail(why.empty() ? WithError(Tr("install.error.library"), e) : why);
 
     // The data directory before anything is written into it, the log included.
     e = PrepareDataDir();
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.data"), e));
     log::Open(paths::LogPath(L"install.log"));
-    ALOG(L"install: version %S for %s into %s (Windows runs on %s; this setup program is %s and carries %s)", ANIMELOGON_VERSION,
-         payload::MachineName(arch).c_str(), targetDir.c_str(), payload::MachineName(payload::NativeMachine()).c_str(),
+    ALOG(L"install: version %S for %s into %s, the library in %s (Windows runs on %s; this setup program is %s and carries %s)", ANIMELOGON_VERSION,
+         payload::MachineName(arch).c_str(), targetDir.c_str(), library::Dir().c_str(),
+         payload::MachineName(payload::NativeMachine()).c_str(),
          payload::MachineName(payload::OwnMachine()).c_str(), [] {
              std::wstring list;
              for (USHORT m : payload::Carried()) list += (list.empty() ? L"" : L", ") + payload::MachineName(m);
@@ -858,6 +908,7 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
          }().c_str());
     if (stopped != ERROR_SUCCESS) ALOG(L"install: stopping the service failed (%lu)", stopped);
     if (restartOnFailure) ALOG(L"install: the previous service was running");
+    if (moving) ALOG(L"install: the programs move here from %s", machine::InstallDir().c_str());
     at(0.10, "install.step.data");
     RemoveOldStores();
 
@@ -869,6 +920,7 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     // An uninstall with no restart since left what it could not delete, uninstall.exe and the
     // directory at least, to be deleted at the next restart: that would now take the new copy.
     restart::KeepInstalled(targetDir);
+    if (!target.folder.empty()) restart::KeepInstalled(target.folder);
     const std::vector<const wchar_t *> programs = payload::Names(payload::Kind::Program);
     size_t placed = 0;
     for (const wchar_t *program : programs) {
@@ -879,9 +931,9 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     }
     // The web wallpaper runtime, some 355 MB unpacked: most of the time this step takes.
     at(0.40, "install.step.web");
-    WaitForRuntimeToEnd(targetDir);
+    WaitForRuntimeToEnd(target.Runtime());
     std::wstring failed;
-    e = PlaceRuntime(targetDir, arch, [&](double done) { if (options.progress) options.progress(0.40 + 0.16 * done, r.steps.back()); }, &failed);
+    e = PlaceRuntime(target.Runtime(), arch, [&](double done) { if (options.progress) options.progress(0.40 + 0.16 * done, r.steps.back()); }, &failed);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.copy", {{L"name", failed.empty() ? std::wstring(payload::kRuntimeDir) : failed}}), e));
     paths::CreateDirectories(targetDir + L"\\licenses");
     for (const wchar_t *document : payload::Names(payload::Kind::Document)) {
@@ -898,16 +950,18 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\fetcher.exe",false);
     // So do their frontend scripts, beside the lock screen.
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\frontend.exe",false);
+    // And web.exe, from the library's drive's folder when there is one.
+    if (e == ERROR_SUCCESS && !target.folder.empty()) e = SceneReadAccess(target.folder,true);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
 
     // The runtime's libraries mapped once now, the slow first time, rather than on the logon screen.
     at(0.57, "install.step.warm");
-    WarmRuntime(targetDir);
-    // On a drive other than Windows' own, where each account prepares a web wallpaper's import
+    WarmRuntime(target.Runtime());
+    // With the library on another drive, where each account prepares a web wallpaper's import there
     // (staging.h, NewImportDir). Without it they do so in their profiles, so a failure is logged.
     // Each install empties it: what is left there is only imports that never finished.
-    if (library::IsDriveInstallDir(targetDir)) {
-        const std::wstring imports = library::ImportIn(targetDir);
+    if (!target.folder.empty()) {
+        const std::wstring imports = library::ImportIn(target.folder);
         e = secure::SecureDirectory(imports, secure::kImportDirSddl);
         if (e != ERROR_SUCCESS) ALOG(L"install: no %s; web wallpapers are imported in the profile (%lu)", imports.c_str(), e);
     }
@@ -962,7 +1016,10 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     // Recorded before Windows is touched, so that from here on a failure can be uninstalled.
     at(0.75, "install.step.register");
     e = machine::WriteInstallRecord(targetDir);
-    if (e == ERROR_SUCCESS) e = WriteUninstallEntry(targetDir);
+    if (e == ERROR_SUCCESS) {
+        moving = false;
+        e = WriteUninstallEntry(target);
+    }
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.register"), e));
     // The language the installer was shown in becomes the machine's: the settings app starts in it
     // until someone picks another, and uninstall.exe speaks it. A quiet install shows no wizard: it
@@ -1053,7 +1110,9 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     HRESULT hr = link.empty() ? E_FAIL : CreateShortcut(link, AppPath(targetDir), AppPath(targetDir));
     if (FAILED(hr)) ALOG(L"install: no Start menu shortcut (0x%08lx)", (unsigned long)hr);
     const std::wstring desktop = Shortcut(FOLDERID_PublicDesktop, kShortcut);
-    if (options.desktopShortcut && !desktop.empty()) {
+    // One an earlier install made is written again: the programs may have moved.
+    const bool hasDesktop = !desktop.empty() && GetFileAttributesW(desktop.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if ((options.desktopShortcut && !desktop.empty()) || hasDesktop) {
         hr = CreateShortcut(desktop, AppPath(targetDir), AppPath(targetDir));
         if (FAILED(hr)) ALOG(L"install: no desktop shortcut (0x%08lx)", (unsigned long)hr);
     }
@@ -1064,6 +1123,14 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     const HRESULT tray = StartTrayOnDesktop(targetDir);
     if (tray == S_FALSE) ALOG(L"install: no shell on this desktop to start the icon in");
     else if (FAILED(tray)) ALOG(L"install: the icon was not started (0x%08lx)", (unsigned long)tray);
+
+    // The programs an earlier version had on the library's drive: nothing names them any more. Those
+    // another account's session still runs go at the next restart.
+    if (!target.folder.empty()) {
+        bool queued = false;
+        e = RemovePrograms(target.folder, &queued);
+        if (e != ERROR_SUCCESS) ALOG(L"install: programs of an earlier version left in %s (%lu)", target.folder.c_str(), e);
+    }
 
     // The logon screen works without it; only the settings app needs it. Where Windows has none,
     // Microsoft's bootstrapper installs it for the machine (webview2.h), which takes the network.
@@ -1104,9 +1171,12 @@ Report Uninstall(bool keepData, const Progress &progress) {
     };
 
     const std::wstring dir = machine::InstallDir();
-    // Read before the install record, which pins the library, goes.
-    const bool libraryElsewhere = library::Elsewhere();
-    const std::wstring libraryDir = library::Dir();
+    // Read before the install record, which pins the library, goes. On a drive that is not the one
+    // installed on, or is not there, nothing is AnimeLogon's to delete.
+    const std::wstring folder = library::Folder(), libraryDir = library::Dir();
+    std::wstring away;
+    const bool folderHeld = !folder.empty() && library::VerifyFolder(&away);
+    if (!folder.empty() && !folderHeld) ALOG(L"uninstall: what is in %s is left: %s", folder.c_str(), away.c_str());
 
     at(0.05, "uninstall.step.close_app");
     CloseRunningApp();
@@ -1114,8 +1184,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     at(0.15, "uninstall.step.entry");
     const std::pair<REFKNOWNFOLDERID, const wchar_t *> links[] = {
         {FOLDERID_CommonPrograms, kShortcut}, {FOLDERID_CommonPrograms, kOldShortcut}, {FOLDERID_PublicDesktop, kShortcut}};
-    for (const auto &[folder, name] : links) {
-        const std::wstring link = Shortcut(folder, name);
+    for (const auto &[parent, name] : links) {
+        const std::wstring link = Shortcut(parent, name);
         if (!link.empty() && !DeleteFileW(link.c_str())) {
             const DWORD e = GetLastError();
             if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) problem("uninstall.problem.shortcut", e);
@@ -1149,7 +1219,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     e = machine::RemoveService();
     if (e != ERROR_SUCCESS) problem("uninstall.problem.service", e);
     // The web wallpapers the lock screen ran end with it, a moment later: before what they hold goes.
-    if (!dir.empty()) WaitForRuntimeToEnd(dir);
+    const std::wstring runtimeHome = folder.empty() ? dir : folder;
+    if (!runtimeHome.empty()) WaitForRuntimeToEnd(runtimeHome);
     // A plugin may run a program outside the lock screen's job, which ended with the service: a
     // desktop cover waiting on a session's desktop for its next sign-in or unlock, started through
     // Task Scheduler. Nothing of AnimeLogon goes on running once it is uninstalled, and such a
@@ -1171,7 +1242,7 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (!keepData) {
         at(0.70, "uninstall.step.data");
         e = secure::RemoveTree(paths::DataDir());
-        if (e == ERROR_SUCCESS && libraryElsewhere) e = secure::RemoveTree(libraryDir);
+        if (e == ERROR_SUCCESS && folderHeld) e = secure::RemoveTree(libraryDir);
         if (e != ERROR_SUCCESS) problem("uninstall.problem.data", e);
     } else {
         r.keptAt = libraryDir;
@@ -1187,7 +1258,7 @@ Report Uninstall(bool keepData, const Progress &progress) {
         for (const std::wstring &file : sessiondata::Files()) DeleteFileW(file.c_str());
         // What web wallpapers wrote while they ran, which their runs remove themselves; this
         // covers a lock screen that ended without.
-        e = secure::RemoveTree(libraryDir + L"\\web-runs");
+        e = folder.empty() || folderHeld ? secure::RemoveTree(libraryDir + L"\\web-runs") : ERROR_SUCCESS;
         if (e != ERROR_SUCCESS) ALOG(L"uninstall: web-runs not removed (%lu)", e);
     }
     // Keeping the data keeps the language the installer was shown in with it, which goes from the
@@ -1208,43 +1279,24 @@ Report Uninstall(bool keepData, const Progress &progress) {
         at(0.85, "uninstall.step.files");
         CloseRunningApp();
         DWORD first = ERROR_SUCCESS;
-        std::vector<const wchar_t *> files = payload::Names(payload::Kind::Program);
-        files.insert(files.end(), std::begin(kRetired), std::end(kRetired));
-        const std::vector<const wchar_t *> documents = payload::Names(payload::Kind::Document);
-        files.insert(files.end(), documents.begin(), documents.end());
-        for (const wchar_t *file : files) {
-            const std::wstring path = dir + L"\\" + file;
-            const bool there = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-            e = RemoveFileOrQueue(path);
-            if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
-            // Still there after a successful delete: queued for the next restart.
-            if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) r.restartPending = true;
+        auto removed = [&](DWORD result) {
+            if (result != ERROR_SUCCESS && first == ERROR_SUCCESS) first = result;
+        };
+        // The programs, and the web wallpaper runtime's folder whole, whatever version put what in it
+        // (this uninstall.exe may come from a build without the runtime). On the library's drive, also
+        // the programs an update that moved them could not delete.
+        removed(RemovePrograms(dir, &r.restartPending));
+        removed(RemoveInstalled(dir + L"\\" + payload::kRuntimeDir, {}, &r.restartPending));
+        if (folderHeld) {
+            removed(RemovePrograms(folder, &r.restartPending));
+            removed(RemoveInstalled(folder + L"\\" + payload::kRuntimeDir, {}, &r.restartPending));
+            // Where each account prepared a web wallpaper's import: nothing in it outlives an import.
+            removed(secure::RemoveTree(library::ImportIn(folder)));
+            // A library that is kept keeps its folder.
+            if (!keepData) removed(RemoveEmptied(folder, &r.restartPending));
         }
-        // The web wallpaper runtime's folder and the licences' go whole, whatever version put
-        // what in them (this uninstall.exe may come from a build without the runtime).
-        for (const std::wstring &d : {dir + L"\\" + payload::kRuntimeDir, dir + L"\\licenses"}) {
-            bool queued = false;
-            e = RemoveInstalled(d, {}, &queued);
-            r.restartPending = r.restartPending || queued;
-            if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
-        }
-        // Where each account prepared a web wallpaper's import, on another drive: nothing in it
-        // outlives an import, and only an install makes it.
-        if (library::IsDriveInstallDir(dir)) {
-            e = secure::RemoveTree(library::ImportIn(dir));
-            if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
-        }
-        // Gone now if empty; otherwise after the restart that removes what is still in use
-        // (uninstall.exe itself, usually). Queued after the files, so it is empty by then.
-        // A library kept in the install directory keeps the directory too.
-        const bool keepDir = keepData && libraryElsewhere && paths::IsWithin(libraryDir, dir);
-        if (!keepDir && !RemoveDirectoryW(dir.c_str())) {
-            e = GetLastError();
-            if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) {
-                if (MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) r.restartPending = true;
-                else if (first == ERROR_SUCCESS) first = GetLastError();
-            }
-        }
+        // uninstall.exe itself is usually still in use in it.
+        removed(RemoveEmptied(dir, &r.restartPending));
         if (first != ERROR_SUCCESS) problem("uninstall.problem.files", first);
     }
     if (progress) progress(1.0, Tr("uninstall.step.done"));

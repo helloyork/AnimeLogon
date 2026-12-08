@@ -1,7 +1,7 @@
 // The pages of install.exe and uninstall.exe, on the window in ui.h.
 //
-// Installing: 欢迎 (what AnimeLogon changes, the language) -> 安装位置 (a new install only: which
-// drive, drives.h) ->
+// Installing: 欢迎 (what AnimeLogon changes, the language) -> 安装位置 (a new install only: the drive
+// the themes are kept on, drives.h) ->
 // 正在安装 -> 安装完成, or 无法安装 when something stops it before it starts, or 安装未完成 when it
 // fails half way. Uninstalling: 卸载 (keep the themes or not) -> 正在卸载 -> 卸载完成.
 //
@@ -27,7 +27,7 @@ public:
     ~InstallWizard() override;
 
     Page page = Page::Welcome;
-    std::wstring targetDir;
+    engine::Target target;
     std::wstring installedVersion;  // empty for a new install
     bool askConsent = true;         // the Windows lock screen is still on: say what installing turns off
     std::wstring othersOn;          // other programs drawing the logon screen that installing switches off (others.h)

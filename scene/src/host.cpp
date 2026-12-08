@@ -12,6 +12,8 @@
 #include <cstring>
 #include <cmath>
 #include <mutex>
+#include <system_error>
+#include <thread>
 #include "animelogon/bitmap.h"
 #include "animelogon/data.h"
 #include "animelogon/gpu.h"
@@ -67,6 +69,8 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
 struct Host::State {
     HANDLE commandMap = nullptr, inputMap = nullptr, statusMap = nullptr;
     HANDLE outputHandle = nullptr, videoHandle = nullptr;
+    std::vector<HANDLE> given;  // the read-only handles the child inherits, open until it has
+    unsigned long long memoryLimit = 0;
     sandbox::Process child;
     ipc::Command *command = nullptr;
     ipc::Status *status = nullptr;
@@ -104,12 +108,22 @@ struct Host::State {
         if (status) UnmapViewOfFile(status);
         if (updates) UnmapViewOfFile(updates);
         for (HANDLE h : {commandMap, inputMap, statusMap, outputHandle, videoHandle}) if (h) CloseHandle(h);
+        Inherited();
+    }
+    void Inherited() {
+        for (HANDLE h : given) if (h) CloseHandle(h);
+        given.clear();
+    }
+    // scene.exe runs from here on.
+    void Arrived() {
+        ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.id(), memoryLimit >> 20);
+        Inherited();
     }
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
-    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0) {
+    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0, bool aside = false) {
         // Importing holds the package's pictures, their decoded pixels and the textures at once.
-        const unsigned long long memoryLimit = updates ? ipc::kLiveMemory : (importing ? 2048ull : 1024ull) * 1024 * 1024;
+        memoryLimit = updates ? ipc::kLiveMemory : (importing ? 2048ull : 1024ull) * 1024 * 1024;
         sandbox::Options o;
         o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
@@ -121,14 +135,35 @@ struct Host::State {
         o.description = L"Isolated scene renderer";
         o.stationPrefix = L"AnimeLogonScene";
         o.desktopPrefix = L"Renderer";
+        o.aside = aside;
         if (!child.Start(o, why)) return false;
-        ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.id(), memoryLimit >> 20);
+        if (!aside) Arrived();
         return true;
     }
 };
 Host::Host() = default;
-Host::~Host() = default;
-void Host::Stop() { s_.reset(); }
+Host::~Host() { Stop(); }
+void Host::Stop() {
+    if (s_ && s_->child.Arriving()) {
+        try {
+            std::thread([s = std::move(s_)]() mutable { s.reset(); }).detach();
+        } catch (const std::system_error &) {
+            // No thread to be had: it has been waited for here.
+        }
+    }
+    s_.reset();
+}
+Host::Arrival Host::Arrive(std::wstring *why) {
+    if (!s_) return Arrival::Failed;
+    if (!s_->child.Arriving()) return s_->child.process() ? Arrival::Here : Arrival::Failed;
+    switch (s_->child.Arrive(why)) {
+    case sandbox::Process::Arrival::Waiting: return Arrival::Waiting;
+    case sandbox::Process::Arrival::Failed: return Arrival::Failed;
+    default: break;
+    }
+    s_->Arrived();
+    return Arrival::Here;
+}
 bool Host::Start(ID3D11Device *device, const Files &files, int width, int height, const Options &options, std::wstring *why) {
     const bool importing = options.importing;
     const Tier &tier = options.tier;
@@ -186,14 +221,13 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
         ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &s->copy)) && SUCCEEDED(device->CreateShaderResourceView(s->copy.Get(), nullptr, &s->view));
     }
     LocalFree(sd);
-    HANDLE command = ReadOnly(s->commandMap), data = ReadOnly(s->inputMap);
-    if (ok && command && data) {
-        std::vector<HANDLE> handles{command, data, s->statusMap, s->outputHandle};
+    s->given = {ReadOnly(s->commandMap), ReadOnly(s->inputMap)};
+    if (ok && s->given[0] && s->given[1]) {
+        std::vector<HANDLE> handles{s->given[0], s->given[1], s->statusMap, s->outputHandle};
         if (!options.live) handles.push_back(s->videoHandle);
-        ok = s->Spawn(handles, why, options.live ? 1 : 0);
+        ok = s->Spawn(handles, why, options.live ? 1 : 0, options.aside);
     }
     else { ok = false; Fail(why, L"cannot create scene IPC or textures"); }
-    if (command) CloseHandle(command); if (data) CloseHandle(data);
     if (!ok) return false;
     s_ = std::move(s); return true;
 }
@@ -250,6 +284,8 @@ bool Host::Poll() {
 bool Host::Ready() const { return s_ && s_->received && s_->status->state == 2; }
 bool Host::Failed(std::wstring *why) const {
     if (!s_) { Fail(why, L"renderer is unavailable"); return true; }
+    if (s_->child.Arriving()) return false;
+    if (!s_->child.process()) { Fail(why, L"renderer could not start"); return true; }
     // Its exit code is known as soon as it is being ended; the process itself is over only once each of
     // its threads has run to its end, which on a busy PC takes seconds.
     DWORD code = STILL_ACTIVE;

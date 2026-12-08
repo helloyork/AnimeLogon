@@ -83,17 +83,17 @@ TEST(LibraryRefusesDrivesTheLogonScreenCannotRelyOn) {
     CHECK(library::Judge(d) == library::Refusal::None);
 }
 
-TEST(LibraryInstallDirIsTheDrivesOwnAnimeLogonFolder) {
-    CHECK(library::InstallDirOn(L'd') == L"D:\\AnimeLogon");
+TEST(LibraryFolderIsTheDrivesOwnAnimeLogonFolder) {
+    CHECK(library::FolderOn(L'd') == L"D:\\AnimeLogon");
     CHECK(library::LibraryIn(L"D:\\AnimeLogon") == L"D:\\AnimeLogon\\Library");
-    CHECK(library::IsDriveInstallDir(L"D:\\AnimeLogon"));
-    CHECK(library::IsDriveInstallDir(L"Z:\\AnimeLogon"));
-    CHECK(!library::IsDriveInstallDir(L"d:\\AnimeLogon"));
-    CHECK(!library::IsDriveInstallDir(L"D:\\animelogon"));
-    CHECK(!library::IsDriveInstallDir(L"D:\\Program\\AnimeLogon"));
-    CHECK(!library::IsDriveInstallDir(L"D:\\AnimeLogon\\Library"));
-    CHECK(!library::IsDriveInstallDir(L"D:\\AnimeLogon\\"));
-    CHECK(!library::IsDriveInstallDir(L"\\\\server\\AnimeLogon"));
+    CHECK(library::IsDriveFolder(L"D:\\AnimeLogon"));
+    CHECK(library::IsDriveFolder(L"Z:\\AnimeLogon"));
+    CHECK(!library::IsDriveFolder(L"d:\\AnimeLogon"));
+    CHECK(!library::IsDriveFolder(L"D:\\animelogon"));
+    CHECK(!library::IsDriveFolder(L"D:\\Program\\AnimeLogon"));
+    CHECK(!library::IsDriveFolder(L"D:\\AnimeLogon\\Library"));
+    CHECK(!library::IsDriveFolder(L"D:\\AnimeLogon\\"));
+    CHECK(!library::IsDriveFolder(L"\\\\server\\AnimeLogon"));
     // Nothing pinned without an administrator's registry values; pinning refuses another shape.
     CHECK(library::Pin(L"D:\\Program\\AnimeLogon\\Library") == ERROR_INVALID_PARAMETER);
     CHECK(library::Pin(L"D:\\AnimeLogon") == ERROR_INVALID_PARAMETER);
@@ -103,9 +103,11 @@ TEST(LibraryStoresFollowTheLibrary) {
     // Unpinned (the tests never write HKLM): the stores are ProgramData's, as before.
     CHECK(library::Dir() == paths::DataDir());
     CHECK(!library::Elsewhere());
+    CHECK(library::Folder().empty());
     CHECK(WallpapersDir() == paths::DataDir() + L"\\wallpapers");
     library::UseForTests(L"D:\\AnimeLogon\\Library");
     CHECK(library::Elsewhere());
+    CHECK(library::Folder() == L"D:\\AnimeLogon");
     CHECK(WallpapersDir() == L"D:\\AnimeLogon\\Library\\wallpapers");
     CHECK(ThemesDir() == L"D:\\AnimeLogon\\Library\\themes");
     CHECK(ComponentsDir() == L"D:\\AnimeLogon\\Library\\components");

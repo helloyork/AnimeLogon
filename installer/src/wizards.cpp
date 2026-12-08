@@ -129,7 +129,7 @@ void InstallWizard::Build(Builder &b) {
             if (Chosen(d)) chosen = &d;
             const std::wstring name = (d.label.empty() ? Tr(d.system ? "setup.location.drive.system" : "setup.location.drive.local") : d.label) +
                                       L" (" + letter + L")";
-            std::wstring detail = Tr("setup.location.drive.detail", {{L"dir", d.system && Chosen(d) ? targetDir : d.installDir}, {L"free", FormatSize(d.freeBytes)}});
+            std::wstring detail = Tr("setup.location.drive.detail", {{L"dir", d.system ? animelogon::paths::DataDir() : d.folder}, {L"free", FormatSize(d.freeBytes)}});
             if (d.keptLibrary) detail += L" \u00b7 " + Tr("setup.location.drive.kept");
             b.Radio(kDrive + (int)i, name, detail, Chosen(d));
         }
@@ -138,11 +138,12 @@ void InstallWizard::Build(Builder &b) {
         if (!allowed) {
             b.Caption(Tr("setup.location.none"), Tone::Danger);
         } else {
-            b.Caption(chosen->system ? Tr("setup.location.where.system", {{L"dir", targetDir}, {L"library", animelogon::paths::DataDir()}})
-                                     : Tr("setup.location.where.drive", {{L"dir", targetDir}}));
-            const unsigned long long need = engine::RequiredBytes(), free = chosen->freeBytes;
-            if (free && free < need)
-                b.Caption(Tr("setup.location.space", {{L"need", FormatSize(need)}, {L"free", FormatSize(free)}}), Tone::Danger);
+            b.Caption(Tr("setup.location.where", {{L"dir", target.programs},
+                                                  {L"library", chosen->system ? animelogon::paths::DataDir()
+                                                                              : animelogon::library::LibraryIn(chosen->folder)}}));
+            for (const engine::Short &s : engine::ShortOfRoom(target))
+                b.Caption(Tr("setup.location.space", {{L"drive", s.drive}, {L"need", FormatSize(s.need)}, {L"free", FormatSize(s.free)}}),
+                          Tone::Danger);
         }
         b.Gap(8);
         b.Check(kDesktop, Tr("setup.location.desktop"), L"", desktopShortcut);
@@ -213,7 +214,7 @@ void InstallWizard::OnClick(int id) {
         Rebuild();
         break;
     case kOpenApp:
-        OpenAsDesktopUser(targetDir + L"\\animelogon.exe");
+        OpenAsDesktopUser(target.programs + L"\\animelogon.exe");
         Close(0);
         break;
     case kLogs: ShellExecuteW(Hwnd(), L"open", animelogon::paths::LogDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
@@ -222,9 +223,7 @@ void InstallWizard::OnClick(int id) {
     case kClose: OnCloseRequest(); break;
     default:
         if (id >= kDrive && id < kDrive + (int)drives.size() && drives[id - kDrive].refusal == animelogon::library::Refusal::None) {
-            const drives::Drive &d = drives[id - kDrive];
-            // Windows' drive keeps a folder already chosen in Program Files (--dir).
-            if (!Chosen(d)) targetDir = d.installDir;
+            target.folder = drives[id - kDrive].folder;
             Rebuild();
         }
         break;
@@ -246,11 +245,12 @@ void InstallWizard::Start() {
     fraction = 0;
     step.clear();
     Rebuild();
-    const std::wstring dir = targetDir, tag = language;
+    const engine::Target to = target;
+    const std::wstring tag = language;
     const bool desktop = desktopShortcut;
-    worker_ = std::thread([this, dir, tag, desktop] {
+    worker_ = std::thread([this, to, tag, desktop] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        std::vector<engine::Blocker> found = engine::CheckBeforeInstall(dir);
+        std::vector<engine::Blocker> found = engine::CheckBeforeInstall(to);
         if (!found.empty()) {
             Post(kBlocked, 0, (LPARAM) new std::vector<engine::Blocker>(std::move(found)));
         } else {
@@ -258,7 +258,7 @@ void InstallWizard::Start() {
             options.desktopShortcut = desktop;
             options.language = tag;
             options.progress = [this](double f, const std::wstring &s) { PostProgress(this, f, s); };
-            Post(kFinished, 0, (LPARAM) new engine::Report(engine::Install(dir, options)));
+            Post(kFinished, 0, (LPARAM) new engine::Report(engine::Install(to, options)));
         }
         if (SUCCEEDED(co)) CoUninitialize();
     });
@@ -284,9 +284,9 @@ void InstallWizard::OnPosted(UINT message, WPARAM w, LPARAM l) {
 void InstallWizard::ReadDrives() {
     drives = drives::List();
     drivesKnown = true;
-    // A new install offered where it would go anyway goes where an earlier one left its themes,
-    // when that is one drive other than Windows'.
-    if (!animelogon::EqualsNoCase(targetDir, engine::DefaultInstallDir())) return;
+    // A new install with no drive asked for keeps its themes where an earlier one left its own, when
+    // that is one drive other than Windows'.
+    if (!target.folder.empty()) return;
     const drives::Drive *kept = nullptr;
     int keptCount = 0;
     for (const drives::Drive &d : drives)
@@ -294,15 +294,11 @@ void InstallWizard::ReadDrives() {
             ++keptCount;
             if (!d.system) kept = &d;
         }
-    if (keptCount == 1 && kept) targetDir = kept->installDir;
+    if (keptCount == 1 && kept) target.folder = kept->folder;
 }
 
-// Whether `d` is where the install is going: Windows' drive for any folder in Program Files.
-bool InstallWizard::Chosen(const drives::Drive &d) const {
-    if (!d.system) return animelogon::EqualsNoCase(d.installDir, targetDir);
-    const std::wstring root = engine::ProgramFilesDir();
-    return animelogon::paths::IsWithin(targetDir, root) && targetDir.size() > root.size();
-}
+// Whether `d` is the drive the themes will be kept on.
+bool InstallWizard::Chosen(const drives::Drive &d) const { return animelogon::EqualsNoCase(d.folder, target.folder); }
 
 void InstallWizard::ChooseLanguage() {
     HMENU menu = CreatePopupMenu();

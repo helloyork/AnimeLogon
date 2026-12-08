@@ -3,11 +3,14 @@
 //
 // - A run starts only once the screen is covered with the wallpaper's still, and never while the
 //   overlay waits for a lock: a page held ready would keep a couple of hundred megabytes all along.
+// - web.exe is made aside (making.h): while Windows starts, making it alone has taken ten seconds for a
+//   library on another drive. The screen draws and answers meanwhile, and a run's time counts from when
+//   web.exe runs.
 // - The page comes in over the still, in half a second, once it first shows something (web::Sight):
 //   until then the still stays.
 // - A page that does not change draws no frames, so a run is watched by what web.exe says, not by
 //   its frames: its main thread's heartbeat, its processes, the job's limits. Until the page shows
-//   something it has kPrepareMs. A run that fails leaves its still up for the rest of the lock and
+//   something it has kPrepareMs, more while Windows starts. A run that fails leaves its still up for the rest of the lock and
 //   counts a failure; three locks in a row and the wallpaper shows its still from then on
 //   (wallhealth.h, as scenes do).
 // - Its sound goes to the logon screen's audio system as the wallpaper's sound track would
@@ -32,7 +35,8 @@
 
 class WebWalls {
 public:
-    static constexpr ULONGLONG kPrepareMs = 15000;  // from its start until the page shows something
+    // From its start until the page shows something; while Windows starts, kPrepareStartingMs.
+    static constexpr ULONGLONG kPrepareMs = 15000;
     static constexpr ULONGLONG kFadeMs = 500;       // the page coming in over the still
     static constexpr ULONGLONG kHeartbeatMs = 2000;
     // The largest page drawn: a 4K screen, as the import draws its still. A wall of displays larger
@@ -107,6 +111,7 @@ private:
         animelogon::web::Sight sight;
         ULONGLONG started = 0, fade = 0;
         bool active = false, failed = false, blocked = false;
+        bool starting = false;  // web.exe is being made; `started` is when it was asked for
         int failures = 0;
         unsigned frames = 0;
         int fps = -1;

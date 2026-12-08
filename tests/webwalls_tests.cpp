@@ -4,6 +4,7 @@
 // still, takes the pointer and clicks as its theme says, plays its sound and is counted when it fails.
 #include "check.h"
 #include "containers.h"
+#include "heldfile.h"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -500,14 +501,52 @@ addEventListener('load', function () {
     }
     // Ending a run takes Chromium a moment, aside -- some seconds on a busy machine: then the runs'
     // directories are gone too.
-    size_t left = 0;
-    std::error_code ignored;
-    for (const ULONGLONG until = GetTickCount64() + 20000;; Sleep(250)) {
-        left = 0;
-        for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", ignored)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
-        if (left == 0 || GetTickCount64() >= until) break;
+    auto ended = [&] {
+        for (const ULONGLONG until = GetTickCount64() + 40000; GetTickCount64() < until; Sleep(50)) {
+            size_t left = 0;
+            std::error_code none;
+            for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", none)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+            if (left == 0) return true;
+        }
+        return false;
+    };
+    // Windows takes its time over web.exe, as it may while it starts: the screen goes on with the still
+    // and nothing has failed, however long that is; a screen that ends first does not wait for it, and
+    // one that stays gets its page once web.exe is there.
+    for (const bool stays : {false, true}) {
+        Settings s = ParseSettings(L"theme = " + kTheme + L"\n");
+        const plan::Plan plan = plan::Build(s, OneMonitor(), store);
+        const plan::Wallpaper &w = plan.displays[0].wallpaper;
+        WallpaperHealth health;
+        WebWalls webs(health);
+        webs.Prepare(plan);
+        webs.Power(false, false);
+        // Not while a run still closes: held back as it starts a process of its own, it could not end.
+        CHECK(ended());
+        HeldFile held(program);
+        CHECK(held.held());
+        ULONGLONG longest = 0;
+        auto timed = [&](auto what) {
+            const ULONGLONG before = GetTickCount64();
+            what();
+            longest = std::max(longest, GetTickCount64() - before);
+        };
+        timed([&] { webs.Begin(device.Get(), web::kEnglish); });
+        CHECK(held.Wanted(5000));
+        for (int i = 0; i < 70; ++i, Sleep(10)) timed([&] { webs.Tick(i < 5, kFpsDisplay); });
+        CHECK(webs.Running() && !webs.Static(kWeb) && !webs.Picture(w).scene && health.Failures(kWeb) == 0);
+        if (stays) {
+            held.Release();
+            for (const ULONGLONG until = GetTickCount64() + 30000; GetTickCount64() < until && webs.Picture(w).sceneMix <= 0; Sleep(10))
+                webs.Tick(true, kFpsDisplay);
+            CHECK(webs.Picture(w).scene && webs.Picture(w).sceneMix > 0);
+        }
+        timed([&] { webs.End(); });
+        CHECK(longest < 2000);
+        CHECK(!webs.Running() && health.Failures(kWeb) == 0);
     }
-    CHECK(left == 0);
+    CHECK(ended());
+    std::error_code ignored;
     library::UseForTests(L"");
     std::filesystem::remove_all(dir, ignored);
 }
