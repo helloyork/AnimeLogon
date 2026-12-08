@@ -37,6 +37,7 @@ const Spec kSpecs[] = {
     {L"--commit-wallpaper", {Arg::WallpaperId, Arg::Dir}},
     {L"--remove-wallpaper", {Arg::WallpaperId}},
     {L"--commit-component", {Arg::ImportedId, Arg::Dir}},
+    {L"--update-component", {Arg::ImportedId, Arg::Dir}},
     {L"--remove-component", {Arg::ImportedId}},
     {L"--commit-theme", {Arg::ImportedId, Arg::Dir}},
     {L"--remove-theme", {Arg::ImportedId}},
@@ -141,6 +142,7 @@ int Execute(const Command &c, const store::Target &t) {
     if (n == L"--commit-wallpaper") return store::CommitWallpaper(t, c.args.at(0), c.args.at(1));
     if (n == L"--remove-wallpaper") return store::RemoveWallpaper(t, c.args.at(0));
     if (n == L"--commit-component") return store::CommitComponent(t, c.args.at(0), c.args.at(1));
+    if (n == L"--update-component") return store::UpdateComponent(t, c.args.at(0), c.args.at(1));
     if (n == L"--remove-component") return store::RemoveComponent(t, c.args.at(0));
     if (n == L"--commit-theme") return store::CommitTheme(t, c.args.at(0), c.args.at(1));
     if (n == L"--remove-theme") return store::RemoveTheme(t, c.args.at(0));

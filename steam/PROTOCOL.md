@@ -56,7 +56,7 @@ animelogon-steam.exe [--appid <n>]
 | `call_failed` | Steam could not complete or would not start the request (no connection, a refused field...). |
 | `timeout` | Steam did not answer within 60 seconds (publishing has no time limit). |
 | `not_found` | `details`: no such item, or it is hidden from this account. |
-| `unsupported` | This `steam_api64.dll` is too old for the request (paging by cursor, content descriptors, deleting an item). |
+| `unsupported` | This `steam_api64.dll` is too old for the request (paging by cursor, content descriptors, deleting an item, votes, favourites). |
 
 Every operation but `status` and `quit` checks its parameters, then fails with `missing_dll`,
 `no_appid`, `not_running`, `init_failed` or `not_owned` when that is the state, before asking Steam.
@@ -136,6 +136,7 @@ Browses the Workshop: every item of the app that can be subscribed to.
 | `requiredTags`, `excludedTags` | none | Arrays of tag names. |
 | `matchAnyTag` | false | An item needs any of `requiredTags` rather than all. |
 | `ratings` | `["Everyone"]` | The age ratings shown, one or more of `Everyone`, `Questionable`, `Mature`. Steam leaves out the items tagged with the others; the helper leaves out each item whose rating (WORKSHOP.md) is not among them. An item with several rating tags shows only when all of them are asked for. |
+| `list` | none | One account's items instead of everyone's: `favorites`, this account's favourites, the last added first, or `author`, what the account `owner` (a Steam id) published, the last updated first. `sort`, `trendDays` and `text` do nothing then, as Steam has none for such a list, and it is paged by number. |
 | `page`, `perPage` | 1, 50 | Paging by number; `perPage` is 1 to 50. |
 | `cursor` | none | Paging by cursor instead: `"*"` for the first page, then the answer's `next`. Steam's pages are always 50 items here. |
 
@@ -202,6 +203,30 @@ The items this account published, hidden ones among them, the last updated first
 
 `page` (default 1) counts pages of 50 items; `next` is the following page's number, or `null` after the
 last. Each item is given in full, its whole description included.
+
+### vote, voted
+
+```
+→ {"id":11,"op":"vote","itemId":"3100000001","up":true}
+← {"id":11,"ok":true}
+→ {"id":12,"op":"voted","itemId":"3100000001"}
+← {"id":12,"ok":true,"vote":"up"}
+```
+
+Votes for an item or against it, in place of the account's earlier vote; Steam has no way to take a vote
+back. `vote` is `up`, `down`, or empty when the account has not voted.
+
+### favorite, favorites
+
+```
+→ {"id":13,"op":"favorite","itemId":"3100000001","on":true}
+← {"id":13,"ok":true}
+→ {"id":14,"op":"favorites"}
+← {"id":14,"ok":true,"ids":["3100000001"]}
+```
+
+Puts an item among the account's favourites of this app or takes it off; `favorites` are the ids of them
+all, the last added first, at most 1000.
 
 ### download
 
@@ -322,7 +347,7 @@ change its items in memory only.
   "uploadMs": 600,          // how long an upload takes
   "downloadMs": 400,        // how long a download takes
   "nextItemId": "4000000000",  // the id of the next item created
-  "fail": {"query": 2, "details": 2, "subscribe": 2, "unsubscribe": 2, "download": 54, "create": 25, "submit": 2, "delete": 2},
+  "fail": {"query": 2, "details": 2, "subscribe": 2, "unsubscribe": 2, "download": 54, "create": 25, "submit": 2, "delete": 2, "vote": 2, "favorite": 2},
   "people": {"76561198000000101": "Hana"},  // accounts' names; an account not listed has none
   "items": [{
     "id": "3100000001", "title": "...", "description": "...", "owner": "76561198000000101",
@@ -330,6 +355,7 @@ change its items in memory only.
     "votesUp": 0, "votesDown": 0, "score": 0.9, "subscriptions": 0, "favorites": 0, "fileSize": 0,
     "trend": 0, "timeCreated": 0, "timeUpdated": 0, "visibility": 0,
     "subscribed": false, "installed": false, "needsUpdate": false,
+    "favorite": false, "vote": 0,   // the account's vote: 1 up, -1 down
     "folder": "content\\3100000001", "sizeOnDisk": 0,
     "previews": [{"url": "...", "type": 0, "name": "..."}]
   }]
@@ -339,8 +365,8 @@ change its items in memory only.
 (The comments are for this page only: the fixture is strict JSON.)
 
 - `fail` makes an operation fail with that `EResult`: Steam's answer to the query, the details query,
-  subscribing, unsubscribing, creating an item, submitting an upload or deleting an item, or the end of a
-  download.
+  subscribing, unsubscribing, creating an item, submitting an upload, deleting an item, voting or a favourite, or the
+  end of a download.
 - Rankings: `trend` sorts by the item's `trend` (default: its `subscriptions`), `recent` by
   `timeCreated`, `subscribed` by `subscriptions`, `rating` by `score`. Pages hold 50 items; cursors
   are `o<offset>`. `text` matches titles, descriptions and tags without regard to ASCII case, and so

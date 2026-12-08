@@ -2383,6 +2383,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path == L"publish/own") {
         streamed = ownPreview_;
         type = EndsWith(ownPreview_, L".gif") ? L"image/gif" : EndsWith(ownPreview_, L".png") ? L"image/png" : L"image/jpeg";
+    } else if (path.rfind(L"workshop/", 0) == 0) {
+        // The preview picture among the files of a Workshop item the page was last shown.
+        const auto it = std::find_if(steamShown_.begin(), steamShown_.end(), [&](const SteamShown &s) { return s.item.id == path.substr(9); });
+        if (it != steamShown_.end()) streamed = it->folder.preview;
+        type = EndsWith(streamed, L".gif") ? L"image/gif" : EndsWith(streamed, L".png") ? L"image/png" : L"image/jpeg";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);

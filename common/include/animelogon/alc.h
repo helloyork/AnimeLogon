@@ -213,6 +213,9 @@ constexpr size_t kMaxPlaceName = 128;   // characters of a place's name
 // carry fields it does not declare (a backend keeps a remote id there); those are not checked here.
 // `why` says what is wrong, naming the module.
 bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstring *why);
+// What of `value`, kept for a module of this name by an earlier version of the component, this one takes:
+// all of it, a list without the items it does not take and those beyond its most, or nil.
+expr::Value FittingValue(const FeedModule &module, const expr::Value &value);
 // The module of `feed` whose id is `id`; null for none (a note has none).
 const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id);
 // A store block (componentdata.h) of the modules' samples, by their ids: what the component library

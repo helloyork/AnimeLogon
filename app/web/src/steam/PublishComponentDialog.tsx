@@ -17,20 +17,17 @@ export function PublishComponentDialog({ d }: { d: Extract<DialogState, { kind: 
         <DialogBody>
           <DialogTitle>{t('publish.component.title')}</DialogTitle>
           <DialogContent>
-            <div className="dlg-stack">
-              <p className="t-cap">{t(can.length ? 'publish.component.lead' : 'publish.component.none')}</p>
-              {can.length > 0 && (
-                <div className="cgrid pub-components">
-                  {can.map(c => (
-                    <button key={c.id} type="button" className="ctile" onClick={() => { closeDialog(d.id); openPublish('component', c.id); }}>
-                      <ComponentPicture c={c} />
-                      <span className="nm ellipsis">{c.name}</span>
-                      <span className="by ellipsis">{kindName(kindOf(c))}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {can.length ? (
+              <div className="cgrid pub-components">
+                {can.map(c => (
+                  <button key={c.id} type="button" className="ctile" onClick={() => { closeDialog(d.id); openPublish('component', c.id); }}>
+                    <ComponentPicture c={c} />
+                    <span className="nm ellipsis">{c.name}</span>
+                    <span className="by ellipsis">{kindName(kindOf(c))}</span>
+                  </button>
+                ))}
+              </div>
+            ) : <p>{t('publish.component.none')}</p>}
           </DialogContent>
           <DialogActions>
             <Button onClick={() => closeDialog(d.id)}>{t('button.cancel')}</Button>

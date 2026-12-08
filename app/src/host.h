@@ -204,7 +204,8 @@ private:
     // holds; a group is never split. Stops at the first that fails, with its code (commit.h).
     int RunGroups(const std::vector<std::wstring> &groups);
     // Installs the Workshop's components staged by the jobs `which` of importJobs_ (FinishImport). An
-    // update takes the id of the component it replaces, so that the themes showing that one show it.
+    // update takes the id of the component it replaces, so that the themes showing that one show it, and
+    // keeps its data.
     void InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
     // Sends the page the confirmation of what the components staged in `dirs` can do; false when
     // none can do anything listed, and nothing is sent.
