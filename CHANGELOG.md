@@ -26,10 +26,11 @@ Changes merged into the develop branch for the next release.
 - A theme made by someone else that you have changed has **Restore the author's version** at the top of its page. It removes all your changes, and can be undone.
 - Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
 - While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
+- The programs are now always installed in `C:\Program Files\AnimeLogon`, about 45 MB, so that the lock screen is also there sooner when the PC starts for those who chose another drive. The drive chosen in the setup program, or with `--drive`, is the one for themes, wallpapers, components and what draws web wallpapers. Updating an installation on another drive moves its programs and leaves everything else on that drive.
 
 ### Fixed
 
-- When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts. This applies when AnimeLogon is installed on the drive Windows is on; on another drive Windows still starts it later.
+- When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.

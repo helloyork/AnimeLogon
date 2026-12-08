@@ -7,7 +7,11 @@
 // in Windows, unless the Windows lock screen is off already. --quiet asks nothing, shows nothing
 // and prints to the parent console; scripted installs tell the person themselves. It is a windows
 // program, so a script waits for it with `start /wait` or Start-Process -Wait.
-//   --dir <path>   where to install (inside Program Files); an update goes where it was
+//   --dir <path>   where to install: a folder inside Program Files, or <drive>:\AnimeLogon to keep the
+//                  themes on that drive (the programs go into Program Files then too); an update goes
+//                  where it was
+//   --drive <letter> the drive the themes are kept on: the same as --dir <letter>:\AnimeLogon, or, for
+//                  Windows' own, as no --dir
 //   --lang <tag>   zh-Hans, zh-Hant, en or ja: the wizard's language, and the machine's
 //   --setup-in-app with --quiet: installs without switching AnimeLogon on. Windows' lock screen
 //                  and other programs drawing the logon screen are left as they are, and the
@@ -88,15 +92,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 
     // An update goes where the installed copy is; a new install to Program Files unless told.
-    std::wstring target = animelogon::machine::InstallDir();
-    if (target.empty()) target = engine::DefaultInstallDir();
-    if (const wchar_t *dir = Arg(argc, argv, L"--dir")) target = FullPath(dir);
-    // <drive>:\AnimeLogon however it was typed, in the one spelling the installer goes by.
-    if (target.size() > 3 && animelogon::EqualsNoCase(target, animelogon::library::InstallDirOn(target[0])))
-        target = animelogon::library::InstallDirOn(target[0]);
-    // --drive D: the install directory on drive D (drives.h): Program Files on Windows' own.
+    engine::Target target = engine::InstalledTarget();
+    if (const wchar_t *dir = Arg(argc, argv, L"--dir")) {
+        const std::wstring path = FullPath(dir);
+        // <drive>:\AnimeLogon, however it was typed, names the drive for the library. On Windows' own it
+        // is a folder like any other, which the engine refuses.
+        if (path.size() > 3 && towupper(path[0]) != drives::SystemLetter() &&
+            animelogon::EqualsNoCase(path, animelogon::library::FolderOn(path[0])))
+            target.folder = animelogon::library::FolderOn(path[0]);
+        else
+            target = {path, L""};
+    }
     if (const wchar_t *drive = Arg(argc, argv, L"--drive"); drive && iswalpha(drive[0]) && (!drive[1] || drive[1] == L':'))
-        target = drives::InstallDirOn(drive[0], engine::ProgramFilesDir());
+        target.folder = towupper(drive[0]) == drives::SystemLetter() ? std::wstring() : animelogon::library::FolderOn(drive[0]);
 
     int code = 0;
     if (quiet) {
@@ -108,7 +116,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         code = report.ok ? 0 : 1;
     } else {
         wizard::InstallWizard w;
-        w.targetDir = target;
+        w.target = target;
         w.installedVersion = engine::InstalledVersion();
         w.askConsent = !animelogon::machine::WindowsLockScreenApplied();
         for (const animelogon::others::Program &p : animelogon::others::Installed())

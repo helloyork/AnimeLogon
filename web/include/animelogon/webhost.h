@@ -237,8 +237,13 @@ private:
     unsigned long long writtenAt_ = 0;
 };
 
-// Where web.exe is installed beside a program: <its folder>\web\web.exe.
+// Where web.exe is for this program: web\web.exe beside it, or, for an installed program whose library
+// is on a drive of its own, in that drive's folder (library::Folder), where the installer puts the
+// runtime because of its size.
 std::wstring Program();
+// The same for the program in `own` (ending with a backslash), AnimeLogon being installed in
+// `installDir` and `folder` being that drive's folder; either may be empty.
+std::wstring ProgramFor(const std::wstring &own, const std::wstring &installDir, const std::wstring &folder);
 
 // Whether a canonical bitmap (bitmap.h) of a page, `width` x `height`, shows something: 64 x 36
 // points across it are not all one colour.

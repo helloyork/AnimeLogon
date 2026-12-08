@@ -79,6 +79,16 @@ bool ReadsAsPack(const std::wstring &path) {
 
 }  // namespace
 
+TEST(WebRuntimeIsBesideTheProgramOrOnTheLibrarysDrive) {
+    const std::wstring installed = L"C:\\Program Files\\AnimeLogon";
+    // The library in ProgramData: the runtime is with the programs.
+    CHECK(web::ProgramFor(installed + L"\\", installed, L"") == installed + L"\\web\\web.exe");
+    // On a drive of its own: the runtime is there, for the installed programs only.
+    CHECK(web::ProgramFor(L"c:\\program files\\animelogon\\", installed, L"D:\\AnimeLogon") == L"D:\\AnimeLogon\\web\\web.exe");
+    CHECK(web::ProgramFor(L"E:\\build\\", installed, L"D:\\AnimeLogon") == L"E:\\build\\web\\web.exe");
+    CHECK(web::ProgramFor(L"E:\\build\\", L"", L"") == L"E:\\build\\web\\web.exe");
+}
+
 TEST(WebPakPathsAreOnlyWhatWindowsKeepsAsFiles) {
     CHECK(webpak::IsPath("index.html"));
     CHECK(webpak::IsPath("js/lib/spine-webgl.js"));

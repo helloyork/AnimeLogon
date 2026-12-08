@@ -13,7 +13,9 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/library.h"
 #include "animelogon/log.h"
+#include "animelogon/machine.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
 #include "animelogon/secure.h"
@@ -47,7 +49,14 @@ const char *PageLanguage(i18n::Lang lang) {
     }
 }
 
-std::wstring Program() { return paths::ModuleDir() + L"web\\web.exe"; }
+// A lock screen that gets here shows a wallpaper from the library, so the drive's folder has been
+// checked (library::Verify, through secure::IsTrusted); what is in it, only administrators can change.
+std::wstring Program() { return ProgramFor(paths::ModuleDir(), machine::InstallDir(), library::Folder()); }
+
+std::wstring ProgramFor(const std::wstring &own, const std::wstring &installDir, const std::wstring &folder) {
+    const bool installed = !installDir.empty() && EqualsNoCase(own, installDir + L"\\");
+    return (installed && !folder.empty() ? folder + L"\\" : own) + L"web\\web.exe";
+}
 
 PageStorage::PageStorage(std::wstring path, bool machine) : path_(std::move(path)), machine_(machine) {}
 PageStorage::~PageStorage() { Flush(); }
