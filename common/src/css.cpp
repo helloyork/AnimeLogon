@@ -1094,10 +1094,15 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
         }
         if (it.declaration->property.rfind(L"--", 0) == 0) continue;
         if (it.declaration->property == L"text-align") alignWritten = true;
+        // em is the element's font size once settled, also between two declarations of it: a rule's
+        // font-size is applied again here before the element's own takes its place.
         apply(it, false);
-        // em in later values is the settled font size, whatever an earlier shorthand made it.
-        context.fontSize = s.fontSize;
     }
+
+    if (sources.ink == Sources::Ink::Over) s.inked = s.color.a > 0.0f;
+    else if (sources.ink == Sources::Ink::Unless &&
+             std::none_of(items.begin(), items.end(), [](const Item &it) { return it.origin >= 2 && it.declaration->property == L"color"; }))
+        s.inked = true;
 
     // Computed values that depend on others.
     for (int i = 0; i < 4; ++i)
@@ -1232,7 +1237,7 @@ bool operator==(const Style &a, const Style &b) {
            a.flexDirection == b.flexDirection && a.flexWrap == b.flexWrap && a.justifyContent == b.justifyContent &&
            a.alignItems == b.alignItems && a.alignSelf == b.alignSelf && a.alignContent == b.alignContent && a.rowGap == b.rowGap &&
            a.columnGap == b.columnGap && a.flexGrow == b.flexGrow && a.flexShrink == b.flexShrink && a.flexBasis == b.flexBasis &&
-           a.order == b.order && a.color == b.color && a.fontFamily == b.fontFamily && a.fontSize == b.fontSize &&
+           a.order == b.order && a.color == b.color && a.inked == b.inked && a.fontFamily == b.fontFamily && a.fontSize == b.fontSize &&
            a.fontWeight == b.fontWeight && a.fontStyle == b.fontStyle && a.numericFeatures == b.numericFeatures &&
            a.featureSettings == b.featureSettings && a.letterSpacing == b.letterSpacing && a.wordSpacing == b.wordSpacing &&
            a.lineHeight == b.lineHeight && a.lineHeightNumber == b.lineHeightNumber && a.textAlign == b.textAlign &&

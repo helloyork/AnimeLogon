@@ -103,8 +103,15 @@ public:
     // The inline elements around the words whose background fills their letters (background-clip:
     // text), outermost first: Fills::spans has what each paints.
     std::vector<const skin::Box *> clips;
+    // The words take the gradient of the text effects in place of `color` (css::Style::inked): that of the
+    // nearest inline element around them that has one, or null for the nearest block's; faded by `opacity`,
+    // their inline elements'.
+    bool inked = false;
+    const skin::Box *letters = nullptr;
+    float opacity = 1.0f;
     bool overline = false;
     D2D1_COLOR_F decoration{};
+    bool decorationInked = false;  // the decorations take the words' gradient
     float thickness = 0.0f;  // 0: the font's
     float ascent = 0.0f;     // pixels, for an overline
     // visibility: hidden, which words take from the element they are in (it is inherited): they keep
@@ -139,12 +146,23 @@ struct Fill {
     D2D1_RECT_F area{};
 };
 
+// The gradient of an element's text effects (skin::Box::letters) for the words in it: in the space of the
+// element that `world` takes into the panel bitmap's pixels.
+struct Gradated {
+    ComPtr<ID2D1Brush> brush;
+    D2D1_MATRIX_3X2_F world{};
+};
+
 // The backgrounds the letters being drawn are filled with, outermost first: those of the elements
 // being painted, which fill every word inside them, and those of the paragraph's inline elements,
 // which fill the words of their own span (Ink::clips). The Painter's drawing context.
 struct Fills {
     std::vector<Fill> blocks;
     std::map<const skin::Box *, Fill> spans;
+    // The gradients of the text effects, likewise: those of the elements being painted, the last the nearest,
+    // and those of the paragraph's inline elements.
+    std::vector<Gradated> letters;
+    std::map<const skin::Box *, Gradated> spanLetters;
     // The words are drawn where they lie rather than on whole pixels: those of an element drawn apart
     // whose motion turns it, which a turned redraw would not put on whole pixels either.
     bool unsnapped = false;
@@ -270,6 +288,7 @@ struct Item {
     // Where it is, in pixels from the root's border box, before any transform.
     D2D1_RECT_F rect{};
     float border[4]{}, padding[4]{};  // top, right, bottom, left
+    bool reaches[4]{};  // a picture whose edge is the inside of its holder's border, on each side (Reach)
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
     float ratio = 0.0f;               // a replaced element's own width / height (its picture's); 0 when it has none
@@ -546,8 +565,27 @@ private:
             item.border[i] = YGNodeLayoutGetBorder(n, kEdges[i]);
             item.padding[i] = YGNodeLayoutGetPadding(n, kEdges[i]);
         }
-        for (auto &c : item.children) Place(*c, x + YGNodeLayoutGetLeft(c->node), y + YGNodeLayoutGetTop(c->node));
+        for (auto &c : item.children) {
+            Place(*c, x + YGNodeLayoutGetLeft(c->node), y + YGNodeLayoutGetTop(c->node));
+            if (c->box && c->box->tag == L"img") Reach(item, *c);
+        }
         if (item.paragraph) PlaceInline(item);
+    }
+
+    // A picture laid out to the inside of the border of the box that holds it ends where that edge is
+    // painted. The border is as wide as it is written, so its inside is rarely on a whole pixel: the
+    // picture's own edge, moved to one, left a line of the box's background beside the border.
+    static void Reach(const Item &holder, Item &picture) {
+        const float left = YGNodeLayoutGetLeft(picture.node), top = YGNodeLayoutGetTop(picture.node);
+        const float from[4] = {top, YGNodeLayoutGetWidth(holder.node) - left - YGNodeLayoutGetWidth(picture.node),
+                               YGNodeLayoutGetHeight(holder.node) - top - YGNodeLayoutGetHeight(picture.node), left};
+        const D2D1_RECT_F &r = holder.rect;
+        const float edge[4] = {r.top + holder.border[0], r.right - holder.border[1], r.bottom - holder.border[2], r.left + holder.border[3]};
+        float *const own[4] = {&picture.rect.top, &picture.rect.right, &picture.rect.bottom, &picture.rect.left};
+        for (int i = 0; i < 4; ++i) {
+            picture.reaches[i] = holder.border[i] > 0.0f && std::fabs(from[i] - holder.border[i]) < 0.02f;
+            if (picture.reaches[i]) *own[i] = edge[i];
+        }
     }
 
     // A paragraph's inline boxes, where its final layout put them, and the absolutely positioned
@@ -1025,10 +1063,15 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
             ink->shadows.push_back({u_.Px(sh.x), u_.Px(sh.y), u_.Px(sh.blur), ColorF(sh.currentColor ? s.color : sh.color, r.opacity)});
         ink->ascent = MetricsOf(s).ascent * px;
         ink->decoration = ColorF(s.color, r.opacity);
+        ink->decorationInked = s.inked;
         // The inline elements whose background fills these words' letters (spans open outermost first).
         for (const Paragraph::Span &span : p.spans)
-            if (span.start <= r.start && r.start + r.length <= span.start + span.length && Lettered(span.box->style))
-                ink->clips.push_back(span.box);
+            if (span.start <= r.start && r.start + r.length <= span.start + span.length) {
+                if (Lettered(span.box->style)) ink->clips.push_back(span.box);
+                if (span.box->letters) ink->letters = span.box;
+            }
+        ink->inked = s.inked;
+        ink->opacity = r.opacity;
         p.layout->SetDrawingEffect(ink, range);
         ink->Release();
     }
@@ -1045,6 +1088,7 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
             Ink *ink = static_cast<Ink *>(effect);
             ink->overline = ink->overline || s.overline;
             ink->decoration = ColorF(s.decorationCurrentColor ? s.color : s.decorationColor);
+            ink->decorationInked = s.decorationCurrentColor && s.inked;
             if (s.decorationThickness.kind == Length::Kind::Value) ink->thickness = u_.Px(s.decorationThickness);
             effect->Release();
         }
@@ -1308,8 +1352,10 @@ public:
                 }
                 Blurred(it->blur / 2.0f, [&] { dc_->DrawGlyphRun(D2D1::Point2F(x + it->x, y + it->y), run, brush.Get(), mode); });
             }
-        ComPtr<ID2D1SolidColorBrush> fill, stroke;
-        dc_->CreateSolidColorBrush(color, &fill);
+        ComPtr<ID2D1SolidColorBrush> solid, stroke;
+        dc_->CreateSolidColorBrush(color, &solid);
+        ComPtr<ID2D1Brush> fill = Gradient(context, ink);
+        if (!fill) fill = solid;
         auto strokeIt = [&]() {
             if (!ink || ink->strokeWidth <= 0.0f) return;
             ID2D1PathGeometry *g = geometry();
@@ -1332,18 +1378,18 @@ public:
         if (ink && ink->overline) {
             float width = 0;
             for (UINT32 i = 0; i < run->glyphCount; ++i) width += run->glyphAdvances[i];
-            ComPtr<ID2D1SolidColorBrush> line;
+            const ComPtr<ID2D1Brush> line = LineBrush(context, ink);
             const float t = ink->thickness > 0 ? ink->thickness : std::max(1.0f, run->fontEmSize * 0.05f);
-            if (SUCCEEDED(dc_->CreateSolidColorBrush(ink->decoration, &line)))
+            if (line)
                 dc_->FillRectangle(D2D1::RectF(x, y - ink->ascent, x + width, y - ink->ascent + t), line.Get());
         }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE DrawUnderline(void *, FLOAT x, FLOAT y, const DWRITE_UNDERLINE *u, IUnknown *effect) override {
-        return Line(x, y + u->offset, u->width, u->thickness, effect);
+    HRESULT STDMETHODCALLTYPE DrawUnderline(void *context, FLOAT x, FLOAT y, const DWRITE_UNDERLINE *u, IUnknown *effect) override {
+        return Line(context, x, y + u->offset, u->width, u->thickness, effect);
     }
-    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH *s, IUnknown *effect) override {
-        return Line(x, y + s->offset, s->width, s->thickness, effect);
+    HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *context, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH *s, IUnknown *effect) override {
+        return Line(context, x, y + s->offset, s->width, s->thickness, effect);
     }
     // An inline box (Atom) is painted as a box of its own; anything else, such as the ellipsis that
     // cuts words short, draws itself through this renderer.
@@ -1391,11 +1437,38 @@ private:
         dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, brush.Get(), mode);
     }
 
-    HRESULT Line(float x, float y, float width, float thickness, IUnknown *effect) {
+    // The gradient of the text effects that words with `ink` are drawn with, placed for the current
+    // transform; null for words that take none.
+    ComPtr<ID2D1Brush> Gradient(void *context, const Ink *ink) {
+        const Fills *fills = static_cast<const Fills *>(context);
+        if (!fills || !ink || !ink->inked) return nullptr;
+        const Gradated *g = fills->letters.empty() ? nullptr : &fills->letters.back();
+        D2D1_POINT_2F shift{};
+        if (const auto it = ink->letters ? fills->spanLetters.find(ink->letters) : fills->spanLetters.end(); it != fills->spanLetters.end())
+            g = &it->second, shift = fills->shift;
+        D2D1::Matrix3x2F back;
+        dc_->GetTransform(&back);
+        if (!g || !g->brush || !back.Invert()) return nullptr;
+        g->brush->SetTransform(g->world * D2D1::Matrix3x2F::Translation(shift.x, shift.y) * back);
+        g->brush->SetOpacity(ink->opacity);
+        return g->brush;
+    }
+
+    // What a line under, over or through words with `ink` is drawn with: as the words where it has no colour
+    // of its own.
+    ComPtr<ID2D1Brush> LineBrush(void *context, const Ink *ink) {
+        if (ink && ink->decorationInked)
+            if (ComPtr<ID2D1Brush> g = Gradient(context, ink)) return g;
+        ComPtr<ID2D1SolidColorBrush> brush;
+        dc_->CreateSolidColorBrush(ink ? ink->decoration : D2D1::ColorF(1, 1, 1, 1), &brush);
+        return brush;
+    }
+
+    HRESULT Line(void *context, float x, float y, float width, float thickness, IUnknown *effect) {
         const Ink *ink = effect ? static_cast<const Ink *>(effect) : nullptr;
         if (ink && ink->hidden) return S_OK;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        if (FAILED(dc_->CreateSolidColorBrush(ink ? ink->decoration : D2D1::ColorF(1, 1, 1, 1), &brush))) return S_OK;
+        const ComPtr<ID2D1Brush> brush = LineBrush(context, ink);
+        if (!brush) return S_OK;
         const float t = ink && ink->thickness > 0 ? ink->thickness : thickness;
         dc_->FillRectangle(D2D1::RectF(x, y, x + width, y + t), brush.Get());
         return S_OK;
@@ -1718,11 +1791,12 @@ public:
         return blendsCut < 0 || blends_ == blendsCut;
     }
 
-    // The items an item paints, in CSS's order: negative z-index first, then what is in the flow,
+    // The items an item paints over its own background, in CSS's order: negative z-index first, then what is in the flow,
     // then what is positioned, by z-index.
     static std::vector<const Item *> Order(const Item &item) {
         std::vector<std::pair<int, const Item *>> sorted;
         for (const auto &c : item.children) {
+            if (c->box && c->box->behind) continue;
             const int tier = Tier(*c);
             sorted.push_back({tier * 1000000 + (tier == 0 || tier == 3 ? c->box->style.zIndex : 0), c.get()});
         }
@@ -1828,17 +1902,30 @@ private:
         // (negative z-index) are one layer, the rest the other.
         const bool top = &b == top_;
         const bool own = !top || pass_ != 2;
+        // A ready-made backdrop is behind all of it (skin::Box::behind).
+        if (own) {
+            for (const auto &c : item.children)
+                if (c->box && c->box->behind) Paint(*c, world, group ? 1.0f : opacity);
+            dc_->SetTransform(world * base_);
+        }
         if (visible && own) {
             Shadows(item, radii, opacity, false);
             Background(item, radii, opacity);
             Shadows(item, radii, opacity, true);
-            Border(item, radii, opacity);
         }
+        const std::vector<const Item *> order = Order(item);
+        // A picture that fills it to its border goes under the border's inside edge: that edge is seldom on
+        // a whole pixel, and what is under both would show through where each covers a part of one.
+        const bool under = visible && own && !(top && pass_ != 0) && !order.empty() && GoesUnder(item, *order[0], radii);
+        if (under) Under(item, *order[0], world, radii, group ? 1.0f : opacity);
+        if (visible && own) Border(item, radii, opacity);
         // What of its background is cut to letters fills those of all it holds, from here to the end
         // of it: made in every pass, as the top box's words are painted apart from its own background.
         const size_t outer = fills_.blocks.size();
         if (visible && Lettered(s))
             if (Fill f = LetterFill(item, radii, opacity); f.image) fills_.blocks.push_back(std::move(f));
+        const size_t inks = fills_.letters.size();
+        if (b.letters) fills_.letters.push_back({GradientBrush(*b.letters, r, 1.0f), world * base_});
         if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
         // A <button>, or an element with pointer events of its own (skin::Box::pointer): pressed and
         // hovered where it is drawn.
@@ -1860,15 +1947,64 @@ private:
             ++open_;
         }
         if (visible && (!top || pass_ != 1)) Replaced(item, world, radii, opacity);
-        for (const Item *c : Order(item)) {
+        for (const Item *c : order) {
+            if (under && c == order[0]) continue;
             if (top && pass_ != 0 && (Tier(*c) == 0) != (pass_ == 1)) continue;
             Paint(*c, world, group ? 1.0f : opacity);
         }
         dc_->SetTransform(world * base_);
         fills_.blocks.resize(outer);
+        fills_.letters.resize(inks);
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
         faded_ = faded;
+    }
+
+    // Whether `picture`, the first of what `item` holds to be painted, is a still picture that fills it to a
+    // solid border, with nothing of its own (a filter, a turn, a part of it drawn apart) that the border
+    // would cut otherwise. A round border cuts only where the box clips what it holds.
+    bool GoesUnder(const Item &item, const Item &picture, const float radii[4][2]) const {
+        if (!picture.box || picture.box->tag != L"img" || !picture.box->item) return false;
+        if (std::none_of(std::begin(picture.reaches), std::end(picture.reaches), [](bool r) { return r; })) return false;
+        const css::Style &s = item.box->style, &p = picture.box->style;
+        if (Clips(s) && u_.Px(s.clipMargin) > 0.0f) return false;
+        for (int i = 0; i < 4; ++i) {
+            if (picture.reaches[i] && s.borderStyle[i] != css::BorderStyle::Solid) return false;
+            if (!Clips(s) && (radii[i][0] > 0.0f || radii[i][1] > 0.0f)) return false;
+        }
+        if (!p.filter.empty() || !p.transform.empty() || p.translate || p.rotate || p.scale || p.blend != css::BlendMode::Normal) return false;
+        if (std::any_of(cuts.begin(), cuts.end(), [&](const Cut &c) { return c.box == picture.box; })) return false;
+        return frames_(picture.box->item->value) <= 1;
+    }
+    static bool Clips(const css::Style &s) { return s.overflowX != css::Overflow::Visible || s.overflowY != css::Overflow::Visible; }
+
+    // How far past the inside of its holder's border on `side` a picture goes under it: to where the border
+    // covers its pixels whole, when it is that wide. Under a border that can be seen through, not at all:
+    // what it holds would show there.
+    static float Tuck(const Item &holder, const Item &picture, int side) {
+        const css::Style &s = holder.box->style;
+        const float alpha = s.borderCurrentColor[side] ? s.color.a : s.borderColor[side].a;
+        return picture.reaches[side] && alpha > 0.995f ? std::min(1.0f, holder.border[side]) : 0.0f;
+    }
+
+    // Paints that picture, its edges under the border (Tuck), cut to the inside of the border grown as much.
+    void Under(const Item &item, const Item &picture, const D2D1_MATRIX_3X2_F &world, const float radii[4][2], float opacity) {
+        const bool clip = Clips(item.box->style);
+        if (clip) {
+            float edges[4], inner[4][2];
+            for (int i = 0; i < 4; ++i) edges[i] = item.border[i] - Tuck(item, picture, i);
+            Inset(radii, edges, inner);
+            const D2D1_RECT_F &r = item.rect;
+            const ComPtr<ID2D1Geometry> shape = Rounded(factory_, D2D1::RectF(r.left + edges[3], r.top + edges[0], r.right - edges[1], r.bottom - edges[2]), inner);
+            dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f), nullptr);
+            ++open_;
+        }
+        tucked_ = &picture;
+        tuckedUnder_ = &item;
+        Paint(picture, world, opacity);
+        tucked_ = tuckedUnder_ = nullptr;
+        dc_->SetTransform(world * base_);
+        if (clip) dc_->PopLayer(), --open_;
     }
 
     // The part of a box's background cut to its letters (background-clip: text), painted as it lies
@@ -2331,7 +2467,13 @@ private:
     }
 
     D2D1_RECT_F Content(const Item &item) const {
-        const D2D1_RECT_F &r = item.rect;
+        D2D1_RECT_F r = item.rect;
+        if (&item == tucked_) {
+            r.top -= Tuck(*tuckedUnder_, item, 0);
+            r.right += Tuck(*tuckedUnder_, item, 1);
+            r.bottom += Tuck(*tuckedUnder_, item, 2);
+            r.left -= Tuck(*tuckedUnder_, item, 3);
+        }
         return D2D1::RectF(r.left + item.border[3] + item.padding[3], r.top + item.border[0] + item.padding[0],
                            r.right - item.border[1] - item.padding[1], r.bottom - item.border[2] - item.padding[2]);
     }
@@ -2613,6 +2755,14 @@ private:
             else behind.Reset();
         }
         for (const Paragraph::Span &span : p.spans) {
+            if (!span.box->letters) continue;
+            D2D1_RECT_F r = Layout::SpanRect(p, span);
+            r = D2D1::RectF(at.x + r.left, at.y + r.top, at.x + r.right, at.y + r.bottom);
+            D2D1_MATRIX_3X2_F now;
+            dc_->GetTransform(&now);
+            fills_.spanLetters[span.box] = {GradientBrush(*span.box->letters, r, 1.0f), now};
+        }
+        for (const Paragraph::Span &span : p.spans) {
             const css::Style &s = span.box->style;
             // A hidden inline element paints no background behind its words, as it paints no words.
             DWRITE_TEXT_RANGE range{};
@@ -2694,12 +2844,14 @@ private:
             };
             found.tickers.push_back(std::move(ticker));
             fills_.spans.clear();
+            fills_.spanLetters.clear();
             return;
         }
         if (opacity < 1.0f) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
         p.layout->Draw(&fills_, painter_, at.x, at.y);
         if (opacity < 1.0f) dc_->PopLayer();
         fills_.spans.clear();
+        fills_.spanLetters.clear();
     }
 
     ID2D1DeviceContext *dc_;
@@ -2727,6 +2879,8 @@ private:
     static constexpr int kMaxBlends = 8;
     bool *painted_ = nullptr;         // set when anything is painted into the cut's `above` being painted
     float faded_ = 1.0f;              // the opacity of the groups open around what is being painted
+    // The picture being painted under the border of the box that holds it, and that box (Under).
+    const Item *tucked_ = nullptr, *tuckedUnder_ = nullptr;
     Fills fills_;                     // what fills the letters being painted (background-clip: text)
     Painter *painter_;
 };
@@ -3096,7 +3250,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         built.movies.clear();
         built.live.Reset();
     }
-    // The ready-made backdrop, behind the root's box.
+    for (const auto &c : laid->children)
+        if (c->box && c->box->mirrors) built.mirrored = D2D1::RectF(o.x + c->rect.left, o.y + c->rect.top, o.x + c->rect.right, o.y + c->rect.bottom);
+    // The panel's own ready-made backdrop, behind the root's box.
     Backdrop(built, panel, o.x + box.left, o.y + box.top, o.x + box.right, o.y + box.bottom, u.em);
     return true;
 }

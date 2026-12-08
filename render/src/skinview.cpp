@@ -2587,6 +2587,7 @@ void SkinView::Backdrop(Built &built, const skin::Panel &panel, float left, floa
         built.plate = true;
         built.glass = panel.glass > 0.0f;
         built.plateArea = D2D1::RoundedRect(rect, radius, radius);
+        built.mirrored = rect;
         ComPtr<ID2D1SolidColorBrush> fill;
         if (SUCCEEDED(dc_->CreateSolidColorBrush(ColorOf(panel.backdropColor, panel.backdrop), &fill))) built.backdrop = fill;
         return;
@@ -3327,11 +3328,12 @@ D2D1_RECT_F MirrorArea(const skin::Reflection &r, const Mirror &m) {
     return out;
 }
 
-// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too.
-D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, bool plate, const D2D1_RECT_F &plateRect) {
+// The box a panel's reflection is mirrored across: the panel's own, around a plate backdrop too, turned
+// as the panel is.
+D2D1_RECT_F MirroredBox(const D2D1_RECT_F &own, const std::optional<D2D1_RECT_F> &plate, const D2D1_MATRIX_3X2_F &turn) {
     if (!plate) return own;
-    return D2D1::RectF(std::min(own.left, plateRect.left), std::min(own.top, plateRect.top), std::max(own.right, plateRect.right),
-                       std::max(own.bottom, plateRect.bottom));
+    const D2D1_RECT_F r = parts::Covered(*plate, turn);
+    return D2D1::RectF(std::min(own.left, r.left), std::min(own.top, r.top), std::max(own.right, r.right), std::max(own.bottom, r.bottom));
 }
 
 }  // namespace
@@ -3371,7 +3373,7 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
         const Built &b = s.panels[i];
         Mirror m;
         if (!b.bounds.empty() &&
-            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), a, b.px, &m)) {
+            MirrorOf(drawn_.panels[i].reflection, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), a, b.px, &m)) {
             const D2D1_RECT_F r = MirrorArea(drawn_.panels[i].reflection, m);
             a = D2D1::RectF(std::min(a.left, r.left), std::min(a.top, r.top), std::max(a.right, r.right), std::max(a.bottom, r.bottom));
         }
@@ -3919,7 +3921,7 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     }
     Mirror m;
     if (b.bounds.empty() ||
-        !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.plate, parts::Covered(b.plateArea.rect, b.turn)), AreaOf(b, panel), b.px, &m))
+        !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), AreaOf(b, panel), b.px, &m))
         return;
     // Fading from its strength at the edge to nothing at `fade`, as (1 - d/fade)^1.6, which eases
     // into nothing rather than stopping: an opacity brush along d, in the reflection's frame.

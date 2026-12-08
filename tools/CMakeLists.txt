@@ -63,6 +63,10 @@ target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie o
 add_executable(rig_preview rig_preview.cpp)
 target_link_libraries(rig_preview PRIVATE animelogon_common ole32)
 
+# An area of a picture painted, picked and cut out (animelogon/paint.h) as a text says, written as PNG.
+add_executable(paint_preview paint_preview.cpp)
+target_link_libraries(paint_preview PRIVATE animelogon_common ole32)
+
 # The components' own data through the AnimeLogon service, as the Feed page reads and writes it.
 add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/app/src/feeddata.cpp)
 target_include_directories(feed_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)

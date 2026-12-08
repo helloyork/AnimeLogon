@@ -19,6 +19,8 @@ Changes merged into the develop branch for the next release.
 - For component authors, `alc check` and the editor warn of what is accepted and then not shown, and say what to write instead: a value without its unit in a style (`font-size: {Settings.size}`), an expression in a `style="..."` that can have no value or be true or false, a font's name without quotes, a field that does not exist (`{Time.txt}`), a picture that is not in `assets`, and a `<number>` whose slider cannot be put back to its default. Such a component is still accepted. For `!=`, `&&`, `||`, `!` and `?` in an expression, and for a setting's id with capitals, the error now says how it is written.
 - For component authors, `alc builtin clock --lang en` prints a built-in component with its words in one language alone (`en`, `ja`, `zh-Hant`, `zh-CN`), about half as long as before. Without `--lang` it prints all languages as it did; saved to a file, its lines no longer end twice.
 - For component authors, two more templates for `alc new`: `adjustable-clock`, a clock and date with a font, a weight, the date's place and text effects to choose, and `picture-ring`, a picture the person chooses with a spectrum around it.
+- For component authors, ready-made text styles: `<textstyle id="title" label="Title"/>` in `<settings>` gives a text its font, weight, size, color, opacity, letter spacing, most width and the rest, and `extend="title"` on an element draws it that way, without settings or CSS of your own. `show` gives the text a switch, `without` leaves settings out, and settings written inside are added or take the place of the ready-made ones. `extend` now works on any element that holds text, and `extend:id={condition}` applies a group while the condition holds.
+- The background plate of components that use the ready-made `<backdrop/>` can be filled with acrylic, clear glass, light acrylic, a gradient or a picture you choose, and have an outline with a color, a thickness and a glow, and a shadow. The ready-made text effects (`<texteffects/>`) can fill the text with a gradient. Both are on the component's page, under Properties. Until you change them, such components look as before.
 
 ### Changed
 
@@ -27,6 +29,7 @@ Changes merged into the develop branch for the next release.
 - Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
 - While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 - The programs are now always installed in `C:\Program Files\AnimeLogon`, about 45 MB, so that the lock screen is also there sooner when the PC starts for those who chose another drive. The drive chosen in the setup program, or with `--drive`, is the one for themes, wallpapers, components and what draws web wallpapers. Updating an installation on another drive moves its programs and leaves everything else on that drive.
+- For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
 
 ### Fixed
 
@@ -35,6 +38,10 @@ Changes merged into the develop branch for the next release.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
 - In the Editor, a spectrum or another component that moves no longer goes back to where it was for a moment after it is dragged.
+- In components, a picture that fills a frame with a border meets the border. Before, a thin line of the frame's background could show between them, as round the center of the **Ring spectrum** with a border.
+- In a component's styles, lengths in `em` go by the element's own font size also when its `style` sets another font size than the sheet. Before, what the sheet wrote in `em`, such as letter spacing, went by the sheet's font size.
+- Components with a background plate and a reflection both turned on: the reflection begins at the plate's lower edge. Before, in the built-in components it began under the text and lay over the plate.
+- **Word clock**: with the plate filled with **Light acrylic**, the time takes the **Light card text color** as the part of the day did. Before, it stayed white and could hardly be read.
 
 ## 1.2.1
 

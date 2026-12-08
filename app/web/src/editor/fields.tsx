@@ -167,10 +167,10 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
 
 /* --- choices, switches, dates --- */
 // A few short choices side by side; a longer list drops down.
-export function ChoiceField({ id, label, detail, options, value, modified, write, onReset }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
+export function ChoiceField({ id, label, detail, options, value, modified, write, onReset, sub }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
   const short = options.length <= 4 && options.every(o => o.label.length <= 2);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={options.find(o => o.value === value)?.label}>
       {short ? <Segmented id={id} label={label} options={options} value={value} onChange={write} />
         : <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />}
     </Prop>
@@ -333,7 +333,7 @@ const withAlpha = (picked: string, was: string) => picked + (was.length === 9 ? 
 
 // The colour as typed, its chip opening a picker, a button picking it off the preview, and a row
 // of colours that suit a lock screen.
-export function ColorField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
+export function ColorField({ id, label, detail, value, modified, write, onReset, sub }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
   const v0 = String(value).toUpperCase();
   const [hex, setHex] = useState(v0);
   const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(v0));
@@ -347,7 +347,7 @@ export function ColorField({ id, label, detail, value, modified, write, onReset 
     if (/^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(v)) { if (v !== v0) write(v); } else setHex(v0);
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={v0}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top summary={v0}>
       <div className="pcolor">
         <div className="pcolor-row">
           <div className="field sm mono">
@@ -433,7 +433,7 @@ function colorAt(stops: GStop[], at: number): string {
 // A bar showing the gradient, a handle on it for each colour: pressing the bar adds a colour
 // there and dragging moves it, as does dragging a handle. Below, the chosen colour and its place,
 // and a row of gradients to start from.
-export function GradientField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
+export function GradientField({ id, label, detail, value, modified, write, onReset, sub }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
   const [stops, setStops] = useState<GStop[]>(() => parseStops(value));
   const [sel, setSel] = useState(() => stops[0].key);
   const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(stops[0].color));
@@ -503,7 +503,7 @@ export function GradientField({ id, label, detail, value, modified, write, onRes
   };
   const current = formatStops(stops);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top>
       <div className="pgrad">
         <div ref={bar} className={cx('gbar', full && 'full')} role="group" aria-label={label} title={full ? t('gradient.full', { n: MAX_STOPS }) : t('gradient.hint')}
           onPointerDown={e => {
@@ -683,7 +683,7 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
 // chosen, the lock screen shows none, while the canvas draws a sample in its place so that the
 // component can be placed: the line under the buttons says so. A picture the library does not have (a
 // theme exported without its pictures, say) is said to be missing, and another can be chosen.
-function PictureField({ id, label, detail, value, fileName, missing, width, height, modified, write, onReset, onImport }: Common & {
+function PictureField({ id, label, detail, value, fileName, missing, width, height, modified, write, onReset, onImport, sub }: Common & {
   value: string;
   fileName: string;
   missing: boolean;
@@ -698,7 +698,7 @@ function PictureField({ id, label, detail, value, fileName, missing, width, heig
   const chosen = !!value && !missing;
   const name = chosen ? fileName : t(missing ? 'inspector.picture.missing' : 'inspector.picture.none');
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={name}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top summary={name}>
       <div id={id} className="ppicture" role="group" aria-labelledby={id + '-label'}>
         <div className="ppicture-row">
           <span className={cx('ppicture-thumb', !chosen && 'empty')} aria-hidden="true">

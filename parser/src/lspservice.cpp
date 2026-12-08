@@ -9,6 +9,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/css.h"
 #include "animelogon/luascan.h"
+#include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "checker.h"
 #include "lspsource.h"
@@ -664,8 +665,15 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
                             if (end > i) written.insert(there->value.substr(i, end - i));
                             i = end + 1;
                         }
-                for (const std::wstring &v : a->values)
-                    if (!written.count(v) || v == c.word) items.push_back({v, kEnumMember, L"", AttributeMarkdown(*word, *a)});
+                // An element's extend names what <settings> declares, by its id.
+                std::vector<std::pair<std::wstring, std::wstring>> words;
+                if (c.attribute == L"extend")
+                    for (const Declared &x : Declarations(*root))
+                        if (alc::IsReadyMade(x.kind) && (Section(e->parent).empty() || alc::ForAnyElement(x.kind))) words.emplace_back(x.id, L"<" + x.kind + L">");
+                if (words.empty())
+                    for (const std::wstring &v : a->values) words.emplace_back(v, L"");
+                for (const auto &[v, detail] : words)
+                    if (!written.count(v) || v == c.word) items.push_back({v, kEnumMember, detail, AttributeMarkdown(*word, *a)});
             } else if (c.attribute == L"class") {
                 for (const auto &[name, at] : StyleClasses(t, *root)) items.push_back({name, kClass});
             } else if ((c.attribute == L"src" || c.attribute == L"preview" || c.attribute == L"file" || c.attribute == L"sound") &&
@@ -766,8 +774,18 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
                     if (v.path.rfind(prefix, 0) != 0) continue;
                     const std::wstring rest = v.path.substr(prefix.size());
                     if (rest.find(L'.') != std::wstring::npos) continue;
-                    items.push_back({rest, v.kind == L"group" ? kModule : kField, L"<" + v.kind + L">" + (v.label.empty() ? L"" : L" " + v.label),
-                                     DeclaredMarkdown(v)});
+                    items.push_back({rest, v.kind == L"group" || alc::IsReadyMade(v.kind) ? kModule : kField,
+                                     L"<" + v.kind + L">" + (v.label.empty() ? L"" : L" " + v.label), DeclaredMarkdown(v)});
+                }
+                // The fields a ready-made group has, but those it leaves out and those written in it.
+                if (const Declared *g = c.chain.size() == 2 ? FindDeclared(declared, Join(c.chain, L".")) : nullptr; g && alc::IsReadyMade(g->kind)) {
+                    const std::wstring without = L" " + g->element->Get(L"without") + L" ";
+                    for (const skin::PresetField &f : skin::PresetFields(g->kind)) {
+                        std::wstring written = f.id;
+                        std::replace(written.begin(), written.end(), L'_', L'-');
+                        if (without.find(L" " + written + L" ") == std::wstring::npos && !FindDeclared(declared, prefix + f.id))
+                            items.push_back({f.id, kField, L"<" + g->kind + L"> " + f.label});
+                    }
                 }
                 break;
             }
@@ -978,7 +996,7 @@ View ViewOf(const fs::path &root, const std::function<std::wstring(const fs::pat
     return v;
 }
 
-// What is named at a place: a declaration's id, a panel's extend naming a ready-made group, or a path
+// What is named at a place: a declaration's id, an element's extend naming a ready-made group, or a path
 // an expression or a script reads (Settings.date.color, Feed.city, Store.items); and the name's extent.
 struct Target {
     const Declared *declared = nullptr;
@@ -989,13 +1007,17 @@ Target TargetAt(const View &v, const Source &here, size_t offset) {
     if (here.root) {
         const Element *e = ElementAt(*here.root, offset);
         for (const Attribute &a : e->attributes) {
+            if (const size_t id = a.nameStart + 7, end = a.nameStart + a.name.size(); a.name.compare(0, 7, L"extend:") == 0 && offset >= id && offset <= end) {
+                const Declared *x = v.Declaring(L"Settings." + a.name.substr(7));
+                return x ? Target{x, id, end} : Target{};
+            }
             if (a.braced || offset < a.valueStart || offset > a.valueEnd) continue;
             if (a.name == L"id") {
                 for (const Declared &x : v.declared)
                     if (x.element == e) return {&x, a.valueStart, a.valueEnd};
                 return {};
             }
-            if (a.name == L"extend" && e->name == L"div") {
+            if (a.name == L"extend") {
                 size_t s = offset, end = offset;
                 while (s > a.valueStart && !iswspace(here.text[s - 1])) --s;
                 while (end < a.valueEnd && !iswspace(here.text[end])) ++end;
@@ -1054,7 +1076,7 @@ std::wstring Service::PrepareRename(const Document &d, const json::Value &params
     if (!here) return L"null";
     const size_t offset = OffsetOf(here->text, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
     const Target target = TargetAt(v, *here, offset);
-    if (!target.declared) return L"null";
+    if (!target.declared || !target.declared->element->Find(L"id")) return L"null";
     return L"{\"range\":" + RangeJson(here->text, target.start, target.end) + L",\"placeholder\":" + Quote(target.declared->id) + L"}";
 }
 
@@ -1067,6 +1089,8 @@ bool Service::Rename(const Document &d, const json::Value &params, std::wstring 
     const size_t offset = OffsetOf(here->text, {(int)params[L"position"][L"line"].Num(), (int)params[L"position"][L"character"].Num()});
     const Target target = TargetAt(v, *here, offset);
     if (!target.declared) return *why = L"only a setting's, a Feed module's or a Store key's id is renamed", false;
+    if (!target.declared->element->Find(L"id"))
+        return *why = L"<" + target.declared->kind + L"/> goes by its own name: give it an id to name it otherwise", false;
     const std::wstring name = params[L"newName"].Str();
     if (name == target.declared->id) return *edit = L"{\"changes\":{}}", true;
     if (!alc::IsSettingId(name)) return *why = L"an id is a lowercase letter, then lowercase letters, digits and _, at most 32", false;

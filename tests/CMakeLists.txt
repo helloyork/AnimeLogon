@@ -351,6 +351,8 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 # Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
 # and refused where a component may not read them or writes one out.
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
+# The ready-made groups of a format 2 component: text styles, a backdrop, text effects, and extend.
+target_sources(animelogon_tests PRIVATE alcgroups_tests.cpp)
 # A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
 target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
 # The settings app's scene preview, in the sandbox, while its values change.
@@ -365,3 +367,5 @@ target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.
 target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# An area of a picture painted, picked, changed and cut out.
+target_sources(animelogon_tests PRIVATE paint_tests.cpp)
