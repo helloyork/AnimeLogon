@@ -6,6 +6,7 @@
 #include "blur_gauss.h"
 #include "blur_gaussshape.h"
 #include "blur_up.h"
+#include "blur_uppiece.h"
 #include "blur_upshape.h"
 #include "blur_vs.h"
 
@@ -53,6 +54,10 @@ bool GpuBlur::TakesShapes() {
            SUCCEEDED(device_->CreatePixelShader(g_blur_upshape, sizeof(g_blur_upshape), nullptr, &upShape_));
 }
 
+bool GpuBlur::TakesPieces() {
+    return TakesShapes() && (upPiece_ || SUCCEEDED(device_->CreatePixelShader(g_blur_uppiece, sizeof(g_blur_uppiece), nullptr, &upPiece_)));
+}
+
 bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
     D3D11_TEXTURE2D_DESC d{};
     d.Width = width;
@@ -69,7 +74,7 @@ bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
 }
 
 ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins) {
-    now_ = shaped_ = nullptr;
+    now_ = last_ = shaped_ = nullptr;
     if (!device_ || !width || !height || !(sigma > 0.0f)) return nullptr;
     const int factor = animelogon::blur::Factor(sigma);
     const UINT pictureW = width + (UINT)(margins.left + margins.right), pictureH = height + (UINT)(margins.top + margins.bottom);
@@ -122,7 +127,7 @@ void GpuBlur::Bind(ID3D11DeviceContext *context) {
 }
 
 void GpuBlur::Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target) {
-    const Surfaces &s = shaped_ ? *shaped_ : *now_;
+    const Surfaces &s = *last_;
     Constants c{};
     c.scale[0] = 1.0f / ((float)factor_ * (float)s.cellsW);
     c.scale[1] = 1.0f / ((float)factor_ * (float)s.cellsH);
@@ -141,8 +146,36 @@ bool GpuBlur::DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetV
 
 bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, bool shape) {
     if (!now_ || (shape && !upShape_)) return false;
-    Surfaces &s = *now_;
+    last_ = now_;
+    now_ = nullptr;
     Bind(context);
+    Blur(context, *last_, shape);
+    if (target) Up(context, up_.Get(), target);
+    if (shape) shaped_ = last_;
+    return true;
+}
+
+bool GpuBlur::EndPiece(ID3D11DeviceContext *context) {
+    if (!last_ || !upPiece_) return false;
+    if (!last_->before.rtv && !Make(&last_->before, last_->cellsW, last_->cellsH, DXGI_FORMAT_R16G16B16A16_FLOAT)) return false;
+    std::swap(last_->cells, last_->before);
+    Bind(context);
+    Blur(context, *last_, true);
+    return true;
+}
+
+bool GpuBlur::DrawPiece(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) {
+    if (!last_ || !last_->before.srv) return false;
+    Bind(context);
+    ID3D11ShaderResourceView *before = last_->before.srv.Get();
+    context->PSSetShaderResources(1, 1, &before);
+    Up(context, upPiece_.Get(), target);
+    before = nullptr;
+    context->PSSetShaderResources(1, 1, &before);
+    return true;
+}
+
+void GpuBlur::Blur(ID3D11DeviceContext *context, Surfaces &s, bool shape) {
     ID3D11PixelShader *const box = shape ? boxShape_.Get() : box_.Get(), *const gauss = shape ? gaussShape_.Get() : gauss_.Get();
 
     Constants c{};
@@ -163,9 +196,4 @@ bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, 
     c.direction[1] = 1;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
     Pass(context, gauss, s.across.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
-
-    if (target) Up(context, up_.Get(), target);
-    if (shape) shaped_ = now_;
-    now_ = nullptr;
-    return true;
 }

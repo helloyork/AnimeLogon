@@ -114,6 +114,12 @@ std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 std::wstring StillsDir();
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                             const std::map<std::wstring, std::wstring> &values);
+// The same still divided for the components between the scene's layers (layers.h): what lies under the lowest
+// of them, then a piece for each of `layers`, the ids of the scene's nodes it is divided at. Beside the stills,
+// and named as they are, with -0.bmp, -1.bmp... The overlay draws these too. Also for a scene without values;
+// none when it is not divided, or an id is not one.
+std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std::wstring &wallpaperId,
+                                          const std::map<std::wstring, std::wstring> &values, const std::vector<std::wstring> &layers);
 // A plugin's still for a theme's next screen, which its engine draws for the room it has queued
 // (plugin.h ReadRoom): named as a scene's is, the digits from a hash of the plugin, its version, the
 // room's revision and the theme's values, so that another room, version or values name another file

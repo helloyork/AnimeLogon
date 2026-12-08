@@ -133,7 +133,11 @@ bool ProjectStore::LoadPicture(const std::wstring &id, data::Picture *picture, s
     return true;
 }
 bool ProjectStore::LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const {
-    return DiskStore().LoadShape(id, file, why) || OwnFile(id, files::Kind::Shape, file);
+    if (DiskStore().LoadShape(id, file, why)) return true;
+    files::Shape shape;
+    if (!OwnFile(id, files::Kind::Shape, file) || !files::ReadShape(file->path, &shape, why, false)) return false;
+    file->own = shape.own;
+    return true;
 }
 bool ProjectStore::HasPicture(const std::wstring &path) const { return DiskStore().HasPicture(path); }
 bool ProjectStore::PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {

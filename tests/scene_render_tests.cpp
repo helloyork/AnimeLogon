@@ -755,13 +755,17 @@ TEST(SceneFramesAreTimedWithoutWaitingForTheCard) {
 }
 
 namespace {
-// The frame with its pieces laid over it, as the graphics card does.
+// The frame with its pieces laid over it, as the graphics card does. Black where they come to more than white:
+// dimmed, that would be brighter than the scene is.
 Picture Laid(const std::vector<Picture> &parts) {
     Picture p = parts.empty() ? Picture{} : parts[0];
     for (size_t i = 1; i < parts.size(); ++i)
         for (size_t at = 0; at < p.bgra.size(); at += 4) {
             const uint8_t *q = &parts[i].bgra[at];
-            for (int c = 0; c < 3; ++c) p.bgra[at + c] = (uint8_t)std::min(255.0, std::floor(q[c] + p.bgra[at + c] * (255 - q[3]) / 255.0 + .5));
+            for (int c = 0; c < 3; ++c) {
+                const double v = std::floor(q[c] + p.bgra[at + c] * (255 - q[3]) / 255.0 + .5);
+                p.bgra[at + c] = v > 257 ? 0 : (uint8_t)std::min(255.0, v);
+            }
         }
     return p;
 }
@@ -849,8 +853,8 @@ TEST(ScenePiecesCoverAndShineAsTheirLayersDo) {
     if (p.size() != 4) { CHECK(false); return; }
     const auto cover = [&](size_t part, int x, int y) { return (int)p[part].bgra[((size_t)y * 100 + x) * 4 + 3]; };
     CHECK(Near(p[0].At(20, 20), 32, 32, 32) && Near(p[1].At(20, 20), 0, 0, 255) && cover(1, 20, 20) == 255 && cover(1, 50, 20) == 0);
-    // Light covers nothing, and a layer that shows nothing reaches nowhere.
-    CHECK(Near(p[2].At(50, 20), 0, 0, 255) && cover(2, 50, 20) == 0);
+    // Light covers nothing and goes no further than white, and a layer that shows nothing reaches nowhere.
+    CHECK(Near(p[2].At(50, 20), 0, 0, 255 - 32) && cover(2, 50, 20) == 0);
     CHECK(drawn.reach[2].right <= drawn.reach[2].left);
     // Only as much as the layer can reach is given.
     CHECK(drawn.reach[0].left >= 8 && drawn.reach[0].right <= 32 && drawn.reach[0].top >= 8 && drawn.reach[0].bottom <= 32);

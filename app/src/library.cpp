@@ -2556,7 +2556,8 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Key(L"layers").BeginArray();
     for (const theme::Layer &l : edited.layers) {
         w.BeginObject().Member(L"id", l.id).Member(L"name", l.name);
-        w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png").EndObject();
+        if (!l.OfScene()) w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png");
+        w.EndObject();
     }
     w.EndArray();
     const std::vector<StackItem> stack = StackOf(edited);

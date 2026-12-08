@@ -9,6 +9,12 @@ SamplerState linearClamp : register(s0);
 struct V { float2 uv : TEXCOORD0; float4 position : SV_Position; };
 float4 Whole(V v) : SV_Target { return scene.Sample(linearClamp, v.uv); }
 float4 Plain(V v) : SV_Target { return light.Sample(linearClamp, v.uv); }
+// A piece that shines, over the scene up to it (here `scene`): no more light than takes that to white. The
+// light past it is cut off in the scene, and has to be before the pieces are dimmed, blurred or stretched.
+float4 Limited(V v) : SV_Target {
+    float4 l = light.Sample(linearClamp, v.uv);
+    return float4(min(l.rgb, 1 - (1 - l.a) * scene.Sample(linearClamp, v.uv).rgb), l.a);
+}
 // A piece that does not come out as the scene by itself: what `screen` and `multiply` leave of each colour
 // is not one number, and where light went past white before something darker came over it, it was cut off
 // there. The light is then whatever makes the scene come out. A component under such a piece is tinted less
@@ -21,7 +27,5 @@ float4 Solved(V v) : SV_Target {
     float3 left = (now + 1 / 255.) / max(was, 1 / 255.);
     float cover = max(l.a, 1 - saturate(min(left.r, min(left.g, left.b))));
     cover = floor(cover * 255 + .5) / 255;
-    float3 c = saturate(now - (1 - cover) * was);
-    // White stays white with more light, which something dark under the piece shows.
-    return float4(now >= 254.5 / 255. ? max(c, l.rgb) : c, cover);
+    return float4(saturate(now - (1 - cover) * was), cover);
 }

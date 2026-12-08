@@ -35,6 +35,15 @@ public:
     // times the shape, the shape as alpha, for the caller's blend state to lay over what is there.
     bool DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
 
+    // For a scene in pieces (animelogon/layers.h), after TakesPieces and the End that blurred what is under its
+    // lowest piece: Piece gives the picture drawn since Begin, to lay the next piece over, its alpha becoming
+    // what the piece covers; EndPiece blurs that; and DrawPiece draws the piece into `target`, blurred as the
+    // whole scene is, for the caller's blend state to lay over what is there.
+    bool TakesPieces();
+    ID3D11RenderTargetView *Piece() const { return last_ ? last_->picture.rtv.Get() : nullptr; }
+    bool EndPiece(ID3D11DeviceContext *context);
+    bool DrawPiece(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
+
 private:
     struct Surface {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
@@ -44,22 +53,25 @@ private:
     // The picture at the window's size, and two of cells at a factor-th of it.
     struct Surfaces {
         Surface picture, cells, across;
+        Surface before;  // for pieces: the cells of the scene up to the one last blurred
         UINT cellsW = 0, cellsH = 0;
     };
 
     bool Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format);
     void Bind(ID3D11DeviceContext *context);
+    void Blur(ID3D11DeviceContext *context, Surfaces &s, bool shape);
     void Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target);
     void Pass(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11ShaderResourceView *from,
               ID3D11RenderTargetView *to, UINT width, UINT height);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_, upPiece_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     std::map<std::tuple<UINT, UINT, int>, Surfaces> surfaces_;  // by width, height and factor
     Surfaces *now_ = nullptr;     // between Begin and End
+    Surfaces *last_ = nullptr;    // what the last End blurred
     Surfaces *shaped_ = nullptr;  // what the last End blurred with its shape
     UINT width_ = 0, height_ = 0;            // the window
     UINT pictureW_ = 0, pictureH_ = 0;       // the picture, margins included

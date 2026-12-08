@@ -70,8 +70,12 @@ public:
         presenter_.SetComponents(&layer_, perTarget, places);
         for (const Presenter::Target &t : targets) {
             const plan::Wallpaper &w = t.wallpaper;
-            for (const plan::Layer &l : w.layers) presenter_.RequestShape(l.shape);
+            if (w.hasStillParts)
+                for (const std::wstring &part : w.stillParts)
+                    if (!presenter_.LoadImageNow(part, part)) return *why = part + L" cannot be read", false;
+            for (const plan::Layer &l : w.layers) if (!l.shape.empty()) presenter_.RequestShape(l);
             for (const plan::Layer &l : w.layers) {
+                if (l.shape.empty()) continue;
                 std::wstring reason;
                 while (presenter_.ImageStatus(l.shape, &reason) == Presenter::ImageState::Reading) Sleep(1);
             }

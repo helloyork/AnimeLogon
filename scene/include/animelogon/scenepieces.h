@@ -11,10 +11,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "animelogon/layers.h"
 
 namespace animelogon::scene {
 
-constexpr size_t kMaxPieces = 4;
+constexpr size_t kMaxPieces = layers::kMaxDivisions;
 
 // How a texture of a frame and `room` pieces, each `width` x `height`, is laid out: one below another, in as
 // few columns as a texture's sides allow.

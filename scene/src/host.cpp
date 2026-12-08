@@ -292,7 +292,7 @@ std::vector<uint8_t> Host::Bitmap(std::wstring *why, size_t part) const {
     std::vector<uint8_t> pixels((size_t)s_->width * s_->height * 4);
     for (int y = 0; y < s_->height; ++y) memcpy(pixels.data() + (size_t)y * s_->width * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)s_->width * 4);
     s_->context->Unmap(t.Get(), 0);
-    return bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
+    return part ? bitmap::BuildPiece(s_->width, s_->height, pixels.data(), pixels.size()) : bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
 }
 float Host::Milliseconds() const { return s_ ? s_->status->milliseconds : 0; }
 bool Host::Profile(Tier *tier) const {

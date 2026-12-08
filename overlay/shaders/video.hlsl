@@ -7,7 +7,9 @@ cbuffer Params : register(b0) {
     float2 offset;
     float2 uvMax;     // the visible part of the video texture
     float dim;        // 0 shows the picture, 1 is black
-    float source;     // 0 black, 1 the video, 2 a picture, 3 a plugin's front layer
+    // 0 black, 1 the video, 2 a picture, 3 a plugin's front layer, 4 a piece of a scene, 5 a picture fading out
+    // over what took its place
+    float source;
     // A picture: how much of the scene shows over it. The video: how much of the outgoing frame
     // shows under it, where a loop crossfades back to its start (overlay/src/looping.h).
     float liveMix;
@@ -45,6 +47,20 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
     if (source < 0.5) return float4(0, 0, 0, 1);
     // A plugin's front layer: premultiplied, blended over what is drawn already, faded in as the
     // frame under it is (liveMix) and darkened by the same brightness.
+    if (source > 4.5) {
+        float3 c = any(uv < 0) || any(uv > 1) ? float3(0, 0, 0) : picture.Sample(linearClamp, uv).rgb;
+        return float4(c * (1.0 - dim), 1.0) * liveMix;
+    }
+    // A piece of a scene (animelogon/scenepieces.h), its light and its cover, to lay over the components under
+    // it: of the still, and of the live scene over that as far as that is faded in.
+    if (source > 3.5) {
+        float4 c = any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 0) : picture.Sample(linearClamp, uv);
+        if (liveMix > 0) {
+            float2 at = pos.xy * liveScale + liveOffset;
+            c = lerp(c, any(at < 0) || any(at > 1) ? float4(0, 0, 0, 0) : scene.Sample(linearClamp, at), liveMix);
+        }
+        return float4(c.rgb * (1.0 - dim), c.a);
+    }
     if (source > 2.5) {
         if (any(uv < 0) || any(uv > 1)) return float4(0, 0, 0, 0);
         float4 c = picture.Sample(linearClamp, uv);
@@ -100,4 +116,35 @@ float4 ThroughShape(float4 pos : SV_Position) : SV_Target {
 // The wallpaper with the shape beside it, for the blur to blur both alike (blur.hlsl).
 float4 WithShape(float4 pos : SV_Position) : SV_Target {
     return float4(PS(pos).rgb, InLayer(pos.xy));
+}
+
+// A picture whose layers are there by themselves (animelogon/layers.h): what lies under them, got back from the
+// picture by taking them off, the topmost first. Each holds the part of itself that is kept.
+cbuffer Own : register(b2) {
+    float4 placed[4];  // the picture's UV to the part's: scale and offset
+    float count;
+};
+Texture2D<float4> own0 : register(t7);
+Texture2D<float4> own1 : register(t8);
+Texture2D<float4> own2 : register(t9);
+Texture2D<float4> own3 : register(t10);
+
+float3 Without(float3 c, float4 own) {
+    float left = 1.0 - own.a;
+    return left > 0.5 / 255.0 ? saturate((c - own.rgb) / left) : float3(0, 0, 0);
+}
+float4 OwnAt(Texture2D<float4> own, float2 uv, float4 at) {
+    uv = uv * at.xy + at.zw;
+    return any(uv < 0) || any(uv > 1) ? float4(0, 0, 0, 0) : own.SampleLevel(linearClamp, uv, 0);
+}
+
+float4 Under(float4 pos : SV_Position) : SV_Target {
+    float2 uv = pos.xy * scale + offset;
+    if (any(uv < 0) || any(uv > 1)) return float4(0, 0, 0, 1);
+    float3 c = picture.SampleLevel(linearClamp, uv, 0).rgb;
+    if (count > 3.5) c = Without(c, OwnAt(own3, uv, placed[3]));
+    if (count > 2.5) c = Without(c, OwnAt(own2, uv, placed[2]));
+    if (count > 1.5) c = Without(c, OwnAt(own1, uv, placed[1]));
+    c = Without(c, OwnAt(own0, uv, placed[0]));
+    return float4(c * (1.0 - dim), 1.0);
 }

@@ -128,7 +128,7 @@ public:
     enum class ImageState { Reading, Ready, Failed };
     // The shape of a wallpaper's layer (plan::Layer), kept as an image is, by its file: until it is ready,
     // and if it fails, the components are drawn without the layer.
-    void RequestShape(const std::wstring &path);
+    void RequestShape(const plan::Layer &layer);
     // `gain` and `offset` put the picture in another light as it is read (picture::Light): a plugin's
     // still in the light its engine starts at (plan.h Wallpaper::coverGain).
     void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
@@ -136,6 +136,10 @@ public:
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
     // Lets go of the images no target asked for this time.
     void KeepImages(const std::set<std::wstring> &ids);
+    // The same of every layer of a picture that has them by themselves.
+    bool HasOwnLayers(const plan::Wallpaper &wallpaper);
+    // Whether the device holds a scene's still in pieces: the still itself is then not needed.
+    bool HasStillParts(const plan::Wallpaper &wallpaper);
 
     struct Picture {
         enum class Kind {
@@ -156,6 +160,16 @@ public:
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.
         ID3D11ShaderResourceView *front = nullptr;
+        // A scene in pieces (plan::Wallpaper::Divided): `scene` is what lies under the lowest, and these are the
+        // pieces of the same moment, one for each of the wallpaper's layers, with the part of `scene` each reaches.
+        struct Piece {
+            ID3D11ShaderResourceView *view = nullptr;
+            RECT reach{};
+        };
+        std::vector<Piece> pieces;
+        // How far the components under those are shown while the still is not there in pieces: not at all
+        // until the live scene has taken its place, unless it never does, when they lie over it.
+        float covered = 1.0f;
     };
     // One picture per target. `dim` fades the picture to black, over the darkening of the
     // target's own brightness; `opacity` fades the window.
@@ -182,6 +196,7 @@ private:
     struct Texture {
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
         int width = 0, height = 0;
+        RECT part{};  // layers by themselves: the part of them it holds
     };
     struct ImageJob;
     struct ImageEntry {
@@ -195,7 +210,7 @@ private:
     };
     // The steps a target's stack is drawn in: some instances, then the layer whose shape `shape` is, which
     // is none in the last step (animelogon/layers.h). Worked out again until `settled`: every shape is
-    // ready or has failed.
+    // ready or has failed. A scene in pieces has a step for each, with the instances under it, and the last.
     struct Step {
         std::vector<size_t> instances;
         std::wstring shape;
@@ -207,7 +222,7 @@ private:
     };
 
     bool CreateShaders();
-    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, bool shape);
+    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer);
     // Works out the steps target `i` is drawn in, its layers among its components.
     void Settle(size_t i);
     // The shaders that draw a layer, made the first time a theme has one.
@@ -230,8 +245,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> throughShape_, withShape_;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> layerConstants_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> under_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> layerConstants_, ownConstants_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for what goes over the components
+    Microsoft::WRL::ComPtr<ID3D11BlendState> gather_;  // the same, but the alpha written is the piece's own (GpuBlur::Piece)
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stillView_;
     UINT stillW_ = 0, stillH_ = 0;

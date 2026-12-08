@@ -213,9 +213,9 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     // The layers, each shape once.
     std::map<std::wstring, std::wstring> shapeFiles;  // library file -> package file
     std::vector<package::Item> shapeItems;
-    if (!takesLayers) t.layers.clear();
+    if (!takesLayers || (!t.layers.empty() && t.layers.front().OfScene() && wallpaperFile != L"wallpaper.alscene")) t.layers.clear();
     for (auto l = t.layers.begin(); l != t.layers.end();) {
-        if (!shapeFiles.count(l->shape)) {
+        if (!l->OfScene() && !shapeFiles.count(l->shape)) {
             files::File f;
             files::Shape shape;
             if (!store.LoadShape(l->shape, &f, &why) || !files::ReadShape(f.path, &shape, &why)) {

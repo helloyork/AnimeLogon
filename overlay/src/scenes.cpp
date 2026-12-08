@@ -15,6 +15,7 @@ std::wstring Key(const plan::Wallpaper &w, const RECT &canvas) {
     std::wstring key = w.id + Format(L"\n%.0f %d",std::log(shape)*2000,(int)w.fit);
     if (w.fit == Scaling::Fill) key += L" " + FocusText(w.focus);
     for (const auto &[name,value] : w.values) key += L"\n"+name+L"="+value;
+    for (const auto &piece : w.Pieces()) key += L"\npiece "+piece;
     return key;
 }
 }
@@ -29,14 +30,15 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
         const int w = d.canvas.right-d.canvas.left, h = d.canvas.bottom-d.canvas.top;
         if ((int64_t)w*h > (int64_t)size.first*size.second) size = {w,h};
         wallpapers[key] = &d.wallpaper;
-        presenter.RequestImage(d.wallpaper.path,d.wallpaper.path);
+        if (d.wallpaper.hasStillParts) for (const auto &part : d.wallpaper.stillParts) presenter.RequestImage(part,part);
+        else presenter.RequestImage(d.wallpaper.path,d.wallpaper.path);
     }
     for (auto it = entries_.begin(); it != entries_.end();) {
         if (!wanted.count(it->first)) { it = entries_.erase(it); } else ++it;
     }
     for (const auto &[id, size] : wanted) {
         auto [it, added] = entries_.try_emplace(id); auto &e = it->second;
-        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = {wallpapers[id]->fit,wallpapers[id]->focus}; e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
+        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = {wallpapers[id]->fit,wallpapers[id]->focus}; e.pieces = wallpapers[id]->Pieces(); e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
         const bool sameSettings = e.quality == (int)render_.quality && e.videoMemory == render_.videoMemory && e.particles == render_.particles;
         if (e.host && e.width == size.first && e.height == size.second && sameSettings && !e.blocked) continue;
         e.host.reset(); e.width = size.first; e.height = size.second;
@@ -64,6 +66,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
         }
         options.quality = render_.quality; options.videoMemory = render_.videoMemory; options.particles = render_.particles;
         options.initial.framing = e.framing;
+        options.initial.pieces = e.pieces; options.room = e.pieces.size();
         // The user's values become the scene's defaults, so the renderer needs nothing else.
         if (scene::LoadWithValues(wallpapers[id]->sceneDir,e.values,&files,&document,&why) &&
             host->Start(presenter.device(),files,e.width,e.height,options,&why)) {
@@ -117,7 +120,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
         if (!e.host || e.failed) continue;
         // The values are already the scene's defaults (Bake), so none go with the inputs.
         scene::Inputs own = inputs;
-        own.framing = e.framing;
+        own.framing = e.framing; own.pieces = e.pieces;
         e.host->SetRunning(live_ && e.active && moving,own,rate > 0 ? rate : 1.f);
         if (e.host->Poll()) { e.last = now; changed = live_ || changed; if (live_) ++e.frames; }
         if (e.host->Ready()) {
@@ -135,7 +138,8 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
             Fail(e.id,why); changed = true;
         }
         if (!moving) e.last = now;
-        if (e.fade && now-e.fade < 400) changed = true;
+        // The components under its layers may come in after it (Picture).
+        if (e.fade && now-e.fade < (e.pieces.empty() ? 400u : 800u)) changed = true;
     }
     return changed;
 }
@@ -143,7 +147,7 @@ void Scenes::Pause() {
     live_ = false;
     for (auto &[id,e] : entries_) if (e.host) {
         scene::Inputs own;
-        own.framing = e.framing;
+        own.framing = e.framing; own.pieces = e.pieces;
         e.host->SetRunning(false,own);
     }
 }
@@ -163,9 +167,18 @@ Presenter::Picture Scenes::Picture(const plan::Wallpaper &w, const RECT &canvas)
     const auto it = entries_.find(Key(w,canvas));
     if (it == entries_.end()) return p;
     const auto &e = it->second;
-    if (live_ && e.host && e.active && !e.failed && e.host->Ready() && e.fade) {
+    if (!live_ || !e.host || !e.active || e.failed) return p;
+    p.covered = 0;
+    if (e.host->Ready() && e.fade && e.host->Pieces() == e.pieces.size()) {
+        const float since = (GetTickCount64()-e.fade)/400.f;
         p.scene = e.host->View(); p.sceneW = e.width; p.sceneH = e.height; p.sceneFramed = true;
-        p.sceneMix = std::min(1.f,(GetTickCount64()-e.fade)/400.f);
+        p.sceneMix = std::min(1.f,since);
+        p.covered = std::clamp(since-1.f,0.f,1.f);
+        for (size_t i = 0; i < e.pieces.size(); ++i) {
+            Presenter::Picture::Piece piece;
+            piece.view = e.host->Piece(i,&piece.reach);
+            p.pieces.push_back(piece);
+        }
     }
     return p;
 }

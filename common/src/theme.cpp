@@ -57,7 +57,7 @@ xml::Limits ThemeLimits() {
     xml::Limits limits;
     limits.bytes = kMaxBytes;
     limits.depth = 3;
-    limits.elements = 6 + kMaxGreetingSounds + kMusicTracksMax + kMaxLayers + kMaxInstances * (1 + kMaxSets);
+    limits.elements = 6 + kMaxGreetingSounds + kMusicTracksMax + kMaxSceneLayers + kMaxInstances * (1 + kMaxSets);
     return limits;
 }
 
@@ -173,8 +173,10 @@ public:
             } else if (e.name == L"layer") {
                 // Format 3 only, as <music> is format 2 only.
                 if (!third) return Fail(e, L"<layer> needs format 3");
-                if (theme_->layers.size() >= kMaxLayers) return Fail(e, L"too many layers");
                 if (!Layer(e)) return false;
+                if (theme_->layers.size() > (theme_->layers.back().OfScene() ? kMaxSceneLayers : kMaxLayers)) return Fail(e, L"too many layers");
+                if (theme_->layers.back().OfScene() != theme_->layers.front().OfScene() || theme_->layers.back().own != theme_->layers.front().own)
+                    return Fail(e, L"layers of different kinds in one theme");
             } else {
                 return Fail(e, L"unknown element <" + e.name + L">");
             }
@@ -396,15 +398,19 @@ private:
                 if (!IsLabel(value)) return Fail(e, L"a bad layer name");
                 layer.name = value;
             } else if (name == L"shape") {
+                if (!IsShapeIn(form_, value)) return Fail(e, L"a bad layer shape " + value);
                 layer.shape = value;
+            } else if (name == L"own") {
+                if (value != L"true" && value != L"false") return Fail(e, L"a bad own " + value);
+                layer.own = value == L"true";
             } else {
                 return Fail(e, L"unknown attribute " + name + L" on <layer>");
             }
         }
-        if (layer.id.empty() || layer.name.empty() || layer.shape.empty()) return Fail(e, L"<layer> needs id, name and shape");
+        if (layer.id.empty() || layer.name.empty()) return Fail(e, L"<layer> needs id and name");
+        if (layer.own && layer.shape.empty()) return Fail(e, L"own needs a shape");
         if (!IsInstanceId(layer.id)) return Fail(e, L"a bad layer id " + layer.id);
         if (theme_->Find(layer.id) || theme_->FindLayer(layer.id)) return Fail(e, L"layer id " + layer.id + L" is repeated");
-        if (!IsShapeIn(form_, layer.shape)) return Fail(e, L"a bad layer shape " + layer.shape);
         // Over every component written before it.
         layer.over = theme_->components.size();
         theme_->layers.push_back(std::move(layer));
@@ -638,7 +644,7 @@ bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<s
                  const std::map<std::wstring, std::wstring> &greetingIds, const std::map<std::wstring, std::wstring> &shapeIds) {
     Theme t = *theme;
     for (Layer &l : t.layers) {
-        if (files::IsFileId(l.shape)) continue;
+        if (l.OfScene() || files::IsFileId(l.shape)) continue;
         const auto it = shapeIds.find(l.shape);
         if (it == shapeIds.end() || !files::IsFileId(it->second)) return Failed(error, L"no library file for " + l.shape);
         l.shape = it->second;
@@ -699,7 +705,7 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
                const std::map<std::wstring, std::wstring> &shapeFiles) {
     Theme t = *theme;
     for (Layer &l : t.layers) {
-        if (IsPackageShapeRef(l.shape)) continue;
+        if (l.OfScene() || IsPackageShapeRef(l.shape)) continue;
         const auto it = shapeFiles.find(l.shape);
         if (it == shapeFiles.end() || !IsPackageShapeRef(it->second)) return Failed(error, L"no package file for the shape " + l.shape);
         l.shape = it->second;
@@ -960,7 +966,9 @@ std::string Normalize(const Theme &theme) {
             const Layer &l = theme.layers[nextLayer];
             xml::Element layer;
             layer.name = L"layer";
-            layer.attributes = {{L"id", l.id}, {L"name", l.name}, {L"shape", l.shape}};
+            layer.attributes = {{L"id", l.id}, {L"name", l.name}};
+            if (!l.OfScene()) layer.attributes.emplace_back(L"shape", l.shape);
+            if (l.own) layer.attributes.emplace_back(L"own", L"true");
             root.children.push_back(std::move(layer));
         }
     };

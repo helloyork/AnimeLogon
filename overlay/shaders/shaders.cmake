@@ -7,10 +7,12 @@ function(animelogon_overlay_shaders target)
     # A layer cut out of the wallpaper: the wallpaper through its shape, sharp and for the blur.
     animelogon_compile_shader(${target} ${video} ThroughShape ps_5_0 g_throughshape video_throughshape.h)
     animelogon_compile_shader(${target} ${video} WithShape ps_5_0 g_withshape video_withshape.h)
+    # What lies under the layers of a picture that are there by themselves.
+    animelogon_compile_shader(${target} ${video} Under ps_5_0 g_under video_under.h)
     # The wallpaper blur's passes (src/gpublur.h), and the same with a layer's shape.
     set(blur ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/blur.hlsl)
     animelogon_compile_shader(${target} ${blur} VS vs_5_0 g_blur_vs blur_vs.h)
-    foreach(entry IN ITEMS Box Gauss Up BoxShape GaussShape UpShape)
+    foreach(entry IN ITEMS Box Gauss Up BoxShape GaussShape UpShape UpPiece)
         string(TOLOWER ${entry} lower)
         animelogon_compile_shader(${target} ${blur} ${entry} ps_5_0 g_blur_${lower} blur_${lower}.h)
     endforeach()

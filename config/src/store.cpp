@@ -1044,7 +1044,7 @@ bool RefsInstalled(const Target &t, const theme::Theme &th, std::wstring *why) {
     for (const theme::GreetingSound &s : th.greeting.sounds)
         if (!HasFile(t, s.ref)) return Fail(why, L"greeting sound " + s.ref + L" is not in the library");
     for (const theme::Layer &l : th.layers)
-        if (!HasFile(t, l.shape, files::ShapePath(l.shape))) return Fail(why, L"layer " + l.id + L"'s shape " + l.shape + L" is not in the library");
+        if (!l.OfScene() && !HasFile(t, l.shape, files::ShapePath(l.shape))) return Fail(why, L"layer " + l.id + L"'s shape " + l.shape + L" is not in the library");
     return true;
 }
 
@@ -1236,7 +1236,8 @@ bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named) {
         }
         for (const std::wstring &file : MusicFiles(th.music)) named->insert(file);
         for (const theme::GreetingSound &s : th.greeting.sounds) named->insert(s.ref);
-        for (const theme::Layer &l : th.layers) named->insert(l.shape);
+        for (const theme::Layer &l : th.layers)
+            if (!l.OfScene()) named->insert(l.shape);
         for (const theme::Instance &i : th.components) FilesNamedBy(i.sets, named);
     }
     return true;

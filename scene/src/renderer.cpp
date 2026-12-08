@@ -27,6 +27,7 @@
 #include "scene_draw_vs.h"
 #include "scene_fullscreen_vs.h"
 #include "scene_mesh_vs.h"
+#include "scene_pieces_limited.h"
 #include "scene_pieces_plain.h"
 #include "scene_pieces_solved.h"
 #include "scene_pieces_whole.h"
@@ -126,7 +127,7 @@ struct Renderer::State {
     bool both = false;
     RECT landed{};  // the part of the canvas the piece has been drawn on
     ComPtr<ID3D11BlendState> bothBlends[4];
-    ComPtr<ID3D11PixelShader> wholePs, plainPs, solvedPs;
+    ComPtr<ID3D11PixelShader> wholePs, plainPs, limitedPs, solvedPs;
     PiecesDrawn drawnPieces;             // in `drawnInto`, which still has them when nothing has changed
     ComPtr<ID3D11Texture2D> drawnInto;
     // Mirrored nodes (a negative scale) turn their quad over, so nothing is culled.
@@ -524,32 +525,35 @@ struct Renderer::State {
         ComPtr<ID3D11RenderTargetView> rtv;
         if (FAILED(device->CreateRenderTargetView(output, nullptr, &rtv))) return Fail(why, L"cannot draw the scene output");
         const POINT at = layout.At(i);
-        const D3D11_VIEWPORT vp{(float)at.x, (float)at.y, (float)layout.width, (float)layout.height, 0, 1};
-        const RECT cut{at.x + area.left, at.y + area.top, at.x + area.right, at.y + area.bottom};
-        ID3D11RenderTargetView *target = rtv.Get();
+        Compose(rtv.Get(), {(float)at.x, (float)at.y, (float)layout.width, (float)layout.height, 0, 1},
+                {at.x + area.left, at.y + area.top, at.x + area.right, at.y + area.bottom}, ps, opaque.Get(), canvas.view.Get());
+        return true;
+    }
+    void Compose(ID3D11RenderTargetView *target, const D3D11_VIEWPORT &vp, const RECT &cut, ID3D11PixelShader *ps, ID3D11BlendState *blend,
+                 ID3D11ShaderResourceView *scene) {
         context->OMSetRenderTargets(1, &target, nullptr);
         context->RSSetViewports(1, &vp);
         context->RSSetState(raster.Get());
         context->RSSetScissorRects(1, &cut);
         const float factor[4]{};
-        context->OMSetBlendState(opaque.Get(), factor, 0xFFFFFFFF);
+        context->OMSetBlendState(blend, factor, 0xFFFFFFFF);
         context->IASetInputLayout(nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(fullScreenVs.Get(), nullptr, 0);
         context->PSSetShader(ps, nullptr, 0);
         ID3D11SamplerState *s = sampler.Get();
         context->PSSetSamplers(0, 1, &s);
-        ID3D11ShaderResourceView *views[3]{light.view.Get(), canvas.view.Get(), under.view.Get()};
+        ID3D11ShaderResourceView *views[3]{light.view.Get(), scene, under.view.Get()};
         context->PSSetShaderResources(0, 3, views);
         context->Draw(3, 0);
         ID3D11ShaderResourceView *none[3]{};
         context->PSSetShaderResources(0, 3, none);
         target = nullptr;
         context->OMSetRenderTargets(1, &target, nullptr);
-        return true;
     }
     // Whether nodes drawn one after another on the canvas come out the same gathered in a piece first: what
-    // covers and what adds light do, as long as nothing covers light that may have gone past white.
+    // covers and what adds light do, as long as nothing covers light that may have gone past white. `*lit` is
+    // whether the last of them may shine that much.
     static bool Divides(const std::vector<sg::Placed> &nodes, size_t first, size_t last, bool *lit) {
         // A covering layer can shine as well: with what its effects spread, with a shader, or with what a group holds.
         const auto shines = [](const sg::Placed &p) {
@@ -1247,6 +1251,7 @@ struct Renderer::State {
             FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &fullScreenVs)) ||
             FAILED(device->CreatePixelShader(g_pieces_whole, sizeof(g_pieces_whole), nullptr, &wholePs)) ||
             FAILED(device->CreatePixelShader(g_pieces_plain, sizeof(g_pieces_plain), nullptr, &plainPs)) ||
+            FAILED(device->CreatePixelShader(g_pieces_limited, sizeof(g_pieces_limited), nullptr, &limitedPs)) ||
             FAILED(device->CreatePixelShader(g_pieces_solved, sizeof(g_pieces_solved), nullptr, &solvedPs)))
             return Fail(why, L"cannot create the scene renderer's shaders");
         const D3D11_INPUT_ELEMENT_DESC point[]{
@@ -1667,15 +1672,18 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         if (!begins.empty()) {
             if (!give(0, s.canvas, whole, nullptr)) return false;
             if (!s.Make(&s.light, cw, ch)) return Fail(why, L"cannot allocate a piece of the scene");
-            // Those that do not divide are solved, for which the canvas goes on being drawn up to the last of them.
+            // Those that do not divide are solved and those that shine limited, for which the canvas goes on being
+            // drawn: up to the last one solved, and up to what is below the last one limited.
             const auto last = [&](size_t i) { return i + 1 < begins.size() ? begins[i + 1] : frame.nodes.size(); };
-            std::array<bool, kMaxPieces> solve{};
+            std::array<bool, kMaxPieces> solve{}, limit{};
             size_t onCanvas = 0;
             for (size_t i = 0; i < begins.size(); ++i) {
                 bool lit = false;
                 // Stretched, a piece and what is under it are each blended between pixels, which is not the scene blended.
                 solve[i] = !full || !State::Divides(frame.nodes, begins[i], last(i), &lit);
+                limit[i] = !solve[i] && lit;
                 if (solve[i]) onCanvas = i + 1;
+                else if (limit[i]) onCanvas = i;
             }
             for (size_t i = 0; i < begins.size(); ++i) {
                 s.landed = {};
@@ -1686,7 +1694,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
                         if (!s.Make(&s.under, cw, ch)) return Fail(why, L"cannot allocate a piece of the scene");
                         s.context->CopyResource(s.under.texture.Get(), s.canvas.texture.Get());
                     }
-                    s.both = i < onCanvas;
+                    // One that is limited is drawn by itself while the canvas is what is below it, and laid on it after.
+                    s.both = i < onCanvas && !limit[i];
                     const bool drawn = draw(begins[i], last(i), s.both ? s.canvas : s.light);
                     s.both = false;
                     if (!drawn) return false;
@@ -1701,7 +1710,9 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
                              (LONG)std::min((double)layout.width, std::ceil((s.landed.right + 1) * x)),
                              (LONG)std::min((double)layout.height, std::ceil((s.landed.bottom + 1) * y))};
                     }
-                    if (!give(i + 1, s.light, r, solve[i] ? s.solvedPs.Get() : nullptr)) return false;
+                    if (!give(i + 1, s.light, r, solve[i] ? s.solvedPs.Get() : limit[i] ? s.limitedPs.Get() : nullptr)) return false;
+                    if (limit[i] && i < onCanvas)
+                        s.Compose(s.canvas.target.Get(), {0, 0, (float)cw, (float)ch, 0, 1}, s.landed, s.plainPs.Get(), s.blends[(int)sg::Blend::Normal].Get(), nullptr);
                 }
             }
             s.drawnPieces.count = begins.size();
