@@ -58,7 +58,7 @@
   "bones.parts": "分割数",
   "bones.parts.auto": "自動",
   "bones.pen": "描画位置",
-  "bones.raise": "追加",
+  "bones.raise": "加算",
   "bones.smooth": "スムーズ",
   "bones.soft": "ソフト",
   "bones.split": "関節を追加",
