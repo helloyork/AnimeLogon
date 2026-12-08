@@ -6,6 +6,7 @@ import { newGesture } from '../preview';
 import { getState, select, subscribe, toast } from '../store';
 import type { ProjectAnswer, SceneLayer } from '../types';
 import { boneTool, leaveBones, onBones } from './bonetool';
+import { sized } from './brush';
 import { maskSize } from './ready';
 import { ask, canAnimate, effectOf, findLayer, groundOf, scene } from './scene';
 
@@ -37,8 +38,8 @@ export function setAreaTool(change: Partial<AreaTool>) {
   tool = { ...tool, ...change };
   listeners.forEach(f => f());
 }
-export const LEAST = 0.001, MOST = 0.3;
-export const sizeArea = (by: number) => setAreaTool({ size: +Math.min(MOST, Math.max(LEAST, tool.size * by)).toFixed(5) });
+export const AREA_SIZES = { least: 0.001, most: 0.3 };
+export const sizeArea = (by: number) => setAreaTool({ size: sized(tool.size, by, AREA_SIZES) });
 
 /* --- what it works on --- */
 // `on` is a layer or an effect; `chosen`: not its mask, but what is being chosen of it to be cut out.

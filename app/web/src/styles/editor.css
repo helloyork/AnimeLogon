@@ -25,7 +25,7 @@
 /* The middle button held drags the zoomed stage, and the left one with the space bar (Canvas.tsx). */
 .well.movable, .well.movable .stage * , .well.movable .stage { cursor: grab; }
 .well.panning, .well.panning .stage *, .well.panning .stage { cursor: grabbing; }
-.well:is(.movable, .panning) :is(.area-pen, .bones .brush) { visibility: hidden; }
+.well:is(.movable, .panning) .brush-pen { visibility: hidden; }
 .stage {
   position: absolute;
   border-radius: var(--r-md);

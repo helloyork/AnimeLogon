@@ -6,6 +6,7 @@ import { send } from '../native';
 import { getState, select } from '../store';
 import type { BoneChain } from '../types';
 import { boneTool, setBoneTool } from './bonetool';
+import { track } from './brush';
 import { bend, boneLayer, holds, nextSway } from './rig';
 import { askHit, bonePart, chainPart, chainsOf, findLayer, sceneLayer } from './scene';
 import { boxOf, jointsOf, tell, type Size } from './scenepointer';
@@ -62,28 +63,6 @@ const onStage = (layer: string, at: number[], size: Size): Point | null => {
   const q = boxOf(layer, size, true);
   return q && pointAt(q, at[0], at[1]);
 };
-
-/* --- following the pointer --- */
-export function track(event: PointerEvent, step: (by: Point) => void, end: (cancelled: boolean) => void) {
-  const move = (e: PointerEvent) => {
-    const all = e.getCoalescedEvents?.() ?? [];
-    (all.length ? all : [e]).forEach(c => step({ x: c.clientX - event.clientX, y: c.clientY - event.clientY }));
-    tell();
-  };
-  const over = (e: Event) => {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-    e.stopPropagation();
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', over);
-    window.removeEventListener('pointercancel', over);
-    window.removeEventListener('keydown', over, true);
-    end(e.type !== 'pointerup');
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', over);
-  window.addEventListener('pointercancel', over);
-  window.addEventListener('keydown', over, true);
-}
 
 /* --- drawing --- */
 // How near a joint a line begins at it, how far the pointer goes before it draws, and how far apart the points of

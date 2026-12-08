@@ -6,7 +6,7 @@ import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import { Button, IconButton, NumberInput, Segmented, Slider } from '../ui/controls';
 import { areaShown, onArea } from './areapointer';
-import { areaRef, areaSize, cutOut, LEAST, MOST, setAreaTool, shapeArea, takeArea, useAreaTool, type AreaLook, type AreaWay } from './areatool';
+import { AREA_SIZES, areaRef, areaSize, cutOut, setAreaTool, shapeArea, takeArea, useAreaTool, type AreaLook, type AreaWay } from './areatool';
 import { Prop, ToggleField } from './fields';
 import { canAnimate, effectOf } from './scene';
 import { Head } from './SceneView';
@@ -73,8 +73,8 @@ export function AreaView() {
       <Section value="brush" title={tr('area.paint')} sections={sections}>
         <div className="props">
           <Prop id="area-size" label={tr('area.size')} summary={`${Math.round(tool.size * long * 2)} px`}>
-            <Slider id="area-size" label={tr('area.size')} min={LEAST} max={MOST} step={0.001} proportional value={tool.size} onChange={v => setAreaTool({ size: v })} onDone={() => {}} />
-            <NumberInput label={tr('area.size')} value={Math.round(tool.size * long * 2)} min={Math.ceil(LEAST * long * 2)} max={Math.floor(MOST * long * 2)} step={1} digits={0} unit="px" onCommit={v => setAreaTool({ size: v / long / 2 })} />
+            <Slider id="area-size" label={tr('area.size')} min={AREA_SIZES.least} max={AREA_SIZES.most} step={0.001} proportional value={tool.size} onChange={v => setAreaTool({ size: v })} onDone={() => {}} />
+            <NumberInput label={tr('area.size')} value={Math.round(tool.size * long * 2)} min={Math.ceil(AREA_SIZES.least * long * 2)} max={Math.floor(AREA_SIZES.most * long * 2)} step={1} digits={0} unit="px" onCommit={v => setAreaTool({ size: v / long / 2 })} />
           </Prop>
           {percent('area-softness', tr('area.softness'), tool.softness, softness => setAreaTool({ softness }))}
           {percent('area-strength', tr('area.strength'), tool.strength, strength => setAreaTool({ strength }), 0.05)}

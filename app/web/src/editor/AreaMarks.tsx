@@ -1,18 +1,20 @@
-// An area being made, over the stage: tinted or with the rest darkened, with a line along its edge, the clicks it was picked with, and the
-// brush with its size, how far in it is full, and its middle, which says what is meant. To be cut out, the layer's
-// picture is drawn here too, still and as sharp as it is, however far the stage is zoomed in.
+// An area being made, over the stage: tinted or with the rest darkened, with a line along its edge, the clicks it was
+// picked with, and the brush. To be cut out, the layer's picture is drawn here too, still and as sharp as it is,
+// however far the stage is zoomed in.
 //
 // The canvas covers what can be seen of the stage, and no more: zoomed in, the stage is many times as large.
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { t as tr } from '../i18n';
 import { ORIGIN } from '../native';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
-import { adds, areaRadius, areaShown, boxDrawn, dabArea, penAt, pending, pickAt, pointArea, turned, workOn } from './areapointer';
+import { adds, areaShown, boxDrawn, dabArea, pending, pickAt, workOn } from './areapointer';
 import { areaRef, useAreaTool, type AreaLook } from './areatool';
+import { turned } from './brush';
+import { BrushPen } from './BrushPen';
 import { scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
-import { pointAt, type Point, type Quad } from './scenesnap';
+import { pointAt, type Quad } from './scenesnap';
 
 /* --- the picture and the tint --- */
 const VERTEX = `#version 300 es
@@ -132,11 +134,10 @@ function seen(stage: Element, size: Size): DOMRectReadOnly {
 }
 
 /* --- over the stage --- */
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 export function AreaMarks({ width, height }: Size) {
   useStore();
   const tool = useAreaTool(), ref = areaRef(), size = { width, height }, s = scene();
-  const root = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), by = useRef<Painter>(null), keys = useRef<Point | null>(null);
+  const root = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), by = useRef<Painter>(null);
   const layer = ref?.layer.id ?? '', source = tool.on === 'cut' ? s?.assets.find(a => a.id === ref?.layer.attributes.source) : undefined, pixels = source?.pixels ?? '';
   const clicks = [...(s?.clicks && s.clicks.on === ref?.on && s.clicks.chosen === ref.chosen ? s.clicks.at : []), ...pending()];
 
@@ -150,7 +151,7 @@ export function AreaMarks({ width, height }: Size) {
   useEffect(() => {
     if (ref) workOn(ref, (a, part, bytes) => by.current?.area(a.width, a.height, part, bytes));
   }, [ref?.on, ref?.chosen]);
-  useEffect(() => () => { workOn(null, null); pointArea(null); }, []);
+  useEffect(() => () => workOn(null, null), []);
   useEffect(() => {
     by.current?.picture(0, 0, null);
     if (!source) return;
@@ -173,12 +174,6 @@ export function AreaMarks({ width, height }: Size) {
     c.style.width = `${v.width}px`;
     c.style.height = `${v.height}px`;
     by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && a.on === ref?.on && a.chosen === ref.chosen, look: tool.shown && tool.on ? tool.view[tool.on] : '' });
-    const p = penAt() ?? keys.current, pen = el.querySelector<HTMLElement>('.area-pen')!, r = tool.way === 'pick' ? 0 : areaRadius(layer, size);
-    pen.classList.toggle('there', !!penAt());
-    pen.classList.toggle('less', tool.way === 'pick' ? turned() || !!(p && ref && !adds(ref, p, size)) : (tool.way === 'erase') !== turned());
-    pen.style.setProperty('--r', `${r.toFixed(1)}px`);
-    pen.style.setProperty('--full', `${(r * (1 - tool.softness)).toFixed(1)}px`);
-    if (p) pen.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     const all = [...clicks.filter(x => !pending().includes(x)), ...pending()];
     el.querySelectorAll<HTMLElement>('.area-click').forEach((e, i) => {
       const at = q && all[i] ? pointAt(q, all[i].x, all[i].y) : null;
@@ -194,35 +189,18 @@ export function AreaMarks({ width, height }: Size) {
   useLayoutEffect(draw);
   useEffect(() => onPlaces(() => latest.current()), []);
 
-  // Without a pointer: the arrow keys move the pen, the space bar does what a press there does, and with Shift what
-  // the right button does.
-  const onKey = (e: KeyboardEvent) => {
-    const d = ARROWS[e.key], p = keys.current;
-    if (!p || !ref || e.ctrlKey || e.altKey || e.metaKey || (!d && e.key !== ' ' && e.key !== 'Enter')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (d) keys.current = { x: Math.min(width, Math.max(0, p.x + d[0] * (e.shiftKey ? 20 : 4))), y: Math.min(height, Math.max(0, p.y + d[1] * (e.shiftKey ? 20 : 4))) };
-    else if (tool.way === 'pick') void pickAt(ref, p, size, !e.shiftKey && adds(ref, p, size));
-    else dabArea(ref, p, size, (tool.way === 'erase') !== e.shiftKey);
-    draw();
-  };
   return (
     <div ref={root} className="area-marks">
       <canvas ref={canvas} aria-hidden="true" />
       {tool.way === 'pick' && clicks.map((c, i) => <span key={i} className={cx('area-click', !c.inside && 'less')} />)}
       <div className="area-box" hidden />
-      <button type="button" className={cx('area-pen', tool.way)} aria-label={tr(tool.way === 'pick' ? 'area.pick' : tool.way === 'erase' ? 'area.erase' : 'area.paint')} onKeyDown={onKey}
-        onFocus={() => {
-          const q = boxOf(layer, size, true);
-          pointArea(null);
-          keys.current ??= q && pointAt(q, 0.5, 0.5);
-          draw();
-        }}>
-        {tool.way === 'pick' ? <span className="sign" /> : <span className="full" />}
-        <svg className="middle" viewBox="-8.5 -8.5 17 17" aria-hidden="true">
-          {['dark', 'light'].map(c => <path key={c} className={c} d={tool.way === 'pick' ? 'M-7.5 0H-3M3 0H7.5M0 -7.5V-3M0 3V7.5M0 0H0' : 'M-3.5 0H3.5M0 -3.5V3.5'} />)}
-        </svg>
-      </button>
+      <BrushPen layer={layer} stage={size} label={tr(tool.way === 'pick' ? 'area.pick' : tool.way === 'erase' ? 'area.erase' : 'area.paint')} picks={tool.way === 'pick'} size={tool.size} softness={tool.softness}
+        less={p => (tool.way === 'pick' ? turned() || !!(p && ref && !adds(ref, p, size)) : (tool.way === 'erase') !== turned())}
+        press={(p, other) => {
+          if (!ref) return;
+          if (tool.way === 'pick') void pickAt(ref, p, size, !other && adds(ref, p, size));
+          else dabArea(ref, p, size, (tool.way === 'erase') !== other);
+        }} />
     </div>
   );
 }

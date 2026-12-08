@@ -66,12 +66,13 @@ import { FocusMark } from './FocusMark';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { LayerMark } from './LayerMark';
 import { AreaMarks } from './AreaMarks';
-import { pointArea, pressArea } from './areapointer';
+import { pressArea } from './areapointer';
 import { useAreaTool } from './areatool';
 import { BoneMarks } from './BoneMarks';
 import { endJoint, pointLine, pressBones } from './bonepointer';
 import { useBoneTool } from './bonetool';
-import { pointBrush, pressWeights } from './weightbrush';
+import { pointPen } from './brush';
+import { pressWeights } from './weightbrush';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
@@ -352,6 +353,7 @@ export function Canvas() {
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
   const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
+  const weighing = bones && tool.mode === 'weights';
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -607,8 +609,8 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
-    if (area) return pointArea(local(e));
-    if (bones) return tool.mode === 'weights' ? pointBrush(local(e)) : pointLine(local(e), stage);
+    if (area || weighing) return pointPen(local(e));
+    if (bones) return pointLine(local(e), stage);
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (layered) {
       // Under the components, the layers of the project's picture.
@@ -653,7 +655,7 @@ export function Canvas() {
   };
   const onDown = (e: ReactPointerEvent) => {
     if (area) return pressArea(local(e), stage, e.nativeEvent);
-    if (e.button !== 0) return;
+    if (e.button !== 0 && !(weighing && e.button === 2)) return;
     const before = presses.current;
     const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
     presses.current = { t: e.timeStamp, x: e.clientX, y: e.clientY, n };
@@ -672,7 +674,7 @@ export function Canvas() {
     endNudge();
     if (bones) {
       endJoint();
-      if (tool.mode === 'weights') return pressWeights(boneLayer()?.id, chainPart(getState().sel.part) ?? undefined, local(e), stage, e.nativeEvent);
+      if (weighing) return pressWeights(boneLayer()?.id, chainPart(getState().sel.part) ?? undefined, local(e), stage, e.nativeEvent);
       return pressBones((e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark, local(e), stage, e.nativeEvent, n);
     }
     const { layerHandle, layerPoint, handle } = (e.target as HTMLElement).dataset;
@@ -757,7 +759,7 @@ export function Canvas() {
   const [stopped, setStopped] = useState(false);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn || area) return;
+    if (dragRef.current || signIn || area || weighing) return;
     if (bones) {
       const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
@@ -1239,7 +1241,7 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { if (area) pointArea(null); setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area || weighing) pointPen(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">

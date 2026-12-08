@@ -1,19 +1,21 @@
 // Painting weights: over the stage the weights of the chain that is selected as colours, from blue for a little over
 // green and yellow to red for all of it, and the brush; in the right column what the brush is set to and the chains
 // it leaves alone.
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { LockClosed16Regular, LockOpen16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
 import { Button, cx, NumberInput, Slider } from '../ui/controls';
 import { setBoneTool, useBoneTool } from './bonetool';
-import { brushAt, brushRadius, dab, pointBrush, showWeights, weights, type Weights } from './weightbrush';
+import { turned } from './brush';
+import { BrushPen } from './BrushPen';
+import { dab, showWeights, WEIGHT_SIZES, weights, type Weights } from './weightbrush';
 import { Prop } from './fields';
 import { bend } from './rig';
 import { chainOf, chainsOf, scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
-import { pointAt, type Point, type Quad } from './scenesnap';
+import type { Quad } from './scenesnap';
 import { Section, useSections } from './sections';
 
 /* --- the colours --- */
@@ -73,52 +75,32 @@ function painter(canvas: HTMLCanvasElement) {
 }
 
 /* --- over the stage --- */
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 export function WeightMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   const s = useStore(), tool = useBoneTool(), chain = chainOf(layer, s.sel.part)?.id ?? '';
   const rig = scene()?.assets.find(a => a.id === layer.attributes.rig)?.pixels ?? '';
-  const canvas = useRef<HTMLCanvasElement>(null), ring = useRef<HTMLButtonElement>(null), by = useRef<ReturnType<typeof painter>>(null), keys = useRef<Point | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), by = useRef<ReturnType<typeof painter>>(null);
   const scale = Math.min(2, window.devicePixelRatio || 1);
   useEffect(() => { void showWeights(layer.id, chain, rig); }, [layer.id, chain, rig]);
-  useEffect(() => () => { void showWeights('', '', ''); pointBrush(null); }, []);
+  useEffect(() => () => { void showWeights('', '', ''); }, []);
   useEffect(() => {
     by.current = painter(canvas.current!);
     latest.current();
     return () => { by.current?.end(); };
   }, []);
   const draw = () => {
-    const w = weights(), p = brushAt() ?? keys.current, r = brushRadius(layer.id, size), b = ring.current;
+    const w = weights();
     by.current?.draw(w?.layer === layer.id && w.chain === chain ? w : null, boxOf(layer.id, size, true), size);
-    if (!b) return;
-    b.classList.toggle('there', !!brushAt());
-    b.style.width = b.style.height = `${(r * 2).toFixed(1)}px`;
-    if (p) b.style.transform = `translate(${(p.x - r).toFixed(1)}px, ${(p.y - r).toFixed(1)}px)`;
   };
   const latest = useRef(draw);
   latest.current = draw;
   useLayoutEffect(draw);
   useEffect(() => onPlaces(() => latest.current()), []);
 
-  // Without a pointer: the arrow keys move the brush, the space bar paints where it is.
-  const onKey = (e: KeyboardEvent) => {
-    const d = ARROWS[e.key], p = keys.current;
-    if (!p || e.ctrlKey || e.altKey || e.metaKey || (!d && e.key !== ' ' && e.key !== 'Enter')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (d) keys.current = { x: Math.min(size.width, Math.max(0, p.x + d[0] * (e.shiftKey ? 20 : 4))), y: Math.min(size.height, Math.max(0, p.y + d[1] * (e.shiftKey ? 20 : 4))) };
-    else if (chain) dab(layer.id, chain, p, size);
-    draw();
-  };
   return (
     <>
       <canvas ref={canvas} className="weights" width={Math.round(size.width * scale)} height={Math.round(size.height * scale)} aria-hidden="true" />
-      <button ref={ring} type="button" className={cx('brush', tool.brush)} aria-label={tr('bones.brush')} onKeyDown={onKey}
-        onFocus={() => {
-          const q = boxOf(layer.id, size, true);
-          pointBrush(null);
-          keys.current ??= q && pointAt(q, 0.5, 0.5);
-          draw();
-        }} />
+      <BrushPen layer={layer.id} stage={size} label={tr('bones.brush')} size={tool.size} less={() => tool.brush !== 'smooth' && (tool.brush === 'lower') !== turned()}
+        press={(p, other) => { if (chain) dab(layer.id, chain, p, size, other); }} />
     </>
   );
 }
@@ -139,7 +121,7 @@ export function WeightSections({ layer, chain }: { layer: SceneLayer; chain: Bon
     <>
       <Section value="brush" title={tr('bones.brush')} sections={sections}>
         <div className="props">
-          <Amount id="brush-size" label={tr('bones.brush.size')} value={tool.size} min={0.01} max={0.3} set={size => setBoneTool({ size })} />
+          <Amount id="brush-size" label={tr('bones.brush.size')} value={tool.size} min={WEIGHT_SIZES.least} max={WEIGHT_SIZES.most} set={size => setBoneTool({ size })} />
           <Amount id="brush-strength" label={tr('bones.brush.strength')} value={tool.strength} min={0.05} max={1} set={strength => setBoneTool({ strength })} />
         </div>
         <Button size="sm" className="in-section" onClick={() => void bend(layer.id, [{ do: 'unpaint' }])}>{tr('bones.weights.reset')}</Button>

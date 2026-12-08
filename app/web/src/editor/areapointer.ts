@@ -4,7 +4,8 @@
 import { ORIGIN, send } from '../native';
 import { newGesture } from '../preview';
 import { toast } from '../store';
-import { areaRef, areaSize, areaTool, LEAST, MOST, setAreaTool, working, type AreaRef } from './areatool';
+import { AREA_SIZES, areaRef, areaSize, areaTool, setAreaTool, working, type AreaRef } from './areatool';
+import { endAt, endedAt, followPen, pressSize } from './brush';
 import { ask, hearArea } from './scene';
 import { boxOf, onPlaces, tell, type Size } from './scenepointer';
 import { within, type Point, type Quad } from './scenesnap';
@@ -58,44 +59,11 @@ export function workOn(ref: AreaRef | null, by: Take | null) {
   send('projectArea', ref ? { on: ref.on, chosen: ref.chosen, ...areaSize(ref) } : { on: '', chosen: false });
 }
 
-/* --- where the pointer is --- */
-let at: Point | null = null, box: { from: Point; to: Point } | null = null, clicked: { x: number; y: number; inside: boolean }[] = [], opposite = false;
-export const penAt = () => at;
+/* --- what is being done --- */
+let box: { from: Point; to: Point } | null = null, clicked: { x: number; y: number; inside: boolean }[] = [];
 export const boxDrawn = () => box;
 // Clicks the native side has not answered yet, in the picture.
 export const pending = () => clicked;
-// Whether the press is the other way round: the right button, or Alt where that picks.
-export const turned = () => opposite;
-export function pointArea(p: Point | null) {
-  at = p;
-  tell();
-}
-const side = (q: Quad) => Math.max(Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y), Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y));
-export function areaRadius(layer: string, size: Size): number {
-  const q = boxOf(layer, size, true);
-  return q ? areaTool().size * side(q) : 0;
-}
-
-function follow(event: PointerEvent, step: (e: PointerEvent) => void, end: () => void) {
-  const move = (e: PointerEvent) => {
-    const all = e.getCoalescedEvents?.() ?? [];
-    (all.length ? all : [e]).forEach(step);
-    tell();
-  };
-  const over = (e: PointerEvent) => {
-    if (e.type === 'pointerup' && e.button !== event.button) return;
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', over);
-    window.removeEventListener('pointercancel', over);
-    opposite = false;
-    end();
-    tell();
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', over);
-  window.addEventListener('pointercancel', over);
-}
-
 // Where the layer is comes with the first frame, up to a second after a picture was made into a scene: what is
 // pressed before that waits for it.
 const placed = (layer: string, size: Size) => new Promise<Quad | null>(go => {
@@ -134,15 +102,13 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
   const twice = plain && event.timeStamp - pressed.t < 400 && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < START;
   pressed = { x: event.clientX, y: event.clientY, t: twice || !plain ? -Infinity : event.timeStamp };
   let drawn = false;
-  opposite = !plain;
-  follow(event, e => {
-    const to = { x: p.x + e.clientX - event.clientX, y: p.y + e.clientY - event.clientY };
-    at = to;
+  followPen(p, event, !plain, to => {
     drawn ||= plain && Math.hypot(to.x - p.x, to.y - p.y) >= START;
     if (drawn) box = { from: p, to };
-  }, async () => {
+  }, async cancelled => {
     const b = box;
     box = null;
+    if (cancelled) return;
     if (!drawn) return twice ? undefined : void pickAt(ref, p, size, plain && adds(ref, p, size));
     const q = await placed(ref.layer.id, size);
     const c = q && b && [b.from, { x: b.to.x, y: b.from.y }, b.to, { x: b.from.x, y: b.to.y }].map(x => within(q, x)!);
@@ -155,9 +121,9 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
 /* --- strokes --- */
 // The points of a stroke go over as they come, those that came since the last once that is answered. One begun
 // before the last is all over waits for it. With `on`, it goes straight on from where that ended.
-let last: { on: string; chosen: boolean; place: number[] } | null = null, before: Promise<unknown> = Promise.resolve();
+let before: Promise<unknown> = Promise.resolve();
 function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
-  const t = areaTool(), gesture = newGesture();
+  const t = areaTool(), gesture = newGesture(), name = `area ${ref.on} ${ref.chosen}`;
   const how = { on: ref.on, chosen: ref.chosen, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep ? 0.6 : 0, ...areaSize(ref) };
   // On the stage while the layer's place there is not known, and in the layer from then on.
   type At = { p: Point; q: Quad | null; pressure: number };
@@ -171,10 +137,10 @@ function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
       for (const { p, q, pressure } of points) {
         const u = within(q ?? first, p);
         if (!u) continue;
-        const place = [+u.x.toFixed(6), +u.y.toFixed(6)];
-        if (on && !begun && !now.length && last?.on === ref.on && last.chosen === ref.chosen) now.push(...last.place, pressure);
+        const place = [+u.x.toFixed(6), +u.y.toFixed(6)], from = on && !begun && !now.length ? endedAt(name) : null;
+        if (from) now.push(...from, pressure);
         now.push(...place, pressure);
-        last = { on: ref.on, chosen: ref.chosen, place };
+        endAt(name, place);
       }
       points = [];
       live = !over;
@@ -200,13 +166,9 @@ function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
 }
 const pressureOf = (e: PointerEvent) => (e.pointerType === 'pen' ? Math.max(0.02, +e.pressure.toFixed(3)) : 1);
 function pressStroke(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
-  opposite = event.button === 2;
-  const s = stroke(ref, size, (areaTool().way === 'erase') !== opposite, event.shiftKey);
+  const other = event.button === 2, s = stroke(ref, size, (areaTool().way === 'erase') !== other, event.shiftKey);
   s.add(p, pressureOf(event));
-  follow(event, e => {
-    at = { x: p.x + e.clientX - event.clientX, y: p.y + e.clientY - event.clientY };
-    s.add(at, pressureOf(e));
-  }, () => s.end());
+  followPen(p, event, other, (to, e) => s.add(to, pressureOf(e)), () => s.end());
 }
 // One dab by the keyboard.
 export function dabArea(ref: AreaRef, p: Point, size: Size, erase: boolean) {
@@ -214,22 +176,10 @@ export function dabArea(ref: AreaRef, p: Point, size: Size, erase: boolean) {
   s.add(p, 1);
   s.end();
 }
-// Alt and a drag: to the right larger, upwards softer. The brush stays where it was pressed.
-function pressSize(p: Point, event: PointerEvent) {
-  const t = areaTool(), from = { size: t.size, softness: t.softness };
-  follow(event, e => {
-    const x = e.clientX - event.clientX, y = event.clientY - e.clientY;
-    at = p;
-    setAreaTool({ size: +Math.min(MOST, Math.max(LEAST, from.size * Math.exp(x / 120))).toFixed(5), softness: +Math.min(1, Math.max(0, from.softness + (Math.abs(y) > 12 ? (y - Math.sign(y) * 12) / 200 : 0))).toFixed(2) });
-  }, () => {});
-}
-
 export function pressArea(p: Point, size: Size, event: PointerEvent) {
   const ref = areaRef(), t = areaTool();
   if (!ref || (event.button !== 0 && event.button !== 2)) return;
-  at = p;
   if (t.way === 'pick') pressPick(ref, p, size, event);
-  else if (event.altKey) pressSize(p, event);
+  else if (event.altKey) pressSize(p, event, t, AREA_SIZES, setAreaTool);
   else pressStroke(ref, p, size, event);
-  tell();
 }
