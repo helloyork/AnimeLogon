@@ -166,3 +166,27 @@
 .lock-row.on { color: var(--text); }
 .bone-marks .pen { width: 25px; height: 25px; margin: -12px 0 0 -12px; opacity: 0; }
 .bone-marks .pen:focus-visible { opacity: 1; outline: none; background: linear-gradient(var(--accent), var(--accent)) center / 1.5px 100% no-repeat, linear-gradient(var(--accent), var(--accent)) center / 100% 1.5px no-repeat; filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #000); }
+
+/* --- areas being made --- */
+.stage.areas-on { cursor: none; touch-action: none; }
+.stage.areas-on.working { cursor: progress; }
+.area-marks { position: absolute; inset: 0; pointer-events: none; }
+.area-marks canvas { position: absolute; left: 0; top: 0; }
+/* The pen: a ring as large as the brush, a thin one where it is full, and a cross at its middle. */
+.area-pen { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; opacity: 0; will-change: transform; }
+.area-pen.there, .area-pen:focus-visible { opacity: 1; outline: none; }
+.area-pen:not(.pick)::before { content: ''; position: absolute; left: calc(-1 * var(--r)); top: calc(-1 * var(--r)); width: calc(2 * var(--r)); height: calc(2 * var(--r)); box-sizing: border-box; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, .7), inset 0 0 0 1px rgba(0, 0, 0, .5); }
+.area-pen:not(.pick).less::before { border-style: dashed; }
+.area-pen > .full { position: absolute; left: calc(-1 * var(--full)); top: calc(-1 * var(--full)); width: calc(2 * var(--full)); height: calc(2 * var(--full)); box-sizing: border-box; border: 1px solid rgba(255, 255, 255, .55); border-radius: 50%; }
+.area-pen > .middle { position: absolute; left: -8.5px; top: -8.5px; width: 17px; height: 17px; overflow: visible; }
+.area-pen > .middle .dark { fill: none; stroke: rgba(0, 0, 0, .75); stroke-width: 3.5; stroke-linecap: round; }
+.area-pen > .middle .light { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
+.area-pen:focus-visible > .middle .light { stroke: var(--accent); }
+/* What a click there does. */
+.area-pen > .sign { position: absolute; left: 8px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(#fff, #fff) center / 6px 1.5px no-repeat, linear-gradient(#fff, #fff) center / 1.5px 6px no-repeat, var(--accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.area-pen.less > .sign { background: #fff linear-gradient(#111, #111) center / 6px 1.5px no-repeat; }
+.area-click { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff linear-gradient(#111, #111) center / 8px 2px no-repeat; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .65); }
+.area-click:not(.less) { background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--accent); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
+.area-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(0, 0, 0, .5); }
+.area-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.area-edge + .area-acts, .area-view + .area-acts { margin-top: var(--s3); }

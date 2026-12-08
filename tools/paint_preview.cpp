@@ -21,6 +21,7 @@
 //     in x y | out x y | box left top right bottom     for the next picks; `forget` drops them
 //     pick [replace|add|remove|both]       picks, and joins it with the mask as it was when the first
 //                                  of these clicks was made
+//     more-in x y | more-out x y   one click more on the mask as it is
 //     refine length | grow length | shrink length | feather length    in the mask's pixels when followed by px
 //     holes pixels | specks pixels | invert | clear
 //     load mask.png                a mask made elsewhere, white where the area is
@@ -139,7 +140,7 @@ Image Moved(const paint::CutOut &cut, int shift) {
     for (int y = 0; y < cut.layer.height; ++y)
         for (int x = 0; x < cut.layer.width; ++x) {
             const int tx = cut.area.left + x + shift, ty = cut.area.top + y;
-            if (tx < 0 || tx >= out.width) continue;
+            if (tx < 0 || tx >= out.width || ty < 0 || ty >= out.height) continue;
             const uint8_t *p = &cut.layer.bytes[((size_t)y * cut.layer.width + x) * 4];
             uint8_t *to = &out.bytes[((size_t)ty * out.width + tx) * 4];
             for (int c = 0; c < 3; ++c) to[c] = (uint8_t)((to[c] * (255 - p[3]) + p[c] * p[3] + 127) / 255);
@@ -300,6 +301,11 @@ int Run(const std::wstring &picturePath, const std::wstring &textPath, const std
             mask = beforePicks;
             if (!paint::Join(area, how == "add" ? paint::Joining::Add : how == "remove" ? paint::Joining::Remove : how == "both" ? paint::Joining::Both : paint::Joining::Replace, &mask))
                 return Fail(wrong);
+        } else if ((what == "more-in" || what == "more-out") && numbers.size() == 2) {
+            picks.clicks.push_back({numbers[0] * unitX, numbers[1] * unitY, what == "more-in"});
+            if (!paint::PickMore(*guide, picks.clicks, &mask, o.threads)) return Fail(wrong);
+            took(what);
+            asked.picks = picks;
         } else if ((what == "refine" || what == "grow" || what == "shrink" || what == "feather") && !numbers.empty()) {
             const double by = length(numbers[0]);
             if (what == "refine") paint::Refine(*guide, by, &mask, o.threads);

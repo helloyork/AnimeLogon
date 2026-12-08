@@ -185,13 +185,14 @@ const Cabinet &Compression() {
 
 std::shared_ptr<const std::string> Text(std::string text) { return std::make_shared<const std::string>(std::move(text)); }
 
-// The first line and the hash; a line for each picture, mask and name; how long each text is; an empty
+// The first line and the hash; a line for each picture, mask and name, and for the area chosen; how long each text is; an empty
 // line; then the texts, one after another.
 std::string Serialize(const Moment &m) {
     std::string rest;
     if (m.animation) {
         for (const auto &[id, name] : m.animation->scene.pixels) rest += "pixels " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
         for (const auto &[id, name] : m.animation->names) rest += "name " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
+        if (const Chosen &c = m.animation->chosen; !c.pixels.empty()) rest += "chosen " + ToUtf8(c.layer) + " " + ToUtf8(c.pixels) + "\n";
     }
     rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
     if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
@@ -218,6 +219,7 @@ bool Parse(std::string_view text, Moment *out) {
         if (!IsWord(id)) return false;
         if (what == "pixels" && IsPixelsName(value)) a.scene.pixels[id] = value;
         else if (what == "name" && IsLine(value)) a.names[id] = value;
+        else if (what == "chosen" && IsPixelsName(value)) a.chosen = {id, value};
         else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
         else return false;
     }
@@ -496,8 +498,10 @@ void Folder::Tidy() {
     UnlockByte(lock_, kOpen);
     if (LockByte(lock_, kOpen, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)) {
         std::set<std::wstring> named = Named(state_);
-        if (state_.animation)
+        if (state_.animation) {
             for (const auto &[id, name] : state_.animation->scene.pixels) named.insert(name);
+            named.insert(state_.animation->chosen.pixels);
+        }
         // Only what has a name of the project's making: anything else in the folder is the person's.
         for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"})
             for (const std::wstring &name : In(dir_ + kind)) {

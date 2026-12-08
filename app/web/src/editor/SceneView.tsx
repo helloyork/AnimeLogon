@@ -2,13 +2,14 @@
 // of the background what moves it. The values come from the native side's catalogue (scenefields.tsx).
 import type { ReactNode } from 'react';
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { MoreHorizontal16Regular } from '@fluentui/react-icons';
+import { MoreHorizontal16Regular, PaintBrush16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
 import { Button, Crumbs, cx, IconButton, Segmented, Switch } from '../ui/controls';
 import { AddMotion } from './AddMenu';
+import { takeArea } from './areatool';
 import { ChoiceField, Prop } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
@@ -131,6 +132,7 @@ function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; 
         </button>
       ))}
     </div>
+    <Button size="sm" className="in-section" icon={<PaintBrush16Regular />} onClick={() => void takeArea('brush')}>{tr('scene.area.paint')}</Button>
     {side && <div className="props area-edge"><SceneNumber id={`edge-${on}`} label={tr('scene.area.edge')} value={asset!.edge ?? 50} scale={range(0, 100, 1, 0, '%')} change={shaped} /></div>}
     </>
   );

@@ -60,6 +60,11 @@ Refusal Keep(animelogon::scenegraph::Document *document, const animelogon::scene
 // filled its group and would fill another part of the picture gets a place and size of its own.
 Refusal Carry(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids);
 
+// Puts the layer `id`, which is new just after `over` and has the anchor, the turn and the scale of that, over the part
+// of its box from `from` to `to`, in fractions of it. `before` is the document without it: nothing else is elsewhere.
+Refusal Cover(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id,
+              const std::wstring &over, animelogon::scenegraph::Point from, animelogon::scenegraph::Point to);
+
 // A number as a document writes it: at most four decimals, and no more than it needs.
 std::wstring Text(double value);
 

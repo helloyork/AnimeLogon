@@ -29,6 +29,7 @@ const listen = (f: () => void) => {
 };
 export const boneTool = () => tool;
 export const useBoneTool = () => useSyncExternalStore(listen, boneTool);
+export const onBones = listen;
 export function setBoneTool(change: Partial<BoneTool>) {
   tool = { ...tool, ...change };
   listeners.forEach(f => f());

@@ -22,8 +22,10 @@
    and no further: not over the toolbar or the panel beside it. */
 .stage-area { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg-stage); }
 .well { position: absolute; inset: 0; }
-/* The middle button held drags the zoomed stage (Canvas.tsx). */
-.well.panning, .well.panning .stage { cursor: grabbing; }
+/* The middle button held drags the zoomed stage, and the left one with the space bar (Canvas.tsx). */
+.well.movable, .well.movable .stage * , .well.movable .stage { cursor: grab; }
+.well.panning, .well.panning .stage *, .well.panning .stage { cursor: grabbing; }
+.well:is(.movable, .panning) :is(.area-pen, .bones .brush) { visibility: hidden; }
 .stage {
   position: absolute;
   border-radius: var(--r-md);

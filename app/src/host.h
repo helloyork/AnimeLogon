@@ -19,6 +19,7 @@
 #include "WebView2.h"
 
 #include "animelogon/monitors.h"
+#include "animelogon/paint.h"
 #include "exporter.h"
 #include "staging.h"
 
@@ -485,7 +486,53 @@ private:
     // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
     const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);
     std::map<std::wstring, std::vector<uint8_t>> thumbs_;
-    void ProjectPaint(const json::Value &m, int seq);
+
+    // --- areas of it, painted, picked and cut out (host_area.cpp)
+    static constexpr UINT kAreaDone = WM_APP + 37;
+    struct AreaJob;
+    void ProjectArea(const json::Value &m);
+    void ProjectBrush(const json::Value &m, int seq);
+    void ProjectPick(const json::Value &m, int seq);
+    void ProjectShape(const json::Value &m, int seq);
+    void ProjectCut(const json::Value &m, int seq);
+    // What a job at an area reads; false when there is no such area.
+    bool AreaJobFor(const sceneedit::AreaId &id, AreaJob *job) const;
+    void StartArea(std::shared_ptr<AreaJob> job);
+    // Waits for the job beside the window's thread, if any, and puts what came of it into the project.
+    void FinishArea();
+    // The stroke being painted is at its end; the project still has it to keep (Projects::EndStroke).
+    void EndBrush();
+    void BrushTouched(const RECT &part);
+    // Tells the page where the area worked on has become another, or with `whole` all of it.
+    void ShowArea(bool whole);
+    void SendArea(const RECT &part, bool empty);
+    // area.bin?<left>,<top>,<right>,<bottom>: one byte a pixel of the area the page was told of last.
+    std::vector<uint8_t> AreaBytes(const std::wstring &query) const;
+    // The scene with the layer worked on kept in its place.
+    animelogon::scenedraft::StateRef HeldForArea(const animelogon::scenedraft::StateRef &scene);
+    void StopArea();
+    std::shared_ptr<AreaJob> areaJob_;
+    WPARAM areaNumber_ = 0;        // its number, which kAreaDone says
+    sceneedit::AreaId areaOf_;     // the area worked on, and the layer it is of
+    std::wstring areaLayer_;
+    animelogon::scenedraft::PixelsRef areaShown_;  // as the page has it, with the name it has in the project
+    std::wstring areaShownName_;
+    // Kept while the tool is in use.
+    animelogon::scenedraft::PixelsRef areaPicture_;
+    animelogon::paint::GuideRef areaGuide_;
+    std::wstring areaPictureName_, areaGuideFor_;
+    struct {
+        sceneedit::AreaId id;
+        int gesture = 0;
+        std::wstring mask;  // the scene's, or empty
+        std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
+        std::unique_ptr<animelogon::paint::Stroke> stroke;
+    } brush_;
+    struct {
+        animelogon::scenedraft::StateRef of;
+        std::wstring layer;
+        animelogon::scenedraft::StateRef scene;
+    } areaStill_;
 
     // --- the bones of its layers (host_rig.cpp)
     static constexpr UINT kRigDone = WM_APP + 36;

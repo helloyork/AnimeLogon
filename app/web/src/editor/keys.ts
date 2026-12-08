@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
 import { getState, instOf, multiPanel, panelKey, panelOf, restack, select, setState, stackItem } from '../store';
 import { cancelLine, drawn, dropPoint, endJoint, endLine } from './bonepointer';
+import { areaTool, leaveArea, sizeArea } from './areatool';
 import { boneTool, escapeBones } from './bonetool';
 import { sizeBrush } from './weightbrush';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
@@ -40,6 +41,12 @@ export function useKeys() {
         else if (findLayer(s.sel.inst)) restackLayer(s.sel.inst!, how);
         return;
       }
+      // [ and ] without it, the size of the brush: also right after a click in the strip or on one of its sliders.
+      if (!typing && !mod && !e.altKey && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+        const by = e.code === 'BracketRight' ? 1.15 : 1 / 1.15;
+        if (areaTool().on) sizeArea(by);
+        else if (boneTool().on && boneTool().mode === 'weights') sizeBrush(by);
+      }
       // Layers of a project's picture: these anywhere but in a text box, as undo is.
       const ids = chosen();
       if (!typing && mod && !e.altKey && ids.length && !ids.some(isGround)) {
@@ -66,8 +73,8 @@ export function useKeys() {
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       const sel = s.sel;
-      if ((e.key === '[' || e.key === ']') && !mod && boneTool().on && boneTool().mode === 'weights') return sizeBrush(e.key === ']' ? 1.15 : 1 / 1.15);
       if (e.key === 'Escape') {
+        if (areaTool().on) return leaveArea();
         if (escapeBones()) return;
         // Out of an effect to its layer, out of a layer to the group it is in, and then to nothing.
         const at = findLayer(sel.inst), group = at?.groups.at(-1);

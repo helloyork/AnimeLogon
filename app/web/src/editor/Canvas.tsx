@@ -65,6 +65,9 @@ import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type
 import { FocusMark } from './FocusMark';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { LayerMark } from './LayerMark';
+import { AreaMarks } from './AreaMarks';
+import { pointArea, pressArea } from './areapointer';
+import { useAreaTool } from './areatool';
 import { BoneMarks } from './BoneMarks';
 import { endJoint, pointLine, pressBones } from './bonepointer';
 import { useBoneTool } from './bonetool';
@@ -348,7 +351,7 @@ export function Canvas() {
   /* --- the page shown: the lock screen, or the sign-in screen --- */
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
-  const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on;
+  const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -385,7 +388,7 @@ export function Canvas() {
 
   // Ctrl and the wheel (or a pinch on a touchpad) zoom about the pointer; the wheel moves the stage up
   // and down, with Shift across, and a touchpad's two fingers both ways; the middle button held drags
-  // it. Ctrl+0 shows it whole, Ctrl and + or - zoom about its middle. Not while a panel is dragged,
+  // it, and the left one while the space bar is held. Ctrl+0 shows it whole, Ctrl and + or - zoom about its middle. Not while a panel is dragged,
   // whose marks are reckoned at the stage's size when the drag began.
   const zoomAt = useCallback((x: number, y: number, factor: number) => setView(v => {
     const room = roomRef.current, el = well.current;
@@ -439,10 +442,43 @@ export function Canvas() {
     return () => window.removeEventListener('keydown', onKey);
   });
   const [panning, setPanning] = useState(false);
+  // The space bar held over the stage: the left button moves it too. A control reached by the keyboard since the
+  // pointer last moved there keeps the key.
+  const [space, setSpace] = useState(false), spaceRef = useRef(false);
+  useEffect(() => {
+    const hold = (on: boolean) => { spaceRef.current = on; setSpace(on); };
+    let pointed = false;
+    const onMove = (e: PointerEvent) => { pointed = !!well.current?.contains(e.target as Node); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' || e.key.startsWith('Arrow')) pointed = false;
+      if (e.code !== 'Space') return;
+      if (e.type === 'keyup') {
+        if (spaceRef.current) e.preventDefault();
+        return hold(false);
+      }
+      const target = e.target as HTMLElement;
+      if (e.ctrlKey || e.altKey || e.metaKey || !pointed || target.isContentEditable || target.matches('textarea, select, input:not([type=range], [type=checkbox])')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) hold(true);
+    };
+    const gone = () => hold(false);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    window.addEventListener('blur', gone);
+    return () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      window.removeEventListener('blur', gone);
+    };
+  }, []);
   const onWellDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 1) return;
-    // The middle button: no scrolling by it, which the browser would start.
+    if (e.button !== 1 && !(e.button === 0 && spaceRef.current)) return;
+    // Nothing on the stage is pressed by it; of the middle button, no scrolling, which the browser would start.
     e.preventDefault();
+    e.stopPropagation();
     if (busyDragging()) return;
     const el = e.currentTarget, id = e.pointerId;
     el.setPointerCapture(id);
@@ -571,6 +607,7 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
+    if (area) return pointArea(local(e));
     if (bones) return tool.mode === 'weights' ? pointBrush(local(e)) : pointLine(local(e), stage);
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (layered) {
@@ -615,6 +652,7 @@ export function Canvas() {
     return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
   };
   const onDown = (e: ReactPointerEvent) => {
+    if (area) return pressArea(local(e), stage, e.nativeEvent);
     if (e.button !== 0) return;
     const before = presses.current;
     const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
@@ -719,7 +757,7 @@ export function Canvas() {
   const [stopped, setStopped] = useState(false);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn) return;
+    if (dragRef.current || signIn || area) return;
     if (bones) {
       const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
@@ -1084,7 +1122,9 @@ export function Canvas() {
     }
   }
 
-  const lockShown = !signIn;  // what only the lock screen has: the components, the wallpaper's own picture
+  // What only the lock screen has: the components, the wallpaper's own picture. While an area is made nothing lies
+  // over the picture.
+  const lockShown = !signIn && !area;
   // The panels drawn from frames, from the bottom up, all of them over the picture of the others. The lifted
   // component is where its own are, or under them all; those of the picture that are over it stay over it,
   // unless it is over the picture itself.
@@ -1172,13 +1212,13 @@ export function Canvas() {
             options={[{ value: 'lock', label: tr('canvas.page.lock') }, { value: 'sign-in', label: tr('canvas.page.sign_in') }]} />
         </div>
       )}
-      <div className={cx('well', panning && 'panning')} ref={well} onPointerDown={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
+      <div className={cx('well', space && 'movable', panning && 'panning')} ref={well} onPointerDownCapture={onWellDown} onMouseDown={e => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>
         {stage.width > 0 && (
           <div
             ref={stageRef}
             data-stage
-            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`)}
+            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`, area && 'areas-on', area && areaTool.working > 0 && 'working')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
             // A component dragged from the list of those to add goes where it is dropped, on the lock screen.
             onDragOver={e => {
@@ -1199,7 +1239,7 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area) pointArea(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">
@@ -1251,7 +1291,8 @@ export function Canvas() {
             </svg>}
 
             {!picking && bones && <BoneMarks width={stage.width} height={stage.height} />}
-            {!picking && layered && !bones && <SceneMarks width={stage.width} height={stage.height} />}
+            {!picking && area && <AreaMarks width={stage.width} height={stage.height} />}
+            {!picking && layered && !bones && !area && <SceneMarks width={stage.width} height={stage.height} />}
             {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
             {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}

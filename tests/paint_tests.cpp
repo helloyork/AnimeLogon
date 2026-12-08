@@ -324,6 +324,54 @@ TEST(PaintPicksWhatTheClicksMean) {
     CHECK(!paint::Pick(*guide, {{{100, 100, false}}, {}}, &m));
 }
 
+TEST(PaintChangesOnlyWhatOneClickMorePointsAt) {
+    // A ring of hair round a face, a coat beside it, a small bow, and a sky.
+    const auto face = [](double x, double y) { return std::hypot(x - 300, y - 200) < 60; };
+    const auto hair = [&](double x, double y) { return std::hypot(x - 300, y - 200) < 110 && !face(x, y); };
+    const auto coat = [&](double x, double y) { return std::abs(x - 300) < 160 && y > 300 && !hair(x, y); };
+    const auto bow = [](double x, double y) { return std::hypot(x - 420, y - 130) < 16; };
+    const auto eye = [](double x, double y) { return std::hypot(x - 280, y - 190) < 9; };
+    const auto picture = Picture(900, 560, [&](double x, double y) {
+        return eye(x, y) ? Rgb{20, 60, 60} : face(x, y) ? Rgb{250, 220, 200} : hair(x, y) ? kHair : coat(x, y) ? Rgb{180, 40, 50} : bow(x, y) ? Rgb{240, 200, 40} : Rgb{(int)(60 + y / 40), (int)(110 + y / 40), 220};
+    }, 6);
+    const paint::GuideRef guide = paint::MakeGuide(picture, 900, 560);
+    std::vector<paint::Click> clicks;
+    // An area made by hand: the coat and the hair.
+    Pixels m = Mask(900, 560);
+    for (int y = 0; y < 560; ++y)
+        for (int x = 0; x < 900; ++x) m.bytes[(size_t)y * 900 + x] = coat(x + 0.5, y + 0.5) || hair(x + 0.5, y + 0.5) ? 255 : 0;
+    const auto click = [&](double x, double y, bool inside) {
+        clicks.push_back({x, y, inside});
+        return paint::PickMore(*guide, clicks, &m);
+    };
+    CHECK(click(300, 200, true) && Overlap(m, [&](double x, double y) { return coat(x, y) || hair(x, y) || face(x, y); }) > 0.97);
+    CHECK(At(m, 280, 190) == 255);  // the eye came with the face
+    // What lies away from it keeps every byte, painted by hand as it may be.
+    m.bytes[(size_t)500 * 900 + 300] = 77;
+    const Pixels before = m;
+    CHECK(click(420, 130, true) && At(m, 420, 130) == 255 && At(m, 460, 130) == 0 && At(m, 300, 500) == 77);
+    size_t other = 0;
+    for (int y = 0; y < 560; ++y)
+        for (int x = 0; x < 900; ++x) other += std::hypot(x - 420, y - 130) > 40 && At(m, x, y) != At(before, x, y);
+    CHECK(other == 0);
+    CHECK(click(300, 200, false) && At(m, 300, 200) == 0 && At(m, 300, 110) == 255 && At(m, 300, 450) == 255 && At(m, 420, 130) == 255);
+    // Where it already is as the click says, nothing changes.
+    const Pixels same = m;
+    CHECK(click(300, 450, true) && m.bytes == same.bytes && click(800, 100, false) && m.bytes == same.bytes);
+    // Nothing yet, and a click on the sky with the other button: all but the sky. On any number of threads the same.
+    const std::vector<paint::Click> sky{{800, 100, false}};
+    Pixels all = Mask(900, 560);
+    CHECK(paint::PickMore(*guide, sky, &all) && At(all, 800, 100) == 0 && At(all, 300, 450) == 255 && At(all, 300, 200) == 255);
+    CHECK(Overlap(all, [&](double x, double y) { return coat(x, y) || hair(x, y) || face(x, y) || bow(x, y); }) > 0.96);
+    for (int threads : {1, 3, 8}) {
+        Pixels again = Mask(900, 560);
+        CHECK(paint::PickMore(*guide, sky, &again, threads) && again.bytes == all.bytes);
+    }
+    CHECK(!paint::PickMore(*guide, {}, &all));
+    Pixels little = Mask(90, 56);
+    CHECK(!paint::PickMore(*guide, sky, &little));
+}
+
 TEST(PaintAnEdgeDrawnRoughlyIsLaidOntoThePictures) {
     const auto disc = [](double x, double y) { return std::hypot(x - 200, y - 150) < 80; };
     const auto picture = Picture(400, 300, [&](double x, double y) { return disc(x, y) ? kHair : kSky; });
@@ -474,8 +522,37 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     paint::CutOut one;
     CHECK(paint::Cut(*picture, mask, {}, &one, 1));
     CHECK(one.behind.bytes == cut.behind.bytes && one.layer.bytes == cut.layer.bytes && Same(one.area, cut.area));
+    // A few pixels of the disc left out of the area, in the middle of it: the filling knows nothing of them.
+    Pixels crumb = mask;
+    for (int y = 143; y < 158; ++y)
+        for (int x = 193; x < 208; ++x) crumb.bytes[(size_t)y * 400 + x] = 0;
+    paint::CutOptions options;
+    options.grow = 0.0125;
+    CHECK(paint::Cut(*picture, crumb, options, &one));
+    for (size_t i = 0; i < one.behind.bytes.size(); i += 4) CHECK(std::abs(one.behind.bytes[i] - wall.b) < 3 && std::abs(one.behind.bytes[i + 2] - wall.r) < 3);
     CHECK(!paint::Cut(*picture, Mask(400, 300), {}, &one));
     CHECK(!paint::Cut(mask, mask, {}, &one));
+}
+
+// What the picture's side cuts off goes on past it, so that it can be moved without showing a straight edge there.
+TEST(PaintACutOutGoesOnPastThePicturesSides) {
+    auto picture = Picture(400, 300, [](double x, double y) { return x < 120 && y > 100 ? Rgb{(int)x, (int)y / 2, 30} : kSky; }, 0);
+    Pixels mask = Mask(400, 300);
+    for (int y = 100; y < 300; ++y)
+        for (int x = 0; x < 120; ++x) mask.bytes[(size_t)y * 400 + x] = 255;
+    paint::CutOut cut;
+    CHECK(paint::Cut(*picture, mask, {}, &cut));
+    CHECK(cut.area.left == -20 && cut.area.bottom == 320 && cut.area.right <= 120 && cut.area.top >= 100);
+    CHECK(cut.layer.width == cut.area.right + 20 && cut.layer.height == 320 - cut.area.top && scenedraft::Valid(cut.layer));
+    const auto at = [&](int x, int y) { return &cut.layer.bytes[((size_t)(y - cut.area.top) * cut.layer.width + x + 20) * 4]; };
+    const auto was = [&](int x, int y) { return &picture->bytes[((size_t)y * 400 + x) * 4]; };
+    for (int i = 0; i < 20; ++i) CHECK(!std::memcmp(at(-1 - i, 200), was(i, 200), 4) && !std::memcmp(at(60, 300 + i), was(60, 299 - i), 4));
+    CHECK(!std::memcmp(at(-1, 300), was(0, 299), 4) && !std::memcmp(at(0, 200), was(0, 200), 4));
+    // A picture that was itself cut out ends where it ends.
+    scenedraft::Pixels open = *picture;
+    for (int y = 0; y < 50; ++y) open.bytes[(size_t)y * 400 * 4 + 3] = 0;
+    for (int x = 300; x < 400; ++x) open.bytes[((size_t)299 * 400 + x) * 4 + 3] = 0;
+    CHECK(paint::Cut(open, mask, {}, &cut) && cut.area.left == 0 && cut.area.bottom == 300);
 }
 
 TEST(PaintTheCheapestDivisionIsFound) {
@@ -523,13 +600,15 @@ TEST(PaintTakesWhateverNumbersComeIn) {
         Painted(Mask(60, 40), brush, {{bad, 10, bad}, {20, bad, 1}, {30, 20, 1}, {-1e6, 1e6, 2}, {25, 20, -1}}, guide);
         Pixels m;
         paint::Pick(*guide, {{{bad, bad, true}, {10, 10, true}, {50, bad, false}}, {-5, -5, 100, 100}}, &m);
+        paint::PickMore(*guide, {{bad, bad, false}, {10, bad, true}}, &m);
+        paint::PickMore(*guide, {{bad, bad, false}, {10, 10, true}}, &m);
         m = Mask(60, 40, 200);
         paint::Grow(&m, bad);
         paint::Shrink(&m, bad);
         paint::Feather(&m, bad);
         paint::Refine(*guide, bad, &m);
         paint::CutOut cut;
-        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad}, &cut);
+        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad, bad}, &cut);
     }
     // The smallest mask, and one of nothing.
     const auto dot = Picture(1, 1, [](double, double) { return kHair; });

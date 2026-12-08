@@ -119,6 +119,33 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
 // are full a fifth of the picture farther; nothing of them is beyond it.
 constexpr int kAreaEdge = 50;
 animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
+// The area of a layer or an effect: its mask; or with `chosen`, what is being chosen of a layer to be cut out of it
+// (project::Chosen).
+struct AreaId {
+    std::wstring on;
+    bool chosen = false;
+    bool operator==(const AreaId &o) const { return on == o.on && chosen == o.chosen; }
+};
+// The name of its pixels, and of the mask among the scene's; empty without one. `shared`: something else has the
+// same mask.
+std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask = nullptr, bool *shared = nullptr);
+// The picture an area lies over, by the name of its pixels, and the layer that shows it; no pixels for a layer that
+// is no picture. False when there is no such layer or effect.
+bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::wstring *pixels);
+// Other pixels for an area, of which `clicks` say how it was picked. What had no mask gets one, and one shared with
+// something else becomes its own. With empty pixels the area is none again.
+Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks = {});
+
+// Part of a layer's picture made a layer of its own, just over it and lying where it lay. `front` is the part's
+// pixels, from `part` of the picture, which is `width` by `height`; the part may reach past its sides. `behind` is the
+// picture without it, or empty to leave that as it is. What was chosen is cut out with that, and no longer chosen.
+struct CutPart {
+    std::wstring layer, front, behind;
+    RECT part{};
+    int width = 0, height = 0;
+};
+Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canvas);
+
 // The picture a layer of particles wears. A picture the scene has already is not taken in twice.
 Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
 

@@ -531,17 +531,82 @@ TEST(LayersStayWhereTheyAreWhenTheyChangeGroups) {
     CHECK(moved > 200 && worst < 0.5);
 }
 
+// Whatever groups, turns and scales the layer is under, what is cut out of it lies where it lay, just over it.
+TEST(CutOutLayersLieWhereTheyLay) {
+    double worst = 0;
+    int full = 0;
+    for (int n = 0; n < 300; ++n) {
+        Maker make(90000u + n);
+        std::string text = make.Scene(n % 3 == 0, n % 9 == 4);
+        text.insert(text.find('>') + 1, "<assets><image id=\"image-1\" file=\"pictures/a.png\"/></assets>");
+        const size_t at = text.find("<fill id=\"target\""), close = text.find("</fill>", at);
+        text.replace(close, 7, "</layer>");
+        text.replace(at, 17, "<layer id=\"target\" source=\"image-1\"");
+        if (const size_t color = text.find(" color=\"#FFFFFF\"", at); color != std::string::npos) text.erase(color, 16);
+        if (n % 5 == 0) {
+            // One that fills its group, or the stage, as the picture a project begins with does.
+            const size_t from = text.find(" x=", at), to = text.find(" height=", at);
+            text.replace(from, text.find('"', to + 9) + 1 - from, n % 2 ? " full=\"true\"" : " full=\"true\" fit=\"contain\"");
+            ++full;
+        }
+        app::project::Animation a;
+        a.scene.document = text;
+        a.scene.pixels[L"image-1"] = L"aa";
+        const sg::OwnSize own = [](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : sg::Size{}; };
+        const drag::Canvas canvas{1920, (double)(800 + make.random() % 600), make.Framing(), own};
+        const sg::Document before = Read(text);
+        // Every other one goes on past the picture's sides.
+        const bool beyond = n % 2 == 1;
+        edit::CutPart cut{L"target", L"bb", L"cc", beyond ? RECT{-20, 60, 220, 315} : RECT{40, 60, 220, 270}, 400, 300};
+        const edit::Result r = edit::CutOut(a, cut, canvas);
+        CHECK(r && r.made == std::vector<std::wstring>{L"layer-1"});
+        if (!r) {
+            std::printf("  %d: %s\n  %s\n", n, ToUtf8(r.why).c_str(), text.c_str());
+            continue;
+        }
+        const sg::Document after = Read(r.moment->scene.document);
+        const sg::Stage stage = sg::StageOn(before, canvas.width, canvas.height, canvas.framing);
+        const sg::Frame was = sg::AtRest(before), now = sg::AtRest(after);
+        const sg::OwnSize sizes = [beyond](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : p.source == L"image-2" ? (beyond ? sg::Size{240, 255} : sg::Size{180, 210}) : sg::Size{}; };
+        const std::vector<sg::Place> places = sg::Places(was, own, stage), there = sg::Places(now, sizes, stage);
+        const sg::Place *target = Find(places, L"target"), *front = Find(there, L"layer-1");
+        CHECK(target && front && there.size() == places.size() + 1);
+        if (!target || !front) continue;
+        double off = 0;
+        const auto corners = front->Corners();
+        const double left = beyond ? -.05 : .1, bottom = beyond ? 1.05 : .9;
+        const double part[4][2] = {{left, .2}, {.55, .2}, {.55, bottom}, {left, bottom}};
+        for (int i = 0; i < 4; ++i) off = std::max(off, Off(corners[i], target->map({part[i][0] * target->box.w, part[i][1] * target->box.h})));
+        for (const sg::Place &p : places) {
+            // A group may be larger for it.
+            if (p.placed->node->kind == sg::NodeKind::Group) continue;
+            const auto b = p.Corners(), c = Find(there, p.placed->node->id)->Corners();
+            for (int i = 0; i < 4; ++i) off = std::max(off, Off(b[i], c[i]));
+        }
+        worst = std::max(worst, off);
+        if (off > .2) std::printf("  scene %d: %.2f px away\n  %s\n  %s\n", n, off, text.c_str(), r.moment->scene.document.c_str());
+        CHECK(off <= .2);
+        // Just over the one it is from.
+        for (size_t i = 0; i + 1 < there.size(); ++i)
+            if (there[i].placed->node->id == L"target") CHECK(there[i + 1].placed->node->id == L"layer-1");
+    }
+    std::printf("  300 cut out, %d of what fills its group; at most %.3f px away\n", full, worst);
+}
+
 TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     const projectbox::Box box;
     projectbox::Page page;
     CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Edit(LR"({"do":"maskAdd","id":"layer-1","width":64,"height":32,"fill":0})"));
     const std::string start = page.Now();
     const auto mask = [&] { return page.projects.folder()->Get(page.projects.now().animation->scene.pixels.at(L"mask-1")); };
-    const auto paint = [&](RECT r, uint8_t v, int gesture, const wchar_t *id = L"mask-1") {
+    std::wstring on, why;
+    const auto paint = [&](RECT r, uint8_t v, int gesture, const wchar_t *id = L"layer-1") {
         page.projects.Gesture(gesture);
-        return page.projects.Paint(page.library, id, r, std::vector<uint8_t>((size_t)(r.right - r.left) * (r.bottom - r.top), v));
+        const auto pixels = page.projects.BeginStroke(page.library, {id}, 0, 0, false, &on, &why);
+        for (LONG y = r.top; pixels && y < r.bottom; ++y) std::fill_n(&pixels->bytes[(size_t)y * pixels->width + r.left], r.right - r.left, v);
+        return pixels != nullptr;
     };
-    for (int x = 0; x < 60; x += 4) CHECK(paint({x, 8, x + 4, 16}, 200, 5));
+    CHECK(paint({0, 8, 60, 16}, 200, 5) && on == L"mask-1");
     CHECK(page.Now() == start && mask()->bytes[8 * 64] == 0);
     CHECK(page.projects.EndStroke() && mask()->bytes[8 * 64 + 59] == 200 && mask()->bytes[8 * 64 + 60] == 0 && mask()->bytes[16 * 64] == 0);
     CHECK(page.Undo() && page.Now() == start && page.Redo() && page.Undo());
@@ -549,7 +614,7 @@ TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     CHECK(paint({0, 0, 8, 8}, 100, 6) && page.Edit(LR"({"do":"add","kind":"fill"})") && mask()->bytes[0] == 100);
     CHECK(page.Undo() && mask()->bytes[0] == 100 && page.Undo() && page.Now() == start);
     CHECK(paint({0, 0, 8, 8}, 100, 7) && page.Clock(L"9") && page.Undo() && mask()->bytes[0] == 100 && page.Undo() && page.Now() == start);
-    CHECK(!paint({0, 0, 65, 8}, 1, 8) && !paint({0, 0, 8, 8}, 1, 8, L"image-1") && !paint({0, 0, 8, 8}, 1, 8, L"mask-9"));
+    CHECK(!paint({0, 0, 8, 8}, 1, 8, L"image-1") && !paint({0, 0, 8, 8}, 1, 8, L"layer-9") && !why.empty() && page.Now() == start);
 }
 
 // The stage itself, in the sandbox: an edit, a stroke, undo; another size; a renderer that ends.
@@ -590,8 +655,10 @@ TEST(LiveStageShowsWhatIsEdited) {
     // A stroke is seen while it lasts, through an end of the renderer too, and stays when it is over.
     const RECT all{0, 0, 64, 36};
     page.projects.Gesture(3);
-    const sd::PixelsRef painted = page.projects.Paint(page.library, L"mask-1", all, std::vector<uint8_t>(64 * 36, 255));
-    CHECK(painted);
+    std::wstring mask, why;
+    const auto painted = page.projects.BeginStroke(page.library, {L"fill-1"}, 0, 0, false, &mask, &why);
+    CHECK(painted && mask == L"mask-1");
+    std::fill(painted->bytes.begin(), painted->bytes.end(), (uint8_t)255);
     stage.Paint(L"mask-1", painted, all);
     CHECK(middle() == red);
     if (const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, stage.ProcessId())) {

@@ -103,6 +103,11 @@ struct Picks {
 // box, what lies along the picture's border, farthest from the clicks, is taken to be outside. False when
 // nothing was said to be inside.
 bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads = kThreads);
+// One click more on an area, however that was made: what the last of the clicks points at is put on the side it says,
+// as far as it hangs together with it, with small pieces that are cut off by that, and all else stays as it is to
+// the byte. The clicks before it say what it does not mean, where the area still agrees with them. The first click on an empty area picks what it is on; one
+// outside, all but that.
+bool PickMore(const Guide &guide, const std::vector<Click> &clicks, scenedraft::Pixels *mask, int threads = kThreads);
 
 // The edge of an area drawn roughly, laid onto the picture's own: within `reach` pixels of it the mask is
 // worked out again from the colours on either side, soft where hair is.
@@ -136,9 +141,13 @@ struct CutOptions {
     // How far past the area the background is filled, so that no rim of what was cut out stays in it; as
     // a part of the picture's width.
     double grow = 0.004;
+    // How far the layer goes on, mirrored, past a side of the picture that cuts it off, so that no straight edge
+    // comes into view when it sways or is moved a little; as a part of the picture's longer side. A picture has
+    // such a side where it is opaque all along it: what was cut out before ends where it ends.
+    double beyond = 0.05;
 };
 struct CutOut {
-    RECT area{};                // where the layer lies in the picture, in its pixels
+    RECT area{};                // where the layer lies in the picture, in its pixels; past its sides too (beyond)
     scenedraft::Pixels layer;   // the cut-out, of that size, the old background's colour taken out of its edge
     scenedraft::Pixels behind;  // the whole picture with the place behind it filled
 };
