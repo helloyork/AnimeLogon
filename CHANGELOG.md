@@ -27,6 +27,7 @@ Changes merged into the develop branch for the next release.
 
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
+- In components, a picture that fills a frame with a border meets the border. Before, a thin line of the frame's background could show between them, as round the center of the **Ring spectrum** with a border.
 
 ## 1.2.1
 

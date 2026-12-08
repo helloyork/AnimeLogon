@@ -270,6 +270,7 @@ struct Item {
     // Where it is, in pixels from the root's border box, before any transform.
     D2D1_RECT_F rect{};
     float border[4]{}, padding[4]{};  // top, right, bottom, left
+    bool reaches[4]{};  // a picture whose edge is the inside of its holder's border, on each side (Reach)
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
     float ratio = 0.0f;               // a replaced element's own width / height (its picture's); 0 when it has none
@@ -546,8 +547,27 @@ private:
             item.border[i] = YGNodeLayoutGetBorder(n, kEdges[i]);
             item.padding[i] = YGNodeLayoutGetPadding(n, kEdges[i]);
         }
-        for (auto &c : item.children) Place(*c, x + YGNodeLayoutGetLeft(c->node), y + YGNodeLayoutGetTop(c->node));
+        for (auto &c : item.children) {
+            Place(*c, x + YGNodeLayoutGetLeft(c->node), y + YGNodeLayoutGetTop(c->node));
+            if (c->box && c->box->tag == L"img") Reach(item, *c);
+        }
         if (item.paragraph) PlaceInline(item);
+    }
+
+    // A picture laid out to the inside of the border of the box that holds it ends where that edge is
+    // painted. The border is as wide as it is written, so its inside is rarely on a whole pixel: the
+    // picture's own edge, moved to one, left a line of the box's background beside the border.
+    static void Reach(const Item &holder, Item &picture) {
+        const float left = YGNodeLayoutGetLeft(picture.node), top = YGNodeLayoutGetTop(picture.node);
+        const float from[4] = {top, YGNodeLayoutGetWidth(holder.node) - left - YGNodeLayoutGetWidth(picture.node),
+                               YGNodeLayoutGetHeight(holder.node) - top - YGNodeLayoutGetHeight(picture.node), left};
+        const D2D1_RECT_F &r = holder.rect;
+        const float edge[4] = {r.top + holder.border[0], r.right - holder.border[1], r.bottom - holder.border[2], r.left + holder.border[3]};
+        float *const own[4] = {&picture.rect.top, &picture.rect.right, &picture.rect.bottom, &picture.rect.left};
+        for (int i = 0; i < 4; ++i) {
+            picture.reaches[i] = holder.border[i] > 0.0f && std::fabs(from[i] - holder.border[i]) < 0.02f;
+            if (picture.reaches[i]) *own[i] = edge[i];
+        }
     }
 
     // A paragraph's inline boxes, where its final layout put them, and the absolutely positioned
@@ -1832,8 +1852,13 @@ private:
             Shadows(item, radii, opacity, false);
             Background(item, radii, opacity);
             Shadows(item, radii, opacity, true);
-            Border(item, radii, opacity);
         }
+        const std::vector<const Item *> order = Order(item);
+        // A picture that fills it to its border goes under the border's inside edge: that edge is seldom on
+        // a whole pixel, and what is under both would show through where each covers a part of one.
+        const bool under = visible && own && !(top && pass_ != 0) && !order.empty() && GoesUnder(item, *order[0], radii);
+        if (under) Under(item, *order[0], world, radii, group ? 1.0f : opacity);
+        if (visible && own) Border(item, radii, opacity);
         // What of its background is cut to letters fills those of all it holds, from here to the end
         // of it: made in every pass, as the top box's words are painted apart from its own background.
         const size_t outer = fills_.blocks.size();
@@ -1860,7 +1885,8 @@ private:
             ++open_;
         }
         if (visible && (!top || pass_ != 1)) Replaced(item, world, radii, opacity);
-        for (const Item *c : Order(item)) {
+        for (const Item *c : order) {
+            if (under && c == order[0]) continue;
             if (top && pass_ != 0 && (Tier(*c) == 0) != (pass_ == 1)) continue;
             Paint(*c, world, group ? 1.0f : opacity);
         }
@@ -1869,6 +1895,53 @@ private:
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
         faded_ = faded;
+    }
+
+    // Whether `picture`, the first of what `item` holds to be painted, is a still picture that fills it to a
+    // solid border, with nothing of its own (a filter, a turn, a part of it drawn apart) that the border
+    // would cut otherwise. A round border cuts only where the box clips what it holds.
+    bool GoesUnder(const Item &item, const Item &picture, const float radii[4][2]) const {
+        if (!picture.box || picture.box->tag != L"img" || !picture.box->item) return false;
+        if (std::none_of(std::begin(picture.reaches), std::end(picture.reaches), [](bool r) { return r; })) return false;
+        const css::Style &s = item.box->style, &p = picture.box->style;
+        if (Clips(s) && u_.Px(s.clipMargin) > 0.0f) return false;
+        for (int i = 0; i < 4; ++i) {
+            if (picture.reaches[i] && s.borderStyle[i] != css::BorderStyle::Solid) return false;
+            if (!Clips(s) && (radii[i][0] > 0.0f || radii[i][1] > 0.0f)) return false;
+        }
+        if (!p.filter.empty() || !p.transform.empty() || p.translate || p.rotate || p.scale || p.blend != css::BlendMode::Normal) return false;
+        if (std::any_of(cuts.begin(), cuts.end(), [&](const Cut &c) { return c.box == picture.box; })) return false;
+        return frames_(picture.box->item->value) <= 1;
+    }
+    static bool Clips(const css::Style &s) { return s.overflowX != css::Overflow::Visible || s.overflowY != css::Overflow::Visible; }
+
+    // How far past the inside of its holder's border on `side` a picture goes under it: to where the border
+    // covers its pixels whole, when it is that wide. Under a border that can be seen through, not at all:
+    // what it holds would show there.
+    static float Tuck(const Item &holder, const Item &picture, int side) {
+        const css::Style &s = holder.box->style;
+        const float alpha = s.borderCurrentColor[side] ? s.color.a : s.borderColor[side].a;
+        return picture.reaches[side] && alpha > 0.995f ? std::min(1.0f, holder.border[side]) : 0.0f;
+    }
+
+    // Paints that picture, its edges under the border (Tuck), cut to the inside of the border grown as much.
+    void Under(const Item &item, const Item &picture, const D2D1_MATRIX_3X2_F &world, const float radii[4][2], float opacity) {
+        const bool clip = Clips(item.box->style);
+        if (clip) {
+            float edges[4], inner[4][2];
+            for (int i = 0; i < 4; ++i) edges[i] = item.border[i] - Tuck(item, picture, i);
+            Inset(radii, edges, inner);
+            const D2D1_RECT_F &r = item.rect;
+            const ComPtr<ID2D1Geometry> shape = Rounded(factory_, D2D1::RectF(r.left + edges[3], r.top + edges[0], r.right - edges[1], r.bottom - edges[2]), inner);
+            dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f), nullptr);
+            ++open_;
+        }
+        tucked_ = &picture;
+        tuckedUnder_ = &item;
+        Paint(picture, world, opacity);
+        tucked_ = tuckedUnder_ = nullptr;
+        dc_->SetTransform(world * base_);
+        if (clip) dc_->PopLayer(), --open_;
     }
 
     // The part of a box's background cut to its letters (background-clip: text), painted as it lies
@@ -2331,7 +2404,13 @@ private:
     }
 
     D2D1_RECT_F Content(const Item &item) const {
-        const D2D1_RECT_F &r = item.rect;
+        D2D1_RECT_F r = item.rect;
+        if (&item == tucked_) {
+            r.top -= Tuck(*tuckedUnder_, item, 0);
+            r.right += Tuck(*tuckedUnder_, item, 1);
+            r.bottom += Tuck(*tuckedUnder_, item, 2);
+            r.left -= Tuck(*tuckedUnder_, item, 3);
+        }
         return D2D1::RectF(r.left + item.border[3] + item.padding[3], r.top + item.border[0] + item.padding[0],
                            r.right - item.border[1] - item.padding[1], r.bottom - item.border[2] - item.padding[2]);
     }
@@ -2727,6 +2806,8 @@ private:
     static constexpr int kMaxBlends = 8;
     bool *painted_ = nullptr;         // set when anything is painted into the cut's `above` being painted
     float faded_ = 1.0f;              // the opacity of the groups open around what is being painted
+    // The picture being painted under the border of the box that holds it, and that box (Under).
+    const Item *tucked_ = nullptr, *tuckedUnder_ = nullptr;
     Fills fills_;                     // what fills the letters being painted (background-clip: text)
     Painter *painter_;
 };
