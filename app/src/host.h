@@ -690,6 +690,10 @@ private:
     std::wstring card_;           // the `render_gpu` the previews draw by (FollowCard)
     LUID cardDisplay_{};          // and the adapter the main display was on
     ULONGLONG browserAsked_ = 0;  // when StartBrowser was first called
+    // The browser ended and took the page with it: when, and how often lately.
+    ULONGLONG browserEnded_ = 0;
+    int browserEnds_ = 0;
+    void BrowserEnded();
     std::wstring lockKey_;
     ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.

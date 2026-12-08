@@ -120,20 +120,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     }
     instance::Guard only;
     const std::wstring name = (a.sandbox ? paths::SandboxMutex() : std::wstring(L"Local\\AnimeLogon.App")) + (a.editor ? L".Editor" : L"");
-    const bool running = only.Acquire(name) == instance::Result::AlreadyRunning;
+    bool running = only.Acquire(name) == instance::Result::AlreadyRunning;
+    // One that is running and has no window has either been started a moment before (several files opened at once),
+    // or been closed a moment before, and a busy machine takes seconds to end it: then this one takes its place.
+    HWND existing = nullptr;
+    for (int tries = 0; running && !(existing = a.editor ? app::FindEditorWindow() : app::FindAppWindow()) && tries < 150; ++tries) {
+        Sleep(100);
+        running = only.Acquire(name) == instance::Result::AlreadyRunning;
+    }
     if (running && a.editor) {
-        if (HWND existing = app::FindEditorWindow()) app::AskEditor(existing, a.theme);
+        if (existing) app::AskEditor(existing, a.theme);
         CoUninitialize();
         return 0;
     }
     if (running) {
         // The window already open shows what was asked, or imports the file, instead of a second one.
-        // Started a moment before (several files opened at once), it may not have its window yet.
-        HWND existing = app::FindAppWindow();
-        for (int tries = 0; !existing && !a.open.empty() && tries < 50; ++tries) {
-            Sleep(100);
-            existing = app::FindAppWindow();
-        }
         if (existing) {
             const bool asked = a.open.empty() ? app::AskApp(existing, a.show) : app::AskAppToOpen(existing, a.open);
             if (!asked) {

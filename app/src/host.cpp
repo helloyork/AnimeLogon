@@ -651,6 +651,16 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kBrowserTimer) {
             KillTimer(hwnd_, kBrowserTimer);
+            if (controller_) {
+                // The browser there was has ended (BrowserEnded): the page comes back with what is kept here.
+                StopStage();
+                scenePreviews_.clear();
+                view_.Reset();
+                controller_.Reset();
+                env_.Reset();
+                ready_ = false;
+                browserAsked_ = 0;
+            }
             StartBrowser();
             return 0;
         }
@@ -866,6 +876,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
+        // So that the log tells a window that was closed from a program that ended.
+        ALOG(L"app: the window is closed");
         StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
@@ -900,6 +912,16 @@ void Host::StartWebView() {
     // The browser's profile lives with the app's own files, not beside the program.
     paths::CreateDirectories(paths::UserDataDir());
     StartBrowser();
+}
+
+void Host::BrowserEnded() {
+    // Not over and over, should it not stay.
+    const ULONGLONG now = GetTickCount64();
+    browserEnds_ = now - browserEnded_ < 60000 ? browserEnds_ + 1 : 1;
+    browserEnded_ = now;
+    if (browserEnds_ > 3) return;
+    // Everything made by it goes, outside its own call.
+    SetTimer(hwnd_, kBrowserTimer, 300, nullptr);
 }
 
 void Host::StartBrowser() {
@@ -1019,6 +1041,28 @@ void Host::StartBrowser() {
                                                }
                                                CoTaskMemFree(source);
                                                CoTaskMemFree(text);
+                                               return S_OK;
+                                           })
+                                           .Get(),
+                                       &token);
+                                   // A process of the browser's that ends by itself is written down. The one that runs the
+                                   // page takes the page with it, which is loaded again: what it showed is kept here. So does
+                                   // the browser itself, which is started again.
+                                   view_->add_ProcessFailed(
+                                       Callback<ICoreWebView2ProcessFailedEventHandler>(
+                                           [this](ICoreWebView2 *view, ICoreWebView2ProcessFailedEventArgs *args) {
+                                               COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                                               COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
+                                               int code = 0;
+                                               args->get_ProcessFailedKind(&kind);
+                                               ComPtr<ICoreWebView2ProcessFailedEventArgs2> more;
+                                               if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&more)))) {
+                                                   more->get_Reason(&reason);
+                                                   more->get_ExitCode(&code);
+                                               }
+                                               ALOG(L"WebView2: a process ended by itself: kind %d, reason %d, code 0x%08X", (int)kind, (int)reason, (unsigned)code);
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) view->Reload();
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) BrowserEnded();
                                                return S_OK;
                                            })
                                            .Get(),
