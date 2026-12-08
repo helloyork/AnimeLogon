@@ -4,13 +4,16 @@
 #include <cmath>
 #include <cwchar>
 #include <functional>
+#include <future>
 #include <optional>
+#include <queue>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
 #include "animelogon/xml.h"
 
+#include "rigpaint.h"
 #include "scenedrag.h"
 
 using namespace animelogon;
@@ -250,16 +253,42 @@ void Spread(double *f, int n, int step) {
     }
 }
 
+// How far each cell is from the cells with a 0 in `away`, over cells of the layer only, in units.
+void WaysTo(const Cells &c, std::vector<double> *away) {
+    using Next = std::pair<double, int>;
+    std::priority_queue<Next, std::vector<Next>, std::greater<Next>> next;
+    for (size_t i = 0; i < away->size(); ++i)
+        if (!(*away)[i]) next.emplace(0.0, (int)i);
+    while (!next.empty()) {
+        const auto [gone, i] = next.top();
+        next.pop();
+        if (gone > (*away)[i]) continue;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int x = i % c.w + dx, y = i / c.w + dy;
+                if (x < 0 || y < 0 || x >= c.w || y >= c.h || !c.in[c.At(x, y)]) continue;
+                const double to = gone + std::hypot(dx, dy) * c.size;
+                if (to < (*away)[c.At(x, y)] - 1e-6) next.emplace((*away)[c.At(x, y)] = to, (int)c.At(x, y));
+            }
+    }
+}
+
 // Takes out of the cells what moves with a chain. A place behind a chain's root, seen from how the chain
-// begins, is what the chain hangs from; so is one far off to its side. Everything else goes with the chain.
+// begins, is what the chain hangs from; so is one far off to its side, and one beyond a gap: a body beside a long
+// lock of hair. Everything else goes with the chain.
 void TakeMoving(const Skeleton &s, Cells *c) {
     std::vector<Line> lines;
     for (const Chain &o : s.chains) lines.push_back(LineOf(s, o));
+    struct Near {
+        double least = 1e300, at = 0;
+        const Line *of = nullptr;
+    };
+    std::vector<Near> closest(c->in.size());
+    std::vector<double> round(c->in.size(), 1e300);
     for (size_t i = 0; i < c->in.size(); ++i) {
         if (!c->in[i]) continue;
         const Point p = c->Middle(i);
-        double least = 1e300, at = 0;
-        const Line *of = nullptr;
+        auto &[least, at, of] = closest[i];
         for (const Line &line : lines) {
             double gone = 0;
             for (size_t b = 1; b < line.size(); ++b) {
@@ -269,11 +298,17 @@ void TakeMoving(const Skeleton &s, Cells *c) {
                 gone += length;
             }
         }
+        if (least <= c->size) round[i] = 0;
+    }
+    WaysTo(*c, &round);
+    for (size_t i = 0; i < c->in.size(); ++i) {
+        const Point p = c->Middle(i);
+        const auto [least, at, of] = closest[i];
         if (!of) continue;
         const double length = LengthOf(*of);
         const Point root = of->front(), way{(*of)[1].x - root.x, (*of)[1].y - root.y};
         const double ahead = ((p.x - root.x) * way.x + (p.y - root.y) * way.y) / std::max(1.0, Off(p, root) * std::hypot(way.x, way.y));
-        const bool behind = at < 0.15 * length && ahead < 0.4, aside = least > std::max(0.6 * length, 0.15 * kSide);
+        const bool behind = at < 0.15 * length && ahead < 0.4, aside = least > std::max(0.6 * length, 0.15 * kSide) || round[i] > 1.5 * least + 4 * c->size;
         if (!(behind && least > c->size) && !aside) c->in[i] = 0;
     }
 }
@@ -371,6 +406,18 @@ std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
 
 // --- the edits --------------------------------------------------------------------------------------
 
+Stroke StrokeOf(const json::Value &v) {
+    Stroke s;
+    const std::wstring kind = v[L"kind"].Str();
+    s.kind = kind == L"lower" ? rig::BrushKind::Lower : kind == L"smooth" ? rig::BrushKind::Smooth : rig::BrushKind::Raise;
+    s.chain = v[L"chain"].Str();
+    s.radius = std::clamp(v[L"radius"].Num(0.05), 0.002, 0.5);
+    s.strength = std::clamp(v[L"strength"].Num(0.25), 0.0, 1.0);
+    for (const json::Value &p : v[L"points"].Items())
+        if (p.size() == 2 && s.dabs.size() < 2000) s.dabs.emplace_back(std::clamp(p[(size_t)0].Num(), -1.0, 2.0), std::clamp(p[(size_t)1].Num(), -1.0, 2.0));
+    for (const json::Value &c : v[L"locked"].Items()) s.locked.push_back(c.Str());
+    return s;
+}
 Point PointOf(const json::Value &v) {
     if (v.size() != 2 || !v[(size_t)0].IsNumber() || !v[(size_t)1].IsNumber()) return {std::nan(""), std::nan("")};
     return {std::clamp(v[(size_t)0].Num(), -0.95, 1.95), std::clamp(v[(size_t)1].Num(), -0.95, 1.95)};
@@ -633,14 +680,27 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     };
     if (!from.picture || !sd::Valid(*from.picture) || from.picture->format != sd::Format::Color) return refuse("project.refused.gone");
     if (from.rig) e.s = Of(*from.rig);
+    // Strokes of the weights' brush change no bone and no mesh.
+    if (from.rig && !edits.empty() && std::all_of(edits.begin(), edits.end(), [](const json::Value &v) { return v[L"do"].Str() == L"weigh"; })) {
+        auto made = std::make_shared<rig::Rig>(*from.rig);
+        for (const json::Value &v : edits) Paint(made.get(), StrokeOf(v));
+        Made out;
+        for (const rig::BoundBone &b : made->bones) out.bones.emplace_back(b.id, b.id);
+        for (const Chain &c : e.s.chains) out.chains.emplace_back(c.id, c.id);
+        out.rig = std::move(made);
+        return out;
+    }
     // The picture's shape may be another than that of the one the rig was made for.
     const double w = from.picture->width, h = from.picture->height;
     e.s.width = kSide * std::min(1.0, w / h);
     e.s.height = kSide * std::min(1.0, h / w);
     std::vector<std::pair<std::wstring, std::wstring>> first;  // each chain's first bone there was, and the chain
     for (const Chain &c : e.s.chains) first.emplace_back(c.was.front(), c.id);
+    bool anew = false;  // the weights as they are by themselves
     for (const json::Value &v : edits)
-        if (!e.One(v)) {
+        if (v[L"do"].Str() == L"unpaint") {
+            anew = true;
+        } else if (!e.One(v)) {
             Made m;
             m.why = e.out.why;
             return m;
@@ -677,6 +737,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
         for (const auto &[bone, chain] : first)
             if (bone == c.was.front()) out.chains.emplace_back(chain, c.id);
     }
+    // What was painted is found beside the rest: it takes as long as new weights do.
+    std::future<Painted> painted;
+    if (from.rig && !anew) painted = std::async(std::launch::async, [rig = from.rig] { return PaintedOf(*rig); });
     rig::MeshOptions options;
     if (from.margin > 0) options.margin = from.margin * from.picture->height;
     rig::Mesh mesh;
@@ -686,6 +749,7 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
         ALOG(L"project: no rig: %s", why.c_str());
         return refuse("project.refused.bones_outside");
     }
+    if (painted.valid()) Carry(painted.get(), out.chains, made.get());
     out.rig = std::move(made);
     return out;
 }

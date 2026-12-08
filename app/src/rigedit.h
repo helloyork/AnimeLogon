@@ -90,6 +90,10 @@ struct Made {
 //   remove {chains}                what hung from one hangs from what that hung from
 //   stiff {chain, on}              bends only at its joints, or all along
 //   parent {chain, on, bone}       hangs from another bone, or with an empty `on` from nothing
+//   unpaint {}                     the weights as they are made by themselves
+//   weigh {chain, kind, points, radius, strength, locked}   a stroke of the weights' brush (rigpaint.h), `kind`
+//                                  being raise, lower or smooth; only together with others of it
+// What was painted stays through all the others, where there still is something.
 // From any thread.
 Made Make(const From &from, const std::vector<json::Value> &edits);
 

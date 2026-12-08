@@ -1,0 +1,409 @@
+// The bones of a project's layer as the person draws and changes them (app/src/rigedit.h), the weights they
+// paint over those made by themselves (rigpaint.h), and all of it in a project: undone, saved, opened, built.
+#include "check.h"
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+#include "animelogon/rig.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/scenehost.h"
+#include "animelogon/text.h"
+#include "project_box.h"
+#include "rigedit.h"
+#include "rigpaint.h"
+using namespace animelogon;
+namespace edit = app::rigedit;
+namespace sd = animelogon::scenedraft;
+namespace sg = animelogon::scenegraph;
+namespace {
+
+// Someone from the front: a head and a body, and on each side a lock of hair that hangs free from the head on.
+constexpr int kWidth = 300, kHeight = 400;
+bool Inside(double x, double y) {
+    const auto box = [&](double l, double t, double r, double b) { return x >= l && x < r && y >= t && y < b; };
+    return box(100, 20, 200, 130) || box(90, 130, 210, 390) || box(40, 40, 100, 60) || box(40, 40, 76, 330) || box(200, 40, 260, 60) || box(224, 40, 260, 330);
+}
+sd::PixelsRef Figure() {
+    static const sd::PixelsRef picture = [] {
+        auto p = std::make_shared<sd::Pixels>();
+        p->format = sd::Format::Color;
+        p->width = kWidth, p->height = kHeight;
+        p->bytes.resize((size_t)kWidth * kHeight * 4);
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                if (Inside(x, y)) {
+                    uint8_t *to = &p->bytes[((size_t)y * kWidth + x) * 4];
+                    to[0] = (uint8_t)x, to[1] = (uint8_t)y, to[2] = 90, to[3] = 255;
+                }
+        return p;
+    }();
+    return picture;
+}
+
+std::vector<json::Value> Edits(const std::wstring &text) {
+    json::Value v;
+    CHECK(json::Parse(L"[" + text + L"]", &v));
+    return v.Items();
+}
+std::wstring Line(double x0, double y0, double x1, double y1) {
+    std::wstring s = L"[";
+    for (int i = 0; i <= 8; ++i) s += Format(L"%s[%.5f,%.5f]", i ? L"," : L"", (x0 + (x1 - x0) * i / 8) / kWidth, (y0 + (y1 - y0) * i / 8) / kHeight);
+    return s + L"]";
+}
+// The lock on the left, and the one on the right.
+std::wstring Lock(bool right, const std::wstring &more = L"") {
+    const double x = right ? 242 : 58;
+    return LR"({"do":"draw","points":)" + Line(x, 60, x, 320) + more + L"}";
+}
+
+struct Try {
+    edit::From from{nullptr, Figure(), nullptr, 0};
+    edit::Made made;
+    bool operator()(const std::wstring &text) {
+        made = edit::Make(from, Edits(text));
+        if (!made.why.empty()) return false;
+        // As a project keeps it.
+        std::shared_ptr<rig::Rig> kept;
+        if (made.rig) {
+            const std::vector<uint8_t> bytes = rig::Write(*made.rig);
+            kept = std::make_shared<rig::Rig>();
+            std::wstring why;
+            if (!rig::Read(bytes.data(), bytes.size(), kept.get(), &why)) {
+                std::printf("  not a rig: %ls\n", why.c_str());
+                return false;
+            }
+        }
+        from.rig = kept;
+        return true;
+    }
+    edit::Skeleton Now() const { return from.rig ? edit::Of(*from.rig) : edit::Skeleton{}; }
+    std::wstring Ids() const {
+        std::wstring s;
+        for (const edit::Chain &c : Now().chains) s += (s.empty() ? L"" : L" ") + c.id + L":" + std::to_wstring(c.bones());
+        return s;
+    }
+    edit::Chain Chain(const std::wstring &id) const {
+        edit::Skeleton s = Now();
+        const edit::Chain *c = s.Find(id);
+        return c ? *c : edit::Chain{};
+    }
+};
+
+// How much of the place in the picture a chain has, at the vertex nearest to it.
+double Share(const rig::Rig &r, const std::wstring &chain, double x, double y) {
+    size_t best = 0;
+    double least = 1e300;
+    for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
+        const double off = std::hypot(r.mesh.vertices[v].x - x / kWidth * r.mesh.width, r.mesh.vertices[v].y - y / kHeight * r.mesh.height);
+        if (off < least) least = off, best = v;
+    }
+    double sum = 0;
+    for (int i = 0; i < rig::kWeights; ++i) {
+        const std::wstring &id = r.bones[r.bindings[best].bone[i]].id;
+        if (id.substr(0, id.rfind(L'-')) == chain) sum += (double)r.bindings[best].weight[i] / rig::kWholeWeight;
+    }
+    return sum;
+}
+bool SameWeights(const rig::Rig &a, const rig::Rig &b) {
+    return a.mesh.vertices.size() == b.mesh.vertices.size() &&
+           std::equal(a.bindings.begin(), a.bindings.end(), b.bindings.begin(), b.bindings.end(), [](const rig::Binding &x, const rig::Binding &y) { return x.bone == y.bone && x.weight == y.weight; });
+}
+bool WholeWeights(const rig::Rig &r) {
+    return std::all_of(r.bindings.begin(), r.bindings.end(), [&](const rig::Binding &b) {
+        int sum = 0;
+        for (int i = 0; i < rig::kWeights; ++i) {
+            if (b.bone[i] >= r.bones.size() || (i && b.weight[i] > b.weight[i - 1])) return false;
+            sum += b.weight[i];
+        }
+        return sum == rig::kWholeWeight;
+    });
+}
+
+}  // namespace
+
+TEST(RigEditALineBecomesAChainAndTheRestStays) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"sway":{"strength":6,"period":15,"swings":3})")));
+    const edit::Skeleton s = t.Now();
+    CHECK(s.chains.size() == 2 && s.chains[0].id == edit::kRest && s.chains[1].id == L"bone-1" && s.chains[1].on == edit::kRest);
+    CHECK(t.made.drawn == std::vector<std::wstring>{L"bone-1"} && t.made.sways.size() == 1 && t.made.sways[0].first == L"bone-1-1" && t.made.sways[0].second.size() == 3);
+    // Its parts follow from its length; its ends are where the line's were.
+    CHECK(s.chains[1].bones() >= 3 && s.chains[1].bones() <= 8);
+    CHECK(std::hypot(s.chains[1].joints.front().x - 58. / kWidth, s.chains[1].joints.front().y - 60. / kHeight) < 0.01);
+    CHECK(std::hypot(s.chains[1].joints.back().x - 58. / kWidth, s.chains[1].joints.back().y - 320. / kHeight) < 0.01);
+    // The rest is upright through the middle, and holds face, body and the lock nobody has drawn.
+    for (const edit::Point &p : s.chains[0].joints) CHECK(std::abs(p.x - s.chains[0].joints[0].x) < 0.1 && Inside(p.x * kWidth, p.y * kHeight) && std::abs(p.x - 0.5) < 0.17);
+    const rig::Rig &r = *t.from.rig;
+    CHECK(Share(r, L"bone-1", 58, 250) > 0.95 && Share(r, edit::kRest, 150, 80) > 0.95 && Share(r, edit::kRest, 150, 300) > 0.95);
+    // So many parts as the person says, and a second one beside the first.
+    CHECK(t(Lock(true, LR"(,"parts":5)")) && t.Chain(L"bone-2").bones() == 5 && Share(*t.from.rig, L"bone-2", 242, 250) > 0.95);
+    // Begun at the last joint of one it goes on with it, begun at another joint it hangs from it.
+    const int had = t.Chain(L"bone-1").bones();
+    CHECK(t(LR"({"do":"draw","points":)" + Line(58, 320, 100, 350) + Format(LR"(,"parts":2,"from":{"chain":"bone-1","at":%d}})", had)));
+    CHECK(t.Chain(L"bone-1").bones() == had + 2 && t.Now().chains.size() == 3);
+    CHECK(t(LR"({"do":"draw","points":)" + Line(242, 160, 280, 200) + LR"(,"parts":1,"from":{"chain":"bone-2","at":2}})"));
+    CHECK(t.Now().chains.size() == 4 && t.Chain(t.made.drawn.at(0)).on == L"bone-2");
+    // Not a line, and nothing that is there.
+    CHECK(!t(LR"({"do":"draw","points":[[0.2,0.2]]})") && !t.made.why.empty() && !t.made.rig);
+    CHECK(!t(LR"({"do":"joint","chain":"bone-9","at":0,"to":[0.2,0.2]})") && !t(LR"({"do":"nothing","chain":"bone-1"})"));
+}
+
+TEST(RigEditChangesOfAChain) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
+    CHECK(t.Ids().find(L"bone-1:4 bone-2:4") != std::wstring::npos);
+    const auto kept = [&](const wchar_t *was, const wchar_t *is) {
+        return std::count(t.made.bones.begin(), t.made.bones.end(), std::make_pair(std::wstring(was), std::wstring(is))) == 1;
+    };
+    // A joint moved: only that one, and what each bone was.
+    const edit::Chain before = t.Chain(L"bone-1");
+    CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.22,0.5]})"));
+    const edit::Chain after = t.Chain(L"bone-1");
+    CHECK(std::abs(after.joints[2].x - 0.22) < 1e-3 && std::abs(after.joints[1].x - before.joints[1].x) < 1e-3 && std::abs(after.joints[3].y - before.joints[3].y) < 1e-3);
+    CHECK(kept(L"bone-1-1", L"bone-1-1") && kept(L"bone-1-4", L"bone-1-4"));
+    // One more, one less: what moves the chain is its first bone's and stays so.
+    CHECK(t(LR"({"do":"split","chain":"bone-1","at":1})") && t.Chain(L"bone-1").bones() == 5 && kept(L"bone-1-2", L"bone-1-2") && kept(L"bone-1-3", L"bone-1-4"));
+    CHECK(t(LR"({"do":"join","chain":"bone-1","at":2})") && t.Chain(L"bone-1").bones() == 4 && kept(L"bone-1-4", L"bone-1-3"));
+    CHECK(t(LR"({"do":"join","chain":"bone-1","at":0})") && t.Chain(L"bone-1").bones() == 3 && kept(L"bone-1-1", L"bone-1-1"));
+    CHECK(t(LR"({"do":"parts","chain":"bone-1","parts":6})") && t.Chain(L"bone-1").bones() == 6 && !t(LR"({"do":"parts","chain":"bone-1","parts":13})"));
+    CHECK(t(LR"({"do":"stiff","chain":"bone-1","on":true})") && t.Chain(L"bone-1").stiff && !t.Chain(L"bone-2").stiff);
+    // Another parent, none, and no circle.
+    CHECK(t(LR"({"do":"parent","chain":"bone-2","on":"bone-1","bone":1})") && t.Chain(L"bone-2").on == L"bone-1" && t.Chain(L"bone-2").bone == 1);
+    CHECK(!t(LR"({"do":"parent","chain":"bone-1","on":"bone-2","bone":0})") && !t(LR"({"do":"parent","chain":"bone-1","on":"bone-1","bone":0})"));
+    CHECK(t(LR"({"do":"parent","chain":"bone-2","on":""})") && t.Chain(L"bone-2").on.empty());
+    CHECK(t(LR"({"do":"joint","chain":"bone-2","at":1,"to":[0.8,0.3]})") && t.Chain(L"bone-2").on.empty());
+    // The rest, once changed, is the person's, and drawing more does not lay it anew.
+    const std::wstring rest = edit::kRest;
+    CHECK(t(LR"({"do":"joint","chain":"rest","at":0,"to":[0.45,0.1]})") && t.Chain(rest).joints.empty() && !t.Chain(edit::kTorso).joints.empty());
+    CHECK(kept(L"rest-1", L"torso-1") && std::count(t.made.chains.begin(), t.made.chains.end(), std::make_pair(rest, std::wstring(edit::kTorso))) == 1);
+    CHECK(t(LR"({"do":"draw","points":)" + Line(150, 120, 150, 30) + L"}") && std::abs(t.Chain(edit::kTorso).joints[0].x - 0.45) < 1e-3);
+    // What hung from one that is removed hangs from what that hung from; without any there is no rig.
+    CHECK(t(LR"({"do":"parent","chain":"bone-2","on":"bone-1","bone":1})") && t(LR"({"do":"remove","chains":["bone-1"]})") && t.Chain(L"bone-2").on == edit::kTorso);
+    CHECK(!kept(L"bone-1-1", L"bone-1-1") && t(LR"({"do":"remove","chains":["bone-2","bone-3","torso"]})") && !t.made.rig && t.made.bones.empty());
+}
+
+TEST(RigEditSaysHowFarAMeshReaches) {
+    const auto margin = [](const std::string &effects) {
+        sg::Document d;
+        CHECK(sg::Parse("<scene format=\"2\" name=\"t\" width=\"300\" height=\"400\"><assets><image id=\"a\" file=\"a.png\"/></assets><layer id=\"l\" source=\"a\">" + effects + "</layer></scene>", sg::Mode::Package, &d, nullptr));
+        return edit::MarginOf(d, d.nodes[0]);
+    };
+    const double some = margin("<effect id=\"b\" type=\"bend\" strength=\"0.3\"/>"), more = margin("<effect id=\"b\" type=\"bend\" strength=\"0.8\"/>");
+    CHECK(margin("") == 0 && some > 0.03 && more > some && margin("<effect id=\"b\" type=\"bend\" strength=\"0.31\"/>") == some);
+    CHECK(margin("<effect id=\"b\" type=\"bend\" strength=\"0.8\" hidden=\"true\"/>") == 0 && margin("<effect id=\"g\" type=\"glow\"/><effect id=\"b\" type=\"bend\" strength=\"0.8\"/>") == 0);
+}
+
+TEST(RigPaintIsFoundAgainAndCarriedOver) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
+    // Nobody has painted: nothing is found, in a rig that was written and read too.
+    CHECK(edit::PaintedOf(*t.from.rig).more.empty());
+    const rig::Rig plain = *t.from.rig;
+    const std::wstring stroke = LR"("points":[[0.5,0.2],[0.5,0.22],[0.5,0.24],[0.5,0.26]],"radius":0.1,"strength":0.6)";
+    const auto weigh = [&](const wchar_t *kind, const wchar_t *chain, const std::wstring &more = L"") {
+        return t(Format(LR"({"do":"weigh","kind":"%s","chain":"%s",)", kind, chain) + stroke + more + L"}") && WholeWeights(*t.from.rig);
+    };
+    // Raised where the brush went, and only there. The mesh is the one it was.
+    CHECK(Share(plain, L"bone-1", 150, 92) < 0.05 && weigh(L"raise", L"bone-1"));
+    CHECK(Share(*t.from.rig, L"bone-1", 150, 92) > 0.9 && Share(*t.from.rig, L"bone-1", 150, 300) < 0.05 && t.from.rig->mesh.vertices.size() == plain.mesh.vertices.size());
+    CHECK(std::abs(Share(*t.from.rig, L"bone-2", 242, 250) - Share(plain, L"bone-2", 242, 250)) < 1e-3);
+    // A chain that is locked keeps what it has, whoever is painted.
+    CHECK(weigh(L"raise", L"bone-2", LR"(,"locked":["bone-1"])") && Share(*t.from.rig, L"bone-1", 150, 92) > 0.9);
+    CHECK(weigh(L"lower", L"bone-1", LR"(,"locked":["bone-1"])") && Share(*t.from.rig, L"bone-1", 150, 92) > 0.9);
+    // Through all that is done elsewhere it stays, also where there is another mesh and the chain has another number of bones.
+    const auto there = [&] { return Share(*t.from.rig, L"bone-1", 150, 92); };
+    CHECK(t(LR"({"do":"joint","chain":"bone-2","at":3,"to":[0.8,0.66]})") && WholeWeights(*t.from.rig) && there() > 0.85);
+    CHECK(t(LR"({"do":"split","chain":"bone-1","at":2})") && there() > 0.85 && t(LR"({"do":"stiff","chain":"bone-2","on":true})") && there() > 0.8);
+    // Over and over it neither grows nor fades.
+    for (int i = 0; i < 12; ++i) CHECK(t(Format(LR"({"do":"joint","chain":"bone-2","at":3,"to":[0.8,%.3f]})", i % 2 ? 0.66 : 0.68)));
+    CHECK(there() > 0.75 && Share(*t.from.rig, L"bone-1", 150, 300) < 0.05);
+    // Lowered, the chain it hangs from has it; smoothed, a step is less of one.
+    CHECK(weigh(L"lower", L"bone-1") && weigh(L"lower", L"bone-1") && there() < 0.2 && Share(*t.from.rig, edit::kRest, 150, 92) > 0.7);
+    // With the chain goes what was painted for it, and by itself is as it would have been.
+    CHECK(weigh(L"raise", L"bone-1") && t(LR"({"do":"unpaint"})") && edit::PaintedOf(*t.from.rig).more.empty() && there() < 0.05);
+    CHECK(weigh(L"raise", L"bone-1") && t(LR"({"do":"remove","chains":["bone-1"]})") && WholeWeights(*t.from.rig));
+    // What is no stroke changes nothing.
+    const rig::Rig last = *t.from.rig;
+    CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-9","points":[[0.5,0.2]]})") && SameWeights(last, *t.from.rig));
+    CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-2","points":[]})") && SameWeights(last, *t.from.rig));
+    CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-2","points":[[-5,9],[1e99,0]],"radius":1e9,"strength":1e9})") && WholeWeights(*t.from.rig));
+}
+
+// Bones drawn, changed, painted, moved and removed in any order in a project: after each, the document, the rig and
+// the names agree; each is undone and done again to the same; saved, opened and built the layer is bent the same.
+TEST(ProjectStandsAnyEditsOfBones) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.projects.Picture(page.library, *Figure(), {L"", -1}, L"", &page.made, &page.why) && page.projects.Save());
+    const std::wstring layer = L"layer-2";
+    const auto scene = [&]() -> const sd::State & { return page.projects.now().animation->scene; };
+    const auto find = [&](const sg::Document &d) -> const sg::Node * {
+        for (const sg::Node &n : d.nodes)
+            if (n.id == layer) return &n;
+        return nullptr;
+    };
+    const auto rigOf = [&]() -> std::shared_ptr<const rig::Rig> {
+        sg::Document d;
+        if (!sg::Parse(scene().document, sg::Mode::Package, &d, nullptr) || !find(d)) return nullptr;
+        const std::wstring *id = find(d)->Find(L"rig");
+        const sd::PixelsRef file = id ? page.projects.folder()->Get(scene().pixels.at(*id)) : nullptr;
+        auto r = std::make_shared<rig::Rig>();
+        return file && rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr) ? r : nullptr;
+    };
+    const auto bones = [&](const std::wstring &text, int gesture) {
+        const edit::From from{rigOf(), Figure(), nullptr, 0};
+        const edit::Made made = edit::Make(from, Edits(text));
+        page.why = made.why;
+        std::wstring file;
+        page.projects.Gesture(gesture);
+        return made.why.empty() && page.projects.Bend(page.library, layer, made, false, &file, &page.made, &page.why);
+    };
+    // What says a bone or a chain in the document says one the rig has.
+    const auto agree = [&] {
+        sg::Document d;
+        if (!sg::Parse(scene().document, sg::Mode::Package, &d, nullptr) || sg::Write(d) != scene().document || !find(d)) return false;
+        const sg::Node &n = *find(d);
+        const std::shared_ptr<const rig::Rig> r = rigOf();
+        size_t rigs = 0;
+        for (const auto &[id, name] : scene().pixels) rigs += id.compare(0, 4, L"rig-") == 0;
+        if (!r) return n.bones.empty() && !n.Find(L"rig") && !rigs;
+        if (rigs != 1 || !WholeWeights(*r)) return false;
+        std::set<std::wstring> ids, chains;
+        for (const rig::BoundBone &b : r->bones) ids.insert(b.id), chains.insert(b.id.substr(0, b.id.rfind(L'-')));
+        for (const sg::Bone &b : n.bones)
+            if (!ids.count(b.id)) return false;
+        const std::wstring asset = *n.Find(L"rig") + L"/";
+        for (const auto &[id, name] : page.projects.now().animation->names)
+            if (id.compare(0, asset.size(), asset) == 0 && !chains.count(id.substr(asset.size()))) return false;
+        return true;
+    };
+
+    std::mt19937 random(20261208);
+    const auto below = [&](int n) { return (int)(random() % (unsigned)n); };
+    const std::string start = page.Now();
+    std::vector<std::string> steps;
+    int refused = 0, painted = 0;
+    constexpr int kEdits = 300;
+    for (int tries = 0; (int)steps.size() < kEdits && tries < 3000; ++tries) {
+        const std::shared_ptr<const rig::Rig> r = rigOf();
+        const edit::Skeleton s = r ? edit::Of(*r) : edit::Skeleton{};
+        const edit::Chain *c = s.chains.empty() ? nullptr : &s.chains[below((int)s.chains.size())], *other = c ? &s.chains[below((int)s.chains.size())] : nullptr;
+        const std::string was = page.Now();
+        std::wstring e;
+        bool scenes = false;
+        const auto chain = [&](const wchar_t *what, const std::wstring &more) { return Format(LR"({"do":"%s","chain":"%s")", what, c->id.c_str()) + more + L"}"; };
+        const auto spot = [&] { return Format(L"[%.4f,%.4f]", below(1000) / 1000.0, below(1000) / 1000.0); };
+        const int kind = c ? below(19) : 0;
+        if (kind < 3) {
+            const double x = 20 + below(260), y = 20 + below(300);
+            e = LR"({"do":"draw","points":)" + Line(x, y, x + below(81) - 40, y + 20 + below(120)) + Format(LR"(,"parts":%d,"stiff":%s,"sway":{"strength":%d})", below(5), below(4) ? L"false" : L"true", 1 + below(20)) +
+                (below(3) ? std::wstring() : Format(LR"(,"from":{"chain":"%s","at":%d})", c ? c->id.c_str() : L"none", c ? below(c->bones() + 1) : 0)) + L"}";
+        } else if (kind < 7) {
+            // As a hand does it: not far.
+            const int at = below(c->bones() + 1);
+            e = chain(L"joint", Format(LR"(,"at":%d,"to":[%.4f,%.4f])", at, c->joints[at].x + (below(101) - 50) / 1000.0, c->joints[at].y + (below(101) - 50) / 1000.0));
+        } else if (kind == 7) e = chain(L"split", Format(LR"(,"at":%d)", below(c->bones())));
+        else if (kind == 8) e = chain(L"join", Format(LR"(,"at":%d)", below(c->bones() + 1)));
+        else if (kind == 9) e = chain(L"parts", Format(LR"(,"parts":%d)", 1 + below(8)));
+        else if (kind == 10) e = chain(L"stiff", below(2) ? LR"(,"on":true)" : LR"(,"on":false)");
+        else if (kind == 11) e = chain(L"parent", Format(LR"(,"on":"%s","bone":%d)", below(4) ? other->id.c_str() : L"", below(4)));
+        else if (kind == 12) e = L"{\"do\":\"remove\",\"chains\":[\"" + c->id + L"\"]}";
+        else if (kind < 16) e = chain(L"weigh", Format(LR"(,"kind":"%s","points":[%s,%s],"radius":0.08,"strength":0.7,"locked":[%s])", below(3) ? L"raise" : below(2) ? L"lower" : L"smooth", spot().c_str(), spot().c_str(),
+                                                       below(3) ? L"" : (L"\"" + other->id + L"\"").c_str())), ++painted;
+        else {
+            scenes = true;
+            const std::wstring bone = layer + L"/" + c->id + L"-1";
+            if (kind == 16) e = Format(LR"({"do":"boneSet","id":"%s","values":{"sway.strength":%d,"sway.period":%d}})", bone.c_str(), below(30), 3 + below(9));
+            else if (kind == 17) e = below(3) ? Format(LR"({"do":"motionAdd","id":"%s","motion":{"kind":"wave","property":"rotation","amplitude":%d,"period":4}})", bone.c_str(), 1 + below(5))
+                                              : Format(LR"({"do":"boneSet","id":"%s","values":{"sway":null}})", bone.c_str());
+            else {
+                sg::Document d;
+                CHECK(sg::Parse(scene().document, sg::Mode::Package, &d, nullptr));
+                e = Format(LR"({"do":"rename","id":"%s/%s","name":"n%d"})", find(d)->Find(L"rig")->c_str(), c->id.c_str(), below(100));
+            }
+        }
+        page.why.clear();
+        const bool ok = scenes ? page.Edit(e, tries + 1) : bones(e, tries + 1);
+        if (!ok) {
+            ++refused;
+            if (page.Now() != was || page.why.empty() || page.why.find(L"project.") != std::wstring::npos) {
+                std::printf("  refused, but: %ls (%ls)\n", e.c_str(), page.why.c_str());
+                CHECK(false);
+                return;
+            }
+            continue;
+        }
+        if (!agree()) {
+            std::printf("  does not agree after %ls\n%s\n", e.c_str(), scene().document.c_str());
+            CHECK(false);
+            return;
+        }
+        if (page.Now() == was) continue;
+        steps.push_back(was);
+        // Back and forth in between too.
+        if (below(8) == 0) {
+            const std::string now = page.Now();
+            CHECK(page.projects.Undo(page.library) && page.Now() == was && agree() && page.projects.Redo(page.library) && page.Now() == now);
+        }
+    }
+    CHECK((int)steps.size() == kEdits && painted > 20 && rigOf());
+    const std::string last = page.Now();
+    // As many as the project remembers.
+    size_t back = 0;
+    while (page.projects.CanUndo() && back < steps.size()) {
+        ++back;
+        CHECK(page.projects.Undo(page.library) && page.Now() == steps[steps.size() - back] && agree());
+    }
+    CHECK(back >= 200 && (back < steps.size() || page.Now() == start));
+    for (size_t i = 0; i < back; ++i) CHECK(page.projects.Redo(page.library));
+    CHECK(page.Now() == last && agree());
+    std::printf("  %zu edits, %d refused, %zu bones in the end\n", steps.size(), refused, rigOf() ? rigOf()->bones.size() : 0);
+
+    // Where each vertex of the layer is at a moment.
+    const auto places = [](const sg::Document &d, const rig::Rig &r, double time) {
+        std::vector<rig::Place> out(r.mesh.vertices.size());
+        sg::Inputs in;
+        in.time = time;
+        const sg::Frame f = sg::Evaluate(d, {}, in);
+        for (const sg::Placed &p : f.nodes)
+            if (!p.rig.empty()) rig::Deform(r, rig::Solve(r, sg::PoseOf(p, r, time)), out.data());
+        return out;
+    };
+    sg::Document here;
+    CHECK(sg::Parse(scene().document, sg::Mode::Package, &here, nullptr));
+    const std::shared_ptr<const rig::Rig> bent = rigOf();
+    const std::wstring dir = page.projects.folder()->dir();
+    CHECK(page.projects.Save());
+    page.Close();
+    CHECK(page.Open(dir) && page.Now() == last && agree() && rigOf() && SameWeights(*rigOf(), *bent));
+
+    Microsoft::WRL::ComPtr<ID3D11Device> card;
+    if (!scene::Device(&card, nullptr)) {
+        std::printf("  not built: no adapter for the sandboxed importer\n");
+        return;
+    }
+    std::wstring theme;
+    sg::Document built;
+    theme::Theme t;
+    CHECK(page.Build(&theme) == app::projectbuild::Outcome::Done && page.library.LoadScene(theme, &built) && LoadTheme(theme, &t, nullptr));
+    const sg::Node *n = find(built);
+    const sg::Asset *asset = n && n->Find(L"rig") ? built.FindAsset(*n->Find(L"rig")) : nullptr;
+    if (!asset) { CHECK(false); return; }
+    std::wstring path = WallpaperDir(t.wallpaper) + L"\\" + asset->files[0];
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    std::vector<uint8_t> bytes;
+    rig::Rig r;
+    CHECK(secure::ReadFileBytes(path, &bytes, 1 << 28) && rig::Read(bytes.data(), bytes.size(), &r, nullptr) && SameWeights(r, *bent));
+    for (const double time : {0.0, 3.7, 11.2}) {
+        const auto a = places(here, *bent, time), b = places(built, r, time);
+        double most = 0;
+        for (size_t v = 0; v < a.size() && v < b.size(); ++v) most = std::max(most, (double)std::hypot(a[v].x - b[v].x, a[v].y - b[v].y));
+        CHECK(a.size() == b.size() && most < 1e-5);
+    }
+}

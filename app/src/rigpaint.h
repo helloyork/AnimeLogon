@@ -1,0 +1,36 @@
+// Weights painted by the person over those that are made by themselves (rigedit.h). What a person paints is
+// how much a place follows a whole chain; which bones of the chain that is stays what their places along it
+// give. A rig's file says nothing of what was painted, and need not: it is what differs from the weights the same
+// bones and mesh get by themselves. So it is found again, and carried over to the mesh a later edit makes.
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "animelogon/rig.h"
+
+namespace app::rigedit {
+
+struct Stroke {
+    animelogon::rig::BrushKind kind = animelogon::rig::BrushKind::Raise;
+    std::wstring chain;
+    std::vector<std::pair<double, double>> dabs;  // in the layer's box, as far apart as the page wants them
+    double radius = 0.05;                         // as a part of the box's longer side
+    double strength = 0.25;                       // of one dab at its middle; nothing at its rim
+    std::vector<std::wstring> locked;             // chains that keep what they have
+};
+// As rig::Brush, for a chain. What nothing else holds goes to the chain it hangs from. Returns how many vertices changed.
+size_t Paint(animelogon::rig::Rig *rig, const Stroke &stroke);
+
+// How much more of each vertex each chain has than by itself, less where others took it.
+struct Painted {
+    animelogon::rig::Mesh mesh;
+    std::vector<std::wstring> chains;
+    std::vector<float> more;  // the chains of the first vertex, then those of the next; empty when nothing was painted
+};
+Painted PaintedOf(const animelogon::rig::Rig &rig);
+// Puts it on a rig that was just bound, whose chains had the ids `chains` says (was, is).
+void Carry(const Painted &painted, const std::vector<std::pair<std::wstring, std::wstring>> &chains, animelogon::rig::Rig *rig);
+
+}  // namespace app::rigedit
