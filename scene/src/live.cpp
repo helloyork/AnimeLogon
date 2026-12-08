@@ -7,7 +7,7 @@
 #include "animelogon/text.h"
 #include "protocol.h"
 #include "readback.h"
-#include "updates.h"
+#include "liveupdates.h"
 using Microsoft::WRL::ComPtr;
 
 namespace animelogon::scene {

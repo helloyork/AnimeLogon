@@ -12,7 +12,7 @@ constexpr const wchar_t *kMediaStates[] = {L"none", L"playing", L"paused"};
 // turned into the library's first (kImportScene), or no scene at all but a component's Lottie
 // animation drawn into frames (kBakeLottie, lottiebake.h DrawLottieFiles), which needs no graphics
 // card and leaves the shared textures alone; or a scene being made (kLiveScene), whose input is no
-// files but the updates that make and change it while it is drawn (updates.h). A live scene has no
+// files but the updates that make and change it while it is drawn (liveupdates.h). A live scene has no
 // video, so it is given no video texture.
 constexpr uint32_t kImportScene = 1, kBakeLottie = 2, kLiveScene = 3;
 struct Command {
@@ -47,7 +47,7 @@ struct Status {
     uint64_t textureBytes = 0;
     uint32_t reducedLevels = 0;
     wchar_t error[512]{};
-    // A live scene's. How much of the updates has been read (updates.h), so that the parent may write
+    // A live scene's. How much of the updates has been read (liveupdates.h), so that the parent may write
     // there again; the newest update done with, shown or refused; and the one the frame in the shared
     // texture was drawn after, written while the frame is held.
     volatile LONG64 taken = 0;

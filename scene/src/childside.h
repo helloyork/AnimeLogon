@@ -6,7 +6,7 @@
 #include <string>
 #include "animelogon/scenehost.h"
 #include "protocol.h"
-#include "updates.h"
+#include "liveupdates.h"
 
 namespace animelogon::scene {
 
@@ -24,7 +24,7 @@ private:
 // when the parent was writing them each of the few times they were looked at.
 bool ReadInputs(const ipc::Command &command, Inputs *inputs);
 
-// Draws a live scene until it is told to stop: takes the updates as they come (updates.h), and draws
+// Draws a live scene until it is told to stop: takes the updates as they come (liveupdates.h), and draws
 // when one or the inputs changed something. A document it refuses leaves the picture as it was;
 // `fail` ends the process saying why when the updates themselves cannot be followed. Its return
 // value is the process's.

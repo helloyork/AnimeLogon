@@ -13,7 +13,7 @@
 #include "animelogon/text.h"
 #include "animelogon/texture.h"
 #include "renderer.h"
-#include "updates.h"
+#include "liveupdates.h"
 using namespace animelogon;
 using namespace animelogon::scene;
 using Microsoft::WRL::ComPtr;
