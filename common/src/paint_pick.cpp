@@ -597,7 +597,7 @@ std::vector<uint8_t> Found(const Guide &guide, const Picks &picks, const scenedr
         // Beside an area, what is clicked on may be small and would be taken for the large thing it lies on: it is also
         // looked for close to the click.
         if (beside)
-            for (const double part : {0.12, 0.045}) {
+            for (const double part : {0.25, 0.12, 0.045}) {
                 Picks close = picks;
                 const Click &click = picks.clicks.back();
                 const double r = part * std::max(guide.width(), guide.height());
@@ -626,12 +626,13 @@ std::vector<uint8_t> Found(const Guide &guide, const Picks &picks, const scenedr
             liked[i] = good[i] + 0.7f * close;
         }
         // Between the large and the small, which are never close, the better one; when in doubt the small one, which is
-        // the lesser mistake.
+        // the lesser mistake. Of an area made already, the more a click would take away the surer it has to be.
+        const auto taken = [&](size_t i) { return from ? (float)std::count(sides[i].begin(), sides[i].end(), (uint8_t)1) / (float)std::max<size_t>(1, all[0].cells.size()) : 0.0f; };
         size_t chosen = 0;
         for (size_t k = 0; k < all.size(); ++k) {
             const auto set = liked.begin() + (ptrdiff_t)(k * count);
             const size_t first = (size_t)(std::max_element(set, set + count) - liked.begin());
-            if (!k || good[first] + 0.1f > good[chosen]) chosen = first;
+            if (!k || good[first] + 0.1f > good[chosen] - 0.7f * (taken(chosen) - taken(first))) chosen = first;
         }
         const Said &said = all[chosen / count];
         best = std::move(sides[chosen]);
