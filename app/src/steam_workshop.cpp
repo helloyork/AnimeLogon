@@ -204,11 +204,17 @@ Folder Inspect(const std::wstring &dir) {
     if (reading == workshop_item::Reading::Newer) f.contents = Contents::Newer;
     if (reading != workshop_item::Reading::Ok) return f;
     const std::wstring package = dir + L"\\" + workshop_item::PackageName(f.item.kind);
+    constexpr DWORD kNotAFile = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE;
     WIN32_FILE_ATTRIBUTE_DATA data{};
+    // Steam takes none larger: one that is was not put there by Steam.
+    const std::wstring preview = dir + L"\\" + f.item.preview;
+    if (!f.item.preview.empty() && GetFileAttributesExW(preview.c_str(), GetFileExInfoStandard, &data) && !(data.dwFileAttributes & kNotAFile) &&
+        !data.nFileSizeHigh && data.nFileSizeLow <= 1024 * 1024)
+        f.preview = preview;
     f.contents = Contents::None;
     if (!GetFileAttributesExW(package.c_str(), GetFileExInfoStandard, &data)) return f;
     f.contents = Contents::NotPlain;
-    if (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) return f;
+    if (data.dwFileAttributes & kNotAFile) return f;
     f.contents = Contents::Ok;
     f.package = package;
     f.time = UnixTime(data.ftLastWriteTime);

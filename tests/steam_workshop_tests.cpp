@@ -246,6 +246,12 @@ TEST(WorkshopItemFolderHoldsADescriptionAndItsPackage) {
     sw::Folder f = sw::Inspect(item);
     CHECK(f.contents == sw::Contents::Ok && f.package == item + L"\\theme.altheme" && f.size == 10 && f.time == 1762000123);
     CHECK(f.item.title == L"Night");
+    // Its preview, by the name it gives, when there is such a file that Steam would have taken.
+    CHECK(f.preview.empty());
+    d.preview = L"preview.png";
+    CHECK(Write(item + L"\\workshop.json", wi::Write(d)) && sw::Inspect(item).preview.empty());
+    CHECK(Write(item + L"\\preview.png", std::string("png")) && sw::Inspect(item).preview == item + L"\\preview.png");
+    CHECK(Write(item + L"\\preview.png", std::string(1024 * 1024 + 1, 'x')) && sw::Inspect(item).preview.empty());
     // A component's package is another file.
     d.kind = wi::Kind::Component;
     CHECK(Write(item + L"\\workshop.json", wi::Write(d)));

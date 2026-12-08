@@ -164,15 +164,11 @@ function Form({ form: f, set, replace, wrong, error }: {
           <Segmented label={t('publish.cover')} value={f.preview} options={previews.map(v => ({ value: v, label: t(`publish.preview.${v}`) }))}
             onChange={v => (v === 'own' && !p.picture ? pickPreview() : set({ preview: v as Preview }))} />
           {f.preview === 'own' && <button type="button" className="link" onClick={pickPreview}>{t('publish.preview.change')}</button>}
-          <p className="t-cap">{t('publish.preview.detail')}</p>
         </div>
         {p.pictures > 0 && (
-          <div className="pub-pictures">
-            <div className="pub-switch">
-              <label id={id + 'pictures'} htmlFor={id + 'picturesOn'}>{t('publish.pictures')}</label>
-              <Switch id={id + 'picturesOn'} labelledBy={id + 'pictures'} checked={f.pictures} onChange={pictures => set({ pictures })} />
-            </div>
-            <p className="t-cap">{tn('publish.pictures.detail', p.pictures)}</p>
+          <div className="pub-switch">
+            <label id={id + 'pictures'} htmlFor={id + 'picturesOn'}>{tn('publish.pictures', p.pictures)}</label>
+            <Switch id={id + 'picturesOn'} labelledBy={id + 'pictures'} checked={f.pictures} onChange={pictures => set({ pictures })} />
           </div>
         )}
       </div>
@@ -222,7 +218,7 @@ function Form({ form: f, set, replace, wrong, error }: {
                 options={[choose, ...options(VIOLENCE, 'violence')]} />
             </Field>
           </div>
-          <p className="t-cap" aria-live="polite">{rating ? t('publish.rating', { rating: tagLabel(rating) }) : t('publish.rating.unknown')}</p>
+          {rating && <p className="t-cap" aria-live="polite">{t('publish.rating', { rating: tagLabel(rating) })}</p>}
         </div>}
         {!details && <div className={cx('pub-rights', wrong.rights && 'pub-wrong')}>
           <Checkbox checked={f.rights} onChange={(_, data) => set({ rights: data.checked === true })} label={t('publish.rights')} />

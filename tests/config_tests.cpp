@@ -1681,6 +1681,68 @@ TEST(ImportFormat2Component) {
     secure::RemoveTree(scratch);
 }
 
+TEST(AnUpdatedComponentKeepsItsData) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src);
+    auto version = [&](const char *name) {
+        WriteAll(src + L"\\component.alc", std::string("<meta format=\"2\" name=\"") + name + "\"/>\n<div><span>1</span></div>\n");
+        const std::wstring dir = ImportDir(scratch);
+        CHECK(staging::Component(src + L"\\component.alc", dir).ok);
+        return dir;
+    };
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    auto says = [&](const char *name) { return Text(ReadAll(installed + L"\\component.alc")).find(name) != std::string::npos; };
+    auto whole = [&] {
+        for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data", L"pictures\\00000000000000aa.bmp"})
+            if (Text(ReadAll(installed + L"\\" + name)) != ToUtf8(name)) return false;
+        return !Exists(installed + L".new") && !Exists(installed + L".old");
+    };
+    // Only what is installed is updated.
+    CHECK(store::UpdateComponent(t, kIdA, version("One")) == commit::kFailed && !Exists(installed));
+    CHECK(store::UpdateComponent(t, L"clock", version("One")) == commit::kBadArgs);
+    CHECK(store::CommitComponent(t, kIdA, version("One")) == commit::kOk);
+    // Without data there is nothing to carry.
+    CHECK(store::UpdateComponent(t, kIdA, version("Two")) == commit::kOk && says("Two") && !Exists(installed + L"\\store.data"));
+    CreateDirectoryW((installed + L"\\pictures").c_str(), nullptr);
+    for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data", L"pictures\\00000000000000aa.bmp"})
+        WriteAll(installed + L"\\" + name, ToUtf8(name));
+    WriteAll(installed + L"\\stale.txt", std::string("x"));
+    CHECK(store::UpdateComponent(t, kIdA, version("Three")) == commit::kOk && says("Three") && whole());
+    CHECK(!Exists(installed + L"\\stale.txt"));  // the rest is the old version's
+    // One that cannot be written leaves what was there.
+    t.FailWritesOf(L"component.alc");
+    CHECK(store::UpdateComponent(t, kIdA, version("Four")) == commit::kFailed && says("Three") && whole());
+    t.FailWritesOf(nullptr);
+    // Nor does one whose installed version is in use for longer than it waits.
+    {
+        const HANDLE held = CreateFileW((installed + L"\\component.alc").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(held != INVALID_HANDLE_VALUE);
+        CHECK(store::UpdateComponent(t, kIdA, version("Four")) == commit::kFailed);
+        CloseHandle(held);
+        CHECK(says("Three") && whole());
+    }
+    // Cut short with the old version's files moved out: its data never left, and another update repairs it.
+    CHECK(CreateDirectoryW((installed + L".old").c_str(), nullptr) && MoveFileW((installed + L"\\component.alc").c_str(), (installed + L".old\\component.alc").c_str()));
+    CHECK(store::UpdateComponent(t, kIdA, version("Five")) == commit::kOk && says("Five") && whole());
+    // The data's files are never opened, moved or written: only the service may.
+    {
+        std::vector<HANDLE> held;
+        for (const wchar_t *name : {L"store.data", L"private.data", L"secret.data", L"keep.data"})
+            held.push_back(CreateFileW((installed + L"\\" + name).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr));
+        CHECK(std::none_of(held.begin(), held.end(), [](HANDLE h) { return h == INVALID_HANDLE_VALUE; }));
+        CHECK(store::UpdateComponent(t, kIdA, version("Held")) == commit::kOk && says("Held"));
+        for (HANDLE h : held) CloseHandle(h);
+        CHECK(whole());
+    }
+    // As the window asks for it.
+    std::vector<commit::Command> commands;
+    CHECK(commit::Parse({L"--update-component", kIdA, version("Six")}, &commands) == commit::kOk && commands.size() == 1);
+    CHECK(commit::Execute(commands[0], t) == commit::kOk && says("Six") && whole());
+    secure::RemoveTree(scratch);
+}
+
 TEST(ImportFormat2ComponentCarriesTheFilesItImports) {
     const std::wstring scratch = ScratchDir();
     PlainTarget t(scratch + L"\\data");

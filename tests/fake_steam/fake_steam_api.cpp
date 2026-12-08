@@ -41,6 +41,8 @@ struct Item {
     float score = 0;
     uint64_t subscriptions = 0, favorites = 0, fileSize = 0, trend = 0, sizeOnDisk = 0;
     int32_t visibility = 0;
+    bool favorite = false;
+    int vote = 0;  // this account's: 1 up, -1 down
     bool subscribed = false, installed = false, needsUpdate = false;
     std::wstring folder;
     uint32_t installedAt = 0;
@@ -53,6 +55,7 @@ constexpr uint64_t kAccount = 76561198000000000ull;
 
 struct Query {
     bool details = false;
+    bool favorited = false;
     bool published = false;  // the items of `account`, rather than everyone's
     uint32_t account = 0;
     int32_t ranking = 0;
@@ -197,6 +200,8 @@ void Load() {
         item.timeUpdated = (uint32_t)j[L"timeUpdated"].Num(item.timeCreated);
         item.visibility = (int32_t)j[L"visibility"].Num();
         item.subscribed = j[L"subscribed"].Bool();
+        item.favorite = j[L"favorite"].Bool();
+        item.vote = (int)j[L"vote"].Num();
         item.installed = j[L"installed"].Bool();
         item.needsUpdate = j[L"needsUpdate"].Bool();
         item.sizeOnDisk = (uint64_t)j[L"sizeOnDisk"].Num((double)item.fileSize);
@@ -270,7 +275,10 @@ std::vector<int> Matching(const Query &q) {
     for (int i = 0; i < (int)items.size(); ++i) {
         const Item &item = items[i];
         // Others' items are found only when they are public, as on Steam.
-        if (q.published ? (uint32_t)item.owner != q.account : item.visibility != steam::kVisibilityPublic) continue;
+        if (q.published && (uint32_t)item.owner != q.account) continue;
+        if (q.favorited && !item.favorite) continue;
+        // Nobody but its owner sees a hidden item.
+        if (item.visibility != steam::kVisibilityPublic && !(q.published && q.account == (uint32_t)kAccount)) continue;
         if (!q.text.empty()) {
             std::string all = Lower(item.title + "\n" + item.description);
             for (const std::string &t : item.tags) all += "\n" + Lower(t);
@@ -505,9 +513,11 @@ FAKE_EXPORT steam::QueryHandle SteamAPI_ISteamUGC_CreateQueryAllUGCRequestCursor
 
 FAKE_EXPORT steam::QueryHandle SteamAPI_ISteamUGC_CreateQueryUserUGCRequest(steam::UGC *, uint32_t account, int32_t list, int32_t,
                                                                             int32_t order, steam::AppId, steam::AppId, uint32_t page) {
-    if (list != steam::kUserListPublished || order != steam::kUserSortLastUpdated) return steam::kInvalidQuery;
+    const bool favorites = list == steam::kUserListFavorited;
+    if (favorites ? order != steam::kUserSortAdded : list != steam::kUserListPublished || order != steam::kUserSortLastUpdated) return steam::kInvalidQuery;
     Query q;
-    q.published = true;
+    q.published = !favorites;
+    q.favorited = favorites;
     q.account = account;
     q.page = page;
     F().queries[F().nextQuery] = q;
@@ -706,6 +716,45 @@ FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_UnsubscribeItem(steam::UGC *, stea
     }
     return Call(steam::kCallUnsubscribeResult, r);
 }
+
+FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_SetUserItemVote(steam::UGC *, steam::PublishedFileId id, bool up) {
+    Log("vote " + std::to_string(id) + (up ? " up" : " down"));
+    Item *item = Find(id);
+    steam::SetVoteResult r{id, steam::kResultOk, up};
+    if (const int32_t failure = Failure("vote"))
+        r.result = failure;
+    else if (!item)
+        r.result = steam::kResultFileNotFound;
+    else {
+        item->votesUp += (up ? 1 : 0) - (item->vote == 1 ? 1 : 0);
+        item->votesDown += (up ? 0 : 1) - (item->vote == -1 ? 1 : 0);
+        item->vote = up ? 1 : -1;
+    }
+    return Call(steam::kCallSetVoteResult, r);
+}
+
+FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_GetUserItemVote(steam::UGC *, steam::PublishedFileId id) {
+    const Item *item = Find(id);
+    return Call(steam::kCallGetVoteResult, steam::GetVoteResult{id, item ? steam::kResultOk : steam::kResultFileNotFound, item && item->vote > 0,
+                                                                item && item->vote < 0, false});
+}
+
+namespace {
+steam::APICall SetFavorite(steam::PublishedFileId id, bool on) {
+    Log((on ? "favorite " : "unfavorite ") + std::to_string(id));
+    Item *item = Find(id);
+    steam::FavoriteResult r{id, steam::kResultOk, on};
+    if (const int32_t failure = Failure("favorite"))
+        r.result = failure;
+    else if (!item)
+        r.result = steam::kResultFileNotFound;
+    else
+        item->favorite = on;
+    return Call(steam::kCallFavoriteResult, r);
+}
+}  // namespace
+FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_AddItemToFavorites(steam::UGC *, steam::AppId, steam::PublishedFileId id) { return SetFavorite(id, true); }
+FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_RemoveItemFromFavorites(steam::UGC *, steam::AppId, steam::PublishedFileId id) { return SetFavorite(id, false); }
 
 FAKE_EXPORT uint32_t SteamAPI_ISteamUGC_GetNumSubscribedItems(steam::UGC *, bool) {
     uint32_t n = 0;

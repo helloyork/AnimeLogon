@@ -12,6 +12,12 @@ Changes merged into the develop branch for the next release.
 ### Added
 
 - Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library, the Editor and previews show them, also in front of components that move or are being dragged. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
+- **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
+- **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
+- **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
+- For component authors, `alc check` and the editor warn of what is accepted and then not shown, and say what to write instead: a value without its unit in a style (`font-size: {Settings.size}`), an expression in a `style="..."` that can have no value or be true or false, a font's name without quotes, a field that does not exist (`{Time.txt}`), a picture that is not in `assets`, and a `<number>` whose slider cannot be put back to its default. Such a component is still accepted. For `!=`, `&&`, `||`, `!` and `?` in an expression, and for a setting's id with capitals, the error now says how it is written.
+- For component authors, `alc builtin clock --lang en` prints a built-in component with its words in one language alone (`en`, `ja`, `zh-Hant`, `zh-CN`), about half as long as before. Without `--lang` it prints all languages as it did; saved to a file, its lines no longer end twice.
+- For component authors, two more templates for `alc new`: `adjustable-clock`, a clock and date with a font, a weight, the date's place and text effects to choose, and `picture-ring`, a picture the person chooses with a spectrum around it.
 
 ### Changed
 
