@@ -1,0 +1,100 @@
+// The tools that make an area of the project's picture: where an effect or a layer is seen (the brush), or what is
+// to be cut out of a picture as a layer of its own. Which is in use, what it is set to, and what it works on. Kept
+// apart from the page's state, as the bone tool is (bonetool.ts); one of them all is in use at a time.
+import { useSyncExternalStore } from 'react';
+import { newGesture } from '../preview';
+import { getState, select, subscribe, toast } from '../store';
+import type { ProjectAnswer, SceneLayer } from '../types';
+import { boneTool, leaveBones, onBones } from './bonetool';
+import { maskSize } from './ready';
+import { ask, canAnimate, effectOf, findLayer, groundOf, scene } from './scene';
+
+export type AreaWay = 'pick' | 'paint' | 'erase';
+export interface AreaTool {
+  on: '' | 'brush' | 'cut';
+  way: AreaWay;
+  shown: boolean;    // the area is tinted
+  size: number;      // the brush's radius as a part of the picture's longer side
+  softness: number;
+  strength: number;
+  keep: boolean;     // a stroke keeps to what it began on
+  fill: boolean;     // what is behind a layer cut out is filled
+  working: number;   // what the native side has been asked for and has not answered
+}
+let tool: AreaTool = { on: '', way: 'pick', shown: true, size: 0.02, softness: 0.3, strength: 1, keep: true, fill: true, working: 0 };
+const listeners = new Set<() => void>();
+const listen = (f: () => void) => {
+  listeners.add(f);
+  return () => { listeners.delete(f); };
+};
+export const areaTool = () => tool;
+export const useAreaTool = () => useSyncExternalStore(listen, areaTool);
+export function setAreaTool(change: Partial<AreaTool>) {
+  tool = { ...tool, ...change };
+  listeners.forEach(f => f());
+}
+export const LEAST = 0.001, MOST = 0.3;
+export const sizeArea = (by: number) => setAreaTool({ size: +Math.min(MOST, Math.max(LEAST, tool.size * by)).toFixed(5) });
+
+/* --- what it works on --- */
+// `on` is a layer or an effect; `chosen`: not its mask, but what is being chosen of it to be cut out.
+export interface AreaRef { on: string; chosen: boolean; layer: SceneLayer }
+export function areaRef(of: AreaTool['on'] = tool.on): AreaRef | null {
+  const { inst, part } = getState().sel, ground = groundOf(), layer = inst ? findLayer(inst)?.layer : ground;
+  if (!of || !layer) return null;
+  if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, layer } : null;
+  // The background is seen everywhere: there its effects are meant, with none picked the last.
+  const effect = effectOf(layer, part) ?? (layer === ground ? layer.effects.at(-1) : undefined);
+  if (!effect && (layer === ground || layer.kind === 'group' || layer.kind === 'particles')) return null;
+  return { on: effect?.id ?? layer.id, chosen: false, layer };
+}
+// The size of an area that is not there yet.
+export function areaSize(ref: AreaRef) {
+  const s = scene();
+  return s ? maskSize(ref.layer, s) : { width: 0, height: 0 };
+}
+
+/* --- taken and put away --- */
+// A picture that is not animated yet becomes so.
+export async function takeArea(on: 'brush' | 'cut') {
+  if (!scene()) {
+    if (!canAnimate() || !(await ask('projectAnimate', { gesture: newGesture() })).ok) return;
+  }
+  // With something selected that is no picture, the background is meant.
+  if (on === 'cut' && !areaRef('cut')) select(null);
+  if (!areaRef(on)) return;
+  if (boneTool().on) leaveBones();
+  setAreaTool({ on, way: on === 'cut' ? 'pick' : 'paint' });
+}
+export const leaveArea = () => { if (tool.on) setAreaTool({ on: '' }); };
+
+let was = getState().sel;
+subscribe(() => {
+  const { sel } = getState();
+  if (tool.on && (!scene() || (sel !== was && !areaRef()))) leaveArea();
+  was = sel;
+});
+onBones(() => { if (boneTool().on) leaveArea(); });
+
+/* --- what is asked --- */
+// Asked for and answered later, beside the rest: it is shown to be at work meanwhile. A refusal is said.
+export async function working(op: string, args: Record<string, unknown>): Promise<ProjectAnswer> {
+  setAreaTool({ working: tool.working + 1 });
+  const a = await ask(op, { gesture: newGesture(), ...args });
+  setAreaTool({ working: tool.working - 1 });
+  if (!a.ok && a.why) toast(a.why);
+  return a;
+}
+export function shapeArea(how: 'clear' | 'invert' | 'grow' | 'shrink' | 'feather' | 'holes' | 'specks', by = 0) {
+  const ref = areaRef();
+  return ref && working('projectShape', { on: ref.on, chosen: ref.chosen, how, by, ...areaSize(ref) });
+}
+// What is chosen becomes a layer, which is selected, ready to be moved or given bones.
+export async function cutOut() {
+  const ref = areaRef('cut');
+  if (!ref) return;
+  const a = await working('projectCut', { layer: ref.on, fill: tool.fill });
+  if (!a.ok || !a.made[0]) return;
+  leaveArea();
+  select(a.made[0]);
+}

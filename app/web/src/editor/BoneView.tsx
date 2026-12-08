@@ -6,6 +6,8 @@ import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
 import { Button, Segmented, Select } from '../ui/controls';
+import { AreaStrip, AreaTakers } from './AreaView';
+import { leaveArea, useAreaTool } from './areatool';
 import { joinBones, splitBone } from './bonepointer';
 import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush } from './bonetool';
 import { WeightSections } from './BoneWeights';
@@ -22,15 +24,17 @@ const MOST = 12;  // bones in a chain (app/src/rigedit.cpp kMostParts)
 
 /* --- the strip over the stage --- */
 export function StageTools() {
-  const s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  const area = useAreaTool().on, s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
   return (
     <div className="tools" role="toolbar" aria-label={tr('tools.label')}>
-      <Button size="sm" variant={tool.on ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={leaveBones}>
+      <Button size="sm" variant={tool.on || area ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on && !area} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={() => { leaveBones(); leaveArea(); }}>
         <span className="word">{tr('tools.select')}</span>
       </Button>
+      <AreaTakers />
       <Button size="sm" variant={tool.on ? 'primary' : 'ghost'} icon={boneIcon} aria-pressed={tool.on} disabled={!canAnimate()} title={tr('tools.bones.tip')} aria-label={tr('tools.bones')} onClick={() => void takeBones()}>
         <span className="word">{tr('tools.bones')}</span>
       </Button>
+      {area && <AreaStrip />}
       {tool.on && (
         <>
           <span className="vsep" />

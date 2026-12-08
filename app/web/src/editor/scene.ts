@@ -147,6 +147,12 @@ export function askWeights(layer: string, chain: string, mesh: boolean, stroke?:
   });
 }
 
+// What is said of the area that is worked on goes to whoever shows it (areapointer.ts).
+type Area = Extract<FromNative, { type: 'projectArea' }>;
+let heard: (m: Area) => void = () => {};
+export const hearArea = (f: (m: Area) => void) => { heard = f; };
+export const setArea = (m: Area) => heard(m);
+
 /* --- edits --- */
 export function ask(op: string, args: Record<string, unknown>): Promise<ProjectAnswer> {
   const seq = ++pv.seq;

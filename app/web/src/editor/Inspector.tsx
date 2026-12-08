@@ -18,6 +18,8 @@ import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
 import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
 import { ShapePicture, Outline } from './Outline';
+import { AreaView } from './AreaView';
+import { areaRef, useAreaTool } from './areatool';
 import { ChainView } from './BoneView';
 import { CAMERA, canAnimate, chainOf, effectOf, sceneLayer } from './scene';
 import { CameraView, EffectView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
@@ -39,7 +41,7 @@ export function Inspector() {
   // In the Editor only a part is under what the list names.
   const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part), chain = chainOf(layer, sel.part);
   const depth = effect || chain ? 2 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
-  const key = `${sel.inst ?? ''}/${sel.part ?? ''}`;
+  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${sel.part ?? ''}/${area}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
   const shownKey = useRef(key);
@@ -55,7 +57,8 @@ export function Inspector() {
   }, [key, depth]);
 
   let view: ReactNode;
-  if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
+  if (area && areaRef()) view = <AreaView />;
+  else if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
   else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
   else if (inst && inst.id === 'wallpaper' && sel.part?.startsWith('m:')) view = <SceneMenuView first={sel.part.slice(2)} />;
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;

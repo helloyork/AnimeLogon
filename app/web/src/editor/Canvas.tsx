@@ -64,6 +64,9 @@ import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type
 import { FocusMark } from './FocusMark';
 import { ItemMenu, type ItemAt } from './ItemMenu';
 import { LayerMark } from './LayerMark';
+import { AreaMarks } from './AreaMarks';
+import { pointArea, pressArea } from './areapointer';
+import { useAreaTool } from './areatool';
 import { BoneMarks } from './BoneMarks';
 import { endJoint, pointLine, pressBones } from './bonepointer';
 import { useBoneTool } from './bonetool';
@@ -346,7 +349,7 @@ export function Canvas() {
   /* --- the page shown: the lock screen, or the sign-in screen --- */
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
   // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
-  const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on;
+  const layered = pv.animated && !!s.project?.scene, tool = useBoneTool(), bones = layered && tool.on, areaTool = useAreaTool(), area = layered && !!areaTool.on;
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -563,6 +566,7 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
+    if (area) return pointArea(local(e));
     if (bones) return tool.mode === 'weights' ? pointBrush(local(e)) : pointLine(local(e), stage);
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (layered) {
@@ -607,6 +611,7 @@ export function Canvas() {
     return Math.abs(q.x - cx) <= fr.width / 2 + 4 && Math.abs(q.y - cy) <= fr.height / 2 + 4;
   };
   const onDown = (e: ReactPointerEvent) => {
+    if (area) return pressArea(local(e), stage, e.nativeEvent);
     if (e.button !== 0) return;
     const before = presses.current;
     const n = e.timeStamp - before.t < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < 5 ? before.n + 1 : 1;
@@ -711,7 +716,7 @@ export function Canvas() {
   const [stopped, setStopped] = useState(false);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
-    if (dragRef.current || signIn) return;
+    if (dragRef.current || signIn || area) return;
     if (bones) {
       const [, bone] = (e.target as Element).closest<HTMLElement>('[data-mark]')?.dataset.mark?.split(' ') ?? [], layer = boneLayer();
       if (!bone || !layer) return;
@@ -1078,7 +1083,9 @@ export function Canvas() {
   // so does a web wallpaper's page in web.exe.
   const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene || pv.animated && { static: false };
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
-  const lockShown = !signIn;  // what only the lock screen has: the components, the wallpaper's own picture
+  // What only the lock screen has: the components, the wallpaper's own picture. While an area is made nothing lies
+  // over the picture.
+  const lockShown = !signIn && !area;
   const m = screenOf(t.id);
   return (
     <div className="stage-area">
@@ -1094,7 +1101,7 @@ export function Canvas() {
           <div
             ref={stageRef}
             data-stage
-            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`)}
+            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping', bones && `bones ${tool.mode}`, area && 'areas-on', area && areaTool.working > 0 && 'working')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
             // A component dragged from the list of those to add goes where it is dropped, on the lock screen.
             onDragOver={e => {
@@ -1115,7 +1122,7 @@ export function Canvas() {
             onPointerDown={onDown}
             onContextMenu={onContext}
             onPointerMove={onMove}
-            onPointerLeave={() => { setOver(false); if (!dragRef.current) setHover(null); }}
+            onPointerLeave={() => { if (area) pointArea(null); setOver(false); if (!dragRef.current) setHover(null); }}
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">
@@ -1202,7 +1209,8 @@ export function Canvas() {
             </svg>}
 
             {!picking && bones && <BoneMarks width={stage.width} height={stage.height} />}
-            {!picking && layered && !bones && <SceneMarks width={stage.width} height={stage.height} />}
+            {!picking && area && <AreaMarks width={stage.width} height={stage.height} />}
+            {!picking && layered && !bones && !area && <SceneMarks width={stage.width} height={stage.height} />}
             {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
             {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
