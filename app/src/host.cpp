@@ -476,7 +476,7 @@ std::wstring PickPicture(HWND owner) {
     return PickFile(owner, Filters({{i18n::Tr("filter.pictures"), L"*.jpg;*.jpeg;*.png;*.gif"}}).c_str(), nullptr, false, L"");
 }
 
-Host::Host(bool editor) : editor_(editor), library_(DiskStores()), pictures_(library_) {
+Host::Host(bool editor) : editor_(editor), library_(projects_), pictures_(library_) {
     storesStamp_ = StoresStamp();
     monitors_ = Displays();
     card_ = library_.settings().render.gpu;
@@ -507,6 +507,7 @@ Host::~Host() {
         previewer_.join();
     }
     StopPublish();
+    StopProject();
     // Closed with the plugin warning open: what waited for it is dropped, nothing installed. So with
     // the confirmation of what components can do.
     for (const PendingPlugin &p : pendingPlugins_) secure::RemoveTree(p.dir);
@@ -777,6 +778,13 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kPublishPacked:
         PublishPacked();
+        return 0;
+    case kProjectProgress:
+        if (importing_ && !projectOp_.empty()) Busy(projectLabel_, (int)wp);
+        return 0;
+    case kProjectDone:
+        if (Hold(msg)) return 0;
+        ProjectDone();
         return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
@@ -1079,6 +1087,7 @@ void Host::SendState() {
     library_.WriteOpen(w);
     w.EndObject();
     Send(w);
+    SendProject();
 }
 
 // Answered at once, since the icon waits for the answer; what it asks for is done from the
@@ -1413,7 +1422,8 @@ void Host::Edited(bool ok, bool live, int seq) {
     // The page's controls show the state, so it goes before the picture, which takes longer.
     if (!ok || !live) {
         // Only once settings.ini says so: a refused save names the pictures it did before.
-        if (ok && Save()) MovePictures();
+        // What a project no longer names is not the library's to lose: the project may take it back.
+        if (ok && Save() && (!projects_.open() || library_.open() != projects_.id())) MovePictures();
         SendState();
     }
     if (ok) RenderPreview(live);
@@ -2601,6 +2611,7 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring op = m[L"op"].Str();
     // What the other window saved a moment ago is read before anything here changes it.
     if (ready_ && library_.SettingsChanged()) Reread();
+    if (OnProjectMessage(op, m)) return;
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);

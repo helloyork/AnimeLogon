@@ -29,6 +29,8 @@
 #include "previewyield.h"
 #include "locksession.h"
 #include "pictures.h"
+#include "projectbuild.h"
+#include "projects.h"
 #include "feeddata.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
@@ -425,6 +427,25 @@ private:
     int RecordSteamInstalls(const std::vector<size_t> &staged, const std::vector<std::wstring> &added,
                             const std::vector<staging::Result> &results);
 
+    // --- the project open here (host_project.cpp)
+    static constexpr UINT kProjectProgress = WM_APP + 34, kProjectDone = WM_APP + 35;
+    // A page message about the project, or one to its theme's page that is the project's to answer; false
+    // when it is neither.
+    bool OnProjectMessage(const std::wstring &op, const json::Value &m);
+    void NewProject(const json::Value &m, int seq);
+    void ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why);
+    void ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why);
+    void AnswerProject(const std::wstring &op, int seq, bool ok, const std::wstring &why, const std::vector<std::wstring> &made);
+    // Sends the page the project, unless it has it as it is.
+    void SendProject();
+    // Writes the project's theme to `path`, or with none builds it into the library.
+    void BuildProject(const std::wstring &path, bool pictures, int seq);
+    // Runs `work` on `worker_`, counting as an import, with the busy bar saying `label`; ProjectDone goes on
+    // with what `op` asked.
+    void ProjectWork(const std::wstring &op, const std::wstring &label, int seq, std::function<staging::Result(const staging::Progress &)> work);
+    void ProjectDone();
+    void StopProject();  // the window is gone
+
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
     // the main one).
@@ -499,6 +520,17 @@ private:
     // The window's frame without Windows' caption: the page's bar is the title bar (frame.h).
     Frame frame_{[this](const json::Writer &message) { Send(message); }};
 
+    // The stores the library is over: those on disk, and the open project (projects.h).
+    Projects projects_{DiskStores()};
+    std::wstring projectSent_;  // the last `project` message
+    // What ProjectWork is at, and the page's number for it: a new project's folder until it is one, or the
+    // project as it was when it was to be built, and the import directory it is staged in. The worker
+    // writes projectResult_ before it says it is done.
+    std::wstring projectOp_, projectLabel_, newProjectName_, projectDir_;
+    int projectSeq_ = 0;
+    std::unique_ptr<project::Folder> newProject_;
+    std::unique_ptr<projectbuild::Snapshot> projectTaken_;
+    staging::Result projectResult_;
     Library library_;
     Pictures pictures_;
     // FramesOf's pictures, by wallpaper, the latest last.

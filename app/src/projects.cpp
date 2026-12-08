@@ -1,0 +1,483 @@
+#include "projects.h"
+
+#include <shlobj.h>
+#include <knownfolders.h>
+
+#include <algorithm>
+
+#include "animelogon/data.h"
+#include "animelogon/i18n.h"
+#include "animelogon/library.h"
+#include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/text.h"
+
+#include "projectbuild.h"
+#include "scratch.h"
+
+using namespace animelogon;
+
+namespace app {
+namespace {
+
+constexpr size_t kMostSteps = 200, kMostRecent = 20;
+// The id the changes are written under on their way through settings.ini's form.
+const std::wstring kAnyTheme = L"0000000000000000";
+
+bool Refuse(const char *key, std::wstring *why) {
+    *why = i18n::Tr(key);
+    return false;
+}
+
+std::vector<std::wstring> FoldersIn(const std::wstring &dir) {
+    std::vector<std::wstring> ids;
+    WIN32_FIND_DATAW found{};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return ids;
+    do
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && IsWallpaperId(found.cFileName)) ids.push_back(found.cFileName);
+    while (FindNextFileW(h, &found));
+    FindClose(h);
+    return ids;
+}
+
+// A theme's name: one line, no longer than a theme takes.
+std::wstring ProjectName(const std::wstring &text) {
+    std::wstring name(Trim(text));
+    for (wchar_t &c : name)
+        if (c < 32 || c == 127) c = L' ';
+    return std::wstring(Trim(name.substr(0, theme::kMaxLabel)));
+}
+
+}  // namespace
+
+std::string EditsOf(const ThemeOverrides &overrides) {
+    Settings s;
+    s.themeOverrides[kAnyTheme] = overrides;
+    const std::string text = ToUtf8(SerializeSettings(s)), prefix = "theme." + ToUtf8(kAnyTheme) + ".";
+    std::string edits;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find('\n', at), text.size());
+        std::string line = text.substr(at, end - at);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.compare(0, prefix.size(), prefix) == 0) edits += line.substr(prefix.size()) + "\n";
+        at = end + 1;
+    }
+    return edits;
+}
+
+ThemeOverrides OverridesOf(const std::string &edits) {
+    std::string text = "theme = default\n";
+    for (size_t at = 0; at < edits.size();) {
+        const size_t end = std::min(edits.find('\n', at), edits.size());
+        text += "theme." + ToUtf8(kAnyTheme) + "." + edits.substr(at, end - at) + "\n";
+        at = end + 1;
+    }
+    return ParseSettings(FromUtf8(text)).OverridesFor(kAnyTheme);
+}
+
+// --- ProjectStore ----------------------------------------------------------------------------------
+
+ProjectStore::ProjectStore(std::wstring dir, const project::Info &info, std::shared_ptr<const std::string> theme)
+    : dir_(std::move(dir)), id_(info.id), name_(info.name), theme_(std::move(theme)) {}
+
+bool ProjectStore::LoadTheme(const std::wstring &id, theme::Theme *out, std::wstring *why) const {
+    if (id != id_) return DiskStore().LoadTheme(id, out, why);
+    if (!theme::Parse(*theme_, theme::Form::Installed, out, why)) return false;
+    out->name = name_;
+    return true;
+}
+// An id is never used again in the library: where both have it, they have the same.
+bool ProjectStore::LoadWallpaper(const std::wstring &id, WallpaperInfo *info, std::wstring *why) const {
+    if (DiskStore().LoadWallpaper(id, info, why)) return true;
+    const scratch::PlainTarget own(dir_);
+    return IsWallpaperId(id) && scratch::ScratchStore(own).LoadWallpaper(id, info, why);
+}
+bool ProjectStore::LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) const {
+    if (DiskStore().LoadComponent(id, component, why)) return true;
+    const scratch::PlainTarget own(dir_);
+    return IsWallpaperId(id) && scratch::ScratchStore(own).LoadComponent(id, component, why);
+}
+bool ProjectStore::OwnFile(const std::wstring &id, files::Kind kind, files::File *out) const {
+    if (!files::IsFileId(id) || !files::Parse(scratch::ReadText(dir_ + L"\\files\\" + id + L".ini", files::kMaxInfoBytes), out) || out->kind != kind) return false;
+    out->id = id;
+    out->path = dir_ + L"\\files\\" + id + (kind == files::Kind::Audio ? L".wav" : kind == files::Kind::Picture ? L".picture" : L"." + out->format);
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(out->path.c_str(), GetFileExInfoStandard, &a)) return false;
+    out->bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+    return true;
+}
+bool ProjectStore::LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const {
+    return DiskStore().LoadSound(id, file, why) || OwnFile(id, files::Kind::Audio, file);
+}
+bool ProjectStore::LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const {
+    return DiskStore().LoadFont(id, file, why) || OwnFile(id, files::Kind::Font, file);
+}
+bool ProjectStore::LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
+    if (DiskStore().LoadPicture(id, picture, why)) return true;
+    files::File f;
+    std::vector<uint8_t> bytes;
+    int w = 0, h = 0;
+    if (!OwnFile(id, files::Kind::Picture, &f) || !secure::ReadFileBytes(f.path, &bytes, (size_t)files::kMaxPictureFileBytes) ||
+        !files::IsPictureFile(bytes.data(), bytes.size(), &w, &h, why))
+        return false;
+    auto pixels = std::make_shared<std::vector<uint8_t>>(bytes.begin() + (bytes.size() - (size_t)w * h * 4), bytes.end());
+    picture->width = w;
+    picture->height = h;
+    picture->id = data::PictureId(w, h, pixels->data(), pixels->size());
+    picture->bgra = std::move(pixels);
+    return true;
+}
+bool ProjectStore::HasPicture(const std::wstring &path) const { return DiskStore().HasPicture(path); }
+bool ProjectStore::PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {
+    return DiskStore().PluginRoom(pluginId, themeId, revision);
+}
+bool ProjectStore::LoadStill(const std::wstring &id, std::wstring *path) const { return DiskStore().LoadStill(id, path); }
+
+std::vector<WallpaperInfo> ProjectStore::Wallpapers() const {
+    std::vector<WallpaperInfo> list;
+    for (const std::wstring &id : FoldersIn(dir_ + L"\\wallpapers")) {
+        WallpaperInfo w;
+        std::wstring why;
+        if (LoadWallpaper(id, &w, &why)) list.push_back(std::move(w));
+        else ALOG(L"project: wallpaper %s: %s", id.c_str(), why.c_str());
+    }
+    return list;
+}
+std::vector<ComponentEntry> ProjectStore::Components() const {
+    std::vector<ComponentEntry> list;
+    for (const std::wstring &id : FoldersIn(dir_ + L"\\components")) {
+        skin::Skin s;
+        std::wstring why;
+        if (LoadComponent(id, &s, &why)) list.push_back({id, s.name, s.author, false});
+        else ALOG(L"project: component %s: %s", id.c_str(), why.c_str());
+    }
+    return list;
+}
+
+// --- as the library's stores --------------------------------------------------------------------------
+
+const ThemeStore &Projects::Store() const { return open_ ? static_cast<const ThemeStore &>(*open_->store) : disk_.Store(); }
+
+std::vector<ThemeEntry> Projects::Themes() const {
+    std::vector<ThemeEntry> list = disk_.Themes();
+    theme::Theme t;
+    if (open_ && open_->store->LoadTheme(id(), &t, nullptr)) list.push_back({id(), t.name, t.author, false});
+    return list;
+}
+
+namespace {
+template <class T> void Join(std::vector<T> *list, std::vector<T> own) {
+    for (T &o : own)
+        if (std::none_of(list->begin(), list->end(), [&](const T &t) { return t.id == o.id; })) list->push_back(std::move(o));
+}
+}  // namespace
+
+std::vector<WallpaperInfo> Projects::Wallpapers() const {
+    std::vector<WallpaperInfo> list = disk_.Wallpapers();
+    if (open_) Join(&list, open_->store->Wallpapers());
+    return list;
+}
+std::vector<ComponentEntry> Projects::Components() const {
+    std::vector<ComponentEntry> list = disk_.Components();
+    if (open_) Join(&list, open_->store->Components());
+    return list;
+}
+bool Projects::LoadFile(const std::wstring &id, files::File *out) const {
+    return disk_.LoadFile(id, out) || (open_ && open_->store->OwnFile(id, files::Kind::Audio, out));
+}
+bool Projects::LoadFont(const std::wstring &id, files::File *out) const {
+    return disk_.LoadFont(id, out) || (open_ && open_->store->OwnFile(id, files::Kind::Font, out));
+}
+bool Projects::LoadPicture(const std::wstring &id, files::File *out) const {
+    return disk_.LoadPicture(id, out) || (open_ && open_->store->OwnFile(id, files::Kind::Picture, out));
+}
+
+Settings Projects::ReadSettings() const {
+    Settings s;
+    TryReadSettings(&s, nullptr);
+    return s;
+}
+
+bool Projects::TryReadSettings(Settings *out, std::wstring *why) const {
+    std::wstring reason;
+    const bool read = disk_.TryReadSettings(out, why ? why : &reason);
+    if (!open_) return read;
+    written_ = SerializeSettings(*out);
+    if (!open_->now.edits->empty()) out->themeOverrides[id()] = OverridesOf(*open_->now.edits);
+    return read;
+}
+
+bool Projects::WriteSettings(const std::wstring &text) const {
+    if (!open_) return disk_.WriteSettings(text);
+    Settings s = ParseSettings(text);
+    Take(EditsOf(s.OverridesFor(id())));
+    s.themeOverrides.erase(id());
+    bool ok = Save();
+    const std::wstring rest = SerializeSettings(s);
+    if (rest == written_) return ok;
+    // A project is no theme to put on the logon screen, or anywhere else settings.ini names one.
+    if (rest.find(id()) != std::wstring::npos) {
+        ALOG(L"project: settings.ini would name project %s -- not written", id().c_str());
+        return false;
+    }
+    if (!disk_.WriteSettings(rest)) return false;
+    written_ = rest;
+    return ok;
+}
+
+// --- the project -----------------------------------------------------------------------------------
+
+bool Projects::Open(const std::wstring &dir, std::wstring *why) {
+    if (open_ && CompareStringOrdinal(open_->folder->dir().c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL) return true;
+    std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
+    if (!f) return Refuse("project.refused.none", why);
+    if (!f->writable()) return Refuse("project.refused.elsewhere", why);
+    Close();
+    open_ = std::make_unique<Opened>();
+    open_->now = f->state();
+    open_->store = std::make_unique<ProjectStore>(f->dir(), f->info(), f->state().theme);
+    open_->folder = std::move(f);
+    Remember(dir);
+    ALOG(L"project: %s is open (%s)", id().c_str(), dir.c_str());
+    return true;
+}
+
+bool Projects::Begin(std::unique_ptr<project::Folder> f, const project::Moment &moment, const std::wstring &name, std::wstring *why) {
+    if (!f) return Refuse("project.refused.folder", why);
+    project::Info info;
+    info.id = RandomHex(8);
+    info.name = ProjectName(name);
+    if (info.name.empty()) info.name = i18n::Tr("project.unnamed");
+    const std::wstring dir = f->dir();
+    if (f->Gather(moment, library::Dir()) && f->Write(moment) && f->Change(info)) {
+        f.reset();
+        return Open(dir, why);
+    }
+    project::Folder::Discard(std::move(f));
+    return Refuse("project.refused.disk", why);
+}
+
+bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstring &name, std::wstring *why) {
+    // What an import stages for a new theme: the wallpaper, and theme.xml with the clock's colours chosen
+    // for it.
+    const std::wstring staged = f->dir() + L"\\new", id = NewWallpaperId();
+    theme::Theme t;
+    if (!theme::Parse(scratch::ReadText(staged + L"\\theme.xml", theme::kMaxBytes), theme::Form::Package, &t, why) ||
+        !paths::CreateDirectories(f->dir() + L"\\wallpapers") ||
+        !MoveFileExW((staged + L"\\wallpaper").c_str(), (f->dir() + L"\\wallpapers\\" + id).c_str(), MOVEFILE_WRITE_THROUGH)) {
+        project::Folder::Discard(std::move(f));
+        return Refuse("project.refused.disk", why);
+    }
+    secure::RemoveTree(staged);
+    t.wallpaper = id;
+    return Begin(std::move(f), {project::Text(theme::Normalize(t)), project::Text(""), nullptr}, name, why);
+}
+
+project::Moment Projects::Plain() {
+    theme::Theme t;
+    t.name = L"-";
+    t.wallpaper = kNoWallpaper;
+    t.components.push_back({kClockComponent, kClockComponent, true, {}});
+    return {project::Text(theme::Normalize(t)), project::Text(""), nullptr};
+}
+
+project::Moment Projects::FromTheme(const Library &library, const std::wstring &id) {
+    return {project::Text(theme::Normalize(library.Own(id))), project::Text(EditsOf(library.settings().OverridesFor(id))), nullptr};
+}
+
+void Projects::Close() {
+    if (!open_) return;
+    Save();
+    // What only undoing could have brought back goes with the steps.
+    open_->folder->Tidy();
+    open_.reset();
+}
+
+bool Projects::Rename(const std::wstring &name, std::wstring *why) {
+    project::Info info = open_ ? open_->folder->info() : project::Info{};
+    info.name = ProjectName(name);
+    if (!open_ || info.name.empty()) return Refuse("project.refused.name", why);
+    if (!open_->folder->Change(info)) return Refuse("project.refused.disk", why);
+    open_->store = std::make_unique<ProjectStore>(open_->folder->dir(), info, open_->now.theme);
+    return true;
+}
+
+bool Projects::Save() const {
+    if (!open_) return true;
+    // First what the state will name.
+    const bool gathered = open_->folder->Gather(open_->now, library::Dir());
+    return open_->folder->Write(open_->now) && gathered;
+}
+
+void Projects::Step(project::Moment next) const {
+    if (next == open_->now) return;
+    if (!open_->asked || open_->asked != open_->gesture) {
+        open_->undo.push_back(open_->now);
+        if (open_->undo.size() > kMostSteps) open_->undo.erase(open_->undo.begin());
+        open_->redo.clear();
+        open_->gesture = open_->asked;
+    }
+    open_->now = std::move(next);
+}
+
+void Projects::Take(const std::string &edits) const {
+    if (edits == *open_->now.edits) return;
+    project::Moment next = open_->now;
+    next.edits = project::Text(edits);
+    // Another wallpaper takes the scene's place: the scene was made from the one before.
+    theme::Theme t;
+    open_->store->LoadTheme(id(), &t, nullptr);
+    if (theme::Edited(t, OverridesOf(edits)).wallpaper != theme::Edited(t, OverridesOf(*open_->now.edits)).wallpaper) next.animation = nullptr;
+    Step(std::move(next));
+}
+
+void Projects::Take(const Library &library) const { Take(EditsOf(library.settings().OverridesFor(id()))); }
+
+bool Projects::Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to) {
+    if (!open_) return false;
+    open_->asked = 0;
+    Take(library);
+    if (from->empty()) return false;
+    to->push_back(open_->now);
+    const std::shared_ptr<const std::string> theme = open_->now.theme;
+    open_->now = std::move(from->back());
+    from->pop_back();
+    open_->gesture = 0;
+    if (*theme != *open_->now.theme) {
+        open_->store = std::make_unique<ProjectStore>(open_->folder->dir(), open_->folder->info(), open_->now.theme);
+        library.Reload();
+    } else {
+        library.RereadSettings();
+        library.Redraw(id());
+    }
+    return true;
+}
+
+bool Projects::Animate(Library &library, std::wstring *why) {
+    if (!open_) return Refuse("project.refused.none", why);
+    Take(library);
+    WallpaperInfo w;
+    if (open_->now.animation || !open_->store->LoadWallpaper(library.Edited(id()).wallpaper, &w, nullptr) || w.kind != WallpaperKind::Image)
+        return Refuse("project.refused.not_picture", why);
+    const scenedraft::PixelsRef pixels = projectbuild::ReadWallpaper(w);
+    if (!pixels) return Refuse("project.refused.picture", why);
+    const std::wstring name = open_->folder->Put(*pixels);
+    if (name.empty()) return Refuse("project.refused.disk", why);
+    const sceneedit::Result r = sceneedit::FromPicture(open_->folder->info().name, name, pixels->width, pixels->height);
+    return Set(r, nullptr, why);
+}
+
+bool Projects::Set(const sceneedit::Result &r, std::vector<std::wstring> *made, std::wstring *why) {
+    if (!r) {
+        *why = r.why;
+        return false;
+    }
+    project::Moment next = open_->now;
+    next.animation = r.moment;
+    Step(std::move(next));
+    if (made) *made = r.made;
+    return true;
+}
+
+bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    Take(library);
+    sceneedit::Result all{open_->now.animation, L"", {}};
+    for (const json::Value &edit : edits) {
+        sceneedit::Result r = sceneedit::Apply(*all.moment, edit, [this](const scenedraft::Pixels &p) { return open_->folder->Put(p); });
+        r.made.insert(r.made.begin(), all.made.begin(), all.made.end());
+        all = std::move(r);
+        if (!all) break;
+    }
+    return Set(all, made, why);
+}
+
+bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
+                       std::vector<std::wstring> *made, std::wstring *why) {
+    if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    // A mask is no picture: it is replaced by what is painted.
+    if (asset.compare(0, 5, L"mask-") == 0) return Refuse("project.refused.value", why);
+    Take(library);
+    const std::wstring name = open_->folder->Put(pixels);
+    if (name.empty()) return Refuse("project.refused.disk", why);
+    const sceneedit::Moment &scene = *open_->now.animation;
+    return Set(asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
+}
+
+void Projects::Write(json::Writer &w) const {
+    if (!open_) {
+        w.Null();
+        return;
+    }
+    const project::Info &info = open_->folder->info();
+    w.BeginObject().Member(L"id", info.id).Member(L"name", info.name).Member(L"folder", open_->folder->dir());
+    w.Member(L"built", info.built).Member(L"item", info.item).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
+    w.Key(L"scene");
+    if (open_->now.animation) {
+        w.BeginObject();
+        sceneedit::Write(w, *open_->now.animation, [this](const std::wstring &name, int *width, int *height) { return open_->folder->SizeOf(name, width, height); });
+        w.EndObject();
+    } else {
+        w.Null();
+    }
+    w.EndObject();
+}
+
+// --- where projects are ----------------------------------------------------------------------------
+
+static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.txt"; }
+
+std::vector<std::wstring> Projects::Recent() {
+    std::vector<std::wstring> dirs;
+    const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find(L'\n', at), text.size());
+        const std::wstring dir(Trim(std::wstring_view(text).substr(at, end - at)));
+        project::Info info;
+        // One that has been moved or deleted is not listed; it comes back if it does.
+        if (paths::IsPlainAbsolute(dir) && project::ReadInfo(dir, &info)) dirs.push_back(dir);
+        at = end + 1;
+    }
+    return dirs;
+}
+
+void Projects::Remember(const std::wstring &dir) {
+    std::vector<std::wstring> dirs = Recent();
+    dirs.erase(std::remove_if(dirs.begin(), dirs.end(), [&](const std::wstring &d) { return CompareStringOrdinal(d.c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL; }), dirs.end());
+    dirs.insert(dirs.begin(), dir);
+    if (dirs.size() > kMostRecent) dirs.resize(kMostRecent);
+    std::wstring text;
+    for (const std::wstring &d : dirs) text += d + L"\r\n";
+    const std::string bytes = ToUtf8(text);
+    if (!paths::CreateDirectories(paths::UserDataDir()) || !scratch::WriteFileBytes(RecentPath(), bytes.data(), bytes.size()))
+        ALOG(L"project: %s could not be written", RecentPath().c_str());
+}
+
+std::wstring Projects::NewDir(const std::wstring &name) {
+    std::wstring root;
+    if (!paths::Sandbox().empty()) {
+        root = paths::Sandbox() + L"\\Documents";
+    } else {
+        wchar_t *documents = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &documents)) && documents) root = documents;
+        CoTaskMemFree(documents);
+        if (root.empty()) return L"";
+    }
+    // As Windows takes a folder's name: no characters it has another use for, no dot at either end.
+    std::wstring leaf = ProjectName(name);
+    for (wchar_t &c : leaf)
+        if (wcschr(L"\\/:*?\"<>|", c)) c = L' ';
+    leaf = Trim(leaf);
+    while (!leaf.empty() && (leaf.back() == L'.' || leaf.back() == L' ')) leaf.pop_back();
+    if (leaf.empty() || leaf.front() == L'.') leaf = L"Project" + leaf;
+    const std::wstring dir = root + L"\\AnimeLogon\\Projects\\" + leaf;
+    for (int n = 1; n < 1000; ++n) {
+        const std::wstring free = n == 1 ? dir : dir + L" (" + std::to_wstring(n) + L")";
+        if (GetFileAttributesW(free.c_str()) == INVALID_FILE_ATTRIBUTES) return free;
+    }
+    return L"";
+}
+
+}  // namespace app
