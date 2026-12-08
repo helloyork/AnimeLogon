@@ -25,6 +25,8 @@ Changes merged into the develop branch for the next release.
 - A theme's page starts with its outline: everything on the lock screen, top first, over the background. Components are dragged to another place in it as before. In a theme with layers they can also go between the layers or under all of them, and a layer can be moved past components, but not past another layer. **Background music**, **Wake transition** and **Greeting** are folded at first and say what they are set to.
 - A theme made by someone else that you have changed has **Restore the author's version** at the top of its page. It removes all your changes, and can be undone.
 - Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
+- Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
+- While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 
 ### Fixed
 

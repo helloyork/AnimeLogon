@@ -221,6 +221,11 @@ screen:
   picked as it looks now, and move `roomRevision` on if the picture changed: the still and the sign-in
   background are named by it, and one with the same revision is not baked again.
 
+From the version after 1.2.1, none of them is started while the display is off, nor until it has been
+back on for 20 seconds. A lock before then comes up on the still there is, which may be hours old, as it
+may be after the PC slept: if your picture follows the time of day, remember the light you drew the still
+in and start the first frame from it, so that the screen moves on to the present instead of jumping.
+
 Write the still to `--still-out` as a 32-bit top-down BMP: a `BITMAPFILEHEADER`, a
 `BITMAPINFOHEADER` with `biWidth` = `width`, `biHeight` = −`height`, 32 bits, `BI_RGB`, then
 `width` × `height` BGRA pixels. Then set `room`, `roomRevision` and `state` 4, and leave with 0.
