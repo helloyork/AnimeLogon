@@ -1680,10 +1680,19 @@ TEST(ImportFormat2Component) {
     // line of its own, as the developer tools print it, for the component's author.
     const std::wstring wrong = scratch + L"\\wrong";
     paths::CreateDirectories(wrong);
-    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement/>\n"));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement>\n"));
+    const staging::Result newer = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<div align=\"nosuchvalue\">a</div>\n"));
     const staging::Result misread = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
     const std::wstring said = i18n::Tr("component.error.markup") + L"\n";
-    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"nosuchelement") != std::wstring::npos);
+    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"align") != std::wstring::npos);
+    // What this version does not know may come with a later one: the sentence says so, the detail after it.
+    const std::wstring later = i18n::Tr("component.error.newer") + L"\n";
+    CHECK(!newer.ok && newer.error.compare(0, later.size(), later) == 0 && newer.error.find(L"nosuchelement") != std::wstring::npos);
+    const std::wstring old = wrong + L"\\old.xml";
+    WriteAll(old, std::string("<component format=\"1\" name=\"x\"><panel><line><text value=\"a\" sparkle=\"1\"/></line></panel></component>"));
+    const staging::Result first = staging::Component(old, ImportDir(scratch));
+    CHECK(!first.ok && first.error.compare(0, later.size(), later) == 0);
     items.push_back(ManifestFor(alcText));
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;

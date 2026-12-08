@@ -93,6 +93,9 @@ public:
     // What Time.at(zone) gives: the time in a time zone (zones.h At); nil where there is no moment to
     // ask, as without a component.
     virtual Value TimeAt(const Value &zone) const;
+    // What Time.format(pattern, language, zone) gives: the date and time written by a pattern (timeformat.h),
+    // each of the three nil where it is not given; nil where there is no moment to ask.
+    virtual Value TimeFormat(const Value &pattern, const Value &language, const Value &zone) const;
 };
 
 enum class Mode {
@@ -146,7 +149,7 @@ public:
     int root() const { return root_; }
 
 private:
-    friend bool Compile(std::wstring_view, Mode, Expression *, std::wstring *);
+    friend bool Compile(std::wstring_view, Mode, Expression *, std::wstring *, bool *);
     friend Value Evaluate(const Expression &, const Scope &, Budget *, Watch *);
     friend bool Arguments(const Expression &, const Scope &, std::vector<Value> *, Budget *, Watch *);
 
@@ -178,8 +181,9 @@ struct FunctionInfo {
 };
 std::vector<FunctionInfo> Functions();
 
-// Reads `source` as one expression. On failure `error` says what, at which character.
-bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error);
+// Reads `source` as one expression. On failure `error` says what, at which character, and `unknown`
+// whether it is a function this version does not know.
+bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error, bool *unknown = nullptr);
 
 // Told what an evaluation reads of the tables it reaches, so that the caller learns what the value
 // depended on (alc::Instance::Render). A field read by a name written in the expression (t.name,

@@ -24,6 +24,7 @@
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <toggle id="values" label="百分比" detail="在滑块后显示亮度百分比。" default="true"/>
@@ -72,7 +73,7 @@
      size="2"
      margin="18"
      offset-y="-4"
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      class="panel"
      style="opacity: {Settings.opacity}; text-align: left">
     <span class="text glyph" extend="glyph" style="margin-right: {Settings.glyph.space}rem">&#xE706;</span>

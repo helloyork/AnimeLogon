@@ -127,6 +127,9 @@ private:
     // --- the open theme
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
+    // The panels of `t` a request leaves to the page to draw from frames: with moving=1 those that move, with
+    // blending=1 those that blend with the wallpaper (LivePanels::Panels).
+    std::vector<std::wstring> LivePanelsAsked(const animelogon::theme::Theme &t, const std::wstring &query) const;
     // Where the page gets what covers each component of theme `t` that has a layer over it (pictures.h
     // Cover), for a picture `width` x `height` that is the wall of displays when the theme spans them
     // (`wall`): by instance, the same address for as long as it is the same picture. Empty without layers.

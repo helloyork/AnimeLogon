@@ -104,9 +104,10 @@ public:
     // it. `moving`: it is moving on its own and is worth asking for again a step of `rate` later
     // (SetRates; kFpsDisplay: at the display's rate). False when it is not one of the session's, or
     // nothing could be drawn. `glasses`, if given, gets its glass, in the picture's pixels
-    // (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
+    // (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it. `blend`: what the page
+    // is to lay it over the wallpaper with (skin::BlendOf).
     bool Frame(const std::wstring &instance, animelogon::Picture *out, RECT *where, bool *same, bool *moving, int *rate,
-               std::vector<animelogon::SkinView::Glass> *glasses = nullptr);
+               std::vector<animelogon::SkinView::Glass> *glasses = nullptr, animelogon::skin::Blend *blend = nullptr);
 
     UINT width() const { return width_; }
     UINT height() const { return height_; }

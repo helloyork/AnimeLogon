@@ -43,7 +43,7 @@ uint64_t NowTicks() {
 
 }  // namespace
 
-std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme) const {
+std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme, bool moving, bool blending) const {
     std::vector<std::wstring> out;
     for (const theme::Instance &i : theme.components) {
         skin::Skin skin;
@@ -54,14 +54,14 @@ std::vector<std::wstring> LivePanels::Panels(const theme::Theme &theme) const {
         skin.samples = true;
         const skin::Resolved r = skin::Resolve(skin, values, library_.settings().clock, UserFormat());
         for (size_t k = 0; k < r.panels.size(); ++k)
-            if (Moves(r.panels[k])) out.push_back(i.id + L".p" + std::to_wstring(PanelNumber(r, k)));
+            if (Moves(r.panels[k]) ? moving : blending && r.panels[k].blend != skin::Blend::Normal) out.push_back(i.id + L".p" + std::to_wstring(PanelNumber(r, k)));
     }
     return out;
 }
 
 bool LivePanels::Frame(const std::wstring &stream, const theme::Theme &theme, const std::wstring &instance, size_t panel,
                        UINT width, UINT height, const LockMoment *lock, bool samples, Picture *out, RECT *where, bool *same,
-                       int *next, std::vector<SkinView::Glass> *glasses, RECT *patch) {
+                       int *next, std::vector<SkinView::Glass> *glasses, RECT *patch, skin::Blend *blend) {
     if (same) *same = false;
     *next = kLiveIdleMs;
     const theme::Instance *found = nullptr;
@@ -126,6 +126,7 @@ bool LivePanels::Frame(const std::wstring &stream, const theme::Theme &theme, co
         return false;
     if (entry.view->Moving()) *next = std::max(1, 1000 / rate);
     if (glasses) *glasses = entry.view->Glasses();
+    if (blend) *blend = entry.view->Blend();
     return true;
 }
 

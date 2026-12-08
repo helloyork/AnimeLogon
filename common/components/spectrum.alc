@@ -34,6 +34,7 @@
             default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <animation/>
 
@@ -65,7 +66,7 @@
 <div anchor="bottom"
      size="6"
      margin="5"
-     extend="backdrop animation shadow reflection"
+     extend="backdrop animation shadow reflection blend"
      style="opacity: {Settings.opacity}">
   {#if Settings.spectrum.show}
     <div class="row">
