@@ -629,12 +629,17 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         // The ring: its middle a plain circle, nothing, or the cover where there is none; its bars
         // inward and both ways, the bass at the top.
         {L"spectrum_ring", "a plain circle", {{L"content.center", L"circle"}}, &sample, true},
+        {L"spectrum_ring", "a picture, none chosen", {{L"content.center", L"picture"}}, &sample, true},
         {L"spectrum_ring", "nothing in the middle", {{L"content.center", L"none"}}, &sample, true},
         {L"spectrum_ring", "no cover", {}, &bare, true},
         {L"spectrum_ring", "nothing playing", {}, &silent, true},
         {L"spectrum_ring", "inward", {{L"direction", L"down"}}, &sample, true},
         {L"spectrum_ring", "both ways, bass at the top", {{L"direction", L"both"}, {L"spectrum.bass", L"left"}}, &sample, true},
         {L"spectrum_ring", "with a border, large", {{L"center.border", L"0.04"}, {L"spectrum.size", L"5"}}, &sample, true},
+        // The cover card with the cover on the right, and the clock whose digits fade.
+        {L"media_card", "the cover on the right", {{L"layout.direction", L"reverse"}}, &sample, true},
+        {L"media_card", "the cover on the right, no cover", {{L"layout.direction", L"reverse"}}, &bare, true},
+        {L"clock", "digits that fade", {{L"change.effect", L"fade"}}, &sample, true},
     };
     // The built-ins in the library, and those with states of their own.
     std::vector<std::wstring> ids = BuiltInComponents();
@@ -1306,4 +1311,99 @@ TEST(SunriseAndSunsetAreWithinTwoMinutesOfPublishedTimes) {
         if (!within) std::printf("  %ls: \"%s\", published %d:%02d and %d:%02d\n", day.place, ToUtf8(words).c_str(), day.rise / 60, day.rise % 60, day.set / 60, day.set % 60);
         CHECK(within);
     }
+}
+
+// The panels `c` draws for `values`, on a lock screen with `data` at `when` in `locale`; with `store`, if any.
+static std::vector<skin::Panel> PanelsOf(const std::shared_ptr<const alc::Component> &c, const skin::Values &values, const data::Snapshot &data,
+                                         const SYSTEMTIME &when, const wchar_t *locale, const expr::Value *store = nullptr,
+                                         const std::map<std::wstring, data::Picture> *pictures = nullptr) {
+    alc::Moment m;
+    m.local = when;
+    m.utc = 134070000000000000ull;
+    m.format = StandardFormat(locale);
+    m.data = &data;
+    m.locked = true;
+    m.user = L"lin";
+    m.store = store;
+    m.pictures = pictures;
+    return alc::Instance(c, values).Render(m).panels;
+}
+
+// The ring's middle shows the picture the person chose, and the plain circle until they choose one; the song
+// card's cover is on the right, the words before it, when it is set to be.
+TEST(TheRingShowsAChosenPictureAndTheCardItsCoverOnTheRight) {
+    const data::Snapshot sample = data::Sample(134070000000000000ull);
+    const SYSTEMTIME when = Day(2026, 11, 27);
+    std::function<const skin::Box *(const skin::Box &, const std::function<bool(const skin::Box &)> &)> find =
+        [&](const skin::Box &b, const std::function<bool(const skin::Box &)> &is) -> const skin::Box * {
+        if (is(b)) return &b;
+        for (const skin::Box &c : b.children)
+            if (const skin::Box *f = find(c, is)) return f;
+        return nullptr;
+    };
+    const auto image = [](const skin::Box &b) { return b.tag == L"img"; };
+    skin::Skin ring;
+    CHECK(BuiltInComponent(L"spectrum_ring", &ring) && ring.format2);
+    const std::wstring id(64, L'a');
+    const std::map<std::wstring, data::Picture> pictures = {{alc::PictureValue(id), Chosen(40, 30, 10, 20, 200)}};
+    const auto middle = [&](const skin::Values &values, const std::map<std::wstring, data::Picture> *given) {
+        const std::vector<skin::Panel> panels = PanelsOf(ring.format2, values, sample, when, L"en-US", nullptr, given);
+        const skin::Box *img = panels.size() == 1 && panels[0].root ? find(*panels[0].root, image) : nullptr;
+        return img && img->item ? img->item->value : std::wstring();
+    };
+    CHECK(middle({{L"content.center", L"picture"}, {L"content.picture", id}}, &pictures) == alc::PictureValue(id));
+    CHECK(middle({{L"content.center", L"picture"}}, nullptr).empty());
+    CHECK(middle({{L"content.picture", id}}, &pictures).compare(0, 12, L"media.cover#") == 0);  // the cover, as it comes
+    skin::Skin card;
+    CHECK(BuiltInComponent(L"media_card", &card) && card.format2);
+    const auto direction = [&](const skin::Values &values) {
+        const std::vector<skin::Panel> panels = PanelsOf(card.format2, values, sample, when, L"en-US");
+        return panels.size() == 1 && panels[0].root ? panels[0].root->style.flexDirection : css::FlexDirection::ColumnReverse;
+    };
+    CHECK(direction({}) == css::FlexDirection::Row);
+    CHECK(direction({{L"layout.direction", L"reverse"}}) == css::FlexDirection::RowReverse);
+    CHECK(direction({{L"layout.direction", L"column"}}) == css::FlexDirection::Column);
+}
+
+// The clock's digits, one by one when they fade: the same characters in the same order, and from one minute
+// to the next only those that change are new elements.
+TEST(TheClocksDigitsFadeOneByOne) {
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock", &clock) && clock.format2);
+    const data::Snapshot none;
+    // The characters shown over their places, each with the key it is known by.
+    const auto shown = [&](WORD hour, WORD minute) {
+        SYSTEMTIME when = Day(2026, 11, 27);
+        when.wHour = hour, when.wMinute = minute;
+        std::vector<std::pair<std::wstring, std::wstring>> out;
+        std::function<void(const skin::Box &)> walk = [&](const skin::Box &b) {
+            if (b.kind == skin::Box::Kind::Element && b.live.in.kind != skin::Enter::None && b.children.size() == 1 && !b.children[0].text.empty())
+                out.emplace_back(b.children[0].text, b.live.key);
+            for (const skin::Box &c : b.children) walk(c);
+        };
+        for (const skin::Panel &p : PanelsOf(clock.format2, {{L"change.effect", L"fade"}}, none, when, L"zh-CN"))
+            if (p.root) walk(*p.root);
+        return out;
+    };
+    const auto a = shown(21, 8), b = shown(21, 9), c = shown(22, 10);
+    std::wstring words;
+    for (const auto &[text, key] : a) words += text;
+    CHECK(words == L"21:08");
+    CHECK(a.size() == 5 && b.size() == 5 && c.size() == 5);
+    if (a.size() != 5 || b.size() != 5 || c.size() != 5) return;
+    for (size_t i = 0; i < 5; ++i) {
+        CHECK((a[i].second == b[i].second) == (i != 4));
+        CHECK((b[i].second == c[i].second) == (i == 0 || i == 2));
+    }
+    // As it comes the time is one text.
+    CHECK(shown(21, 8).size() == 5);
+    skin::Values plain;
+    size_t texts = 0;
+    std::function<void(const skin::Box &)> count = [&](const skin::Box &box) {
+        texts += box.text == L"21:05";
+        for (const skin::Box &child : box.children) count(child);
+    };
+    for (const skin::Panel &p : PanelsOf(clock.format2, plain, none, Day(2026, 11, 27), L"zh-CN"))
+        if (p.root) count(*p.root);
+    CHECK(texts == 1);
 }

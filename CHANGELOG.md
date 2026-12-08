@@ -9,6 +9,12 @@ What changed in each release of AnimeLogon, newest first. The setup programs are
 
 Changes merged into the develop branch for the next release.
 
+### Added
+
+- **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
+- **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
+- **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
+
 ### Changed
 
 - Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
