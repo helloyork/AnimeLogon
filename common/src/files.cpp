@@ -13,6 +13,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/data.h"
 #include "animelogon/library.h"
+#include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
@@ -355,11 +356,15 @@ bool ShapeHeader(const uint8_t *header, uint64_t size, int *w, int *h, std::wstr
     return true;
 }
 
-// Opens the shape at `path` and reads its header, and its pixels too when `pixels` is given.
+// Opens the shape at `path` and reads its header, and its pixels too when `pixels` is given. In the library
+// nothing on the way to it may be a link. A project's folder is where its author put it, also behind a
+// junction, a short name or a drive letter that stands for a folder: there the file is opened as it is named.
 bool OpenShape(const std::wstring &path, int *w, int *h, std::vector<uint8_t> *pixels, std::wstring *why) {
     std::wstring reason;
-    const HANDLE file = secure::OpenPlainFile(path, &reason);
-    if (file == INVALID_HANDLE_VALUE) return *why = L"the shape " + reason, false;
+    const bool kept = paths::IsWithin(path, Dir());
+    const HANDLE file = kept ? secure::OpenPlainFile(path, &reason)
+                             : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return *why = L"the shape " + (kept ? reason : L"cannot be opened (" + std::to_wstring(GetLastError()) + L")"), false;
     LARGE_INTEGER size{};
     uint8_t header[kShapeHeaderBytes]{};
     DWORD got = 0;
