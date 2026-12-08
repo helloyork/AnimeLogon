@@ -452,7 +452,7 @@ export type ThemePage = 'lock' | 'sign-in';
 export interface Group {
   id: string;
   label: string;
-  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects';
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects' | 'textstyle';
   properties: boolean;
   toggle: string;
   modified: boolean;

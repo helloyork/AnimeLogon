@@ -48,6 +48,15 @@ constexpr const wchar_t *kServiceRestoreArg = L"--restore";
 DWORD AskServiceToRestore();
 
 // --- The service -------------------------------------------------------------------
+// The service's place in Windows' start order (HKLM\SYSTEM\CurrentControlSet\Control\ServiceGroupOrder);
+// "" is none. Automatic services are started group by group, and those in no group after all the groups:
+// on a PC slow to start that is many seconds after its logon screen is up, with the password box in view
+// until the overlay covers it. So the service is in the user profile service's group, which starts about
+// when the logon screen comes up and after what the launcher needs (RPC, the session manager).
+// Installed on another drive than Windows' it is in none: a program started from there during start-up
+// is held until about when Microsoft Defender is running (5 s in a measured VM), and every service of
+// the groups after this one would be held with it.
+const wchar_t *ServiceGroup(const std::wstring &launcherPath);
 DWORD InstallService(const std::wstring &launcherPath);
 DWORD RemoveService();
 DWORD StartLauncherService();

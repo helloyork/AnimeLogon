@@ -43,7 +43,7 @@ constexpr size_t kMaxImportDepth = 8;      // files imported through one another
 constexpr size_t kMaxNodes = 4096;        // markup nodes
 constexpr int kMaxDepth = 32;             // markup nesting
 constexpr size_t kMaxExpressions = 4096;
-constexpr size_t kMaxSettings = 256;  // in groups and ready-made groups too
+constexpr size_t kMaxSettings = 320;  // in groups and ready-made groups too
 constexpr size_t kMaxGroups = 32;     // groups and ready-made groups
 constexpr size_t kMaxLabel = 80;
 
@@ -94,11 +94,15 @@ struct Setting {
     // default={Settings...}: the key of the setting of the same kind whose value in effect it takes
     // while the placement keeps none of its own. Empty for a default written out.
     std::wstring follows;
+    // A field of a ready-made group as AnimeLogon gives it, in AnimeLogon's words; not one a component
+    // writes in the group itself.
+    bool readyMade = false;
 };
 
-// A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/> or <backdrop/>.
-// None for a <group> the author writes, whose settings mean what the author makes of them.
-enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects };
+// A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/>, <backdrop/>,
+// <texteffects/> or <textstyle/>. None for a <group> the author writes, whose settings mean what the
+// author makes of them.
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle };
 
 struct Group {
     std::wstring id;
@@ -106,10 +110,27 @@ struct Group {
     Preset preset = Preset::None;
     bool properties = false;  // written in <properties>: a row of the Properties card
     std::wstring toggle;      // toggle={Settings...}: the key of the switch its row or card carries; empty for none
+    // A ready-made group's fields the person is not offered: those its `without` names that the tag gives a
+    // value, and what only the author sets (a backdrop's recolors, glow-reach and sheen). Each has the value
+    // written, or follows the setting whose key is `follows`.
+    struct Fixed {
+        std::wstring field, value, follows;
+    };
+    std::vector<Fixed> fixed;
+    // <textstyle show="...">: it has a switch of its own, <group>.show, without which what extends it is not
+    // there at all.
+    bool shows = false;
+    // A <backdrop/> that writes its fill: one that does not is drawn as before there was one, a glow with a
+    // blur as a plate.
+    bool filled = false;
 };
 
 // The tag of a ready-made group ("animation"...); empty for None.
 const wchar_t *PresetName(Preset preset);
+// Whether `tag` is a ready-made group's, and whether any element that holds words may extend it: a text
+// style, text effects, a backdrop. The others are a panel's.
+bool IsReadyMade(const std::wstring &tag);
+bool ForAnyElement(const std::wstring &tag);
 // The settings of a ready-made group as setting ids, each with the attribute it is drawn as: an
 // animation's effect, delay and duration are a panel's enter, enter-delay and enter-duration, and a
 // backdrop's padding_x its padding-x. Ranges, defaults and options are skin::PresetFields'.
@@ -277,10 +298,10 @@ struct Attribute {
 };
 
 // on:press, bind:value, hover:opacity, pressed:scale, pending:opacity, transition:fade, in:rise,
-// out:zoom; and for HTML elements class:name={...} and style:property={...}. `value.name` is what
-// follows the colon.
+// out:zoom; and for HTML elements class:name={...}, style:property={...} and extend:id={...}. `value.name`
+// is what follows the colon.
 struct Directive {
-    enum class Kind { On, Bind, Hover, Pressed, Pending, Transition, In, Out, Class, Style } kind = Kind::On;
+    enum class Kind { On, Bind, Hover, Pressed, Pending, Transition, In, Out, Class, Style, Extend } kind = Kind::On;
     Attribute value;
     bool hasValue = false;
 };
@@ -642,8 +663,19 @@ struct Component {
 // that setting's value in effect when this one takes it, else the setting's default.
 std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
 // The table expressions read as Settings for such a placement: each setting at the top level by its
-// id, each group as a table of its settings by their own ids, every value as EffectiveText says.
+// id, each group as a table of its settings by their own ids, every value as EffectiveText says -- but
+// for the colours a light plate's ink takes the place of (Recolored).
 expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values);
+// The values of a ready-made group in effect, by the attribute each is written as (PresetAttribute): its
+// settings', and those the person is not offered (Group::fixed).
+std::vector<std::pair<std::wstring, std::wstring>> ReadyMadeValues(const Component &component, const std::map<std::wstring, std::wstring> &values,
+                                                                   const Group &group);
+// Whether the switch a ready-made group's row has is on; true for one without.
+bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::wstring> &values, const Group &group);
+// While a <backdrop recolors={Settings.color}> shows its light plate: the colours read as the plate's ink
+// instead, by key, each with the ink. They are the setting it names and every other <color> with the same
+// value, but for those of a ready-made shadow, reflection, text effects and backdrop.
+std::map<std::wstring, std::wstring> Recolored(const Component &component, const std::map<std::wstring, std::wstring> &values);
 // The library ids the <picture> settings of a placement hold, as its Settings table (SettingsTable)
 // has them, in the order the settings are written; each once.
 std::vector<std::wstring> PicturesOf(const Component &component, const expr::Value &settings);

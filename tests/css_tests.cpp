@@ -331,6 +331,12 @@ TEST(css_inherits_and_resolves_em) {
     CHECK(Near(ss.letterSpacing.rem, 0.2f));
     CHECK(Near(ss.padding[0].rem, 0.0f));      // padding is not inherited
     CHECK(Near(Styled(Read(L"span { font-size: 16px }"), sub).fontSize.rem, 1.0f));  // px are a sixteenth of rem
+    // em is of the font size the element ends up with, wherever among its declarations that is settled.
+    const Sheet twice = Read(L"span { font-size: 2rem; letter-spacing: 0.1em; padding: 1em; }");
+    const Style own = Styled(twice, Make(L"span"), L"margin-left: 1em; font-size: 0.5rem");
+    CHECK(Near(own.fontSize.rem, 0.5f) && Near(own.letterSpacing.rem, 0.05f) && Near(own.padding[0].rem, 0.5f) && Near(own.margin[3].rem, 0.5f));
+    const Style shorthand = Styled(twice, Make(L"span"), L"font: 600 0.5rem/2 Arial");
+    CHECK(Near(shorthand.letterSpacing.rem, 0.05f) && Near(shorthand.lineHeightNumber, 2.0f));
 }
 
 TEST(css_custom_properties_carry_values_down) {

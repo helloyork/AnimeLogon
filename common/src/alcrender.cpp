@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "alcgroups.h"
 #include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/bitmap.h"
@@ -1018,8 +1019,42 @@ private:
         bool counts = false;
         double number = 0.0;
         int decimals = 0;
+        // Of the ready-made groups it extends: the text effects, the backdrop, and whether it has a text style.
+        const Instance::ReadyMade *effects = nullptr, *backdrop = nullptr;
+        bool styled = false;
         std::vector<Made> children;
     };
+    using Extended = std::vector<const Instance::ReadyMade *>;
+
+    // The ready-made groups `n` is drawn with: those its extend names, and those of its extend:id={...} whose
+    // condition holds. False when one is a text style that is switched off: the element is then left out.
+    bool Extends(const Node &n, const expr::Scope &scope, Extended *out) {
+        auto add = [&](const std::wstring &id) {
+            const auto it = placements_.presets.find(id);
+            if (it == placements_.presets.end()) return true;
+            out->push_back(&it->second);
+            return !it->second.hidden;
+        };
+        if (const Attribute *x = n.Find(L"extend"))
+            for (size_t i = 0; i < x->literal.size();) {
+                while (i < x->literal.size() && iswspace(x->literal[i])) ++i;
+                size_t end = i;
+                while (end < x->literal.size() && !iswspace(x->literal[end])) ++end;
+                if (end > i && !add(x->literal.substr(i, end - i))) return false;
+                i = end;
+            }
+        for (const Directive &d : n.directives) {
+            if (d.kind != Directive::Kind::Extend) continue;
+            const bool holds = d.value.kind == Attribute::Kind::Literal ? d.value.literal == L"true" : Eval(d.value.expression, scope).truthy();
+            if (holds && !add(d.value.name)) return false;
+        }
+        return true;
+    }
+
+    // An element laid out as words of its line unless CSS says otherwise.
+    static bool IsInlineTag(const std::wstring &tag) {
+        return tag == L"span" || tag == L"b" || tag == L"strong" || tag == L"i" || tag == L"em" || tag == L"s" || tag == L"small";
+    }
     static constexpr size_t kMaxBoxes = 2048;  // elements and words of one evaluation
 
     static bool IsPresentation(const std::wstring &name) {
@@ -1064,11 +1099,22 @@ private:
         if (css::ParseDeclarations(text, n.line, &read, &error, &given_)) out->insert(out->end(), read.begin(), read.end());
     }
 
-    // The element `n` evaluated into `out`, and all it holds.
-    void Element(const Node &n, const expr::Scope &scope, Made *out) {
+    // The element `n`, which extends `extended`, evaluated into `out`, and all it holds.
+    void Element(const Node &n, const expr::Scope &scope, const Extended &extended, bool panel, Made *out) {
         out->node = &n;
         out->tag = n.name;
         for (wchar_t &c : out->tag) c = (wchar_t)towlower(c);
+        // What the ready-made groups give it is below anything the sheet or its own style say.
+        bool boxed = false;
+        for (const Instance::ReadyMade *made : extended) {
+            out->presentation.insert(out->presentation.end(), made->css.begin(), made->css.end());
+            boxed = boxed || made->cutsShort || (made->preset == Preset::Backdrop && !panel);
+            if (made->preset == Preset::TextStyle) out->styled = true;
+            else if (made->preset == Preset::TextEffects) out->effects = made;
+            else if (made->preset == Preset::Backdrop) out->backdrop = made;
+        }
+        if (boxed && IsInlineTag(out->tag)) out->presentation.push_back({L"display", L"inline-block", n.line, false});
+        if (out->backdrop && !panel) out->presentation.push_back({L"position", L"relative", n.line, false});
         std::vector<skin::Motion> motions;
         for (const Attribute &a : n.attributes) {
             if (a.name == L"class") {
@@ -1223,8 +1269,10 @@ private:
                 out->children.push_back(std::move(br));
                 return;
             }
+            Extended extended;
+            if (!Extends(child, s, &extended)) return;
             Made made;
-            Element(child, s, &made);
+            Element(child, s, extended, false, &made);
             out->children.push_back(std::move(made));
         });
         if (button) buttons_.pop_back();
@@ -1377,6 +1425,35 @@ private:
         shapes(svg.children, element, style, &out->shapes);
     }
 
+    // Whether words are written straight in `m`, or in inline elements of it that have no text style.
+    static bool HoldsWords(const Made &m) {
+        return std::any_of(m.children.begin(), m.children.end(), [](const Made &c) {
+            if (c.kind == skin::Box::Kind::Text) return std::any_of(c.words.begin(), c.words.end(), [](wchar_t w) { return !iswspace(w); });
+            return c.kind == skin::Box::Kind::Element && IsInlineTag(c.tag) && !c.styled && HoldsWords(c);
+        });
+    }
+
+    // A box of a ready-made backdrop, for the element whose boxes are `out`.
+    void Backdrop(const skin::Box &part, const std::wstring &key, const BackdropBoxes &made, skin::Box *out) {
+        skin::Box box = part;
+        box.live.key = key + box.tag;
+        box.style.visibility = out->style.visibility;
+        if (made.pictured && !box.children.empty()) {
+            // The picture chosen, while the screen has it; the sample in the library where none is.
+            skin::Box &image = box.children.front();
+            const std::wstring value = !made.picture.empty() ? made.picture : moment_.samples ? std::wstring(kSamplePicture) : L"";
+            if (const data::Picture *p = value.empty() ? nullptr : PictureFor(value, moment_)) {
+                image.live.key = box.live.key + L"/img";
+                image.style.visibility = box.style.visibility;
+                image.item->value = value;
+                out_.pictures[value] = *p;
+            } else {
+                box.children.clear();
+            }
+        }
+        out->children.push_back(std::move(box));
+    }
+
     // The style of `m` and all it holds, computed down the tree, into `out`.
     // `previous` is the element before it among its parent's (for the sibling combinators), and stays
     // where it is while this one is computed; `self`, if given, gets what this one matches as.
@@ -1386,9 +1463,18 @@ private:
         e.previous = previous;
         if (self) *self = e;
         css::Sources sources{&c_.sheet, m.presentation, m.own, &style_, &given_};
+        // A gradient for the words is one text's or all the words': a text is an element with a text style, or
+        // without one around them, the element that holds the words. The first has its colour from the text
+        // style, and one its CSS gives is an exception to it; the second has no other.
+        const Inking outer = inking_;
+        if (m.effects) inking_ = {m.effects->letters ? m.effects : nullptr, false};
+        const bool text = inking_.effects && (m.styled || (!inking_.inText && HoldsWords(m)));
+        if (text) inking_.inText = true, sources.ink = m.styled ? css::Sources::Ink::Unless : css::Sources::Ink::Over;
+        if (inking_.effects && (inking_.effects->across ? inking_.effects == m.effects : text)) out->letters = inking_.effects->letters;
         out->kind = skin::Box::Kind::Element;
         out->tag = m.tag;
         out->style = css::Compute(e, css::Pseudo::None, sources, parentStyle, top, column);
+        sources.ink = css::Sources::Ink::None;  // ::before and ::after take what it has
         out->item = m.item;
         out->fraction = m.fraction;
         out->live = m.live;
@@ -1399,8 +1485,14 @@ private:
             auto svg = std::make_shared<skin::Svg>();
             Drawing(m, e, out->style, svg.get());
             out->svg = std::move(svg);
+            inking_ = outer;
             return;
         }
+        // A backdrop's boxes are nothing the sheet's selectors see. A panel's own (BackdropBoxes::panels) is none.
+        const BackdropBoxes *backdrop = m.backdrop ? m.backdrop->backdrop.get() : nullptr;
+        if (top && backdrop && backdrop->panels) backdrop = nullptr;
+        if (backdrop)
+            for (const skin::Box &part : backdrop->behind) Backdrop(part, m.live.key, *backdrop, out);
         // ::before and ::after are boxes of their own words, first and last in the element.
         auto pseudo = [&](css::Pseudo which) {
             if (!pseudos_) return;
@@ -1441,11 +1533,16 @@ private:
             out->children.push_back(std::move(child));
         }
         pseudo(css::Pseudo::After);
+        if (backdrop)
+            for (const skin::Box &part : backdrop->sheen) Backdrop(part, m.live.key, *backdrop, out);
+        inking_ = outer;
     }
 
     // A top-level <div> of markup written with HTML elements: a panel, its boxes and all they hold.
     void BoxPanel(const Node &n, const expr::Scope &scope) {
         if (out_.panels.size() >= kMaxPanels) return;
+        Extended extend;
+        if (!Extends(n, scope, &extend)) return;
         skin::Panel panel;
         static const wchar_t *const kPlacing[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"rotate",
                                                   L"enter", L"enter-delay", L"enter-duration"};
@@ -1455,16 +1552,6 @@ private:
             std::wstring v;
             if (Text(a, scope, &v)) attributes.emplace_back(a.name, std::move(v));
         }
-        std::vector<const Instance::ReadyMade *> extend;
-        if (const Attribute *x = n.Find(L"extend"))
-            for (size_t i = 0; i < x->literal.size();) {
-                while (i < x->literal.size() && iswspace(x->literal[i])) ++i;
-                size_t end = i;
-                while (end < x->literal.size() && !iswspace(x->literal[end])) ++end;
-                if (const auto it = placements_.presets.find(x->literal.substr(i, end - i)); end > i && it != placements_.presets.end())
-                    extend.push_back(&it->second);
-                i = end;
-            }
         for (const Instance::ReadyMade *made : extend)
             if (made->preset == Preset::Animation)
                 for (const auto &[name, value] : made->attributes) Override(attributes, {{name, value}});
@@ -1502,11 +1589,7 @@ private:
         inside.Set(L"Pointer", PointerHere());
 
         Made root;
-        Element(n, inside, &root);
-        // Its text effects (<texteffects/>) are what its words inherit, below anything the sheet
-        // or the words' own style say.
-        for (const Instance::ReadyMade *made : extend)
-            if (made->preset == Preset::TextEffects) Lettering(made->attributes, &root.presentation);
+        Element(n, inside, extend, true, &root);
         MarkStates(root);
         auto top = std::make_shared<skin::Box>();
         Compute(root, nullptr, nullptr, 1, 1, true, panel.anchor % 3, top.get());
@@ -1520,7 +1603,7 @@ private:
                 skin::Shadow shadow;
                 skin::ReadShadow(made->attributes, &shadow);
                 panel.shadows.push_back(shadow);
-            } else if (made->preset == Preset::Backdrop) {
+            } else if (made->preset == Preset::Backdrop && made->backdrop && made->backdrop->panels) {
                 skin::ReadBackdrop(made->attributes, &panel);
             } else if (made->preset == Preset::Reflection) {
                 skin::Reflection r;
@@ -1531,30 +1614,6 @@ private:
         panel.live = root.live;
         panel.live.motions.clear();
         out_.panels.push_back(std::move(panel));
-    }
-
-    // <texteffects/>'s outline and glow as CSS the words inherit: a stroke painted outside the
-    // letters, and a shadow without an offset.
-    static void Lettering(const skin::Evaluated &attributes, std::vector<css::Declaration> *out) {
-        auto get = [&](const wchar_t *name, const wchar_t *fallback) {
-            for (const auto &[n, v] : attributes)
-                if (n == name) return v;
-            return std::wstring(fallback);
-        };
-        auto rgba = [](const std::wstring &hex, const std::wstring &opacity) {
-            uint32_t argb = 0;
-            if (!skin::ColorValue(hex, &argb)) argb = 0xFF000000;
-            const double a = std::clamp(std::wcstod(opacity.c_str(), nullptr), 0.0, 1.0) * ((argb >> 24) / 255.0);
-            wchar_t buffer[96];
-            swprintf(buffer, 96, L"rgb(%u %u %u / %.4f)", (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, a);
-            return std::wstring(buffer);
-        };
-        const double outline = std::wcstod(get(L"outline", L"0").c_str(), nullptr), glow = std::wcstod(get(L"glow", L"0").c_str(), nullptr);
-        if (outline > 0) {
-            out->push_back({L"-webkit-text-stroke", std::to_wstring(outline * 2) + L"em " + rgba(get(L"outline-color", L"#000000"), get(L"outline-opacity", L"1")), 0, false});
-            out->push_back({L"paint-order", L"stroke fill", 0, false});
-        }
-        if (glow > 0) out->push_back({L"text-shadow", L"0 0 " + std::to_wstring(glow) + L"em " + rgba(get(L"glow-color", L"#FFFFFF"), get(L"glow-opacity", L"0.8")), 0, false});
     }
 
     // A <button> the walk is in: its place in out_.buttons (-1 past kMaxButtons), whether it is
@@ -1576,8 +1635,13 @@ private:
     std::map<std::wstring, std::wstring> *authored_;
     Tracker *tracker_;
     std::vector<ButtonScope> buttons_;
-    // The text effects of the panel being read (<texteffects/>), for each of its texts; null for none.
-    const skin::Evaluated *lettering_ = nullptr;
+    // Where Compute is: in what the text effects with a gradient that apply there (null for none), and in a
+    // text of theirs.
+    struct Inking {
+        const Instance::ReadyMade *effects = nullptr;
+        bool inText = false;
+    };
+    Inking inking_;
     // For each block the walk is in that tells its elements apart, what it adds to their keys: an
     // {#each}'s time round ("/1" for the first), a {#key}'s value ("#" and its hash).
     std::vector<std::wstring> rounds_;
@@ -1773,14 +1837,29 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     : component_(std::move(component)), images_(std::move(images)) {
     settings_ = SettingsTable(*component_, values);
     pictures_ = PicturesOf(*component_, settings_);
-    for (const Setting &s : component_->settings)
-        if (s.kind == SettingKind::Picture && !files::IsFileId(EffectiveText(*component_, values, s))) unchosen_ = true;
     for (const Group &g : component_->groups) {
         if (g.preset == Preset::None) continue;
         ReadyMade &made = placements_.presets[g.id];
         made.preset = g.preset;
-        for (const Setting &s : component_->settings)
-            if (s.group == g.id) made.attributes.emplace_back(PresetAttribute(g.preset, s.name), EffectiveText(*component_, values, s));
+        made.attributes = ReadyMadeValues(*component_, values, g);
+        const bool on = ReadyMadeOn(*component_, values, g);
+        if (g.preset == Preset::TextStyle) {
+            made.hidden = g.shows && !on;
+            made.css = TextStyleCss(made.attributes);
+            made.cutsShort = CutsShort(made.css);
+        } else if (g.preset == Preset::TextEffects) {
+            made.css = TextEffectsCss(made.attributes);
+            made.letters = TextEffectsGradient(made.attributes, &made.across);
+        } else if (g.preset == Preset::Backdrop && on) {
+            made.backdrop = std::make_shared<const BackdropBoxes>(MakeBackdrop(made.attributes, g.filled));
+        }
+    }
+    // A backdrop's picture is missed only where the backdrop is filled with one.
+    for (const Setting &s : component_->settings) {
+        if (s.kind != SettingKind::Picture || files::IsFileId(EffectiveText(*component_, values, s))) continue;
+        const auto made = placements_.presets.find(s.group);
+        const bool fill = made != placements_.presets.end() && made->second.preset == Preset::Backdrop && s.name == L"picture";
+        if (!fill || (made->second.backdrop && made->second.backdrop->pictured)) unchosen_ = true;
     }
     // The entries of its sources this placement reads, for sources fetched once per setting.
     views_ = SourceKeys(component_->sources, settings_);

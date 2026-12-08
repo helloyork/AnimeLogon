@@ -46,20 +46,10 @@
       <color id="color" label="颜色" default={Settings.color}/>
       <number id="opacity" label="不透明度" default="0.7" min="0" max="1" step="0.01" unit="percent"/>
     </group>
-    <group id="label" label="标签">
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.12" min="-0.2" max="0.5" step="0.005" unit="em"/>
+    <textstyle id="label" label="标签" weight="600" size="0.36" color={Settings.color} opacity="0.9" tracking="0.12" case="upper"
+               without="rise max figures style">
       <number id="inset" label="边距" detail="标签到取景框上边缘和左边缘的距离，相对于组件大小。" default="0.5" min="0" max="5" step="0.01" unit="em"/>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="upper">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
+    </textstyle>
     <group id="dot" label="录制指示" toggle={Settings.content.dot}>
       <color id="color" label="颜色" default="#FF3B30"/>
       <number id="size" label="大小" detail="红点的直径，相对于组件大小。" default="0.26" min="0.05" max="2" step="0.01" unit="em"/>
@@ -127,8 +117,7 @@
           <span class="dot" style="width: {Settings.dot.size}rem; height: {Settings.dot.size}rem; background: {Settings.dot.color}; animation-duration: {Settings.dot.period}s; margin-right: {label ~= '' and Settings.dot.size * 0.8 or 0}rem"></span>
         {/if}
         {#if label ~= ""}
-          <span class="text" style:font-family={Settings.label.font ~= '' and ('"' .. Settings.label.font .. '"') or nil}
-            style="font-weight: {Settings.label.weight}; font-size: {Settings.label.size}rem; color: {Settings.label.color}; opacity: {Settings.label.opacity}; letter-spacing: {Settings.label.tracking}em; text-transform: {Settings.label.case == 'upper' and 'uppercase' or Settings.label.case == 'lower' and 'lowercase' or 'none'}">{label}</span>
+          <span class="text" extend="label">{label}</span>
         {/if}
       </span>
     {/if}
@@ -217,20 +206,8 @@
   <string key="准星的总宽度，相对于组件大小。">The crosshair's overall width, relative to the component's size.</string>
   <string key="中心间隙">Center gap</string>
   <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">The width left open at the center of the cross, relative to the component's size; at 0 none is left open.</string>
-  <string key="字体">Font</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
-  <string key="字重">Weight</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
-  <string key="相对大小">Relative size</string>
-  <string key="字距">Letter spacing</string>
-  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
   <string key="边距">Margin</string>
   <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">Distance from the label to the viewfinder's top and left edges, relative to the component's size.</string>
-  <string key="大小写">Case</string>
-  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
-  <string key="不转换">As written</string>
-  <string key="全部大写">Uppercase</string>
-  <string key="全部小写">Lowercase</string>
   <string key="红点的直径，相对于组件大小。">The diameter of the red dot, relative to the component's size.</string>
   <string key="闪烁周期">Blink period</string>
   <string key="亮起、变暗再亮起所用的时间。">The time taken to light up, dim and light up again.</string>
@@ -269,20 +246,8 @@
   <string key="准星的总宽度，相对于组件大小。">十字線全体の幅です。コンポーネントのサイズを基準とします。</string>
   <string key="中心间隙">中心の隙間</string>
   <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">十字の中心を空ける幅です。コンポーネントのサイズを基準とします。0 にすると空けません。</string>
-  <string key="字体">フォント</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
-  <string key="字重">太さ</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
-  <string key="相对大小">相対サイズ</string>
-  <string key="字距">文字間隔</string>
-  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
   <string key="边距">余白</string>
   <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">ラベルからビューファインダーの上端と左端までの距離です。コンポーネントのサイズを基準とします。</string>
-  <string key="大小写">大文字/小文字</string>
-  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
-  <string key="不转换">変換しない</string>
-  <string key="全部大写">すべて大文字</string>
-  <string key="全部小写">すべて小文字</string>
   <string key="红点的直径，相对于组件大小。">赤い点の直径です。コンポーネントのサイズを基準とします。</string>
   <string key="闪烁周期">点滅の周期</string>
   <string key="亮起、变暗再亮起所用的时间。">点灯し、暗くなり、再び点灯するまでの時間です。</string>
@@ -321,20 +286,8 @@
   <string key="准星的总宽度，相对于组件大小。">準星的總寬度，相對於元件大小。</string>
   <string key="中心间隙">中心間隙</string>
   <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">十字中心留空的寬度，相對於元件大小；為 0 時不留空。</string>
-  <string key="字体">字型</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
-  <string key="字重">粗細</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
-  <string key="相对大小">相對大小</string>
-  <string key="字距">字元間距</string>
-  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
   <string key="边距">邊距</string>
   <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">標籤到觀景窗上邊緣和左邊緣的距離，相對於元件大小。</string>
-  <string key="大小写">大小寫</string>
-  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
-  <string key="不转换">不轉換</string>
-  <string key="全部大写">全部大寫</string>
-  <string key="全部小写">全部小寫</string>
   <string key="红点的直径，相对于组件大小。">紅點的直徑，相對於元件大小。</string>
   <string key="闪烁周期">閃爍週期</string>
   <string key="亮起、变暗再亮起所用的时间。">亮起、變暗再亮起所用的時間。</string>

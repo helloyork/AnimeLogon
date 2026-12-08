@@ -20,6 +20,7 @@ import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, ro
 import { ShapePicture, Outline } from './Outline';
 import { CAMERA, canAnimate, effectOf, sceneLayer } from './scene';
 import { CameraView, EffectView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
+import { presetViewKey, shownIn } from './readymade';
 import { OpenRow, Section, useSections, type Sections } from './sections';
 import { GreetingView, MusicView, PluginSoundOff } from './sound';
 import { OrderItems } from './stacking';
@@ -274,34 +275,9 @@ function settingFields(inst: Instance, list: Setting[], viewKey?: (st: Setting) 
   return out;
 }
 
-// A ready-made group's setting in the units the same value has on a format 1 panel: a shadow's and a
-// backdrop's lengths in em, an animation's times in seconds.
-function presetViewKey(g: Group, st: Setting) {
-  const name = st.id.slice(g.id.length + 1);
-  if (g.preset === 'shadow') return 'p1.s1.' + name;
-  if (g.preset === 'backdrop') return 'p1.b.' + name.replace('_', '-');
-  if (g.preset === 'animation') return 'p1.enter-' + name;
-  return undefined;
-}
-
-// A group's settings. A ready-made group shows what means something now: a reflection's values
-// once it has an edge, a backdrop's corners, padding and glass for a plate, an animation's length
-// while it has an effect, an outline's or a glow's colour and opacity once it has a width.
+// A group's settings; a ready-made group's that mean something now.
 function groupFields(inst: Instance, g: Group) {
-  const list = (inst.settings || []).filter(st => st.groupId === g.id);
-  const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
-  const hidden = (st: Setting) => {
-    const name = st.id.slice(g.id.length + 1);
-    if (g.preset === 'reflection') return name !== 'edge' && value('edge') === 'none';
-    if (g.preset === 'backdrop') return value('shape') === 'glow' && ['radius', 'padding_x', 'padding_y', 'blur'].includes(name);
-    if (g.preset === 'animation') return name === 'duration' && value('effect') === 'none';
-    if (g.preset === 'texteffects') {
-      const of = name.startsWith('outline_') ? 'outline' : name.startsWith('glow_') ? 'glow' : '';
-      return !!of && !Number(value(of));
-    }
-    return false;
-  };
-  return settingFields(inst, list.filter(st => !hidden(st)), st => presetViewKey(g, st));
+  return settingFields(inst, shownIn(g, (inst.settings || []).filter(st => st.groupId === g.id)), st => presetViewKey(g, st));
 }
 
 /* --- one component --- */

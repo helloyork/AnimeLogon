@@ -70,19 +70,14 @@
       <number id="bottom" label="底边" detail="拍立得相纸底部的留白，相对于组件大小。" default="1" min="0" max="3" step="0.01" unit="em"/>
       <number id="radius" label="圆角" detail="拍立得相纸的圆角，相对于组件大小。" default="0.04" min="0" max="0.5" step="0.005" unit="em"/>
     </group>
-    <group id="caption" label="说明文字">
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+    <textstyle id="caption" label="说明文字" color="#2E2A25" opacity="0.85" tracking="0.02" without="rise max figures style case">
       <number id="size" label="相对大小" detail="相对于组件大小。" default="0.3" min="0.05" max="1" step="0.01" unit="times"/>
-      <color id="color" label="颜色" default="#2E2A25"/>
-      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
       <choice id="align" label="文字对齐" default="center">
         <option value="left" label="左对齐"/>
         <option value="center" label="居中"/>
         <option value="right" label="右对齐"/>
       </choice>
-    </group>
+    </textstyle>
     <shadow label="阴影" blur="0.06" opacity="0.32" y="0.03"/>
     <shadow id="halo" label="外围阴影" blur="0.4" opacity="0.28" y="0.12"/>
     <reflection/>
@@ -142,8 +137,8 @@
       </div>
       {#if words ~= ""}
         <!-- One line of words in the middle of the paper's wider bottom margin. -->
-        <p class="caption" style:font-family={Settings.caption.font ~= '' and ('"' .. Settings.caption.font .. '"') or nil}
-           style="justify-content: {Settings.caption.align == 'left' and 'flex-start' or Settings.caption.align == 'right' and 'flex-end' or 'center'}; font-weight: {Settings.caption.weight}; font-size: {Settings.caption.size}rem; color: {Settings.caption.color}; opacity: {Settings.caption.opacity}; letter-spacing: {Settings.caption.tracking}em"><span class="line">{words}</span></p>
+        <p class="caption" extend="caption"
+           style="justify-content: {Settings.caption.align == 'left' and 'flex-start' or Settings.caption.align == 'right' and 'flex-end' or 'center'}"><span class="line">{words}</span></p>
       {/if}
     </div>
   </div>
@@ -216,16 +211,8 @@
   <string key="底边">Bottom margin</string>
   <string key="拍立得相纸底部的留白，相对于组件大小。">The space at the bottom of the instant photo's paper, relative to the component's size.</string>
   <string key="拍立得相纸的圆角，相对于组件大小。">The corner radius of the instant photo's paper, relative to the component's size.</string>
-  <string key="字体">Font</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
-  <string key="字重">Weight</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
   <string key="相对大小">Relative size</string>
   <string key="相对于组件大小。">Relative to the component's size.</string>
-  <string key="颜色">Color</string>
-  <string key="不透明度">Opacity</string>
-  <string key="字距">Letter spacing</string>
-  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
   <string key="文字对齐">Text alignment</string>
   <string key="左对齐">Left</string>
   <string key="居中">Center</string>
@@ -281,16 +268,8 @@
   <string key="底边">下の余白</string>
   <string key="拍立得相纸底部的留白，相对于组件大小。">インスタント写真の用紙の下部の余白です。コンポーネントのサイズを基準とします。</string>
   <string key="拍立得相纸的圆角，相对于组件大小。">インスタント写真の用紙の角の丸みです。コンポーネントのサイズを基準とします。</string>
-  <string key="字体">フォント</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
-  <string key="字重">太さ</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
   <string key="相对大小">相対サイズ</string>
   <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
-  <string key="颜色">色</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">文字間隔</string>
-  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
   <string key="文字对齐">文字の配置</string>
   <string key="左对齐">左揃え</string>
   <string key="居中">中央</string>
@@ -346,16 +325,8 @@
   <string key="底边">底邊</string>
   <string key="拍立得相纸底部的留白，相对于组件大小。">拍立得相紙底部的留白，相對於元件大小。</string>
   <string key="拍立得相纸的圆角，相对于组件大小。">拍立得相紙的圓角，相對於元件大小。</string>
-  <string key="字体">字型</string>
-  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
-  <string key="字重">粗細</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
   <string key="相对大小">相對大小</string>
   <string key="相对于组件大小。">相對於元件大小。</string>
-  <string key="颜色">顏色</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">字元間距</string>
-  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
   <string key="文字对齐">文字對齊</string>
   <string key="左对齐">靠左對齊</string>
   <string key="居中">置中</string>

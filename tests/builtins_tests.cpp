@@ -501,12 +501,12 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
         if (mirrored.reflection.edge != skin::Edge::Bottom) std::printf("  %ls: no reflection\n", id);
         CHECK(mirrored.reflection.edge == skin::Edge::Bottom && mirrored.reflection.angle == -30.0f);
     }
-    // The plate is a box under the words (::before): shown at the plate's strength, and blurring what
+    // The plate is a box under the words: shown at the plate's strength, and blurring what
     // is under it (backdrop-filter, half the setting, as the blur's spread) where the blur is set.
     auto plate = [](const skin::Panel &p) -> const skin::Box * {
         if (!p.root) return nullptr;
         for (const skin::Box &b : p.root->children)
-            if (b.tag == L"::before") return &b;
+            if (b.tag == L"::backdrop") return &b;
         return nullptr;
     };
     // The blur of the card's backdrop filter (made more vivid too, with saturate()).

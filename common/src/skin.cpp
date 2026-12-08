@@ -789,6 +789,88 @@ const Offer kTextEffectOffers[] = {
     {L"text", L"glow-opacity", L"外发光不透明度", L"", Control::Slider, 0, 1, 0.01, L"0.8"},
 };
 
+// What a format 2 text has of its own (<textstyle/>): the fields of a format 1 text that are about how its
+// words look, with the ranges the built-in components' texts have always had.
+std::vector<PresetField> TextStyleFields() {
+    auto number = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, double min, double max, double step,
+                     const wchar_t *unit, bool none = false) {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.min = min, f.max = max, f.step = step, f.unit = unit, f.zeroNone = none;
+        return f;
+    };
+    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control, std::vector<Option> options = {}) {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.control = control, f.options = std::move(options);
+        return f;
+    };
+    return {
+        other(L"font", L"字体", L"列出为所有用户安装的字体和导入的字体文件。", L"", Control::Font),
+        number(L"weight", L"字重", L"字体不含所选字重时，使用最接近的字重。", L"400", 100, 900, 50, L"weight"),
+        number(L"size", L"相对大小", L"相对于组件大小。", L"1", 0.05, 2, 0.01, L"times"),
+        other(L"color", L"颜色", L"", L"#FFFFFF", Control::Color),
+        number(L"opacity", L"不透明度", L"", L"1", 0, 1, 0.01, L"percent"),
+        number(L"tracking", L"字距", L"相对于本段文字的字号。", L"0", -0.2, 0.5, 0.005, L"em"),
+        number(L"rise", L"基线偏移", L"相对于本行基线上移的距离，负值下移；相对于组件大小。", L"0", -0.5, 0.5, 0.005, L"em"),
+        number(L"max", L"最大宽度", L"超出时以省略号截断；为 0 时不限制。相对于组件大小。", L"0", 0, 30, 0.1, L"em", true),
+        other(L"figures", L"数字宽度", L"等宽数字在数值变化时宽度保持不变。", L"proportional", Control::Choice, {{L"proportional", L"比例"}, {L"tabular", L"等宽"}}),
+        other(L"style", L"字形", L"", L"normal", Control::Choice, {{L"normal", L"常规"}, {L"italic", L"斜体"}}),
+        other(L"case", L"大小写", L"仅作用于拉丁字母。", L"none", Control::Choice, {{L"none", L"不转换"}, {L"upper", L"全部大写"}, {L"lower", L"全部小写"}}),
+    };
+}
+
+// What a <backdrop/> has besides a format 1 panel's: how its plate is filled, its edge and its shadow. The
+// defaults are a plate of one colour with neither.
+std::vector<PresetField> BackdropFields(std::vector<PresetField> had) {
+    auto number = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, double min, double max, double step,
+                     const wchar_t *unit, bool none = false, const wchar_t *option = L"") {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback;
+        f.min = min, f.max = max, f.step = step, f.unit = unit, f.zeroNone = none;
+        if (*option) f.parent = L"fill", f.option = option;
+        return f;
+    };
+    auto other = [](const wchar_t *id, const wchar_t *label, const wchar_t *detail, const wchar_t *fallback, Control control, const wchar_t *option = L"") {
+        PresetField f;
+        f.id = id, f.label = label, f.detail = detail, f.fallback = fallback, f.control = control;
+        if (*option) f.parent = L"fill", f.option = option;
+        return f;
+    };
+    PresetField fill = other(L"fill", L"填充",
+                             L"圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片；纯色：只用底色；渐变、图片：以所选颜色或图片铺满。",
+                             L"color", Control::Choice);
+    fill.options = {{L"acrylic", L"亚克力"}, {L"clear", L"通透玻璃"}, {L"light", L"浅色亚克力"}, {L"color", L"纯色"}, {L"gradient", L"渐变"}, {L"picture", L"图片"}};
+    const std::vector<PresetField> filled = {
+        fill,
+        number(L"tint", L"底色浓度", L"填充为亚克力时，盖在模糊画面上的底色有多浓。", L"0.4", 0, 1, 0.01, L"percent", false, L"acrylic"),
+        other(L"ink", L"浅色卡片文字颜色", L"填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。", L"#16181D", Control::Color, L"light"),
+        other(L"colors", L"渐变颜色", L"渐变的各个颜色及其位置。", L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%", Control::Colors, L"gradient"),
+        number(L"angle", L"渐变角度", L"0 度自下而上，90 度自左向右。", L"135", 0, 360, 1, L"degrees", false, L"gradient"),
+        other(L"picture", L"图片", L"铺满底板。所选图片也会显示在开机登录界面上。", L"", Control::Picture, L"picture"),
+        number(L"picture_blur", L"图片模糊", L"相对于组件大小；为 0 时不模糊。", L"0", 0, 2, 0.01, L"em", true, L"picture"),
+        number(L"picture_dim", L"图片亮度", L"", L"1", 0.1, 1, 0.01, L"percent", false, L"picture"),
+    };
+    std::vector<PresetField> out;
+    for (PresetField &f : had) {
+        const bool shape = f.id == L"shape";
+        // As the built-in components word and measure them.
+        if (f.id == L"radius" || f.id == L"padding_x" || f.id == L"padding_y") f.unit = L"em";
+        if (f.id == L"padding_x") f.detail = L"内容到底板左右边缘的距离，相对于组件大小。";
+        if (f.id == L"padding_y") f.detail = L"内容到底板上下边缘的距离，相对于组件大小。";
+        if (f.id == L"blur") f.detail = L"模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。", f.unit = L"em", f.zeroNone = true;
+        out.push_back(std::move(f));
+        if (shape) out.insert(out.end(), filled.begin(), filled.end());
+    }
+    out.push_back(number(L"saturation", L"饱和度", L"亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。", L"1.6", 1, 3, 0.05, L"times"));
+    out.push_back(number(L"outline", L"描边", L"底板边缘一圈细线的浓度，像玻璃的边。", L"0", 0, 1, 0.01, L"percent"));
+    out.push_back(other(L"outline_color", L"描边颜色", L"", L"#FFFFFF", Control::Color));
+    out.push_back(number(L"outline_width", L"描边粗细", L"相对于组件大小。", L"0.0625", 0.005, 0.3, 0.0025, L"em"));
+    out.push_back(number(L"outline_glow", L"描边发光", L"描边向外的柔光范围，颜色与描边相同；相对于组件大小，为 0 时不发光。", L"0", 0, 2, 0.01, L"em", true));
+    out.push_back(number(L"drop", L"投影", L"底板下方阴影的浓度。", L"0", 0, 1, 0.01, L"percent"));
+    return out;
+}
+
 // UsePreviewStores's source, and what it gives for `folder`.
 std::mutex g_storesLock;
 std::function<std::shared_ptr<const expr::Value>(const std::wstring &)> g_stores;
@@ -2133,7 +2215,10 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
             std::replace(id.begin(), id.end(), L'-', L'_');
             add(o, id);
         }
-        if (preset == L"backdrop") add(kBackdropBlur, L"blur");
+        if (preset == L"backdrop") {
+            add(kBackdropBlur, L"blur");
+            return BackdropFields(std::move(out));
+        }
     } else if (preset == L"reflection") {
         for (const Offer &o : kReflectionOffers) add(o, o.attribute);
     } else if (preset == L"texteffects") {
@@ -2146,6 +2231,23 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
             out.back().unit = width ? L"em" : o.control == Control::Slider ? L"percent" : L"";
             out.back().zeroNone = width;
         }
+        PresetField gradient;
+        gradient.id = L"gradient", gradient.label = L"渐变", gradient.detail = L"以渐变代替文字的颜色。", gradient.fallback = L"false";
+        gradient.control = Control::Toggle;
+        PresetField colors;
+        colors.id = L"gradient_colors", colors.label = L"渐变颜色", colors.detail = L"渐变的各个颜色及其位置。";
+        colors.fallback = L"#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%";
+        colors.control = Control::Colors, colors.parent = L"gradient";
+        PresetField angle;
+        angle.id = L"gradient_angle", angle.label = L"渐变角度", angle.detail = L"0 度自下而上，90 度自左向右。", angle.fallback = L"90";
+        angle.min = 0, angle.max = 360, angle.step = 1, angle.unit = L"degrees", angle.parent = L"gradient";
+        PresetField span;
+        span.id = L"gradient_span", span.label = L"渐变范围", span.detail = L"每段文字各用一条渐变，或整个组件共用一条。", span.fallback = L"text";
+        span.control = Control::Choice, span.parent = L"gradient";
+        span.options = {{L"text", L"每段文字"}, {L"panel", L"整个组件"}};
+        out.insert(out.end(), {gradient, colors, angle, span});
+    } else if (preset == L"textstyle") {
+        return TextStyleFields();
     }
     return out;
 }
@@ -2507,11 +2609,12 @@ namespace {
 // `a` and `b` the same, the boxes `apart` keys compared but for how they are turned and faded, and so
 // the words and breaks straight in them, which carry their style (`within`).
 bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bool within = false) {
-    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.button != b.button ||
+    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.behind != b.behind || a.mirrors != b.mirrors || a.button != b.button ||
         a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;
     if (a.svg != b.svg && (!a.svg || !b.svg || !(*a.svg == *b.svg))) return false;
+    if (a.letters != b.letters && (!a.letters || !b.letters || !(*a.letters == *b.letters))) return false;
     if (!Same(a.live, b.live) || a.animations.size() != b.animations.size()) return false;
     for (size_t i = 0; i < a.animations.size(); ++i) {
         const BoxAnimation &x = a.animations[i], &y = b.animations[i];

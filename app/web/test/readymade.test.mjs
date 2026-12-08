@@ -1,0 +1,32 @@
+// Which settings of a ready-made group its page shows (src/editor/readymade.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { shownIn } from '../src/editor/readymade.ts';
+
+const plate = {
+  opacity: '1', shape: 'plate', fill: 'acrylic', tint: '0.4', color: '#000000', radius: '0.3', padding_x: '0.6', padding_y: '0.4',
+  blur: '1', saturation: '1.6', outline: '0', outline_color: '#FFFFFF', outline_width: '0.06', outline_glow: '0', drop: '0', wash: '1',
+};
+const shown = (preset, values) =>
+  shownIn({ id: 'g', preset }, Object.entries(values).map(([name, value]) => ({ id: 'g.' + name, value }))).map(st => st.id.slice(2));
+
+test('a glow shows its strength, shape and color, and what the component adds', () => {
+  assert.deepEqual(shown('backdrop', { ...plate, shape: 'glow', tint: undefined }).filter(n => n !== 'tint'), ['opacity', 'shape', 'color', 'wash']);
+});
+
+test('a plate shows what its fill uses', () => {
+  const of = more => shown('backdrop', { ...plate, ...more });
+  assert.ok(['color', 'blur', 'saturation', 'outline', 'drop'].every(n => of({}).includes(n)));
+  assert.ok(!of({}).includes('outline_color') && of({ outline: '0.2' }).includes('outline_color'));
+  assert.ok(!of({ fill: 'light' }).includes('color') && !of({ fill: 'gradient' }).includes('saturation'));
+  assert.ok(!of({ fill: 'picture' }).includes('blur') && of({ fill: 'picture' }).includes('color'));
+  assert.ok(!of({ blur: '0' }).includes('saturation'));
+  // A fill of the component's own is drawn with the color.
+  assert.ok(of({ fill: 'cover' }).includes('color') && of({ fill: 'cover' }).includes('blur'));
+});
+
+test('settings left off the page hide nothing', () => {
+  const { shape, fill, outline, ...rest } = plate;
+  assert.ok(['color', 'saturation', 'outline_color', 'radius'].every(n => shown('backdrop', rest).includes(n)));
+  assert.equal(shown('textstyle', { font: '', weight: '400' }).length, 2);
+});

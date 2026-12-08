@@ -60,7 +60,7 @@ Read these as you need them:
 |---|---|
 | `format2-minimal` | Words of the person's own in a colour they pick: the smallest start. |
 | `format2-clock` | The time with optional seconds and AM/PM, and the date. |
-| `format2-adjustable-clock` | The same with a `<font>`, a weight and the date's place to choose, and the ready-made text effects, shadow and backdrop (`extend`). |
+| `format2-adjustable-clock` | The same with nearly everything to adjust, through the ready-made text styles, text effects, shadow and backdrop (`extend`). |
 | `format2-picture-ring` | A picture the person chooses (`<picture>`) with a ring spectrum around it. |
 | `format2-dial` | An analogue dial: marks and hands placed absolutely and turned. |
 | `format2-battery-ring` | An SVG ring filled with the charge. |
@@ -163,10 +163,16 @@ Expressions are Lua's: `~=` for not equal, `and`, `or`, `not`, `..` to join word
 - **Give the person settings** for what they will want to change: colour and font at least, switches
   for optional parts. Labels show in the AnimeLogon app as written; give them translations
   (Translation in the reference) or write them in your audience's language.
-- **Use the ready-made groups** rather than settings of your own for the same thing: in
-  `<properties>`, `<texteffects/>` (an outline and a glow round the letters), `<shadow/>`,
-  `<backdrop/>` and `<reflection/>`, and beside it `<animation/>` (how the panel comes in). Name them
-  in the panel's `extend="animation texteffects shadow backdrop"`, or they do nothing.
+- **Use the ready-made groups** rather than settings and CSS of your own for the same thing: in
+  `<properties>`, a `<textstyle id="title" label="Title"/>` for each text (its font, weight, size,
+  colour and the rest; `show="true"` gives it a switch), `<texteffects/>` (an outline, a glow and a
+  gradient), `<backdrop/>` (a glow, or a plate of acrylic, glass, a colour, a gradient or a picture,
+  with an edge and a shadow), `<shadow/>` and `<reflection/>`, and beside it `<animation/>` (how the
+  panel comes in). Name them where they apply, or they do nothing:
+  `extend="animation texteffects shadow backdrop"` on the panel, `extend="title"` on the text.
+  AnimeLogon 1.2 and earlier refuse a component with a `<textstyle>`, a backdrop's `fill` and other
+  newer attributes, or more than 256 settings (The version they need, in the reference's Settings):
+  for those versions write the texts' settings and CSS yourself, and `<backdrop/>` bare.
 - **Stay readable on any wallpaper:** a soft shadow (`<shadow opacity="0.35"/>`, or
   `filter: drop-shadow(…)`), and a backdrop the person can turn on.
 - **Hide what has no data:** wrap a part in `{#if Media.title}` … `{/if}` rather than showing empty
