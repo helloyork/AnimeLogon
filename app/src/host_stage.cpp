@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "animelogon/bitmap.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
@@ -146,7 +145,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     }
     entry.sent = true;
     if (!SharedFrame(projects_.id(), query, *f, false, &entry, bytes, headers)) {
-        *bytes = bitmap::Build(f->width, f->height, f->back.data(), f->back.size());
+        *bytes = WholeBitmap(*f);
         *pictureBytes = bytes->size();
     }
     const auto add = [&](const std::wstring &header) { *headers += (headers->empty() ? L"" : L"\r\n") + header; };

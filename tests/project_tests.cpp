@@ -493,11 +493,12 @@ TEST(ProjectBuiltWithItsScenesLayers) {
     };
     const std::vector<uint8_t> before = drawn(t);
     CHECK(Off(before, drawn(without)) > 40 && pictures.Drawn().empty());
-    for (int n = 0; n < 2; ++n) {
-        drawn(n ? without : t);
+    pictures.Wait();
+    CHECK(pictures.Drawn() == Ids{built} && pictures.Drawn().empty());
+    for (const theme::Theme *of : {&t, &without}) {
+        drawn(*of);
         pictures.Wait();
-        CHECK(pictures.Drawn() == Ids{built} && pictures.Drawn().empty());
-        drawn(n ? without : t);
+        drawn(*of);
     }
     CHECK(Off(drawn(t), drawn(without)) <= 1 && Off(drawn(t), before) > 40);
     // As a person who has the theme.

@@ -14,6 +14,9 @@ interface Pending {
   gesture: number;
 }
 
+// How many of the wallpaper's pieces lie under each component that is shown.
+export type Levels = Record<string, number>;
+
 export const pv = {
   rev: 0,           // the newest picture the native side has drawn
   seq: 0,           // numbers what the page asked for, so it can tell which answer is whose
@@ -31,12 +34,17 @@ export const pv = {
   moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
   blends: {} as Record<string, Blend>,  // what the components that blend with what is under them do it by (blend.ts)
   covers: {} as Covers,     // what covers the components the page draws itself that have a layer over them (covers.tsx)
+  pieces: 0,        // how many pieces of the wallpaper lie over the lowest part of it, the components between them (media.tsx ScenePiece)
   asked: '',        // the size last asked for
   waiting: false,
   pending: null as Pending | null,
   commit: false,
   // What is on the stage: an object URL of the picture, its revision and the request it answered.
   url: '',
+  urls: [''] as string[],   // where the wallpaper is in pieces, one for each level of them, of the components there; the first is url
+  shownPieces: 0,
+  shownLevels: {} as Levels,
+  framed: false,    // a frame of the wallpaper is on the stage, its pieces over it (stageFrame)
   previous: '',     // the picture before a change of wallpaper, fading out over the new one
   shown: 0,
   shownSeq: 0,
@@ -88,21 +96,21 @@ export function requestPreviewAgain() {
 }
 export function resetPreview() {
   clearTimeout(fitTimer);
-  if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], blends: {}, covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  revoke(pv.urls);
+  Object.assign(pv, { urls: [''], pieces: 0, shownPieces: 0, shownLevels: {}, framed: false, asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], blends: {}, covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; blends?: Record<string, Blend>; covers?: Covers }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; blends?: Record<string, Blend>; covers?: Covers; pieces?: number; levels?: Levels }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own; in this picture's pixels.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
   if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], blends: m.blends || {}, covers: m.covers || {}, waiting: false });
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], blends: m.blends || {}, covers: m.covers || {}, pieces: m.pieces || 0, waiting: false });
   notify();
-  show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
+  show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] }, m.pieces || 0, m.levels || {});
   if (pv.pending) pump();
   else if (pv.commit) {
     pv.commit = false;
@@ -120,23 +128,41 @@ export function decoded(url: string): Promise<HTMLImageElement> {
   return img.decode().then(() => img, () => img);
 }
 
-function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGlass) {
+const revoke = (urls: string[]) => urls.forEach(u => u && URL.revokeObjectURL(u));
+
+// The stage has put a frame of the wallpaper up, its pieces with it, or has none any more. Components that lie under a
+// piece are not shown before: they would be seen whole for a moment, over what covers them.
+const FRAME_WAIT = 3000;
+let frameWaits: (() => void)[] = [];
+export function stageFrame(there: boolean) {
+  if (pv.framed === there) return;
+  pv.framed = there;
+  if (there) frameWaits.splice(0).forEach(f => f());
+}
+const framed = () => pv.framed ? Promise.resolve() : new Promise<void>(ok => {
+  frameWaits.push(ok);
+  setTimeout(ok, FRAME_WAIT);
+});
+
+function show(rev: number, seq: number, layer: boolean, glass: typeof pv.shownGlass, pieces: number, levels: Levels) {
   const open = getState().open;
   const wallpaper = open ? open.wallpaper.ref + '/' + open.fit : '';
-  fetchPicture(`${ORIGIN}preview?r=${rev}`).then(async url => {
-    if (!url) return;
+  const there = new Set(Object.values(levels));
+  Promise.all(Array.from({ length: pieces + 1 }, (_, n) =>
+    n === 0 ? fetchPicture(`${ORIGIN}preview?r=${rev}`) : there.has(n) ? fetchPicture(`${ORIGIN}preview?r=${rev}&level=${n}`) : null)).then(async got => {
+    const urls = got.map(u => u ?? ''), url = urls[0];
+    if (!url) return revoke(urls);
     // On the stage the <img> holds it from then on.
-    await decoded(url);
-    if (rev < pv.shown) {
-      URL.revokeObjectURL(url);
-      return;
-    }
+    await Promise.all(urls.filter(u => u).map(decoded));
+    if (pieces) await framed();
+    if (rev < pv.shown) return revoke(urls);
     const old = pv.url;
+    revoke(pv.urls.slice(1));
     // A new wallpaper or fit: the old picture fades out over the new one.
     const changed = !!old && !!pv.wallpaper && wallpaper !== pv.wallpaper;
     if (pv.previous && pv.previous !== old) URL.revokeObjectURL(pv.previous);
     pv.previous = changed ? old : '';
-    Object.assign(pv, { url, shown: rev, shownSeq: seq, shownLayer: layer, shownGlass: glass, wallpaper });
+    Object.assign(pv, { url, urls, shownPieces: pieces, shownLevels: levels, shown: rev, shownSeq: seq, shownLayer: layer, shownGlass: glass, wallpaper });
     notify();
     if (old && !changed) URL.revokeObjectURL(old);
   });
@@ -200,7 +226,8 @@ export const clearValues = (inst: string, keys: string[]) => edit('clear', { ins
 // Pictures at the preview's size: the theme without the component, and the component alone over
 // nothing. While dragging, the page moves the second over the first; the native side draws the exact
 // result once the drag ends. Where components are drawn over it, the first has only those under it,
-// and a third has those over it, alone, which the page lays over the one it moves. Where a layer of the
+// and a third has those over it, alone, which the page lays over the one it moves; where the wallpaper is in
+// pieces, all three are of the components on its level alone. Where a layer of the
 // theme is over it, what covers it (covers.tsx) is ready with them.
 //
 // Each takes the native side a few drawings of the whole theme, so they are fetched ahead: for the
@@ -262,7 +289,8 @@ export function requestLift(inst: string, then?: (l: Lift | null) => void) {
   if (!pv.width || !pv.url) return then?.(null);
   const ready = liftFor(inst);
   if (ready) return then?.(ready);
-  if (blendedOver(inst, getState().open?.instances ?? [], pv.blends, pv.moving)) return then?.(null);
+  const list = (getState().open?.instances ?? []).filter(i => pv.shownLevels[i.id] === pv.shownLevels[inst]);
+  if (blendedOver(inst, list, pv.blends, pv.moving)) return then?.(null);
   const rev = pv.rev, key = inst + '@' + rev, gen = generation;
   const joined = coming.get(key);
   if (joined) {
@@ -271,7 +299,6 @@ export function requestLift(inst: string, then?: (l: Lift | null) => void) {
   }
   coming.set(key, then ? [then] : []);
   const id = encodeURIComponent(inst);
-  const list = getState().open?.instances ?? [];
   const at = list.findIndex(i => i.id === inst);
   const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
   const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];

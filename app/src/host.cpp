@@ -443,6 +443,15 @@ void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &co
     w.EndObject();
 }
 
+// Where the wallpaper is divided at its layers (parts.h): into how many `pieces` over the lowest part, and how many of
+// them lie under each component that is shown, its place in `levels`.
+void WriteLevels(json::Writer &w, const Division &division, const theme::Theme &t) {
+    w.Member(L"pieces", (int)division.cuts.size()).Key(L"levels").BeginObject();
+    for (size_t n = 0; division.any() && n < t.components.size(); ++n)
+        if (t.components[n].visible) w.Member(t.components[n].id, (int)division.LevelOf(n));
+    w.EndObject();
+}
+
 // What a picture of one component over nothing is to be laid over the page's wallpaper with, as a header
 // (X-Part-Blend: CSS's mix-blend-mode), where that is not as any picture is.
 std::wstring BlendHeader(skin::Blend blend) {
@@ -1393,6 +1402,7 @@ void Host::SendPreview(int seq) {
     w.EndObject();
     // What covers the components it draws itself, the glass included (Covers).
     WriteCovers(w, previewCovers_);
+    WriteLevels(w, previewDivision_, library_.open().empty() ? theme::Theme{} : library_.Edited(library_.open()));
     // Several only when spanning: the displays, in the picture's pixels.
     w.Key(L"screens").BeginArray();
     for (const Screen &s : screens_) {
@@ -1477,6 +1487,7 @@ void Host::RenderPreview(bool live) {
     glasses_.clear();
     previewCovers_.clear();
     previewBytes_.clear();
+    previewDivision_ = {};
     screens_.clear();
     previewLayer_ = previewAnimated_ = false;
     drawnW_ = previewW_;
@@ -1492,7 +1503,9 @@ void Host::RenderPreview(bool live) {
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
     previewAnimated_ = ProjectAnimated(library_.open());
-    previewLayer_ = previewAnimated_ || library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
+    previewDivision_ = Divided(library_.open(), t);
+    // So does one that is divided for the components to lie in (StillFrame).
+    previewLayer_ = previewDivision_.any() || previewAnimated_ || library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
@@ -1502,9 +1515,14 @@ void Host::RenderPreview(bool live) {
     if (screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t, previewMotion_, previewLayer_);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
-    if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
-        previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
+    for (size_t level = 0; level <= previewDivision_.cuts.size(); ++level) {
+        previewBytes_.emplace_back();
+        bool any = level == 0;
+        for (size_t n = 0; n < t.components.size(); ++n) any = any || (t.components[n].visible && previewDivision_.LevelOf(n) == level);
+        if (any && pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_, &screens_, L"", nullptr,
+                                   library_.open(), &previewMoving_, &glasses_, true, previewDivision_.any() ? &level : nullptr))
+            previewBytes_.back() = previewLayer_ ? Png(p) : Bmp(p);
+    }
     // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
     if (library_.settings().components) previewCovers_ = Covers(library_.open(), t, previewW_, previewH_, true);
     ++previewRev_;
@@ -1513,6 +1531,10 @@ void Host::RenderPreview(bool live) {
 std::vector<std::wstring> Host::LivePanelsAsked(const theme::Theme &t, const std::wstring &query) const {
     const bool moving = Param(query, L"moving") == L"1", blending = Param(query, L"blending") == L"1";
     return moving || blending ? live_.Panels(t, moving, blending) : std::vector<std::wstring>();
+}
+
+Division Host::Divided(const std::wstring &id, const theme::Theme &t) const {
+    return library_.settings().components ? DivisionOf(library_, id, t) : Division{};
 }
 
 std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
@@ -1603,6 +1625,9 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     }
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
     std::wstring why;
+    *pictureBytes = 0;
+    // A picture with layers by themselves.
+    if (const Division d = Divided(id, library_.Edited(id)); d.any() && !d.scene) return StillFrame(id, width, height, query, &entry, bytes, headers);
     if (plugged)
         return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
                            headers, pictureBytes);
@@ -1615,7 +1640,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
         entry.plugin.reset();
         entry.preview=std::make_unique<scene::Preview>(); entry.signature=signature; entry.sent=false;
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
-                                          library_.settings().render.quality);
+                                          library_.settings().render.quality, scene::PiecesFor((int)width, (int)height, scene::kMaxPieces));
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
         scenegraph::Document document;
         entry.hears = library_.LoadScene(id, &document) && scenegraph::ReadsSound(document);
@@ -1623,6 +1648,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
     if (entry.failed || tooSlow || wallpaper.sceneLegacy || entry.preview->Still()) {
+        if (StillFrame(id, width, height, query, &entry, bytes, headers)) return true;
         Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
@@ -1692,6 +1718,26 @@ void Straight(const uint8_t *from, UINT width, const RECT &box, uint8_t *to, flo
             to[3] = (uint8_t)a;
         }
     }
+}
+
+// A scene's piece as two pictures a page can lay over another, each rows of straight R G B A at `brightness`: at `over`
+// its light as far as it covers, and at `light` what it gives beyond that, opaque, to be added. Whether there is any of that.
+bool Split(const scene::PiecePixels &piece, float brightness, uint8_t *over, uint8_t *light) {
+    uint8_t table[256];
+    for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
+    unsigned any = 0;
+    for (const uint8_t *p = piece.bgra.data(), *end = p + piece.bgra.size(); p < end; p += 4, over += 4, light += 4) {
+        const unsigned a = p[3];
+        for (int c = 0; c < 3; ++c) {
+            const unsigned v = table[p[2 - c]], covered = std::min(v, a);
+            over[c] = a ? (uint8_t)((covered * 255 + a / 2) / a) : 0;
+            light[c] = (uint8_t)(v - covered);
+            any |= v - covered;
+        }
+        over[3] = (uint8_t)a;
+        light[3] = 255;
+    }
+    return any != 0;
 }
 
 // Where a part of a frame `width` x `height` goes, in fractions of it, as JSON.
@@ -1996,22 +2042,42 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
 // bitmap is then decoded again on the page's side. So a plugin's frames, a web wallpaper's and a
 // scene's go through memory the page shares, made once for the entry and handed to the page with a
 // token; the response only says where in it the frame is, and the page puts the pixels on a canvas as
-// they are. It holds the frame's pixels and after them its front's (a plugin's characters). The page
+// they are. It holds the frame's pixels and after them its front's (a plugin's characters) or a scene's pieces, which
+// the page lays its components between (media.tsx ScenePiece). The page
 // reads it while it handles the response and asks for the next frame only after, and this writes into
 // it only while answering one.
 bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
-                       std::vector<uint8_t> *bytes, std::wstring *headers) {
+                       std::vector<uint8_t> *bytes, std::wstring *headers, bool looked) {
     if (entry->unshared || f.width <= 0 || f.height <= 0) return false;
     const UINT fw = (UINT)f.width, fh = (UINT)f.height;
     const UINT64 plane = (UINT64)fw * fh * 4;
-    if (!entry->shared || entry->sharedBytes < plane * 2) {
+    const theme::Theme t = library_.Edited(id);
+    const std::vector<Screen> wall = ParamSize(query, L"h", 0, 2400) == 0 ? Wall(fw, fh) : std::vector<Screen>();
+    const float brightness = looked ? 1.0f : t.brightness;
+    // Blurred, a frame and its pieces are blurred together, after they are darkened.
+    const bool together = !looked && t.blur > 0.0f && !f.pieces.empty();
+    std::vector<uint8_t> back;
+    std::vector<scene::PiecePixels> pieces;
+    if (together) {
+        back = f.back;
+        pieces = f.pieces;
+        ApplyBrightness(back.data(), back.size() / 4, 4, brightness);
+        for (scene::PiecePixels &p : pieces) ApplyBrightness(p.bgra.data(), p.bgra.size() / 4, 4, brightness);
+        BlurFrame(&back, &pieces, fw, fh, t.blur, wall);
+    }
+    const std::vector<scene::PiecePixels> &over = together ? pieces : f.pieces;
+    UINT64 wanted = plane * 2;
+    for (const scene::PiecePixels &p : over) wanted += p.bgra.size() * 2;
+    if (!entry->shared || entry->sharedBytes < wanted) {
+        // Pieces grow and shrink as what is in them moves: in steps, so that this is seldom.
+        wanted = (wanted + plane - 1) / plane * plane;
         ComPtr<ICoreWebView2Environment12> env;
         ComPtr<ICoreWebView2_17> view;
         ComPtr<ICoreWebView2SharedBuffer> buffer;
         BYTE *at = nullptr;
         const int token = ++sharedTokens_;
         const std::wstring said = Format(L"{\"sceneFrames\":%d}", token);
-        if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(plane * 2, &buffer)) ||
+        if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(wanted, &buffer)) ||
             FAILED(buffer->get_Buffer(&at)) || !at ||
             FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
             entry->unshared = true;
@@ -2020,7 +2086,7 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
         }
         entry->shared = buffer;
         entry->sharedPixels = at;
-        entry->sharedBytes = plane * 2;
+        entry->sharedBytes = wanted;
         entry->sharedToken = token;
     }
     std::wstring json;
@@ -2033,12 +2099,19 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     } else {
         // The frame at the theme's brightness and blur, as the logon screen draws it, each display of
         // a wall on its own (OnResource does as much to a bitmap).
-        const theme::Theme t = library_.Edited(id);
         const RECT whole{0, 0, (LONG)fw, (LONG)fh};
-        Straight(f.back.data(), fw, whole, entry->sharedPixels, t.brightness, true);
-        const bool shaped = ParamSize(query, L"h", 0, 2400) == 0;
-        BlurWallpaper(entry->sharedPixels, fw, fh, t.blur, shaped ? Wall(fw, fh) : std::vector<Screen>());
-        json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"front\":", entry->sharedToken, fw, fh);
+        Straight(together ? back.data() : f.back.data(), fw, whole, entry->sharedPixels, together ? 1.0f : brightness, true);
+        if (!looked && !together) BlurWallpaper(entry->sharedPixels, fw, fh, t.blur, wall);
+        json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"pieces\":[", entry->sharedToken, fw, fh);
+        // Each piece, and what it gives beyond what it covers, where in the frame they go.
+        UINT64 at = plane;
+        for (const scene::PiecePixels &p : over) {
+            const bool light = Split(p, together ? 1.0f : brightness, entry->sharedPixels + at, entry->sharedPixels + at + p.bgra.size());
+            json += Format(L"%s{\"x\":%ld,\"y\":%ld,\"width\":%ld,\"height\":%ld,\"offset\":%llu,\"light\":%lld}", &p == over.data() ? L"" : L",", p.area.left, p.area.top,
+                           p.area.right - p.area.left, p.area.bottom - p.area.top, at, light ? (long long)(at + p.bgra.size()) : -1ll);
+            at += p.bgra.size() * 2;
+        }
+        json += L"],\"front\":";
         if (f.front.empty()) {
             json += L"null}";
         } else {
@@ -2053,6 +2126,44 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     const std::string utf8 = ToUtf8(json);
     bytes->assign(utf8.begin(), utf8.end());
     *headers = kSharedFrame;
+    return true;
+}
+
+bool Host::StillFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes,
+                      std::wstring *headers) {
+    const theme::Theme t = library_.Edited(id);
+    const Division division = Divided(id, t);
+    if (!division.any()) return false;
+    entry->still = true;
+    const std::shared_ptr<const Parts> parts =
+        pictures_.PlacedParts(t, id, division, width, height, ParamSize(query, L"h", 0, 2400) == 0 ? Wall(width, height) : std::vector<Screen>());
+    if (!parts) return false;
+    // The page has it: each change of a component asks for it again.
+    if (entry->stillSent == parts && entry->shared && Param(query, L"fresh") != L"1") {
+        const std::string same = "{\"same\":true}";
+        bytes->assign(same.begin(), same.end());
+        *headers = kSharedFrame;
+        return true;
+    }
+    plugin::Layers f;
+    f.width = (int)width;
+    f.height = (int)height;
+    f.back = parts->back.bgra;
+    for (const Picture &p : parts->pieces) {
+        scene::PiecePixels piece;
+        // Light alone has no cover to be seen by.
+        Picture seen = p;
+        for (size_t i = 0; i < seen.bgra.size(); i += 4) seen.bgra[i + 3] = *std::max_element(&seen.bgra[i], &seen.bgra[i] + 4);
+        piece.area = Visible(seen.bgra.data(), width, height);
+        const size_t row = (size_t)(piece.area.right - piece.area.left) * 4;
+        for (LONG y = piece.area.top; y < piece.area.bottom; ++y) {
+            const uint8_t *from = &p.bgra[((size_t)y * width + piece.area.left) * 4];
+            piece.bgra.insert(piece.bgra.end(), from, from + row);
+        }
+        f.pieces.push_back(std::move(piece));
+    }
+    if (!SharedFrame(id, query, f, false, entry, bytes, headers, true)) return false;
+    entry->stillSent = parts;
     return true;
 }
 
@@ -2072,6 +2183,7 @@ bool Host::SceneInputs(const std::wstring &id, double time, SceneEntry *entry, s
     input->data.time = time;
     const theme::Theme t = library_.Edited(id);
     input->framing = {t.fit, t.focus};
+    input->pieces = Divided(id, t).Layers();
     return true;
 }
 
@@ -2107,7 +2219,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     // A scene has no parts to drag: its settings are all the user changes.
     *bounds = L"[]";
     if (!SharedFrame(id, query, *f, false, entry, bytes, headers)) {
-        *bytes = bitmap::Build(f->width, f->height, f->back.data(), f->back.size());
+        *bytes = WholeBitmap(*f);
         *pictureBytes = bytes->size();
     }
     // A single picture drawn before the change it was asked for after: the next is on its way.
@@ -2316,7 +2428,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         if (PlacesAnswer(places::List::Installed(), path, query, i18n::Tag(i18n::Current()), &text)) body.assign(text.begin(), text.end());
         type = L"application/json";
     } else if (path == L"preview") {
-        body = previewBytes_;
+        // preview?r=&level=: of the components on that level, where the wallpaper is divided.
+        if (const size_t level = (size_t)wcstoul(Param(query, L"level").c_str(), nullptr, 10); level < previewBytes_.size()) body = previewBytes_[level];
         type = previewLayer_ ? L"image/png" : L"image/bmp";
     } else if (path == L"snapshot") {
         // Handed over once: the page keeps what it fetched, and the memory goes with it.
@@ -2349,12 +2462,15 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
+            // Where the wallpaper is divided, of those on its level: the others stay as they are.
+            const Division division = Divided(library_.open(), t);
+            const size_t level = division.LevelOf(at);
             // The component itself whole: the page covers it where it moves to (cover/, below).
-            if (what == L"only") t.layers.clear();
+            if (what == L"only" && !division.any()) t.layers.clear();
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewMoving_, nullptr, true))
+                                L"", nullptr, library_.open(), what == L"only" ? nullptr : &previewMoving_, nullptr, true, division.any() ? &level : nullptr))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2424,7 +2540,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             std::vector<std::wstring> unseen;
             if (wall.empty()) unseen = LivePanelsAsked(t, query);
             std::vector<Glass> glasses;
-            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
+            // With level=, those alone with so many of a divided wallpaper's pieces under them.
+            const std::wstring said = Param(query, L"level");
+            const size_t level = (size_t)wcstoul(said.c_str(), nullptr, 10);
+            if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, id, &unseen, &glasses, false, said.empty() ? nullptr : &level)) {
                 body = Png(p);
                 glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }
@@ -2555,6 +2674,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // and keys -- unless the settings say components take no input.
         const std::wstring id = path.substr(5, path.size() - 5 - 14);
         bool machine = false, network = false, boot = false;
+        Division division;
         json::Writer w;
         w.BeginObject().Key(L"parts").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
@@ -2567,6 +2687,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const bool shaped = height == 0;
             if (shaped) Shape(id, width, &height);
             const std::map<std::wstring, std::wstring> covers = Covers(id, t, width, height, shaped);
+            division = Divided(id, t);
             for (const theme::Instance &i : t.components) {
                 skin::Skin skin;
                 if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
@@ -2601,6 +2722,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
                     w.Member(L"instance", i.id).Member(L"takes", takes);
                     if (cover != covers.end()) w.Member(L"cover", cover->second);
+                    // How many of a divided wallpaper's `pieces` lie under it.
+                    w.Member(L"level", (int)division.LevelOf((size_t)(&i - t.components.data())));
                     w.EndObject();
                 }
             }
@@ -2608,7 +2731,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         LockReads(machine, network, boot);
         bool ready = false;
         LockData(&ready);
-        w.EndArray().Member(L"ready", ready).EndObject();
+        w.EndArray().Member(L"ready", ready).Member(L"pieces", (int)division.cuts.size()).EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -2684,17 +2807,20 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // moving=1 those that move, with blending=1 those that blend with the wallpaper, for one the page
         // plays (moving/<theme>.json, the pictures asked for with the same): {"panels": ["<instance>.p<n>"]}.
         // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
-        // have a layer over them (Covers).
+        // have a layer over them (Covers); `pieces` and `levels`: where they lie in a divided wallpaper (WriteLevels).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
         json::Writer w;
         std::map<std::wstring, std::wstring> covers;
+        Division division;
+        theme::Theme t;
         w.BeginObject().Key(L"panels").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const UINT width = ParamSize(query, L"w", 384, 3840);
             UINT height = 0;
             Shape(id, width, &height);
+            t = library_.Edited(id);
+            division = Divided(id, t);
             if (Wall(width, height).empty()) {
-                const theme::Theme t = library_.Edited(id);
                 const std::vector<std::wstring> panels = LivePanelsAsked(t, query);
                 for (const std::wstring &part : panels) w.String(part);
                 if (!panels.empty()) covers = Covers(id, t, width, height, false);
@@ -2702,6 +2828,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         }
         w.EndArray();
         WriteCovers(w, covers);
+        WriteLevels(w, division, t);
         w.EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());

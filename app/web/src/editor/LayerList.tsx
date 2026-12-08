@@ -1,5 +1,5 @@
-// The Editor's list of everything that is drawn, top first (layerrows.ts): the components and the layers cut
-// out of the wallpaper, then the layers of the project's picture with their effects, the background last. A tree
+// The Editor's list of everything that is drawn, top first (layerrows.ts): the components, and among them the
+// layers of the project's picture with their effects or those cut out of the wallpaper, the background last. A tree
 // with one stop for the keyboard: the arrows go from row to row and fold, F2 renames, Delete deletes. A row
 // is dragged to another place, which a line shows; several layers are selected with Ctrl and Shift.
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
@@ -12,7 +12,7 @@ import type { SceneLayer } from '../types';
 import { cx, IconButton } from '../ui/controls';
 import { AddMenu } from './AddMenu';
 import { ItemMenu, type ItemAt } from './ItemMenu';
-import { dropEffect, dropLayers, GROUND, layerRows, type Box, type Drop, type Row } from './layerrows';
+import { dropEffect, dropLayers, GROUND, layerRows, past, type Box, type Drop, type Row } from './layerrows';
 import { iconOf, ShapePicture } from './Outline';
 import { addedAs, CAMERA, chosen, edit, effectPart, findLayer, hidden, moveLayers, sceneLayer, setEffect, showLayers } from './scene';
 import { cameraIcon, effectIcon, LayerPicture } from './sceneicons';
@@ -106,11 +106,11 @@ export function LayerList() {
           shown = { line: to.line, depth: r.depth };
           act = () => edit([{ do: 'effectMove', effect: r.effect, at: to.at }]);
         }
-      } else if (r.kind === 'layer' && !stackItem(r.id)) {
+      } else if (r.kind === 'layer') {
         const to: Drop | null = dropLayers(rows, boxes, ids, at, Math.floor((x - left - 12) / STEP));
         if (to) {
           shown = to;
-          act = () => moveLayers(ids, to.parent, to.at);
+          act = () => moveLayers(ids, to.parent, to.at, to.over);
         }
       } else {
         // The theme's stack, where the native side says how far each may go (stackrows.ts).
@@ -118,7 +118,7 @@ export function LayerList() {
         const from = mine.findIndex(n => n.row.key === r.key), { row, stop: by } = target(items, from, rowAt(mine.map(n => boxes[n.i]), from, at));
         if (by) held = { name: layerOf(by)?.name ?? '', at: { top: y - 14, left: left + width + 12 } };
         if (row !== from) {
-          shown = { line: row > from ? (mine[row + 1]?.i ?? mine[row].i + 1) : mine[row].i, depth: 0 };
+          shown = { line: row > from ? (mine[row + 1]?.i ?? past(rows, mine[row].i)) : mine[row].i, depth: 0 };
           act = () => moveTo(r.id, placeOf(row, items.length));
         }
       }

@@ -598,7 +598,10 @@ private:
     // The size it was last drawn at: smaller than that while a live edit is under way.
     UINT drawnW_ = 0, drawnH_ = 0;
     bool previewMotion_ = false, previewLayer_ = false;
-    std::vector<uint8_t> previewBytes_;
+    // The picture of the components, or of everything; where the wallpaper is divided at its layers (parts.h), one
+    // of the components on each level, how many of the wallpaper's pieces lie under them: empty where there are none.
+    std::vector<std::vector<uint8_t>> previewBytes_;
+    Division previewDivision_;
     std::vector<uint8_t> snapshot_;  // Snapshot's PNG until the page has fetched it
     // PictureThumbnail's PNGs, by picture id: a picture's id is its content, so one never changes.
     // A theme names at most 16; a few themes' worth are kept.
@@ -637,6 +640,7 @@ private:
         bool credential = false;
         std::wstring mock, point;
         bool sent = false;  // a plugin's or a scene's: its newest frame has been sent to the page
+        std::shared_ptr<const Parts> stillSent;  // StillFrame's, sent last
         // The memory its frames reach the page through (SharedFrame), and the token the
         // page knows it by; or `unshared`, where it cannot be had and frames go as bitmaps.
         Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> shared;
@@ -682,8 +686,14 @@ private:
     // A plugin's, a web wallpaper's or a scene's frame `frame` through memory shared with the page,
     // `bytes` then saying where in it (JSON). False where memory cannot be shared, and frames go as
     // bitmaps.
+    // `looked`: the frame has the theme's brightness and blur already.
     bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
-                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
+                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers, bool looked = false);
+    // Where theme `t`'s wallpaper is divided for its components (parts.h); nowhere while they are not shown.
+    Division Divided(const std::wstring &id, const animelogon::theme::Theme &t) const;
+    // A wallpaper that stands still, divided so, as a frame in pieces. False when it is not there.
+    bool StillFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, SceneEntry *entry,
+                    std::vector<uint8_t> *bytes, std::wstring *headers);
     int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
     animelogon::web::Playing playing_;  // what plays, as web wallpapers' previews are told it

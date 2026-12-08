@@ -135,6 +135,10 @@ public:
     // While there are any, `parts` are what Theme draws `themeId`'s wallpaper from: a project's scene, which is drawn
     // elsewhere, divided as DivisionOf says. Without pieces it is the whole of it, for the components to lie on.
     void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) { given_ = {themeId, std::move(parts)}; }
+    // The wallpaper of `themeId` in the parts Theme draws it from, divided as `division` says, at the theme's
+    // brightness and blur on a display of that size; null when it is not there, or not yet.
+    std::shared_ptr<const Parts> PlacedParts(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
+                                             UINT width, UINT height, const std::vector<Screen> &screens);
     // Waits for the scenes being drawn in parts.
     void Wait();
 
@@ -179,9 +183,6 @@ private:
     // The wallpaper of `theme` divided as `division` says, no more than 1920 pixels wide, or no larger than it was
     // given (Show); null when it is not there, or not yet.
     std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division);
-    // The same on a display, as PlaceParts gives it.
-    std::shared_ptr<const Parts> PlacedParts(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
-                                             UINT width, UINT height, const std::vector<Screen> &screens);
 
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.

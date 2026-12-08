@@ -499,7 +499,8 @@ TEST(SceneBentLayerIsPickedWhereItIs) {
 }
 
 // With ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', what a 4K frame of each costs on
-// this machine's card, and whether opening them over and over leaves anything behind.
+// this machine's card, in one picture and in pieces divided at its topmost nodes, and whether opening them over and
+// over leaves anything behind.
 TEST(SceneCostsOnThisMachine) {
     wchar_t list[4096];
     if (!GetEnvironmentVariableW(L"ANIMELOGON_SCENES", list, 4096)) return;
@@ -528,8 +529,6 @@ TEST(SceneCostsOnThisMachine) {
     D3D11_TEXTURE2D_DESC d{};
     d.Width = 3840; d.Height = 2160; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    ComPtr<ID3D11Texture2D> output;
-    CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &output)));
     const double before = used();
     double after = 0;
     for (int round = 0; round < 10; ++round) {
@@ -538,36 +537,49 @@ TEST(SceneCostsOnThisMachine) {
             const size_t end = std::min(rest.find(L';'), rest.size());
             const std::wstring dir = rest.substr(0, end);
             rest.erase(0, end + 1);
-            scene::Files files;
-            sg::Document document;
-            scene::Renderer renderer;
-            if (!scene::LoadFiles(dir, false, &files, &document, &why) || !renderer.Open(device.Get(), files, 3840, 2160, 0, &why)) {
-                std::wprintf(L"    %s: %s\n", dir.c_str(), why.c_str());
-                CHECK(false);
-                return;
+            for (const size_t room : {0, 1, 2, 4}) {
+                scene::Files files;
+                sg::Document document;
+                scene::Renderer renderer;
+                if (!scene::LoadFiles(dir, false, &files, &document, &why) || !renderer.Open(device.Get(), files, 3840, 2160, 0, &why)) {
+                    std::wprintf(L"    %s: %s\n", dir.c_str(), why.c_str());
+                    CHECK(false);
+                    return;
+                }
+                std::vector<std::wstring> cuts;
+                for (size_t n = document.nodes.size(); n-- > 1 && cuts.size() < room;)
+                    if (!document.nodes[n].id.empty()) cuts.insert(cuts.begin(), document.nodes[n].id);
+                if (cuts.size() < room) break;
+                const scene::PieceLayout layout(3840, 2160, room);
+                d.Width = (UINT)layout.TextureWidth(); d.Height = (UINT)layout.TextureHeight();
+                ComPtr<ID3D11Texture2D> output;
+                CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &output)));
+                // The moments differ, as they do on a lock screen; the first frames make what is kept.
+                const int frames = round ? 5 : 400;
+                double cpu = 0;
+                std::vector<float> gpu;
+                for (int i = 0; i < frames; ++i) {
+                    scene::Inputs in;
+                    in.data.time = 1 + i / 60.0;
+                    in.pieces = cuts;
+                    float ms = 0;
+                    scene::PiecesDrawn drawn;
+                    LARGE_INTEGER f, a, b;
+                    QueryPerformanceFrequency(&f);
+                    // By turns: the processor's time without waiting for the card, and the card's with.
+                    const bool wait = i % 2 == 0;
+                    QueryPerformanceCounter(&a);
+                    CHECK(renderer.Draw(in, nullptr, output.Get(), 1, &ms, &why, wait, room, &drawn));
+                    QueryPerformanceCounter(&b);
+                    if (i < 40) continue;
+                    if (wait) gpu.push_back(renderer.CardMilliseconds());
+                    else cpu += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
+                }
+                if (round) continue;
+                std::sort(gpu.begin(), gpu.end());
+                std::wprintf(L"    %s in %zu piece(s): card %.3f ms, processor %.3f ms, %.0f MB\n",
+                             dir.c_str(), room, gpu[gpu.size() / 2], cpu / (frames / 2 - 20), used() - before);
             }
-            // The moments differ, as they do on a lock screen; the first frames make what is kept.
-            const int frames = round ? 5 : 400;
-            double cpu = 0;
-            std::vector<float> gpu;
-            for (int i = 0; i < frames; ++i) {
-                scene::Inputs in;
-                in.data.time = 1 + i / 60.0;
-                float ms = 0;
-                LARGE_INTEGER f, a, b;
-                QueryPerformanceFrequency(&f);
-                // By turns: the processor's time without waiting for the card, and the card's with.
-                const bool wait = i % 2 == 0;
-                QueryPerformanceCounter(&a);
-                CHECK(renderer.Draw(in, nullptr, output.Get(), 1, &ms, &why, wait));
-                QueryPerformanceCounter(&b);
-                if (i < 40) continue;
-                if (wait) gpu.push_back(renderer.CardMilliseconds());
-                else cpu += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
-            }
-            if (round) continue;
-            std::sort(gpu.begin(), gpu.end());
-            std::wprintf(L"    %s: card %.3f ms, processor %.3f ms, %.0f MB\n", dir.c_str(), gpu[gpu.size() / 2], cpu / (frames / 2 - 20), used() - before);
         }
         if (round == 0) after = used();
     }

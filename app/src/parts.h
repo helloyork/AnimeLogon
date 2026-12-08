@@ -11,6 +11,7 @@
 
 #include "animelogon/files.h"
 #include "animelogon/placement.h"
+#include "animelogon/pluginpreview.h"
 #include "animelogon/scenepieces.h"
 #include "animelogon/settings.h"
 #include "animelogon/skinpreview.h"
@@ -56,6 +57,8 @@ struct Parts {
 
 // The parts of a frame `width` x `height`, opaque, with its `pieces`.
 Parts PartsOf(int width, int height, const std::vector<uint8_t> &back, const std::vector<animelogon::scene::PiecePixels> &pieces);
+// A frame with its pieces laid over it, as a bitmap (bitmap.h).
+std::vector<uint8_t> WholeBitmap(const animelogon::plugin::Layers &frame);
 // A layer by itself as a piece `width` x `height`.
 animelogon::Picture PieceOf(const animelogon::files::Shape &own, UINT width, UINT height);
 // Makes the parts as large as said.
@@ -64,5 +67,10 @@ bool ScaleParts(const Parts &from, UINT width, UINT height, Parts *out);
 // and blurred as BlurWallpaper blurs it: laid over one another they give what it gives. Never `whole`.
 bool PlaceParts(const Parts &from, animelogon::Scaling fit, animelogon::Focus focus, float brightness, float blurPercent,
                 UINT width, UINT height, const std::vector<Screen> &screens, Parts *out);
+
+// Blurs a frame `width` x `height` that comes with its pieces as PlaceParts does, only where each piece reaches: for
+// frames that follow one another. Their areas grow by as far as the blur does.
+void BlurFrame(std::vector<uint8_t> *back, std::vector<animelogon::scene::PiecePixels> *pieces, UINT width, UINT height, float blurPercent,
+               const std::vector<Screen> &screens);
 
 }  // namespace app

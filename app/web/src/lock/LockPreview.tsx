@@ -17,7 +17,7 @@ import { t as tr } from '../i18n';
 import { blendOf, type Blend } from '../blend';
 import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
-import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
@@ -138,6 +138,7 @@ interface Entering {
   instance: string;  // the placement it is a panel of
   takes: boolean;    // its component takes input: shown live once in (LiveComponent)
   cover?: string;    // where what covers it is served, when a layer of the theme is over it (covers.tsx)
+  level?: number;    // how many pieces of the wallpaper lie under it (media.tsx ScenePiece)
   theme: string;
   query: string;  // what its pictures were asked for with
   url: string;
@@ -154,9 +155,11 @@ const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 // they are now, as this person's own lock screen would (host.cpp): what is playing is read once
 // the preview opens, so the panels wait for it, for at most three seconds. Panels that show what
 // is playing are drawn again every second; all are again as the clock turns (the query changes).
-// The pictures shown stay until the new ones are decoded, so nothing blinks.
+// The pictures shown stay until the new ones are decoded, so nothing blinks. `pieces`: how many the
+// wallpaper has for panels to lie between (media.tsx ScenePiece).
 function useEntering(id: string, query: string, wall: boolean) {
   const [parts, setParts] = useState<Entering[] | null>(null);
+  const [pieces, setPieces] = useState(0);
   const shownFor = useRef(id);
   useEffect(() => {
     let alive = true;
@@ -192,7 +195,7 @@ function useEntering(id: string, query: string, wall: boolean) {
       }
     };
     (async () => {
-      let list: { ready: boolean; parts: Panel[] } = { ready: false, parts: [] };
+      let list: { ready: boolean; parts: Panel[]; pieces?: number } = { ready: false, parts: [] };
       for (let tries = 0; alive && tries < 20; ++tries) {
         list = await fetch(`${ORIGIN}lock/${id}/entrance.json?${query}`).then(r => r.json()).catch(() => ({ ready: true, parts: [] }));
         if (list.ready) break;
@@ -204,6 +207,7 @@ function useEntering(id: string, query: string, wall: boolean) {
         if (d) out.push(d);
       }
       if (!alive) return;
+      setPieces(list.pieces ?? 0);
       setParts(out);
       const live = list.parts.filter(p => p.live && !((p.audio || p.moving) && motion() && !wall));
       for (let n = 1; alive && live.length; ++n) {
@@ -229,7 +233,7 @@ function useEntering(id: string, query: string, wall: boolean) {
       covers.forEach(c => c.letGo());
     };
   }, [id, query, wall]);
-  return parts;
+  return { parts, pieces };
 }
 
 // A panel's picture: hidden and, for rise and zoom, set back until `go`; then it comes in after its
@@ -545,16 +549,20 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     pageHas.current = true;
     tell(e, true);
   };
-  const parts = useEntering(id, query, slices.length > 1);
+  const { parts, pieces } = useEntering(id, query, slices.length > 1);
+  // A picture in pieces is up with the frame they come in.
+  const slots = usePieceSlots();
+  const [framed, setFramed] = useState(false);
+  const up = started && (!pieces || framed);
   // As the logon screen does: the components start coming in once the wallpaper is up (moving,
   // for a video or a scene), each after its own delay. A frame later, so that each picture is
   // first drawn where it starts from.
   const [go, setGo] = useState(false);
   useEffect(() => {
-    if (!parts || !started || go) return;
+    if (!parts || !up || go) return;
     const frame = requestAnimationFrame(() => requestAnimationFrame(() => setGo(true)));
     return () => cancelAnimationFrame(frame);
-  }, [parts, started, go]);
+  }, [parts, up, go]);
   const close = () => setState({ lock: null });
 
   // The components that take input (none when the settings say components take none), and the
@@ -696,20 +704,26 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
             <WallpaperVideo wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} fade={false} onPlaying={() => setStarted(true)}
               style={fade(started, 0)} slices={slices} />
           )}
-          {scene && (
-            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
+          {(scene || pieces > 0) && (
+            // Its frame and the pieces over it are shown in the same moment, which a style put on only once it has come would miss.
+            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }}
+              style={plugin || web ? fade(started, 0) : undefined} slots={slots} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
               other components as its panels do. */}
-          {parts?.map((p, k) => (
-            <Fragment key={p.part}>
-              <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
-              {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
-                <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke} cover={p.cover}
-                  onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
-              )}
+          {Array.from({ length: MOST_PIECES + 1 }, (_, level) => (
+            <Fragment key={level}>
+              {parts?.map((p, k) => (p.level ?? 0) === level && (
+                <Fragment key={p.part}>
+                  <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
+                  {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
+                    <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke} cover={p.cover}
+                      onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
+                  )}
+                </Fragment>
+              ))}
+              {level < MOST_PIECES && <ScenePiece slots={slots} n={level} />}
             </Fragment>
           ))}
           {plugin && <canvas ref={characters} className="lock-characters" style={fade(started, 0)} />}

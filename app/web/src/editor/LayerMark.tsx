@@ -11,6 +11,8 @@ export function LayerMark({ layer, width, height }: { layer: ThemeLayer; width: 
   const t = useStore().open!, wp = t.wallpaper;
   const id = 'edge' + useId().replace(/[^a-zA-Z0-9]/g, '');
   // A web page's shape has the display's proportions, as the page has.
+  // One of a scene's has no shape that stays.
+  if (!layer.picture) return null;
   const at = place(wp.width, wp.height, width, height, t.fit, t.focus) ?? { left: 0, top: 0, width, height };
   const px = Math.min(1080, Math.max(96, Math.round(at.height * (window.devicePixelRatio || 1))));
   return (

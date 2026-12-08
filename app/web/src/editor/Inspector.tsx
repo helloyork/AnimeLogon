@@ -182,7 +182,7 @@ function LayerView({ layer }: { layer: ThemeLayer }) {
         </Menu>
       </Head>
       <div className="ibody">
-        <ShapePicture layer={layer} height={288} className="layer-large" />
+        {layer.picture && <ShapePicture layer={layer} height={288} className="layer-large" />}
         <p className="inote">{tr('outline.layer.detail')}</p>
       </div>
     </>

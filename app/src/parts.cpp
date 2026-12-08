@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "animelogon/bitmap.h"
+#include "animelogon/blur.h"
 #include "animelogon/layers.h"
 #include "animelogon/resolve.h"
 #include "animelogon/scenegraph.h"
@@ -136,6 +138,16 @@ Parts PartsOf(int width, int height, const std::vector<uint8_t> &back, const std
     return p;
 }
 
+std::vector<uint8_t> WholeBitmap(const plugin::Layers &frame) {
+    std::vector<uint8_t> bmp = bitmap::Build(frame.width, frame.height, frame.back.data(), frame.back.size());
+    for (const scene::PiecePixels &p : frame.pieces) {
+        const size_t wide = (size_t)std::max(0L, p.area.right - p.area.left);
+        for (LONG y = p.area.top; !bmp.empty() && wide && y < p.area.bottom; ++y)
+            layers::LayOver(&bmp[bitmap::kHeaderBytes + ((size_t)y * frame.width + p.area.left) * 4], &p.bgra[(size_t)(y - p.area.top) * wide * 4], wide);
+    }
+    return bmp;
+}
+
 Picture PieceOf(const files::Shape &own, UINT width, UINT height) {
     const Picture all{(UINT)own.width, (UINT)own.height, layers::PlaceOwn(own, 0, 0, own.width, own.height, own.width, own.height)};
     Picture p;
@@ -178,6 +190,58 @@ bool PlaceParts(const Parts &from, Scaling fit, Focus focus, float brightness, f
     }
     *out = std::move(made);
     return true;
+}
+
+void BlurFrame(std::vector<uint8_t> *back, std::vector<scene::PiecePixels> *pieces, UINT width, UINT height, float blurPercent,
+               const std::vector<Screen> &screens) {
+    if (blurPercent <= 0.0f || back->size() != (size_t)width * height * 4) return;
+    const RECT all{0, 0, (LONG)width, (LONG)height};
+    const blur::Box wall{0, 0, (int)width, (int)height};
+    const float sigma = WallSigma(blurPercent, screens, height);
+    const int cell = blur::Factor(sigma);
+    // As far as the blur of what is in `r` reaches, in whole cells of the frame's.
+    const auto around = [&](const RECT &r) {
+        const blur::Margins m = blur::Reach(wall, {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom}, sigma);
+        const auto up = [cell](LONG v, LONG most) { return std::min(most, (v + cell - 1) / cell * cell); };
+        return RECT{(r.left - m.left) / cell * cell, (r.top - m.top) / cell * cell, up(r.right + m.right, all.right), up(r.bottom + m.bottom, all.bottom)};
+    };
+    const auto wide = [](const RECT &r) { return (size_t)(r.right - r.left); };
+    std::vector<uint8_t> there = *back;
+    BlurWallpaper(back->data(), width, height, blurPercent, screens);
+    std::vector<uint8_t> under = *back, over, cover;
+    for (scene::PiecePixels &p : *pieces) {
+        if (IsRectEmpty(&p.area)) continue;
+        // On a wall each display is blurred by itself.
+        const RECT reach = screens.empty() ? around(p.area) : all, from = screens.empty() ? around(reach) : all;
+        const size_t row = wide(from), pixels = row * (size_t)(from.bottom - from.top);
+        for (LONG y = p.area.top; y < p.area.bottom; ++y)
+            layers::LayOver(&there[((size_t)y * width + p.area.left) * 4], &p.bgra[(size_t)(y - p.area.top) * wide(p.area) * 4], wide(p.area));
+        over.resize(pixels * 4);
+        cover.assign(pixels * 4, 0);
+        for (LONG y = from.top; y < from.bottom; ++y) std::copy_n(&there[((size_t)y * width + from.left) * 4], row * 4, &over[(size_t)(y - from.top) * row * 4]);
+        for (LONG y = p.area.top; y < p.area.bottom; ++y)
+            for (LONG x = p.area.left; x < p.area.right; ++x)
+                cover[((size_t)(y - from.top) * row + (x - from.left)) * 4] = p.bgra[((size_t)(y - p.area.top) * wide(p.area) + (x - p.area.left)) * 4 + 3];
+        if (screens.empty()) {
+            blur::Apply(over.data(), (int)row, (int)(from.bottom - from.top), 4, sigma);
+            blur::Apply(cover.data(), (int)row, (int)(from.bottom - from.top), 4, sigma);
+        } else {
+            BlurWallpaper(over.data(), width, height, blurPercent, screens);
+            BlurWallpaper(cover.data(), width, height, blurPercent, screens);
+        }
+        p.area = reach;
+        p.bgra.resize(wide(reach) * (size_t)(reach.bottom - reach.top) * 4);
+        uint8_t *to = p.bgra.data();
+        for (LONG y = reach.top; y < reach.bottom; ++y) {
+            const size_t at = ((size_t)(y - from.top) * row + (reach.left - from.left)) * 4;
+            uint8_t *below = &under[((size_t)y * width + reach.left) * 4];
+            for (size_t x = 0; x < wide(reach) * 4; x += 4, to += 4) {
+                const int a = cover[at + x];
+                for (int c = 0; c < 3; ++c) to[c] = (uint8_t)std::max(0, over[at + x + c] - (below[x + c] * (255 - a) + 127) / 255), below[x + c] = over[at + x + c];
+                to[3] = (uint8_t)a;
+            }
+        }
+    }
 }
 
 }  // namespace app

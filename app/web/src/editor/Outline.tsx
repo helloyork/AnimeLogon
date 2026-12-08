@@ -9,6 +9,7 @@ import {
   Clock16Regular,
   CopyArrowRight16Regular,
   DeviceEq16Regular,
+  LayerDiagonal16Regular,
   MusicNote216Regular,
   PuzzlePiece16Regular,
   ReOrderDotsVertical16Regular,
@@ -35,9 +36,10 @@ const BUILT_IN_ICONS: Record<string, ReactNode> = {
 export const iconOf = (i: Instance) => (i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />;
 
 // A layer's part of the wallpaper, the rest of it dimmed. Both are shown cut to the box's shape in the
-// same way, the shape having the wallpaper's proportions.
+// same way, the shape having the wallpaper's proportions. One of a scene's moves and has no shape to show.
 export function ShapePicture({ layer, height, className }: { layer: ThemeLayer; height: number; className?: string }) {
   const src = wallpaperUrl(useStore().open!.wallpaper.ref), shape = `url("${ORIGIN + layer.picture}?h=${height}")`;
+  if (!layer.picture) return <span className="layer-pic plain" aria-hidden="true"><LayerDiagonal16Regular /></span>;
   return (
     <span className={cx('layer-pic', className)} aria-hidden="true">
       <img src={src} alt="" draggable={false} />
