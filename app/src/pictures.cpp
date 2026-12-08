@@ -580,6 +580,7 @@ void Pictures::Forget() {
     placed_.clear();
     parts_.clear();
     placedParts_ = {};
+    ForgetFonts();
     if (loader_) QueueStills(preloadFirst_);
 }
 

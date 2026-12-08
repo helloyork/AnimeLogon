@@ -173,6 +173,8 @@ public:
     // Drops what was read from the stores, after they changed; once preloading, reads the stills of the
     // themes' wallpapers again, as Preload does.
     void Forget();
+    // The library's font files alone, after one was imported: the next picture is drawn with it.
+    void ForgetFonts() { preview_.ForgetFonts(); }
 
 private:
     // What reads stills away from the window's thread (pictures.cpp).

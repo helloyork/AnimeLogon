@@ -30,6 +30,7 @@ Changes merged into the develop branch for the next release.
 - For component authors, `Time.format(pattern, language, zone)` writes the date and time by a pattern: `Time.format("MM.dd")` gives 12.07, and `Time.format("EEEE", "en")` gives Monday on a Chinese lock screen too. What is left out follows the clock settings. `alc check` warns of letters in a pattern that are no field.
 - Clocks can write the date in another format and in a language of their own, whatever the clock settings say: set **Date format** and **Language** on the component's page. **Clock**, **Analog clock**, **Compact clock** and **Stacked clock** have both, with **Custom** for a format you write, such as `MM.dd EEE`; **Calendar**, **Date card**, **Flip clock**, **Word clock** and **World clock** have the language.
 - For component authors, the ready-made `<datetime/>` gives a component **Date format** and **Language**: `Time.date`, the names of months and weekdays, AM/PM and the component's own translations follow them, with nothing more to write. `<backdrop around="content">` makes the plate take in what stands out beside the element, such as a unit placed past its edge.
+- When a theme uses imported font files, **Export theme package…** can export them with it: tick **Also export font files**. They are saved next to the theme package under their font names, several of them in a folder of their own, and nothing already there is overwritten. The other person imports them under Settings › Fonts.
 
 ### Changed
 
@@ -57,6 +58,7 @@ Changes merged into the develop branch for the next release.
 - **Clock** with a background plate: the plate takes in AM/PM. Before, AM/PM stood partly outside it when the time was about as wide as the date.
 - On the theme page, a component that moves, such as a spectrum, keeps its glass while you drag it, and a component you drag stays under the moving ones over it. Before, its glass was gone until you let go, and it lay over all of them.
 - **Now playing** with **Icon before title** turned on: the background plate takes in the icon. Before, the icon stood partly outside it.
+- Importing a font file that a theme was missing shows the theme in that font at once. Before, AnimeLogon's window went on showing the theme in the default font until it was closed and opened again.
 
 ## 1.2.1
 
