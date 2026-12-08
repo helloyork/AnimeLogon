@@ -102,7 +102,10 @@ bool ProjectStore::LoadComponent(const std::wstring &id, skin::Skin *component, 
 bool ProjectStore::OwnFile(const std::wstring &id, files::Kind kind, files::File *out) const {
     if (!files::IsFileId(id) || !files::Parse(scratch::ReadText(dir_ + L"\\files\\" + id + L".ini", files::kMaxInfoBytes), out) || out->kind != kind) return false;
     out->id = id;
-    out->path = dir_ + L"\\files\\" + id + (kind == files::Kind::Audio ? L".wav" : kind == files::Kind::Picture ? L".picture" : L"." + out->format);
+    out->path = dir_ + L"\\files\\" + id + (kind == files::Kind::Audio     ? L".wav"
+                                                         : kind == files::Kind::Picture ? L".picture"
+                                                         : kind == files::Kind::Shape   ? L".shape"
+                                                                                        : L"." + out->format);
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (!GetFileAttributesExW(out->path.c_str(), GetFileExInfoStandard, &a)) return false;
     out->bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
@@ -128,6 +131,9 @@ bool ProjectStore::LoadPicture(const std::wstring &id, data::Picture *picture, s
     picture->id = data::PictureId(w, h, pixels->data(), pixels->size());
     picture->bgra = std::move(pixels);
     return true;
+}
+bool ProjectStore::LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const {
+    return DiskStore().LoadShape(id, file, why) || OwnFile(id, files::Kind::Shape, file);
 }
 bool ProjectStore::HasPicture(const std::wstring &path) const { return DiskStore().HasPicture(path); }
 bool ProjectStore::PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {

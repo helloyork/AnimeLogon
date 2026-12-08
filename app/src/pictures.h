@@ -135,6 +135,9 @@ public:
     // defaults: the component library's picture of it. The battery and what is playing are made up,
     // a format 2 component shows its Feed samples, and a <picture> setting the sample picture.
     bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
+    // The shape of a theme's layer by its library id, at most `height` pixels high, in its own
+    // proportions, which are the wallpaper's: white, as opaque as the layer covers, premultiplied.
+    bool LayerShape(const std::wstring &shape, UINT height, animelogon::Picture *out);
 
     // The themes whose still with their values the lock screen has drawn since a picture of them
     // was drawn from still.bmp in its place: their pictures are worth fetching again. One that does
@@ -165,6 +168,9 @@ private:
     using Placed = std::shared_ptr<const std::vector<uint8_t>>;
     std::vector<Placed> Shapes(const animelogon::theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
                                const std::wstring &themeId);
+
+    // A layer's shape by its library id, read once; null when it cannot be.
+    const animelogon::files::Shape *ReadLayer(const std::wstring &shape);
 
     const Library &library_;
     std::map<std::wstring, animelogon::files::Shape> shapes_;  // by library id; no pixels for one unreadable

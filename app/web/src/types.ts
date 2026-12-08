@@ -403,6 +403,35 @@ export interface WallpaperHealth {
   why: string;
 }
 
+// A layer cut out of a theme's wallpaper, which stands in front of the components under it.
+export interface ThemeLayer {
+  id: string;
+  name: string;     // as its author wrote it
+  picture: string;  // its shape: ORIGIN + picture + '?h=<pixels>', white with the shape as alpha, in the wallpaper's proportions
+}
+
+// One item of a theme's stack, and where it may go (MovedMessage): the places in `stack` from `lowest` to
+// `highest`, its own among them, and where one step takes it, past any hidden components on the way.
+export interface StackItem {
+  id: string;
+  kind: 'component' | 'layer';
+  lowest: number;
+  highest: number;
+  backward: number | null;  // null: it is at that end already
+  forward: number | null;
+}
+
+// Moving an item: send('move', { item, to, seq }), `to` its place in `stack` afterwards, held by the
+// native side to where it may go. One move is one step to undo. This answers it, before the state and the
+// preview: the item's place now (-1: there is no such item) and the stack's ids from the bottom up.
+export interface MovedMessage {
+  type: 'moved';
+  item: string;
+  to: number;
+  seq: number;
+  stack: string[];
+}
+
 export interface OpenTheme {
   id: string;
   name: string;
@@ -438,6 +467,11 @@ export interface OpenTheme {
   ownWakeSeconds: number;
   room: number;       // how many more components fit
   instances: Instance[];
+  // The layers cut out of its wallpaper, and the whole stack of components and layers, both from the
+  // bottom up. Without layers, or with another wallpaper in place of the theme's own, `layers` is empty and
+  // `stack` has the components alone.
+  layers: ThemeLayer[];
+  stack: StackItem[];
   greeting: Greeting;
   music: Music;
 }

@@ -571,6 +571,41 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
     return true;
 }
 
+const files::Shape *Pictures::ReadLayer(const std::wstring &id) {
+    auto shape = shapes_.find(id);
+    if (shape == shapes_.end()) {
+        shape = shapes_.emplace(id, files::Shape{}).first;
+        files::File file;
+        std::wstring why;
+        if (!library_.stores().Store().LoadShape(id, &file, &why) || !files::ReadShape(file.path, &shape->second, &why))
+            ALOG(L"pictures: a layer's shape: %s -- drawn without it", why.c_str());
+    }
+    return shape->second.pixels.empty() ? nullptr : &shape->second;
+}
+
+bool Pictures::LayerShape(const std::wstring &id, UINT height, Picture *out) {
+    const files::Shape *shape = ReadLayer(id);
+    if (!shape || !height) return false;
+    const uint32_t w0 = (uint32_t)shape->width, h0 = (uint32_t)shape->height, h = std::min<uint32_t>(height, h0);
+    const uint32_t w = std::max(1u, (uint32_t)std::lround((double)w0 * h / h0));
+    out->width = w;
+    out->height = h;
+    out->bgra.resize((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; ++y) {
+        // The mean of the rows and columns of the shape each pixel stands for.
+        const uint32_t top = (uint32_t)((uint64_t)y * h0 / h), bottom = std::max(top + 1, (uint32_t)((uint64_t)(y + 1) * h0 / h));
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t left = (uint32_t)((uint64_t)x * w0 / w), right = std::max(left + 1, (uint32_t)((uint64_t)(x + 1) * w0 / w));
+            uint64_t sum = 0;
+            for (uint32_t sy = top; sy < bottom; ++sy)
+                for (uint32_t sx = left; sx < right; ++sx) sum += shape->pixels[(size_t)sy * w0 + sx];
+            const uint64_t n = (uint64_t)(bottom - top) * (right - left);
+            memset(&out->bgra[((size_t)y * w + x) * 4], (int)((sum + n / 2) / n), 4);
+        }
+    }
+    return true;
+}
+
 std::vector<Pictures::Placed> Pictures::Shapes(const theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
                                                const std::wstring &themeId) {
     std::vector<Placed> shapes(theme.layers.size());
@@ -588,15 +623,8 @@ std::vector<Pictures::Placed> Pictures::Shapes(const theme::Theme &theme, UINT w
     std::map<std::wstring, Placed> kept;
     for (size_t l = 0; l < shapes.size(); ++l) {
         const std::wstring &id = theme.layers[l].shape;
-        auto shape = shapes_.find(id);
-        if (shape == shapes_.end()) {
-            shape = shapes_.emplace(id, files::Shape{}).first;
-            files::File file;
-            std::wstring why;
-            if (!files::LoadShapeInfo(id, &file, &why) || !files::ReadShape(file.path, &shape->second, &why))
-                ALOG(L"pictures: layer %s: %s -- drawn without it", theme.layers[l].id.c_str(), why.c_str());
-        }
-        if (shape->second.pixels.empty()) continue;
+        const files::Shape *shape = ReadLayer(id);
+        if (!shape) continue;
         std::wstring key = Format(L"%s %ux%u %ux%u %s %s %g", id.c_str(), still->width, still->height, width, height, ToString(theme.fit),
                                   FocusText(theme.focus).c_str(), theme.blur);
         if (theme.blur > 0.0f)
@@ -605,7 +633,7 @@ std::vector<Pictures::Placed> Pictures::Shapes(const theme::Theme &theme, UINT w
         Placed &placed = kept[key];
         if (const auto held = placed_.find(key); !placed && held != placed_.end()) placed = held->second;
         if (!placed)
-            placed = std::make_shared<const std::vector<uint8_t>>(PlaceShape(shape->second, still->width, still->height, theme.fit,
+            placed = std::make_shared<const std::vector<uint8_t>>(PlaceShape(*shape, still->width, still->height, theme.fit,
                                                                              theme.focus, width, height, theme.blur, screens));
         shapes[l] = placed;
     }

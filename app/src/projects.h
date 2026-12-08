@@ -35,6 +35,7 @@ public:
     bool LoadSound(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool LoadFont(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool LoadPicture(const std::wstring &id, animelogon::data::Picture *picture, std::wstring *why) const override;
+    bool LoadShape(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool HasPicture(const std::wstring &path) const override;
     bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override;
     bool LoadStill(const std::wstring &id, std::wstring *path) const override;

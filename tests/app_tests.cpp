@@ -1100,6 +1100,160 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     CHECK(ids(kThemeU) == (Ids{battery, L"clock"}));
 }
 
+namespace {
+
+// A theme with two layers among its components: ring, hills, moon (hidden), girl, clock from the bottom up.
+const std::wstring kThemeL = L"1a1a1a1a1a1a1a1a";
+const std::string kHillsShape(64, 'a'), kGirlShape(64, 'b');
+void AddLayered(FakeStores *s) {
+    s->store.themes[kThemeL] =
+        "<theme format=\"3\" name=\"L\"><wallpaper ref=\"" + ToUtf8(kWallpaperX) + "\" fit=\"fill\"/>"
+        "<component id=\"ring\" ref=\"0a7b0a7b0a7b0a7b\"/>"
+        "<layer id=\"hills\" name=\"The hills\" shape=\"" + kHillsShape + "\"/>"
+        "<component id=\"moon\" ref=\"0a7b0a7b0a7b0a7b\" visible=\"false\"/>"
+        "<layer id=\"girl\" name=\"Girl\" shape=\"" + kGirlShape + "\"/>"
+        "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"/></theme>";
+}
+using Ids = std::vector<std::wstring>;
+
+}  // namespace
+
+// The page is given the theme's layers and the whole stack, with where each item may go; it moves one item
+// at a time, as theme::Moved has it.
+TEST(AppLibraryGivesThePageTheStackAndMovesItsItems) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    app::Library l(s);
+    CHECK(!l.MoveTo(L"ring", 1));  // nothing open
+    CHECK(l.Open(kThemeL));
+    auto state = [&] {
+        json::Writer w;
+        l.WriteOpen(w);
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        return v;
+    };
+    json::Value v = state();
+    const auto &layers = v[L"layers"].Items();
+    CHECK(layers.size() == 2 && layers[0][L"id"].Str() == L"hills" && layers[0][L"name"].Str() == L"The hills");
+    CHECK(layers[0][L"picture"].Str() == L"shape/" + kThemeL + L"/hills/aaaaaaaaaaaaaaaa.png" && layers[1][L"id"].Str() == L"girl");
+    struct Want {
+        const wchar_t *id, *kind;
+        int lowest, highest, backward, forward;  // -1: null
+    };
+    auto is = [](const json::Value &stack, const std::vector<Want> &want) {
+        bool same = stack.Items().size() == want.size();
+        for (size_t n = 0; same && n < want.size(); ++n) {
+            const json::Value &i = stack.Items()[n];
+            auto step = [&](const wchar_t *key) { return i[key].IsNull() ? -1 : (int)i[key].Num(); };
+            same = i[L"id"].Str() == want[n].id && i[L"kind"].Str() == want[n].kind && (int)i[L"lowest"].Num() == want[n].lowest &&
+                   (int)i[L"highest"].Num() == want[n].highest && step(L"backward") == want[n].backward && step(L"forward") == want[n].forward;
+            if (!same) std::printf("stack[%zu] differs\n", n);
+        }
+        return same;
+    };
+    // A layer passes no other layer; a step passes the hidden moon.
+    CHECK(is(v[L"stack"], {{L"ring", L"component", 0, 4, -1, 1},
+                           {L"hills", L"layer", 0, 2, 0, 2},
+                           {L"moon", L"component", 0, 4, 1, 3},
+                           {L"girl", L"layer", 2, 4, 2, 4},
+                           {L"clock", L"component", 0, 4, 3, -1}}));
+    // Up past both layers; held to where a layer may go; one step to undo each.
+    CHECK(l.MoveTo(L"ring", 3) && l.Edited(kThemeL).Stack() == (Ids{L"hills", L"moon", L"girl", L"ring", L"clock"}));
+    CHECK(*l.settings().OverridesFor(kThemeL).order == (Ids{L"hills", L"moon", L"girl", L"ring", L"clock"}));
+    CHECK(l.MoveTo(L"hills", 99) && l.Edited(kThemeL).Stack() == (Ids{L"moon", L"hills", L"girl", L"ring", L"clock"}));
+    CHECK(!l.MoveTo(L"hills", 4) && !l.MoveTo(L"nobody", 0) && !l.MoveTo(L"clock", 4));
+    CHECK(l.Undo() && l.Undo() && !l.settings().OverridesFor(kThemeL).order && !l.CanUndo());
+    CHECK(l.Redo() && l.Redo() && l.MoveTo(L"hills", 0) && l.MoveTo(L"ring", 0));
+    CHECK(!l.settings().OverridesFor(kThemeL).order);  // the theme's own stack again
+    // A theme without layers has a stack of its components alone.
+    CHECK(l.Open(kThemeT));
+    v = state();
+    CHECK(v[L"layers"].Items().empty() && is(v[L"stack"], {{L"clock", L"component", 0, 0, -1, -1}}));
+}
+
+// Every change to a theme keeps its layers in the order settings.ini holds.
+TEST(AppLibraryKeepsLayersThroughEveryChange) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    app::Library l(s);
+    auto stack = [&](const std::wstring &theme) { return l.Edited(theme).Stack(); };
+    auto kept = [&](const std::wstring &theme) { return l.settings().OverridesFor(theme).order.value_or(Ids{}); };
+    CHECK(l.Open(kThemeL));
+    CHECK(l.NamedFiles().count(FromUtf8(kHillsShape)) && l.NamedFiles().count(FromUtf8(kGirlShape)));
+    // Added, over everything.
+    const std::wstring added = l.AddInstance(kBattery);
+    CHECK(stack(kThemeL) == (Ids{L"ring", L"hills", L"moon", L"girl", L"clock", added}) && kept(kThemeL).empty());
+    CHECK(l.MoveTo(added, 1));
+    const Ids under{L"ring", added, L"hills", L"moon", L"girl", L"clock"};
+    CHECK(stack(kThemeL) == under && kept(kThemeL) == under);
+    const std::wstring second = l.AddInstance(kBattery);
+    CHECK(stack(kThemeL).back() == second && stack(kThemeL).size() == 7);
+    // Values, hiding, the wallpaper's look, removal.
+    CHECK(l.SetValue(L"ring", L"accent", L"#FF0000") && l.ClearValues(L"ring", {L"accent"}) && l.SetVisible(L"ring", false));
+    CHECK(l.SetVisible(L"ring", true) && l.SetBlur(2.0f, 0) && l.SetFit(Scaling::Fit) && l.SetBrightness(0.5f, 0));
+    CHECK(kept(kThemeL).size() == 7 && kept(kThemeL) == stack(kThemeL));
+    CHECK(l.RemoveInstance(second) && stack(kThemeL) == under && kept(kThemeL) == under);
+    // The components in another order, the page naming them alone: the clock goes down next to the ring,
+    // then up past the hills to the moon, the layers where they were.
+    CHECK(l.SetOrder({L"ring", L"clock", added, L"moon"}) && kept(kThemeL) == (Ids{L"ring", L"clock", added, L"hills", L"moon", L"girl"}));
+    CHECK(l.SetOrder({L"ring", added, L"moon", L"clock"}) && kept(kThemeL) == (Ids{L"ring", added, L"hills", L"moon", L"clock", L"girl"}));
+    CHECK(l.Undo() && l.Undo() && kept(kThemeL) == under);
+    // Turned round altogether, each layer stays over the topmost it lay over.
+    CHECK(l.SetOrder({L"clock", L"moon", added, L"ring"}) && kept(kThemeL) == (Ids{L"clock", L"moon", added, L"ring", L"hills", L"girl"}));
+    CHECK(l.Undo() && kept(kThemeL) == under);
+    // Another wallpaper shows no layers, but settings.ini keeps where they are, also through edits made
+    // meanwhile: they are there again with the theme's own.
+    CHECK(l.SetWallpaper(kWallpaperY) && l.Edited(kThemeL).layers.empty() && kept(kThemeL) == under);
+    CHECK(stack(kThemeL) == (Ids{L"ring", added, L"moon", L"clock"}));
+    CHECK(l.MoveTo(L"clock", 0) && kept(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
+    CHECK(l.SetWallpaper(kWallpaperX) && stack(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
+    // Saved and read back.
+    CHECK(l.Save());
+    CHECK(s.written.find(L"theme." + kThemeL + L".order = clock,ring," + added + L",hills,moon,girl\r\n") != std::wstring::npos);
+    CHECK(l.Reset() && kept(kThemeL).empty() && stack(kThemeL) == (Ids{L"ring", L"hills", L"moon", L"girl", L"clock"}));
+    CHECK(l.Undo() && stack(kThemeL).size() == 6);
+}
+
+// A layer's id is never an instance's: not of one added, of one copied from another theme, nor of one the
+// person had added to the theme a new one takes the place of. The layers of a theme given another's
+// components stay.
+TEST(AppLibraryKeepsInstancesOffLayersIds) {
+    FakeStores s = Stores();
+    AddLayered(&s);
+    const std::wstring kThemeV = L"cccccccccccccccc";
+    s.store.themes[kThemeV] =
+        "<theme format=\"3\" name=\"V\"><wallpaper ref=\"" + ToUtf8(kWallpaperX) + "\" fit=\"fill\"/>"
+        "<component id=\"bar\" ref=\"0a7b0a7b0a7b0a7b\"/><layer id=\"clock\" name=\"A clock tower\" shape=\"" + kGirlShape + "\"/>"
+        "<component id=\"top\" ref=\"0a7b0a7b0a7b0a7b\"/></theme>";
+    app::Library l(s);
+    CHECK(l.Open(kThemeV) && l.AddInstance(kClockComponent) == L"clock-2");
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"clock", L"top", L"clock-2"}));
+    // L's ring and hidden moon take the places of V's two, its clock is added; the tower stays over the bar.
+    CHECK(l.Open(kThemeL) && l.CopyComponents({kThemeV}) == 1);
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"clock", L"top", L"clock-2"}));
+    CHECK(!l.Edited(kThemeV).Find(L"top")->visible && l.Edited(kThemeV).Find(L"clock-2")->ref == kClock1);
+    // T's clock and one more go to V, which the person has given another stack: what is left over is
+    // hidden at the bottom, and the tower stays over the bar.
+    CHECK(l.Open(kThemeV) && l.MoveTo(L"clock", 2));
+    CHECK(l.Edited(kThemeV).Stack() == (Ids{L"bar", L"top", L"clock", L"clock-2"}));
+    CHECK(l.Open(kThemeT) && l.AddInstance(kBattery).size() && l.CopyComponents({kThemeV}) == 1);
+    const theme::Theme v = l.Edited(kThemeV);
+    CHECK(v.components.size() == 2 && v.layers.size() == 1 && v.layers[0].over == 2);
+    // T, with a component added under the id V has a layer under, gives way to V.
+    CHECK(l.Open(kThemeU) && l.settings().OverridesFor(kThemeU).instances.empty());
+    FakeStores before = Stores();
+    AddLayered(&before);
+    before.settings += L"theme." + kThemeT + L".girl.ref = " + kBattery + L"\r\ntheme." + kThemeT + L".girl.accent = #FF0000\r\n" +
+                       L"theme." + kThemeT + L".order = girl,clock\r\n";
+    app::Library m(before);
+    CHECK(m.Edited(kThemeT).Stack() == (Ids{L"girl", L"clock"}));
+    m.Move(kThemeT, kThemeL);
+    const theme::Theme now = m.Edited(kThemeL);
+    CHECK(now.Find(L"girl-2") && now.Find(L"girl-2")->sets.at(L"accent") == L"#FF0000" && now.FindLayer(L"girl") && !now.Find(L"girl"));
+    CHECK(now.components.front().id == L"girl-2" && now.components.size() == 4);
+}
+
 // A countdown added to a theme -- the open one or another -- counts down to the next 1 January rather
 // than to its default date, which passes (components.h StartingValues); undone with the add. Other
 // components are added with nothing of their own.

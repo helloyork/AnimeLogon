@@ -2270,6 +2270,17 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"shape/", 0) == 0 && EndsWith(path, L".png")) {
+        // The shape of one of a theme's layers, as Library::WriteOpen names it: shape/<theme>/<layer>/
+        // <the start of its shape's id>.png?h=<pixels>, white with the shape as its alpha.
+        const size_t a = path.find(L'/', 6), b = a == std::wstring::npos ? a : path.find(L'/', a + 1);
+        const std::wstring id = a == std::wstring::npos ? L"" : path.substr(6, a - 6);
+        if (b != std::wstring::npos && library_.Entry(id)) {
+            const theme::Theme t = library_.Edited(id);
+            const theme::Layer *l = t.FindLayer(path.substr(a + 1, b - a - 1));
+            if (l && pictures_.LayerShape(l->shape, ParamSize(query, L"h", 96, 1080), &p)) body = Png(p);
+        }
+        type = L"image/png";
     } else if (path.rfind(L"greeting/", 0) == 0 && EndsWith(path, L".wav")) {
         // One of a theme's greeting sounds, for the page to play: greeting/<theme>/<ref>.wav, only
         // those the theme's greeting plays or its scene offers, read from the library.
@@ -2712,6 +2723,22 @@ void Host::OnMessage(const json::Value &m) {
         std::vector<std::wstring> ids;
         for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
         Edited(library_.SetOrder(ids), false, seq);
+    } else if (op == L"move") {
+        // An item of the open theme's stack, a component or a layer, to place `to` of it from the bottom,
+        // or as near as it may go. The stack it comes to is answered before the state.
+        const std::wstring item = m[L"item"].Str();
+        const bool moved = library_.MoveTo(item, (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0));
+        const std::vector<std::wstring> stack =
+            library_.open().empty() ? std::vector<std::wstring>() : library_.Edited(library_.open()).Stack();
+        const auto at = std::find(stack.begin(), stack.end(), item);
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"moved").Member(L"item", item);
+        w.Member(L"to", at == stack.end() ? -1 : (int)(at - stack.begin())).Member(L"seq", seq);
+        w.Key(L"stack").BeginArray();
+        for (const std::wstring &id : stack) w.String(id);
+        w.EndArray().EndObject();
+        Send(w);
+        Edited(moved, false, seq);
     } else if (op == L"copyComponents") {
         // The open theme is unchanged, so its picture stays; the targets' pictures follow their
         // revisions in the state.
