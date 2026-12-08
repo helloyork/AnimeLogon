@@ -22,7 +22,8 @@ export function UndoRedo({ of }: { of: { canUndo: boolean; canRedo: boolean } })
 export function LockPreviewButton({ theme }: { theme: string }) {
   return (
     <div className="split">
-      <Button size="sm" icon={<Play16Regular />} onClick={() => setState({ lock: { theme } })}>{tr('theme.lock_preview')}</Button>
+      <Button size="sm" icon={<Play16Regular />} aria-label={tr('theme.lock_preview')} title={tr('theme.lock_preview')}
+        onClick={() => setState({ lock: { theme } })}><span className="word">{tr('theme.lock_preview')}</span></Button>
       <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
         <MenuTrigger disableButtonEnhancement>
           <IconButton size="sm" variant="secondary" label={tr('theme.preview_ratio.label')} icon={<ChevronDown12Regular />} />

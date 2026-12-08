@@ -42,7 +42,7 @@ const iconOf = (i: Instance) => (i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzleP
 
 // A layer's part of the wallpaper, the rest of it dimmed. Both are shown cut to the box's shape in the
 // same way, the shape having the wallpaper's proportions.
-export function LayerPicture({ layer, height, className }: { layer: ThemeLayer; height: number; className?: string }) {
+export function ShapePicture({ layer, height, className }: { layer: ThemeLayer; height: number; className?: string }) {
   const src = wallpaperUrl(useStore().open!.wallpaper.ref), shape = `url("${ORIGIN + layer.picture}?h=${height}")`;
   return (
     <span className={cx('layer-pic', className)} aria-hidden="true">
@@ -77,7 +77,7 @@ function Rows({ r }: { r: Reorder }) {
           const grip = (
             <button type="button" className={cx(l && !EDITOR ? 'lgrip' : 'ic grip')} aria-label={tr('inspector.order.grip', { name })} title={tr('inspector.order.grip.tip')}
               onPointerDown={e => r.grab(e, id)} onKeyDown={e => r.key(e, id)} onClick={() => r.clicked() && select(id)}>
-              {(i || EDITOR) && <span className="glyph">{i ? iconOf(i) : <LayerPicture layer={l!} height={56} />}</span>}
+              {(i || EDITOR) && <span className="glyph">{i ? iconOf(i) : <ShapePicture layer={l!} height={56} />}</span>}
               <ReOrderDotsVertical16Regular className="dots" />
             </button>
           );
@@ -90,7 +90,7 @@ function Rows({ r }: { r: Reorder }) {
               {!EDITOR && <Says text={i && !i.visible ? null : name} />}
               {(i || EDITOR) && grip}
               <button type="button" className="go" aria-current={on || undefined} onClick={() => select(!EDITOR && l && on ? null : id)}>
-                {l && !EDITOR && <LayerPicture layer={l} height={72} />}
+                {l && !EDITOR && <ShapePicture layer={l} height={72} />}
                 <span className="tx">
                   <span className="ellipsis">{name}</span>
                   {/* Of a component, only that its file is missing. */}

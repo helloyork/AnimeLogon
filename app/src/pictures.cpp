@@ -25,6 +25,7 @@
 #include "animelogon/placement.h"
 #include "animelogon/resolve.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
@@ -606,19 +607,52 @@ bool Pictures::LayerShape(const std::wstring &id, UINT height, Picture *out) {
     return true;
 }
 
+const Picture *Pictures::CutFrom(const theme::Theme &theme, const std::wstring &themeId) {
+    const WallpaperInfo *wallpaper = nullptr;
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.id == theme.wallpaper) wallpaper = &w;
+    if (theme.layers.empty() || !wallpaper || !TakesLayers(*wallpaper)) return nullptr;
+    // Over the picture the wallpaper is drawn from here, whose sides are whole pixels of their own. One
+    // that cannot be read is drawn as the default wallpaper, which the layers were not cut out of.
+    const Picture *still = themeId.empty() ? nullptr : OwnStill(themeId, theme.wallpaper);
+    return still ? still : Still(theme.wallpaper);
+}
+
+std::map<std::wstring, size_t> Pictures::Covered(const theme::Theme &theme) {
+    std::map<std::wstring, size_t> covered;
+    if (!CutFrom(theme, L"")) return covered;
+    for (size_t n = 0; n < theme.components.size(); ++n)
+        for (size_t l = 0; l < theme.layers.size() && theme.components[n].visible; ++l)
+            if (theme.layers[l].over > n && ReadLayer(theme.layers[l].shape)) {
+                covered[theme.components[n].id] = l;
+                break;
+            }
+    return covered;
+}
+
+std::wstring Pictures::CoverKey(const theme::Theme &theme) {
+    std::wstring all = theme.wallpaper + L"|" + ToString(theme.fit) + L"|" + FocusText(theme.focus) + Format(L"|%g", theme.blur);
+    for (const theme::Layer &l : theme.layers) all += L"|" + l.shape;
+    return Sha256Of(all.data(), all.size() * sizeof(wchar_t)).substr(0, 16);
+}
+
+bool Pictures::Cover(const theme::Theme &theme, size_t lowest, UINT width, UINT height, const std::vector<Screen> &screens, Picture *out) {
+    if (lowest >= theme.layers.size() || !width || !height) return false;
+    const std::vector<Placed> shapes = Shapes(theme, width, height, screens, L"");
+    out->width = width;
+    out->height = height;
+    out->bgra.assign((size_t)width * height * 4, 255);
+    for (size_t l = lowest; l < shapes.size(); ++l)
+        if (shapes[l]) layers::CutOut(out->bgra.data(), shapes[l]->data(), (size_t)width * height);
+    return true;
+}
+
 std::vector<Pictures::Placed> Pictures::Shapes(const theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
                                                const std::wstring &themeId) {
     std::vector<Placed> shapes(theme.layers.size());
     const auto shown = std::find_if(theme.components.begin(), theme.components.end(), [](const theme::Instance &i) { return i.visible; });
     if (shapes.empty() || theme.layers.back().over <= (size_t)(shown - theme.components.begin())) return shapes;
-    const WallpaperInfo *wallpaper = nullptr;
-    for (const WallpaperInfo &w : library_.wallpapers())
-        if (w.id == theme.wallpaper) wallpaper = &w;
-    if (!wallpaper || !TakesLayers(*wallpaper)) return shapes;
-    // Over the picture the wallpaper is drawn from here, whose sides are whole pixels of their own. One
-    // that cannot be read is drawn as the default wallpaper, which the layers were not cut out of.
-    const Picture *still = themeId.empty() ? nullptr : OwnStill(themeId, theme.wallpaper);
-    if (!still) still = Still(theme.wallpaper);
+    const Picture *still = CutFrom(theme, themeId);
     if (!still) return shapes;
     std::map<std::wstring, Placed> kept;
     for (size_t l = 0; l < shapes.size(); ++l) {
@@ -750,7 +784,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                         for (const SkinView::Glass &g : preview_.Glasses()) {
                             const D2D1_RECT_F &a = g.area.rect;
                             glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
-                                                g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate, step.layer});
+                                                g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate});
                         }
                     if (bounds)
                         for (const SkinView::Bound &b : placed) {

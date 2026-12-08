@@ -8,7 +8,7 @@ export type Columns = Record<Side, Column>;
 
 export const LIMITS: Record<Side, { min: number; max: number; usual: number }> = {
   left: { min: 160, max: 400, usual: 232 },
-  right: { min: 264, max: 520, usual: 320 },
+  right: { min: 300, max: 520, usual: 320 },
 };
 
 const held = (side: Side, width: number) => Math.round(Math.min(LIMITS[side].max, Math.max(LIMITS[side].min, width)));

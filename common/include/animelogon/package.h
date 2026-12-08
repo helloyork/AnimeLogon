@@ -193,6 +193,12 @@ public:
     // After a refused Open: true when the reason was an entry that is compressed, which is what
     // a zip tool makes unless it is told to store, so the settings app can say how to fix it.
     bool Compressed() const { return compressed_; }
+    // After a refused Open or OpenBytes: the archive's theme.xml, where it has one stored that can be read,
+    // and otherwise empty. A theme package of a format newer than this program reads may hold entries it
+    // has no name for, or more of them, or larger ones: whatever it was refused for, its theme.xml says
+    // which format it is (theme::Parse), so that the person is told to update AnimeLogon. For that alone:
+    // nothing else of a refused archive is read.
+    const std::vector<uint8_t> &RefusedTheme() const { return refusedTheme_; }
 
     // In central directory order.
     const std::vector<Entry> &Entries() const { return entries_; }
@@ -225,6 +231,7 @@ private:
     bool OpenFile(const std::wstring &path, std::wstring *why);
     bool OpenMemory(std::vector<uint8_t> bytes, std::wstring *why);
     bool Check(std::wstring *why);
+    void KeepTheme();
     bool ReadAt(uint64_t offset, void *buffer, size_t size) const;
     bool CrcOf(const Entry &entry, uint32_t *crc) const;
 
@@ -233,6 +240,7 @@ private:
     uint64_t size_ = 0;
     std::vector<Entry> entries_;
     bool compressed_ = false;
+    std::vector<uint8_t> refusedTheme_;
     bool plugin_ = false;  // checked by the plugin archive's rules
 };
 

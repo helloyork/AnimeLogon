@@ -17,7 +17,7 @@ import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
 import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
-import { LayerPicture, Outline } from './Outline';
+import { ShapePicture, Outline } from './Outline';
 import { OpenRow, Section, useSections, type Sections } from './sections';
 import { GreetingView, MusicView, PluginSoundOff } from './sound';
 import { OrderItems } from './stacking';
@@ -173,7 +173,7 @@ function LayerView({ layer }: { layer: ThemeLayer }) {
         </Menu>
       </Head>
       <div className="ibody">
-        <LayerPicture layer={layer} height={288} className="layer-large" />
+        <ShapePicture layer={layer} height={288} className="layer-large" />
         <p className="inote">{tr('outline.layer.detail')}</p>
       </div>
     </>

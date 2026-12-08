@@ -126,6 +126,11 @@ private:
     // --- the open theme
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
+    // Where the page gets what covers each component of theme `t` that has a layer over it (pictures.h
+    // Cover), for a picture `width` x `height` that is the wall of displays when the theme spans them
+    // (`wall`): by instance, the same address for as long as it is the same picture. Empty without layers.
+    std::map<std::wstring, std::wstring> Covers(const std::wstring &themeId, const animelogon::theme::Theme &t, UINT width, UINT height,
+                                                bool wall);
     bool Save();
     // Once settings.ini is written or read again, and with `displays` once the displays changed: with
     // another `render_gpu`, or the main display connected to another card, the previews let go of the card
@@ -461,7 +466,7 @@ private:
     bool SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
                     std::wstring *bounds, std::wstring *headers, size_t *pictureBytes);
     // The scenePreviews_ entry that draws theme `id`'s frames for the page at `width` x `height`, and
-    // the size it draws them at: a plugin's program draws at one of a few widths. The lock screen
+    // the size it draws them at: each draws at one of a few widths. The lock screen
     // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
     std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
                           const animelogon::WallpaperInfo **plugin = nullptr);
@@ -578,6 +583,7 @@ private:
     bool namedKnown_ = false;
     PictureBin bin_;
     std::vector<Bound> bounds_;
+    std::map<std::wstring, std::wstring> previewCovers_;  // what covers the preview's components (Covers)
     std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
@@ -594,13 +600,15 @@ private:
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
+        bool still = false;    // a scene's: the page shows single frames of it, not one after another
+        animelogon::data::Media media;  // a scene's: what played when that was last known
         bool unheard = false;  // a web wallpaper's sound has no output to play on: said once
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
         // page last gave them; a web wallpaper's pointer.
         bool credential = false;
         std::wstring mock, point;
-        bool sent = false;  // a plugin's: its newest frame has been sent to the page
-        // A plugin's: the memory its frames reach the page through (SharedFrame), and the token the
+        bool sent = false;  // a plugin's or a scene's: its newest frame has been sent to the page
+        // The memory its frames reach the page through (SharedFrame), and the token the
         // page knows it by; or `unshared`, where it cannot be had and frames go as bitmaps.
         Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> shared;
         uint8_t *sharedPixels = nullptr;
@@ -623,8 +631,14 @@ private:
     bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
                   const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                   std::wstring *headers, size_t *pictureBytes);
-    // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
-    // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
+    // SceneFrame for a theme whose wallpaper is a scene that is being drawn: the newest frame with the
+    // theme's values, `time` seconds in, one after another or (without `motion`) a single one. While a change is being drawn the one before it stays, and the page is told to
+    // ask again.
+    bool ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
+                      std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes);
+    // A plugin's, a web wallpaper's or a scene's frame `frame` through memory shared with the page,
+    // `bytes` then saying where in it (JSON). False where memory cannot be shared, and frames go as
+    // bitmaps.
     bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
                      SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
     int sharedTokens_ = 0;

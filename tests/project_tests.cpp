@@ -438,6 +438,62 @@ TEST(ProjectKeepsWhatItsThemeUses) {
     CHECK(LoadTheme(built, &t, nullptr) && files::IsFileId(t.music));
 }
 
+// A project of a theme with a layer: the layer's shape is the project's as well, and stays when the library
+// loses it; the layer and the components are moved, and a component added at a place, each in one step to
+// undo; built, the theme has them so.
+TEST(ProjectKeepsItsThemesLayers) {
+    const Box box;
+    files::Shape shape;
+    shape.width = 64;
+    shape.height = 36;
+    shape.pixels.assign(64 * 36, 0);
+    std::fill(shape.pixels.begin() + 64 * 12, shape.pixels.begin() + 64 * 24, (uint8_t)255);
+    const std::vector<uint8_t> bytes = files::BuildShape(shape);
+    const std::wstring id = Sha256Of(bytes.data(), bytes.size());
+    files::File info;
+    info.kind = files::Kind::Shape;
+    info.name = L"middle";
+    info.width = 64;
+    info.height = 36;
+    const std::string ini = files::Serialize(info);
+    CHECK(paths::CreateDirectories(files::Dir()) && scratch::WriteFileBytes(files::ShapePath(id), bytes.data(), bytes.size()) &&
+          scratch::WriteFileBytes(files::InfoPath(id), ini.data(), ini.size()));
+    theme::Theme t;
+    CHECK(LoadTheme(kTheme, &t, nullptr));
+    theme::Layer layer;
+    layer.id = L"middle";
+    layer.name = L"The middle";
+    layer.shape = id;
+    layer.over = t.components.size();
+    t.layers.push_back(layer);
+    const std::string xml = theme::Normalize(t);
+    CHECK(scratch::WriteFileBytes(ThemeDir(kTheme) + L"\\theme.xml", xml.data(), xml.size()));
+
+    Page page;
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\p"), Projects::FromTheme(page.library, kTheme), L"Mine", &page.why)));
+    CHECK(Bytes(box.dir + L"\\p\\files\\" + id + L".shape") == std::string(bytes.begin(), bytes.end()));
+    secure::RemoveTree(files::Dir());
+    page.library.Reload();
+    files::File kept;
+    files::Shape read;
+    std::wstring why;
+    CHECK(page.projects.Store().LoadShape(id, &kept, &why) && files::ReadShape(kept.path, &read, &why) && read.pixels == shape.pixels);
+
+    using Ids = std::vector<std::wstring>;
+    const std::wstring own = page.projects.id();
+    auto stack = [&] { return page.library.Edited(own).Stack(); };
+    CHECK(page.library.open() == own && stack() == (Ids{L"clock", L"middle"}));
+    const std::wstring added = page.library.AddInstance(L"moon", 1);
+    CHECK(added == L"moon" && page.library.Save() && stack() == (Ids{L"clock", L"moon", L"middle"}));
+    CHECK(page.projects.Undo(page.library) && stack() == (Ids{L"clock", L"middle"}));
+    CHECK(page.projects.Redo(page.library) && stack() == (Ids{L"clock", L"moon", L"middle"}));
+    CHECK(page.library.MoveTo(L"middle", 0) && page.library.Save() && page.library.MoveTo(L"moon", 0) && page.library.Save());
+    CHECK(stack() == (Ids{L"moon", L"middle", L"clock"}));
+    std::wstring built;
+    CHECK(page.Build(&built) == Outcome::Done && LoadTheme(built, &t, &why));
+    CHECK(t.Stack() == (Ids{L"moon", L"middle", L"clock"}) && t.layers[0].name == L"The middle" && files::LoadShapeInfo(t.layers[0].shape, &kept, &why));
+}
+
 TEST(ProjectReadsAPictureFile) {
     const Box box;
     const Page page;

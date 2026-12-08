@@ -10,6 +10,7 @@ import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, 
 import { UacShield } from '../icons';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
+import type { Covers } from '../covers';
 import { LayerPicture } from '../glass';
 import { motion } from '../preview';
 import {
@@ -167,21 +168,24 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
 }
 
 // The panels of a theme that move (moving/<theme>.json: a spectrum, or a CSS animation and the like),
-// once known, while `on`; none otherwise. Asked again as the theme or the minute changes.
+// once known, and what covers them (covers.tsx), while `on`; none otherwise. Asked again as the theme or
+// the minute changes.
+interface MovingPanels { panels: string[]; covers?: Covers }
+const NO_PANELS: MovingPanels = { panels: [] };
 function useMovingPanels(id: string, revision: number, tick: number, width: number, on: boolean) {
-  const [panels, setPanels] = useState<string[]>([]);
+  const [moving, setMoving] = useState(NO_PANELS);
   useEffect(() => {
-    if (!on) return setPanels([]);
+    if (!on) return setMoving(NO_PANELS);
     let alive = true;
     fetch(`${ORIGIN}moving/${id}.json?w=${width}&r=${revision}.${tick}`, { cache: 'no-store' })
       .then(r => r.json())
-      .then((m: { panels?: string[] }) => {
-        if (alive) setPanels(old => (JSON.stringify(old) === JSON.stringify(m.panels ?? []) ? old : m.panels ?? []));
+      .then((m: MovingPanels) => {
+        if (alive) setMoving(old => (JSON.stringify(old) === JSON.stringify(m) ? old : m));
       })
       .catch(() => {});
     return () => { alive = false; };
   }, [id, revision, tick, width, on]);
-  return panels;
+  return moving;
 }
 
 // What the shown picture is made of: the still, then over it the wallpaper playing and the
@@ -191,7 +195,7 @@ function useMovingPanels(id: string, revision: number, tick: number, width: numb
 export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
   const play = playing && motion() && moving(t);
-  const panels = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
+  const { panels, covers } = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
   const without = panels.length ? '&moving=1' : '';
   // Not drawn while the lock-screen preview covers the page.
   const shown = panels.length > 0 && !s.lock;
@@ -204,7 +208,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
       {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
       {shown && (
         <div className="live-panels" aria-hidden="true">
-          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} />)}
+          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} cover={covers?.[p.slice(0, p.lastIndexOf('.'))]} />)}
         </div>
       )}
     </>

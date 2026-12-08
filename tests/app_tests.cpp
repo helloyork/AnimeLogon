@@ -1189,6 +1189,15 @@ TEST(AppLibraryKeepsLayersThroughEveryChange) {
     CHECK(stack(kThemeL) == under && kept(kThemeL) == under);
     const std::wstring second = l.AddInstance(kBattery);
     CHECK(stack(kThemeL).back() == second && stack(kThemeL).size() == 7);
+    // Added at a place of the stack: one step, also where the layers are not shown.
+    const std::wstring low = l.AddInstance(kBattery, 0);
+    CHECK(stack(kThemeL).front() == low && stack(kThemeL).size() == 8 && kept(kThemeL) == stack(kThemeL));
+    CHECK(l.Undo() && stack(kThemeL).size() == 7 && !l.Edited(kThemeL).Find(low));
+    CHECK(l.AddInstance(kBattery, 99) == low && stack(kThemeL).back() == low && l.Undo());
+    CHECK(l.SetWallpaper(kWallpaperY) && l.AddInstance(kBattery, 2) == low);
+    CHECK(stack(kThemeL) == (Ids{L"ring", added, low, L"moon", L"clock", second}));
+    CHECK(kept(kThemeL) == (Ids{L"ring", added, L"hills", low, L"moon", L"girl", L"clock", second}));
+    CHECK(l.Undo() && l.Undo() && stack(kThemeL).size() == 7);
     // Values, hiding, the wallpaper's look, removal.
     CHECK(l.SetValue(L"ring", L"accent", L"#FF0000") && l.ClearValues(L"ring", {L"accent"}) && l.SetVisible(L"ring", false));
     CHECK(l.SetVisible(L"ring", true) && l.SetBlur(2.0f, 0) && l.SetFit(Scaling::Fit) && l.SetBrightness(0.5f, 0));

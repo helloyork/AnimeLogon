@@ -270,8 +270,8 @@
 .pcolor-row { display: flex; align-items: center; gap: var(--s1); }
 .pcolor-row > .field { flex: 1; min-width: 0; }
 .chip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .45); cursor: pointer; }
-.swatches { display: flex; gap: 6px; }
-.swatches button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
 .swatches button[aria-checked=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 /* Fluent's colour area is at least 300 px wide; the layer holds it with its padding. */
 .picker { display: flex; flex-direction: column; gap: var(--s3); width: 332px; }

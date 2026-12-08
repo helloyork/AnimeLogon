@@ -1,3 +1,4 @@
+#include "childside.h"
 #include "renderer.h"
 #include "protocol.h"
 #include "animelogon/lottiebake.h"
@@ -8,55 +9,12 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
-#include <mmsystem.h>
 #include <objbase.h>
-#include "animelogon/text.h"
 using Microsoft::WRL::ComPtr;
 using namespace animelogon;
 using namespace animelogon::scene;
 namespace {
-class FrameClock {
-public:
-    void Active(bool active) {
-        if (active == active_) return;
-        if (active) active_ = timeBeginPeriod(1) == TIMERR_NOERROR;
-        else { timeEndPeriod(1); active_ = false; }
-    }
-    ~FrameClock() { Active(false); }
-private:
-    bool active_ = false;
-};
 float P95(std::vector<float> samples) { std::sort(samples.begin(), samples.end()); return samples[(size_t)std::ceil(samples.size()*.95)-1]; }
-template <size_t N> std::wstring Word(const wchar_t *const (&words)[N], uint32_t i) { return words[i < N ? i : 0]; }
-float Finite(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
-Inputs ReadInputs(const ipc::Command &c) {
-    Inputs in;
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        const LONG sequence = c.sequence; if (sequence & 1) continue;
-        MemoryBarrier();
-        auto &d = in.data;
-        d.time = std::isfinite(c.time) ? std::max(0.0, c.time) : 0;
-        d.day = std::clamp(Finite(c.day, 0), 0.f, 1.f); d.wake = std::clamp(Finite(c.wake, 0), 0.f, 1.f);
-        d.battery = std::clamp(Finite(c.battery, -1), -1.f, 1.f); d.progress = std::clamp(Finite(c.progress, -1), -1.f, 1.f);
-        for (int i = 0; i < 4; ++i) d.audio[i] = std::clamp(Finite(c.audio[i], 0), 0.f, 1.f);
-        d.month = (int)std::clamp<uint32_t>(c.month, 1, 12);
-        d.batteryState = Word(ipc::kBatteryStates, c.batteryState);
-        d.powerSource = Word(ipc::kPowerSources, c.powerSource);
-        d.mediaState = Word(ipc::kMediaStates, c.mediaState);
-        in.videoSequence=c.videoSequence;
-        const std::string text(c.values, std::min<size_t>(c.valuesBytes, sizeof(c.values)));
-        MemoryBarrier(); if (sequence != c.sequence) continue;
-        size_t start = 0;
-        while (start < text.size()) {
-            const size_t end = text.find('\n', start), eq = text.find('=', start);
-            if (end == std::string::npos) break;
-            if (eq < end) in.values[FromUtf8(std::string_view(text).substr(start, eq-start))] = FromUtf8(std::string_view(text).substr(eq+1,end-eq-1));
-            start = end+1;
-        }
-        in.sequence = sequence; return in;
-    }
-    return {};
-}
 }
 int wmain(int argc, wchar_t **argv) {
     if (argc != 6) return 1;
@@ -79,8 +37,12 @@ int wmain(int argc, wchar_t **argv) {
     // Windows Imaging Component decodes a package's pictures while importing.
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return fail(L"COM cannot start");
     Files files; std::wstring why;
-    if (!scenegraph::Unpack(bytes, command->inputBytes, &files, &why)) return fail(why);
-    UnmapViewOfFile(bytes);
+    const bool live = command->importing == ipc::kLiveScene;
+    if (live && command->inputBytes != sizeof(ipc::UpdateSection)) return fail(L"the scene's updates have another size");
+    if (!live) {
+        if (!scenegraph::Unpack(bytes, command->inputBytes, &files, &why)) return fail(why);
+        UnmapViewOfFile(bytes);
+    }
     if (command->importing == ipc::kBakeLottie) {
         // A component's Lottie animation, drawn on the processor: frames back, and done.
         Files frames;
@@ -109,8 +71,10 @@ int wmain(int argc, wchar_t **argv) {
     ComPtr<ID3D11Device1> device1; ComPtr<ID3D11Texture2D> output, video;
     ComPtr<IDXGIKeyedMutex> mutex, videoMutex;
     if (FAILED(device.As(&device1)) || FAILED(device1->OpenSharedResource1(handles[3], IID_PPV_ARGS(&output))) ||
-        FAILED(output.As(&mutex)) || FAILED(device1->OpenSharedResource1(handles[4], IID_PPV_ARGS(&video))) || FAILED(video.As(&videoMutex)))
+        FAILED(output.As(&mutex)) ||
+        (!live && (FAILED(device1->OpenSharedResource1(handles[4], IID_PPV_ARGS(&video))) || FAILED(video.As(&videoMutex)))))
         return fail(L"cannot open scene shared textures");
+    if (live) return DrawLive(*command, status, reinterpret_cast<const ipc::UpdateSection *>(bytes), device.Get(), output.Get(), fail);
     if (command->importing) {
         Files library;
         if (!Import(device.Get(), files, &library, &why, (int)command->width, (int)command->height)) return fail(why);
@@ -121,8 +85,7 @@ int wmain(int argc, wchar_t **argv) {
         status->normalizedBytes = (uint32_t)packed.size();
     }
     Renderer renderer;
-    if (!renderer.Open(device.Get(), files, command->width, command->height, (int)std::min<uint32_t>(command->videoMemory, kVideoMemoryMax), &why)) return fail(why);
-    files.clear();
+    if (!renderer.Open(device.Get(), std::move(files), command->width, command->height, (int)std::min<uint32_t>(command->videoMemory, kVideoMemoryMax), &why)) return fail(why);
     status->textureBytes = renderer.TextureBytes(); status->reducedLevels = renderer.ReducedLevels();
     ComPtr<ID3D11Texture2D> videoCopy;
     LONG videoSequence = 0;
@@ -156,7 +119,8 @@ int wmain(int argc, wchar_t **argv) {
     FrameClock clock; clock.Active(true);
     hr = mutex->AcquireSync(0, 1500);
     if (hr != S_OK) return fail(L"cannot acquire the first scene frame", hr);
-    Inputs first = ReadInputs(*command);
+    Inputs first;
+    while (!ReadInputs(*command, &first)) Sleep(0);
     // The parent can publish a video frame during startup. Acknowledge its inputs only after
     // consuming that frame, just as in the main loop, rather than returning the imported poster.
     hr = readVideo(first, 1500);
@@ -198,6 +162,7 @@ int wmain(int argc, wchar_t **argv) {
     samples.clear(); ULONGLONG next = GetTickCount64();
     // The frame rate the automatic quality has come down to; it never goes up again in one lock.
     float held = fps == 30 ? 30.f : (float)kRenderFpsMax;
+    Inputs in = first;
     while (!command->stop) {
         clock.Active(command->running && fps > 0);
         if ((!command->running || fps == 0) && (!command->redraw || command->sequence == status->sequence)) { Sleep(10); next = GetTickCount64(); continue; }
@@ -205,7 +170,8 @@ int wmain(int argc, wchar_t **argv) {
         hr = mutex->AcquireSync(0, 20);
         if (hr == WAIT_TIMEOUT) continue;
         if (hr != S_OK) return fail(L"shared frame synchronization failed", hr);
-        const Inputs in = ReadInputs(*command);
+        // Caught being written three times running, the inputs stay those of the frame before.
+        ReadInputs(*command, &in);
         hr = readVideo(in, 0);
         if (hr == WAIT_TIMEOUT) { mutex->ReleaseSync(0); Sleep(1); continue; }
         if (hr != S_OK) { mutex->ReleaseSync(0); return fail(L"cannot read the video input", hr); }
