@@ -1,4 +1,4 @@
-// An area being made, over the stage: tinted, with a line along its edge, the clicks it was picked with, and the
+// An area being made, over the stage: tinted or with the rest darkened, with a line along its edge, the clicks it was picked with, and the
 // brush with its size, how far in it is full, and its middle, which says what is meant. To be cut out, the layer's
 // picture is drawn here too, still and as sharp as it is, however far the stage is zoomed in.
 //
@@ -9,7 +9,7 @@ import { ORIGIN } from '../native';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
 import { adds, areaRadius, areaShown, boxDrawn, dabArea, penAt, pending, pickAt, pointArea, turned, workOn } from './areapointer';
-import { areaRef, useAreaTool } from './areatool';
+import { areaRef, useAreaTool, type AreaLook } from './areatool';
 import { scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
 import { pointAt, type Point, type Quad } from './scenesnap';
@@ -24,19 +24,19 @@ precision highp float; in vec2 at; uniform sampler2D image; out vec4 c;
 void main() { vec4 p = texture(image, at); c = vec4(p.bgr * p.a, p.a); }`;
 // The line is where the area is half there, a pixel and a half wide however steep its edge is: light with a dark rim.
 const TINT = `#version 300 es
-precision highp float; in vec2 at; uniform sampler2D image; uniform float shown; out vec4 c;
+precision highp float; in vec2 at; uniform sampler2D image; uniform float tint, dim; out vec4 c;
 void main() {
   float m = texture(image, at).r, slope = length(vec2(dFdx(m), dFdy(m)));
   float off = abs(m - 0.5) / max(slope, 0.0001), edge = smoothstep(0.004, 0.02, slope);
   float light = edge * (1.0 - smoothstep(0.5, 1.1, off)), dark = edge * (1.0 - smoothstep(1.4, 2.4, off)) * 0.55;
-  vec4 t = vec4(1.0, 0.16, 0.38, 1.0) * (0.5 * m * shown);
+  vec4 t = vec4(1.0, 0.16, 0.38, 1.0) * (0.5 * m * tint) + vec4(vec3(0.15), 1.0) * (0.66 * (1.0 - m) * dim);
   t = mix(t, vec4(0.0, 0.0, 0.0, 1.0), dark);
   c = mix(t, vec4(1.0), light);
 }`;
 interface Painter {
   picture(width: number, height: number, bytes: Uint8Array | null): void;
   area(width: number, height: number, part: number[], bytes: Uint8Array): void;
-  draw(q: Quad | null, view: DOMRectReadOnly, what: { picture: boolean; area: boolean; tint: boolean }): void;
+  draw(q: Quad | null, view: DOMRectReadOnly, what: { picture: boolean; area: boolean; look: AreaLook | '' }): void;
   end(): void;
 }
 function painter(canvas: HTMLCanvasElement): Painter | null {
@@ -53,7 +53,7 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
     gl.bindAttribLocation(program, 0, 'place');
     gl.linkProgram(program);
     const at = (name: string) => gl.getUniformLocation(program, name);
-    return { program, origin: at('origin'), across: at('across'), down: at('down'), shown: at('shown') };
+    return { program, origin: at('origin'), across: at('across'), down: at('down'), tint: at('tint'), dim: at('dim') };
   };
   const programs = { picture: build(PICTURE), tint: build(TINT) };
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -107,7 +107,8 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
       if (what.picture && image.full) put(programs.picture, image, q, view);
       if (!what.area || !mask.full) return;
       gl.useProgram(programs.tint.program);
-      gl.uniform1f(programs.tint.shown, what.tint ? 1 : 0);
+      gl.uniform1f(programs.tint.tint, what.look === 'tint' ? 1 : 0);
+      gl.uniform1f(programs.tint.dim, what.look === 'dim' ? 1 : 0);
       put(programs.tint, mask, q, view);
     },
     end: () => gl.getExtension('WEBGL_lose_context')?.loseContext(),
@@ -162,7 +163,7 @@ export function AreaMarks({ width, height }: Size) {
     c.style.transform = `translate(${v.x}px, ${v.y}px)`;
     c.style.width = `${v.width}px`;
     c.style.height = `${v.height}px`;
-    by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && a.on === ref?.on && a.chosen === ref.chosen, tint: tool.shown });
+    by.current?.draw(q, v, { picture: !!pixels, area: !!a?.width && !a.empty && a.on === ref?.on && a.chosen === ref.chosen, look: tool.shown && tool.on ? tool.view[tool.on] : '' });
     const p = penAt() ?? keys.current, pen = el.querySelector<HTMLElement>('.area-pen')!, r = tool.way === 'pick' ? 0 : areaRadius(layer, size);
     pen.classList.toggle('there', !!penAt());
     pen.classList.toggle('less', tool.way === 'pick' ? turned() || !!(p && ref && !adds(ref, p, size)) : (tool.way === 'erase') !== turned());

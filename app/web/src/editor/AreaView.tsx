@@ -6,7 +6,7 @@ import { t as tr } from '../i18n';
 import { useStore } from '../store';
 import { Button, IconButton, NumberInput, Segmented, Slider } from '../ui/controls';
 import { areaShown, onArea } from './areapointer';
-import { areaRef, areaSize, cutOut, LEAST, MOST, setAreaTool, shapeArea, takeArea, useAreaTool, type AreaWay } from './areatool';
+import { areaRef, areaSize, cutOut, LEAST, MOST, setAreaTool, shapeArea, takeArea, useAreaTool, type AreaLook, type AreaWay } from './areatool';
 import { Prop, ToggleField } from './fields';
 import { canAnimate, effectOf } from './scene';
 import { Head } from './SceneView';
@@ -18,18 +18,23 @@ const some = () => !!areaShown()?.width && !areaShown()!.empty;
 export const useSome = () => useSyncExternalStore(onArea, some);
 
 /* --- the strip over the stage --- */
-export function AreaTakers() {
+export function CutTaker() {
   useStore();
   const tool = useAreaTool();
   return (
-    <>
-      <Button size="sm" variant={tool.on === 'brush' ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={tool.on === 'brush'} disabled={!areaRef('brush')} title={tr('tools.brush.tip')} aria-label={tr('tools.brush')} onClick={() => void takeArea('brush')}>
-        <span className="word">{tr('tools.brush')}</span>
-      </Button>
-      <Button size="sm" variant={tool.on === 'cut' ? 'primary' : 'ghost'} icon={<Cut16Regular />} aria-pressed={tool.on === 'cut'} disabled={!canAnimate()} title={tr('tools.cut.tip')} aria-label={tr('tools.cut')} onClick={() => void takeArea('cut')}>
-        <span className="word">{tr('tools.cut')}</span>
-      </Button>
-    </>
+    <Button size="sm" variant={tool.on === 'cut' ? 'primary' : 'ghost'} icon={<Cut16Regular />} aria-pressed={tool.on === 'cut'} disabled={!canAnimate()} title={tr('tools.cut.tip')} aria-label={tr('tools.cut')} onClick={() => void takeArea('cut')}>
+      <span className="word">{tr('tools.cut')}</span>
+    </Button>
+  );
+}
+// There while something is selected that has an area to paint.
+export function BrushTaker() {
+  useStore();
+  const on = useAreaTool().on === 'brush';
+  return !areaRef('brush') ? null : (
+    <Button size="sm" variant={on ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={on} title={tr('tools.area.tip')} aria-label={tr('scene.area')} onClick={() => void takeArea('brush')}>
+      <span className="word">{tr('scene.area')}</span>
+    </Button>
   );
 }
 export function AreaStrip() {
@@ -41,7 +46,7 @@ export function AreaStrip() {
         options={[{ value: 'pick', label: tr('area.pick') }, { value: 'paint', label: tr('area.paint') }, { value: 'erase', label: tr('area.erase') }]} />
       <IconButton size="sm" label={tr(tool.shown ? 'area.hide' : 'area.show')} icon={tool.shown ? <Eye16Regular /> : <EyeOff16Regular />} onClick={() => setAreaTool({ shown: !tool.shown })} />
       <Button size="sm" variant="ghost" disabled={!there} onClick={() => void shapeArea('clear')}>{tr('area.clear')}</Button>
-      {tool.on === 'cut' && <Button size="sm" className="cut-out" disabled={!there || tool.working > 0} onClick={() => void cutOut()}>{tr('area.cut')}</Button>}
+      {tool.on === 'cut' && <Button size="sm" variant="primary" className="cut-out" disabled={!there || tool.working > 0} onClick={() => void cutOut()}>{tr('area.cut')}</Button>}
     </>
   );
 }
@@ -52,7 +57,8 @@ export function AreaView() {
   const tool = useAreaTool(), ref = areaRef(), sections = useSections('area', ['cut', 'brush', 'area']), there = useSome(), [pixels, setPixels] = useState(2);
   const size = ref ? areaSize(ref) : { width: 1, height: 1 }, long = Math.max(size.width, size.height);
   useEffect(() => setPixels(Math.max(1, Math.round(long / 1500))), [long]);
-  if (!ref) return null;
+  if (!ref || !tool.on) return null;
+  const on = tool.on;
   const effect = ref.chosen ? undefined : effectOf(ref.layer, 'fx:' + ref.on), name = effect ? effectLabel(ref.layer, effect) : layerName(ref.layer);
   const percent = (id: string, label: string, value: number, set: (v: number) => void, least = 0) => (
     <Prop id={id} label={label} summary={`${Math.round(value * 100)} %`}>
@@ -64,7 +70,7 @@ export function AreaView() {
   return (
     <>
       <Head title={tr(tool.on === 'cut' ? 'tools.cut' : 'scene.area')} path={[{ label: name, go: () => setAreaTool({ on: '' }) }]} />
-      <Section value="brush" title={tr('tools.brush')} sections={sections}>
+      <Section value="brush" title={tr('area.paint')} sections={sections}>
         <div className="props">
           <Prop id="area-size" label={tr('area.size')} summary={`${Math.round(tool.size * long * 2)} px`}>
             <Slider id="area-size" label={tr('area.size')} min={LEAST} max={MOST} step={0.001} proportional value={tool.size} onChange={v => setAreaTool({ size: v })} onDone={() => {}} />
@@ -76,6 +82,12 @@ export function AreaView() {
         </div>
       </Section>
       <Section value="area" title={tr('area.whole')} sections={sections}>
+        <div className="props area-view">
+          <Prop id="area-view" label={tr('area.view')}>
+            <Segmented id="area-view" label={tr('area.view')} value={tool.view[on]} onChange={v => setAreaTool({ shown: true, view: { ...tool.view, [on]: v as AreaLook } })}
+              options={[{ value: 'dim', label: tr('area.view.dim') }, { value: 'tint', label: tr('area.view.tint') }]} />
+          </Prop>
+        </div>
         <div className="area-acts">
           <Button size="sm" disabled={!there && ref.chosen} onClick={() => void shapeArea('invert')}>{tr('area.invert')}</Button>
           {act('holes')}
@@ -89,7 +101,6 @@ export function AreaView() {
       {tool.on === 'cut' && (
         <Section value="cut" title={tr('layers.title')} sections={sections}>
           <div className="props"><ToggleField id="area-fill" label={tr('area.fill')} value={tool.fill} write={fill => setAreaTool({ fill })} /></div>
-          <Button size="sm" variant="primary" className="in-section" disabled={!there || tool.working > 0} onClick={() => void cutOut()}>{tr('area.cut')}</Button>
         </Section>
       )}
     </>

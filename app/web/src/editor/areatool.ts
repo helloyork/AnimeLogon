@@ -10,10 +10,14 @@ import { maskSize } from './ready';
 import { ask, canAnimate, effectOf, findLayer, groundOf, scene } from './scene';
 
 export type AreaWay = 'pick' | 'paint' | 'erase';
+// How the area is shown: tinted, or in its own colors with the rest greyed and dark. What is to be cut out is judged
+// by its own colors; where an effect shows, the picture around it has to stay as it is.
+export type AreaLook = 'tint' | 'dim';
 export interface AreaTool {
   on: '' | 'brush' | 'cut';
   way: AreaWay;
-  shown: boolean;    // the area is tinted
+  shown: boolean;    // the area is shown
+  view: Record<'brush' | 'cut', AreaLook>;
   size: number;      // the brush's radius as a part of the picture's longer side
   softness: number;
   strength: number;
@@ -21,7 +25,7 @@ export interface AreaTool {
   fill: boolean;     // what is behind a layer cut out is filled
   working: number;   // what the native side has been asked for and has not answered
 }
-let tool: AreaTool = { on: '', way: 'pick', shown: true, size: 0.02, softness: 0.3, strength: 1, keep: true, fill: true, working: 0 };
+let tool: AreaTool = { on: '', way: 'pick', shown: true, view: { brush: 'tint', cut: 'dim' }, size: 0.02, softness: 0.3, strength: 1, keep: true, fill: true, working: 0 };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -43,8 +47,8 @@ export function areaRef(of: AreaTool['on'] = tool.on): AreaRef | null {
   const { inst, part } = getState().sel, ground = groundOf(), layer = inst ? findLayer(inst)?.layer : ground;
   if (!of || !layer) return null;
   if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, layer } : null;
-  // The background is seen everywhere: there its effects are meant, with none picked the last.
-  const effect = effectOf(layer, part) ?? (layer === ground ? layer.effects.at(-1) : undefined);
+  // The background itself is seen everywhere: only its effects have an area.
+  const effect = effectOf(layer, part);
   if (!effect && (layer === ground || layer.kind === 'group' || layer.kind === 'particles')) return null;
   return { on: effect?.id ?? layer.id, chosen: false, layer };
 }

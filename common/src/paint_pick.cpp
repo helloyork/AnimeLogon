@@ -376,7 +376,11 @@ void Change(const Guide &guide, int shift, const std::vector<uint8_t> &before, c
                 is.Row(x0, y, x1 - x0, row.data());
                 for (int x = x0; x < x1; ++x) {
                     uint8_t &v = mask->bytes[(size_t)y * guide.width() + x];
-                    v = (uint8_t)std::clamp((int)std::lround((float)v + (row[(size_t)(x - x0)] - other[(size_t)(x - x0)]) * 255), 0, 255);
+                    const float a = other[(size_t)(x - x0)], b = row[(size_t)(x - x0)];
+                    if (a == b) continue;
+                    // By as much as there is: what is wholly taken away leaves nothing, what is wholly added no gap.
+                    const float now = b < a ? (float)v * b / a : 255 - (255 - (float)v) * (1 - b) / (1 - a);
+                    v = (uint8_t)std::clamp((int)std::lround(now), 0, 255);
                 }
             }
         }

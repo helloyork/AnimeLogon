@@ -187,4 +187,4 @@
 .area-click:not(.less) { background: linear-gradient(#fff, #fff) center / 8px 2px no-repeat, linear-gradient(#fff, #fff) center / 2px 8px no-repeat, var(--accent); box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .5); }
 .area-box { position: absolute; border: 1.5px dashed #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(0, 0, 0, .5); }
 .area-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.area-edge + .area-acts { margin-top: var(--s3); }
+.area-edge + .area-acts, .area-view + .area-acts { margin-top: var(--s3); }

@@ -6,7 +6,7 @@ import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
 import { Button, Segmented, Select } from '../ui/controls';
-import { AreaStrip, AreaTakers } from './AreaView';
+import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, useAreaTool } from './areatool';
 import { joinBones, splitBone } from './bonepointer';
 import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush } from './bonetool';
@@ -30,10 +30,11 @@ export function StageTools() {
       <Button size="sm" variant={tool.on || area ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on && !area} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={() => { leaveBones(); leaveArea(); }}>
         <span className="word">{tr('tools.select')}</span>
       </Button>
-      <AreaTakers />
+      <CutTaker />
       <Button size="sm" variant={tool.on ? 'primary' : 'ghost'} icon={boneIcon} aria-pressed={tool.on} disabled={!canAnimate()} title={tr('tools.bones.tip')} aria-label={tr('tools.bones')} onClick={() => void takeBones()}>
         <span className="word">{tr('tools.bones')}</span>
       </Button>
+      <BrushTaker />
       {area && <AreaStrip />}
       {tool.on && (
         <>
