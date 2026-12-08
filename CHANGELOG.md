@@ -39,6 +39,7 @@ Changes merged into the develop branch for the next release.
 - In components, a picture that fills a frame with a border meets the border. Before, a thin line of the frame's background could show between them, as round the center of the **Ring spectrum** with a border.
 - In a component's styles, lengths in `em` go by the element's own font size also when its `style` sets another font size than the sheet. Before, what the sheet wrote in `em`, such as letter spacing, went by the sheet's font size.
 - Components with a background plate and a reflection both turned on: the reflection begins at the plate's lower edge. Before, in the built-in components it began under the text and lay over the plate.
+- **Word clock**: with the plate filled with **Light acrylic**, the time takes the **Light card text color** as the part of the day did. Before, it stayed white and could hardly be read.
 
 ## 1.2.1
 

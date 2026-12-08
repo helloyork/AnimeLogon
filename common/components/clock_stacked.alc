@@ -64,121 +64,30 @@
   <animation/>
 
   <properties>
-    <group id="hour" label="小时">
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+    <textstyle id="hour" label="小时" font={Settings.font} weight="600" tracking="-0.02" figures="tabular" without="rise max case">
       <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
-      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
-        <option value="proportional" label="比例"/>
-        <option value="tabular" label="等宽"/>
-      </choice>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-    </group>
-    <group id="minute" label="分钟">
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.hour.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default={Settings.hour.weight} min="100" max="900" step="50" unit="weight"/>
-      <number id="size" label="相对大小" detail="相对于组件大小。" default={Settings.hour.size} min="0.05" max="2" step="0.01" unit="times"/>
+    </textstyle>
+    <textstyle id="minute" label="分钟" font={Settings.hour.font} weight={Settings.hour.weight} size={Settings.hour.size}
+               opacity={Settings.hour.opacity} tracking={Settings.hour.tracking} figures="tabular" without="rise max case">
       <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.hour.color}/>
-      <number id="opacity" label="不透明度" default={Settings.hour.opacity} min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default={Settings.hour.tracking} min="-0.2" max="0.5" step="0.005" unit="em"/>
-      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
-        <option value="proportional" label="比例"/>
-        <option value="tabular" label="等宽"/>
-      </choice>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-    </group>
-    <group id="date" label="日期" toggle={Settings.content.date}>
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+    </textstyle>
+    <textstyle id="date" label="日期" toggle={Settings.content.date} font={Settings.font} weight="500" color={Settings.color} opacity="0.72"
+               tracking="0.02" without="max">
       <number id="size" label="相对大小" detail="相对于组件大小。" default="0.12" min="0.03" max="1" step="0.005" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
       <number id="gap" label="行距" detail="星期与日期两行之间的距离，相对于组件大小。" default="0.045" min="-0.5" max="1" step="0.005" unit="em"/>
-      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
-      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
-        <option value="proportional" label="比例"/>
-        <option value="tabular" label="等宽"/>
-      </choice>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
-    <group id="ampm" label="上午/下午" toggle={Settings.content.ampm}>
-      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
-      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+    </textstyle>
+    <textstyle id="ampm" label="上午/下午" toggle={Settings.content.ampm} font={Settings.font} weight="600" color={Settings.color} tracking="0.04"
+               without="max figures">
       <number id="size" label="相对大小" detail="相对于组件大小。" default="0.12" min="0.03" max="1" step="0.005" unit="times"/>
-      <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.04" min="-0.2" max="0.5" step="0.005" unit="em"/>
-      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
-      <choice id="style" label="字形" default="normal">
-        <option value="normal" label="常规"/>
-        <option value="italic" label="斜体"/>
-      </choice>
-      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
-        <option value="none" label="不转换"/>
-        <option value="upper" label="全部大写"/>
-        <option value="lower" label="全部小写"/>
-      </choice>
-    </group>
+    </textstyle>
     <texteffects/>
     <shadow label="阴影" blur="0.012" opacity="0.45" y="0.006"/>
     <shadow id="halo" label="外围阴影" blur="0.1" opacity="0.2" y="0.016"/>
-    <group id="backdrop" label="背景底板">
-      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
-        <option value="glow" label="柔光"/>
-        <option value="plate" label="圆角矩形"/>
-      </choice>
-      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
-        <option value="acrylic" label="亚克力">
-          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
-        </option>
-        <option value="clear" label="通透玻璃"/>
-        <option value="light" label="浅色亚克力">
-          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
-        </option>
-        <option value="color" label="纯色"/>
-      </choice>
-      <color id="color" label="颜色" default="#000000"/>
-      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.16" min="0" max="2" step="0.01" unit="em"/>
-      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.12" min="0" max="3" step="0.01" unit="em"/>
-      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.1" min="0" max="3" step="0.01" unit="em"/>
-      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.21" min="0" max="2" step="0.01" unit="em" zero="none"/>
-      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
-      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
-      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
-    </group>
+    <backdrop toggle={Settings.plate} opacity={Settings.plate_strength} fill="acrylic" radius="0.16" padding-x="0.12" padding-y="0.1" blur="0.21"
+              outline="0.14" drop="0.3" without="opacity" recolors={Settings.color} glow-reach="0.2 0.2 0.3"/>
     <reflection/>
   </properties>
 </settings>
-
-<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
-     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
-     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
-     follows the component's colour takes the light card's text colour (cardInk) instead. -->
-{@const cardKind = Settings.backdrop.fill}
-{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
-{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
-{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
-{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
-{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
-{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
 
 <!-- The clock's language, as the date's words need it. -->
 {@const lang = Time.language or ""}
@@ -214,13 +123,10 @@
 <div anchor="left"
      size="14"
      margin="6"
-     extend="animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection"
      class="panel"
      class:flipped={left}
-     class:glow={Settings.backdrop.shape == 'glow'}
-     class:plate={Settings.backdrop.shape == 'plate'}
-     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
-     style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+     style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em">
   <!-- The two lines of figures. In the gradient style the stack's background fills their letters,
        one gradient over both lines, and the figures themselves are transparent. -->
   <div class="stack"
@@ -228,14 +134,12 @@
        style:background={gradient and ('linear-gradient(' .. angle .. ', ' .. Settings.gradient .. ')') or nil}
        style:background-clip={gradient and 'text' or nil}>
     <div class="row">
-      <span class="text" class:hollow={outlineHour} class:clear={gradient} style:font-family={Settings.hour.font ~= '' and ('"' .. Settings.hour.font .. '"') or nil}
-        style:color={not (gradient or outlineHour) and (cardInk and Settings.hour.color == Settings.color and cardInk or Settings.hour.color) or nil}
-        style="--ink: {(cardInk and Settings.hour.color == Settings.color and cardInk or Settings.hour.color)}; font-weight: {Settings.hour.weight}; font-size: {Settings.hour.size}rem; opacity: {Settings.hour.opacity}; letter-spacing: {Settings.hour.tracking}em; font-variant-numeric: {Settings.hour.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.hour.style}; margin-left: {behind}rem; margin-right: {ahead}rem">{hh}</span>
+      <span class="text" extend="hour" class:hollow={outlineHour} class:clear={gradient}
+        style="--ink: {Settings.hour.color}; margin-left: {behind}rem; margin-right: {ahead}rem">{hh}</span>
     </div>
     <div class="row" style="--gap: {Settings.layout.leading}rem">
-      <span class="text" class:hollow={outlineMinute} class:clear={gradient} style:font-family={Settings.minute.font ~= '' and ('"' .. Settings.minute.font .. '"') or nil}
-        style:color={not (gradient or outlineMinute) and (cardInk and Settings.minute.color == Settings.color and cardInk or Settings.minute.color) or nil}
-        style="--ink: {(cardInk and Settings.minute.color == Settings.color and cardInk or Settings.minute.color)}; font-weight: {Settings.minute.weight}; font-size: {Settings.minute.size}rem; opacity: {Settings.minute.opacity}; letter-spacing: {Settings.minute.tracking}em; font-variant-numeric: {Settings.minute.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.minute.style}; margin-left: {ahead}rem; margin-right: {behind}rem">{mm}</span>
+      <span class="text" extend="minute" class:hollow={outlineMinute} class:clear={gradient}
+        style="--ink: {Settings.minute.color}; margin-left: {ahead}rem; margin-right: {behind}rem">{mm}</span>
     </div>
   </div>
   <!-- The column beside them: the day of the week and the date at the top, AM/PM at the foot. -->
@@ -243,18 +147,15 @@
     <div class="side" style="--space: {Settings.layout.space}rem; text-align: {left and 'right' or 'left'}">
       {#if weekday}
         <div class="row">
-          <span class="text" style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
-            style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {(cardInk and Settings.date.color == Settings.color and cardInk or Settings.date.color)}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{weekday}</span>
+          <span class="text" extend="date">{weekday}</span>
         </div>
         <div class="row" style="--gap: {Settings.date.gap}rem">
-          <span class="text" style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
-            style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {(cardInk and Settings.date.color == Settings.color and cardInk or Settings.date.color)}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{date}</span>
+          <span class="text" extend="date">{date}</span>
         </div>
       {/if}
       {#if ampm}
         <div class="row foot">
-          <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
-            style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {(cardInk and Settings.ampm.color == Settings.color and cardInk or Settings.ampm.color)}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; vertical-align: {Settings.ampm.rise}rem; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}">{ampm}</span>
+          <span class="text" extend="ampm">{ampm}</span>
         </div>
       {/if}
     </div>
@@ -281,31 +182,6 @@
      the stack's background shows in the letters. */
   .hollow { color: transparent; -webkit-text-stroke: var(--stroke) var(--ink); }
   .clear { color: transparent; }
-
-  /* The shade: a soft glow fading out past the figures, or a plate around them. The glow reaches out
-     by a share of the panel more than by a fixed length, as the figures are large. */
-  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
-  .glow::before {
-    inset: calc(-20% - 0.3rem) calc(-20% - 0.3rem);
-    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
-                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
-                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
-  }
-  .plate::before {
-    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
-    border-radius: var(--radius);
-    background: var(--fill);
-    border: max(1px, 0.03rem) solid var(--edge);
-    box-shadow: 0 0.55vh 2.4vh var(--drop);
-  }
-  /* A light that falls from the plate's top, as on glass. */
-  .plate::after {
-    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
-    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
-    border-radius: var(--radius);
-    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
-  }
-  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
 </style>
 
 <!-- The words above in other languages: the settings app shows them in its own language, and t() draws
@@ -359,30 +235,11 @@
   <string key="日期间距">Date spacing</string>
   <string key="日期与数字之间的距离，相对于组件大小。">Distance between the date and the digits, relative to the component's size.</string>
   <string key="小时">Hours</string>
-  <string key="字重">Weight</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
   <string key="相对大小">Relative size</string>
   <string key="相对于组件大小。">Relative to the component's size.</string>
   <string key="渐变样式中不使用。">Not used in the Gradient style.</string>
-  <string key="不透明度">Opacity</string>
-  <string key="字距">Letter spacing</string>
-  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
-  <string key="数字宽度">Figure width</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
-  <string key="比例">Proportional</string>
-  <string key="等宽">Tabular</string>
-  <string key="字形">Style</string>
-  <string key="常规">Regular</string>
-  <string key="斜体">Italic</string>
   <string key="分钟">Minutes</string>
   <string key="星期与日期两行之间的距离，相对于组件大小。">Distance between the weekday line and the date line, relative to the component's size.</string>
-  <string key="基线偏移">Baseline shift</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
-  <string key="大小写">Case</string>
-  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
-  <string key="不转换">As written</string>
-  <string key="全部大写">Uppercase</string>
-  <string key="全部小写">Lowercase</string>
   <string key="星期一">Monday</string>
   <string key="星期二">Tuesday</string>
   <string key="星期三">Wednesday</string>
@@ -390,35 +247,8 @@
   <string key="星期五">Friday</string>
   <string key="星期六">Saturday</string>
   <string key="星期日">Sunday</string>
-  <string key="形状">Shape</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
-  <string key="柔光">Soft glow</string>
-  <string key="圆角矩形">Rounded rectangle</string>
-  <string key="圆角">Corner radius</string>
-  <string key="水平内边距">Horizontal padding</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">Space between the text and the plate's left and right edges, relative to the component's size.</string>
-  <string key="垂直内边距">Vertical padding</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
-  <string key="模糊">Blur</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="填充">Fill</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
-  <string key="亚克力">Acrylic</string>
-  <string key="通透玻璃">Clear glass</string>
-  <string key="浅色亚克力">Light acrylic</string>
-  <string key="纯色">Solid</string>
-  <string key="底色浓度">Base color strength</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
-  <string key="饱和度">Saturation</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
-  <string key="描边">Edge</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
-  <string key="投影">Drop shadow</string>
-  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
-  <string key="浅色卡片文字颜色">Light card text color</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
 </strings>
 
 <strings lang="ja">
@@ -469,30 +299,11 @@
   <string key="日期间距">日付の間隔</string>
   <string key="日期与数字之间的距离，相对于组件大小。">日付と数字の間の距離です。コンポーネントのサイズを基準とします。</string>
   <string key="小时">時</string>
-  <string key="字重">太さ</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
   <string key="相对大小">相対サイズ</string>
   <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
   <string key="渐变样式中不使用。">グラデーション スタイルでは使用されません。</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">文字間隔</string>
-  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
-  <string key="数字宽度">数字の幅</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
-  <string key="比例">プロポーショナル</string>
-  <string key="等宽">等幅</string>
-  <string key="字形">スタイル</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜体</string>
   <string key="分钟">分</string>
   <string key="星期与日期两行之间的距离，相对于组件大小。">曜日の行と日付の行の間の距離です。コンポーネントのサイズを基準とします。</string>
-  <string key="基线偏移">ベースライン シフト</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
-  <string key="大小写">大文字/小文字</string>
-  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
-  <string key="不转换">変換しない</string>
-  <string key="全部大写">すべて大文字</string>
-  <string key="全部小写">すべて小文字</string>
   <string key="星期一">月曜日</string>
   <string key="星期二">火曜日</string>
   <string key="星期三">水曜日</string>
@@ -500,35 +311,8 @@
   <string key="星期五">金曜日</string>
   <string key="星期六">土曜日</string>
   <string key="星期日">日曜日</string>
-  <string key="形状">形状</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
-  <string key="柔光">ソフト グロー</string>
-  <string key="圆角矩形">角丸四角形</string>
-  <string key="圆角">角の丸み</string>
-  <string key="水平内边距">左右の余白</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">テキストからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
-  <string key="垂直内边距">上下の余白</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
-  <string key="模糊">ぼかし</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
-  <string key="填充">塗りつぶし</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
-  <string key="亚克力">アクリル</string>
-  <string key="通透玻璃">クリア ガラス</string>
-  <string key="浅色亚克力">ライト アクリル</string>
-  <string key="纯色">単色</string>
-  <string key="底色浓度">ベースの色の濃さ</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
-  <string key="饱和度">彩度</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
-  <string key="描边">縁取り</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
-  <string key="投影">ドロップ シャドウ</string>
-  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
-  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -579,30 +363,11 @@
   <string key="日期间距">日期間距</string>
   <string key="日期与数字之间的距离，相对于组件大小。">日期與數字之間的距離，相對於元件大小。</string>
   <string key="小时">小時</string>
-  <string key="字重">粗細</string>
-  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
   <string key="相对大小">相對大小</string>
   <string key="相对于组件大小。">相對於元件大小。</string>
   <string key="渐变样式中不使用。">漸層樣式中不使用。</string>
-  <string key="不透明度">不透明度</string>
-  <string key="字距">字元間距</string>
-  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
-  <string key="数字宽度">數字寬度</string>
-  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
-  <string key="比例">比例</string>
-  <string key="等宽">等寬</string>
-  <string key="字形">字型樣式</string>
-  <string key="常规">標準</string>
-  <string key="斜体">斜體</string>
   <string key="分钟">分鐘</string>
   <string key="星期与日期两行之间的距离，相对于组件大小。">星期與日期兩行之間的距離，相對於元件大小。</string>
-  <string key="基线偏移">基線位移</string>
-  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
-  <string key="大小写">大小寫</string>
-  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
-  <string key="不转换">不轉換</string>
-  <string key="全部大写">全部大寫</string>
-  <string key="全部小写">全部小寫</string>
   <string key="星期一">星期一</string>
   <string key="星期二">星期二</string>
   <string key="星期三">星期三</string>
@@ -610,33 +375,6 @@
   <string key="星期五">星期五</string>
   <string key="星期六">星期六</string>
   <string key="星期日">星期日</string>
-  <string key="形状">形狀</string>
-  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
-  <string key="柔光">柔光</string>
-  <string key="圆角矩形">圓角矩形</string>
-  <string key="圆角">圓角</string>
-  <string key="水平内边距">水平內距</string>
-  <string key="文字到底板左右边缘的距离，相对于组件大小。">文字到底板左右邊緣的距離，相對於元件大小。</string>
-  <string key="垂直内边距">垂直內距</string>
-  <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
-  <string key="模糊">模糊</string>
-  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
-  <string key="填充">填充</string>
-  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
-  <string key="亚克力">壓克力</string>
-  <string key="通透玻璃">通透玻璃</string>
-  <string key="浅色亚克力">淺色壓克力</string>
-  <string key="纯色">純色</string>
-  <string key="底色浓度">底色濃度</string>
-  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
-  <string key="饱和度">飽和度</string>
-  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
-  <string key="描边">描邊</string>
-  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
-  <string key="投影">投影</string>
-  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
-  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
-  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
 </strings>
