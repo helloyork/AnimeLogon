@@ -360,19 +360,27 @@ DWORD AskServiceToRestore() {
     return SignInBackgroundRestorePending() ? ERROR_CAN_NOT_COMPLETE : ERROR_SUCCESS;
 }
 
+const wchar_t *ServiceGroup(const std::wstring &launcherPath) {
+    wchar_t windows[MAX_PATH]{};
+    const UINT n = GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    if (!n || n >= MAX_PATH || launcherPath.size() < 2 || launcherPath[1] != L':') return L"";
+    return towupper(launcherPath[0]) == towupper(windows[0]) ? L"ProfSvc_Group" : L"";
+}
+
 DWORD InstallService(const std::wstring &launcherPath) {
     SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT);
     if (!scm) return GetLastError();
     const std::wstring command = L"\"" + launcherPath + L"\"";
+    const wchar_t *group = ServiceGroup(launcherPath);
     SC_HANDLE svc = OpenServiceW(scm, paths::kServiceName, SERVICE_ALL_ACCESS);
     DWORD e = ERROR_SUCCESS;
     if (svc) {
         if (!ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                                  command.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, L"AnimeLogon"))
+                                  command.c_str(), group, nullptr, nullptr, nullptr, nullptr, L"AnimeLogon"))
             e = GetLastError();
     } else {
         svc = CreateServiceW(scm, paths::kServiceName, L"AnimeLogon", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-                             SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, command.c_str(), nullptr, nullptr, nullptr,
+                             SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, command.c_str(), group, nullptr, nullptr,
                              nullptr, nullptr);
         if (!svc) e = GetLastError();
     }

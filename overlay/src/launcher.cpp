@@ -93,7 +93,8 @@ void SetState(DWORD state, DWORD wait = 0) {
     if (g_statusHandle) SetServiceStatus(g_statusHandle, &g_status);
 }
 
-DWORD FindWinlogon(DWORD session) {
+// The process called `name` in `session`, 0 when there is none.
+DWORD FindInSession(const wchar_t *name, DWORD session) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return 0;
     PROCESSENTRY32W pe{};
@@ -101,7 +102,7 @@ DWORD FindWinlogon(DWORD session) {
     DWORD found = 0;
     if (Process32FirstW(snap, &pe)) {
         do {
-            if (_wcsicmp(pe.szExeFile, L"winlogon.exe") != 0) continue;
+            if (_wcsicmp(pe.szExeFile, name) != 0) continue;
             DWORD sid = 0;
             if (ProcessIdToSessionId(pe.th32ProcessID, &sid) && sid == session) {
                 found = pe.th32ProcessID;
@@ -111,6 +112,29 @@ DWORD FindWinlogon(DWORD session) {
     }
     CloseHandle(snap);
     return found;
+}
+
+DWORD FindWinlogon(DWORD session) { return FindInSession(L"winlogon.exe", session); }
+
+// Logs how long Windows had been up, and its logon screen with it, when this process started. Windows
+// puts the logon screen up without waiting for services, and nothing covers it before this one starts.
+void LogStart() {
+    FILETIME started{}, ended{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &started, &ended, &kernel, &user)) return;
+    const auto ticks = [](const FILETIME &t) { return (LONGLONG)(((ULONGLONG)t.dwHighDateTime << 32) | t.dwLowDateTime); };
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const double up = GetTickCount64() / 1000.0 - (ticks(now) - ticks(started)) / 1e7;
+    const DWORD session = WTSGetActiveConsoleSessionId();
+    const DWORD pid = session != 0xFFFFFFFF ? FindInSession(L"LogonUI.exe", session) : 0;
+    HANDLE logon = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    FILETIME shown{};
+    if (logon && GetProcessTimes(logon, &shown, &ended, &kernel, &user))
+        ALOG(L"launcher: started %.1f s after Windows, %.1f s after its logon screen (LogonUI.exe) in session %lu", up,
+             (ticks(started) - ticks(shown)) / 1e7, session);
+    else
+        ALOG(L"launcher: started %.1f s after Windows, with no logon screen up", up);
+    if (logon) CloseHandle(logon);
 }
 
 // Puts back the lock screen picture of everyone signed in -- at the console or not -- which only
@@ -231,6 +255,7 @@ void Supervise() {
         ALOG(L"launcher: another supervisor is already running -- exiting");
         return;
     }
+    LogStart();
     SweepSandboxes(L"at start");
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
