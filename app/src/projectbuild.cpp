@@ -19,6 +19,7 @@
 #include "commit.h"
 #include "exporter.h"
 #include "projects.h"
+#include "sceneedit.h"
 #include "sceneimport.h"
 
 using namespace animelogon;
@@ -183,7 +184,13 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
     std::wstring why;
     std::string text;
     const std::vector<uint8_t> &xml = items->front().bytes;
-    if (!PackScene(p.moment.animation->scene, *p.folder, workDir, cancel, &scene.bytes, &why) ||
+    const scenedraft::State shown = sceneedit::Built(*p.moment.animation, [&](const scenegraph::Placed &placed) {
+        const auto named = p.moment.animation->scene.pixels.find(placed.source);
+        int width = 0, height = 0;
+        return named != p.moment.animation->scene.pixels.end() && p.folder->SizeOf(named->second, &width, &height) ? scenegraph::Size{(double)width, (double)height}
+                                                                                                                : scenegraph::Size{};
+    });
+    if (!PackScene(shown, *p.folder, workDir, cancel, &scene.bytes, &why) ||
         !NameWallpaper(std::string_view((const char *)xml.data(), xml.size()), kSceneFile, &text, &why)) {
         if (!cancel) {
             ALOG(L"project: %s is not packed: %s", p.info.id.c_str(), why.c_str());

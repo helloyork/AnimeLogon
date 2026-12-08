@@ -51,6 +51,9 @@ enum class Refusal {
 // Makes the drag in `document`: in the attributes and motions of its nodes, not in its text, and only of the
 // layers dragged and the groups they are in. Refused, the document is as it was.
 Refusal Make(animelogon::scenegraph::Document *document, const Canvas &canvas, const Drag &drag);
+// After the layer `id` was given another place or size by itself: puts the groups round it, as a drag does, so
+// that nothing else is elsewhere than in `before`, which has the same layers.
+Refusal Keep(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id);
 
 // A number as a document writes it: at most four decimals, and no more than it needs.
 std::wstring Text(double value);

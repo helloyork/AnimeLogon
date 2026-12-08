@@ -473,6 +473,9 @@ private:
     bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
                       std::wstring *headers, size_t *pictureBytes);
     void ProjectHit(const json::Value &m, int seq);
+    // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
+    const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);
+    std::map<std::wstring, std::vector<uint8_t>> thumbs_;
     void ProjectPaint(const json::Value &m, int seq);
 
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every

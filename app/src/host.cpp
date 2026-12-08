@@ -2363,6 +2363,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"pixels/", 0) == 0 && EndsWith(path, L".png")) {
+        // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
+        body = ProjectThumb(path.substr(7, path.size() - 11));
+        type = L"image/png";
     } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
         // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last
         // sent>.png (host_project.cpp projectRecent).

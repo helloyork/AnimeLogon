@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <d3d11.h>
+#include <wincrypt.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -422,6 +423,41 @@ TEST(DragsAreEditsOfTheirGesture) {
     CHECK(rotation != 0 && std::remainder(rotation, 15) == 0);
 }
 
+// A place, size and turn typed in are those of a drag that came to them: the same file.
+TEST(TypedPlacesAreDrags) {
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.Edit(LR"({"do":"add","kind":"group"},{"do":"set","id":"group-1","values":{"x":600,"y":200,"rotation":30}},)"
+                    LR"({"do":"add","kind":"fill","color":"#FF0000","parent":"group-1"},{"do":"add","kind":"fill","color":"#00FF00","parent":"group-1"},)"
+                    LR"({"do":"set","id":"fill-1","values":{"x":0,"y":0,"width":300,"height":200}},{"do":"set","id":"fill-2","values":{"x":100,"y":50,"width":100,"height":100}})"));
+    const app::scenedrag::Canvas canvas{1920, 1080, {}, [](const sg::Placed &) { return sg::Size{640, 360}; }};
+    int gesture = 40;
+    const auto send = [&](const std::wstring &text) {
+        json::Value v;
+        page.projects.Gesture(++gesture);
+        return json::Parse(L"[" + text + L"]", &v) && page.projects.Edit(page.library, v.Items(), &page.made, &page.why, canvas);
+    };
+    const std::string start = page.Now();
+    for (const wchar_t *drag : {LR"({"do":"drag","ids":["fill-2"],"from":[0.5,0.5],"to":[0.9,0.8]})", LR"({"do":"drag","ids":["fill-1"],"from":[0.5,0.5],"to":[0.3,0.4]})",
+                                LR"({"do":"size","id":"fill-2","handle":"se","from":[0.5,0.5],"to":[0.6,0.7]})", LR"({"do":"size","id":"fill-2","handle":"nw","from":[0.5,0.5],"to":[0.2,0.3]})",
+                                LR"({"do":"turn","id":"fill-2","from":[0.9,0.5],"to":[0.5,0.93],"step":15})"}) {
+        CHECK(send(drag));
+        const std::string dragged = page.Now();
+        const sg::Document d = Read(page.projects.now().animation->scene.document);
+        const std::wstring id = std::wstring(drag).find(L"fill-1") != std::wstring::npos ? L"fill-1" : L"fill-2";
+        std::wstring values;
+        for (const sg::Node &n : d.nodes)
+            for (const sg::Node &in : n.children)
+                if (in.id == id)
+                    for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"rotation"})
+                        if (const std::wstring *v = in.Find(name)) values += (values.empty() ? L"\"" : L",\"") + std::wstring(name) + L"\":" + *v;
+        CHECK(page.Undo() && page.Now() == start && send(L"{\"do\":\"set\",\"id\":\"" + id + L"\",\"values\":{" + values + L"}}"));
+        if (page.Now() != dragged) std::printf("  %ls\n%s\n%s\n", drag, dragged.c_str(), page.Now().c_str());
+        CHECK(page.Now() == dragged && page.Undo() && page.Now() == start);
+    }
+}
+
 TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     const projectbox::Box box;
     projectbox::Page page;
@@ -501,4 +537,54 @@ TEST(LiveStageShowsWhatIsEdited) {
     CHECK(page.Undo());
     show();
     CHECK(middle() != red && stage.Under(.5, .5) == std::vector<std::wstring>{L"layer-1"});
+}
+
+// The colours of a picture that particles wear are not weighted by its alpha: where it is half there, white on
+// white is white.
+TEST(WornPicturesHaveNoRim) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC card{};
+    if (!scene::Device(&device, nullptr) || FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&card)) ||
+        (card.VendorId == 0x1414 && card.DeviceId == 0x8c)) {
+        std::printf("  skipped: no hardware adapter for the sandboxed renderer\n");
+        return;
+    }
+    const projectbox::Box box;
+    projectbox::Page page;
+    // Sixteen pixels square, white, fading out to the edge.
+    std::vector<uint8_t> bytes;
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) {
+            const double r = std::hypot(x - 7.5, y - 7.5) / 8;
+            bytes.insert(bytes.end(), {255, 255, 255, (uint8_t)(255 * std::clamp(1 - r, 0.0, 1.0))});
+        }
+    DWORD size = 0;
+    CryptBinaryToStringW(bytes.data(), (DWORD)bytes.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size);
+    std::wstring text(size, 0);
+    CryptBinaryToStringW(bytes.data(), (DWORD)bytes.size(), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, text.data(), &size);
+    text.resize(size);
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() &&
+          page.Edit(LR"({"do":"add","kind":"fill","color":"#FFFFFF"},{"do":"add","kind":"particles","preset":"snow"},)"
+                    LR"({"do":"set","id":"particles-1","values":{"size":60,"color":"#FFFFFF","opacity":1,"rate":80}},{"do":"wear","id":"particles-1","width":16,"height":16,"bytes":")" + text + L"\"}"));
+    app::LiveStage stage;
+    // The least and the most of the green there is in a frame that shows everything.
+    const auto range = [&] {
+        stage.Show(app::project::SceneOf(page.projects.now().animation), [&](const std::wstring &name) { return page.projects.folder()->Get(name); });
+        bool fresh = false;
+        int least = 255, most = 0, frames = 0;
+        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end && frames < 60; Sleep(1)) {
+            const plugin::Layers *f = stage.Frame(320, 180, {}, false, RenderQuality::High, &fresh);
+            if (!f || !fresh || !f->current || f->width != 320) continue;
+            ++frames;
+            for (size_t i = 0; i < 320 * 180; ++i) least = std::min<int>(least, f->back[i * 4 + 1]), most = std::max<int>(most, f->back[i * 4 + 1]);
+        }
+        return std::pair(least, most);
+    };
+    const auto white = range();
+    CHECK(page.Edit(LR"({"do":"set","id":"fill-1","values":{"color":"#000000"}})"));
+    const auto black = range();
+    std::printf("  over white %d..%d, over black %d..%d\n", white.first, white.second, black.first, black.second);
+    CHECK(white.first >= 253 && white.second == 255 && black.first == 0 && black.second > 150);
 }

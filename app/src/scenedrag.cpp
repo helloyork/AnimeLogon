@@ -90,6 +90,14 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
+    Refusal Keep(const sg::Document &before, const std::wstring &id) {
+        const Rest was(before, c_);
+        const int at = was.IndexOf(id);
+        if (at < 0) return Refusal::Gone;
+        const Refusal r = Settle(was, at);
+        return r == Refusal::None && wrong_ ? Refusal::Not : r;
+    }
+
 private:
     Refusal One(const Rest &was, int at, const Drag &drag) {
         const Place &p = was.places[at];
@@ -229,6 +237,13 @@ Refusal Make(sg::Document *document, const Canvas &canvas, const Drag &drag) {
         if (!std::isfinite(v)) return Refusal::Not;
     sg::Document next = *document;
     if (const Refusal r = Making(&next, canvas).Run(drag); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas).Keep(before, id); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }

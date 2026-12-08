@@ -65,7 +65,8 @@ Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &
 // place. Both leave the picture as it was, and are refused where they could not.
 Result Group(const Moment &m, const std::vector<std::wstring> &ids);
 Result Ungroup(const Moment &m, const std::wstring &id);
-Result Set(const Moment &m, const std::wstring &id, const Values &values);
+// Another place or size typed in leaves what is in a group with the layer where it is, as a drag does.
+Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
 // A layer's name, or with no `id` the scene's. An empty one takes a layer's name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
 
@@ -80,8 +81,34 @@ Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion);
 Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion);
 Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
 
-// A new mask over a layer or an effect, in place of the one it had.
-Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+// A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
+// made with (AreaOf), which it is known by until it is painted on.
+Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
+// A mask in one of the ready-made shapes, its edge soft: "whole", "lower", "upper", "left", "right" or
+// "middle". Not valid for any other word.
+animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height);
+// The picture a layer of particles wears. A picture the scene has already is not taken in twice.
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+
+// What whoever uses the theme can set (scenegraph::Setting): a number within a range, or a colour.
+struct Setting {
+    std::wstring id;     // empty for a new one, which gets an id no setting of this project had before
+    bool color = false;
+    std::wstring label;
+    double min = 0, max = 1, step = 0.01;
+    std::wstring fallback;
+    // The property that takes its value: an attribute of a layer, or a parameter of an effect. Empty to leave
+    // what takes it as it is; one that nothing takes is not kept.
+    std::wstring on, name;
+};
+Result PutSetting(const Moment &m, const Setting &setting);
+// Takes a setting away: wherever its value stood, its default stands.
+Result RemoveSetting(const Moment &m, const std::wstring &id);
+
+// The scene as it is built: without what is hidden, and the pictures and settings only that used. What is left
+// is drawn just as it was. An empty group stands where a hidden layer made room in a group, or counted among
+// the layers that chance is drawn by.
+animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
 // Other pixels for a picture or a mask, wherever it is used.
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
 // Takes a mask off everything it is over, or a picture with the layers that show it.
@@ -105,7 +132,8 @@ Result Apply(const Moment &m, const json::Value &edit, const With &with);
 
 // The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
-// `mask` and a group's own `layers`; `camera`, its motions; and `assets`, the pictures and masks.
+// `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
+// its ready-made `area` until it is painted on; and `settings`.
 using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
 void Write(json::Writer &w, const Moment &m, const SizeOf &size);
 // What everything takes, from the reader's own tables: for each kind of layer and each effect, every

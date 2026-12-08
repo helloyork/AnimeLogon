@@ -14,8 +14,6 @@
 //   projectStage {why}       the scene is not drawn as it is now, and why, for the person; empty once it is
 #include "host.h"
 
-#include <wincrypt.h>
-
 #include <algorithm>
 #include <cmath>
 
@@ -23,6 +21,8 @@
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
+
+#include "base64.h"
 
 using namespace animelogon;
 
@@ -32,15 +32,6 @@ namespace {
 
 // The page asks for a project's frames this often, in milliseconds: an edit is seen a frame or two later.
 constexpr const wchar_t *kFrameStep = L"X-Scene-Step: 16";
-
-bool Decode(const std::wstring &text, std::vector<uint8_t> *out) {
-    DWORD size = 0;
-    if (text.empty() || text.size() > 100u * 1024 * 1024 ||
-        !CryptStringToBinaryW(text.c_str(), (DWORD)text.size(), CRYPT_STRING_BASE64, nullptr, &size, nullptr, nullptr))
-        return false;
-    out->resize(size);
-    return CryptStringToBinaryW(text.c_str(), (DWORD)text.size(), CRYPT_STRING_BASE64, out->data(), &size, nullptr, nullptr) != FALSE;
-}
 
 }  // namespace
 
@@ -138,6 +129,37 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     return true;
 }
 
+const std::vector<uint8_t> &Host::ProjectThumb(const std::wstring &pixels) {
+    static const std::vector<uint8_t> none;
+    if (!projects_.open()) return none;
+    if (const auto it = thumbs_.find(pixels); it != thumbs_.end()) return it->second;
+    const scenedraft::PixelsRef p = projects_.folder()->Get(pixels);
+    if (!p || !scenedraft::Valid(*p)) return none;
+    constexpr int kSide = 96, kSamples = 6;
+    const double by = std::min(1.0, (double)kSide / std::max(p->width, p->height));
+    Picture out;
+    out.width = (UINT)std::max(1, (int)std::lround(p->width * by));
+    out.height = (UINT)std::max(1, (int)std::lround(p->height * by));
+    out.bgra.resize((size_t)out.width * out.height * 4);
+    const bool mask = p->format == scenedraft::Format::Mask;
+    for (UINT y = 0; y < out.height; ++y)
+        for (UINT x = 0; x < out.width; ++x) {
+            // The middles of as many parts of what the pixel covers, which are enough of a large picture.
+            unsigned sum[4] = {};
+            for (int j = 0; j < kSamples; ++j)
+                for (int i = 0; i < kSamples; ++i) {
+                    const int u = (int)((x + (i + 0.5) / kSamples) * p->width / out.width), v = (int)((y + (j + 0.5) / kSamples) * p->height / out.height);
+                    const uint8_t *from = &p->bytes[((size_t)v * p->width + u) * (mask ? 1 : 4)];
+                    const unsigned a = mask ? 255 : from[3];
+                    for (int c = 0; c < 3; ++c) sum[c] += from[mask ? 0 : c] * a / 255;
+                    sum[3] += a;
+                }
+            for (int c = 0; c < 4; ++c) out.bgra[((size_t)y * out.width + x) * 4 + c] = (uint8_t)(sum[c] / (kSamples * kSamples));
+        }
+    if (thumbs_.size() > 256) thumbs_.clear();
+    return thumbs_[pixels] = Png(out);
+}
+
 void Host::ProjectHit(const json::Value &m, int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"projectHit").Member(L"seq", seq).Member(L"x", m[L"x"].Num()).Member(L"y", m[L"y"].Num());
@@ -154,7 +176,7 @@ void Host::ProjectPaint(const json::Value &m, int seq) {
     std::wstring why;
     bool ok = projects_.open();
     if (std::vector<uint8_t> bytes; ok && !m[L"bytes"].IsNull()) {
-        const scenedraft::PixelsRef now = Decode(m[L"bytes"].Str(), &bytes) ? projects_.Paint(library_, mask, area, bytes) : nullptr;
+        const scenedraft::PixelsRef now = FromBase64(m[L"bytes"].Str(), &bytes) ? projects_.Paint(library_, mask, area, bytes) : nullptr;
         ok = now != nullptr;
         if (!ok) why = i18n::Tr("project.refused.gone");
         if (ok) {

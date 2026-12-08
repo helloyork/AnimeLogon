@@ -118,6 +118,10 @@ the screen's height from there. Its size still follows the stage's scale.
 (`media.state=playing`, `clock.period!=night`, `battery.level`) or a setting (`$snow`,
 `$style=night`, `!$stars`). One condition an element.
 
+**Hidden.** `hidden="true"` on a node or an effect leaves it out of the picture, whatever its `when` says,
+while it keeps its room in its group. It is for trying a scene without something: take out what a finished
+scene does not show.
+
 ## The camera
 
 ```xml
