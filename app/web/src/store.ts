@@ -8,7 +8,7 @@ import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
-import { CAMERA, effectOf, findLayer, isGround, setCatalog, setHit } from './editor/scene';
+import { CAMERA, chainOf, effectOf, findLayer, isGround, setCatalog, setHit } from './editor/scene';
 import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
@@ -143,7 +143,7 @@ export function setState(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const f of listeners) f();
 }
-const subscribe = (f: () => void) => {
+export const subscribe = (f: () => void) => {
   listeners.add(f);
   return () => { listeners.delete(f); };
 };
@@ -472,7 +472,7 @@ function showProject(project: Project | null) {
   const was = state.project?.scene ?? null, now = project?.scene ?? null, at = findLayer(state.sel.inst, now);
   const gone = state.sel.inst === CAMERA ? !now?.camera.motions.length : !!findLayer(state.sel.inst, was) && !at;
   const also = state.also.filter(id => findLayer(id, now));
-  const lost = !!at && !!state.sel.part && !effectOf(at.layer, state.sel.part);
+  const lost = !!at && !!state.sel.part && !effectOf(at.layer, state.sel.part) && !chainOf(at.layer, state.sel.part, now);
   // Its page is shown while there is one.
   setState({
     project, lib, view: project ? 'theme' : 'library', also: gone ? [] : also,

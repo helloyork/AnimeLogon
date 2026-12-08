@@ -18,7 +18,8 @@ import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
 import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
 import { ShapePicture, Outline } from './Outline';
-import { CAMERA, canAnimate, effectOf, sceneLayer } from './scene';
+import { ChainView } from './BoneView';
+import { CAMERA, canAnimate, chainOf, effectOf, sceneLayer } from './scene';
 import { CameraView, EffectView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
 import { presetViewKey, shownIn } from './readymade';
 import { OpenRow, Section, useSections, type Sections } from './sections';
@@ -36,8 +37,8 @@ export function Inspector() {
   const sel = s.sel;
   const inst = instOf(sel.inst);
   // In the Editor only a part is under what the list names.
-  const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part);
-  const depth = effect ? 2 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
+  const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part), chain = chainOf(layer, sel.part);
+  const depth = effect || chain ? 2 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
   const key = `${sel.inst ?? ''}/${sel.part ?? ''}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
@@ -61,6 +62,7 @@ export function Inspector() {
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else if (!EDITOR) view = <Overview />;
   else if (layer && effect) view = <EffectView layer={layer} effect={effect} />;
+  else if (layer && chain) view = <ChainView layer={layer} chain={chain} />;
   else if (layer) view = <SceneLayerView layer={layer} />;
   else if (sel.inst === CAMERA) view = <CameraView />;
   else if (sel.inst === THEME_SETTINGS) view = <ThemeSettingsView />;

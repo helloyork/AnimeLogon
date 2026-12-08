@@ -108,6 +108,9 @@
 .edge:focus-visible { outline: none; }
 .project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); }
 .toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.toolstrip > .tools > .vsep { flex: none; }
+.tool-field { display: flex; align-items: center; gap: 6px; margin-left: var(--s1); color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.tool-field .select { min-width: 68px; }
 .toolstrip > .fold { flex: none; color: var(--text-2); }
 .toolstrip > .fold.right { margin-left: auto; }
 .toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }

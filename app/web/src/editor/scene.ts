@@ -4,7 +4,7 @@
 import { send } from '../native';
 import { newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, select, setState, toast, type Restack } from '../store';
-import type { CatalogAttribute, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+import type { BoneChain, CatalogAttribute, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 
 export type Edit = { do: string } & Record<string, unknown>;
 export type Values = Record<string, string | number | boolean | null>;
@@ -38,6 +38,15 @@ const EFFECT = 'fx:';
 export const effectPart = (effect: string) => EFFECT + effect;
 export const effectOf = (layer: SceneLayer | undefined, part: string | null): SceneEffect | undefined =>
   part?.startsWith(EFFECT) ? layer?.effects.find(e => e.id === part.slice(EFFECT.length)) : undefined;
+// So is a chain of its bones (rig.ts).
+const BONE = 'bone:';
+export const bonePart = (chain: string) => BONE + chain;
+export const chainPart = (part: string | null) => (part?.startsWith(BONE) ? part.slice(BONE.length) : null);
+export const chainsOf = (layer: SceneLayer | undefined, s: ProjectScene | null = scene()): BoneChain[] => (layer && s?.rigs?.[layer.attributes.rig]) || [];
+export function chainOf(layer: SceneLayer | undefined, part: string | null, s: ProjectScene | null = scene()): BoneChain | undefined {
+  const id = chainPart(part);
+  return id === null ? undefined : chainsOf(layer, s).find(c => c.id === id);
+}
 // What an effect was added as: its type, or the ready-made one (ready.ts).
 export const addedAs = (effect: SceneEffect) => effect.id.replace(/-\d+$/, '');
 
@@ -124,7 +133,7 @@ export function askHit(x: number, y: number): Promise<string[]> {
 }
 
 /* --- edits --- */
-function ask(op: string, args: Record<string, unknown>): Promise<ProjectAnswer> {
+export function ask(op: string, args: Record<string, unknown>): Promise<ProjectAnswer> {
   const seq = ++pv.seq;
   return new Promise(done => {
     onProjectAnswer(seq, done);

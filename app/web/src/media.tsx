@@ -409,9 +409,10 @@ listen(m => {
 // are in it: `onLayers` hears of them as the frame is put on the canvas. Such frames follow one another
 // faster (X-Scene-Step), so that an edit is seen at once; where one is shown, it is fetched again after an
 // edit.
+// `stopped` stops its time, at which edits are still shown as they are made.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, stopped, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -427,6 +428,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   audio?: boolean;
   query?: () => string;
   paused?: boolean;
+  stopped?: boolean;
   still?: boolean;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -434,6 +436,12 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const kick = useRef<() => void>(() => {});
   const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front });
   callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front };
+  // How long it has been stopped, and since when it is.
+  const stop = useRef({ since: 0, past: 0 });
+  if (!!stopped !== !!stop.current.since) {
+    const now = performance.now(), { since, past } = stop.current;
+    stop.current = stopped ? { since: now, past } : { since: 0, past: past + now - since };
+  }
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -471,7 +479,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         timer = window.setTimeout(next, 500);
         return;
       }
-      const ticket = ++serial, asked = performance.now(), time = moving ? asked - started : 0;
+      const ticket = ++serial, asked = performance.now(), time = moving ? Math.max(0, (stop.current.since || asked) - stop.current.past - started) : 0;
       let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '';

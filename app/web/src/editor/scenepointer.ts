@@ -11,7 +11,7 @@ import { inside, mix, picks, quadOf, snapBox, snapPoint, spanOf, within, type Li
 /* --- where the layers are --- */
 let places: LayerPlaces = {};
 const listeners = new Set<() => void>();
-const tell = () => listeners.forEach(f => f());
+export const tell = () => listeners.forEach(f => f());
 export function setPlaces(p: LayerPlaces) {
   places = p;
   tell();
@@ -26,6 +26,8 @@ export function boxOf(id: string, size: Size, moving = false): Quad | null {
   const p = places[id], c = moving ? p?.now : p?.rest;
   return c ? quadOf(c, size.width, size.height) : null;
 }
+// Where the joints of a layer's bones are in the frame shown (types.ts LayerPlace).
+export const jointsOf = (id: string) => places[id]?.joints;
 export function pivotOf(id: string, size: Size): Point | null {
   const p = places[id]?.pivot;
   return p ? { x: p[0] * size.width, y: p[1] * size.height } : null;

@@ -139,8 +139,8 @@
 }
 .stage-foot > svg { width: 14px; height: 14px; }
 /* How far the stage is zoomed, across from the line about the display. */
-.stage-zoom { position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
-.stage-zoom .btn { min-width: 52px; font-variant-numeric: tabular-nums; }
+.stage-zoom { display: flex; align-items: center; position: absolute; right: var(--s5); bottom: 8px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.stage-zoom .btn.num { min-width: 52px; font-variant-numeric: tabular-nums; }
 
 /* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {
