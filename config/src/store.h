@@ -121,6 +121,9 @@ int CommitWallpaper(const Target &t, const std::wstring &id, const std::wstring 
 // Also ends a plugin's program still running from the wallpaper's directory.
 int RemoveWallpaper(const Target &t, const std::wstring &id);
 int CommitComponent(const Target &t, const std::wstring &id, const std::wstring &dir);
+// Puts the format 2 component staged in `dir` in the place of the installed component `id`, whose data
+// (componentdata::kDataNames) it keeps. Whatever fails, the installed one is left as it was.
+int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring &dir);
 int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also removes the sound files no theme names any more (RemoveUnnamedFiles).

@@ -339,7 +339,7 @@
   "dialog.steam_install.update": "Update",
   "dialog.steam_install.updates": "{n} of them update installed themes; each replaces the old version and keeps your customizations of it.",
   "dialog.steam_install.updates.one": "One of them updates an installed theme; it replaces the old version and keeps your customizations of it.",
-  "dialog.steam_install.updates_component": "An older version is installed of: {names}. The update replaces it, and themes that use it show the new one. Data the old version kept is cleared, including what was filled in on the Component data page and any keys, and has to be entered again.",
+  "dialog.steam_install.updates_component": "An older version is installed of: {names}. The update replaces it, and themes that use it show the new one. What was filled in on the Component data page and any keys are kept.",
   "dialog.switch_on.body": "{names} is in use. It and AnimeLogon both replace the sign-in screen, so only one of them can be on at a time.",
   "dialog.switch_on.detail": "Turning AnimeLogon on turns {names} off. It isn't uninstalled and its settings are kept; you can turn it on again in its own settings.",
   "dialog.wallpaper.file.detail": "Picture or video",

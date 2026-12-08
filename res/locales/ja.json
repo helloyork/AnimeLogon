@@ -339,7 +339,7 @@
   "dialog.steam_install.update": "更新",
   "dialog.steam_install.updates": "このうち {n} 個はインストール済みテーマの更新です。古いバージョンを置き換え、そのカスタマイズは保持されます。",
   "dialog.steam_install.updates.one": "このうち {n} 個はインストール済みテーマの更新です。古いバージョンを置き換え、そのカスタマイズは保持されます。",
-  "dialog.steam_install.updates_component": "次のコンポーネントは以前のバージョンがインストールされています: {names}。更新すると置き換えられ、使用しているテーマには新しいバージョンが表示されます。「コンポーネント データ」ページで入力した内容やキーなど、以前のバージョンが保存したデータは消去されるため、再入力が必要です。",
+  "dialog.steam_install.updates_component": "次のコンポーネントは以前のバージョンがインストールされています: {names}。更新すると置き換えられ、使用しているテーマには新しいバージョンが表示されます。「コンポーネント データ」ページで入力した内容とキーは保持されます。",
   "dialog.switch_on.body": "{names} が使用中です。{names} と AnimeLogon はどちらもサインイン画面を置き換えるため、同時に有効にできるのは一方だけです。",
   "dialog.switch_on.detail": "AnimeLogon を有効にすると {names} は無効になります。アンインストールはされず、設定も保持されます。後でその設定アプリから再び有効にできます。",
   "dialog.wallpaper.file.detail": "画像または動画",

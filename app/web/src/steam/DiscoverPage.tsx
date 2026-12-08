@@ -23,7 +23,6 @@ import {
   filtersOn,
   GENRE_TAGS,
   install,
-  installFlow,
   KIND_TAGS,
   loadMore,
   openInSteam,
@@ -498,9 +497,8 @@ function Actions({ item, subscribed, busy, progress }: { item: WorkshopEntry; su
       </div>
     );
   } else if (state === 'notInstalled' || state === 'update') {
-    // A component's update is asked about first: what the old version kept goes with it.
     main = (
-      <Button variant="primary" shield onClick={() => (component && state === 'update' ? installFlow([shelf!]) : install([item.id]))}>
+      <Button variant="primary" shield onClick={() => install([item.id])}>
         {t(state === 'update' ? 'discover.install_update' : component ? 'discover.install_component' : 'discover.install')}
       </Button>
     );

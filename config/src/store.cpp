@@ -6,6 +6,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/componentdata.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
@@ -1054,8 +1055,8 @@ bool WriteComponent(const Target &t, const std::wstring &id, const std::string &
     return true;
 }
 
-bool WriteFormat2(const Target &t, const std::wstring &id, const StagedFormat2 &c, std::wstring *why) {
-    const std::wstring dir = In(t, ComponentDir(id));
+// Into the entry `dir` of components\, which must not be there yet.
+bool WriteFormat2(const Target &t, const std::wstring &dir, const StagedFormat2 &c, std::wstring *why) {
     if (!NewEntry(t, In(t, ComponentsDir()), dir, why)) return false;
     DWORD e = ERROR_SUCCESS;
     std::set<std::wstring> made;
@@ -1066,10 +1067,10 @@ bool WriteFormat2(const Target &t, const std::wstring &id, const StagedFormat2 &
         if (e != ERROR_SUCCESS) break;
     }
     // component.alc last: until it is there, nothing reads the entry as format 2.
-    if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, ComponentAlcPath(id)), c.alc.data(), c.alc.size());
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(dir + L"\\component.alc", c.alc.data(), c.alc.size());
     if (e != ERROR_SUCCESS) {
         t.RemoveTree(dir);
-        return Fail(why, Format(L"writing component %s failed (%lu)", id.c_str(), e));
+        return Fail(why, Format(L"writing component %s failed (%lu)", Leaf(dir).c_str(), e));
     }
     return true;
 }
@@ -1557,13 +1558,67 @@ int CommitComponent(const Target &t, const std::wstring &id, const std::wstring 
     if (Exists(dir + L"\\component.alc")) {
         StagedFormat2 c;
         if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
-        if (!WriteFormat2(t, id, c, &why)) return Refused(L"component", why);
+        if (!WriteFormat2(t, In(t, ComponentDir(id)), c, &why)) return Refused(L"component", why);
         return commit::kOk;
     }
     std::string text;
     if (!HoldsExactly(dir, {kComponentName}, {}, &why) || !ReadStagedComponent(dir + L"\\" + kComponentName, &text, &why))
         return Refused(L"component: refused", why);
     if (!WriteComponent(t, id, text, &why)) return Refused(L"component", why);
+    return commit::kOk;
+}
+
+int UpdateComponent(const Target &t, const std::wstring &id, const std::wstring &dir) {
+    if (!IsHex16(id) || !IsImportDir(dir)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"component: data directory", why);
+    StagedFormat2 c;
+    if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
+    const std::wstring target = In(t, ComponentDir(id)), incoming = target + L".new", outgoing = target + L".old";
+    // A folder that is being read from cannot be moved; whoever reads it (a preview, the service) is
+    // done at once.
+    auto move = [&t](const std::wstring &from, const std::wstring &to) {
+        DWORD e = ERROR_SUCCESS;
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            e = t.Move(from, to);
+            if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+            Sleep(50);
+        }
+        return e;
+    };
+    // The data in `from` into `to`, which has none.
+    auto carry = [&move](const std::wstring &from, const std::wstring &to) {
+        for (const wchar_t *name : componentdata::kDataNames) {
+            const std::wstring file = from + L"\\" + name, there = to + L"\\" + name;
+            if (!Exists(file) || Exists(there)) continue;
+            if (const DWORD e = move(file, there); e != ERROR_SUCCESS) return e;
+        }
+        return (DWORD)ERROR_SUCCESS;
+    };
+    // An update that was cut short: what was installed, and its data, where they were.
+    if (!Exists(target) && Exists(outgoing)) move(outgoing, target);
+    if (!Exists(target)) return Refused(L"component", id + L" is not installed");
+    if (Exists(incoming) && carry(incoming, target) != ERROR_SUCCESS) return Refused(L"component", L"the data of " + id + L" cannot be put back");
+    t.RemoveTree(incoming);
+    t.RemoveTree(outgoing);
+
+    if (!WriteFormat2(t, incoming, c, &why)) return Refused(L"component", why);
+    DWORD e = move(target, outgoing);
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(incoming);
+        return Refused(L"component", Format(L"the installed component %s cannot be moved aside (%lu)", id.c_str(), e));
+    }
+    e = carry(outgoing, incoming);
+    if (e == ERROR_SUCCESS) e = move(incoming, target);
+    if (e != ERROR_SUCCESS) {
+        // Its data is not let go of with the version that was not installed.
+        const bool back = carry(incoming, outgoing) == ERROR_SUCCESS;
+        move(outgoing, target);
+        if (back) t.RemoveTree(incoming);
+        return Refused(L"component", Format(L"component %s cannot be put in place (%lu)", id.c_str(), e));
+    }
+    if (t.RemoveTree(outgoing) != ERROR_SUCCESS) ALOG(L"component: %s could not be removed", outgoing.c_str());
+    ALOG(L"component: %s updated", id.c_str());
     return commit::kOk;
 }
 
@@ -1790,7 +1845,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (wrote) picturesWritten.push_back(p.info.id);
     }
     for (const auto &[id, component] : toWrite) {
-        const bool ok = component->format2 ? WriteFormat2(t, id, component->files, &why) : WriteComponent(t, id, component->key, &why);
+        const bool ok = component->format2 ? WriteFormat2(t, In(t, ComponentDir(id)), component->files, &why) : WriteComponent(t, id, component->key, &why);
         if (!ok) return undo(why);
         written.push_back(In(t, ComponentDir(id)));
     }

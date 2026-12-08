@@ -5,6 +5,9 @@
 //   --commit-wallpaper <id> <dir>    install a staged wallpaper as wallpapers\<id>
 //   --remove-wallpaper <id>
 //   --commit-component <id> <dir>    install a staged component as components\<id>
+//   --update-component <id> <dir>    the same for a newer version of the installed component <id>,
+//                                    which takes its place and keeps its data (componentdata.h): what
+//                                    was filled in for it, its secrets, what its scripts keep
 //   --remove-component <id>
 //   --commit-theme <id> <dir>        install a staged theme (installed form) as themes\<id>
 //   --remove-theme <id>

@@ -522,8 +522,7 @@ void Host::InstallComponents(const std::vector<size_t> &which, const std::vector
         const ImportJob &j = importJobs_[k];
         const bool update = !j.replaces.empty() && Component(j.replaces);
         ids.push_back(update ? j.replaces : NewComponentId());
-        groups.push_back((update ? L"--remove-component " + ids.back() + L" " : std::wstring()) + L"--commit-component " + ids.back() + L" " +
-                         commit::Quote(j.dir));
+        groups.push_back((update ? L"--update-component " : L"--commit-component ") + ids.back() + L" " + commit::Quote(j.dir));
     }
     const int code = RunGroups(groups);
     library_.Reload();

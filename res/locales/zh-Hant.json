@@ -339,7 +339,7 @@
   "dialog.steam_install.update": "更新",
   "dialog.steam_install.updates": "其中 {n} 個是已安裝主題的更新，將取代舊版本，並保留對舊版本所做的自訂。",
   "dialog.steam_install.updates.one": "其中 {n} 個是已安裝主題的更新，將取代舊版本，並保留對舊版本所做的自訂。",
-  "dialog.steam_install.updates_component": "{names}已安裝舊版本，更新後會被取代，使用它的主題將顯示新版本。舊版本儲存的資料會被清除，包括在「資料」頁填寫的內容和金鑰，需要重新填寫。",
+  "dialog.steam_install.updates_component": "{names}已安裝舊版本，更新後會被取代，使用它的主題將顯示新版本。在「資料」頁填寫的內容和金鑰會保留。",
   "dialog.switch_on.body": "{names} 正在使用。它和 AnimeLogon 都會取代登入畫面，同一時間只能啟用其中一個。",
   "dialog.switch_on.detail": "啟用 AnimeLogon 將停用 {names}。它不會被解除安裝，設定也會保留，之後可以在它的設定程式中重新啟用。",
   "dialog.wallpaper.file.detail": "圖片或影片",

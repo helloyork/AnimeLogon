@@ -321,7 +321,10 @@ void SplitStore(const Component &component, const expr::Value &block, expr::Valu
     const expr::Table *t = block.table();
     if (t)
         for (const auto &[key, value] : t->fields) {
-            if (FindModule(component.feed, key)) f->fields[key] = value;
+            const FeedModule *module = FindModule(component.feed, key);
+            if (!module) continue;
+            const expr::Value held = FittingValue(*module, value);
+            if (!held.nil()) f->fields[key] = held;
         }
     for (const Entry &e : component.store) {
         expr::Value held = t ? t->Field(e.id) : expr::Value();
@@ -1147,6 +1150,19 @@ bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstr
         }
     }
     return true;
+}
+
+expr::Value FittingValue(const FeedModule &module, const expr::Value &value) {
+    if (IsModuleValue(module, value, nullptr)) return value;
+    const expr::Table *t = value.table();
+    if (module.kind != ModuleKind::List || !t || !t->fields.empty()) return expr::Value();
+    auto kept = std::make_shared<expr::Table>();
+    for (const expr::Value &item : t->list) {
+        auto one = std::make_shared<expr::Table>();
+        one->list.push_back(item);
+        if (kept->list.size() < module.items && IsModuleValue(module, expr::Value::Of(one), nullptr)) kept->list.push_back(item);
+    }
+    return kept->list.empty() ? expr::Value() : expr::Value::Of(kept);
 }
 
 // A Store key's or a variable's id: a lowercase letter, then letters, digits and _, 32 at most.
