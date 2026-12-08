@@ -191,7 +191,7 @@ struct EffectChain::State {
         Constants c;
         Put(c.size, {(float)w, (float)h, 1.f / in.width, 1.f / in.height});
         Put(c.box, {(float)box.margin, (float)box.margin, W, H});
-        if (mask) Put(c.maskRect, {mask->u, mask->v, 1, 0});
+        if (mask) Put(c.maskRect, {mask->u, mask->v, mask->padded ? 2.f : 1.f, 0});
         c.time = (float)data.time; c.kind = (float)kind; c.extend = box.extend ? 1.f : 0.f;
         c.seed = (float)((pe.effect->line * 7919u) % 65536u);
         const auto v = [&](const wchar_t *name) { return Get(pe, name)[0]; };
@@ -255,8 +255,9 @@ struct EffectChain::State {
             Surface &m = boxMasks[{W, H}];
             if (!m.Fit(device.Get(), W, H, false)) return Fail(why, L"cannot allocate an effect picture");
             Constants c;
-            Put(c.size, {(float)W, (float)H, 1.f / W, 1.f / H});
-            Put(c.maskRect, {mask->u, mask->v, 1, 0});
+            Put(c.size, {(float)box.Used(true), (float)box.Used(false), 0, 0});
+            Put(c.box, {(float)M, (float)M, (float)W, (float)H});
+            Put(c.maskRect, {mask->u, mask->v, mask->padded ? 2.f : 1.f, 0});
             Pass(maskCopy.Get(), c, m, W, H, nullptr, mask->view, nullptr);
             maskView = m.view.Get();
         }
@@ -313,8 +314,12 @@ bool EffectChain::Open(ID3D11Device *device, std::wstring *why) {
     return true;
 }
 
-int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height) {
-    double m = 0;
+bool EffectChain::Spreads(const sg::Effect &effect) { return effect.type == L"glow" || effect.type == L"rays" || effect.type == L"blur"; }
+
+int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height) { return Margin(effects, width, height, 0); }
+
+int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width, int height, double reach) {
+    double m = std::max(0.0, reach);
     for (const auto &pe : effects) {
         if (!pe.effect || pe.effect->type.empty()) continue;
         const auto v = [&](const wchar_t *name) { return std::abs((double)Get(pe, name)[0]); };

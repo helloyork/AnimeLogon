@@ -3,7 +3,7 @@
 #include <cstdint>
 namespace animelogon::scene::ipc {
 // The parent and scene.exe are installed together; a renderer refuses a command of another version.
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 // The words of the state data, in this order, as the command carries them.
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};

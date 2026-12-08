@@ -363,3 +363,5 @@ target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/o
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
 # A layer bent by bones: its mesh, weights, pose and sway, and the file that keeps them.
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
+# The same in scenes: the format, the rigs checked, and bent layers drawn.
+target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)

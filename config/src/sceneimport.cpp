@@ -178,7 +178,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
         } else {
             sg::File f{file, {}};
             const size_t limit = entry->extension == "hlsl" ? sg::kMaxShaderBytes : entry->extension == "json" ? sg::kMaxLottieBytes :
-                entry->extension == "tex" ? sg::kMaxTextureBytes : package::kMaxPictureBytes;
+                entry->extension == "rig" ? rig::kMaxBytes : entry->extension == "tex" ? sg::kMaxTextureBytes : package::kMaxPictureBytes;
             if (!reader.Read(*entry,limit,&f.bytes,&why) || (total += f.bytes.size()) > sg::kMaxBundleBytes)
                 return Error(animelogon::i18n::Tr("scene_import.too_large"));
             files.push_back(std::move(f));
@@ -246,7 +246,8 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     }
     if (still.empty()) return Error(animelogon::i18n::Tr("scene_import.still"));
     // Copy and recheck the child's envelope before making paths from it: the names are the ones
-    // the stored scene derives from its asset ids, and every texture's header matches its length.
+    // the stored scene derives from its asset ids, every texture's header matches its length, and the
+    // rigs are whole and have the bones the scene names.
     const auto *sceneXml = sg::Find(library,L"scene.xml"); sg::Document checked;
     if (!sceneXml || !sg::Parse(std::string_view((const char *)sceneXml->bytes.data(),sceneXml->bytes.size()),sg::Mode::Stored,&checked,&why))
         return Error(animelogon::i18n::Tr("scene_import.invalid"));
@@ -254,6 +255,11 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     expected.erase(std::remove_if(expected.begin(),expected.end(),[](const std::wstring &n) { return n == L"video.mp4" || sg::IsSoundFile(n); }),expected.end());
     expected.push_back(L"scene.xml");
     if (library.size() != expected.size() || (video != nullptr) != info.sceneVideo) return Error(animelogon::i18n::Tr("scene_import.unexpected"));
+    if (!sg::ReadRigs(checked,[&](const std::wstring &file,std::vector<uint8_t> *bytes) {
+            const auto *f = sg::Find(library,file);
+            if (f) *bytes = f->bytes;
+            return f != nullptr;
+        },nullptr,&why)) return Error(animelogon::i18n::Tr("scene_import.unexpected"));
     for (const auto &f : library) {
         if (std::find(expected.begin(),expected.end(),f.name) == expected.end()) return Error(animelogon::i18n::Tr("scene_import.unexpected"));
         const bool tex = f.name.size() > 4 && f.name.compare(f.name.size()-4,4,L".tex") == 0;

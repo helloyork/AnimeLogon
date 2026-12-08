@@ -7,7 +7,8 @@ cbuffer Effect : register(b0) {
     float4 box;       // xy: the box's top-left in the picture's pixels; zw: the box's size
     float4 p0, p1;    // the effect's parameters
     float4 tint;      // its colour, straight
-    float4 maskRect;  // xy: the used part of the mask's texture; z: 1 when the effect has a mask
+    float4 maskRect;  // xy: the used part of the mask's texture; z: 1 when the effect has a mask, which
+                      // lies over the box, 2 when it lies over the whole picture
     float4 lowSize;   // xy: the used size of the low-resolution picture being read; zw: 1 / its texture's size
     float4 level;     // x: picture pixels per low-resolution pixel; y: blur sigma; zw: blur direction
     float time, kind, extend, seed;
@@ -29,9 +30,10 @@ float4 At(float2 px) {
     }
     return picture.SampleLevel(linearClamp, px * size.zw, 0);
 }
-// The effect's mask over the box; outside the box nothing is masked in.
+// The effect's mask at a place of the box; outside what it lies over nothing is masked in.
 float MaskAt(float2 uv) {
     if (maskRect.z < .5) return 1;
+    if (maskRect.z > 1.5) uv = (uv * box.zw + box.xy) / size.xy;
     if (any(uv < 0) || any(uv > 1)) return 0;
     return maskPicture.SampleLevel(linearClamp, uv * maskRect.xy, 0).r;
 }
@@ -206,5 +208,5 @@ float4 Rays(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Targe
 }
 // The mask over a box-sized picture, for an author's effect shader to read at its own uv.
 float4 MaskCopy(float2 unused : TEXCOORD0, float4 position : SV_Position) : SV_Target {
-    return MaskAt(position.xy / size.xy);
+    return MaskAt(position.xy / box.zw);
 }
