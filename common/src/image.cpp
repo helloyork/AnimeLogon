@@ -164,6 +164,7 @@ struct Keep {
     bool alpha = false;
     int maxSide = 0;
     uint64_t maxPixels = kMaxSourcePixels;
+    bool channels = false;  // the four channels as they are, no colour weighted by the fourth
 };
 
 Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why, Keep keep = {}) {
@@ -183,7 +184,7 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
     // Scaling in this form also keeps transparent pixels' colour from bleeding into edges.
     ComPtr<IWICFormatConverter> converter;
     if (FAILED(wic->CreateFormatConverter(&converter)) ||
-        FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
+        FAILED(converter->Initialize(frame.Get(), keep.channels ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
                                      0.0, WICBitmapPaletteTypeCustom))) {
         *why = L"has pixels that cannot be converted to colour";
         return Status::Failed;
@@ -359,23 +360,28 @@ Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_
 }
 
 Status DecodeShape(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, files::Shape *shape,
-                  std::wstring *why) {
+                  std::wstring *why, bool own) {
     std::wstring local;
     if (!why) why = &local;
     file->clear();
     Picture p;
-    const Status status = DecodeImage(bytes, size, files::kMaxShapeSide, &p, why);
+    const Status status = own ? FromBytes(bytes, size, &p, why, Keep{true, 0, (uint64_t)files::kMaxShapeSide * files::kMaxShapeSide, true})
+                              : DecodeImage(bytes, size, files::kMaxShapeSide, &p, why);
     if (status != Status::Ok) return status;
     files::Shape m;
-    m.width = p.width;
-    m.height = p.height;
-    m.pixels.resize(p.bgra.size() / 4);
-    bool opaque = true;
-    for (size_t i = 3; i < p.bgra.size() && opaque; i += 4) opaque = p.bgra[i] == 255;
-    // Brightness by BT.709's weights, in 256ths, which add up to 256: a grey is exactly itself.
-    for (size_t i = 0; i < m.pixels.size(); ++i) {
-        const uint8_t *c = &p.bgra[i * 4];
-        m.pixels[i] = opaque ? (uint8_t)((c[0] * 19u + c[1] * 183u + c[2] * 54u + 128u) >> 8) : c[3];
+    if (own) {
+        m = files::OwnLayer(p.width, p.height, p.bgra);
+    } else {
+        m.width = p.width;
+        m.height = p.height;
+        m.pixels.resize(p.bgra.size() / 4);
+        bool opaque = true;
+        for (size_t i = 3; i < p.bgra.size() && opaque; i += 4) opaque = p.bgra[i] == 255;
+        // Brightness by BT.709's weights, in 256ths, which add up to 256: a grey is exactly itself.
+        for (size_t i = 0; i < m.pixels.size(); ++i) {
+            const uint8_t *c = &p.bgra[i * 4];
+            m.pixels[i] = opaque ? (uint8_t)((c[0] * 19u + c[1] * 183u + c[2] * 54u + 128u) >> 8) : c[3];
+        }
     }
     *file = files::BuildShape(m);
     if (file->empty()) {
@@ -499,7 +505,13 @@ bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::w
     std::wstring local;
     if (!why) why = &local;
     png->clear();
-    if (shape.width < 1 || shape.height < 1 || shape.width > files::kMaxShapeSide || shape.height > files::kMaxShapeSide ||
+    if (shape.own && !files::BuildShape(shape).empty()) {
+        const size_t row = (size_t)shape.width * 4, kept = (size_t)shape.areaWidth * 4;
+        std::vector<uint8_t> whole(row * shape.height);
+        for (int y = 0; y < shape.areaHeight; ++y) std::copy_n(&shape.pixels[kept * y], kept, &whole[row * (shape.top + y) + (size_t)shape.left * 4]);
+        return WritePng(shape.width, shape.height, whole, row, GUID_WICPixelFormat32bppBGRA, png, why);
+    }
+    if (shape.own || shape.width < 1 || shape.height < 1 || shape.width > files::kMaxShapeSide || shape.height > files::kMaxShapeSide ||
         shape.pixels.size() != (size_t)shape.width * shape.height) {
         *why = L"has no pixels of the size it says";
         return false;

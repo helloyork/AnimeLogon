@@ -49,6 +49,17 @@ public:
     }
     // Rewrites settings.ini, which users may rewrite but not create.
     virtual bool WriteSettings(const std::wstring &text) const = 0;
+    // What tells one theme.xml of a theme from a later one. An installed theme's never changes; a project's
+    // does whenever the layers of its picture do (projects.h).
+    virtual uint64_t ThemeStamp(const std::wstring &theme) const {
+        (void)theme;
+        return 0;
+    }
+    // Whether the theme's layers may pass one another: the picture they are of is being made, and follows.
+    virtual bool LayersPass(const std::wstring &theme) const {
+        (void)theme;
+        return false;
+    }
     // What tells one writing of settings.ini from another: its last write time and size. 0 when there
     // is none, or nothing to tell.
     virtual uint64_t SettingsStamp() const { return 0; }
@@ -391,7 +402,7 @@ private:
     std::vector<animelogon::WallpaperInfo> wallpapers_;
     std::vector<animelogon::ComponentEntry> components_;
     // Read from the stores once per Reload.
-    mutable std::map<std::wstring, animelogon::theme::Theme> owns_;
+    mutable std::map<std::wstring, std::pair<uint64_t, animelogon::theme::Theme>> owns_;  // with its ThemeStamp
     mutable std::map<std::wstring, animelogon::skin::Skin> skins_;
     // Revision: the version of the last change to a theme, or to what every theme shares.
     unsigned version_ = 0, sharedVersion_ = 0;

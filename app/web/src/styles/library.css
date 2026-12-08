@@ -7,6 +7,7 @@
 .shot > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* The panels that move, drawn from frames over the picture that leaves them out (media.tsx MovingFrames). */
 .shot > .live-panels { position: absolute; inset: 0; pointer-events: none; }
+.shot > .live-panels > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* The theme in use: its picture, and beside it what it is made of. */
 .hero {

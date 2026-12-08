@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include "animelogon/lottiebake.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenepieces.h"
 #include "animelogon/scenestage.h"
 #include "animelogon/settings.h"
 
@@ -19,6 +20,9 @@ struct Inputs {
     scenegraph::Values values;
     // How the theme has the scene lie on the display: the frame is the display's picture, its bars too.
     scenegraph::Framing framing;
+    // The scene in pieces (scenepieces.h): the id of the node, in no group, each begins with, from the bottom.
+    // At most as many as the renderer was started with room for; none for the whole scene in one picture.
+    std::vector<std::wstring> pieces;
 };
 // Where the automatic quality starts: what the import trial measured.
 struct Tier {
@@ -38,6 +42,8 @@ struct Options {
     RenderQuality quality = RenderQuality::Auto;
     int videoMemory = 0;  // MB; 0 is chosen from the graphics card
     int particles = kParticlesMax;
+    // The most pieces the scene is ever asked for in (Inputs::pieces): at most PiecesFor the canvas.
+    size_t room = 0;
 };
 class Host {
 public:
@@ -56,11 +62,16 @@ public:
     bool Ready() const;
     bool Failed(std::wstring *why) const;
     ID3D11ShaderResourceView *View() const;
+    // The pieces that belong over View()'s frame, the lowest first, each as large as the frame: always those
+    // of the same moment. `reach` gets the part of it outside which the piece is nothing.
+    size_t Pieces() const;
+    ID3D11ShaderResourceView *Piece(size_t i, RECT *reach = nullptr) const;
     int width() const;
     int height() const;
     // Import results and the frame at the initial inputs, after Ready().
     bool Normalized(Files *files, std::wstring *why) const;
-    std::vector<uint8_t> Bitmap(std::wstring *why) const;
+    // `part` 0 is the frame, 1 its lowest piece, whose fourth byte is its cover.
+    std::vector<uint8_t> Bitmap(std::wstring *why, size_t part = 0) const;
     float Milliseconds() const;
     bool Profile(Tier *tier) const;
     uint64_t TextureBytes() const;

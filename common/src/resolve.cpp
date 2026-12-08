@@ -1,9 +1,11 @@
 #include "animelogon/resolve.h"
 
+#include <algorithm>
 #include <map>
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/layers.h"
 #include "animelogon/plugin.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/websettings.h"
@@ -102,6 +104,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     r.componentDisplays = s.componentDisplays;
 
     bool takesLayers = false;
+    std::vector<std::wstring> nodes;  // the scene's at its top level, from the bottom
     if (edited.wallpaper != kNoWallpaper) {
         WallpaperInfo wallpaper;
         bool loaded = store.LoadWallpaper(edited.wallpaper, &wallpaper, &why);
@@ -124,6 +127,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         std::vector<uint8_t> bytes; scenegraph::Document doc;
         if (secure::ReadFileBytes(r.wallpaper->scenePath,&bytes,scenegraph::kMaxTextBytes) &&
             scenegraph::Parse(std::string_view((const char *)bytes.data(),bytes.size()),scenegraph::Mode::Stored,&doc,&why)) {
+            for (const scenegraph::Node &n : doc.nodes) nodes.push_back(n.id);
             // A value that is the scene's own default is left out: the scene is shown as it comes,
             // with its still.bmp, rather than drawn again for a still that repeats it.
             std::vector<std::wstring> rejected;
@@ -159,6 +163,17 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         std::wstring why;
     };
     std::map<std::wstring, Loaded> loaded;
+    // Where the scene is divided for the components between its own layers, and likewise a picture with layers
+    // by themselves: which of them cover what is the same whichever components are hidden.
+    std::vector<bool> divided(edited.layers.size(), false);
+    if (takesLayers) {
+        std::vector<size_t> strange;
+        for (const size_t l : DividedAt(edited, r.wallpaper->kind, nodes, &strange)) divided[l] = true;
+        for (const size_t l : strange)
+            Report(problems, L"theme " + id + L": layer " + edited.layers[l].id + L" is none of its wallpaper's in this place -- passed over");
+        // All of a picture's layers, over another kind of wallpaper.
+        if (!strange.empty() && edited.layers.front().own) takesLayers = false;
+    }
     // The layers stand where they do among the components that are shown. One over none of those covers
     // nothing: its shape is not even looked for.
     size_t nextLayer = takesLayers ? 0 : edited.layers.size();
@@ -166,9 +181,17 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         for (; nextLayer < edited.layers.size() && edited.layers[nextLayer].over <= components; ++nextLayer) {
             const theme::Layer &l = edited.layers[nextLayer];
             if (r.components.empty()) continue;
+            if (l.OfScene()) {
+                if (divided[nextLayer]) r.layers.push_back({l.id, L"", r.components.size(), {}});
+                continue;
+            }
+            if (l.own && divided[nextLayer]) r.layers.push_back({l.id, L"", r.components.size(), {}});
             files::File shape;
-            if (store.LoadShape(l.shape, &shape, &why)) r.layers.push_back({l.id, shape.path, r.components.size()});
-            else Report(problems, L"theme " + id + L": layer " + l.id + L": " + why + L" -- drawn without it");
+            if (!store.LoadShape(l.shape, &shape, &why)) Report(problems, L"theme " + id + L": layer " + l.id + L": " + why + L" -- drawn without it");
+            else if (shape.own != l.own) Report(problems, L"theme " + id + L": layer " + l.id + L" is of another kind than its file -- drawn without it");
+            else if (!l.own) r.layers.push_back({l.id, shape.path, r.components.size(), {}});
+            // One under the lowest that is kept stays in the wallpaper, which shows it.
+            else if (!r.layers.empty()) r.layers.back().own.push_back(shape.path);
         }
     };
     for (size_t n = 0; n < edited.components.size(); ++n) {
@@ -203,12 +226,41 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         r.components.push_back(std::move(c));
     }
     layersUnder(edited.components.size());
+    // A piece none of whose files is there is none.
+    if (!edited.layers.empty() && edited.layers.front().own)
+        r.layers.erase(std::remove_if(r.layers.begin(), r.layers.end(), [](const ResolvedLayer &l) { return l.own.empty(); }), r.layers.end());
     return r;
 }
 
 }  // namespace
 
 bool TakesLayers(const WallpaperInfo &w) { return !w.builtIn && w.kind != WallpaperKind::Plugin; }
+
+std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes, std::vector<size_t> *strange) {
+    std::vector<size_t> found, over;
+    if (theme.layers.empty() || (!theme.layers.front().own && !theme.layers.front().OfScene())) return found;
+    size_t node = 0;  // the one last found; the lowest covers nothing
+    for (size_t l = 0; l < theme.layers.size(); ++l) {
+        if (theme.layers[l].own) {
+            if (kind != WallpaperKind::Image) {
+                if (strange) strange->push_back(l);
+                continue;
+            }
+        } else {
+            const auto at = nodes.empty() ? nodes.end() : std::find(nodes.begin() + (ptrdiff_t)node + 1, nodes.end(), theme.layers[l].id);
+            if (at == nodes.end()) {
+                if (strange) strange->push_back(l);
+                continue;
+            }
+            node = (size_t)(at - nodes.begin());
+        }
+        found.push_back(l);
+        over.push_back(theme.layers[l].over);
+    }
+    std::vector<size_t> at;
+    for (const size_t f : layers::Divided(over)) at.push_back(found[f]);
+    return at;
+}
 
 const ThemeStore &DiskStore() {
     static const Disk disk{};

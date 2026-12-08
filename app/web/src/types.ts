@@ -527,7 +527,7 @@ export interface WallpaperHealth {
 export interface ThemeLayer {
   id: string;
   name: string;     // as its author wrote it
-  picture: string;  // its shape: ORIGIN + picture + '?h=<pixels>', white with the shape as alpha, in the wallpaper's proportions
+  picture?: string; // its shape: ORIGIN + picture + '?h=<pixels>', white with the shape as alpha, in the wallpaper's proportions; none of a scene's, which moves
 }
 
 // One item of a theme's stack, and where it may go (MovedMessage): the places in `stack` from `lowest` to

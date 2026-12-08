@@ -196,8 +196,10 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
         }
     scene::LiveFrame frame;
     frame.bgra.swap(last_.back);
+    frame.pieces.swap(last_.pieces);
     const bool got = live_->Frame(inputs, running, &frame, &why);
     last_.back.swap(frame.bgra);
+    last_.pieces.swap(frame.pieces);
     if (!got) {
         last_.current = false;
         return last;
@@ -206,7 +208,7 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     last_.height = frame.height;
     // Not Live's `current`: what moves by itself, as the time of day does, makes no frame stale.
     last_.current = frame.revision == live_->Revision() && frame.inputs.data.time == inputs.data.time && frame.inputs.framing == inputs.framing &&
-                    frame.inputs.values == inputs.values;
+                    frame.inputs.values == inputs.values && frame.inputs.pieces == inputs.pieces;
     while (shown_.size() > 1 && shown_[1].revision <= frame.revision) shown_.pop_front();
     if (!shown_.empty()) lastShown_ = shown_.front();
     lastInputs_ = frame.inputs;

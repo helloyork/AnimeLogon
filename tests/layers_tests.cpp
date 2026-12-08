@@ -38,6 +38,7 @@
 #include "offscreen.h"
 #include "pictures.h"
 #include "plan.h"
+#include "scenestills.h"
 #include "scratch.h"
 #include "staging.h"
 #include "store.h"
@@ -273,7 +274,7 @@ TEST(LayersStandAmongTheComponentsOfAThemeXml) {
     CHECK(!Parses(Xml(Layer("A"))) && !Parses(Xml(Layer("fit"))));
     CHECK(!Parses(Xml("<layer id=\"a\" shape=\"" + kShape + "\"/>")) && !Parses(Xml("<layer id=\"a\" name=\"\" shape=\"" + kShape + "\"/>")));
     CHECK(!Parses(Xml("<layer id=\"a\" name=\"" + std::string(41, 'n') + "\" shape=\"" + kShape + "\"/>")));
-    CHECK(!Parses(Xml("<layer id=\"a\" name=\"n\"/>")) && !Parses(Xml("<layer id=\"a\" name=\"n\" shape=\"" + kShape + "\" x=\"1\"/>")));
+    CHECK(!Parses(Xml("<layer id=\"a\" name=\"n\" shape=\"\"/>")) && !Parses(Xml("<layer id=\"a\" name=\"n\" shape=\"" + kShape + "\" x=\"1\"/>")));
     // 64 components besides the layers.
     std::string full = many;
     for (int n = 0; n < 64; ++n) full += Clock("c" + std::to_string(n));
@@ -335,13 +336,13 @@ TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {
     o.wallpaper = t.wallpaper;
     CHECK(theme::Edited(t, o).Stack() == (Ids{L"hills", L"c", L"girl", L"a", L"b", L"added"}));
 
-    // In settings.ini: 64 components and 8 layers.
+    // In settings.ini: 64 components and 64 layers of a scene.
     const std::wstring key = L"theme.0123456789abcdef.order = ";
     std::wstring list;
-    for (int n = 0; n < 72; ++n) list += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
+    for (int n = 0; n < 128; ++n) list += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
     problems.clear();
     Settings s = ParseSettings(L"theme = default\r\n" + key + list + L"\r\n", &problems);
-    CHECK(problems.empty() && s.OverridesFor(L"0123456789abcdef").order->size() == 72);
+    CHECK(problems.empty() && s.OverridesFor(L"0123456789abcdef").order->size() == 128);
     s = ParseSettings(L"theme = default\r\n" + key + list + L",more\r\n", &problems);
     CHECK(problems.size() == 1 && !s.OverridesFor(L"0123456789abcdef").order);
 }
@@ -1067,4 +1068,304 @@ TEST(LayersLieOverASceneAsOverItsPicture) {
             if (Apart(still, live) > 3 || Apart(still, uncovered) < 40) std::printf("  blur %g, fit %d: %d apart, %d covered\n", blur, (int)fit, Apart(still, live), Apart(still, uncovered));
             CHECK(Apart(still, live) <= 3 && Apart(still, uncovered) >= 40);
         }
+}
+
+TEST(ASceneSLayersAreNamedWithoutShapes) {
+    const auto node = [](const std::string &id) { return "<layer id=\"" + id + "\" name=\"The " + id + "\"/>"; };
+    const theme::Theme t = Parsed(Xml(Clock("a") + node("layer-2") + Clock("b") + node("particles-1")));
+    CHECK(t.layers.size() == 2 && t.layers[0].OfScene() && t.layers[1].over == 2 && t.Stack() == (Ids{L"a", L"layer-2", L"b", L"particles-1"}));
+    const std::string normal = theme::Normalize(t);
+    CHECK(normal.find("format=\"3\"") != std::string::npos && normal.find("shape") == std::string::npos && theme::Normalize(Parsed(normal)) == normal);
+    // One kind in a theme; up to 64 of a scene's.
+    CHECK(!Parses(Xml(node("x") + Layer("y"))) && !Parses(Xml(Layer("y") + node("x"))));
+    std::string many, own = Layer("a");
+    for (int n = 0; n < 64; ++n) many += node("layer-" + std::to_string(n));
+    CHECK(Parses(Xml(many)) && !Parses(Xml(many + node("more"))));
+    own.insert(own.size() - 2, " own=\"true\"");
+    CHECK(Parsed(Xml(own)).layers[0].own && theme::Normalize(Parsed(Xml(own))).find("own=\"true\"") != std::string::npos);
+    CHECK(!Parses(Xml(own + Layer("b"))) && !Parses(Xml("<layer id=\"a\" name=\"n\" own=\"true\"/>")));
+    // They name no file, whichever form the theme is in.
+    theme::Theme packed = t;
+    CHECK(theme::ToPackage(&packed, L"wallpaper.alscene", {{L"clock", L"components/clock.xml"}}, nullptr) && packed.layers[0].shape.empty());
+    // The person's order may hold as many as that beside the components.
+    std::wstring order;
+    for (int n = 0; n < 128; ++n) order += (n ? L",x" : L"x") + std::to_wstring(n);
+    const std::wstring key = L"theme = default\ntheme.default.order = ";
+    CHECK(ParseSettings(key + order).OverridesFor(L"default").order->size() == 128 && !ParseSettings(key + order + L",y").OverridesFor(L"default").order);
+}
+
+TEST(ASceneIsDividedWhereComponentsLie) {
+    using layers::Divided;
+    CHECK(Divided({}).empty() && Divided({0, 0}).empty());
+    CHECK(Divided({0, 1, 1, 2, 2}) == (std::vector<size_t>{1, 3}));
+    // Of more than four depths the topmost.
+    CHECK(Divided({1, 2, 3, 4, 5, 6}) == (std::vector<size_t>{2, 3, 4, 5}) && Divided({1, 2, 3}, 2) == (std::vector<size_t>{1, 2}));
+}
+
+namespace {
+
+// Premultiplied light and cover, as the pieces of a scene are, and as a layer by itself is kept.
+image::Picture Soft(int w, int h, double cx, double cy, double radius, const int (&bgr)[3], bool light = false) {
+    const files::Shape disc = Disc(w, h, cx, cy, radius, 0.05);
+    image::Picture p;
+    p.width = w;
+    p.height = h;
+    for (const uint8_t a : disc.pixels) {
+        for (const int c : bgr) p.bgra.push_back((uint8_t)std::lround(c * a / 255.0));
+        p.bgra.push_back(light ? 0 : a);
+    }
+    return p;
+}
+image::Picture Laid(image::Picture under, const image::Picture &over) {
+    for (size_t i = 0; i < under.bgra.size(); i += 4)
+        for (int c = 0; c < 4; ++c)
+            under.bgra[i + c] = (uint8_t)std::min(255L, std::lround(over.bgra[i + c] + under.bgra[i + c] * (255 - over.bgra[i + 3]) / 255.0));
+    return under;
+}
+bool ViewOf(ID3D11Device *device, const image::Picture &p, ID3D11ShaderResourceView **view) {
+    const CD3D11_TEXTURE2D_DESC d(DXGI_FORMAT_B8G8R8A8_UNORM, (UINT)p.width, (UINT)p.height, 1, 1);
+    const D3D11_SUBRESOURCE_DATA data{p.bgra.data(), (UINT)p.width * 4, 0};
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    return SUCCEEDED(device->CreateTexture2D(&d, &data, &texture)) && SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, view));
+}
+// `over` with no more light than takes what is under it to white, as a scene's pieces are given.
+image::Picture Limited(image::Picture over, const image::Picture &under) {
+    for (size_t i = 0; i < over.bgra.size(); ++i)
+        if (i % 4 < 3) over.bgra[i] = (uint8_t)std::min<long>(over.bgra[i], 255 - std::lround(under.bgra[i] * (255 - over.bgra[i / 4 * 4 + 3]) / 255.0));
+    return over;
+}
+std::string Scene(Sandbox &box, const image::Picture &still, const std::string &body) {
+    const std::vector<uint8_t> bmp = bitmap::Build(still.width, still.height, still.bgra.data(), still.bgra.size());
+    WallpaperInfo w;
+    w.id = NewWallpaperId();
+    w.kind = WallpaperKind::Scene;
+    w.name = w.sourceName = L"s.alscene";
+    w.importedAt = L"2026-12-08T12:00:00";
+    w.width = still.width;
+    w.height = still.height;
+    w.sha256 = Sha256Of(bmp.data(), bmp.size());
+    paths::CreateDirectories(WallpaperDir(w.id));
+    Write(WallpaperDir(w.id) + L"\\scene.xml", "<scene format=\"2\" name=\"s\" width=\"320\" height=\"240\">" + body + "</scene>");
+    Write(WallpaperDir(w.id) + L"\\still.bmp", bmp);
+    Write(WallpaperInfoPath(w.id), ToUtf8(SerializeWallpaperInfo(w)));
+    WallpaperInfo read;
+    std::wstring why;
+    if (!LoadWallpaper(w.id, &read, &why)) std::printf("  %s\n", ToUtf8(why).c_str());
+    (void)box;
+    return ToUtf8(w.id);
+}
+
+}  // namespace
+
+TEST(ASceneSLayersAreFoundInItsOrder) {
+    Sandbox box;
+    const std::string scene = Scene(box, Smooth(32, 24), "<fill id=\"sky\" color=\"#204060\"/><fill id=\"her\" color=\"#204060\"/>"
+                                                         "<group id=\"front\"><fill id=\"inside\" color=\"#204060\"/></group><fill id=\"top\" color=\"#204060\"/>");
+    std::vector<std::wstring> problems;
+    const auto resolved = [&](const std::string &body, const std::string &ref) {
+        Settings s;
+        s.theme = box.Theme(Parsed(Xml(body, "3", ref.c_str())));
+        problems.clear();
+        return ResolveTheme(s, L"", &problems);
+    };
+    const auto names = [](const ResolvedTheme &r) {
+        std::wstring all;
+        for (const ResolvedLayer &l : r.layers) all += l.id + std::to_wstring(l.over) + (l.shape.empty() && l.own.empty() ? L" " : L"? ");
+        return all;
+    };
+    const auto node = [](const std::string &id) { return "<layer id=\"" + id + "\" name=\"n\"/>"; };
+    const std::string hidden = "<component id=\"h\" ref=\"clock\" visible=\"false\"/>";
+    CHECK(names(resolved(Clock("a") + node("her") + node("front") + Clock("b") + node("top"), scene)) == L"her1 top2 " && problems.empty());
+    // One with nothing between it and the next below it goes with that one, and a hidden component keeps its place.
+    CHECK(names(resolved(node("her") + Clock("a") + node("front") + hidden + node("top"), scene)) == L"front1 top1 " && problems.empty());
+    // The lowest of the scene, one in a group, one it does not have, and one out of its order: each passed over, said once.
+    for (const char *id : {"sky", "inside", "nobody"}) CHECK(names(resolved(Clock("a") + node(id) + node("top"), scene)) == L"top1 " && problems.size() == 1);
+    CHECK(names(resolved(Clock("a") + node("top") + Clock("b") + node("her"), scene)) == L"top1 " && problems.size() == 1);
+    // On another wallpaper there are none.
+    CHECK(names(resolved(Clock("a") + node("her"), box.Wallpaper(Smooth(32, 24)))).empty());
+    // The still is wanted in pieces once the still itself is there, which it is for a scene without values of its own.
+    Settings s;
+    s.theme = box.Theme(Parsed(Xml(Clock("a") + node("her") + Clock("b") + node("top"), "3", scene.c_str())));
+    const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 64, 48})};
+    plan::Plan p = plan::Build(s, one, DiskStore());
+    const plan::Wallpaper &w = p.displays[0].wallpaper;
+    bool parts = false;
+    CHECK(w.DividedScene() && w.Pieces() == (Ids{L"her", L"top"}) && w.stillParts.size() == 3 && !w.hasStillParts);
+    CHECK(StillToDraw(p, {}, &parts) == &w && parts && !StillToDraw(p, {}) && !StillToDraw(p, {w.stillParts[0]}, &parts) && !parts);
+    paths::CreateDirectories(StillsDir());
+    const image::Picture picture = Smooth(32, 24);
+    const std::vector<std::wstring> files = w.stillParts;
+    for (const std::wstring &f : files) {
+        CHECK(!plan::Build(s, one, DiskStore()).displays[0].wallpaper.hasStillParts);
+        Write(f, bitmap::BuildPiece(32, 24, picture.bgra.data(), picture.bgra.size()));
+    }
+    const plan::Plan there = plan::Build(s, one, DiskStore());
+    CHECK(there.displays[0].wallpaper.hasStillParts && !StillToDraw(there, {}, &parts));
+    // They stay beside the still they were drawn with, and go with it.
+    KeepOnlyStill(files[0], files);
+    CHECK(plan::Build(s, one, DiskStore()).displays[0].wallpaper.hasStillParts);
+    KeepOnlyStill(SceneStillPath(s.theme, FromUtf8(scene), {{L"x", L"1"}}));
+    CHECK(!plan::Build(s, one, DiskStore()).displays[0].wallpaper.hasStillParts);
+}
+
+// A ring under a figure, another between her and light with a second figure, as layers by themselves over the
+// picture they were built as and as a scene's pieces: what is under each piece, then the components, then the
+// piece. Where no component is, the picture is the whole one.
+TEST(ComponentsLieBetweenTheLayersOfAScene) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const image::Picture sky = Smooth(320, 240), her = Soft(320, 240, 0.42, 0.5, 0.16, {40, 60, 230}), upToHer = Laid(sky, her),
+                             top = Limited(Laid(Soft(320, 240, 0.6, 0.4, 0.14, {120, 90, 30}, true), Soft(320, 240, 0.62, 0.66, 0.08, {20, 200, 60})), upToHer),
+                             whole = Laid(upToHer, top);
+        const std::string scene = Scene(box, whole, "<fill id=\"sky\" color=\"#204060\"/><fill id=\"her\" color=\"#204060\"/><fill id=\"top\" color=\"#204060\"/>");
+        theme::Theme bare = Parsed(Xml("", "3", box.Wallpaper(whole).c_str()));
+        const theme::Instance low = Ring(L"low", L"center"), high = Ring(L"high", L"center-right");
+        const auto own = [&](const image::Picture &p) { return FromUtf8(box.Shape(files::OwnLayer(p.width, p.height, p.bgra))); };
+        theme::Theme still = bare;
+        still.components = {low, high};
+        still.layers = {{L"her", L"her", own(her), 1, true}, {L"top", L"top", own(top), 2, true}};
+        theme::Theme moving = still;
+        moving.wallpaper = FromUtf8(scene);
+        for (theme::Layer &l : moving.layers) l.shape.clear(), l.own = false;
+
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 640, 480})}, tiny{Monitor(1, {0, 0, 320, 240})}, wide{Monitor(1, {0, 0, 640, 360})},
+            two{Monitor(1, {0, 0, 400, 300}), Monitor(2, {400, 0, 800, 300})};
+        struct Case {
+            const std::vector<MonitorInfo> *monitors;
+            Scaling fit;
+            float brightness, blur;
+        };
+        for (const Case &c : {Case{&tiny, Scaling::Fill, 1, 0}, Case{&one, Scaling::Fill, 1, 0}, Case{&one, Scaling::Fill, 0.6f, 0}, Case{&wide, Scaling::Fit, 1, 0},
+                              Case{&wide, Scaling::Fill, 1, 0}, Case{&two, Scaling::Fill, 1, 0}, Case{&tiny, Scaling::Fill, 1, 1.5f},
+                              Case{&one, Scaling::Fill, 0.8f, 2.0f}, Case{&two, Scaling::Fill, 1, 2.0f}}) {
+            const auto shown = [&](theme::Theme t, size_t layers, bool parts = false, float live = -1.0f) {
+                t.fit = c.fit;
+                t.brightness = c.brightness;
+                t.blur = c.blur;
+                Settings s;
+                s.componentDisplays = ComponentDisplays::All;
+                if (c.monitors->size() > 1) s.monitorMode = MonitorMode::Span;
+                s.theme = box.Theme(t);
+                if (parts) {
+                    const std::vector<std::wstring> files = SceneStillParts(s.theme, t.wallpaper, {}, {L"her", L"top"});
+                    CHECK(files.size() == 3);
+                    paths::CreateDirectories(StillsDir());
+                    size_t i = 0;
+                    for (const image::Picture *p : {&sky, &her, &top}) Write(files[i++], bitmap::BuildPiece(320, 240, p->bgra.data(), p->bgra.size()));
+                }
+                if (live < 0) return Locked(s, *c.monitors, layers);
+                offscreen::Screen screen;
+                std::wstring why;
+                CHECK(screen.Open(plan::Build(s, *c.monitors, DiskStore()), s, app::UserFormat(), &why));
+                Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> views[3];
+                Presenter::Picture p;
+                p.kind = Presenter::Picture::Kind::Scene;
+                p.covered = live > 0 ? 1.0f : 0.0f;
+                if (live > 0) {
+                    const image::Picture *pieces[]{&sky, &her, &top};
+                    for (int i = 0; i < 3; ++i) CHECK(ViewOf(screen.presenter().device(), *pieces[i], &views[i]));
+                    p.scene = views[0].Get();
+                    p.sceneW = 320, p.sceneH = 240, p.sceneFramed = true, p.sceneMix = live;
+                    for (int i = 1; i < 3; ++i) p.pieces.push_back({views[i].Get(), {0, 0, 320, 240}});
+                }
+                screen.Show(0, p);
+                Picture out;
+                CHECK(screen.Draw(0, 320, 240, &out));
+                return out;
+            };
+            // Where the rings are, and there: each thing laid over the last.
+            const Picture all = shown(bare, 0);
+            theme::Theme first = bare, rings = bare;
+            rings.components = {low, high};
+            const Picture untouched = shown(rings, 0);
+            // The pixels neither ring nor what it casts is in: the same on black and on white, each as it was.
+            const auto flat = [](uint8_t v) {
+                image::Picture p = Smooth(320, 240);
+                std::fill(p.bgra.begin(), p.bgra.end(), v);
+                return p;
+            };
+            std::vector<Picture> on;
+            for (const uint8_t v : {(uint8_t)0, (uint8_t)255})
+                for (const bool ringed : {false, true}) {
+                    theme::Theme plain = ringed ? rings : bare;
+                    plain.wallpaper = FromUtf8(box.Wallpaper(flat(v)));
+                    on.push_back(shown(plain, 0));
+                }
+            for (const bool scene2 : {false, true}) {
+                const Picture got = shown(scene2 ? moving : still, 2, scene2);
+                int beside = 0, between = 0;
+                for (size_t i = 0; i < got.bgra.size(); i += 4) {
+                    if (memcmp(&on[0].bgra[i], &on[1].bgra[i], 3) != 0 || memcmp(&on[2].bgra[i], &on[3].bgra[i], 3) != 0) continue;
+                    for (int k = 0; k < 3; ++k) beside = std::max(beside, std::abs(got.bgra[i + k] - all.bgra[i + k]));
+                }
+                if (c.monitors == &tiny && c.blur == 0) {
+                    // At one pixel for one it can be put together here: the sky with the lower ring, she over it, then
+                    // that as a wallpaper with the upper one, and the rest.
+                    first.wallpaper = FromUtf8(box.Wallpaper(sky));
+                    first.components = {low};
+                    Picture step = shown(first, 0);
+                    layers::LayOver(step.bgra.data(), her.bgra.data(), step.bgra.size() / 4);
+                    image::Picture next;
+                    next.width = 320, next.height = 240, next.bgra = step.bgra;
+                    first.wallpaper = FromUtf8(box.Wallpaper(next));
+                    first.components = {high};
+                    step = shown(first, 0);
+                    layers::LayOver(step.bgra.data(), top.bgra.data(), step.bgra.size() / 4);
+                    between = Apart(got, step);
+                }
+                std::printf("    %ux%u on %zu, fit %d, brightness %g, blur %g, %s: %d beside the rings, %d between; rings %d\n", got.width, got.height, c.monitors->size(),
+                            (int)c.fit, c.brightness, c.blur, scene2 ? "a scene's still" : "a picture", beside, between, Apart(got, untouched));
+                CHECK(beside <= 2 && between <= 2 && Apart(got, untouched) > 40);
+                // The settings app's picture of it: the logon screen's where a pixel is a pixel, as the two enlarge a
+                // picture differently, and everywhere the whole picture where no ring is.
+                const auto drawn = [&](theme::Theme t, bool parts) {
+                    t.fit = c.fit, t.brightness = c.brightness, t.blur = c.blur;
+                    Settings s;
+                    s.componentDisplays = ComponentDisplays::All;
+                    if (c.monitors->size() > 1) s.monitorMode = MonitorMode::Span;
+                    s.theme = box.Theme(t);
+                    if (parts) {
+                        size_t i = 0;
+                        const image::Picture *of[]{&sky, &her, &top};
+                        for (const std::wstring &f : SceneStillParts(s.theme, t.wallpaper, {}, {L"her", L"top"})) Write(f, bitmap::BuildPiece(320, 240, of[i]->bgra.data(), of[i]->bgra.size())), ++i;
+                    }
+                    Write(paths::SettingsPath(), ToUtf8(SerializeSettings(s)));
+                    app::Library library(app::DiskStores());
+                    app::Pictures pictures(library);
+                    const RECT bounds = VirtualBounds(*c.monitors);
+                    const std::vector<app::Screen> wall = app::Wall(s, *c.monitors, (UINT)bounds.right, (UINT)bounds.bottom);
+                    Picture p;
+                    CHECK(pictures.Theme(library.Edited(s.theme), (UINT)bounds.right, (UINT)bounds.bottom, app::Draw::Everything, &p, nullptr, wall.empty() ? nullptr : &wall, L"", nullptr, s.theme));
+                    return p;
+                };
+                const Picture app = drawn(scene2 ? moving : still, scene2), plain = drawn(bare, false);
+                int beyond = 0;
+                for (size_t i = 0; i < app.bgra.size(); i += 4) {
+                    if (memcmp(&on[0].bgra[i], &on[1].bgra[i], 3) != 0 || memcmp(&on[2].bgra[i], &on[3].bgra[i], 3) != 0) continue;
+                    for (int k = 0; k < 3; ++k) beyond = std::max(beyond, std::abs(app.bgra[i + k] - plain.bgra[i + k]));
+                }
+                const int same = c.monitors == &tiny ? Apart(app, got) : 0;
+                std::printf("      the settings app's: %d beside the rings, %d from the logon screen's\n", beyond, same);
+                CHECK(app.width == got.width && beyond <= 2 && same <= (c.blur > 0 ? 3 : 2) && Apart(app, plain) > 40);
+                if (!scene2 || c.monitors != &tiny) continue;
+                // The live scene, here showing what the still does: in its place, fading in over the still in
+                // pieces, and where there is only the whole still.
+                for (const auto &[parts, mix] : {std::pair{true, 1.0f}, {true, 0.5f}, {false, 1.0f}}) {
+                    const int off = Apart(shown(moving, 2, parts, mix), got);
+                    std::printf("      live at %g%s: %d\n", mix, parts ? "" : " without the still in pieces", off);
+                    CHECK(off <= 2);
+                }
+                // Until it is there, over the whole still, no component lies where a layer may have to cover it.
+                CHECK(Apart(shown(moving, 2, false, 0.0f), all) <= 2);
+            }
+        }
+        // The cover the Workshop shows has a picture's layers between its components too.
+        Picture a, b, plain;
+        for (const auto &[t, to] : {std::pair{&still, &a}, {&bare, &plain}}) CHECK(app::themepreview::Cover({}, box.Theme(*t), DiskStore(), box.box + L"\\cover.jpg").ok && LoadPicture(box.box + L"\\cover.jpg", 0, to));
+        bare.components = {low, high};
+        CHECK(app::themepreview::Cover({}, box.Theme(bare), DiskStore(), box.box + L"\\cover.jpg").ok && LoadPicture(box.box + L"\\cover.jpg", 0, &b));
+        CHECK(Apart(a, b) > 40 && Apart(a, plain) > 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
 }

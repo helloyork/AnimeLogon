@@ -8,11 +8,13 @@
 //                          drawn in its place (monitor_mode in settings.ini says how); 1920x1080 without any
 //     --app <png>          the same theme as the settings app draws it (app/src/pictures.h), and how far
 //                          the two differ; also how far its picture of the components alone, laid over its
-//                          picture of the wallpaper, differs from its whole picture
+//                          picture of the wallpaper, differs from its whole picture, unless components lie
+//                          between layers of the wallpaper
 //     --diff <png>         with --app: how far each pixel differs, 32 times as bright
 //     --without-layers     leaves the theme's layers out, for comparing
 //     --live               scenes as the lock screen's renderers draw them (overlay/src/scenes.h), at their
 //                          first moment, in place of their stills
+//     --moments <n>        with --live: n pictures, a third of a second apart, <out>-0.png and so on
 //     --time <frames>      how long the graphics card takes for a frame of the first display, with the
 //                          theme's layers and without them
 //
@@ -43,6 +45,7 @@
 
 #include "library.h"
 #include "offscreen.h"
+#include "parts.h"
 #include "pictures.h"
 #include "plan.h"
 #include "scenes.h"
@@ -54,7 +57,7 @@ namespace {
 
 int Usage() {
     std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>]... [--app <png>]\n"
-                          L"                    [--diff <png>] [--without-layers] [--live] [--time <frames>]\n");
+                          L"                    [--diff <png>] [--without-layers] [--live] [--moments <n>] [--time <frames>]\n");
     return 2;
 }
 
@@ -63,13 +66,20 @@ int Failed(const std::wstring &what) {
     return 1;
 }
 
-// Puts the scenes of `plan` on `screen` as a lock would: prepared, begun, and faded in over their stills.
-bool Play(Scenes *scenes, offscreen::Screen *screen, const plan::Plan &plan) {
-    scenes->Prepare(screen->presenter(), plan);
-    scenes->Power(false, false);
-    scenes->Begin();
-    for (const ULONGLONG until = GetTickCount64() + 30000; GetTickCount64() < until; Sleep(5)) {
-        scenes->Tick({}, true, 60, kFpsDisplay);
+// Puts the scenes of `plan` on `screen` as a lock would: prepared, begun, and faded in over their stills, the components
+// under their layers after them; from the second on it goes on with those that play, for `goingOn` milliseconds.
+bool Play(Scenes *scenes, offscreen::Screen *screen, const plan::Plan &plan, ULONGLONG goingOn = 0) {
+    static const ULONGLONG start = GetTickCount64();
+    if (!goingOn) {
+        scenes->Prepare(screen->presenter(), plan);
+        scenes->Power(false, false);
+        scenes->Begin();
+    }
+    const ULONGLONG from = GetTickCount64();
+    for (const ULONGLONG until = from + 30000; GetTickCount64() < until; Sleep(5)) {
+        scene::Inputs inputs;
+        inputs.data.time = goingOn ? (double)(GetTickCount64() - start) / 1000.0 : 0.0;
+        scenes->Tick(inputs, true, 60, kFpsDisplay);
         bool whole = true;
         for (size_t i = 0; i < plan.displays.size(); ++i) {
             const plan::Display &d = plan.displays[i];
@@ -77,10 +87,10 @@ bool Play(Scenes *scenes, offscreen::Screen *screen, const plan::Plan &plan) {
             // Prepare reads the still again, which the frames are drawn over.
             whole = whole && screen->presenter().ImageStatus(d.wallpaper.path) != Presenter::ImageState::Reading;
             const Presenter::Picture p = scenes->Picture(d.wallpaper, d.canvas);
-            whole = whole && p.sceneMix >= 1;
+            whole = whole && p.sceneMix >= 1 && p.covered >= 1;
             screen->Show(i, p);
         }
-        if (whole) return true;
+        if (whole && GetTickCount64() >= from + goingOn) return true;
     }
     return false;
 }
@@ -113,7 +123,7 @@ int wmain(int argc, wchar_t **argv) {
     std::wstring theme, appOut, diffOut;
     std::vector<SIZE> sizes;
     bool layers = true, live = false;
-    int frames = 0;
+    int frames = 0, moments = 0;
     for (int i = 3; i < argc; ++i) {
         const std::wstring a = argv[i];
         const bool more = i + 1 < argc;
@@ -124,6 +134,7 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--app" && more) appOut = argv[++i];
         else if (a == L"--diff" && more) diffOut = argv[++i];
         else if (a == L"--time" && more) frames = _wtoi(argv[++i]);
+        else if (a == L"--moments" && more) moments = _wtoi(argv[++i]);
         else if (a == L"--display" && more && swscanf_s(argv[++i], L"%ldx%ld", &s.cx, &s.cy) == 2 && s.cx > 0 && s.cy > 0 && s.cx <= 16384 && s.cy <= 16384)
             sizes.push_back(s);
         else return Usage();
@@ -167,12 +178,18 @@ int wmain(int argc, wchar_t **argv) {
         Scenes scenes(health);
         if (!screen.Open(plan, settings, app::UserFormat(), &why)) return Failed(why);
         if (live && !Play(&scenes, &screen, plan)) return Failed(L"a scene was not drawn");
-        for (size_t i = 0; i < plan.displays.size(); ++i) {
-            const RECT &r = plan.displays[i].rect;
-            Picture one;
-            if (!screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &one)) return Failed(L"a display could not be drawn");
-            for (UINT y = 0; y < one.height; ++y)
-                memcpy(&shown.bgra[(((size_t)r.top + y) * shown.width + r.left) * 4], &one.bgra[(size_t)y * one.width * 4], (size_t)one.width * 4);
+        for (int moment = 0; moment < std::max(1, live ? moments : 0); ++moment) {
+            if (moment && !Play(&scenes, &screen, plan, 333)) return Failed(L"a scene was not drawn");
+            for (size_t i = 0; i < plan.displays.size(); ++i) {
+                const RECT &r = plan.displays[i].rect;
+                Picture one;
+                if (!screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &one)) return Failed(L"a display could not be drawn");
+                for (UINT y = 0; y < one.height; ++y)
+                    memcpy(&shown.bgra[(((size_t)r.top + y) * shown.width + r.left) * 4], &one.bgra[(size_t)y * one.width * 4], (size_t)one.width * 4);
+            }
+            std::wstring name = argv[2];
+            if (name.size() > 4) name.insert(name.size() - 4, L"-" + std::to_wstring(moment));
+            if (live && moments > 0 && !SavePicture(name, shown)) return Failed(name + L" cannot be written");
         }
         if (frames > 0) {
             offscreen::Screen without;
@@ -192,6 +209,9 @@ int wmain(int argc, wchar_t **argv) {
         const std::vector<app::Screen> screens = app::Wall(settings, monitors, shown.width, shown.height);
         const std::vector<app::Screen> *on = screens.empty() ? nullptr : &screens;
         Picture whole, under, over, diff;
+        // A scene with components between its layers is drawn in parts beside, and this once it has been.
+        pictures.Theme(t, shown.width, shown.height, app::Draw::Everything, &whole, nullptr, on, L"", nullptr, settings.theme);
+        pictures.Wait();
         if (!pictures.Theme(t, shown.width, shown.height, app::Draw::Everything, &whole, nullptr, on, L"", nullptr, settings.theme) ||
             !pictures.Theme(t, shown.width, shown.height, app::Draw::WallpaperOnly, &under, nullptr, on, L"", nullptr, settings.theme) ||
             !pictures.Theme(t, shown.width, shown.height, app::Draw::ComponentsOnly, &over, nullptr, on, L"", nullptr, settings.theme))
@@ -199,6 +219,7 @@ int wmain(int argc, wchar_t **argv) {
         if (!SavePicture(appOut, whole)) return Failed(appOut + L" cannot be written");
         Compare(L"the logon screen and the settings app's picture", shown, whole, &diff);
         if (!diffOut.empty() && !SavePicture(diffOut, diff)) return Failed(diffOut + L" cannot be written");
+        if (app::DivisionOf(library, settings.theme, t).any()) return 0;
         for (size_t i = 0; i < over.bgra.size(); i += 4)
             for (size_t c = 0; c < 3; ++c)
                 under.bgra[i + c] = (uint8_t)std::min(255, over.bgra[i + c] + (under.bgra[i + c] * (255 - over.bgra[i + 3]) + 127) / 255);

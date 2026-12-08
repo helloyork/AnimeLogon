@@ -266,7 +266,7 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
             if (comma == std::wstring_view::npos) comma = value.size();
             const std::wstring id(value.substr(at, comma - at));
             if (!theme::IsInstanceId(id) || std::find(ids.begin(), ids.end(), id) != ids.end() ||
-                ids.size() == theme::kMaxInstances + theme::kMaxLayers)
+                ids.size() == theme::kMaxInstances + theme::kMaxSceneLayers)
                 return false;
             ids.push_back(id);
             at = comma + 1;

@@ -43,10 +43,14 @@ enum class Source {
     Web,
 };
 
-// A piece of the wallpaper that covers the components under it (animelogon/layers.h).
+// A piece of the wallpaper that covers the components under it (animelogon/layers.h). Of a scene's own layers
+// these are the ones it is divided at: each stands for what is drawn from it up to the next.
 struct Layer {
-    std::wstring shape;  // its shape's file
+    // Its shape's file, empty for a scene's own layer. Of layers by themselves, what names them together.
+    std::wstring shape;
     size_t over = 0;     // how many of Display::components lie under it, from the first
+    std::wstring node;   // a scene's own layer: its id there
+    std::vector<std::wstring> own;  // layers by themselves: their files, from the bottom, laid over as one
 };
 
 struct Wallpaper {
@@ -88,6 +92,21 @@ struct Wallpaper {
     // video as they say.
     float crossfade = 0.0f;
     std::vector<Layer> layers;  // cut out of it, those that cover any component, from the bottom up
+    // A scene divided at its own layers: its still divided so (wallpaper.h SceneStillParts), which scenestills.h
+    // draws, and whether it is there.
+    std::vector<std::wstring> stillParts;
+    bool hasStillParts = false;
+
+    // Whether it is drawn in pieces, the components between them: a scene, or a picture whose layers are there
+    // by themselves.
+    bool Divided() const { return DividedScene() || OwnLayers(); }
+    bool DividedScene() const { return source == Source::Scene && !layers.empty() && !layers.front().node.empty(); }
+    bool OwnLayers() const { return source == Source::Image && !layers.empty() && !layers.front().own.empty(); }
+    std::vector<std::wstring> Pieces() const {
+        std::vector<std::wstring> ids;
+        if (DividedScene()) for (const Layer &l : layers) ids.push_back(l.node);
+        return ids;
+    }
 };
 
 // The blur's standard deviation in pixels on a display `displayHeight` tall (blur.h).

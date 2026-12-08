@@ -16,6 +16,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, a value can follow the sound that is playing, change over time, or be left to whoever uses the theme: press the mark before its name. What is left to them is shown under **The author's settings** on the theme's page.
 - In the Editor, hair, ribbons and clothes in a picture can be bent with bones. Select the layer, choose **Bones** over the stage and draw a line along a lock of hair: it sways at once, and the rest of the figure stays still. **Breeze**, **Wind** and **Gale** set how strongly, and the values below them can be changed one by one. The figure's torso can breathe, and its head sway. Joints can be moved, added and deleted, and **Weights** shows in colors how much of the picture goes with a bone, to be changed with a brush.
 - The lock screen preview shows a project in the Editor with everything that moves in it.
+- In the Editor, components can lie between the layers of a picture that moves. The list on the left has them all in one order: drag a spectrum under a figure, and the figure covers it as her hair sways; drag a clock under falling petals, and the petals pass in front of it. The theme you create keeps its layers, and whoever uses it can move components to another place among them.
 - Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library, the Editor and previews show them, also in front of components that move or are being dragged. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 - **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
@@ -40,6 +41,7 @@ Changes merged into the develop branch for the next release.
 - The programs are now always installed in `C:\Program Files\AnimeLogon`, about 60 MB, so that the lock screen is also there sooner when the PC starts for those who chose another drive. The drive chosen in the setup program, or with `--drive`, is the one for themes, wallpapers, components and what draws web wallpapers. Updating an installation on another drive moves its programs and leaves everything else on that drive.
 - For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
 - When a component can't be imported because it uses something this version of AnimeLogon doesn't have, the message says it may need a newer version. Before, it only said that the component's markup had an error.
+- On a theme's page, in the theme library and in the lock screen preview, a blurred wallpaper that is a web page, a plug-in or a scene moves more smoothly.
 
 ### Fixed
 

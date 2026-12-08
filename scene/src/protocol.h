@@ -1,9 +1,10 @@
 #pragma once
 #include <windows.h>
 #include <cstdint>
+#include "animelogon/scenepieces.h"
 namespace animelogon::scene::ipc {
 // The parent and scene.exe are installed together; a renderer refuses a command of another version.
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 // The words of the state data, in this order, as the command carries them.
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};
@@ -22,6 +23,8 @@ struct Command {
     // (0: chosen from the graphics card) and the particle density in percent. For the automatic
     // quality, the tier the import trial chose.
     uint32_t quality = 0, videoMemory = 0, particles = 100;
+    // The pieces the shared texture has room for beside the frame (scenepieces.h).
+    uint32_t room = 0;
     uint32_t calibrated = 0, startFps = 60;
     float startScale = 1;
     volatile LONG stop = 0, running = 0, sequence = 0;
@@ -35,12 +38,17 @@ struct Command {
     uint32_t month = 1, batteryState = 0, powerSource = 0, mediaState = 0;
     uint32_t fit = 0;  // how the stage lies on the display (settings.h Scaling), and the point of it fill keeps in view
     float focusX = .5f, focusY = .5f;
+    // The ids of the nodes the scene's pieces begin with, each ended by a line feed.
+    uint32_t piecesBytes = 0;
+    char pieces[kMaxPieces * 33]{};
     uint32_t valuesBytes = 0;
     char values[16384]{};
 };
 struct Status {
     volatile LONG state = 0, frames = 0;
     volatile LONG sequence = 0;
+    // The pieces of the frame in the shared texture, written while the frame is held.
+    PiecesDrawn pieces;
     HRESULT result = S_OK;
     uint32_t normalizedBytes = 0;
     float milliseconds = 0, scale = 1, fps = 60;

@@ -360,11 +360,12 @@ std::wstring Library::PluginOf(const std::wstring &id) const {
 }
 
 theme::Theme Library::Own(const std::wstring &id) const {
+    const uint64_t stamp = stores_.ThemeStamp(id);
     const auto it = owns_.find(id);
-    if (it != owns_.end()) return it->second;
+    if (it != owns_.end() && it->second.first == stamp) return it->second.second;
     theme::Theme t;
     if (id == kDefaultTheme || !stores_.Store().LoadTheme(id, &t, nullptr)) t = theme::Default();
-    owns_[id] = t;
+    owns_[id] = {stamp, t};
     return t;
 }
 
@@ -1226,6 +1227,7 @@ std::vector<Library::StackItem> Library::StackOf(const theme::Theme &edited) con
     const std::vector<std::wstring> ids = edited.Stack();
     std::vector<StackItem> items(ids.size());
     std::vector<bool> drawn(ids.size());
+    const bool pass = stores_.LayersPass(open_);
     for (size_t n = 0; n < ids.size(); ++n) {
         items[n].id = ids[n];
         items[n].layer = edited.FindLayer(ids[n]) != nullptr;
@@ -1233,6 +1235,7 @@ std::vector<Library::StackItem> Library::StackOf(const theme::Theme &edited) con
         skin::Skin skin;
         drawn[n] = items[n].layer || (i && i->visible && LoadSkin(i->ref, &skin));
         theme::MoveRange(edited, ids[n], &items[n].lowest, &items[n].highest);
+        if (pass) items[n].lowest = 0, items[n].highest = ids.size() - 1;
     }
     for (size_t n = 0; n < ids.size(); ++n) {
         size_t down = n, up = n;
@@ -2559,7 +2562,8 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Key(L"layers").BeginArray();
     for (const theme::Layer &l : edited.layers) {
         w.BeginObject().Member(L"id", l.id).Member(L"name", l.name);
-        w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png").EndObject();
+        if (!l.OfScene()) w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png");
+        w.EndObject();
     }
     w.EndArray();
     const std::vector<StackItem> stack = StackOf(edited);

@@ -30,7 +30,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular, Pause16Regular, Play16Regular } from '@fluentui/react-icons';
-import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
   dropLive,
@@ -45,6 +45,7 @@ import {
   requestLift,
   sceneBounds,
   setValues,
+  stageFrame,
   subscribeLifts,
   subscribePreview,
   askPreview,
@@ -326,6 +327,7 @@ export function Canvas() {
   const well = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const characters = useRef<HTMLCanvasElement>(null);
+  const pieces = usePieceSlots();
   const sketch = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<Room>({ width: 0, height: 0, cx: 0, cy: 0, wellW: 0, wellH: 0 });
   const roomRef = useRef(room);
@@ -1086,8 +1088,12 @@ export function Canvas() {
   // The panels drawn from frames, from the bottom up, all of them over the picture of the others. The lifted
   // component is where its own are, or under them all; those of the picture that are over it stay over it,
   // unless it is over the picture itself.
-  const framed = lockShown && pv.url && !s.lock ? pv.moving : [];
-  const ownFrames = moving ? framed.findIndex(p => p.startsWith(moving.inst + '.')) : -1;
+  // Where the wallpaper is in pieces, each of its levels has its own: a picture, those drawn from frames, and
+  // the lifted component if it is there, under the piece that comes next (media.tsx ScenePiece).
+  const levelOf = (inst: string) => Math.min(pv.shownPieces, pv.shownLevels[inst] ?? 0);
+  const framedAt = (level: number) => (lockShown && pv.url && !s.lock ? pv.moving.filter(p => levelOf(p.slice(0, p.lastIndexOf('.'))) === level) : []);
+  const liftedLevel = moving ? levelOf(moving.inst) : 0;
+  const ownFrames = moving ? framedAt(liftedLevel).findIndex(p => p.startsWith(moving.inst + '.')) : -1;
   const liftedOver = ownFrames >= 0, liftedAt = Math.max(0, ownFrames);
   const aboveLifted = lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />;
   const frames = (p: string) => (
@@ -1100,8 +1106,64 @@ export function Canvas() {
   // A plugin's program draws its frames as a scene's renderer does (its settings come as a scene's), and
   // so does a web wallpaper's page in web.exe.
   const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin' || wallpaper.kind === 'web') && wallpaper.scene || pv.animated && { static: false };
+  // A picture in pieces comes as a frame that does not move, under the picture without them until it is there.
+  const divided = !scene && pv.pieces + pv.shownPieces > 0 && { static: true };
+  const frame = scene || divided;
+  useEffect(() => () => stageFrame(false), [t.id, !!frame]);
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
   const m = screenOf(t.id);
+  // The components with `level` of the wallpaper's pieces under them.
+  const componentsAt = (level: number) => {
+    const framed = framedAt(level), here = liftedLevel === level ? lifted : null;
+    return (
+      <>
+        {/* The components' glass, over the wallpaper playing here, where the picture is the
+            components alone and so has nothing under its glass (glass.tsx); the one lifted
+            carries its own with it, below. */}
+        {lockShown && pv.url && pv.shownLayer && (
+          <GlassLayer glass={pv.shownGlass.glass.filter(g => levelOf(g.instance) === level && (!lifted || g.instance !== moving?.inst))}
+            width={pv.shownGlass.width} height={pv.shownGlass.height} covers={pv.covers} />
+        )}
+        {lockShown && pv.urls[level] && <Picture url={pv.urls[level]} hidden={!!here} />}
+        {here && <img className="layer" src={here.base} alt="" draggable={false} />}
+        {/* A component pointed at in the list of those to add, faded, where it would go. */}
+        {level === pv.shownPieces && lockShown && s.adding && s.addHover && pv.width > 0 && (
+          <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
+        )}
+        {(framed.length > 0 || here) && (
+          // The panels that move -- with the sound, or on their own -- and those that blend with a
+          // wallpaper playing here, left out of the picture and drawn from frames over it, not while
+          // the lock-screen preview covers the page; and the component being dragged with a lift, at
+          // the place among them where it lies once drawn again. Its own frames are hidden meanwhile
+          // rather than taken away, so that they are there again, with one of where it went, in the
+          // frame the lift goes.
+          <div className="live-panels" aria-hidden="true">
+            {here && liftedOver && aboveLifted}
+            {[
+              ...framed.slice(0, here ? liftedAt : 0).map(frames),
+              here && moving && sprite && (
+                <Fragment key="lifted">
+                  {/* Under the layers over it, which stay where they are (covers.tsx). */}
+                  {rest && <Covered by={here.cover} blend={blend}><img className="sprite" src={here.only} style={{ ...rest, mixBlendMode: blend }} alt="" draggable={false} /></Covered>}
+                  {/* Its glass, moved with it: drawn alone over nothing, its picture has nothing under
+                      its glass. Not cut at its display's edges as the picture is: a clip-path round it
+                      would leave the glass nothing to see. */}
+                  {startGlass.current.map((of, k) => (
+                    <GlassLayer key={k} glass={of.glass.filter(g => g.instance === moving.inst)} width={of.width} height={of.height}
+                      style={{ transform: sprite!.transform, transformOrigin: sprite!.transformOrigin }}
+                      covers={here.cover ? { [moving.inst]: here.cover } : undefined} back={back(of.width)} />
+                  ))}
+                  <Covered by={here.cover} blend={blend}><div className="cut" style={{ ...cut, mixBlendMode: blend }}><img className="sprite" src={here.only} style={sprite} alt="" draggable={false} /></div></Covered>
+                  {!liftedOver && aboveLifted}
+                </Fragment>
+              ),
+              ...framed.slice(here ? liftedAt : 0).map(frames),
+            ]}
+          </div>
+        )}
+      </>
+    );
+  };
   return (
     <div className="stage-area">
       {pages.length > 1 && (
@@ -1152,61 +1214,23 @@ export function Canvas() {
                   instead of drawing unseen beside it. Back on this page, it starts again. On the
                   sign-in page the same program shows the sign-in screen: what it draws over Windows'
                   own, placed where it is in the frame. */}
-              {scene && pv.width > 0 && (
+              {frame && pv.width > 0 && (
                 <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
-                  <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !scene.static} front={characters}
+                  <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !frame.static} front={characters} slots={pieces}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} stopped={stopped} still={!signIn}
                     query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') : undefined}
-                    onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
+                    onFrame={asked => { stageFrame(true); setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock'); }}
                     onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
-              {/* The components' glass, over the wallpaper playing here, where the picture is the
-                  components alone and so has nothing under its glass (glass.tsx); the one lifted
-                  carries its own with it, below. */}
-              {lockShown && pv.url && pv.shownLayer && (
-                <GlassLayer glass={pv.shownGlass.glass.filter(g => !lifted || g.instance !== moving?.inst)}
-                  width={pv.shownGlass.width} height={pv.shownGlass.height} covers={pv.covers} />
-              )}
-              {lockShown && pv.url && <Picture url={pv.url} hidden={!!lifted} />}
-              {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
-              {/* A component pointed at in the list of those to add, faded, where it would go. */}
-              {lockShown && s.adding && s.addHover && pv.width > 0 && (
-                <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
-              )}
-              {(framed.length > 0 || lifted) && (
-                // The panels that move -- with the sound, or on their own -- and those that blend with a
-                // wallpaper playing here, left out of the picture and drawn from frames over it, not while
-                // the lock-screen preview covers the page; and the component being dragged with a lift, at
-                // the place among them where it lies once drawn again. Its own frames are hidden meanwhile
-                // rather than taken away, so that they are there again, with one of where it went, in the
-                // frame the lift goes.
-                <div className="live-panels" aria-hidden="true">
-                  {liftedOver && aboveLifted}
-                  {[
-                    ...framed.slice(0, liftedAt).map(frames),
-                    lifted && moving && sprite && (
-                      <Fragment key="lifted">
-                        {/* Under the layers over it, which stay where they are (covers.tsx). */}
-                        {rest && <Covered by={lifted.cover} blend={blend}><img className="sprite" src={lifted.only} style={{ ...rest, mixBlendMode: blend }} alt="" draggable={false} /></Covered>}
-                        {/* Its glass, moved with it: drawn alone over nothing, its picture has nothing under
-                            its glass. Not cut at its display's edges as the picture is: a clip-path round it
-                            would leave the glass nothing to see. */}
-                        {startGlass.current.map((of, k) => (
-                          <GlassLayer key={k} glass={of.glass.filter(g => g.instance === moving.inst)} width={of.width} height={of.height}
-                            style={{ transform: sprite!.transform, transformOrigin: sprite!.transformOrigin }}
-                            covers={lifted.cover ? { [moving.inst]: lifted.cover } : undefined} back={back(of.width)} />
-                        ))}
-                        <Covered by={lifted.cover} blend={blend}><div className="cut" style={{ ...cut, mixBlendMode: blend }}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div></Covered>
-                        {!liftedOver && aboveLifted}
-                      </Fragment>
-                    ),
-                    ...framed.slice(liftedAt).map(frames),
-                  ]}
-                </div>
-              )}
+              {Array.from({ length: frame ? MOST_PIECES + 1 : 1 }, (_, level) => (
+                <Fragment key={level}>
+                  {level <= pv.shownPieces && componentsAt(level)}
+                  {level < MOST_PIECES && frame && <ScenePiece slots={pieces} n={level} />}
+                </Fragment>
+              ))}
               {/* A plugin's characters, over the components, when its high character drawing is on
                   (SceneFrames shows and places it with each frame). */}
               {scene && wallpaper.kind === 'plugin' && <canvas ref={characters} className="characters" />}

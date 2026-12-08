@@ -23,6 +23,7 @@
 #include "picture.h"
 #include "video_ps.h"
 #include "video_throughshape.h"
+#include "video_under.h"
 #include "video_vs.h"
 #include "video_withshape.h"
 
@@ -56,7 +57,12 @@ struct LayerParams {
 
 // The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
 // t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape.
-constexpr UINT kViews = 6, kViewsWithShape = 7;
+// What Under takes off a picture.
+struct OwnParams {
+    float placed[animelogon::layers::kMaxDivisions][4]{};
+    float count = 0, pad[3]{};
+};
+constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions;
 
 bool IsLost(HRESULT hr) {
     return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG;
@@ -180,6 +186,8 @@ bool Presenter::CreateShaders() {
     blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
     blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     if (FAILED(device_->CreateBlendState(&blend, &over_))) return false;
+    blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    if (FAILED(device_->CreateBlendState(&blend, &gather_))) return false;
     // Without the blur the logon screen still works: a theme that asks for it is drawn sharp.
     blur_ = std::make_unique<GpuBlur>();
     if (!blur_->Create(device_.Get())) {
@@ -190,7 +198,7 @@ bool Presenter::CreateShaders() {
 }
 
 bool Presenter::TakesShapes() {
-    if (throughShape_ && withShape_ && layerConstants_) return true;
+    if (throughShape_ && withShape_ && layerConstants_ && under_ && ownConstants_) return true;
     if (shapesFailed_ || !device_) return false;
     D3D11_BUFFER_DESC b{};
     b.ByteWidth = sizeof(LayerParams);
@@ -199,6 +207,9 @@ bool Presenter::TakesShapes() {
     shapesFailed_ = FAILED(device_->CreatePixelShader(g_throughshape, sizeof(g_throughshape), nullptr, &throughShape_)) ||
                     FAILED(device_->CreatePixelShader(g_withshape, sizeof(g_withshape), nullptr, &withShape_)) ||
                     FAILED(device_->CreateBuffer(&b, nullptr, &layerConstants_)) || (blur_ && !blur_->TakesShapes());
+    b.ByteWidth = sizeof(OwnParams);
+    shapesFailed_ = shapesFailed_ || FAILED(device_->CreatePixelShader(g_under, sizeof(g_under), nullptr, &under_)) ||
+                    FAILED(device_->CreateBuffer(&b, nullptr, &ownConstants_));
     if (shapesFailed_) ALOG(L"present: the wallpaper's layers cannot be drawn on this device -- the components are drawn without them");
     return !shapesFailed_;
 }
@@ -246,12 +257,12 @@ bool Presenter::LoadStill(const std::wstring &path) {
 }
 
 void Presenter::RequestImage(const std::wstring &id, const std::wstring &path, float gain, float offset) {
-    Read(id, path, gain, offset, false);
+    Read(id, path, gain, offset, nullptr);
 }
 
-void Presenter::RequestShape(const std::wstring &path) { Read(path, path, 1.0f, 0.0f, true); }
+void Presenter::RequestShape(const plan::Layer &layer) { Read(layer.shape, layer.own.empty() ? layer.shape : layer.own.front(), 1.0f, 0.0f, &layer); }
 
-void Presenter::Read(const std::wstring &id, const std::wstring &path, float gain, float offset, bool shape) {
+void Presenter::Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
     const uint64_t bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
@@ -276,13 +287,39 @@ void Presenter::Read(const std::wstring &id, const std::wstring &path, float gai
     auto job = std::make_shared<ImageJob>();
     const ComPtr<ID3D11Device> device = device_;
     try {
-        std::thread([job, device, path, gain, offset, shape] {
+        std::thread([job, device, path, gain, offset, shape = layer != nullptr, own = layer ? layer->own : std::vector<std::wstring>()] {
             picture::Image image;
             std::wstring why;
             Texture texture;
-            if (shape) {
+            if (!own.empty()) {
+                std::vector<animelogon::files::Shape> files(own.size());
                 animelogon::files::Shape s;
-                if (animelogon::files::ReadShape(path, &s, &why)) {
+                bool read = true;
+                for (size_t i = 0; i < own.size() && read; ++i) read = animelogon::files::ReadShape(own[i], &files[i], &why);
+                if (read && !animelogon::layers::Join(files, &s)) why = L"its layers are not of one size", read = false;
+                if (read) {
+                    // With a pixel of nothing around it, for what is blended in between pixels; not past the
+                    // edge of the picture, which goes on as it ends there.
+                    const RECT part{std::max(0, s.left - 1), std::max(0, s.top - 1), std::min(s.width, s.left + s.areaWidth + 1),
+                                    std::min(s.height, s.top + s.areaHeight + 1)};
+                    const int w = part.right - part.left, h = part.bottom - part.top;
+                    std::vector<uint8_t> pixels((size_t)w * h * 4);
+                    for (int y = 0; y < s.areaHeight; ++y)
+                        memcpy(&pixels[((size_t)(s.top - part.top + y) * w + (s.left - part.left)) * 4], &s.pixels[(size_t)y * s.areaWidth * 4], (size_t)s.areaWidth * 4);
+                    const HRESULT hr = MakeView(device.Get(), pixels.data(), w, h, &texture.view);
+                    texture.width = s.width;
+                    texture.height = s.height;
+                    texture.part = part;
+                    if (FAILED(hr)) {
+                        texture.view.Reset();
+                        why = animelogon::Format(L"its %dx%d texture could not be made (0x%08X)", w, h, hr);
+                    }
+                }
+            } else if (shape) {
+                animelogon::files::Shape s;
+                if (animelogon::files::ReadShape(path, &s, &why) && s.own) {
+                    why = L"it is no shape";
+                } else if (!s.pixels.empty()) {
                     const HRESULT hr = MakeView(device.Get(), s.pixels.data(), s.width, s.height, &texture.view, DXGI_FORMAT_R8_UNORM);
                     texture.width = s.width;
                     texture.height = s.height;
@@ -339,6 +376,16 @@ void Presenter::KeepImages(const std::set<std::wstring> &ids) {
     for (auto it = images_.begin(); it != images_.end();) it = ids.count(it->first) ? std::next(it) : images_.erase(it);
 }
 
+bool Presenter::HasOwnLayers(const plan::Wallpaper &w) {
+    return w.OwnLayers() && w.layers.size() <= animelogon::layers::kMaxDivisions && TakesShapes() &&
+           std::all_of(w.layers.begin(), w.layers.end(), [&](const plan::Layer &l) { return ImageStatus(l.shape) == ImageState::Ready; });
+}
+
+bool Presenter::HasStillParts(const plan::Wallpaper &w) {
+    if (!w.hasStillParts || w.stillParts.size() != w.layers.size() + 1) return false;
+    return std::all_of(w.stillParts.begin(), w.stillParts.end(), [&](const std::wstring &part) { return ImageStatus(part) == ImageState::Ready; });
+}
+
 const Presenter::Texture *Presenter::Gradient(int rows) {
     const picture::Image column = picture::GradientColumn(rows);
     const auto it = gradients_.find(column.height);
@@ -356,7 +403,7 @@ const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, anim
     case plan::Source::Plugin:
     case plan::Source::Web:
     case plan::Source::Image: {
-        const auto it = images_.find(target.wallpaper.path);
+        const auto it = images_.find(HasStillParts(target.wallpaper) ? target.wallpaper.stillParts.front() : target.wallpaper.path);
         if (it == images_.end() || !it->second.texture.view) return nullptr;
         *fit = target.wallpaper.fit;
         return &it->second.texture;
@@ -409,6 +456,8 @@ void Presenter::ReleaseDevice() {
     throughShape_.Reset();
     withShape_.Reset();
     layerConstants_.Reset();
+    under_.Reset();
+    ownConstants_.Reset();
     shapesFailed_ = false;
     for (Stack &s : stacks_) s.settled = false;
     images_.clear();
@@ -571,6 +620,16 @@ void Presenter::Settle(size_t i) {
     if (s.settled) return;
     const std::vector<size_t> &instances = componentsPerTarget_[i];
     const std::vector<plan::Layer> &layers = targets_[i].wallpaper.layers;
+    if (targets_[i].wallpaper.Divided()) {
+        s.steps.assign(layers.size() + 1, {});
+        for (size_t k = 0; k < instances.size(); ++k) {
+            size_t step = 0;
+            while (step < layers.size() && s.places[k] >= layers[step].over) ++step;
+            s.steps[step].instances.push_back(instances[k]);
+        }
+        s.settled = true;
+        return;
+    }
     std::vector<size_t> over;
     std::vector<bool> there(layers.size(), false);
     s.settled = true;
@@ -746,8 +805,8 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     // The theme's brightness darkens its wallpaper further. Not the still: the sign-in
     // background it is was baked with that brightness already (bake.h).
     p.dim = pic.kind == Picture::Kind::Still ? dim : 1.0f - (1.0f - dim) * t.wallpaper.brightness;
-    ID3D11ShaderResourceView *views[kViewsWithShape] = {};
-    bool placed = false;
+    ID3D11ShaderResourceView *views[kViewsWithOwn] = {};
+    bool placed = false, divided = false;
     layout::Mapping m;
     switch (pic.kind) {
     case Picture::Kind::Video:
@@ -774,6 +833,7 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
         animelogon::Scaling fit = animelogon::Scaling::Fill;
         if (const Texture *texture = WallpaperTexture(t, &fit)) {
             m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit, t.wallpaper.focus);
+            divided = t.wallpaper.DividedScene() || HasOwnLayers(t.wallpaper);
             p.source = 2.0f;
             views[2] = texture->view.Get();
             if (pic.kind == Picture::Kind::Scene && pic.scene && pic.sceneMix > 0) {
@@ -826,7 +886,7 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     if (components) Settle(i);
     static const std::vector<Step> kNothing;
     const std::vector<Step> &steps = components ? stacks_[i].steps : kNothing;
-    const bool layers = placed && steps.size() > 1;
+    const bool layers = placed && steps.size() > 1 && !t.wallpaper.Divided();
     // Where the layers' shapes lie: as the wallpaper does. The still is the display's own picture, which
     // shows the wallpaper as it lies there.
     layout::Mapping over = m;
@@ -859,26 +919,129 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     }
     // Draws `params` over the whole of `to`, which reaches `past` the window, with `shader`, everything it
     // needs set: the blur and the components leave the device as they used it.
+    // `only`: no more than this part of it.
     auto draw = [&](const Params &params, ID3D11PixelShader *shader, ID3D11ShaderResourceView *const *resources, UINT count,
-                    ID3D11RenderTargetView *to, const animelogon::blur::Margins &past) {
+                    ID3D11RenderTargetView *to, const animelogon::blur::Margins &past, const RECT *only = nullptr) {
         context_->UpdateSubresource(constants_.Get(), 0, nullptr, &params, 0, 0);
         D3D11_VIEWPORT vp{0.0f, 0.0f, (float)(width + past.left + past.right), (float)(height + past.top + past.bottom), 0.0f, 1.0f};
+        if (only) vp = {(float)only->left, (float)only->top, (float)(only->right - only->left), (float)(only->bottom - only->top), 0.0f, 1.0f};
         context_->RSSetViewports(1, &vp);
         context_->OMSetRenderTargets(1, &to, nullptr);
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->IASetInputLayout(nullptr);
         context_->VSSetShader(vs_.Get(), nullptr, 0);
         context_->PSSetShader(shader, nullptr, 0);
-        ID3D11Buffer *cb[] = {constants_.Get(), layerConstants_.Get()};
-        context_->PSSetConstantBuffers(0, count > kViews ? 2 : 1, cb);
+        ID3D11Buffer *cb[] = {constants_.Get(), layerConstants_.Get(), ownConstants_.Get()};
+        context_->PSSetConstantBuffers(0, count > kViewsWithShape ? 3 : count > kViews ? 2 : 1, cb);
         ID3D11SamplerState *samplers[] = {sampler_.Get()};
         context_->PSSetSamplers(0, 1, samplers);
         context_->PSSetShaderResources(0, count, resources);
         context_->Draw(3, 0);
-        ID3D11ShaderResourceView *unset[kViewsWithShape] = {};
+        ID3D11ShaderResourceView *unset[kViewsWithOwn] = {};
         context_->PSSetShaderResources(0, count, unset);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
     };
+    if (divided) {
+        // A scene in pieces, the components between them: what is under the lowest, then each step's components
+        // and the piece over them, all of the still, of the live scene, or of one fading in over the other. Or a
+        // picture likewise, whose pieces are there by themselves and what is under them is got back from it.
+        const std::vector<plan::Layer> &at = t.wallpaper.layers;
+        const bool own = t.wallpaper.OwnLayers(), parts = own || HasStillParts(t.wallpaper), live = views[3] && pic.pieces.size() == at.size();
+        if (!live) p.mix = 0.0f;
+        const float mix = p.mix;
+        // From the UV of a picture to that of the part of layer `k` that is held.
+        struct Placed {
+            float scale[2], offset[2];
+        };
+        const auto placedIn = [&](size_t k) {
+            const Texture &held = images_[at[k].shape].texture;
+            const float w = (float)(held.part.right - held.part.left), h = (float)(held.part.bottom - held.part.top);
+            return Placed{{held.width / w, held.height / h}, {-held.part.left / w, -held.part.top / h}};
+        };
+        const auto piece = [&](size_t k, float shown, ID3D11BlendState *blend, ID3D11RenderTargetView *to) {
+            Params q = p;
+            q.source = 4.0f;
+            q.mix = shown;
+            ID3D11ShaderResourceView *of[kViews] = {};
+            if (parts) of[2] = images_[own ? at[k].shape : t.wallpaper.stillParts[k + 1]].texture.view.Get();
+            if (live) of[3] = pic.pieces[k].view;
+            RECT only{0, 0, (LONG)(width + margins.left + margins.right), (LONG)(height + margins.top + margins.bottom)};
+            // Where it reaches on this window, with a pixel more for what is blended in between pixels. To be
+            // blurred it is drawn everywhere, for its cover to take the place of the piece's before it.
+            if ((own || shown >= 1.0f) && blend != gather_.Get()) {
+                const Texture *held = own ? &images_[at[k].shape].texture : nullptr;
+                const RECT &r = own ? held->part : pic.pieces[k].reach;
+                const float *scale = own ? q.scale : q.liveScale, *offset = own ? q.offset : q.liveOffset;
+                const int w = own ? held->width : pic.sceneW, h = own ? held->height : pic.sceneH;
+                const auto on = [](LONG v, int pixels, float by, float from) { return ((double)v / pixels - from) / by; };
+                only.left = std::max(only.left, (LONG)std::floor(on(r.left, w, scale[0], offset[0])) - 1);
+                only.right = std::min(only.right, (LONG)std::ceil(on(r.right, w, scale[0], offset[0])) + 1);
+                only.top = std::max(only.top, (LONG)std::floor(on(r.top, h, scale[1], offset[1])) - 1);
+                only.bottom = std::min(only.bottom, (LONG)std::ceil(on(r.bottom, h, scale[1], offset[1])) + 1);
+                if (r.right <= r.left || only.right <= only.left || only.bottom <= only.top) return;
+            }
+            if (own) {
+                const Placed on = placedIn(k);
+                for (int c = 0; c < 2; ++c) q.offset[c] = q.offset[c] * on.scale[c] + on.offset[c], q.scale[c] *= on.scale[c];
+            }
+            context_->OMSetBlendState(blend, nullptr, 0xffffffff);
+            draw(q, ps_.Get(), of, kViews, to, margins, &only);
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        };
+        ComPtr<IDXGISurface> surface;
+        if (components && FAILED(back->QueryInterface(IID_PPV_ARGS(&surface)))) componentsFailed_ = true;
+        const auto lay = [&](const Step &step, float shown) {
+            if (componentsFailed_ || step.instances.empty() || shown <= 0.0f) return;
+            if (components_->Draw(surface.Get(), width, height, i, step.instances, componentOpacity_ * shown)) return;
+            ALOG(L"present: the components could not be drawn -- continuing without them");
+            componentsFailed_ = true;
+        };
+        // Drawn whole where nothing is to lie between the pieces: the components are elsewhere, or they wait for
+        // the live scene because the still is there only whole, and that then fades out over the live one.
+        const bool whole = !parts && mix < 1.0f, between = components && !whole && (!blurred || blur_->TakesPieces());
+        const float under = parts ? 1.0f : pic.covered;
+        Params base = p;
+        if (whole && mix > 0.0f) base.mix = 1.0f;
+        if (own && between) {
+            OwnParams from;
+            from.count = (float)at.size();
+            for (size_t k = 0; k < at.size(); ++k) {
+                const Placed on = placedIn(k);
+                from.placed[k][0] = on.scale[0], from.placed[k][1] = on.scale[1];
+                from.placed[k][2] = on.offset[0], from.placed[k][3] = on.offset[1];
+                views[kViewsWithShape + k] = images_[at[k].shape].texture.view.Get();
+            }
+            context_->UpdateSubresource(ownConstants_.Get(), 0, nullptr, &from, 0, 0);
+        }
+        draw(base, own && between ? under_.Get() : ps_.Get(), views, own && between ? kViewsWithOwn : kViews, drawTo, margins);
+        if (!between && !own) {
+            if (!whole || mix > 0.0f)
+                for (size_t k = 0; k < at.size(); ++k) piece(k, whole ? 1.0f : mix, over_.Get(), drawTo);
+            if (whole && mix > 0.0f) {
+                Params out = p;
+                out.source = 5.0f;
+                out.mix = 1.0f - mix;
+                context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+                draw(out, ps_.Get(), views, kViews, drawTo, margins);
+                context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+            }
+        }
+        if (blurred) blur_->End(context_.Get(), rtv.Get());
+        for (size_t k = 0; k < steps.size(); ++k) {
+            lay(steps[k], k < at.size() ? under : 1.0f);
+            if (!between || k >= at.size()) continue;
+            if (blurred) {
+                piece(k, mix, gather_.Get(), blur_->Piece());
+                if (!blur_->EndPiece(context_.Get())) continue;
+                context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+                blur_->DrawPiece(context_.Get(), rtv.Get());
+                context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+            } else {
+                piece(k, mix, over_.Get(), drawTo);
+            }
+        }
+        return true;
+    }
     // The wallpaper, the lowest layer's shape beside it when both are to be blurred.
     if (blurred && layers) {
         setShape(steps.front(), margins);

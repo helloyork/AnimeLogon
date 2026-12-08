@@ -391,6 +391,49 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
   place(canvas, null);
 }
 
+// Where a scene is divided at its layers, or a picture at layers of its own, for components to lie between them
+// (app/src/parts.h), each frame comes as the lowest part and the pieces over it. The page lays its components in
+// between, so that each piece covers those under it as it moves:
+//   SceneFrames, the components under every piece, ScenePiece 0, those over it, ScenePiece 1, ...
+// A piece is two pictures: what covers, and the light it gives beyond that, which is added to what is under it. Both
+// are canvases over the whole frame (paintCharacters). Nothing between them and the element that holds the frame may
+// make a stacking context (blend.ts).
+// As many as the native side ever gives are always there: a frame can have another number of them than the page has
+// heard of, and shows whole then too.
+export const MOST_PIECES = 4;
+type PieceCanvases = { over: HTMLCanvasElement | null; light: HTMLCanvasElement | null };
+export type PieceSlots = RefObject<PieceCanvases[]>;
+type FramePiece = { x: number; y: number; width: number; height: number; offset: number; light: number };
+export const usePieceSlots = (): PieceSlots => useRef(Array.from({ length: MOST_PIECES }, () => ({ over: null, light: null })));
+
+export function ScenePiece({ slots, n }: { slots: PieceSlots; n: number }) {
+  return (
+    <>
+      <canvas ref={el => { slots.current[n].over = el; }} data-piece={n} aria-hidden="true" style={{ ...fill, display: 'none' }} />
+      <canvas ref={el => { slots.current[n].light = el; }} data-light={n} aria-hidden="true" style={{ ...fill, display: 'none', mixBlendMode: 'plus-lighter' }} />
+    </>
+  );
+}
+
+// The pieces of a frame `width` x `height` at their places, and none in the slots it has no piece for.
+function paintPieces(slots: PieceCanvases[], memory: ArrayBuffer | null, width: number, height: number, pieces: FramePiece[]) {
+  slots.forEach((slot, n) => {
+    const p = pieces[n], shown = !!memory && !!p && p.width > 0 && p.height > 0;
+    const put = (canvas: HTMLCanvasElement | null, offset: number) => {
+      if (!canvas) return;
+      canvas.style.display = shown && offset >= 0 ? 'block' : 'none';
+      if (!shown || offset < 0) return;
+      const sized = canvas.width === width && canvas.height === height;
+      if (!sized) Object.assign(canvas, { width, height });
+      const g = canvas.getContext('2d');
+      if (sized) g?.clearRect(0, 0, width, height);
+      g?.putImageData(new ImageData(new Uint8ClampedArray(memory!, offset, p.width * p.height * 4), p.width, p.height), p.x, p.y);
+    };
+    put(slot.over, p?.offset ?? -1);
+    put(slot.light, p?.light ?? -1);
+  });
+}
+
 // Those that show one picture of the open project's scene, to be asked for again after each edit.
 const edited = new Set<() => void>();
 listen(m => {
@@ -416,10 +459,13 @@ listen(m => {
 // are in it: `onLayers` hears of them as the frame is put on the canvas. Such frames follow one another
 // faster (X-Scene-Step), so that an edit is seen at once; where one is shown, it is fetched again after an
 // edit.
+// `slots` are where a frame's pieces go, painted together with what is under them: the components are between
+// them (ScenePiece). A picture that is divided comes this way too, as one frame, and is not sent again while it is
+// the same.
 // `stopped` stops its time, at which edits are still shown as they are made.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, stopped, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, slots, lock, audio, query, paused, stopped, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -431,6 +477,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   onRegions?: (regions: number[][]) => void;
   style?: CSSProperties;
   front?: RefObject<HTMLCanvasElement | null>;
+  slots?: PieceSlots;
   lock?: boolean;
   audio?: boolean;
   query?: () => string;
@@ -441,8 +488,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front });
-  callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front };
+  const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front, slots });
+  callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front, slots };
   // How long it has been stopped, and since when it is.
   const stop = useRef({ since: 0, past: 0 });
   if (!!stopped !== !!stop.current.since) {
@@ -467,7 +514,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   }, []);
 
   useEffect(() => {
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, usual = 33, missed = 0;
+    // `fresh`: the first is sent whatever a page before this one was given.
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, fresh = true, usual = 33, missed = 0;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -490,7 +538,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '';
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
+        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${fresh ? '&fresh=1' : ''}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
           // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
@@ -499,8 +547,15 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           return;
         }
         if (response.ok && response.headers.get('X-Scene-Shared')) {
-          const at: { token: number; width: number; height: number; box: number[] | null;
+          const at: { same?: boolean; token: number; width: number; height: number; box: number[] | null; pieces?: FramePiece[];
             front: { offset: number; width: number; height: number; box: number[] } | null } = await response.json();
+          if (!active || ticket !== serial) return;
+          if (at.same) {
+            attempts = 0;
+            callbacks.current.onFrame?.(more);
+            if (moving) timer = window.setTimeout(next, 250);
+            return;
+          }
           const memory = await sharedMemory(at.token);
           if (!active || ticket !== serial) return;
           if (!memory) throw new Error('no shared memory');
@@ -515,6 +570,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             else canvas.current.width = canvas.current.height = 1;
             if (at.box || canvas.current.style.left) place(canvas.current, at.box);
           }
+          paintPieces(callbacks.current.slots?.current ?? [], memory, at.width, at.height, at.pieces ?? []);
+          fresh = false;
           const f = at.front;
           characters(f && f.width > 0 && f.height > 0 && at.width > 0 && at.height > 0 ? c => paintCharacters(c, at.width, at.height, f.box,
             (g, x, y) => g.putImageData(new ImageData(new Uint8ClampedArray(memory, f.offset, f.width * f.height * 4), f.width, f.height), x, y)) : null);
@@ -525,25 +582,25 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           if (!active || ticket !== serial) return;
           const said = response.headers.get('X-Scene-Front')?.split(' ');
           const cut = said ? Number(said[0]) : blob.size;
-          const fresh = URL.createObjectURL(blob.slice(0, cut, 'image/bmp'));
+          const url = URL.createObjectURL(blob.slice(0, cut, 'image/bmp'));
           // Both decoded before either shows, so that the characters over the components are those
           // of the frame under them.
           const frame = new Image();
           const [, people] = await Promise.all([
-            (() => { frame.src = fresh; return frame.decode().catch(() => {}); })(),
+            (() => { frame.src = url; return frame.decode().catch(() => {}); })(),
             said ? createImageBitmap(blob.slice(cut, blob.size, 'image/bmp')).catch(() => null) : Promise.resolve(null),
           ]);
           if (!active || ticket !== serial) {
-            URL.revokeObjectURL(fresh);
+            URL.revokeObjectURL(url);
             people?.close();
             return;
           }
           const old = urls;
-          urls = [fresh];
+          urls = [url];
           const box = response.headers.get('X-Scene-Box');
           if (img.current) {
             if (box || img.current.style.left) place(img.current, box);
-            img.current.src = fresh;
+            img.current.src = url;
             img.current.decode().then(() => callbacks.current.onFrame?.(more), () => {});
           }
           characters(people && said ? c => {
@@ -557,6 +614,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             place(c, said[1]);
           } : null);
           people?.close();
+          paintPieces(callbacks.current.slots?.current ?? [], null, 0, 0, []);
           show(false);
           old.forEach(u => URL.revokeObjectURL(u));
         } else if (++attempts > 100) return;
@@ -596,6 +654,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       characters(null);
       urls.forEach(u => URL.revokeObjectURL(u));
       const resized = !leaving.current && latest.current === drawn;
+      // Of another size, they stay with the frame under them until the next.
+      if (!resized) paintPieces(callbacks.current.slots?.current ?? [], null, 0, 0, []);
       if (!resized && read.current) {
         readShared(read.current, -1);
         read.current = 0;
