@@ -98,10 +98,10 @@ scenedrag::Canvas Host::StageCanvas() const {
 
 std::array<double, 4> Host::SceneSound(SceneEntry *entry, double time, bool sample) {
     const spectrum::Frame &heard = live_.Heard();
-    if (heard.sound || !sample) {
-        entry->sound.Follow(heard);
-        return entry->sound.Levels();
-    }
+    entry->sound.Follow(heard);
+    const std::array<double, 4> levels = entry->sound.Levels();
+    // What is too faint to be seen to move anything is as good as silence to someone trying a value.
+    if (!sample || *std::max_element(levels.begin(), levels.end()) > 0.1) return levels;
     // Two beats a second, the bass on each and the treble twice as often, as loud as the sound the previews of
     // spectra show (spectrum::Sample).
     static const std::array<double, 4> loud = [] {
