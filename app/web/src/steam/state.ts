@@ -77,7 +77,12 @@ export type Days = 1 | 7 | 30 | 90 | 365 | 0;
 // How the results are laid out: each preview in its own proportions, or all of them square.
 export type Layout = 'wall' | 'squares';
 
+// One account's items rather than everyone's, which Steam neither searches nor puts in another order:
+// the person's favourites, or what an author published.
+export type Scope = { list: 'favorites' } | { list: 'author'; owner: string; name: string };
+
 export interface Filters {
+  scope: Scope | null;
   text: string;
   kind: Kind;
   sort: Sort;
@@ -93,7 +98,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  text: '', kind: 'theme', sort: 'trend', days: 7, category: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, ratings: ['Everyone'],
+  scope: null, text: '', kind: 'theme', sort: 'trend', days: 7, category: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, ratings: ['Everyone'],
 };
 
 export interface Results {
@@ -140,10 +145,14 @@ export interface SteamState {
   chosen: string | null;            // the item open beside the results
   details: Record<string, WorkshopEntry>;
   subscribing: Record<string, boolean>;
+  votes: Record<string, 'up' | 'down' | ''>;  // the person's, by item, of those Steam was asked about
+  favorites: string[] | null;       // null until Steam said
+  asking: Record<string, boolean>;  // items whose vote or favourite is on its way to Steam
   progress: Record<string, { done: number; total: number }>;
   shelf: Shelf | null;
   libraryTab: 'themes' | 'workshop';
   picked: string[];                 // items chosen in the library to install
+  leaving: string[] | null;         // items chosen there to unsubscribe from; null when not choosing
   own: Own;
   deleting: Record<string, boolean>;
   editorTab: 'themes' | 'published';
@@ -171,10 +180,14 @@ let state: SteamState = {
   chosen: null,
   details: {},
   subscribing: {},
+  votes: {},
+  favorites: null,
+  asking: {},
   progress: {},
   shelf: null,
   libraryTab: 'themes',
   picked: [],
+  leaving: null,
   own: { asking: false, error: null, items: null, components: [] },
   deleting: {},
   editorTab: 'themes',
@@ -208,11 +221,12 @@ let emptyRun = 0;
 function query(page: number) {
   const f = state.filters;
   const required = f.kind === 'component' ? ['Component', f.category].filter(Boolean) : ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
+  const scope = f.scope && { list: f.scope.list, owner: f.scope.list === 'author' ? f.scope.owner : undefined };
   // Popular over all time is the most subscribed: Steam ranks by trend over a number of days only.
   const sort: Sort = f.sort === 'trend' && f.days === 0 ? 'subscribed' : f.sort;
   send('steamQuery', {
     seq: state.results.seq, sort, trendDays: f.days || 7, text: f.text.trim(), requiredTags: required,
-    matchAnyTag: false, ratings: f.ratings, page, perPage: PER_PAGE,
+    matchAnyTag: false, ratings: f.ratings, page, perPage: PER_PAGE, ...scope,
   });
 }
 
@@ -246,14 +260,20 @@ export function clearFilters(words = false) {
 }
 // How many filters are on, the words typed aside.
 export const filtersOn = (f: Filters) =>
-  [f.category, f.type, f.genre, f.resolution, f.sound, f.components, f.custom, f.ratings.join() !== 'Everyone'].filter(Boolean).length;
+  [f.scope?.list === 'favorites', f.category, f.type, f.genre, f.resolution, f.sound, f.components, f.custom, f.ratings.join() !== 'Everyone'].filter(Boolean).length;
+
+// One account's items, or everyone's again. Words typed for everyone's do not go with it.
+export function setScope(scope: Scope | null) {
+  if (scope?.list === 'author') set({ chosen: null });
+  setFilters({ scope, text: scope ? '' : state.filters.text });
+}
 
 // Themes or components: the filters of the one say nothing of the other, but for the age ratings.
 export function setKind(kind: Kind) {
   if (kind === state.filters.kind) return;
-  const { text, sort, days, ratings } = state.filters;
+  const { scope, text, sort, days, ratings } = state.filters;
   set({ chosen: null });
-  setFilters({ ...DEFAULT_FILTERS, kind, text, sort, days, ratings });
+  setFilters({ ...DEFAULT_FILTERS, scope, kind, text, sort, days, ratings });
 }
 // The discover page, from a library that has none of them yet.
 export function browse(kind: Kind) {
@@ -282,7 +302,21 @@ export const authorOf = (i: Pick<WorkshopEntry, 'author' | 'owner'>) => i.author
 
 export function choose(id: string | null) {
   set({ chosen: id });
-  if (id) send('steamDetails', { itemId: id });
+  if (!id) return;
+  send('steamDetails', { itemId: id });
+  if (!(id in state.votes)) send('steamVoted', { itemId: id });
+  if (!state.favorites) send('steamFavorites');
+}
+// The person's vote, in place of an earlier one; Steam takes none back.
+export function vote(id: string, up: boolean) {
+  if (state.asking[id] || state.votes[id] === (up ? 'up' : 'down')) return;
+  set({ asking: { ...state.asking, [id]: true } });
+  send('steamVote', { itemId: id, up });
+}
+export function favorite(id: string, on: boolean) {
+  if (state.asking[id]) return;
+  set({ asking: { ...state.asking, [id]: true } });
+  send('steamFavorite', { itemId: id, on });
 }
 
 export function subscribeTo(id: string, on: boolean) {
@@ -329,6 +363,21 @@ export function togglePick(id: string) {
   set({ picked: state.picked.includes(id) ? state.picked.filter(x => x !== id) : [...state.picked, id] });
 }
 export const setPicked = (picked: string[]) => set({ picked });
+export const setLeaving = (leaving: string[] | null) => set({ leaving });
+// Unsubscribes from what was chosen, asking first; what is installed stays.
+export function unsubscribeFlow(chosen: ShelfItem[]) {
+  if (!chosen.length) return;
+  openDialog({
+    kind: 'confirm',
+    title: chosen.length === 1 ? t('dialog.unsubscribe.title', { name: chosen[0].title || chosen[0].id }) : t('dialog.unsubscribe.title_n', { n: chosen.length }),
+    body: [...(chosen.length > 1 ? [list(chosen.map(i => i.title || i.id))] : []), t(chosen[0].kind === 'component' ? 'dialog.unsubscribe.components' : 'dialog.unsubscribe.themes')],
+    action: t('discover.unsubscribe'),
+    run: () => {
+      set({ leaving: null });
+      for (const i of chosen) subscribeTo(i.id, false);
+    },
+  });
+}
 
 /* --- publishing --- */
 // What was filled in for a theme or component whose upload was started, or with '' for an item's details, until Steam
@@ -383,6 +432,7 @@ type SteamMessage =
   | { type: 'steamQuery'; seq: number; ok: boolean; error: string; message: string; total?: number; hidden?: number; next?: number | string | null; items?: WorkshopEntry[] }
   | { type: 'steamDetails'; itemId: string; ok: boolean; error: string; message: string; item?: WorkshopEntry }
   | { type: 'steamSubscribe'; itemId: string; on: boolean; ok: boolean; error: string; message: string }
+  | { type: 'steamVote' | 'steamVoted' | 'steamFavorite' | 'steamFavorites'; itemId: string; on: boolean; ok: boolean; error: string; message: string; vote: 'up' | 'down' | ''; ids: string[] }
   | { type: 'steamAuthor'; owner: string; name: string }
   | { type: 'steamProgress'; id: string; done: number; total: number }
   | { type: 'steamInstalled'; id: string }
@@ -449,6 +499,38 @@ function receive(m: SteamMessage) {
       }
       break;
     }
+    case 'steamVoted':
+      if (m.ok) set({ votes: { ...state.votes, [m.itemId]: m.vote } });
+      break;
+    case 'steamFavorites':
+      if (m.ok) set({ favorites: m.ids });
+      break;
+    case 'steamVote':
+    case 'steamFavorite': {
+      const asking = { ...state.asking };
+      delete asking[m.itemId];
+      set({ asking });
+      if (!m.ok) {
+        toast(t(m.type === 'steamVote' ? 'discover.vote_failed' : 'discover.favorite_failed', { why: m.message || m.error }));
+        break;
+      }
+      if (m.type === 'steamFavorite') {
+        const others = (state.favorites ?? []).filter(id => id !== m.itemId);
+        set({ favorites: m.on ? [m.itemId, ...others] : others });
+        break;
+      }
+      // Counted here at once: Steam's own count follows in its time.
+      const was = state.votes[m.itemId];
+      const more = (m.on ? 1 : 0) - (was === 'up' ? 1 : 0);
+      const counted = <T extends WorkshopEntry>(i: T): T => (i.id === m.itemId ? { ...i, votesUp: Math.max(0, i.votesUp + more) } : i);
+      const d = state.details[m.itemId];
+      set({
+        votes: { ...state.votes, [m.itemId]: m.on ? 'up' : 'down' },
+        results: { ...state.results, items: state.results.items.map(counted) },
+        details: d ? { ...state.details, [m.itemId]: counted(d) } : state.details,
+      });
+      break;
+    }
     case 'steamAuthor':
       set({ authors: { ...state.authors, [m.owner]: m.name } });
       break;
@@ -467,7 +549,8 @@ function receive(m: SteamMessage) {
       const can = new Set(shelf.items.filter(i => i.state === 'notInstalled' || i.state === 'update').map(i => i.id));
       const progress = { ...state.progress };
       for (const i of shelf.items) if (i.progress) progress[i.id] = i.progress; else if (i.state !== 'downloading') delete progress[i.id];
-      set({ shelf, picked: state.picked.filter(id => can.has(id)), progress });
+      const mine = new Set(shelf.items.filter(i => i.subscribed).map(i => i.id));
+      set({ shelf, picked: state.picked.filter(id => can.has(id)), leaving: state.leaving && state.leaving.filter(id => mine.has(id)), progress });
       break;
     }
     case 'steamPublishDraft': {

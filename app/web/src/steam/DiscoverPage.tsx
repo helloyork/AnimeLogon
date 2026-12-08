@@ -5,7 +5,7 @@
 // chosen opens beside the wall, where it is subscribed to, downloaded and installed into the library.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
-import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Heart16Filled, Heart16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { WallIcon } from '../icons';
 import { t, tn, type Key } from '../i18n';
 import { openEditor, setTab } from '../store';
@@ -20,6 +20,7 @@ import {
   choose,
   clearFilters,
   download,
+  favorite,
   filtersOn,
   GENRE_TAGS,
   install,
@@ -34,14 +35,17 @@ import {
   setLayout,
   setLibraryTab,
   setRating,
+  setScope,
   showComponent,
   steamReady,
   subscribeTo,
   TYPE_TAGS,
   useSteam,
+  vote,
   type Days,
   type Filters,
   type Layout,
+  type Scope,
   type Sort,
   type SteamStatus,
   type WorkshopEntry,
@@ -79,6 +83,7 @@ export function DiscoverPage() {
       <Toolbar filters={s.filters} layout={s.layout} disabled={!ready} />
       <div className={cx('disc-body', chosen && 'with-detail')}>
         <div className="disc-results scroll" aria-busy={s.results.loading || undefined}>
+          {ready && s.filters.scope && <ScopeLine scope={s.filters.scope} />}
           {!s.status ? <Placeholders /> : !ready ? <SteamProblem status={s.status} /> : <Results />}
         </div>
         {chosen && <Detail key={chosen.id} item={chosen} />}
@@ -97,13 +102,15 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
       <label className="field sm disc-search">
         <Search16Regular />
         <input type="search" aria-label={t('discover.search')} placeholder={t('discover.search')} value={text} spellCheck={false} disabled={disabled}
-          onChange={e => { setText(e.currentTarget.value); setFilters({ text: e.currentTarget.value }); }} />
+          onChange={e => { setText(e.currentTarget.value); setFilters(f.scope ? { text: e.currentTarget.value, scope: null } : { text: e.currentTarget.value }); }} />
       </label>
       <Select size="sm" label={t('discover.kind')} className="disc-order" disabled={disabled} value={f.kind}
         options={KINDS.map(v => ({ value: v, label: t(`discover.kind.${v}`) }))} onChange={v => setKind(v as Kind)} />
-      <Select size="sm" label={t('discover.sort')} className="disc-order" disabled={disabled} value={f.sort}
-        options={SORTS.map(v => ({ value: v, label: t(`discover.sort.${v}`) }))} onChange={v => setFilters({ sort: v as Sort })} />
-      {f.sort === 'trend' && (
+      {!f.scope && (
+        <Select size="sm" label={t('discover.sort')} className="disc-order" disabled={disabled} value={f.sort}
+          options={SORTS.map(v => ({ value: v, label: t(`discover.sort.${v}`) }))} onChange={v => setFilters({ sort: v as Sort })} />
+      )}
+      {!f.scope && f.sort === 'trend' && (
         <Select size="sm" label={t('discover.days')} className="disc-order" disabled={disabled} value={String(f.days)}
           options={DAYS.map(v => ({ value: String(v), label: t(`discover.days.${v}`) }))} onChange={v => setFilters({ days: +v as Days })} />
       )}
@@ -125,9 +132,23 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
   );
 }
 
+// Whose items these are, when they are one account's, and the way back to everyone's.
+function ScopeLine({ scope }: { scope: Scope }) {
+  return (
+    <div className="disc-scope">
+      <h2 className="t-h ellipsis">{scope.list === 'favorites' ? t('discover.favorites') : t('discover.by_author', { name: scope.name || t('discover.author') })}</h2>
+      <Button size="sm" onClick={() => setScope(null)}>{t('discover.everyone')}</Button>
+    </div>
+  );
+}
+
 function FilterFields({ filters: f }: { filters: Filters }) {
+  const favorites = f.scope?.list === 'favorites';
   return (
     <>
+      <div className="disc-chips">
+        <Chip on={favorites} onChange={on => setScope(on ? { list: 'favorites' } : null)}>{t('discover.favorites')}</Chip>
+      </div>
       {f.kind === 'component' ? <Choices label={t('discover.category')} values={CATEGORY_TAGS} value={f.category} onChange={category => setFilters({ category })} /> : <ThemeFields filters={f} />}
       <div className="disc-group" role="group" aria-label={t('discover.age')}>
         <span className="t-cap">{t('discover.age')}</span>
@@ -428,12 +449,15 @@ function Detail({ item }: { item: WorkshopEntry }) {
         </div>
         <div className="dd-pic"><Preview url={item.preview} /></div>
         <h2 className="dd-title selectable">{item.title}</h2>
-        {author && <p className="t-cap ellipsis selectable">{author}</p>}
+        {/* Opens the author's other items. */}
+        {author && (
+          <button type="button" className="link dd-author ellipsis" title={t('discover.by_author', { name: author })}
+            onClick={() => setScope({ list: 'author', owner: item.owner, name: author })}>{author}</button>
+        )}
         <Actions item={item} subscribed={subscribed} busy={busy} progress={progress} />
+        <Opinion item={item} />
         <button type="button" className="link dd-steam" onClick={() => openInSteam('item', item.id)}>{t('discover.view_in_steam')}</button>
         <dl className="facts dd-facts">
-          <dt>{t('discover.liked')}</dt>
-          <dd className="num">{tn('discover.liked.value', item.votesUp, { votes: count(item.votesUp) })}</dd>
           <dt>{t('discover.subscribers')}</dt>
           <dd className="num">{count(item.subscriptions)}</dd>
           {item.fileSize > 0 && (
@@ -470,6 +494,26 @@ function Detail({ item }: { item: WorkshopEntry }) {
         {item.description.trim() ? <BBText className="dd-text selectable" text={item.description} /> : <p className="t-cap3">{t('discover.no_description')}</p>}
       </div>
     </aside>
+  );
+}
+
+// The person's vote, with how many like it, and whether it is among their favourites.
+function Opinion({ item }: { item: WorkshopEntry }) {
+  const s = useSteam();
+  const mine = s.votes[item.id] ?? '';
+  const liked = !!s.favorites?.includes(item.id);
+  const busy = !!s.asking[item.id];
+  return (
+    <div className="dd-opinion">
+      <Button size="sm" variant="ghost" disabled={busy} aria-pressed={mine === 'up'} className={cx(mine === 'up' && 'on')} icon={mine === 'up' ? <ThumbLike16Filled /> : <ThumbLike16Regular />}
+        aria-label={t('discover.vote_up') + ' · ' + tn('discover.liked.value', item.votesUp, { votes: count(item.votesUp) })} title={t('discover.vote_up')} onClick={() => vote(item.id, true)}>
+        <span className="num">{count(item.votesUp)}</span>
+      </Button>
+      <IconButton size="sm" disabled={busy} aria-pressed={mine === 'down'} className={cx(mine === 'down' && 'on')} label={t('discover.vote_down')}
+        icon={mine === 'down' ? <ThumbDislike16Filled /> : <ThumbDislike16Regular />} onClick={() => vote(item.id, false)} />
+      <IconButton size="sm" disabled={busy || !s.favorites} aria-pressed={liked} className={cx(liked && 'on')} label={t(liked ? 'theme.unfavorite' : 'theme.favorite')}
+        icon={liked ? <Heart16Filled /> : <Heart16Regular />} onClick={() => favorite(item.id, !liked)} />
+    </div>
   );
 }
 

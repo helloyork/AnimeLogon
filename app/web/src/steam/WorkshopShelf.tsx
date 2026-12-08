@@ -3,7 +3,8 @@
 // on one administrator's approval; installed, it is a theme like any other, which a click puts on
 // the logon screen. An update, once Steam has downloaded it, is installed the same way and takes
 // the old version's place; an item no longer subscribed to stays a theme until it is deleted. An installed
-// component opens its details instead, like the others in its library.
+// component opens its details instead, like the others in its library. While the person chooses what to
+// unsubscribe from, a click on any item subscribed to chooses it.
 import { useEffect, useState, type CSSProperties } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { ArrowClockwise16Regular, Checkmark12Filled, Image24Regular, MoreHorizontal16Regular, Warning16Regular } from '@fluentui/react-icons';
@@ -14,7 +15,7 @@ import { applyFlow, openTheme, perMonitor, shapeOf, themeOf, usedOn, useStore } 
 import { Button, cx, IconButton } from '../ui/controls';
 import { percent } from './format';
 import type { Kind } from './publish';
-import { askShelf, browse, installFlow, openInSteam, setPicked, togglePick, useSteam, type ShelfItem } from './state';
+import { askShelf, browse, installFlow, openInSteam, setLeaving, setPicked, togglePick, unsubscribeFlow, useSteam, type ShelfItem } from './state';
 import { ratingBadge } from './tags';
 
 const installable = (i: ShelfItem) => i.state === 'notInstalled' || i.state === 'update';
@@ -32,6 +33,12 @@ export function WorkshopShelf({ kind, query = '', open, onOpen }: { kind: Kind; 
   const picked = s.picked.filter(id => can.some(i => i.id === id));
   const allPicked = can.length > 0 && can.every(i => picked.includes(i.id));
   const confirm = () => installFlow(shown.filter(i => picked.includes(i.id)));
+  useEffect(() => () => setLeaving(null), []);
+  const mine = shown.filter(i => i.subscribed);
+  const leaving = s.leaving && s.leaving.filter(id => mine.some(i => i.id === id));
+  const toggle = (id: string) => leaving && setLeaving(leaving.includes(id) ? leaving.filter(x => x !== id) : [...leaving, id]);
+  // Of an item while choosing: whether it is chosen, and how it is.
+  const leave = (i: ShelfItem) => (leaving && i.subscribed ? { on: leaving.includes(i.id), toggle: () => toggle(i.id) } : undefined);
 
   return (
     <section className="shelf" aria-label={t('library.tab.workshop')}>
@@ -51,26 +58,35 @@ export function WorkshopShelf({ kind, query = '', open, onOpen }: { kind: Kind; 
         <>
           <div className="shelf-bar">
             <span className="t-cap num">{tn('shelf.count', items.filter(i => i.subscribed).length) + (can.length ? ' · ' + tn('shelf.ready', can.length) : '')}</span>
-            <div className="actions">
+            {leaving ? (
+              <div className="actions">
+                <Button size="sm" onClick={() => setLeaving(leaving.length === mine.length ? [] : mine.map(i => i.id))}>{t(leaving.length === mine.length ? 'shelf.pick_none' : 'shelf.pick_all')}</Button>
+                <Button size="sm" onClick={() => setLeaving(null)}>{t('button.cancel')}</Button>
+                <Button size="sm" variant="primary" disabled={!leaving.length} onClick={() => unsubscribeFlow(mine.filter(i => leaving.includes(i.id)))}>
+                  {leaving.length > 1 ? t('shelf.unsubscribe_n', { n: leaving.length }) : t('discover.unsubscribe')}
+                </Button>
+              </div>
+            ) : <div className="actions">
+              {shelf.source === 'steam' && mine.length > 0 && <Button size="sm" variant="ghost" onClick={() => setLeaving([])}>{t('shelf.unsubscribe')}</Button>}
               {can.length > 0 && (
                 <Button size="sm" onClick={() => setPicked(allPicked ? [] : can.map(i => i.id))}>{t(allPicked ? 'shelf.pick_none' : 'shelf.pick_all')}</Button>
               )}
               <Button size="sm" variant="primary" shield disabled={!picked.length} onClick={confirm}>
                 {picked.length > 1 ? t('shelf.install_n', { n: picked.length }) : t('shelf.install')}
               </Button>
-            </div>
+            </div>}
           </div>
           {!shown.length ? <p className="complib-empty">{t('complib.none_found', { q: query.trim() })}</p>
             : kind === 'component' ? (
               <div className="cgrid">
                 {shown.map(i => (
-                  <ComponentCard key={i.id} item={i} picked={picked.includes(i.id)} on={!!i.component && open === i.component}
+                  <ComponentCard key={i.id} item={i} picked={picked.includes(i.id)} leave={leave(i)} on={!!i.component && open === i.component}
                     show={() => onOpen?.(open === i.component ? null : i.component)} />
                 ))}
               </div>
             ) : (
               <div className="grid">
-                {shown.map(i => <ShelfCard key={i.id} item={i} picked={picked.includes(i.id)} />)}
+                {shown.map(i => <ShelfCard key={i.id} item={i} picked={picked.includes(i.id)} leave={leave(i)} choosing={!!leaving} />)}
               </div>
             )}
         </>
@@ -85,8 +101,10 @@ function stateText(i: ShelfItem, progress?: { done: number; total: number }) {
   return t(`shelf.state.${i.state}` as Key);
 }
 
+interface Leave { on: boolean; toggle: () => void }
+
 // A component's: its picture from Steam until it is installed, then as its library shows it.
-function ComponentCard({ item: i, picked, on, show }: { item: ShelfItem; picked: boolean; on: boolean; show: () => void }) {
+function ComponentCard({ item: i, picked, leave, on, show }: { item: ShelfItem; picked: boolean; leave?: Leave; on: boolean; show: () => void }) {
   const { lib } = useStore();
   const steam = useSteam();
   const component = i.component ? lib?.components.find(c => c.id === i.component) : undefined;
@@ -106,6 +124,14 @@ function ComponentCard({ item: i, picked, on, show }: { item: ShelfItem; picked:
       <span className={cx('by', i.problem ? 'shelf-problem' : 'ellipsis')}>{i.problem ? `${words} · ${i.problem}` : words}</span>
     </>
   );
+  if (leave) {
+    return (
+      <div className="ccell choosing" data-item={i.id}>
+        <button type="button" className={cx('ctile', leave.on && 'on')} role="checkbox" aria-checked={leave.on} onClick={leave.toggle}>{body}</button>
+        <span className={cx('shelf-pick', leave.on && 'on')} aria-hidden="true">{leave.on && <Checkmark12Filled />}</span>
+      </div>
+    );
+  }
   return (
     <div className="ccell" data-item={i.id}>
       {component ? <button type="button" className={cx('ctile', on && 'on')} aria-pressed={on} onClick={show}>{body}</button>
@@ -121,7 +147,7 @@ function ComponentCard({ item: i, picked, on, show }: { item: ShelfItem; picked:
   );
 }
 
-function ShelfCard({ item: i, picked }: { item: ShelfItem; picked: boolean }) {
+function ShelfCard({ item: i, picked, leave, choosing }: { item: ShelfItem; picked: boolean; leave?: Leave; choosing: boolean }) {
   useStore();  // the library's themes, which installed items are
   const steam = useSteam();
   const [hover, setHover] = useState(false);
@@ -144,11 +170,20 @@ function ShelfCard({ item: i, picked }: { item: ShelfItem; picked: boolean }) {
   const meta = (
     <div className="meta">
       <div className="nm ellipsis">{i.title || theme?.name || i.id}</div>
-      <div className={cx('t-cap3 ellipsis', i.problem && 'shelf-problem')} title={i.problem || undefined}>
+      <div className={cx('t-cap3', i.problem ? 'shelf-problem' : 'ellipsis')}>
         {i.problem ? `${words} · ${i.problem}` : words}
       </div>
     </div>
   );
+  if (choosing) {
+    const card = <><div className="thumb">{picture}{badge}</div>{meta}</>;
+    return (
+      <article className={cx('tcard', leave?.on && 'picked', leave && 'choosing')} data-item={i.id} style={vars}>
+        {leave ? <button type="button" className="hit" role="checkbox" aria-checked={leave.on} onClick={leave.toggle}>{card}</button> : <div className="hit still">{card}</div>}
+        {leave && <div className="over top"><span className={cx('shelf-pick', leave.on && 'on')} aria-hidden="true">{leave.on && <Checkmark12Filled />}</span></div>}
+      </article>
+    );
+  }
   return (
     <article className={cx('tcard', used.length > 0 && 'use', picked && 'picked')} data-item={i.id} style={vars}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>

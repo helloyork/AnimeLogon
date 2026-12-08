@@ -82,6 +82,7 @@ enum class Contents {
 struct Folder {
     Contents contents = Contents::Missing;
     workshop_item::Description item;  // what workshop.json says, when Ok, None or NotPlain
+    std::wstring preview;             // the preview picture's full path, when it names one that is there
     std::wstring package;             // the package's full path, when Ok
     long long time = 0;               // when it was last written, seconds since 1970 (UTC)
     unsigned long long size = 0;

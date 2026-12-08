@@ -39,6 +39,14 @@
 .disc-body.with-detail { grid-template-columns: minmax(0, 1fr) 380px; }
 .disc-results { min-height: 0; padding: var(--s3) var(--s6) var(--s6); }
 
+/* One account's items: whose, and the way back. */
+.disc-scope { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s4); }
+.disc-scope h2 { min-width: 0; }
+.dd-author { align-self: flex-start; max-width: 100%; font-size: 13px; line-height: 20px; }
+/* The person's vote and favourite. */
+.dd-opinion { display: flex; align-items: center; gap: var(--s1); margin-left: -8px; }
+.dd-opinion .btn.on { color: var(--accent-text, var(--accent)); }
+
 /* Each card where src/steam/wall.ts put it. */
 .disc-wall { position: relative; }
 .dcard-cell, .dcard.ghost { position: absolute; }
@@ -183,6 +191,7 @@
 button.shelf-pick { pointer-events: auto; cursor: pointer; }
 .tcard:hover .shelf-pick,
 .tcard:focus-within .shelf-pick,
+.choosing .shelf-pick,
 .shelf-pick.on { opacity: 1; }
 .shelf-pick.on { background: var(--accent); box-shadow: none; }
 
