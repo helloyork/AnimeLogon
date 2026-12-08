@@ -2,8 +2,11 @@
 
 #include "animelogon/blur.h"
 #include "blur_box.h"
+#include "blur_boxshape.h"
 #include "blur_gauss.h"
+#include "blur_gaussshape.h"
 #include "blur_up.h"
+#include "blur_upshape.h"
 #include "blur_vs.h"
 
 using Microsoft::WRL::ComPtr;
@@ -43,6 +46,13 @@ bool GpuBlur::Create(ID3D11Device *device) {
     return SUCCEEDED(device->CreateSamplerState(&s, &sampler_));
 }
 
+bool GpuBlur::TakesShapes() {
+    if (upShape_) return true;
+    return device_ && SUCCEEDED(device_->CreatePixelShader(g_blur_boxshape, sizeof(g_blur_boxshape), nullptr, &boxShape_)) &&
+           SUCCEEDED(device_->CreatePixelShader(g_blur_gaussshape, sizeof(g_blur_gaussshape), nullptr, &gaussShape_)) &&
+           SUCCEEDED(device_->CreatePixelShader(g_blur_upshape, sizeof(g_blur_upshape), nullptr, &upShape_));
+}
+
 bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
     D3D11_TEXTURE2D_DESC d{};
     d.Width = width;
@@ -59,7 +69,7 @@ bool GpuBlur::Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format) {
 }
 
 ID3D11RenderTargetView *GpuBlur::Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins) {
-    now_ = nullptr;
+    now_ = shaped_ = nullptr;
     if (!device_ || !width || !height || !(sigma > 0.0f)) return nullptr;
     const int factor = animelogon::blur::Factor(sigma);
     const UINT pictureW = width + (UINT)(margins.left + margins.right), pictureH = height + (UINT)(margins.top + margins.bottom);
@@ -101,10 +111,7 @@ void GpuBlur::Pass(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D
     context->OMSetRenderTargets(0, nullptr, nullptr);
 }
 
-bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) {
-    if (!now_) return false;
-    Surfaces &s = *now_;
-    now_ = nullptr;
+void GpuBlur::Bind(ID3D11DeviceContext *context) {
     context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context->IASetInputLayout(nullptr);
     context->VSSetShader(vs_.Get(), nullptr, 0);
@@ -112,13 +119,38 @@ bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) 
     context->PSSetConstantBuffers(0, 1, cb);
     ID3D11SamplerState *samplers[] = {sampler_.Get()};
     context->PSSetSamplers(0, 1, samplers);
+}
+
+void GpuBlur::Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target) {
+    const Surfaces &s = shaped_ ? *shaped_ : *now_;
+    Constants c{};
+    c.scale[0] = 1.0f / ((float)factor_ * (float)s.cellsW);
+    c.scale[1] = 1.0f / ((float)factor_ * (float)s.cellsH);
+    c.offset[0] = (float)margins_.left;
+    c.offset[1] = (float)margins_.top;
+    context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
+    Pass(context, shader, s.cells.srv.Get(), target, width_, height_);
+}
+
+bool GpuBlur::DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) {
+    if (!shaped_) return false;
+    Bind(context);
+    Up(context, upShape_.Get(), target);
+    return true;
+}
+
+bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, bool shape) {
+    if (!now_ || (shape && !upShape_)) return false;
+    Surfaces &s = *now_;
+    Bind(context);
+    ID3D11PixelShader *const box = shape ? boxShape_.Get() : box_.Get(), *const gauss = shape ? gaussShape_.Get() : gauss_.Get();
 
     Constants c{};
     c.size[0] = (int)pictureW_;
     c.size[1] = (int)pictureH_;
     c.factor = factor_;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
-    Pass(context, box_.Get(), s.picture.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
+    Pass(context, box, s.picture.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
 
     c.size[0] = (int)s.cellsW;
     c.size[1] = (int)s.cellsH;
@@ -126,17 +158,14 @@ bool GpuBlur::End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target) 
     c.direction[0] = 1;
     c.direction[1] = 0;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
-    Pass(context, gauss_.Get(), s.cells.srv.Get(), s.across.rtv.Get(), s.cellsW, s.cellsH);
+    Pass(context, gauss, s.cells.srv.Get(), s.across.rtv.Get(), s.cellsW, s.cellsH);
     c.direction[0] = 0;
     c.direction[1] = 1;
     context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
-    Pass(context, gauss_.Get(), s.across.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
+    Pass(context, gauss, s.across.srv.Get(), s.cells.rtv.Get(), s.cellsW, s.cellsH);
 
-    c.scale[0] = 1.0f / ((float)factor_ * (float)s.cellsW);
-    c.scale[1] = 1.0f / ((float)factor_ * (float)s.cellsH);
-    c.offset[0] = (float)margins_.left;
-    c.offset[1] = (float)margins_.top;
-    context->UpdateSubresource(constants_.Get(), 0, nullptr, &c, 0, 0);
-    Pass(context, up_.Get(), s.cells.srv.Get(), target, width_, height_);
+    if (target) Up(context, up_.Get(), target);
+    if (shape) shaped_ = now_;
+    now_ = nullptr;
     return true;
 }

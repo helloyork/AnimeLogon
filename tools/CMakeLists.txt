@@ -30,6 +30,28 @@ add_executable(import_cli import_cli.cpp
 target_include_directories(import_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(import_cli PRIVATE ${staging_libraries})
 
+# A theme drawn as the logon screen draws it, by the overlay's own presenter, and by the settings app's
+# pictures beside it.
+include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
+include(${PROJECT_SOURCE_DIR}/overlay/shaders/shaders.cmake)
+add_executable(lock_picture lock_picture.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/gpublur.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/picture.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/plan.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
+    ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/library.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/json.cpp
+    ${tool_locales})
+animelogon_overlay_shaders(lock_picture)
+target_include_directories(lock_picture PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(lock_picture PRIVATE animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mfplat mfreadwrite
+    mfuuid ole32)
+
 add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 # A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.

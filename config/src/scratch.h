@@ -140,6 +140,16 @@ public:
         out->path = store::In(t_, files::SoundPath(id));
         return true;
     }
+    bool LoadShape(const std::wstring &id, animelogon::files::File *out, std::wstring *why) const override {
+        using namespace animelogon;
+        files::Shape shape;
+        if (!files::IsFileId(id) || !files::Parse(ReadText(store::In(t_, files::InfoPath(id)), files::kMaxInfoBytes), out, why) ||
+            out->kind != files::Kind::Shape || !files::ReadShape(store::In(t_, files::ShapePath(id)), &shape, why))
+            return false;
+        out->id = id;
+        out->path = store::In(t_, files::ShapePath(id));
+        return true;
+    }
 
 private:
     const store::Target &t_;

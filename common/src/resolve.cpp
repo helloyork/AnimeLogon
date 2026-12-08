@@ -36,6 +36,9 @@ public:
     bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const override {
         return files::LoadPicture(id, picture, why);
     }
+    bool LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return files::LoadShapeInfo(id, file, why);
+    }
     bool LoadStill(const std::wstring &id, std::wstring *path) const override {
         files::File f;
         std::wstring why;
@@ -98,6 +101,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     r.wallpaperInteractive = overrides.wallpaperInteractive.value_or(false);
     r.componentDisplays = s.componentDisplays;
 
+    bool takesLayers = false;
     if (edited.wallpaper != kNoWallpaper) {
         WallpaperInfo wallpaper;
         bool loaded = store.LoadWallpaper(edited.wallpaper, &wallpaper, &why);
@@ -105,6 +109,9 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
             Report(problems, L"theme " + id + L": wallpaper " + edited.wallpaper + L": " + why +
                                  L" -- showing the default wallpaper");
             loaded = store.LoadWallpaper(kDefaultWallpaper, &wallpaper, &why);
+        } else {
+            // The default wallpaper in another's place is not what the theme's layers were cut out of.
+            takesLayers = TakesLayers(wallpaper);
         }
         if (loaded) r.wallpaper = std::move(wallpaper);
     }
@@ -152,7 +159,21 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         std::wstring why;
     };
     std::map<std::wstring, Loaded> loaded;
-    for (const theme::Instance &instance : edited.components) {
+    // The layers stand where they do among the components that are shown. One over none of those covers
+    // nothing: its shape is not even looked for.
+    size_t nextLayer = takesLayers ? 0 : edited.layers.size();
+    auto layersUnder = [&](size_t components) {
+        for (; nextLayer < edited.layers.size() && edited.layers[nextLayer].over <= components; ++nextLayer) {
+            const theme::Layer &l = edited.layers[nextLayer];
+            if (r.components.empty()) continue;
+            files::File shape;
+            if (store.LoadShape(l.shape, &shape, &why)) r.layers.push_back({l.id, shape.path, r.components.size()});
+            else Report(problems, L"theme " + id + L": layer " + l.id + L": " + why + L" -- drawn without it");
+        }
+    };
+    for (size_t n = 0; n < edited.components.size(); ++n) {
+        layersUnder(n);
+        const theme::Instance &instance = edited.components[n];
         if (!instance.visible) continue;
         ResolvedComponent c;
         c.instance = instance.id;
@@ -181,10 +202,13 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
             Merge(c.skin, Migrated(instance.ref, o->second.values), L"theme." + id + L"." + instance.id, &c.values, problems);
         r.components.push_back(std::move(c));
     }
+    layersUnder(edited.components.size());
     return r;
 }
 
 }  // namespace
+
+bool TakesLayers(const WallpaperInfo &w) { return !w.builtIn && w.kind != WallpaperKind::Plugin; }
 
 const ThemeStore &DiskStore() {
     static const Disk disk{};

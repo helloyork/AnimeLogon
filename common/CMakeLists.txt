@@ -25,6 +25,7 @@ add_library(animelogon_common STATIC
     src/hanforms.cpp
     src/music.cpp
     src/i18n.cpp
+    src/layers.cpp
     src/image.cpp
     src/instance.cpp
     src/library.cpp

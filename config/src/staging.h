@@ -103,8 +103,9 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // <sound>s from 1, shown as its `name` or else its file's name), each font file whose bytes are what its name says and that reads as a
 // font is staged in dir\fonts\<its id>\ as Font stages one, each picture (pictures/<id>.png), which a
 // value of theme.xml's components must name, is decoded as Picture decodes one and staged in
-// dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- and
-// theme.xml is written afresh, named `name` (cut as Media cuts it)
+// dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- each
+// layer's shape (layers/<name>.png), which theme.xml's layers must name, is decoded as Shape decodes one
+// and staged in dir\layers\<name>\, and theme.xml is written afresh, named `name` (cut as Media cuts it)
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
@@ -173,6 +174,12 @@ Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *i
 // under (the SHA-256 of picture.bmp), `status` (optional) how decoding went. Result::name is its name.
 Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs = L"",
                animelogon::image::Status *status = nullptr);
+
+// The shape of a theme's layer (files.h), staged for `--commit-file <dir> shape` as dir\shape.bin and
+// dir\file.ini (its name, `shownAs` or the file's own, and its size), from a picture: image::DecodeShape
+// says what becomes of it. Refused as Picture refuses one. `id` receives the id the library will keep it
+// under (the SHA-256 of shape.bin). Result::name is its name.
+Result Shape(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs = L"");
 
 // A picture or a video for a web wallpaper's page (files.h), staged for `--commit-file <dir> image` or
 // `video` as dir\media.bin, its bytes as they are, and dir\file.ini. Refused when its first bytes say

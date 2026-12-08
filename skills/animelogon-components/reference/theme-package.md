@@ -2,11 +2,12 @@
 
 A theme is one wallpaper and up to 64 components placed over it, the background music the lock
 screen plays with it, and the greeting AnimeLogon plays at the desktop after each sign-in and unlock.
+Pieces of the wallpaper can stand in front of components: [layers](#layers).
 The wallpaper is a video, a picture or, from AnimeLogon 1.1 on, a web page
 ([web wallpapers](#web-wallpapers-wallpaperalweb)). A theme package (`.altheme`) carries a theme
-with its wallpaper, component, music, greeting and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
+with its wallpaper, component, music, greeting, font and layer files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
-## theme.xml (format 1 or 2)
+## theme.xml (format 1, 2 or 3)
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -34,7 +35,8 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
   component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
   component's, such as `time.size` or `shadow.opacity`). Otherwise `1`. AnimeLogon versions from before
   format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
-  any of these they call damaged. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  any of these they call damaged. A theme with a `<layer>` says `3`, which AnimeLogon 1.2 and earlier do not
+  read. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<credit name? workshop?>`, at most once, format 2 only, with at least one of the two: where the
   wallpaper comes from. `name` is what the work is called there, 1–128 characters; `workshop` is its
@@ -105,6 +107,12 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
     built-in component but `clock`, `battery`, `media`, `countdown` and `spectrum`, the five
     AnimeLogon 1.0 has, says `format="2"`.
   - `visible`: `true` (default) or `false`.
+- `<layer id name shape>`, up to 8, format 3 only, among the components and not counted with them: a piece
+  of the wallpaper that covers the components written before it ([below](#layers)).
+  - `id`: as a component's, and not the id of any component or other layer of the theme.
+  - `name`: what the piece is, 1–40 characters, such as `Far hills`. Whoever arranges the theme sees it.
+  - `shape`: `layers/<name>.png` in the package, where `<name>` is 1–32 characters of lowercase letters,
+    digits, `_` and `-`, starting with a letter or digit. Two layers may name one file.
 - `<set key value>`, up to 128 per component: a setting id of the component with one of its values,
   or an adjustment such as `p1.l1.t1.weight` with a value of that attribute
   ([component-format.md](component-format.md#element-keys-and-adjustments)). Values the component
@@ -116,6 +124,49 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
   - A `<picture>` setting's value ([format-2.md](format-2.md#settings-kinds)) is the id of a
     picture AnimeLogon keeps: 64 lowercase hex digits. The package may carry it (`pictures/`,
     below); without it, a PC whose AnimeLogon does not have the picture shows none there.
+
+### Layers
+
+A layer is an irregular piece cut out of the wallpaper, a character or a line of hills, that stands in
+front of components: a ring spectrum behind a character's head, a clock that the hills hide the foot of.
+The layers and the components of a theme are one stack, drawn over the wallpaper in the order `theme.xml`
+has them, from the bottom up:
+
+```xml
+<theme format="3" name="Evening">
+  <wallpaper ref="wallpaper.png" fit="fill"/>
+  <component id="ring" ref="spectrum_ring"/>
+  <layer id="hills" name="Far hills" shape="layers/hills.png"/>
+  <component id="moon" ref="moon"/>
+  <layer id="girl" name="Girl" shape="layers/girl.png"/>
+  <component id="clock" ref="clock"/>
+</theme>
+```
+
+Here the ring is behind the hills and the girl, the moon is in front of the hills and behind the girl, and
+the clock is in front of everything.
+
+- What a layer shows is the wallpaper itself, as it is at that moment: the theme holds only the layer's
+  shape. Where the shape is white, the wallpaper covers what is under the layer; where it is black, it does
+  not; greys cover in part, for soft edges and hair. A component's glass shows the wallpaper and what is
+  under the component, and a layer over it covers the glass too.
+- The shape is a PNG, best an 8-bit greyscale one. It lies over the whole of the wallpaper's picture,
+  whatever the size of either, so give it the picture's proportions; a longer side over 4096 pixels is made
+  smaller. A PNG with transparency serves as well: then what is not transparent is the layer, so a cut-out
+  of the character is its own shape. A half-covered pixel at an edge shows some of what was behind the edge
+  in the wallpaper: if a bright rim appears around a layer, make its shape a pixel or two smaller.
+- The shape goes where the wallpaper goes: with its `fit` and `focus`, over several displays, and blurred
+  with it. It does not move: in a video, cut out what stays in its place.
+- A picture, a video or a web wallpaper can have layers. `default`, `none` and a plug-in's wallpaper cannot.
+- Whoever uses the theme can move the components anywhere in the stack, and the layers past components, but
+  no layer past another. This is kept in `settings.ini` as `theme.<theme id>.order`: the ids of components and
+  layers from the bottom up, comma-separated, each once. A component it does not name goes on top; a layer it
+  does not name goes directly over the topmost component it names that `theme.xml` has under that layer, or at
+  the bottom when it names none of them; and where it has the layers in another order than `theme.xml`, they
+  take those places in `theme.xml`'s order.
+- With another wallpaper in place of the theme's own, its layers are not drawn. They are back when the
+  theme's own wallpaper is.
+- A layer whose shape cannot be read is left out, and the rest of the stack is drawn.
 
 ## The .altheme file
 
@@ -133,6 +184,7 @@ these entries, with these lowercase names, and nothing else:
 | `greeting/<name>.wav`, `.mp3`, `.m4a` or `.flac` | each sound `theme.xml`'s `<greeting>` names, and no others; up to 16, each at most 32 MB and 30 seconds. AnimeLogon decodes each when the package is imported and keeps it in its own library, as it keeps a sound the person adds to a greeting. |
 | `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported, where every theme can use it and it stays, even after the theme is deleted, until the user deletes it. |
 | `pictures/<id>.png` | pictures a `<picture>` setting's `<set>` value names, up to 16, each at most 256 MB: a PNG (its transparency kept) named by that value. AnimeLogon decodes each when the package is imported, as it decodes a picture the person chooses (at most 2048 pixels on its longer side), and keeps it in its own library under the id of what it decoded to, which the values that named it then take. A picture no theme names any more is removed. |
+| `layers/<name>.png` | the shape of each layer `theme.xml` names, and no others; up to 8, each at most 64 MB. AnimeLogon decodes each when the package is imported and keeps it in its own library until no theme names it. AnimeLogon 1.2 and earlier refuse a package with any as not a valid theme package. |
 | `preview.png` | optional, at most 16 MB |
 
 AnimeLogon refuses a package with compressed entries, folders as entries, other files, encryption,
@@ -292,6 +344,8 @@ evening\
     morning.wav            optional: a sound theme.xml's <greeting> names
   fonts\
     3f1c…e9.ttf            optional: a font file named by the SHA-256 of its bytes
+  layers\
+    girl.png               optional: the shape of a <layer> of theme.xml
   components\
     weekday.xml
     greeting.alcomp   a format 2 component: parser pack greeting greeting.alcomp
@@ -325,7 +379,8 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
   components it uses go with it. So do its music and, when the greeting has sounds, the greeting as
   the theme page shows it: `<greeting>`, on or off, with its volume, and each of its sounds as
-  `greeting/<n>.wav`, named as the theme page shows it. Font files do not: the values still name them, so share a font
+  `greeting/<n>.wav`, named as the theme page shows it. So do its layers, where the user has them, unless
+  the user has another wallpaper in place of the theme's. Font files do not: the values still name them, so share a font
   file alongside the package for others to import, or put it in `fonts/` yourself and pack the
   package with `parser pack`. A theme published to the Steam Workshop from AnimeLogon
   (planned) carries its font files. Pictures the person chose for `<picture>` settings go with it
