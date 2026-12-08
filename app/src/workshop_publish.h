@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <string>
+#include <vector>
 
 #include "animelogon/resolve.h"
 #include "animelogon/settings.h"
@@ -27,6 +28,7 @@ struct Form {
     std::wstring changeNote;  // of an update; empty for none
     std::wstring visibility;  // by the helper's names (steam/PROTOCOL.md)
     std::wstring genre;       // one of steam_workshop::kGenres
+    bool rated = true;        // the two questions were answered; otherwise the item keeps its age rating
     steam_workshop::Sexual sexual = steam_workshop::Sexual::None;
     steam_workshop::Violence violence = steam_workshop::Violence::None;
     Preview preview = Preview::Drawn;
@@ -36,6 +38,12 @@ struct Form {
 // Reads the dialog's answers from the page's message. False when one is missing or not one the
 // Workshop takes, or when the author did not say that they may share what the theme holds (`rights`).
 bool ParseForm(const json::Value &m, Form *out);
+// The same for an item of the author's that keeps its files (`item` says which): nothing is said about
+// rights, its preview is not drawn, and it is rated again only when the author said so (`rerate`).
+bool ParseDetails(const json::Value &m, Form *out);
+// An item's `tags` with the genre, and the age rating when it is rated again, of the form. The others
+// say what is in its files, and stay.
+std::vector<std::wstring> Retagged(const std::vector<std::wstring> &tags, const Form &form);
 
 // What theme `id` says about itself, as `settings` has it: everything TagsFor needs but the genre, the
 // rating and whether the package carries components of its own.

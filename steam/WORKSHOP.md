@@ -94,6 +94,11 @@ Steam's metadata, key-value tags, dependencies and required versions are not use
 item, also when it is renamed, and updates that item. On another computer, or when that record is gone, the author picks the
 item from those their account published (`published` in PROTOCOL.md).
 
+**Without uploading.** The title, description, preview, genre and visibility, and the age rating by
+answering its two questions again, can also be changed on an item that keeps its files, whether or not its
+theme is on the computer. Its other tags stay, as they say what is in the files, and so does its
+workshop.json. An item its author deletes is gone from the Workshop; the theme it was made from stays.
+
 **What can be published.** A theme that came with AnimeLogon, that was installed from someone else's
 item, or that credits the Workshop item its wallpaper was imported from cannot be.
 

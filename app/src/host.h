@@ -365,12 +365,22 @@ private:
     // Why theme `id` cannot be published, or None.
     steam_workshop::Refusal PublishRefusal(const std::wstring &id) const;
     // Opens the page's publish dialog for theme `id`, or says why it cannot be published; then asks
-    // Steam for the items the account published.
-    void OpenPublish(const std::wstring &id);
+    // Steam for the items the account published. `item`: the one to update, when it was published as several.
+    void OpenPublish(const std::wstring &id, const std::wstring &item);
+    // Opens it for an item of the account's that keeps its files: only what Steam says about it changes.
+    void OpenDetails(const std::wstring &item);
+    bool StartDialog(const std::wstring &theme, const std::wstring &name);
     // The dialog was closed without publishing: what was made for it goes.
     void ClosePublish();
+    // The theme items the account published, for the Editor's list of them and the dialog: the page
+    // hears all of them at once.
     void AskPublished();
     void PublishedAnswered(const SteamRequest &request, const json::Value &answer);
+    const json::Value *OwnItem(const std::wstring &item) const;
+    // Deletes an item of the account's from the Workshop, which the page has asked about; the theme it
+    // was made from stays.
+    void DeletePublished(const std::wstring &item);
+    void DeleteAnswered(const std::wstring &item, const json::Value &answer);
     // The preview picture of the theme in the dialog, with or without the pictures the person chose for
     // its components, drawn on `coverer_` in a child process; the page shows it as publish/cover-<0|1>.jpg.
     std::wstring CoverPath(bool pictures) const;
@@ -659,18 +669,20 @@ private:
     std::set<std::wstring> steamDownloadAsked_;   // items this window asked Steam to download
     std::map<std::wstring, std::wstring> steamProblems_;  // item -> why it could not be installed
 
-    // The theme in the publish dialog, or being published; empty for none. `publishDir_` holds its
-    // preview pictures and then the item's folder.
+    // The theme in the publish dialog, or being published; empty for none, and while an item's details
+    // are changed. `publishDir_`, empty when neither, holds its preview pictures and then the item's folder.
     std::wstring publishTheme_, publishName_, publishDir_;
-    std::vector<json::Value> publishOwn_;         // the account's theme items, as Steam described them
-    int publishSeq_ = 0, publishPage_ = 1;        // the last list asked for, and its page
+    std::vector<json::Value> ownItems_;           // the account's theme items, as Steam last described them
+    std::vector<json::Value> ownComing_;          // those of the list being asked for, page by page
+    int ownSeq_ = 0, ownPage_ = 1;                // the last list asked for, and its page
     std::thread coverer_;
     std::atomic<bool> coverCancel_{false};
     Cover covers_[2] = {Cover::None, Cover::None};  // without the person's pictures, and with them
     int coverSeq_ = 0;
     std::wstring ownPreview_;                     // the author's own picture, in publishDir_, or empty
     int ownPreviewRev_ = 0;
-    // The file it was made from and the theme it is for: an upload that failed takes it again.
+    // The file it was made from and the theme it is for, empty for an item's details: an upload that
+    // failed takes it again.
     std::pair<std::wstring, std::wstring> ownPreviewFrom_;
     std::wstring coverError_;                     // written by coverer_ before it says it is done
     std::thread publisher_;

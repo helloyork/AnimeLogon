@@ -12,6 +12,10 @@ export interface OwnItem {
   tags: string[];
   descriptors: string[];
   preview: string;      // its preview picture's address, or empty
+  subscriptions: number;
+  votesUp: number;
+  timeUpdated: number;
+  theme: string;        // the theme of this library it was made from, or empty
 }
 
 export const VISIBILITIES = ['public', 'friends', 'unlisted', 'private'] as const;
@@ -32,13 +36,14 @@ export interface PublishForm {
   genre: string;        // a tag of the genre group, or empty until chosen
   sexual: string;       // one of SEXUAL, or empty until answered
   violence: string;     // one of VIOLENCE, or empty until answered
+  rerate: boolean;      // of an item's details: the two questions are answered again
   preview: Preview;
   pictures: boolean;    // the pictures chosen for the theme's components go with it
   rights: boolean;      // the author may share what is in it
 }
 
 export const newForm = (name: string): PublishForm => ({
-  item: '', title: name, description: '', changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', preview: 'drawn', pictures: false, rights: false,
+  item: '', title: name, description: '', changeNote: '', visibility: 'public', genre: '', sexual: '', violence: '', rerate: false, preview: 'drawn', pictures: false, rights: false,
 });
 
 // The form for updating `item`: as it is on Steam now. Of its age rating only what Steam keeps can be
@@ -73,13 +78,15 @@ export const MAX_TEXT = 7999;
 const bytes = (s: string) => new TextEncoder().encode(s.trim().replace(/\r/g, '')).length;
 
 export type Wrong = 'required' | 'too_long';
-// What keeps the form from being published, by field.
-export function wrongIn(f: PublishForm): Partial<Record<keyof PublishForm, Wrong>> {
+// What keeps the form from being published, by field. `details`: of an item that keeps its files, whose
+// rights were confirmed with them, and whose rating stays unless it is rated again.
+export function wrongIn(f: PublishForm, details = false): Partial<Record<keyof PublishForm, Wrong>> {
   const wrong: Partial<Record<keyof PublishForm, Wrong>> = {};
   if (!f.title.trim()) wrong.title = 'required';
   else if (bytes(f.title) > MAX_TITLE) wrong.title = 'too_long';
   if (bytes(f.description) > MAX_TEXT) wrong.description = 'too_long';
   if (f.item && bytes(f.changeNote) > MAX_TEXT) wrong.changeNote = 'too_long';
-  for (const key of ['genre', 'sexual', 'violence', 'rights'] as const) if (!f[key]) wrong[key] = 'required';
+  const asked = ['genre', ...(details && !f.rerate ? [] : ['sexual', 'violence'] as const), ...(details ? [] : ['rights'] as const)] as const;
+  for (const key of asked) if (!f[key]) wrong[key] = 'required';
   return wrong;
 }

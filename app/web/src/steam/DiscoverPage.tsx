@@ -1,6 +1,7 @@
-// 发现: the Steam Workshop inside the app, in the Steam edition only. What is popular comes first, as
-// a wall of previews that loads more as it is scrolled: each in its own proportions, in columns of one
-// width, or all of them square. A search and the filters, which open over the page, narrow it. The item
+// 发现: the Steam Workshop inside the app, in the Steam edition only: a wall of previews that loads more
+// as it is scrolled, each in its own proportions, in columns of one width, or all of them square. What is
+// popular this week comes first until another order or time range is chosen. A search and the filters,
+// which open over the page, narrow it. The item
 // chosen opens beside the wall, where it is subscribed to, downloaded and installed into the library.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
@@ -36,13 +37,18 @@ import {
   subscribeTo,
   TYPE_TAGS,
   useSteam,
+  type Days,
   type Filters,
   type Layout,
+  type Sort,
   type SteamStatus,
   type WorkshopEntry,
 } from './state';
 import { descriptorLabel, ratingBadge, tagLabel } from './tags';
 import { arrange, CAPTION, type Place } from './wall';
+
+const SORTS: Sort[] = ['trend', 'recent', 'subscribed', 'rating'];
+const DAYS: Days[] = [1, 7, 30, 90, 365, 0];
 
 export function DiscoverPage() {
   const s = useSteam();
@@ -89,6 +95,12 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
         <input type="search" aria-label={t('discover.search')} placeholder={t('discover.search')} value={text} spellCheck={false} disabled={disabled}
           onChange={e => { setText(e.currentTarget.value); setFilters({ text: e.currentTarget.value }); }} />
       </label>
+      <Select size="sm" label={t('discover.sort')} className="disc-order" disabled={disabled} value={f.sort}
+        options={SORTS.map(v => ({ value: v, label: t(`discover.sort.${v}`) }))} onChange={v => setFilters({ sort: v as Sort })} />
+      {f.sort === 'trend' && (
+        <Select size="sm" label={t('discover.days')} className="disc-order" disabled={disabled} value={String(f.days)}
+          options={DAYS.map(v => ({ value: String(v), label: t(`discover.days.${v}`) }))} onChange={v => setFilters({ days: +v as Days })} />
+      )}
       <Popover trapFocus positioning={{ position: 'below', align: 'start', offset: 6 }}>
         <PopoverTrigger disableButtonEnhancement>
           <Button size="sm" variant="ghost" disabled={disabled} icon={<Filter16Regular />} aria-label={on ? t('discover.filters_n', { n: on }) : undefined}>

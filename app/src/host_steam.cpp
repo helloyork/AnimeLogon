@@ -166,8 +166,12 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
     } else if (op == L"steamInstall") {
         InstallFromSteam(m[L"items"]);
     } else if (op == L"steamPublishOpen") {
-        OpenPublish(m[L"theme"].Str());
-    } else if (op == L"steamPublishOwn") {
+        OpenPublish(m[L"theme"].Str(), item);
+    } else if (op == L"steamDetailsOpen") {
+        OpenDetails(item);
+    } else if (op == L"steamDelete") {
+        DeletePublished(item);
+    } else if (op == L"steamOwn") {
         AskPublished();
     } else if (op == L"steamPublishCover") {
         MakeCover(m[L"pictures"].Bool());
@@ -302,6 +306,8 @@ void Host::SteamAnswered(const SteamRequest &r, const json::Value &v) {
         PublishedAnswered(r, v);
     } else if (r.kind == L"publish") {
         PublishAnswered(v);
+    } else if (r.kind == L"delete") {
+        DeleteAnswered(r.item, v);
     } else if (r.kind == L"subscribed") {
         steamItemsAsked_ = false;
         if (ok) {
