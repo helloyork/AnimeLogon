@@ -28,7 +28,7 @@ export interface Selection {
 export const THEME_SETTINGS = '#theme';
 
 export type Dialog = { id: number } & (
-  | { kind: 'problem'; text: string }
+  | { kind: 'problem'; text: string; title?: string }
   | { kind: 'monitor'; theme: string }
   | { kind: 'name'; title: string; value: string; action: string; free?: boolean; run: (name: string) => void }  // `free`: no administrator is asked
   | { kind: 'credit'; theme: string }  // a theme's author and credit, to change
@@ -41,7 +41,7 @@ export type Dialog = { id: number } & (
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
-  | { kind: 'pictures'; theme: string; count: number }  // whether a theme's or the project's pictures are exported with it
+  | { kind: 'export'; theme: string; pictures: number; fonts: boolean }  // whether a theme's or the project's pictures are exported with it, and a theme's fonts beside it
   // A theme or component of the person's, to the Steam Workshop, or with '' an item's details; `form` and
   // `error` after an upload that failed.
   | { kind: 'publish'; source: string; form?: PublishForm; error?: string }
@@ -400,7 +400,7 @@ export const buildProject = () => send('projectBuild');
 // with it is asked first, as when a theme is exported.
 export function writeProject() {
   const count = (state.open?.instances ?? []).flatMap(i => i.settings ?? []).filter(st => st.kind === 'picture' && st.value).length;
-  if (count && state.project) openDialog({ kind: 'pictures', theme: state.project.id, count });
+  if (count && state.project) openDialog({ kind: 'export', theme: state.project.id, pictures: count, fonts: false });
   else send('projectExport', { pictures: false });
 }
 export function renameProject() {
@@ -801,7 +801,7 @@ function receive(m: FromNative) {
     case 'snapshot': void onSnapshot(m); break;
     case 'toast': toast(m.text, m.action); break;
     case 'diagnostics': setState({ diagnosing: m.busy }); break;
-    case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
+    case 'problem': openDialog({ kind: 'problem', text: m.text, title: m.title }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0, cancellable: m.cancellable ?? true } : null }); break;
     case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
     case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
@@ -835,7 +835,7 @@ function receive(m: FromNative) {
     }
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
-    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count }); break;
+    case 'export': openDialog({ kind: 'export', theme: m.theme, pictures: m.pictures, fonts: m.fonts }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });

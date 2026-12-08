@@ -204,6 +204,8 @@ target_sources(animelogon_tests PRIVATE library_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE mfplat mfreadwrite mfuuid ole32 delayimp)
 target_link_options(animelogon_tests PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 
+# Exporting a theme with its font files beside the package, with small fonts made in memory.
+target_sources(animelogon_tests PRIVATE export_fonts_tests.cpp)
 # Exporting a video wallpaper with its sound and importing it again, with Media Foundation for
 # real on a clip made by the test.
 target_sources(animelogon_tests PRIVATE export_sound_tests.cpp ${PROJECT_SOURCE_DIR}/config/src/remux.cpp)

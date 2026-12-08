@@ -723,7 +723,7 @@ export type FromNative =
   | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
-  | { type: 'problem'; text: string }
+  | { type: 'problem'; text: string; title: string }  // `title` '' for something that went wrong
   | { type: 'busy'; label: string | null; percent?: number; cancellable?: boolean }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
   | MovedMessage
@@ -738,9 +738,10 @@ export type FromNative =
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
-  // Before a theme whose components show `count` pictures the person chose goes where `purpose` says:
-  // answered with the op `op`, the theme and whether its pictures go with it (`pictures`)
-  | { type: 'pictures'; theme: string; count: number }
+  // Before a theme is exported whose components show `pictures` pictures the person chose, or use font
+  // files (`fonts`): answered with the op export, the theme, whether its pictures go with it (`pictures`)
+  // and whether the font files are copied beside it (`fonts`)
+  | { type: 'export'; theme: string; pictures: number; fonts: boolean }
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)

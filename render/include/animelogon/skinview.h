@@ -109,6 +109,11 @@ public:
     bool Init(ID2D1Device *device);
     void Release();
 
+    // Looks the library's font files up again from the next Set on: one that was not there when it was
+    // first asked for may have been imported since, or one it holds is to be removed (previews, whose
+    // view outlives both).
+    void ForgetFonts() { files_.clear(); }
+
     // `format` is the regional format; the style may put the words in another language.
     void Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format);
     // A format 2 component's placement, evaluated again on each Tick that finds something it reads
@@ -771,7 +776,7 @@ private:
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_;  // round caps and joins, for lines
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
     Microsoft::WRL::ComPtr<IDWriteFontCollection> system_;  // the fonts installed for all users
-    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once loaded
+    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once asked for
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> shadows_;
     std::vector<Slot> slots_;
 };

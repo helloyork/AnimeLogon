@@ -60,6 +60,8 @@ public:
     void SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples = false) {
         pictures_ = std::move(pictures), samples_ = samples;
     }
+    // The next picture looks the library's font files up again (SkinView::ForgetFonts).
+    void ForgetFonts() { view_.ForgetFonts(); }
     // The glass of the last picture drawn (SkinView::Glasses), in its pixels: over a transparent
     // background it shows nothing of what will be under it, for the caller to draw there.
     const std::vector<SkinView::Glass> &Glasses() const { return glasses_; }
