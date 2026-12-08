@@ -19,6 +19,7 @@
 
 #include "json.h"
 #include "rating.h"
+#include "staging.h"
 #include "workshop_item.h"
 
 namespace app::steam_workshop {
@@ -206,7 +207,7 @@ struct ThemeFacts {
     bool greeting = false;          // it brings a greeting
     bool components = false;        // it shows at least one component
     bool customComponents = false;  // the package carries components of its own (CarriesOwnComponents)
-    bool customizable = false;      // its web wallpaper has settings
+    bool customizable = false;      // its web wallpaper or scene has settings
     std::wstring genre;             // one of kGenres
     std::wstring rating;            // as RatingFor gave it
 };
@@ -240,7 +241,7 @@ struct ThemeSource {
     bool scene = false;
     std::wstring workshop;  // theme::Credit::workshop
 };
-Refusal RefusalFor(const ThemeSource &theme, const Records &records);
+Refusal RefusalFor(const ThemeSource &theme, const Records &records, bool takesScenes = staging::kTakesScenes);
 struct ComponentSource {
     std::wstring id;       // the component's, in the library
     bool builtIn = false;

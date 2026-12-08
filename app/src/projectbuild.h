@@ -49,6 +49,31 @@ std::unique_ptr<Snapshot> Take(const project::Folder &folder, const project::Mom
 bool Items(const Snapshot &project, const std::wstring &workDir, bool pictures, const std::atomic<bool> &cancel,
            std::vector<animelogon::package::Item> *items, std::wstring *error);
 bool WriteTheme(const Snapshot &project, const std::wstring &path, bool pictures, const std::atomic<bool> &cancel, std::wstring *error);
+
+// Whether a project is built with a scene for its wallpaper, and why: its picture was animated, and no picture
+// can stand for it. Quick enough for the window's thread.
+enum class AsScene {
+    No,
+    Moves,  // something in it moves
+    Other,  // it can be set, places something by the display, or has more layers apart than a picture may
+};
+AsScene BuiltAsScene(const project::Folder &folder, const project::Moment &moment);
+
+// The project's theme as whoever gets it has it, for the Workshop. The person's library has nothing of it.
+struct Packed {
+    bool ok = false;
+    std::wstring error;          // a sentence for the person, empty when cancelled
+    std::wstring package;        // the .altheme
+    bool ownComponents = false;  // it carries components (steam_workshop::CarriesOwnComponents)
+    // A library it alone was imported into, laid out as a sandbox's (paths.h), and the id it has there.
+    std::wstring root, theme;
+};
+// Everything goes into `dir`, which is made anew. What could not be imported is not packed, so that nothing is
+// published that nobody can install.
+Packed Pack(const Snapshot &project, const std::wstring &dir, bool pictures, const std::atomic<bool> &cancel);
+// The stores under Packed::root.
+std::wstring DataIn(const std::wstring &root);
+
 // The same package staged in `dir`, an import directory (staging::NewImportDir), for --commit-package.
 // An .altheme from outside that holds a scene is still turned away (staging::kTakesScenes): the
 // project's own scene is staged beside the rest of its theme.

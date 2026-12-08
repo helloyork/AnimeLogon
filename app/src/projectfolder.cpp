@@ -245,7 +245,7 @@ std::string SerializeInfo(const Info &info) {
     for (const std::wstring &id : info.old) old += (old.empty() ? L"" : L" ") + id;
     std::wstring text = L"format = " + std::to_wstring(kFormat) + L"\r\nid = " + info.id + L"\r\nname = " + info.name + L"\r\nbuilt = " + info.built + L"\r\n";
     if (!old.empty()) text += L"old = " + old + L"\r\n";
-    if (!info.item.empty()) text += L"item = " + info.item + L"\r\n";
+    if (!info.item.empty()) text += L"item = " + info.item + L"\r\nitem-of = " + info.itemOf + L"\r\n";
     return ToUtf8(text);
 }
 
@@ -264,6 +264,7 @@ bool ParseInfo(std::string_view text, Info *out) {
         else if (key == L"name") info.name = value;
         else if (key == L"built" && IsHex(value, 16)) info.built = value;
         else if (key == L"item" && std::all_of(value.begin(), value.end(), iswdigit)) info.item = value;
+        else if (key == L"item-of" && IsHex(value, 16)) info.itemOf = value;
         else if (key == L"old")
             for (size_t at = 0; at < value.size(); at += 17)
                 if (const std::wstring id = value.substr(at, 16); IsHex(id, 16)) info.old.push_back(id);

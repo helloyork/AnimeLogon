@@ -1,0 +1,244 @@
+// A project on its way to the Steam Workshop: which project a copied folder is, its theme packed without the
+// library having it (app/src/projectbuild.h Pack), the folder that is uploaded (workshop_publish.h) imported as
+// whoever subscribes to it gets it, and the picture drawn for it (themepreview.h).
+#include "project_box.h"
+
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <map>
+
+#include "animelogon/files.h"
+#include "animelogon/scenehost.h"
+#include "animelogon/sha256.h"
+#include "animelogon/skinpreview.h"
+#include "steam_workshop.h"
+#include "themepreview.h"
+#include "workshop_publish.h"
+
+using namespace projectbox;
+using namespace app;
+namespace fs = std::filesystem;
+namespace sw = app::steam_workshop;
+namespace wp = app::workshop_publish;
+
+namespace {
+
+std::map<std::wstring, std::string> Everything(const std::wstring &dir) {
+    std::map<std::wstring, std::string> all;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::vector<uint8_t> b;
+        if (it->is_regular_file(ec) && it->path().filename() != L"lock" && secure::ReadFileBytes(it->path().wstring(), &b, 1 << 28))
+            all[it->path().wstring().substr(dir.size())] = std::string(b.begin(), b.end());
+    }
+    return all;
+}
+
+// A project's scene is drawn by scene.exe, which needs a real graphics adapter, as hosted runners have none.
+bool CanDraw() {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC d{};
+    std::wstring why;
+    if (scene::Device(&device, &why) && SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) &&
+        !(d.VendorId == 0x1414 && d.DeviceId == 0x8c))
+        return true;
+    std::printf("  skipped: no hardware adapter to draw a scene with\n");
+    return false;
+}
+
+std::unique_ptr<projectbuild::Snapshot> Take(Page &page) {
+    return projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+}
+
+wp::Form Filled() {
+    wp::Form f;
+    f.title = L"Harbour";
+    f.visibility = L"private";
+    f.genre = L"Landscape";
+    return f;
+}
+
+bool Has(const std::vector<std::wstring> &list, const wchar_t *what) { return std::find(list.begin(), list.end(), what) != list.end(); }
+
+}  // namespace
+
+// A moved folder is the project it was, and so is a copy on another computer. A copy of one that is still there
+// is another project, which keeps the first one's item only to be asked about.
+TEST(ProjectCopiedIsAnotherProject) {
+    const Box box;
+    Page page;
+    CHECK(page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\first"), Projects::Plain(), L"First", &page.why)));
+    project::Info info = page.projects.folder()->info();
+    const std::wstring id = info.id;
+    info.built = kTheme;
+    info.old = {kOther};
+    info.item = L"700";
+    info.itemOf = id;
+    CHECK(page.projects.folder()->Change(info));
+    project::Info read;
+    CHECK(project::ParseInfo(project::SerializeInfo(info), &read) && read == info && read.OwnItem());
+    const std::string state = page.Now();
+    page.Close();
+
+    fs::copy(box.dir + L"\\first", box.dir + L"\\copy", fs::copy_options::recursive);
+    CHECK(page.Open(box.dir + L"\\copy"));
+    const project::Info copy = page.projects.folder()->info();
+    CHECK(copy.id != id && copy.built.empty() && copy.old.empty() && copy.item == L"700" && copy.itemOf == id && !copy.OwnItem());
+    CHECK(page.projects.id() == copy.id && page.Now() == state && page.library.Entry(copy.id));
+    page.Close();
+    // The first is untouched, and either keeps its id from now on, however its path is written.
+    CHECK(page.Open(box.dir + L"\\first") && page.projects.folder()->info() == info);
+    page.Close();
+    CHECK(page.Open(box.dir + L"\\copy") && page.projects.folder()->info() == copy);
+    page.Close();
+    CHECK(page.Open(box.dir + L"\\copy\\..\\FIRST") && page.projects.folder()->info() == info);
+    page.Close();
+
+    fs::rename(box.dir + L"\\first", box.dir + L"\\moved");
+    CHECK(page.Open(box.dir + L"\\moved") && page.projects.folder()->info() == info);
+    page.Close();
+    // Where no project was opened before.
+    DeleteFileW((paths::UserDataDir() + L"\\projects.txt").c_str());
+    fs::copy(box.dir + L"\\moved", box.dir + L"\\elsewhere", fs::copy_options::recursive);
+    CHECK(page.Open(box.dir + L"\\elsewhere") && page.projects.folder()->info() == info && page.projects.folder()->info().OwnItem());
+}
+
+// Any number of projects opened since, the first one is still known.
+TEST(ProjectCopiedLongAfterItWasOpened) {
+    const Box box;
+    Page page;
+    const auto make = [&](const std::wstring &name) {
+        return page.Opened(page.projects.Begin(project::Folder::New(box.dir + L"\\" + name), Projects::Plain(), name, &page.why));
+    };
+    CHECK(make(L"first"));
+    const std::wstring id = page.projects.id();
+    for (int n = 0; n < 25; ++n) CHECK(make(L"p" + std::to_wstring(n)));
+    page.Close();
+    CHECK(Projects::Recent().size() == 20);
+    fs::copy(box.dir + L"\\first", box.dir + L"\\copy", fs::copy_options::recursive);
+    CHECK(page.Open(box.dir + L"\\copy") && page.projects.id() != id);
+}
+
+TEST(ProjectPublishedAsWhoeverGetsItHasIt) {
+    if (!CanDraw()) return;
+    const Box box;
+    wchar_t windows[MAX_PATH]{};
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    std::vector<uint8_t> arial;
+    CHECK(secure::ReadFileBytes(std::wstring(windows) + L"\\Fonts\\arial.ttf", &arial, (size_t)files::kMaxFontBytes));
+    const std::wstring font = Sha256Of(arial.data(), arial.size());
+    files::File f;
+    f.kind = files::Kind::Font;
+    f.name = L"arial.ttf";
+    f.family = L"Arial";
+    f.format = L"ttf";
+    const std::string fontInfo = files::Serialize(f);
+    CHECK(paths::CreateDirectories(files::Dir()) && scratch::WriteFileBytes(files::FontPath(font, L"ttf"), arial.data(), arial.size()) &&
+          scratch::WriteFileBytes(files::InfoPath(font), fontInfo.data(), fontInfo.size()));
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Clock(L"4") && page.Edited(page.library.SetValue(L"clock", L"font", font, 0)));
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#802040"},{"do":"rename","id":"fill-1","name":"Pier"},{"do":"set","id":"fill-1","values":{"width":600,"height":1080}})"));
+    CHECK(projectbuild::BuiltAsScene(*page.projects.folder(), page.projects.now()) == projectbuild::AsScene::No);
+    const std::wstring project = page.projects.folder()->dir(), work = box.dir + L"\\work";
+    const auto library = Everything(paths::DataDir()), folder = Everything(project), person = Everything(paths::UserDataDir());
+    const std::string now = page.Now();
+    const auto untouched = [&] {
+        return Everything(paths::DataDir()) == library && Everything(project) == folder && Everything(paths::UserDataDir()) == person && page.Now() == now;
+    };
+    CHECK(CreateDirectoryW(work.c_str(), nullptr));
+
+    // Given up, it leaves nothing but what the caller removes.
+    auto taken = Take(page);
+    const std::atomic<bool> stop{true}, cancel{false};
+    projectbuild::Packed packed = projectbuild::Pack(*taken, work + L"\\packed", false, stop);
+    CHECK(!packed.ok && packed.error.empty() && untouched());
+    // And again in the same place.
+    packed = projectbuild::Pack(*taken, work + L"\\packed", false, cancel);
+    if (!packed.ok) std::printf("  not packed: %s\n", ToUtf8(packed.error).c_str());
+    CHECK(packed.ok && untouched());
+
+    // Its picture is drawn from what was packed.
+    const std::wstring cover = work + L"\\cover.jpg";
+    paths::UseSandbox(packed.root);
+    const themepreview::Made drawn = themepreview::Cover({}, packed.theme, DiskStore(), cover, true);
+    paths::UseSandbox(box.dir);
+    CHECK(drawn.ok);
+
+    const wp::Made made = wp::MakeProjectFolder(packed, Filled(), page.library.settings(), cover, work);
+    CHECK(made.ok && sw::Inspect(made.folder).contents == sw::Contents::Ok && made.item.title == L"Harbour");
+    CHECK(Has(made.item.tags, L"Picture") && Has(made.item.tags, L"Landscape") && untouched());
+    size_t uploaded = 0;
+    for (const auto &e : fs::directory_iterator(made.folder)) uploaded += e.exists() ? 1 : 0;
+    CHECK(uploaded == 3);  // the package, its picture and workshop.json
+
+    // As a subscriber's library has it.
+    const std::wstring import = staging::NewImportDir();
+    const scratch::PlainTarget theirs(box.dir + L"\\theirs");
+    store::PackageResult result;
+    CHECK(staging::Package(made.folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Theme), import, cancel, {}).ok &&
+          store::CommitPackage(theirs, import, &result) == commit::kOk);
+    secure::RemoveTree(import);
+    theme::Theme t;
+    CHECK(scratch::ScratchStore(theirs).LoadTheme(result.themeId, &t, nullptr) && t.name == L"Harbour");
+    CHECK(t.layers.size() == 1 && t.layers[0].own && t.layers[0].name == L"Pier");
+    const theme::Instance *clock = t.Find(L"clock");
+    CHECK(clock && clock->sets.count(L"p1.offset-x") && clock->sets.at(L"p1.offset-x") == L"4" && clock->sets.at(L"font") == font);
+    std::vector<uint8_t> carried;
+    CHECK(secure::ReadFileBytes(store::In(theirs, files::FontPath(font, L"ttf")), &carried, (size_t)files::kMaxFontBytes) && carried == arial);
+
+    // Every step of the project can still be undone.
+    taken.reset();
+    CHECK(page.Undo() && page.Redo() && page.Now() == now);
+}
+
+// While nobody could install it, a project whose theme has a scene is not published; staging::kTakesScenes alone
+// says whether anybody can.
+TEST(ProjectWithASceneIsPublishedOnceScenesAreTaken) {
+    if (!CanDraw()) return;
+    using projectbuild::AsScene;
+    const Box box;
+    Page page;
+    const auto as = [&] { return projectbuild::BuiltAsScene(*page.projects.folder(), page.projects.now()); };
+    CHECK(page.New(box.file, L"Harbour") && as() == AsScene::No && page.Animate() && as() == AsScene::No);
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#802040"},{"do":"set","id":"fill-1","values":{"width":1920,"height":1080}})") && as() == AsScene::No);
+    CHECK(page.Edited(!page.library.AddInstance(L"battery", 0).empty()));
+    CHECK(page.library.Edited(page.projects.id()).Stack() == (std::vector<std::wstring>{L"battery", L"fill-1", L"clock"}));
+    CHECK(page.Edit(LR"({"do":"add","kind":"particles","preset":"petals"})") && as() == AsScene::Moves);
+    // Hidden, it is not built, and nothing moves.
+    CHECK(page.Edit(LR"({"do":"set","id":"particles-1","values":{"hidden":true}})") && as() == AsScene::No && page.Undo() && as() == AsScene::Moves);
+    sw::ThemeSource source;
+    source.id = page.projects.id();
+    source.scene = true;
+    CHECK(sw::RefusalFor(source, {}, false) == sw::Refusal::Scene && sw::RefusalFor(source, {}, true) == sw::Refusal::None);
+
+    const std::wstring work = box.dir + L"\\work";
+    CHECK(CreateDirectoryW(work.c_str(), nullptr));
+    const std::atomic<bool> cancel{false};
+    const projectbuild::Packed packed = projectbuild::Pack(*Take(page), work + L"\\packed", false, cancel);
+    CHECK(packed.ok == staging::kTakesScenes && packed.error.empty() == staging::kTakesScenes);
+    if (packed.ok) {
+        paths::UseSandbox(packed.root);
+        const bool drawn = themepreview::Cover({}, packed.theme, DiskStore(), work + L"\\cover.jpg", true).ok;
+        paths::UseSandbox(box.dir);
+        CHECK(drawn);
+        const wp::Made made = wp::MakeProjectFolder(packed, Filled(), page.library.settings(), work + L"\\cover.jpg", work);
+        CHECK(made.ok && sw::Inspect(made.folder).contents == sw::Contents::Ok);
+    }
+
+    // The picture of a theme with a scene, whatever it is drawn for: the battery is behind the layer over it.
+    std::wstring built;
+    CHECK(page.Build(&built) == projectbuild::Outcome::Done);
+    Settings with, without;
+    without.themeOverrides[built].instances[L"battery"].visible = false;
+    Picture a, b;
+    CHECK(themepreview::Cover(with, built, DiskStore(), work + L"\\a.jpg").ok && LoadPicture(work + L"\\a.jpg", 0, &a));
+    CHECK(themepreview::Cover(without, built, DiskStore(), work + L"\\b.jpg").ok && LoadPicture(work + L"\\b.jpg", 0, &b));
+    int off = a.bgra.size() == b.bgra.size() ? 0 : 999;
+    for (size_t i = 0; i < a.bgra.size() && i < b.bgra.size(); ++i) off = std::max(off, std::abs(a.bgra[i] - b.bgra[i]));
+    std::printf("  the battery behind a layer changes the picture by %d\n", off);
+    CHECK(off <= 8);
+}

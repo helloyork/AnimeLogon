@@ -103,8 +103,8 @@
 .fsecret .field { flex: 1; min-width: 0; }
 .field.bad, .field.bad:hover { border-color: var(--danger); }
 .field.bad:focus-within { box-shadow: 0 0 0 1px var(--danger); }
-.field.area { height: auto; padding: 6px 10px; align-items: stretch; }
-.field.area textarea { flex: 1; min-width: 0; min-height: 60px; padding: 0; border: 0; outline: none; resize: vertical; background: transparent; font: inherit; line-height: 22px; }
+.field.multiline { height: auto; padding: 6px 10px; align-items: stretch; }
+.field.multiline textarea { flex: 1; min-width: 0; min-height: 60px; padding: 0; border: 0; outline: none; resize: vertical; background: transparent; font: inherit; line-height: 22px; }
 .field.narrowfield { width: 160px; }
 .field.narrowfield input { width: 100%; }
 .field input[type=time]::-webkit-calendar-picker-indicator { filter: var(--icon-filter, none); opacity: .7; cursor: pointer; }

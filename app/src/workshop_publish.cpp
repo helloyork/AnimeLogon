@@ -14,6 +14,7 @@
 #include "animelogon/log.h"
 #include "animelogon/music.h"
 #include "animelogon/package.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -123,6 +124,11 @@ steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const Settings &setti
             facts.customizable = secure::ReadFileBytes(w.webSettingsPath, &xml, websettings::kMaxBytes) &&
                                  websettings::Parse(std::string_view((const char *)xml.data(), xml.size()), &d, nullptr) && !d.settings.empty();
         }
+        if (w.kind == WallpaperKind::Scene) {
+            scenegraph::Document d;
+            std::wstring why;
+            facts.customizable = scenegraph::Parse(scratch::ReadText(w.scenePath, scenegraph::kMaxTextBytes), scenegraph::Mode::Stored, &d, &why) && !d.settings.empty();
+        }
     }
     const music::Music m = music::Resolve(own, &overrides, wallpaper ? &w : nullptr, [&store](const std::wstring &file, files::File *f) {
         return store.LoadSound(file, f, nullptr);
@@ -167,6 +173,14 @@ Made Describe(const std::wstring &folder, const Form &form, const std::wstring &
     return made;
 }
 
+// With what the form says among the facts about a theme.
+std::vector<std::wstring> TagsOf(steam_workshop::ThemeFacts facts, bool ownComponents, const Form &form) {
+    facts.customComponents = ownComponents;
+    facts.genre = form.genre;
+    facts.rating = steam_workshop::RatingFor(form.sexual, form.violence).rating;
+    return steam_workshop::TagsFor(facts);
+}
+
 }  // namespace
 
 Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settings, const ThemeStore &store, const std::wstring &cover,
@@ -182,11 +196,17 @@ Made MakeFolder(const std::wstring &id, const Form &form, const Settings &settin
     const std::wstring package = folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Theme);
     std::wstring why;
     if (!package::Write(items, package, &why)) return Failed(i18n::Tr("export.error.write", {{L"path", package}}), why);
-    steam_workshop::ThemeFacts facts = FactsOf(id, settings, store);
-    facts.customComponents = steam_workshop::CarriesOwnComponents(items);
-    facts.genre = form.genre;
-    facts.rating = steam_workshop::RatingFor(form.sexual, form.violence).rating;
-    return Describe(folder, form, cover, steam_workshop::TagsFor(facts));
+    return Describe(folder, form, cover, TagsOf(FactsOf(id, settings, store), steam_workshop::CarriesOwnComponents(items), form));
+}
+
+Made MakeProjectFolder(const projectbuild::Packed &packed, const Form &form, const Settings &settings, const std::wstring &cover,
+                       const std::wstring &workDir) {
+    const std::wstring folder = workDir + L"\\item", package = folder + L"\\" + workshop_item::PackageName(workshop_item::Kind::Theme);
+    if (!CreateDirectoryW(folder.c_str(), nullptr)) return Failed(i18n::Tr("error.temp_dir"), folder + L" cannot be made");
+    if (!MoveFileExW(packed.package.c_str(), package.c_str(), 0))
+        return Failed(i18n::Tr("export.error.write", {{L"path", package}}), Format(L"%s cannot be moved (%lu)", packed.package.c_str(), GetLastError()));
+    const scratch::PlainTarget library(projectbuild::DataIn(packed.root));
+    return Describe(folder, form, cover, TagsOf(FactsOf(packed.theme, settings, scratch::ScratchStore(library)), packed.ownComponents, form));
 }
 
 Made MakeComponentFolder(const std::wstring &id, const Form &form, const ThemeStore &store, const std::wstring &cover, const std::wstring &workDir) {

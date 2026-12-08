@@ -1,4 +1,4 @@
-// Publishing a theme or component to the Steam Workshop, as a new item or as an update of one of the account's, or
+// Publishing a theme, component or project to the Steam Workshop, as a new item or as an update of one of the account's, or
 // changing what Steam says about an item that keeps its files (its details, opened from the Editor's list), the
 // way Wallpaper Engine's own dialog does it: what the Workshop shows (its preview picture, title,
 // description, genre), who sees it, and two questions its age rating follows from. The native side
@@ -13,7 +13,7 @@ import { closeDialog, toast, type Dialog as DialogState } from '../store';
 import { Button, cx, Progress, Segmented, Select, Switch, TextInput } from '../ui/controls';
 import { Preview as Picture } from './DiscoverPage';
 import { OwnProblem } from './OwnProblem';
-import { formOf, itemFor, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type Preview, type PublishForm, type Wrong } from './publish';
+import { formOf, newForm, ratingOf, SEXUAL, startForm, VIOLENCE, VISIBILITIES, wrongIn, type Preview, type PublishForm, type Wrong } from './publish';
 import { askCover, closePublish, GENRE_TAGS, openInSteam, pickPreview, publish, useSteam } from './state';
 import { tagLabel } from './tags';
 
@@ -49,10 +49,7 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
       const { preview } = d.form;
       setForm({ ...d.form, item: item ? item.id : '', preview: (preview === 'own' && !p.picture) || (preview === 'kept' && !item?.preview) ? 'drawn' : preview });
     }
-    else {
-      const item = itemFor(own, p.kind, p.item, p.name);
-      setForm(item ? formOf(item, p.name) : newForm(p.name, p.description));
-    }
+    else setForm(startForm(own, p));
   }, [form, p, own, d.form]);
 
   // A picture just picked is the one it gets. One taken again after a failed upload is what the form
@@ -117,8 +114,11 @@ function Field({ label, htmlFor, wrong, children }: { label: string; htmlFor?: s
 }
 
 function Area({ id, value, rows, onChange }: { id: string; value: string; rows: number; onChange: (v: string) => void }) {
-  return <label className="field area"><textarea id={id} rows={rows} value={value} spellCheck={false} onChange={e => onChange(e.currentTarget.value)} /></label>;
+  return <label className="field multiline"><textarea id={id} rows={rows} value={value} spellCheck={false} onChange={e => onChange(e.currentTarget.value)} /></label>;
 }
+
+// Stands for no item and not for a new one either (PublishForm.undecided).
+const UNDECIDED = '?';
 
 function Form({ form: f, set, replace, wrong, error }: {
   form: PublishForm;
@@ -140,6 +140,7 @@ function Form({ form: f, set, replace, wrong, error }: {
   const item = own.find(i => i.id === f.item);
   // Another item, or a new one: the form starts again from that, but for what is not the item's.
   const target = (item: string) => {
+    if (item === UNDECIDED) return;
     const chosen = own.find(i => i.id === item);
     const next = chosen ? formOf(chosen, p.name) : newForm(p.name, p.description);
     replace({ ...next, preview: f.preview === 'own' ? 'own' : next.preview, pictures: f.pictures, rights: f.rights });
@@ -174,9 +175,9 @@ function Form({ form: f, set, replace, wrong, error }: {
       </div>
       <div className="pub-fields dlg-stack">
         {!details && own.length > 0 && (
-          <Field label={t('publish.target')} htmlFor={id + 'target'}>
-            <Select id={id + 'target'} label={t('publish.target')} value={f.item} onChange={target}
-              options={[{ value: '', label: t('publish.target.new') }, ...own.map(i => ({ value: i.id, label: t('publish.target.update', { name: i.title || p.name }) }))]} />
+          <Field label={t('publish.target')} htmlFor={id + 'target'} wrong={wrong.item}>
+            <Select id={id + 'target'} label={t('publish.target')} value={f.undecided ? UNDECIDED : f.item} onChange={target}
+              options={[...(f.undecided ? [{ value: UNDECIDED, label: t('publish.choose') }] : []), { value: '', label: t('publish.target.new') }, ...own.map(i => ({ value: i.id, label: t('publish.target.update', { name: i.title || p.name }) }))]} />
           </Field>
         )}
         <Field label={t('publish.name')} htmlFor={id + 'title'} wrong={wrong.title}>
