@@ -14,6 +14,7 @@ export function exposeForTests() {
     PV: () => pv,
     FEED: () => getState().feed,
     PROJECT: () => getState().project,
+    STATE: () => getState(),
   };
   for (const [name, get] of Object.entries(getters)) Object.defineProperty(w, name, { get, configurable: true });
   Object.assign(w, {

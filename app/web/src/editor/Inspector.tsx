@@ -1,6 +1,6 @@
 // The panel beside the stage, where what is selected is adjusted. It shows one thing at a time: the theme
 // (in the first window, its outline and everything that is the whole theme's); a component; one part of it.
-// The trail at its top goes back up. In the Editor, whose list of layers is always there (Outline.tsx), it
+// The trail at its top goes back up. In the Editor, whose list of layers is always there (LayerList.tsx), it
 // starts at what is selected in that list: a component, a layer, the background, the theme's settings.
 // Each is a few sections that fold, their values in a grid of labels and controls; a folded section says
 // on its heading what values it holds.
@@ -18,10 +18,12 @@ import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, viewFor, type View } from './fields';
 import { adjustment, centreOf, clamp, geometry, offsetsTurnedTo, placeCentre, roundTo, shownOffset, SIZE_STEP, wholePlacement } from './geometry';
 import { ShapePicture, Outline } from './Outline';
+import { CAMERA, canAnimate, effectOf, sceneLayer } from './scene';
+import { CameraView, EffectView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
 import { OpenRow, Section, useSections, type Sections } from './sections';
 import { GreetingView, MusicView, PluginSoundOff } from './sound';
 import { OrderItems } from './stacking';
-import { ChangeWallpaper, sceneMenus, WallpaperFields, wallpaperFields } from './wallpaper';
+import { authored, AuthorSettings, ChangeWallpaper, sceneMenus, WallpaperFields, wallpaperFields } from './wallpaper';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
 // A backdrop's corners and padding shape a plate; a glow has neither.
@@ -33,7 +35,8 @@ export function Inspector() {
   const sel = s.sel;
   const inst = instOf(sel.inst);
   // In the Editor only a part is under what the list names.
-  const depth = !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
+  const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part);
+  const depth = effect ? 2 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
   const key = `${sel.inst ?? ''}/${sel.part ?? ''}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
@@ -56,6 +59,9 @@ export function Inspector() {
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else if (!EDITOR) view = <Overview />;
+  else if (layer && effect) view = <EffectView layer={layer} effect={effect} />;
+  else if (layer) view = <SceneLayerView layer={layer} />;
+  else if (sel.inst === CAMERA) view = <CameraView />;
   else if (sel.inst === THEME_SETTINGS) view = <ThemeSettingsView />;
   else if (layerOf(sel.inst)) view = <LayerView layer={layerOf(sel.inst)!} />;
   else view = <BackgroundView />;
@@ -89,7 +95,7 @@ const underBackground = () => (EDITOR ? [inOutline(), { label: tr('outline.backg
 // The first window's: the outline, then the picture's fields and what is the whole theme's.
 function Overview() {
   const s = useStore();
-  const sections = useSections('overview', ['outline', 'picture']);
+  const sections = useSections('overview', ['outline', 'picture', 'author']);
   const t = s.open!;
   return (
     <>
@@ -100,6 +106,7 @@ function Overview() {
       {t.wallpaper.kind !== 'none' && (
         <Section value="picture" title={tr('inspector.picture_section')} sections={sections}><WallpaperFields /></Section>
       )}
+      {authored(t.wallpaper) && <Section value="author" title={tr('inspector.author_settings')} sections={sections}><AuthorSettings /></Section>}
       <ThemeSections sections={sections} />
     </>
   );
@@ -148,7 +155,7 @@ function ThemeSections({ sections }: { sections: Sections }) {
 
 /* --- the Editor: the background, a layer --- */
 function BackgroundView() {
-  const sections = useSections('background', ['look']);
+  const sections = useSections('background', ['effects', 'look']);
   const t = useStore().open!, wp = t.wallpaper;
   return (
     <>
@@ -156,7 +163,8 @@ function BackgroundView() {
         sub={<div className="sub"><span className="t-cap3 ellipsis num" title={wp.name}>{[wp.name, wp.meta].filter(Boolean).join(' · ')}</span></div>}>
         <ChangeWallpaper />
       </Head>
-      {wp.kind !== 'none' && <Section value="look" title={tr('inspector.look')} sections={sections}><WallpaperFields /></Section>}
+      {canAnimate() && <GroundEffects sections={sections} />}
+      {wp.kind !== 'none' && <Section value="look" title={tr('inspector.look')} sections={sections}><WallpaperFields /><FreeGround /></Section>}
     </>
   );
 }

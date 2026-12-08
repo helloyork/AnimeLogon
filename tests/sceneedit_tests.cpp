@@ -329,6 +329,17 @@ TEST(SceneEditSettings) {
     CHECK(Refused(m, LR"({"do":"setting","id":"nobody","kind":"number","label":"a","min":0,"max":1,"default":1})") && Refused(m, LR"({"do":"settingRemove","id":"nobody"})"));
 }
 
+// An effect is known by what it was added as, and by the name it is given.
+TEST(SceneEditNamesEffects) {
+    MomentRef m = Done(Start(), LR"({"do":"effectAdd","id":"layer-1","type":"wave","as":"water"})");
+    m = Done(m, LR"({"do":"rename","id":"water-1","name":"Sea"})");
+    CHECK(Read(m).nodes[0].effects[0].id == L"water-1" && m->names.at(L"water-1") == L"Sea");
+    const MomentRef two = Done(m, LR"({"do":"duplicate","id":"layer-1"})");
+    CHECK(Read(two).nodes[1].effects[0].id == L"water-2" && two->names.at(L"water-2") == L"Sea");
+    CHECK(Done(m, LR"({"do":"effectRemove","effect":"water-1"})")->names.empty() && Done(m, LR"({"do":"rename","id":"water-1","name":""})")->names.empty());
+    CHECK(Refused(m, LR"({"do":"effectAdd","id":"layer-1","type":"wave","as":"a b"})"));
+}
+
 // The ready-made areas: soft, of the size asked for, and known until they are painted over.
 TEST(SceneEditAreas) {
     const auto at = [](const wchar_t *area, double u, double v) {
@@ -338,7 +349,10 @@ TEST(SceneEditAreas) {
     };
     CHECK(at(L"whole", 0, 0) == 255 && at(L"lower", .5, .9) == 255 && at(L"lower", .5, .1) == 0 && at(L"upper", .5, .1) == 255 && at(L"upper", .5, .9) == 0);
     CHECK(at(L"left", .1, .5) == 255 && at(L"left", .9, .5) == 0 && at(L"right", .9, .5) == 255 && at(L"middle", .5, .5) == 255 && at(L"middle", 0, 0) == 0);
-    for (const wchar_t *area : {L"lower", L"upper", L"left", L"right"}) CHECK(std::abs(at(area, .5, .5) - 128) < 12);
+    // Nothing beyond its edge, which is soft, wherever that is.
+    CHECK(at(L"lower", .5, .49) == 0 && std::abs(at(L"lower", .5, .6) - 128) < 12 && std::abs(at(L"right", .6, .5) - 128) < 12 && std::abs(at(L"left", .4, .5) - 128) < 12);
+    const scenedraft::Pixels low = edit::AreaOf(L"lower", 10, 100, 70);
+    CHECK(low.bytes[69 * 10] == 0 && std::abs(low.bytes[80 * 10] - 128) < 12 && low.bytes[91 * 10] == 255);
     CHECK(!scenedraft::Valid(edit::AreaOf(L"cloud", 200, 100)) && !scenedraft::Valid(edit::AreaOf(L"whole", 0, 100)));
 
     const auto area = [](const MomentRef &m) {
@@ -356,7 +370,8 @@ TEST(SceneEditAreas) {
     CHECK(area(m) == L"lower");
     // Another shape in the place of the first, which goes.
     m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"left"})");
-    CHECK(area(m) == L"left" && Whole(*m) && area(edit::Replace(*m, Read(m).nodes[0].effects[0].mask, Pixels(77)).moment).empty());
+    m = Done(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"left","edge":30})");
+    CHECK(area(m) == L"left" && Read(m).assets[1].files[0].find(L"masks/left-30-") == 0 && Whole(*m) && area(edit::Replace(*m, Read(m).nodes[0].effects[0].mask, Pixels(77)).moment).empty());
     CHECK(Refused(m, LR"({"do":"maskAdd","id":"wave-1","width":64,"height":36,"area":"cloud"})"));
 }
 

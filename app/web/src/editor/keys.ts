@@ -1,7 +1,10 @@
 // The keys both pages with a stage take: a theme's in the first window, a project's in the Editor.
 import { useEffect } from 'react';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
-import { getState, instOf, multiPanel, panelKey, panelOf, restack, select, stackItem } from '../store';
+import { getState, instOf, multiPanel, panelKey, panelOf, restack, select, setState, stackItem } from '../store';
+import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
+import { endNudge, nudgeLayers } from './scenepointer';
+import { removeCamera, removeSelected } from './SceneView';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
 
@@ -10,13 +13,19 @@ import { restackFor } from './stacking';
 export function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
+    // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
+    // is not the page's.
+    let covered = false;
+    const look = () => { covered = !!document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]'); };
     const key = (e: KeyboardEvent) => {
       const s = getState();
-      if (s.view !== 'theme' || !s.open || s.dialogs.length || s.lock || document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) return;
+      if (s.view !== 'theme' || !s.open || s.dialogs.length || s.lock || covered) return;
       const target = e.target as HTMLElement;
       const tag = (target.tagName || '').toLowerCase(), type = (target as HTMLInputElement).type;
       const typing = (tag === 'input' && type !== 'range' && type !== 'color' && type !== 'checkbox') || tag === 'textarea' || target.isContentEditable;
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      // What the arrow keys moved is one step before whatever else is done.
+      if (!e.key.startsWith('Arrow') && e.key !== 'Shift') endNudge();
       if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
       // Ctrl+] and Ctrl+[ draw the selected component or layer one further up or down, with Shift as far as
@@ -25,13 +34,46 @@ export function useKeys() {
       if (how) {
         e.preventDefault();
         if (s.themePage === 'lock' && stackItem(s.sel.inst)) restack(s.sel.inst!, how);
+        else if (findLayer(s.sel.inst)) restackLayer(s.sel.inst!, how);
         return;
+      }
+      // Layers of a project's picture: these anywhere but in a text box, as undo is.
+      const ids = chosen();
+      if (!typing && mod && !e.altKey && ids.length && !ids.some(isGround)) {
+        const act = k === 'd' ? () => duplicateLayers(ids) : k === 'g' && !e.shiftKey ? () => groupLayers(ids) : k === 'g' && sceneLayer(ids[0])?.kind === 'group' ? () => ungroupLayer(ids[0]) : null;
+        if (act) {
+          e.preventDefault();
+          act();
+          return;
+        }
+      }
+      if (!typing && type !== 'range' && (e.key === 'Delete' || e.key === 'Backspace') && target.closest?.('.layers, .well, body') && !target.closest?.('.inspector, [data-own-keys]')) {
+        if (s.sel.inst === CAMERA) removeCamera();
+        if (s.sel.inst === CAMERA || removeSelected(s.sel.part)) {
+          e.preventDefault();
+          return;
+        }
       }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       const sel = s.sel;
-      if (e.key === 'Escape') { if (sel.part && sel.inst !== 'wallpaper') select(sel.inst, null); else select(null); return; }
+      if (e.key === 'Escape') {
+        // Out of an effect to its layer, out of a layer to the group it is in, and then to nothing.
+        const at = findLayer(sel.inst), group = at?.groups.at(-1);
+        if (group && !sel.part) {
+          setState({ inGroup: at!.groups.at(-2)?.id ?? null });
+          select(group.id);
+        } else if (sel.part && sel.inst !== 'wallpaper') select(sel.inst, null);
+        else select(null);
+        return;
+      }
+      const step = e.shiftKey ? 1 : 0.1;
+      const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
+      if (d && ids.length) {
+        if (nudgeLayers(d[0] / 100, d[1] / 100)) e.preventDefault();
+        return;
+      }
       const inst = instOf(sel.inst);
       if (!inst) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -47,8 +89,6 @@ export function useKeys() {
         else { select(null); edit('removeInstance', { instance: inst.id }); }
         return;
       }
-      const step = e.shiftKey ? 1 : 0.1;
-      const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
       if (!d || (multiPanel(inst.id) && !panelOf(sel))) return;  // several panels: the arrows move one at a time
       e.preventDefault();
       const pk = panelKey(sel), now = performance.now();
@@ -70,7 +110,11 @@ export function useKeys() {
       clearTimeout(nudge.timer);
       nudge.timer = window.setTimeout(() => { nudge.ox = nudge.oy = undefined; endGesture(); }, 600);
     };
+    window.addEventListener('keydown', look, true);
     document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', look, true);
+      document.removeEventListener('keydown', key);
+    };
   }, []);
 }

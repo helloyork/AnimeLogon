@@ -67,11 +67,12 @@ Result Group(const Moment &m, const std::vector<std::wstring> &ids);
 Result Ungroup(const Moment &m, const std::wstring &id);
 // Another place or size typed in leaves what is in a group with the layer where it is, as a drag does.
 Result Set(const Moment &m, const std::wstring &id, const Values &values, const scenedrag::Canvas &canvas = {});
-// A layer's name, or with no `id` the scene's. An empty one takes a layer's name away again.
+// A layer's or an effect's name, or with no `id` the scene's. An empty one takes a name away again.
 Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
 
-// Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others.
-Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values);
+// Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others. `as` is
+// what its id begins with, its type when empty: what it was added as is known by that for good.
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values, const std::wstring &as = L"");
 Result RemoveEffect(const Moment &m, const std::wstring &effect);  // and what moves its parameters
 Result MoveEffect(const Moment &m, const std::wstring &effect, int at);
 Result SetEffect(const Moment &m, const std::wstring &effect, const Values &values);
@@ -84,9 +85,11 @@ Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
 // A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
-// A mask in one of the ready-made shapes, its edge soft: "whole", "lower", "upper", "left", "right" or
-// "middle". Not valid for any other word.
-animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height);
+// A mask in one of the ready-made shapes: "whole", "lower", "upper", "left", "right" or "middle", or not valid for
+// any other word. The four at a side begin at `edge`, in percent of the way across or down the picture, and
+// are full a fifth of the picture farther; nothing of them is beyond it.
+constexpr int kAreaEdge = 50;
+animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
 // The picture a layer of particles wears. A picture the scene has already is not taken in twice.
 Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
 
@@ -133,7 +136,7 @@ Result Apply(const Moment &m, const json::Value &edit, const With &with);
 // The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
 // `mask` and a group's own `layers`; `camera`, its motions; `assets`, the pictures and masks, a mask with
-// its ready-made `area` until it is painted on; and `settings`.
+// its ready-made `area` and that one's `edge` until it is painted on; and `settings`.
 using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
 void Write(json::Writer &w, const Moment &m, const SizeOf &size);
 // What everything takes, from the reader's own tables: for each kind of layer and each effect, every

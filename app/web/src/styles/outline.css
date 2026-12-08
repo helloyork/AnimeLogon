@@ -131,7 +131,7 @@
 @media (max-width: 1200px) {
   .project { --usual-left: 196px; --usual-right: 300px; }
   /* Their labels and units run longer (editor.css .props). */
-  :root:lang(en) .project, :root:lang(ja) .project { --usual-right: 320px; }
+  :root:lang(en) .project, :root:lang(ja) .project, :root:lang(zh-TW) .project { --usual-right: 320px; }
   .toolstrip .word { display: none; }
 }
 @media (max-width: 960px) {

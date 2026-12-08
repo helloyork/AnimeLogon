@@ -57,6 +57,7 @@ scenedraft::Source Host::StagePixels() const {
 void Host::StopStage() {
     stage_.Stop();
     stageFrames_ = SceneEntry{};
+    stageScene_ = nullptr;
 }
 
 void Host::SayStage() {
@@ -95,6 +96,27 @@ scenedrag::Canvas Host::StageCanvas() const {
     return c;
 }
 
+std::array<double, 4> Host::SceneSound(SceneEntry *entry, double time, bool sample) {
+    const spectrum::Frame &heard = live_.Heard();
+    if (heard.sound || !sample) {
+        entry->sound.Follow(heard);
+        return entry->sound.Levels();
+    }
+    // Two beats a second, the bass on each and the treble twice as often, as loud as the sound the previews of
+    // spectra show (spectrum::Sample).
+    static const std::array<double, 4> loud = [] {
+        spectrum::Sound s;
+        spectrum::Frame f = spectrum::Sample();
+        for (int i = 0; i < 120; ++i) {
+            f.seconds = i / 60.0;
+            s.Follow(f);
+        }
+        return s.Levels();
+    }();
+    const auto beat = [&](double rate, double late) { return 0.12 + 0.88 * std::exp(-3.0 * (time * rate + late - std::floor(time * rate + late))); };
+    return {loud[0] * beat(2, 0), loud[1] * beat(2, 0), loud[2] * beat(2, 0.5), loud[3] * beat(4, 0.25)};
+}
+
 bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
                         std::wstring *headers, size_t *pictureBytes) {
     *pictureBytes = 0;
@@ -106,6 +128,12 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         *headers = kSameFrame;
         return true;
     }
+    if (stageScene_ != projects_.now().animation) {
+        stageScene_ = projects_.now().animation;
+        scenegraph::Document document;
+        entry.hears = scenegraph::Parse(stageScene_->scene.document, scenegraph::Mode::Package, &document, nullptr) && scenegraph::ReadsSound(document);
+    }
+    if (entry.hears && motion) inputs.data.audio = SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos);
     stage_.Show(project::SceneOf(projects_.now().animation), StagePixels());
     bool fresh = false;
     const plugin::Layers *f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);

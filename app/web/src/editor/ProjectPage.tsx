@@ -1,4 +1,4 @@
-// The Editor with a project open, in three columns: everything in its stack (Outline.tsx), the stage under
+// The Editor with a project open, in three columns: everything that is drawn (LayerList.tsx), the stage under
 // the tools that work on it, and what is selected. Changes save themselves; undo and redo go through the
 // project's own steps. Building it puts its theme in the library, in place of the one built before.
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
@@ -12,7 +12,7 @@ import { Canvas } from './Canvas';
 import { Edge, FoldButton, useColumns } from './columns';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
-import { Layers } from './Outline';
+import { LayerList } from './LayerList';
 import { LockPreviewButton, UndoRedo } from './tools';
 
 export function ProjectPage() {
@@ -50,7 +50,7 @@ export function ProjectPage() {
         </div>
       </header>
       <div className={cx('project', columns.className)} style={columns.style}>
-        <Layers />
+        <LayerList />
         <div className="middle">
           <Edge side="left" of={columns} />
           {/* What the pointer does on the stage: one tool is chosen at a time, and what it can be set to goes

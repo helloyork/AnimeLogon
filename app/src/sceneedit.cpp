@@ -189,10 +189,10 @@ public:
             return Refuse(says(L"only one keys or drive") ? "project.refused.moved" : says(L"unsuitable kind or range") ? "project.refused.setting_use" : "project.refused.value");
         }
         m->scene.pixels = std::move(pixels_);
-        // A layer that has gone takes its name with it.
+        // A layer or an effect that has gone takes its name with it.
         std::set<std::wstring> layers;
         Each(root, [&](const Element &e) {
-            if (IsLayer(e)) layers.insert(Get(e, L"id"));
+            if (IsLayer(e) || IsEffect(e)) layers.insert(Get(e, L"id"));
         });
         for (const auto &[id, name] : names_)
             if (layers.count(id)) m->names[id] = name;
@@ -415,8 +415,9 @@ Result Duplicate(const Moment &m, const std::wstring &id) {
         s.Name(given, s.NameOf(old));
         for (Element &c : e->children)
             if (IsEffect(c)) {
-                const std::wstring was = Get(c, L"id"), now = s.NewId(Get(c, L"type"));
+                const std::wstring was = Get(c, L"id"), now = s.NewId(was.substr(0, was.rfind(L'-')));
                 Put(&c, L"id", now);
+                s.Name(now, s.NameOf(was));
                 for (Element &motion : e->children)
                     if (const std::wstring p = Get(motion, L"property"); IsMotion(motion) && p.compare(0, was.size() + 1, was + L".") == 0)
                         Put(&motion, L"property", now + p.substr(was.size()));
@@ -579,20 +580,21 @@ Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name)
     if (id.empty()) {
         Put(&s.root, L"name", called);
     } else {
-        if (!s.Layer(id)) return Refuse("project.refused.gone");
+        if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
         s.Name(id, called);
     }
     return s.Done();
 }
 
-Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values) {
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values, const std::wstring &as) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     const Scene::At layer = s.Layer(id);
     if (!layer) return Refuse("project.refused.gone");
     const auto types = sg::EffectTypes();
     if (std::find(types.begin(), types.end(), type) == types.end() || Fixed(values, true)) return Refuse("project.refused.value");
-    Element e{L"effect", {{L"id", s.NewId(type)}, {L"type", type}}, {}, 0};
+    if (as.size() > 20 || std::any_of(as.begin(), as.end(), [](wchar_t c) { return c < L'a' || c > L'z'; })) return Refuse("project.refused.value");
+    Element e{L"effect", {{L"id", s.NewId(as.empty() ? type : as)}, {L"type", type}}, {}, 0};
     Change(&e, values);
     s.made.push_back(Get(e, L"id"));
     // Among the effects; the others of a layer's children have no order with them.
@@ -700,22 +702,23 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
     return s.Done();
 }
 
-scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height) {
+scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge) {
     scenedraft::Pixels p;
     p.format = scenedraft::Format::Mask;
     if (width < 1 || height < 1 || width > scenedraft::kMaxSide || height > scenedraft::kMaxSide) return p;
-    // From 0 to 1 over a fifth of the picture, about its middle, without a corner at either end.
-    const auto edge = [](double v) {
-        const double t = std::clamp((v + 0.1) / 0.2, 0.0, 1.0);
+    // From 0 to 1 over a fifth of the picture, without a corner at either end.
+    const double from = std::clamp(edge, 0, 100) / 100.0;
+    const auto soft = [](double v) {
+        const double t = std::clamp(v / 0.2, 0.0, 1.0);
         return t * t * (3 - 2 * t);
     };
     std::function<double(double, double)> at;
     if (area == L"whole") at = [](double, double) { return 1.0; };
-    else if (area == L"lower") at = [&](double, double v) { return edge(v - 0.5); };
-    else if (area == L"upper") at = [&](double, double v) { return edge(0.5 - v); };
-    else if (area == L"left") at = [&](double u, double) { return edge(0.5 - u); };
-    else if (area == L"right") at = [&](double u, double) { return edge(u - 0.5); };
-    else if (area == L"middle") at = [&](double u, double v) { return edge((0.3 - std::hypot(u - 0.5, v - 0.5)) / 0.6); };
+    else if (area == L"lower") at = [&](double, double v) { return soft(v - from); };
+    else if (area == L"upper") at = [&](double, double v) { return soft(from - v); };
+    else if (area == L"left") at = [&](double u, double) { return soft(from - u); };
+    else if (area == L"right") at = [&](double u, double) { return soft(u - from); };
+    else if (area == L"middle") at = [&](double u, double v) { return soft(0.42 - std::hypot(u - 0.5, v - 0.5)); };
     else return p;
     p.width = width;
     p.height = height;
@@ -1028,10 +1031,11 @@ std::vector<std::wstring> Ids(const json::Value &v) {
     return out;
 }
 int IndexOf(const json::Value &v) { return v.IsNumber() && v.Num() >= 0 && v.Num() < 1e6 ? (int)v.Num() : -1; }
+int EdgeOf(const json::Value &v) { return v[L"edge"].IsNumber() ? (int)std::clamp(v[L"edge"].Num(), 0.0, 100.0) : kAreaEdge; }
 // A mask that lets the same through everywhere, or with an `area` in that shape.
 std::wstring Flat(const json::Value &v, const Keep &keep) {
     if (const std::wstring area = v[L"area"].Str(); !area.empty()) {
-        const scenedraft::Pixels shape = AreaOf(area, (int)std::clamp(v[L"width"].Num(), 0.0, 1e5), (int)std::clamp(v[L"height"].Num(), 0.0, 1e5));
+        const scenedraft::Pixels shape = AreaOf(area, (int)std::clamp(v[L"width"].Num(), 0.0, 1e5), (int)std::clamp(v[L"height"].Num(), 0.0, 1e5), EdgeOf(v));
         return scenedraft::Valid(shape) ? keep(shape) : std::wstring();
     }
     scenedraft::Pixels p;
@@ -1098,7 +1102,9 @@ void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
         w.Key(L"effects").BeginArray();
         for (const Element &fx : e.children) {
             if (!IsEffect(fx)) continue;
+            const auto called = m.names.find(Get(fx, L"id"));
             w.BeginObject().Member(L"id", Get(fx, L"id")).Member(L"type", Get(fx, L"type")).Member(L"mask", Get(fx, L"mask"));
+            w.Member(L"name", called == m.names.end() ? std::wstring() : called->second);
             w.Key(L"params").BeginObject();
             for (const auto &[name, value] : fx.attributes)
                 if (name != L"id" && name != L"type" && name != L"mask") w.Member(name, value);
@@ -1142,7 +1148,7 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
 // values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
-// height, fill} or with {area} in place of {fill} (AreaOf); maskFill {asset, width, height, fill}; assetRemove
+// height, fill} or with {area, edge} in place of {fill} (AreaOf); maskFill {asset, width, height, fill}; assetRemove
 // {asset}; wear {id, width, height, bytes}: base64, see Worn; setting {id, kind: number|color, label, min, max,
 // step, default, on, name}, a new one without an `id`; settingRemove {id}; drag {ids, from, to, free}; size
 // {id, handle, from, to, keep, middle, free}; turn {id, from, to, step, free}. In `values` null puts a value
@@ -1166,7 +1172,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"ungroup") return Ungroup(m, id);
     if (what == L"set") return Set(m, id, ValuesOf(v[L"values"]), with.canvas);
     if (what == L"rename") return Rename(m, id, v[L"name"].Str());
-    if (what == L"effectAdd") return AddEffect(m, id, v[L"type"].Str(), at, ValuesOf(v[L"values"]));
+    if (what == L"effectAdd") return AddEffect(m, id, v[L"type"].Str(), at, ValuesOf(v[L"values"]), v[L"as"].Str());
     if (what == L"effectRemove") return RemoveEffect(m, effect);
     if (what == L"effectMove") return MoveEffect(m, effect, at);
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
@@ -1179,7 +1185,9 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         if (!add && asset.compare(0, 5, L"mask-") != 0) return Refuse("project.refused.gone");
         const std::wstring pixels = Flat(v, with.keep);
         if (pixels.empty()) return Refuse("project.refused.disk");
-        return add ? AddMask(m, id, pixels, v[L"area"].Str()) : Replace(m, asset, pixels);
+        // The name of its file says which shape it has (Write).
+        const std::wstring area = v[L"area"].Str();
+        return add ? AddMask(m, id, pixels, area.empty() ? area : area + L"-" + std::to_wstring(EdgeOf(v))) : Replace(m, asset, pixels);
     }
     if (what == L"wear") {
         const char *why = nullptr;
@@ -1227,8 +1235,12 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.BeginObject().Member(L"id", a.id).Member(L"kind", a.kind == sg::AssetKind::Mask ? L"mask" : L"image");
         w.Member(L"pixels", pixels == m.scene.pixels.end() ? std::wstring() : pixels->second).Member(L"width", width).Member(L"height", height);
         if (a.kind == sg::AssetKind::Mask) {
+            // masks/<area>-<edge>-<n>.png, or masks/mask-<n>.png.
             const std::wstring file = a.files.front().substr(a.files.front().rfind(L'/') + 1), stem = file.substr(0, file.rfind(L'-'));
-            w.Member(L"area", stem == L"mask" ? std::wstring() : stem);
+            const size_t dash = stem.find(L'-');
+            long long edge = 0;
+            const bool shaped = dash != std::wstring::npos && ParseInt(std::wstring_view(stem).substr(dash + 1), &edge);
+            w.Member(L"area", shaped ? stem.substr(0, dash) : std::wstring()).Member(L"edge", (int)edge);
         }
         w.EndObject();
     }

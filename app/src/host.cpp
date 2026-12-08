@@ -1554,6 +1554,8 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
                                           library_.settings().render.quality);
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
+        scenegraph::Document document;
+        entry.hears = library_.LoadScene(id, &document) && scenegraph::ReadsSound(document);
     }
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
@@ -2019,6 +2021,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
         *headers = kSameFrame;
         return true;
     }
+    if (entry->hears && motion) input.data.audio = SceneSound(entry, time, false);
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);

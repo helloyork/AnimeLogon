@@ -1,31 +1,25 @@
 // Everything a theme's lock screen is made of, top first: its components and the layers cut out of its
-// wallpaper in the order they are drawn, over the background. In the first window it is the first section
-// of the panel (Outline); in the Editor a column of its own that is always there (Layers). Both are the
-// same rows, which are dragged to another place by their grips (stacking.tsx); where each may go is the
-// native side's to say.
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Menu, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+// wallpaper in the order they are drawn, over the background: the first section of the first window's panel.
+// The rows are dragged to another place by their grips (stacking.tsx); where each may go is the native side's
+// to say. The Editor's list is LayerList.tsx.
+import { useState, type ReactNode } from 'react';
 import {
   Add16Regular,
   Battery1016Regular,
   Clock16Regular,
   CopyArrowRight16Regular,
   DeviceEq16Regular,
-  Eye16Regular,
-  EyeOff16Regular,
-  Image16Regular,
   MusicNote216Regular,
   PuzzlePiece16Regular,
   ReOrderDotsVertical16Regular,
-  Settings16Regular,
   Timer16Regular,
 } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
-import { EDITOR, ORIGIN, wallpaperUrl } from '../native';
+import { ORIGIN, wallpaperUrl } from '../native';
 import { edit } from '../preview';
-import { getState, kindName, openDialog, select, setState, startAdding, THEME_SETTINGS, useStore } from '../store';
+import { getState, kindName, openDialog, select, setState, startAdding, useStore } from '../store';
 import type { Instance, ThemeLayer } from '../types';
-import { Button, cx, IconButton, Switch } from '../ui/controls';
+import { Button, cx, Switch } from '../ui/controls';
 import { Says } from './sections';
 import { OrderMenu, useReorder, type MenuAt, type Reorder } from './stacking';
 import { ChangeWallpaper } from './wallpaper';
@@ -38,7 +32,7 @@ const BUILT_IN_ICONS: Record<string, ReactNode> = {
   spectrum: <DeviceEq16Regular />,
   spectrum_ring: <DeviceEq16Regular />,
 };
-const iconOf = (i: Instance) => (i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />;
+export const iconOf = (i: Instance) => (i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />;
 
 // A layer's part of the wallpaper, the rest of it dimmed. Both are shown cut to the box's shape in the
 // same way, the shape having the wallpaper's proportions.
@@ -67,17 +61,16 @@ function Rows({ r }: { r: Reorder }) {
   const instances = new Map(t.instances.map(i => [i.id, i])), layers = new Map(t.layers.map(l => [l.id, l]));
   return (
     <>
-      <div ref={r.list} className={cx('list', 'stack', EDITOR && 'plain', r.dragging && 'reordering')} role="list"
-        aria-label={tr(EDITOR ? 'layers.title' : 'outline.title')} onKeyDown={EDITOR ? rowKeys : undefined}>
+      <div ref={r.list} className={cx('list', 'stack', r.dragging && 'reordering')} role="list" aria-label={tr('outline.title')}>
         {r.rows.map(id => {
           const i = instances.get(id), l = layers.get(id);
           const name = i?.label ?? l?.name;
           if (name === undefined) return null;
           const moved = r.shift(id), on = s.sel.inst === id;
           const grip = (
-            <button type="button" className={cx(l && !EDITOR ? 'lgrip' : 'ic grip')} aria-label={tr('inspector.order.grip', { name })} title={tr('inspector.order.grip.tip')}
+            <button type="button" className={l ? 'lgrip' : 'ic grip'} aria-label={tr('inspector.order.grip', { name })} title={tr('inspector.order.grip.tip')}
               onPointerDown={e => r.grab(e, id)} onKeyDown={e => r.key(e, id)} onClick={() => r.clicked() && select(id)}>
-              {(i || EDITOR) && <span className="glyph">{i ? iconOf(i) : <ShapePicture layer={l!} height={56} />}</span>}
+              {i && <span className="glyph">{iconOf(i)}</span>}
               <ReOrderDotsVertical16Regular className="dots" />
             </button>
           );
@@ -87,22 +80,18 @@ function Rows({ r }: { r: Reorder }) {
               style={moved.transform ? { transform: moved.transform } : undefined}
               onPointerEnter={() => !r.dragging && hoverOn(id, true)} onPointerLeave={() => !r.dragging && hoverOn(id, false)}
               onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id }); }}>
-              {!EDITOR && <Says text={i && !i.visible ? null : name} />}
-              {(i || EDITOR) && grip}
-              <button type="button" className="go" aria-current={on || undefined} onClick={() => select(!EDITOR && l && on ? null : id)}>
-                {l && !EDITOR && <ShapePicture layer={l} height={72} />}
+              <Says text={i && !i.visible ? null : name} />
+              {i && grip}
+              <button type="button" className="go" aria-current={on || undefined} onClick={() => select(l && on ? null : id)}>
+                {l && <ShapePicture layer={l} height={72} />}
                 <span className="tx">
                   <span className="ellipsis">{name}</span>
                   {/* Of a component, only that its file is missing. */}
-                  {(l || i?.missing) && <small className="ellipsis">{tr(l ? (EDITOR ? 'outline.layer' : 'outline.authors') : 'inspector.missing')}</small>}
+                  {(l || i?.missing) && <small className="ellipsis">{tr(l ? 'outline.authors' : 'inspector.missing')}</small>}
                 </span>
               </button>
-              {i && (EDITOR
-                // The same switch, drawn as an eye: it is called the same.
-                ? <IconButton size="sm" quiet className="eye" role="switch" aria-checked={i.visible} label={tr('inspector.show_named', { name })} tip={tr(i.visible ? 'layers.hide' : 'layers.show', { name })}
-                    icon={i.visible ? <Eye16Regular /> : <EyeOff16Regular />} onClick={() => edit('visible', { instance: id, on: !i.visible })} />
-                : <Switch checked={i.visible} label={tr('inspector.show_named', { name })} onChange={on => edit('visible', { instance: id, on })} />)}
-              {l && !EDITOR && grip}
+              {i && <Switch checked={i.visible} label={tr('inspector.show_named', { name })} onChange={on => edit('visible', { instance: id, on })} />}
+              {l && grip}
             </div>
           );
         })}
@@ -117,19 +106,6 @@ function Rows({ r }: { r: Reorder }) {
   );
 }
 
-// The arrow keys go from row to row of the Editor's list, which selects them; on a grip they move the row.
-function rowKeys(e: ReactKeyboardEvent<HTMLElement>) {
-  const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-  const from = e.target as HTMLElement;
-  if (!step || e.ctrlKey || e.altKey || !from.matches('.go')) return;
-  const rows = [...(from.closest('.layers')?.querySelectorAll<HTMLElement>('.go') ?? [])], next = rows[rows.indexOf(from) + step];
-  e.preventDefault();
-  e.stopPropagation();
-  next?.focus();
-  next?.click();
-}
-
-/* --- the first window --- */
 // Adding one: above the topmost layer, and where there are layers also under the lowest, over the
 // background. Without layers one place is enough, under the components.
 function AddRow({ under }: { under: boolean }) {
@@ -168,59 +144,5 @@ export function Outline() {
         </Button>
       )}
     </div>
-  );
-}
-
-/* --- the Editor --- */
-export function Layers() {
-  const s = useStore();
-  const t = s.open!, full = t.room <= 0;
-  const r = useReorder(t.stack);
-  const ground = !s.sel.inst || s.sel.inst === 'wallpaper', theme = s.sel.inst === THEME_SETTINGS;
-  // What is selected on the stage comes into view in the list.
-  const column = useRef<HTMLElement>(null);
-  useEffect(() => {
-    column.current?.querySelector('.item.on')?.scrollIntoView({ block: 'nearest' });
-  }, [s.sel.inst]);
-  return (
-    <section ref={column} className="layers" aria-label={tr('layers.title')}>
-      <div className="layers-head">
-        <h2 className="ititle">{tr('layers.title')}</h2>
-        <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
-          <MenuTrigger disableButtonEnhancement>
-            <IconButton size="sm" label={tr('layers.add')} icon={<Add16Regular />} />
-          </MenuTrigger>
-          <MenuPopover className="menu">
-            <MenuList>
-              <MenuGroup>
-                <MenuGroupHeader>{tr('inspector.components')}</MenuGroupHeader>
-                <MenuItem icon={<PuzzlePiece16Regular />} disabled={full} onClick={() => startAdding()}>{tr('layers.add_component')}</MenuItem>
-                {t.layers.length > 0 && <MenuItem disabled={full} onClick={() => startAdding(true)}>{tr('layers.add_component_under')}</MenuItem>}
-              </MenuGroup>
-              <MenuGroup>
-                <MenuGroupHeader>{tr('outline.background')}</MenuGroupHeader>
-                <MenuItem icon={<Image16Regular />} onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('layers.change_background')}</MenuItem>
-              </MenuGroup>
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      </div>
-      <div className="layers-list" data-scrolls>
-        <Rows r={r} />
-        <div className={cx('item', 'ground', ground && 'on')} onKeyDown={rowKeys}>
-          <button type="button" className="go" aria-current={ground || undefined} onClick={() => select(null)}>
-            <span className="ic"><img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} /></span>
-            <span className="tx"><span className="ellipsis">{tr('outline.background')}</span></span>
-          </button>
-        </div>
-        {full && <p className="inote">{tr('inspector.full')}</p>}
-      </div>
-      <div className={cx('item', 'layers-foot', theme && 'on')} onKeyDown={rowKeys}>
-        <button type="button" className="go" aria-current={theme || undefined} onClick={() => select(THEME_SETTINGS)}>
-          <span className="ic"><Settings16Regular /></span>
-          <span className="tx"><span className="ellipsis">{tr('layers.theme')}</span></span>
-        </button>
-      </div>
-    </section>
   );
 }

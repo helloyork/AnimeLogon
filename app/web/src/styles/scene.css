@@ -1,0 +1,117 @@
+/* The Editor's list of layers (editor/LayerList.tsx), the values of the project's picture beside the stage
+   (editor/scenefields.tsx, SceneView.tsx) and its marks on the stage (editor/SceneMarks.tsx). */
+
+/* --- the list --- */
+.layers .rows { position: relative; }
+.lrow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding-right: 2px;
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+  cursor: default;
+  user-select: none;
+  touch-action: pan-y;
+}
+.lrow:hover, .lrow.hover { background: var(--surface-hover); }
+.lrow.on { background: color-mix(in srgb, var(--accent), transparent 78%); }
+.lrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lrow.effect { min-height: 30px; color: var(--text-2); }
+.lrow.effect.on { color: var(--text-1); }
+.lrow .fold { flex: none; display: grid; place-items: center; width: 16px; height: 24px; padding: 0; border: 0; background: none; color: var(--text-3); cursor: pointer; }
+.lrow .fold[hidden] { display: none; }
+.lrow .fold:hover { color: var(--text-1); }
+.lrow .ic { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--r-xs); overflow: hidden; }
+.lrow .ic > img, .lrow .ic > .swatch, .lrow .ic > .layer-pic { width: 100%; height: 100%; object-fit: cover; }
+.lrow .ic > .swatch { border: 1px solid var(--border-strong); border-radius: var(--r-xs); }
+/* What is clear in a picture is seen to be. */
+.lrow.layer .ic:has(> img) { background: repeating-conic-gradient(#8885 0 25%, #0000 0 50%) 0 0 / 8px 8px; }
+.lrow.effect .ic { width: 18px; background: none; }
+.lrow .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 18px; }
+.lrow .nm small { color: var(--text-3); font-size: 11px; line-height: 14px; }
+.lrow.hidden .nm, .lrow.hidden .ic { opacity: .45; }
+.lrow .eye { color: var(--text-3); opacity: 0; }
+.lrow:hover .eye, .lrow.on .eye, .lrow.hidden .eye, .lrow:focus-within .eye, .lrow .eye:focus-visible { opacity: 1; }
+.lrow:hover .eye { color: var(--text-1); }
+.lrow.lifted { opacity: .5; }
+.lrow.into { box-shadow: inset 0 0 0 2px var(--accent); }
+.layers.moving, .layers.moving * { cursor: grabbing; }
+.layers.moving .lrow:not(.on):hover { background: none; }
+.drop-line { position: absolute; z-index: 2; top: -1px; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.drag-tip { position: fixed; z-index: 30; max-width: 220px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); pointer-events: none; }
+.name-box { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-xs); background: var(--surface-1); color: var(--text-1); font: inherit; outline: none; user-select: text; }
+.layers-foot > .lrow { min-height: 38px; }
+.add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
+
+/* --- the values --- */
+/* Before each label the mark that opens how the value changes. */
+.props.scene-props { grid-template-columns: 14px 70px minmax(0, 1fr); column-gap: 6px; }
+:root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
+.props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
+.props.scene-props:empty { display: none; }
+.moves { display: grid; place-items: center; width: 20px; height: 24px; margin: 0 -3px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; cursor: pointer; }
+.moves > i { width: 7px; height: 7px; border: 1px solid var(--text-3); transform: rotate(45deg); }
+.moves:hover { background: var(--surface-hover); }
+.moves:hover > i { border-color: var(--text-1); }
+.moves.on > i { border-color: var(--accent); background: var(--accent); }
+.moves:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.moved-by { flex: 1; min-width: 0; min-height: var(--h-sm); padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--accent), transparent 50%); border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent), transparent 90%); color: var(--text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.moved-by:hover { background: color-mix(in srgb, var(--accent), transparent 82%); }
+.moves-pop { width: 348px; padding: var(--s4); }
+.moves-pop h3 { margin: 0 0 var(--s3); font-size: 13px; line-height: 20px; font-weight: 600; }
+.moves-pop > .seg { display: flex; width: 100%; }
+.moves-pop > .seg > *, .scene-props .seg > * { flex: 1 1 auto; padding-inline: 6px; }
+.moves-pop > .props { margin-top: var(--s4); }
+/* Values are put back by a button that comes over the unit while the row is pointed at: the sliders have the
+   room it would take. */
+.scene-props .pctl, .moves-pop .pctl { position: relative; }
+.scene-props .pctl .preset { position: absolute; z-index: 1; right: 3px; width: 22px; border-radius: var(--r-xs); background: var(--surface-2); opacity: 0; pointer-events: none; }
+.scene-props .pctl .preset:empty, .moves-pop .pctl .preset { display: none; }
+.scene-props .pctl:hover .preset, .scene-props .pctl:focus-within .preset { opacity: 1; pointer-events: auto; }
+.scene-props .ptoggle .preset:empty { display: none; }
+.pair { display: flex; gap: var(--s2); }
+.in-section { margin-top: var(--s3); }
+.ihead .top > .more { margin-left: auto; }
+.fx-list { margin-bottom: var(--s1); }
+.sec .add-row { width: 100%; }
+
+/* --- the areas --- */
+.areas { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.area { position: relative; width: 54px; height: 32px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); overflow: hidden; cursor: pointer; }
+.area::before { content: ""; position: absolute; inset: 0; background: var(--text-2); }
+.area.upper::before { mask: linear-gradient(to bottom, #000 40%, #0000 60%); }
+.area.lower::before { mask: linear-gradient(to top, #000 40%, #0000 60%); }
+.area.left::before { mask: linear-gradient(to right, #000 40%, #0000 60%); }
+.area.right::before { mask: linear-gradient(to left, #000 40%, #0000 60%); }
+.area.middle::before { mask: radial-gradient(farthest-corner, #000 20%, #0000 50%); }
+.area.painted::before { display: none; }
+.area > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .75; }
+.area:hover { border-color: var(--text-2); }
+.area[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.area[aria-checked="true"]::before { background: var(--accent); }
+.area:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+
+/* --- on the stage --- */
+.scene-marks { position: absolute; inset: 0; pointer-events: none; }
+.scene-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.scene-marks polygon { fill: none; stroke-linejoin: round; }
+.scene-marks .dark { stroke: rgba(0, 0, 0, .45); stroke-width: 3; }
+.scene-marks .light { stroke: rgba(255, 255, 255, .85); stroke-width: 1.25; }
+.scene-marks .sel { stroke: var(--accent); stroke-width: 1.5; }
+.scene-marks .handle { left: -5px; top: -5px; pointer-events: auto; touch-action: none; will-change: transform; }
+.scene-marks .handle.turn { left: -6px; top: -6px; }
+.scene-marks .point { width: 20px; height: 20px; left: -10px; top: -10px; border: 2px solid #fff; border-radius: 50%; background: radial-gradient(circle, #fff 0 2.5px, rgba(0, 0, 0, .25) 3px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(0, 0, 0, .35); cursor: move; }
+.scene-marks .why { position: absolute; max-width: 312px; padding: 6px 10px; border-radius: var(--r-xs); background: rgba(16, 16, 18, .92); color: #fff; font-size: 12px; line-height: 18px; }
+.scene-marks .why[hidden] { display: none; }
+.props.area-edge { margin-top: var(--s3); }
+/* Beside the first line of a control that has several. */
+.scene-props > .moves:has(+ .plabel.top) { align-self: start; margin-top: 2px; }
+/* A number is as wide as what is usually in it, however much may be typed: the slider has the rest. */
+.scene-props .num input, .moves-pop .num input { max-width: 4.2ch; }
+.scene-props .num, .moves-pop .num { gap: 2px; padding-inline: 7px; }
+@media (max-width: 1200px) {
+  .props.scene-props { grid-template-columns: 14px 58px minmax(0, 1fr); }
+}

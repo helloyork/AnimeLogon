@@ -250,7 +250,88 @@ export interface Project {
   item: string;
   canUndo: boolean;
   canRedo: boolean;
+  scene: ProjectScene | null;  // what its picture has become once it is animated
 }
+
+// The project's animated picture (app/src/sceneedit.h Write). Values are as written: an attribute that is not
+// there has the catalogue's default, and one that is `$id` a setting's value.
+export interface ProjectScene {
+  name: string;
+  width: number;   // its stage, in points: what places and sizes are measured in
+  height: number;
+  layers: SceneLayer[];  // from the bottom up
+  camera: { motions: SceneMotion[] };
+  // `area`: the ready-made shape a mask still has, or empty (editor/ready.ts AREAS), and where that begins, in
+  // percent across or down the picture.
+  assets: { id: string; kind: 'image' | 'mask'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
+  settings: SceneSetting[];
+}
+export interface SceneLayer {
+  id: string;
+  kind: 'layer' | 'fill' | 'particles' | 'group';
+  name: string;
+  named: boolean;  // by the author, rather than by what it is
+  attributes: Record<string, string>;
+  mask: string;
+  effects: SceneEffect[];  // in the order they are applied
+  motions: SceneMotion[];
+  layers?: SceneLayer[];   // a group's
+}
+export interface SceneEffect {
+  id: string;    // what it was added as, and a number
+  name: string;  // the person's, or empty
+  type: string;
+  mask: string;
+  params: Record<string, string>;
+}
+// What moves a property: an attribute of the layer it is in, or `<effect>.<parameter>`. `keys` and `drive` set
+// it, `wave` and `wander` add to it.
+export interface SceneMotion {
+  kind: 'keys' | 'wave' | 'wander' | 'drive';
+  property: string;
+  amplitude?: string;
+  period?: string;
+  phase?: string;
+  by?: string;
+  from?: string;
+  to?: string;
+  range?: string;
+  duration?: string;
+  repeat?: string;
+  keys?: { at: string; value: string; ease?: string }[];
+}
+// A value left to whoever uses the theme: shown among the theme's settings, under this name.
+export interface SceneSetting {
+  id: string;
+  kind: 'number' | 'color';
+  label: string;
+  default: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}
+// What layers and effects take (app/src/sceneedit.h WriteCatalog), from the tables the reader checks with.
+export interface CatalogAttribute {
+  name: string;
+  type: 'number' | 'integer' | 'bool' | 'enum' | 'color' | 'colors' | 'pair' | 'range' | 'asset' | 'vector';
+  min?: number;
+  max?: number;
+  step?: number;
+  words?: string[];
+  default: string;
+  moves: boolean;  // a motion can move it
+}
+export interface SceneCatalog {
+  layers: Record<'node' | 'layer' | 'fill' | 'particles', CatalogAttribute[]>;
+  effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
+  presets: Record<string, Record<string, string>>;
+  data: { name: string; words: string[] }[];
+  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys', number>;
+}
+// Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when they
+// declined or picked nothing; `made` the ids of what the edits made.
+export interface ProjectAnswer { type: 'projectAnswer'; op: string; seq: number; ok: boolean; why: string; made: string[] }
+
 // One opened before, as its folder says it is; `picture` is served from ORIGIN, empty when it has none.
 export interface RecentProject {
   folder: string;
@@ -300,6 +381,8 @@ export interface Setting {
   step: number;
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
+  // What a scene's number is the value of (app/src/library.cpp WriteUse): shown as the Editor shows that.
+  uses?: { of: string; name: string; usual: string; width: number; height: number; full: boolean };
   shown?: boolean;    // false: another of the scene's settings hides it for now
   menu?: boolean;     // a plugin's: its group is a page of its own, opened from a row
   sound?: boolean;    // a plugin's: while it is shown, the plugin plays sound (plugin.h IsSound)
@@ -625,9 +708,8 @@ export type FromNative =
   | { type: 'added'; instance: string }
   | MovedMessage
   | { type: 'project'; project: Project | null }
-  // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when
-  // they declined or picked nothing.
-  | { type: 'projectAnswer'; op: string; seq: number; ok: boolean; why: string; made: string[] }
+  | ProjectAnswer
+  | ({ type: 'projectCatalog' } & SceneCatalog)
   | { type: 'projectRecent'; projects: RecentProject[] }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
