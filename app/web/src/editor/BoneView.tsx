@@ -5,10 +5,10 @@ import { Add16Regular, Cursor16Regular, Subtract16Regular } from '@fluentui/reac
 import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
-import { Button, IconButton, Segmented, Select } from '../ui/controls';
+import { Button, Segmented, Select } from '../ui/controls';
 import { joinBones, splitBone } from './bonepointer';
 import { leaveBones, setBoneTool, takeBones, useBoneTool, type BoneMode } from './bonetool';
-import { ChoiceField, ToggleField } from './fields';
+import { ChoiceField } from './fields';
 import { bend, beside, boneId, boneLayer, boneOf, hang, holds, parentsFor, removeChain, startSway, stopSway, swayBeside, WINDS } from './rig';
 import { askCatalog, canAnimate, chainOf, edit, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
@@ -46,10 +46,14 @@ export function StageTools() {
           )}
           {tool.mode === 'adjust' && (
             <>
-              <IconButton size="sm" label={tr('bones.split')} icon={<Add16Regular />} disabled={!layer || !chain || at === null || chain.joints.length > MOST}
-                onClick={() => void splitBone(layer!.id, chain!.id, Math.min(at!, chain!.joints.length - 2))} />
-              <IconButton size="sm" label={tr('bones.join')} icon={<Subtract16Regular />} disabled={!layer || !chain || at === null || chain.joints.length < 3}
-                onClick={() => { void joinBones(layer!.id, chain!.id, at!); setBoneTool({ joint: null }); }} />
+              <Button size="sm" variant="ghost" aria-label={tr('bones.split')} title={`${tr('bones.split')} (Insert)`} icon={<Add16Regular />} disabled={!layer || !chain || at === null || chain.joints.length > MOST}
+                onClick={() => void splitBone(layer!.id, chain!.id, Math.min(at!, chain!.joints.length - 2))}>
+                <span className="word">{tr('bones.split')}</span>
+              </Button>
+              <Button size="sm" variant="ghost" aria-label={tr('bones.join')} title={`${tr('bones.join')} (Delete)`} icon={<Subtract16Regular />} disabled={!layer || !chain || at === null || chain.joints.length < 3}
+                onClick={() => { void joinBones(layer!.id, chain!.id, at!); setBoneTool({ joint: null }); }}>
+                <span className="word">{tr('bones.join')}</span>
+              </Button>
             </>
           )}
         </>
@@ -73,8 +77,7 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
   return (
     <>
       <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />
-      <Section value="sway" title={tr('bones.sway')} sections={sections}>
-        <ToggleField id="bone-sways" label={tr('bones.sway.on')} value={bone.sways} write={on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id))} />
+      <Section value="sway" title={tr('bones.sway')} sections={sections} turn={{ on: bone.sways, set: on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id)) }}>
         {bone.sways && period && (
           <>
             <div className="props scene-props">

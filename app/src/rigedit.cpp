@@ -5,7 +5,6 @@
 #include <cwchar>
 #include <functional>
 #include <optional>
-#include <queue>
 
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -279,8 +278,8 @@ void TakeMoving(const Skeleton &s, Cells *c) {
     }
 }
 
-// Lays the chain that holds what the others do not move: through the thick of that, from its one end to its
-// other. Nothing when there is no such place.
+// Lays the chain that holds what the others do not move: along the middle of that, upright unless it clearly
+// lies another way. Nothing when there is no such place.
 std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
     Cells c = CellsOf(s, from);
     TakeMoving(s, &c);
@@ -298,55 +297,70 @@ std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
     const int thickest = (int)(std::max_element(c.room.begin(), c.room.end()) - c.room.begin());
     const double most = c.room[thickest];
     if (most < 1) return std::nullopt;
-
-    // The ways from a place to everywhere, each through the thick of it, and how long they are.
-    std::vector<double> cost, gone;
-    std::vector<int> back;
-    const auto walk = [&](int start) {
-        cost.assign(c.in.size(), kFar);
-        gone.assign(c.in.size(), 0);
-        back.assign(c.in.size(), -1);
-        std::priority_queue<std::pair<double, int>, std::vector<std::pair<double, int>>, std::greater<>> next;
-        cost[start] = 0;
-        next.push({0, start});
-        while (!next.empty()) {
-            const auto [so, i] = next.top();
-            next.pop();
-            if (so > cost[i]) continue;
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx) {
-                    const int x = i % c.w + dx, y = i / c.w + dy;
-                    if ((!dx && !dy) || x < 0 || y < 0 || x >= c.w || y >= c.h) continue;
-                    const int n = (int)c.At(x, y);
-                    if (c.room[n] < 0.9) continue;
-                    const double step = dx && dy ? 1.41421356 : 1, thin = most / c.room[n], to = so + step * thin * thin;
-                    if (to < cost[n]) cost[n] = to, gone[n] = gone[i] + step, back[n] = i, next.push({to, n});
-                }
+    // What the thickest place is in one piece with, by as much as is round it: an arm or a hem says little of where
+    // the middle is.
+    std::vector<double> much(c.in.size(), 0);
+    std::vector<int> next{thickest};
+    much[thickest] = most * most;
+    double all = 0;
+    Point middle;
+    for (size_t n = 0; n < next.size(); ++n) {
+        const int i = next[n], x = i % c.w, y = i / c.w;
+        all += much[i];
+        middle.x += much[i] * x, middle.y += much[i] * y;
+        for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            if (x + dx < 0 || y + dy < 0 || x + dx >= c.w || y + dy >= c.h) continue;
+            const int to = (int)c.At(x + dx, y + dy);
+            if (c.room[to] < 1 || much[to]) continue;
+            much[to] = c.room[to] * c.room[to];
+            next.push_back(to);
         }
+    }
+    middle = {middle.x / all, middle.y / all};
+    double xx = 0, yy = 0, xy = 0;
+    for (const int i : next) {
+        const double x = i % c.w - middle.x, y = i / c.w - middle.y;
+        xx += much[i] * x * x, yy += much[i] * y * y, xy += much[i] * x * y;
+    }
+    // Which way it is long, and how much longer than wide.
+    const double mean = (xx + yy) / 2, apart = std::hypot((xx - yy) / 2, xy), turn = std::atan2(2 * xy, xx - yy) / 2;
+    Point way{std::cos(turn), std::sin(turn)};
+    if (way.y > 0) way = {-way.x, -way.y};  // from below upwards, as a body is held
+    if (mean + apart < 4 * (mean - apart) || -way.y > 0.85) way = {0, -1};
+
+    // Across that way, strip by strip, where the middle is, and then evenly, over a third of the length.
+    const auto along = [&](int i) { return (i % c.w - middle.x) * way.x + (i / c.w - middle.y) * way.y; };
+    const auto across = [&](int i) { return (i / c.w - middle.y) * way.x - (i % c.w - middle.x) * way.y; };
+    const int range = c.w + c.h;
+    std::vector<double> sum((size_t)range * 2 + 1), off(sum.size()), thick(sum.size());
+    for (const int i : next) {
+        const size_t strip = (size_t)(std::lround(along(i)) + range);
+        sum[strip] += much[i], off[strip] += much[i] * across(i), thick[strip] = std::max(thick[strip], c.room[i]);
+    }
+    size_t first = sum.size(), last = 0;
+    for (size_t i = 0; i < sum.size(); ++i)
+        if (thick[i] >= 0.35 * most) first = std::min(first, i), last = i;
+    const double reach = std::max(2.0, (double)(last - first) / 3);
+    const auto at = [&](double strip) {
+        double weight = 0, side = 0;
+        for (size_t i = first; i <= last; ++i) {
+            const double d = ((double)i - strip) / reach, w = std::exp(-2 * d * d);
+            weight += w * sum[i], side += w * off[i];
+        }
+        side /= weight;
+        const double ahead = strip - range;
+        return Point{(middle.x + way.x * ahead - way.y * side + 0.5) * c.size, (middle.y + way.y * ahead + way.x * side + 0.5) * c.size};
     };
-    // Of what is not much thinner than the thickest: an arm is held by what it hangs from.
-    const auto farthest = [&] {
-        int end = thickest;
-        double longest = -1;
-        for (size_t i = 0; i < c.in.size(); ++i)
-            if (cost[i] < kFar && c.room[i] >= 0.45 * most && gone[i] > longest) longest = gone[i], end = (int)i;
-        return end;
-    };
-    walk(thickest);
-    const int begin = farthest();
-    walk(begin);
     Line line;
-    for (int i = farthest(); i >= 0; i = back[i]) line.push_back(c.Middle((size_t)i));
-    if (LengthOf(line) < 0.06 * kSide) {
+    if ((double)(last - first) * c.size < 0.06 * kSide) {
         const Point m = c.Middle((size_t)thickest);
         const double half = std::clamp(0.6 * most * c.size, 0.01 * kSide, 0.06 * kSide);
         line = {{m.x, m.y + half}, {m.x, m.y - half}};
     } else {
-        line = Corners(Calmed(line), 0.035 * kSide);
-        if (line.size() > 7) line = Divided(line, 6);
+        for (int i = 0; i <= 24; ++i) line.push_back(at((double)first + (double)(last - first) * i / 24));
+        const int parts = LengthOf(line) > 0.45 * kSide ? 3 : 2;
+        line = Divided(line, parts);
     }
-    // From below upwards, as a body is held.
-    if (line.front().y < line.back().y) std::reverse(line.begin(), line.end());
     Chain rest;
     rest.id = kRest;
     rest.stiff = true;

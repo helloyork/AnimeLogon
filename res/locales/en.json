@@ -57,7 +57,6 @@
   "bones.stiff": "Rigid",
   "bones.sway": "Sway",
   "bones.sway.beside": "Apply to sibling bones",
-  "bones.sway.on": "On",
   "bones.wind": "Wind",
 
   "busy.count": " ({i}/{n})",

@@ -57,7 +57,6 @@
   "bones.stiff": "リジッド",
   "bones.sway": "揺れ",
   "bones.sway.beside": "同じ階層のボーンに適用",
-  "bones.sway.on": "有効",
   "bones.wind": "風の強さ",
 
   "busy.count": " ({i}/{n})",

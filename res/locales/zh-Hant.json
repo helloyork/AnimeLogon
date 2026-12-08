@@ -57,7 +57,6 @@
   "bones.stiff": "剛性",
   "bones.sway": "循環擺動",
   "bones.sway.beside": "套用到同層級骨骼",
-  "bones.sway.on": "啟用",
   "bones.wind": "風力",
 
   "busy.count": "（{i}/{n}）",
