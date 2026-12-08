@@ -337,6 +337,11 @@ std::vector<animelogon::SkinView::Glass> ComponentLayer::Glasses(size_t instance
     return views_[instance]->Glasses(slot);
 }
 
+animelogon::skin::Blend ComponentLayer::Blend(size_t instance) const {
+    if (instance >= views_.size() || !views_[instance]) return animelogon::skin::Blend::Normal;
+    return animelogon::skin::BlendOf(views_[instance]->Drawn());
+}
+
 bool ComponentLayer::Moving(size_t instance) const {
     return instance < views_.size() && views_[instance] && rate_[instance] != animelogon::kFpsStill &&
            (views_[instance]->Moving() || views_[instance]->Animating());

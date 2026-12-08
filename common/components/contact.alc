@@ -28,6 +28,7 @@
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <toggle id="lead" label="说明" detail="显示在联系方式上方的一行文字。" default="true"/>
@@ -86,7 +87,7 @@
      size="1.8"
      margin="3"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'left'}
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      style="opacity: {Settings.opacity}; --gap: {Settings.lines.gap}rem">
     {#if Settings.content.lead}
       <div class="row">

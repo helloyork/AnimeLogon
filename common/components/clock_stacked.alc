@@ -39,6 +39,8 @@
     <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
+  <datetime/>
 
   <group id="content" label="显示内容">
     <toggle id="date" label="日期" detail="在数字旁显示星期和日期。" default="true"/>
@@ -111,19 +113,22 @@
 {@const offset = Settings.layout.offset}
 {@const ahead = offset > 0 and offset or 0}
 {@const behind = offset < 0 and -offset or 0}
-<!-- The day of the week and the date, in the component's own words. Time.weekday is 1 for Monday
-     to 7 for Sunday. -->
+<!-- The day of the week and the date, in the component's own words, or the date as Time.date where the person
+     chose a format for it; that alone where it is the day of the week or a format of the person's own, which
+     writes the day of the week where it is wanted. Time.weekday is 1 for Monday to 7 for Sunday. -->
+{@const own = Settings.datetime.format ~= "auto" and (Settings.datetime.format ~= "custom" or Settings.datetime.pattern ~= "")}
+{@const whole = own and (Settings.datetime.format == "EEEE" or Settings.datetime.format == "custom")}
 {@const weekdays = {t("星期一"), t("星期二"), t("星期三"), t("星期四"), t("星期五"), t("星期六"), t("星期日")}}
 {@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
-{@const weekday = Settings.content.date and Time.weekday and weekdays[Time.weekday] or nil}
-{@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
+{@const weekday = Settings.content.date and Time.weekday and (whole and Time.date or weekdays[Time.weekday]) or nil}
+{@const date = Settings.content.date and not whole and Time.month and (own and Time.date or (zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
 {@const ampm = Settings.content.ampm and (Time.ampm or '') ~= '' and Time.ampm or nil}
 {@const left = Settings.layout.side == "left"}
 
 <div anchor="left"
      size="14"
      margin="6"
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      class="panel"
      class:flipped={left}
      style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em">
@@ -149,9 +154,11 @@
         <div class="row">
           <span class="text" extend="date">{weekday}</span>
         </div>
-        <div class="row" style="--gap: {Settings.date.gap}rem">
-          <span class="text" extend="date">{date}</span>
-        </div>
+        {#if date}
+          <div class="row" style="--gap: {Settings.date.gap}rem">
+            <span class="text" extend="date">{date}</span>
+          </div>
+        {/if}
       {/if}
       {#if ampm}
         <div class="row foot">

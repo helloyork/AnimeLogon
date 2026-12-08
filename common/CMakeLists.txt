@@ -78,6 +78,7 @@ add_library(animelogon_common STATIC
     src/spectrum.cpp
     src/text.cpp
     src/theme.cpp
+    src/timeformat.cpp
     src/wallpaper.cpp
     src/xml.cpp
     src/zones.cpp)

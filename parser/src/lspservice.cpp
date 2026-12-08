@@ -669,7 +669,7 @@ std::wstring Service::Complete(const Document &d, const json::Value &params) con
                 std::vector<std::pair<std::wstring, std::wstring>> words;
                 if (c.attribute == L"extend")
                     for (const Declared &x : Declarations(*root))
-                        if (alc::IsReadyMade(x.kind) && (Section(e->parent).empty() || alc::ForAnyElement(x.kind))) words.emplace_back(x.id, L"<" + x.kind + L">");
+                        if (alc::IsReadyMade(x.kind) && x.kind != alc::PresetName(alc::Preset::DateTime) && (Section(e->parent).empty() || alc::ForAnyElement(x.kind))) words.emplace_back(x.id, L"<" + x.kind + L">");
                 if (words.empty())
                     for (const std::wstring &v : a->values) words.emplace_back(v, L"");
                 for (const auto &[v, detail] : words)

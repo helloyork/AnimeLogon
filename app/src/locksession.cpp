@@ -508,7 +508,7 @@ LockSession::Answer LockSession::Tick() {
 void LockSession::SetRates(const std::function<int(alc::Paused)> &rateFor) { impl_->layer.SetRates(rateFor); }
 
 bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where, bool *same, bool *moving, int *rate,
-                        std::vector<SkinView::Glass> *glasses) {
+                        std::vector<SkinView::Glass> *glasses, skin::Blend *blend) {
     Impl &m = *impl_;
     size_t index = m.placements.size();
     for (size_t i : m.all)
@@ -520,6 +520,7 @@ bool LockSession::Frame(const std::wstring &instance, Picture *out, RECT *where,
     m.sent[instance] = h;
     *moving = m.layer.Moving(index);
     *rate = m.layer.Rate(index);
+    if (blend) *blend = m.layer.Blend(index);
     if (glasses) {
         glasses->clear();
         for (size_t s = 0; s < m.slots.size(); ++s)

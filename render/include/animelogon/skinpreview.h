@@ -120,6 +120,8 @@ public:
     // Whether it was moving on its own when last drawn -- an animation, a transition, words scrolling,
     // a spectrum's bands -- at a rate that lets it move: worth drawing again a step of that rate later.
     bool Moving() const { return moving_; }
+    // What the frame last drawn is laid over what is under it with (skin::BlendOf).
+    skin::Blend Blend() const { return skin::BlendOf(view_.Drawn()); }
     // The glass of the frame last drawn (SkinView::Glasses), in the picture's pixels: drawn over
     // nothing, it shows nothing of what will be under it, for the caller to draw there.
     const std::vector<SkinView::Glass> &Glasses() const { return glasses_; }

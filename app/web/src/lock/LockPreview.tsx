@@ -14,6 +14,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
+import { blendOf, type Blend } from '../blend';
 import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
@@ -142,9 +143,10 @@ interface Entering {
   url: string;
   box: number[];
   glass: PictureGlass | null;  // its glass, which the page draws under it (glass.tsx)
+  blend?: Blend;  // what it is blended with the wallpaper by (blend.ts)
 }
 
-type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass' | 'framed'>;
+type Panel = Omit<Entering, 'url' | 'box' | 'query' | 'theme' | 'glass' | 'blend' | 'framed'>;
 const wait = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 
 // Each visible panel's picture and entrance, fetched and decoded before anything comes in, so that
@@ -184,7 +186,7 @@ function useEntering(id: string, query: string, wall: boolean) {
           if (!covers.has(e.cover)) covers.set(e.cover, holdCover(e.cover));
           await covers.get(e.cover)!.ready;
         }
-        return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
+        return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r), blend: blendOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
       }
@@ -240,6 +242,7 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
   const [x0, y0, x1, y1] = p.box;
   if (gone) return null;
   const style: CSSProperties = {
+    mixBlendMode: p.blend,
     opacity: go && !woke ? 1 : 0,
     transform: go || still ? 'none' : away,
     transformOrigin: `${(((x0 + x1) / 2) * 100).toFixed(2)}% ${(((y0 + y1) / 2) * 100).toFixed(2)}%`,
@@ -269,7 +272,7 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
     return (
       <>
         {glass}
-        <Covered by={p.cover}>
+        <Covered by={p.cover} blend={p.blend}>
           <div className="lock-fill" style={style}>
             <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
           </div>
@@ -279,7 +282,7 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
   return (
     <>
       {glass}
-      <Covered by={p.cover}><img className="lock-fill" src={p.url} style={style} alt="" /></Covered>
+      <Covered by={p.cover} blend={p.blend}><img className="lock-fill" src={p.url} style={style} alt="" /></Covered>
     </>
   );
 }
@@ -307,6 +310,7 @@ function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswe
   callbacks.current = { active, onShown, onAnswer };
   // Its glass, which the page draws under it (glass.tsx), as the last picture's response said it.
   const [glass, setGlass] = useState<PictureGlass | null>(null);
+  const [blend, setBlend] = useState<Blend>();
   useEffect(() => {
     let alive = true, timer = 0, url = '', fails = 0, shown = false, placed = '', glassSaid = '';
     const next = async () => {
@@ -347,6 +351,7 @@ function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswe
             glassSaid = said;
             setGlass(glassOf(r));
           }
+          setBlend(blendOf(r));
           const old = url;
           url = fresh;
           if (old) requestAnimationFrame(() => URL.revokeObjectURL(old));
@@ -373,7 +378,7 @@ function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswe
   return (
     <>
       {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} covers={cover ? { [instance]: cover } : undefined} />}
-      <Covered by={cover}><img ref={img} className="lock-live" alt="" draggable={false} /></Covered>
+      <Covered by={cover} blend={blend}><img ref={img} className="lock-live" style={{ mixBlendMode: blend }} alt="" draggable={false} /></Covered>
     </>
   );
 }

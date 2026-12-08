@@ -167,36 +167,39 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
   );
 }
 
-// The panels of a theme that move (moving/<theme>.json: a spectrum, or a CSS animation and the like),
-// once known, and what covers them (covers.tsx), while `on`; none otherwise. Asked again as the theme or
-// the minute changes.
-interface MovingPanels { panels: string[]; covers?: Covers }
-const NO_PANELS: MovingPanels = { panels: [] };
-function useMovingPanels(id: string, revision: number, tick: number, width: number, on: boolean) {
+// The panels of a theme `asked` names (moving/<theme>.json), once known, and what covers them (covers.tsx):
+// `&moving=1` those that move -- a spectrum, or a CSS animation and the like -- and `&blending=1` those that
+// blend with the wallpaper (blend.ts); none where it names none. `asked` comes back with them, for the
+// pictures that leave them out. Asked again as the theme or the minute changes.
+interface MovingPanels { panels: string[]; covers?: Covers; asked: string }
+const NO_PANELS: MovingPanels = { panels: [], asked: '' };
+function useMovingPanels(id: string, revision: number, tick: number, width: number, asked: string) {
   const [moving, setMoving] = useState(NO_PANELS);
   useEffect(() => {
-    if (!on) return setMoving(NO_PANELS);
+    if (!asked) return setMoving(NO_PANELS);
     let alive = true;
-    fetch(`${ORIGIN}moving/${id}.json?w=${width}&r=${revision}.${tick}`, { cache: 'no-store' })
+    const take = (m: MovingPanels) => {
+      if (alive) setMoving(old => (JSON.stringify(old) === JSON.stringify(m) ? old : m));
+    };
+    fetch(`${ORIGIN}moving/${id}.json?w=${width}${asked}&r=${revision}.${tick}`, { cache: 'no-store' })
       .then(r => r.json())
-      .then((m: MovingPanels) => {
-        if (alive) setMoving(old => (JSON.stringify(old) === JSON.stringify(m) ? old : m));
-      })
-      .catch(() => {});
+      .then((m: MovingPanels) => take({ ...m, asked }), () => take({ panels: [], asked }));
     return () => { alive = false; };
-  }, [id, revision, tick, width, on]);
+  }, [id, revision, tick, width, asked]);
   return moving;
 }
 
 // What the shown picture is made of: the still, then over it the wallpaper playing and the
 // components drawn alone, when the wallpaper moves and motion is wanted. `framed` (the theme in use,
 // large): where motion is wanted, the panels that move are left out of those pictures and drawn from
-// frames over them, as the theme page and the lock screen draw them.
+// frames over them, as the theme page and the lock screen draw them; and over a wallpaper playing, large
+// or not, those that blend with it.
 export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
   const play = playing && motion() && moving(t);
-  const { panels, covers } = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
-  const without = panels.length ? '&moving=1' : '';
+  const wanted = playing && motion() && s.lib!.settings.components ? (framed ? '&moving=1' : '') + (play ? '&blending=1' : '') : '';
+  const { panels, covers, asked } = useMovingPanels(t.id, t.revision, s.tick, width, wanted);
+  const without = panels.length ? asked : '';
   // Not drawn while the lock-screen preview covers the page.
   const shown = panels.length > 0 && !s.lock;
   return (
@@ -205,7 +208,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
       {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && <SceneFrames theme={t.id} width={width} moving />}
       {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
-      {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
+      {play && s.lib!.settings.components && asked.includes('blending') && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
       {shown && (
         <div className="live-panels" aria-hidden="true">
           {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} cover={covers?.[p.slice(0, p.lastIndexOf('.'))]} />)}

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <windows.h>
+#include <d3d10.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -35,6 +36,10 @@ public:
     bool Open(const plan::Plan &plan, const animelogon::Settings &settings, const animelogon::RegionalFormat &format, std::wstring *why) {
         if (FAILED(animelogon::gpu::DeviceForThisPerson(true, &device_, &context_)) || !presenter_.UseDevice(device_.Get()))
             return *why = L"no Direct3D device", false;
+        // A video's decoder works on the device from threads of its own, as on the logon screen's
+        // (Presenter::CreateDevice).
+        Microsoft::WRL::ComPtr<ID3D10Multithread> shared;
+        if (SUCCEEDED(device_.As(&shared))) shared->SetMultithreadProtected(TRUE);
         std::vector<Presenter::Target> targets;
         for (const plan::Display &d : plan.displays) targets.push_back({d.rect, d.canvas, d.wallpaper, d.showComponents});
         presenter_.SetTargets(targets);

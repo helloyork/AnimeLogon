@@ -69,6 +69,7 @@ struct Moment {
     const data::Snapshot *data = nullptr;  // the battery and what is playing; null: neither
     ClockStyle style;                      // what the clock says
     RegionalFormat format;                 // in the style's language already (FormatFor)
+    std::wstring date;                     // a pattern (timeformat.h) Time.date is written by; empty for the style's date. Instance sets it, for a <datetime/>
     bool locked = false;                   // session.state
     std::wstring user;                     // session.user, while locked
     // The placement's own state on the screen: its page (component.page), the elements the pointer
@@ -232,7 +233,7 @@ public:
         skin::Evaluated attributes;
         // A text style whose own switch is off (Group::shows): what extends it is not there at all.
         bool hidden = false;
-        std::vector<css::Declaration> css;  // text style, text effects: below the sheet's rules
+        std::vector<css::Declaration> css;  // text style, text effects, blend: below the sheet's rules
         bool cutsShort = false;             // a text style with a width its words are cut short at
         std::shared_ptr<const css::Gradient> letters;  // text effects: the gradient of the words; null for none
         bool across = false;                           // one for all of them
@@ -247,8 +248,13 @@ public:
     };
 
 private:
+    // `moment` with the date's format and the language this placement has of its own (<datetime/>); `moment`
+    // itself where it has none, `own` the room for one otherwise.
+    const Moment &Own(const Moment &moment, Moment *own) const;
+
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
+    std::wstring date_, language_;  // the pattern and the language of its <datetime/>; empty for the clock settings'
     expr::Value settings_;  // a table, as SettingsTable makes it
     std::vector<std::wstring> pictures_;
     bool unchosen_ = false;

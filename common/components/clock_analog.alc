@@ -23,6 +23,8 @@
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
+  <datetime/>
 
   <group id="content" label="显示内容">
     <toggle id="seconds" label="秒针" default="false"/>
@@ -104,7 +106,7 @@
 <div anchor="right"
      size="4.5"
      margin="4.5"
-     extend="animation texteffects shadow halo reflection"
+     extend="animation texteffects shadow halo reflection blend"
      class="panel"
      style="opacity: {Settings.opacity}; --d: {D}rem">
   <!-- The face: the dial's backdrop, behind everything, solid or frosted. -->

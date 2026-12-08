@@ -20,7 +20,7 @@ enum class Op : unsigned char {
 
 enum class Builtin {
     Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate, TimeAt,
+    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate, TimeAt, TimeFormat,
 };
 
 struct Node {
