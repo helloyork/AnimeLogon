@@ -26,12 +26,16 @@ public:
     bool Static(const std::wstring &id) const;
     // Whether a scene playing this lock follows the sound, so the sound is listened to.
     bool Listens() const;
-    Presenter::Picture Picture(const plan::Wallpaper &wallpaper) const;
+    // `canvas`: the display's, or the whole wall's, as the plan has it.
+    Presenter::Picture Picture(const plan::Wallpaper &wallpaper, const RECT &canvas) const;
     void Video(const std::wstring &id, Presenter &presenter, const VideoPlayer::Frame &frame, int width, int height);
 private:
+    // A scene with its theme's values, as it lies on displays of one shape: a scene is drawn for the
+    // display it is on, so one on displays of different shapes has a renderer for each shape.
     struct Entry {
         std::wstring id;
         animelogon::skin::Values values;
+        animelogon::scenegraph::Framing framing;
         std::unique_ptr<animelogon::scene::Host> host;
         int width = 0, height = 0, failures = 0;
         ULONGLONG last = 0, fade = 0;

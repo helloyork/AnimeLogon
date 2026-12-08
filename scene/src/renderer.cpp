@@ -28,8 +28,6 @@ using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace sg = scenegraph;
 namespace {
-constexpr double kPi = 3.14159265358979323846;
-
 struct DrawConstants {
     float toCanvas0[4]{}, toCanvas1[4]{}, fromCanvas0[4]{}, fromCanvas1[4]{};
     float canvas[4]{};
@@ -43,26 +41,9 @@ struct DrawConstants {
 };
 enum Mode { kTexture = 0, kColor = 1, kGradient = 2, kLayer = 3 };
 
-// x' = a x + c y + e, y' = b x + d y + f.
-struct Affine {
-    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
-};
-Affine operator*(const Affine &m, const Affine &n) {
-    return {m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b, m.a * n.c + m.c * n.d, m.b * n.c + m.d * n.d,
-            m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f};
-}
-Affine Move(double x, double y) { return {1, 0, 0, 1, x, y}; }
-Affine Scale(double x, double y) { return {x, 0, 0, y, 0, 0}; }
-Affine Turn(double degrees) {
-    const double r = degrees * kPi / 180, c = std::cos(r), s = std::sin(r);
-    return {c, s, -s, c, 0, 0};
-}
-Affine Inverse(const Affine &m) {
-    const double det = m.a * m.d - m.b * m.c;
-    if (std::abs(det) < 1e-12) return {0, 0, 0, 0, -1, -1};
-    const double a = m.d / det, b = -m.b / det, c = -m.c / det, d = m.a / det;
-    return {a, b, c, d, -(a * m.e + c * m.f), -(b * m.e + d * m.f)};
-}
+using sg::Affine;
+Affine Move(double x, double y) { return Affine::Move(x, y); }
+Affine Scale(double x, double y) { return Affine::Scale(x, y); }
 
 using Size = sg::Size;
 
@@ -129,6 +110,8 @@ struct Renderer::State {
     ComPtr<ID3D11BlendState> opaque;
     // Mirrored nodes (a negative scale) turn their quad over, so nothing is culled.
     ComPtr<ID3D11RasterizerState> raster;
+    // The part of the canvas what is being drawn can be seen on (scenestage.h Stage).
+    RECT seen{};
     std::map<std::wstring, Texture> pictures;               // images, masks and video first frames by asset id
     std::map<std::wstring, std::vector<Texture>> sequences;  // frame sequences
     std::map<std::wstring, Texture> chosen;                  // pictures the user chose, by <image> setting id
@@ -412,25 +395,18 @@ struct Renderer::State {
         return {};
     }
     const sg::OwnSize ownSize = [this](const sg::Placed &p) { return Own(p); };
-    // The layout rules (scenegraph.h), which the importer also reckons how large pictures appear by.
-    Size Natural(const sg::Placed &p, Size parent) const { return sg::Natural(p, parent, ownSize); }
-    Size BoxOf(const sg::Placed &p, double w, double h, Size parent) const { return sg::BoxOf(p, w, h, parent, ownSize); }
-    // Where a node's box goes in its parent: placed by its anchor (or centred when it fills the
-    // parent), then scaled and turned about its pivot.
-    Affine Place(const sg::Placed &p, Size box, Size parent, double unit) const {
-        double left, top;
-        if (p.full) { left = (parent.w - box.w) / 2; top = (parent.h - box.h) / 2; }
-        else { left = p.x * unit - (p.anchor % 3) * .5 * box.w; top = p.y * unit - (p.anchor / 3) * .5 * box.h; }
-        const double px = p.pivotX * box.w, py = p.pivotY * box.h;
-        return Move(left + px, top + py) * Turn(p.rotation) * Scale(p.scaleX, p.scaleY) * Move(-px, -py);
-    }
-
     void Bind(const Texture &target) {
         D3D11_VIEWPORT vp{0, 0, (float)target.width, (float)target.height, 0, 1};
         context->RSSetViewports(1, &vp);
         ID3D11RenderTargetView *rtv = target.target.Get();
         context->OMSetRenderTargets(1, &rtv, nullptr);
         context->RSSetState(raster.Get());
+        Cut(target);
+    }
+    // Only the canvas has parts nothing is to be drawn on.
+    void Cut(const Texture &target) {
+        const RECT all{0, 0, target.width, target.height};
+        context->RSSetScissorRects(1, target.target && target.target == canvas.target ? &seen : &all);
     }
     void Quad(const Texture &target, const DrawConstants &c, sg::Blend blend, ID3D11ShaderResourceView *picture, ID3D11ShaderResourceView *mask) {
         context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
@@ -542,14 +518,14 @@ struct Renderer::State {
         return true;
     }
 
-    // Draws `p` onto `target`; `parent` maps the node's parent units onto the canvas.
-    bool DrawNode(const sg::Placed &p, const Affine &parent, Size parentBox, double unit, size_t depth, const Texture &target, std::wstring *why) {
+    // Draws `p` onto `target`, placed in `ground`.
+    bool DrawNode(const sg::Placed &p, const sg::Ground &ground, size_t depth, const Texture &target, std::wstring *why) {
         if (p.opacity <= 0) return true;
-        const Size box = BoxOf(p, p.width * unit, p.height * unit, parentBox);
+        const Size box = sg::BoxOf(p, p.width, p.height, ground.box, ownSize);
         if (box.w <= 0 || box.h <= 0) return true;
-        const Affine m = parent * Place(p, box, parentBox, unit);
-        if (!p.effects.empty()) return DrawEffected(p, m, box, parentBox, depth, target, why);
-        return DrawContent(p, m, box, parentBox, depth, target, {p.opacity, p.blend, &p.mask}, why);
+        const Affine m = sg::PlaceIn(ground, p, box);
+        if (!p.effects.empty()) return DrawEffected(p, m, box, ground.box, depth, target, why);
+        return DrawContent(p, m, box, ground.box, depth, target, {p.opacity, p.blend, &p.mask}, why);
     }
 
     // How a node's content lands on what is below it.
@@ -567,10 +543,9 @@ struct Renderer::State {
         const std::wstring none;
         const std::wstring &maskId = look.mask ? *look.mask : none;
         if (p.node->kind == sg::NodeKind::Group) {
-            const Size content = Natural(p, parentBox);
-            const Affine inner = m * Scale(box.w / content.w, box.h / content.h);
+            const sg::Ground inside = sg::Inside({Affine{}, parentBox, false}, p, m, box, ownSize);
             if (look.Plain()) {
-                for (const auto &c : p.children) if (!DrawNode(c, inner, content, 1, depth, target, why)) return false;
+                for (const auto &c : p.children) if (!DrawNode(c, inside, depth, target, why)) return false;
                 return true;
             }
             if (depth >= layers.size()) return Fail(why, L"groups are nested too deeply");
@@ -578,10 +553,10 @@ struct Renderer::State {
             const Texture layer = View(layers[depth], target.width, target.height);
             const float clear[4]{};
             context->ClearRenderTargetView(layer.target.Get(), clear);
-            for (const auto &c : p.children) if (!DrawNode(c, inner, content, 1, depth + 1, layer, why)) return false;
+            for (const auto &c : p.children) if (!DrawNode(c, inside, depth + 1, layer, why)) return false;
             DrawConstants c;
             Corners(&c, q, target);
-            const Affine from = Inverse(q);
+            const Affine from = q.Inverse();
             const float f0[4]{(float)from.a, (float)from.c, (float)from.e, 0}, f1[4]{(float)from.b, (float)from.d, (float)from.f, 0};
             std::copy(f0, f0 + 4, c.fromCanvas0); std::copy(f1, f1 + 4, c.fromCanvas1);
             c.whole = 1; c.mode = kLayer; c.opacity = look.opacity;
@@ -600,6 +575,7 @@ struct Renderer::State {
             if (const auto it = pictures.find(p.source); it != pictures.end()) wear(it->second);
             else if (const auto seq = sequences.find(p.source); seq != sequences.end())
                 for (const auto &t : seq->second) wear(t);
+            Cut(target);
             ParticleTarget pt;
             pt.target = target.target.Get(); pt.width = target.width; pt.height = target.height;
             pt.a = m.a; pt.b = m.b; pt.c = m.c; pt.d = m.d; pt.e = m.e; pt.f = m.f;
@@ -832,7 +808,7 @@ struct Renderer::State {
         bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         if (FAILED(device->CreateBlendState(&bd, &opaque))) return Fail(why, L"cannot create the scene blend states");
         D3D11_RASTERIZER_DESC rd{};
-        rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+        rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; rd.ScissorEnable = TRUE;
         if (FAILED(device->CreateRasterizerState(&rd, &raster))) return Fail(why, L"cannot create the scene rasterizer state");
         layers.resize(sg::kMaxNesting + 2);
         // Timing is a measure, not a need: a card that cannot make these queries still draws.
@@ -1102,34 +1078,24 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     std::string key;
     key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
     key.append((const char *)&in.videoSequence, sizeof(in.videoSequence));
-    const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation};
+    const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation, (float)in.framing.fit,
+                         in.framing.focus.x, in.framing.focus.y};
     key.append((const char *)camera, sizeof(camera));
     for (const auto &p : frame.nodes) s.Key(p, &key);
     if (key != s.lastKey) {
         s.lastKey = key;
         const float black[4]{0, 0, 0, 1};
         s.context->ClearRenderTargetView(s.canvas.target.Get(), black);
-        // The stage covers the canvas, cut evenly at the sides or top and bottom.
-        const double W = s.d.width, H = s.d.height;
-        const double unit = std::max(cw / W, ch / H);
-        const Affine stage = Move((cw - W * unit) / 2, (ch - H * unit) / 2) * Scale(unit, unit);
+        const sg::Stage stage = sg::StageOn(s.d, cw, ch, in.framing);
+        const RECT all{0, 0, cw, ch};
+        // The pixels whose middles are between the bars.
+        const auto edge = [](double v) { return (LONG)std::ceil(v - .5); };
+        const RECT between{edge(stage.left), edge(stage.top), edge(stage.right), edge(stage.bottom)};
         for (const auto &p : frame.nodes) {
-            if (p.space == sg::Space::Screen) {
-                // Pinned to the display: the anchor's corner of the screen, moved by x and y in percent of
-                // its height, at the stage's scale.
-                sg::Placed q = p;
-                q.x = (float)((p.anchor % 3) * .5 * cw + p.x * ch / 100.0) / (float)unit;
-                q.y = (float)((p.anchor / 3) * .5 * ch + p.y * ch / 100.0) / (float)unit;
-                if (!s.DrawNode(q, Scale(unit, unit), {cw / unit, ch / unit}, 1, 0, s.canvas, why)) return false;
-                continue;
-            }
-            // The camera moves each node by its depth: far ones barely, near ones fully.
-            const double d = p.depth;
-            const Affine cameraMove = Move(W / 2, H / 2) * Turn(frame.cameraRotation * d) *
-                Scale(1 + (frame.cameraScale - 1) * d, 1 + (frame.cameraScale - 1) * d) * Move(-W / 2, -H / 2) *
-                Move(-frame.cameraX * d, -frame.cameraY * d);
-            if (!s.DrawNode(p, stage * cameraMove, {W, H}, 1, 0, s.canvas, why)) return false;
+            s.seen = p.space == sg::Space::Screen ? all : between;
+            if (!s.DrawNode(p, sg::GroundOf(stage, frame, p), 0, s.canvas, why)) return false;
         }
+        s.seen = all;
     }
     D3D11_TEXTURE2D_DESC od{};
     output->GetDesc(&od);

@@ -1310,7 +1310,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             const plan::Wallpaper &w = targets[i].wallpaper;
             switch (w.source) {
             case plan::Source::Scene: {
-                p = scenes.Picture(w);
+                p = scenes.Picture(w,targets[i].canvas);
                 const auto it = players.find(w.id);
                 bool fresh = false;
                 if (it != players.end() && it->second->FrameAt(t,&held[i],&fresh,hold) && fresh) {
