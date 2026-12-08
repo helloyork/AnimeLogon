@@ -358,4 +358,6 @@ void EffectChain::Trim() {
     s_->boxMasks.clear();
 }
 
+size_t EffectChain::Pooled() const { return s_ ? s_->pool.size() : 0; }
+
 }  // namespace animelogon::scene

@@ -1,5 +1,6 @@
 #include "animelogon/scenehost.h"
 #include "protocol.h"
+#include "liveupdates.h"
 #include <aclapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -63,10 +64,11 @@ struct Host::State {
     sandbox::Process child;
     ipc::Command *command = nullptr;
     ipc::Status *status = nullptr;
+    ipc::UpdateSection *updates = nullptr;
     size_t capacity = 0;
     int width = 0, height = 0;
     bool importing = false, received = false;
-    LONG frame = 0;
+    LONG frame = 0, shown = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> shared, copy, video;
@@ -77,13 +79,14 @@ struct Host::State {
         child.End(200);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
+        if (updates) UnmapViewOfFile(updates);
         for (HANDLE h : {commandMap, inputMap, statusMap, outputHandle, videoHandle}) if (h) CloseHandle(h);
     }
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
     bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0) {
         // Importing holds the package's pictures, their decoded pixels and the textures at once.
-        const unsigned long long memoryLimit = (importing ? 2048ull : 1024ull) * 1024 * 1024;
+        const unsigned long long memoryLimit = updates ? ipc::kLiveMemory : (importing ? 2048ull : 1024ull) * 1024 * 1024;
         sandbox::Options o;
         o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
@@ -108,8 +111,9 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     const Tier &tier = options.tier;
     Stop();
     if (!device || width <= 0 || height <= 0 || width > 16384 || height > 16384 || (uint64_t)width * height > 64 * 1024 * 1024) return Fail(why, L"invalid scene canvas");
-    const auto input = scenegraph::Pack(files);
-    if (input.empty()) return Fail(why, L"the scene is too large");
+    const auto input = options.live ? std::vector<uint8_t>() : scenegraph::Pack(files);
+    if (input.empty() && !options.live) return Fail(why, L"the scene is too large");
+    const size_t inputBytes = options.live ? sizeof(ipc::UpdateSection) : input.size();
     auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
     s->width = width; s->height = height; s->importing = importing;
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC ad{};
@@ -119,18 +123,20 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
     s->capacity = sizeof(ipc::Status) + (importing ? scenegraph::kMaxBundleBytes : 0);
     s->commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
-    s->inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)input.size(), nullptr);
+    s->inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)inputBytes, nullptr);
     s->statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)s->capacity, nullptr);
     if (s->commandMap) s->command = static_cast<ipc::Command *>(MapViewOfFile(s->commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
     if (s->statusMap) s->status = static_cast<ipc::Status *>(MapViewOfFile(s->statusMap, FILE_MAP_ALL_ACCESS, 0, 0, s->capacity));
-    void *p = s->inputMap ? MapViewOfFile(s->inputMap, FILE_MAP_WRITE, 0, 0, input.size()) : nullptr;
+    void *p = s->inputMap ? MapViewOfFile(s->inputMap, FILE_MAP_WRITE, 0, 0, inputBytes) : nullptr;
     bool ok = s->command && s->status && p;
-    if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); }
+    // A new section is all zeros: no update written yet.
+    if (p && options.live) s->updates = static_cast<ipc::UpdateSection *>(p);
+    else if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); }
     if (ok) {
         *s->command = ipc::Command{}; *s->status = ipc::Status{};
         s->command->adapter = ad.AdapterLuid; s->command->width = width; s->command->height = height;
-        s->command->inputBytes = (uint32_t)input.size(); s->command->outputBytes = (uint32_t)s->capacity;
-        s->command->importing = importing;
+        s->command->inputBytes = (uint32_t)inputBytes; s->command->outputBytes = (uint32_t)s->capacity;
+        s->command->importing = options.live ? ipc::kLiveScene : importing ? ipc::kImportScene : 0;
         s->command->quality = (uint32_t)options.quality;
         s->command->videoMemory = (uint32_t)std::clamp(options.videoMemory, 0, kVideoMemoryMax);
         s->command->particles = (uint32_t)std::clamp(options.particles, kParticlesMin, kParticlesMax);
@@ -149,14 +155,18 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
             SUCCEEDED(resource->CreateSharedHandle(&sa, access, nullptr, h)) && SUCCEEDED(t.As(&mutex));
     };
     ok = ok && texture(s->shared, s->mutex, &s->outputHandle, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE) &&
-               texture(s->video, s->videoMutex, &s->videoHandle, DXGI_SHARED_RESOURCE_READ);
+               (options.live || texture(s->video, s->videoMutex, &s->videoHandle, DXGI_SHARED_RESOURCE_READ));
     if (ok) {
         D3D11_TEXTURE2D_DESC d{}; s->shared->GetDesc(&d); d.MiscFlags = 0;
         ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &s->copy)) && SUCCEEDED(device->CreateShaderResourceView(s->copy.Get(), nullptr, &s->view));
     }
     LocalFree(sd);
     HANDLE command = ReadOnly(s->commandMap), data = ReadOnly(s->inputMap);
-    if (ok && command && data) ok = s->Spawn({command, data, s->statusMap, s->outputHandle, s->videoHandle}, why);
+    if (ok && command && data) {
+        std::vector<HANDLE> handles{command, data, s->statusMap, s->outputHandle};
+        if (!options.live) handles.push_back(s->videoHandle);
+        ok = s->Spawn(handles, why, options.live ? 1 : 0);
+    }
     else { ok = false; Fail(why, L"cannot create scene IPC or textures"); }
     if (command) CloseHandle(command); if (data) CloseHandle(data);
     if (!ok) return false;
@@ -177,14 +187,17 @@ LONG Host::FrameSequence() const { return s_ ? s_->frame : 0; }
 bool Host::Poll() {
     if (!s_ || s_->mutex->AcquireSync(1, 0) != S_OK) return false;
     s_->context->CopyResource(s_->copy.Get(), s_->shared.Get()); s_->context->Flush();
-    s_->frame = s_->status->sequence;
+    s_->frame = s_->status->sequence; s_->shown = s_->status->shown;
     s_->mutex->ReleaseSync(0); s_->received = true; return true;
 }
 bool Host::Ready() const { return s_ && s_->received && s_->status->state == 2; }
 bool Host::Failed(std::wstring *why) const {
     if (!s_) { Fail(why, L"renderer is unavailable"); return true; }
-    if (WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
-        DWORD code = 0; GetExitCodeProcess(s_->child.process(), &code); Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
+    // Its exit code is known as soon as it is being ended; the process itself is over only once each of
+    // its threads has run to its end, which on a busy PC takes seconds.
+    DWORD code = STILL_ACTIVE;
+    if ((GetExitCodeProcess(s_->child.process(), &code) && code != STILL_ACTIVE) || WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
+        Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
     }
     if (s_->status->state < 0) {
         const std::wstring error(s_->status->error, wcsnlen_s(s_->status->error, std::size(s_->status->error)));
@@ -225,8 +238,12 @@ bool Host::Profile(Tier *tier) const {
     *tier = {true,(int)fps,scale}; return true;
 }
 uint64_t Host::TextureBytes() const { return s_ ? s_->status->textureBytes : 0; }
+DWORD Host::ProcessId() const { return s_ ? s_->child.id() : 0; }
+ipc::UpdateSection *Host::Updates() const { return s_ ? s_->updates : nullptr; }
+const ipc::Status *Host::Said() const { return s_ ? s_->status : nullptr; }
+LONG Host::ShownUpdate() const { return s_ ? s_->shown : 0; }
 bool Host::UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw) {
-    if (!s_ || s_->videoMutex->AcquireSync(0, 0) != S_OK) return false;
+    if (!s_ || !s_->videoMutex || s_->videoMutex->AcquireSync(0, 0) != S_OK) return false;
     draw(s_->video.Get()); s_->context->Flush();
     InterlockedIncrement(&s_->command->videoSequence);
     return s_->videoMutex->ReleaseSync(1) == S_OK;

@@ -2,6 +2,7 @@
 // sandboxed renderer process; the parent never parses a scene's content files.
 #pragma once
 #include <d3d11.h>
+#include <map>
 #include <memory>
 #include <string_view>
 #include "animelogon/scenehost.h"
@@ -12,9 +13,25 @@ class Renderer {
 public:
     Renderer();
     ~Renderer();
-    // `files` are a stored scene's library files. Its textures are kept within `videoMemory` MB by
-    // leaving out the largest ones' finest mipmap levels; 0 chooses a limit from the graphics card.
-    bool Open(ID3D11Device *device, const Files &files, int width, int height, int videoMemory, std::wstring *why);
+    // `files` are a stored scene's library files, given over: each is let go of once it is read. Its
+    // textures are kept within `videoMemory` MB by leaving out the largest ones' finest mipmap levels;
+    // 0 chooses a limit from the graphics card.
+    bool Open(ID3D11Device *device, Files files, int width, int height, int videoMemory, std::wstring *why);
+    // Instead of Open, a scene being made (scenelive.h): it has no document until Show gives it one,
+    // and another document, picture or part of a mask can take the place of what it has between two
+    // frames. Pictures and masks are numbered by the caller, uncompressed with every mipmap level, and
+    // kept until dropped. False says that the caller asked for something that cannot be, except from
+    // Show, which refuses a document and leaves the one before it.
+    bool OpenDraft(ID3D11Device *device, int width, int height, std::wstring *why);
+    bool MakePicture(uint32_t number, bool mask, int width, int height, std::wstring *why);
+    // `size` bytes for the pixels of `area`, row after row: B G R A with straight alpha, or one byte of a mask.
+    bool FillPicture(uint32_t number, const RECT &area, const uint8_t *bytes, size_t size, std::wstring *why);
+    bool DropPicture(uint32_t number, std::wstring *why);
+    // Shows `document` (scene.xml as a package has it) from the next frame on, its images and masks
+    // being the pictures `named` gives by asset id.
+    bool Show(std::string_view document, const std::map<std::wstring, uint32_t> &named, std::wstring *why);
+    // Lets go of the textures effects work in, which are made again when needed.
+    void Trim();
     // Draws the scene at `inputs` into `output` (width x height), working at `scale` of that
     // resolution. `video` holds the newest video frame, or is null before the first one.
     // `milliseconds` gets how long a frame takes. With `wait` it is this frame, waited for until the
