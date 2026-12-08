@@ -53,6 +53,7 @@ Changes merged into the develop branch for the next release.
 - **Word clock**: with the plate filled with **Light acrylic**, the time takes the **Light card text color** as the part of the day did. Before, it stayed white and could hardly be read.
 - **Clock** with a background plate: the plate takes in AM/PM. Before, AM/PM stood partly outside it when the time was about as wide as the date.
 - On the theme page, a component that moves, such as a spectrum, keeps its glass while you drag it, and a component you drag stays under the moving ones over it. Before, its glass was gone until you let go, and it lay over all of them.
+- **Now playing** with **Icon before title** turned on: the background plate takes in the icon. Before, the icon stood partly outside it.
 
 ## 1.2.1
 
