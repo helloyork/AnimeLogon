@@ -3176,6 +3176,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
             results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
+                         : j.component ? staging::Component(j.source, j.dir, j.replaces)
                          : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name, j.origin)
                          : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
@@ -3199,7 +3200,7 @@ std::wstring Host::ImportLabel() const {
     const ImportJob &j = importJobs_[i];
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
     std::wstring label = i18n::Tr(j.plugin                                             ? "busy.checking_plugin"
-                                  : !importWallpaper_ && EndsWith(j.source, L".altheme") ? "busy.reading"
+                                  : j.component || (!importWallpaper_ && EndsWith(j.source, L".altheme")) ? "busy.reading"
                                   : j.web || staging::LooksLikePicture(j.source)       ? "busy.processing"
                                                                                        : "busy.transcoding",
                                   {{L"name", name}});
@@ -3213,17 +3214,39 @@ void Host::ImportStaged() {
     if (!cancel_.load() && !importWallpaper_) {
         // The themes staged, plugins aside: the components they bring are what may need confirming.
         std::vector<std::wstring> dirs;
+        bool components = true;  // nothing but components, from the Workshop
         for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i)
-            if (importResults_[i].ok && !importJobs_[i].plugin) dirs.push_back(importJobs_[i].dir);
-        if (!dirs.empty() && AskCapabilities(dirs, L"theme", (int)dirs.size())) {
+            if (importResults_[i].ok && !importJobs_[i].plugin) {
+                dirs.push_back(importJobs_[i].dir);
+                components = components && importJobs_[i].component;
+            }
+        if (!dirs.empty() && AskCapabilities(dirs, components ? L"component" : L"theme", (int)dirs.size())) {
             // Still an import under way, so nothing else starts; the bar goes while the page asks.
             pendingThemes_ = true;
             Busy(L"", 0);
-            ALOG(L"import: %zu theme(s) wait for what their components can do to be confirmed", dirs.size());
+            ALOG(L"import: %zu package(s) wait for what their components can do to be confirmed", dirs.size());
             return;
         }
     }
     FinishImport();
+}
+
+int Host::RunGroups(const std::vector<std::wstring> &groups) {
+    int code = commit::kOk;
+    std::wstring args;
+    size_t commands = 0, runs = 0;
+    for (size_t k = 0; k < groups.size() && code == commit::kOk; ++k) {
+        args += (args.empty() ? L"" : L" ") + groups[k];
+        ++commands;
+        const bool last = k + 1 == groups.size();
+        if (last || args.size() + 1 + groups[k + 1].size() > kMaxElevatedArgs) {
+            ALOG(L"import: %zu package(s) on elevated command line %zu", commands, ++runs);
+            code = commit::RunElevated(hwnd_, args);
+            args.clear();
+            commands = 0;
+        }
+    }
+    return code;
 }
 
 void Host::FinishImport() {
@@ -3260,11 +3283,11 @@ void Host::FinishImport() {
             Problem(r.error.empty() ? i18n::Tr("msg.import_failed") : r.error);
         }
     } else {
-        std::vector<size_t> staged, plugins;
+        std::vector<size_t> staged, plugins, components;
         std::wstring problems;  // what could not be staged, a line each
         for (size_t i = 0; i < results.size(); ++i) {
             if (results[i].ok) {
-                (importJobs_[i].plugin ? plugins : staged).push_back(i);
+                (importJobs_[i].plugin ? plugins : importJobs_[i].component ? components : staged).push_back(i);
                 continue;
             }
             const std::wstring why = results[i].error.empty() ? i18n::Tr("msg.import_failed") : results[i].error;
@@ -3277,6 +3300,7 @@ void Host::FinishImport() {
             }
         }
         if (!plugins.empty()) InstallPlugins(plugins, results);
+        if (!components.empty()) InstallComponents(components, results);
         if (!staged.empty()) {
             const std::set<std::wstring> before = InstalledThemeIds();
             // All of them on one prompt, unless they are more than one command line holds. An
@@ -3287,20 +3311,7 @@ void Host::FinishImport() {
                 const ImportJob &j = importJobs_[staged[k]];
                 groups.push_back(L"--commit-package " + commit::Quote(j.dir) + ReplaceCommands(j, reuse));
             }
-            int code = commit::kOk;
-            std::wstring args;
-            size_t commands = 0, runs = 0;
-            for (size_t k = 0; k < groups.size() && code == commit::kOk; ++k) {
-                args += (args.empty() ? L"" : L" ") + groups[k];
-                ++commands;
-                const bool last = k + 1 == groups.size();
-                if (last || args.size() + 1 + groups[k + 1].size() > kMaxElevatedArgs) {
-                    ALOG(L"import: %zu package(s) on elevated command line %zu", commands, ++runs);
-                    code = commit::RunElevated(hwnd_, args);
-                    args.clear();
-                    commands = 0;
-                }
-            }
+            const int code = RunGroups(groups);
             // The new themes are the entries that were not there before.
             std::vector<std::wstring> added;
             for (const std::wstring &id : InstalledThemeIds())
@@ -3352,7 +3363,7 @@ void Host::FinishImport() {
             }
         }
         if (!problems.empty())
-            Problem(results.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(results.size() - staged.size())}}) + problems);
+            Problem(results.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(results.size() - staged.size() - components.size())}}) + problems);
     }
     // Best effort; each holds only its own staging. A plugin waiting for its warning keeps its own.
     for (const ImportJob &j : importJobs_)

@@ -18,6 +18,8 @@
 .disc-group { display: flex; flex-direction: column; gap: 6px; }
 .disc-group .select { width: 100%; min-width: 0; }
 .disc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Close to the chip it is about, as one thing with it when the line breaks. */
+.disc-rules { align-self: center; margin-left: -2px; }
 .disc-clear { display: flex; justify-content: flex-end; }
 /* A filter that stays pressed. */
 .fchip {
@@ -189,11 +191,12 @@ button.shelf-pick { pointer-events: auto; cursor: pointer; }
 .own-row { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) 0; border-bottom: 1px solid var(--border); }
 .own-row:last-child { border-bottom: 0; }
 .own-row[aria-busy=true] { opacity: .5; }
-.own-pic { flex: none; display: grid; width: 72px; height: 72px; overflow: hidden; border-radius: var(--r-md); background: var(--surface-3); }
+.own-pic { position: relative; flex: none; display: grid; width: 72px; height: 72px; overflow: hidden; border-radius: var(--r-md); background: var(--surface-3); }
 .own-pic img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
 .own-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .own-name { font-size: 14px; font-weight: 600; line-height: 20px; }
 .own-acts { flex: none; display: flex; align-items: center; gap: var(--s2); }
+.shelf-empty .actions { display: flex; gap: var(--s2); }
 .own-away { max-width: 200px; text-align: right; }
 @media (max-width: 720px) {
   .own-row { flex-wrap: wrap; }
@@ -201,6 +204,13 @@ button.shelf-pick { pointer-events: auto; cursor: pointer; }
   .own-acts { margin-left: auto; }
 }
 
+/* Too narrow for one line of tools: the search and what is made go first, then the rest. */
+@media (max-width: 720px) {
+  .disc-head { flex-wrap: wrap; row-gap: var(--s2); }
+  .disc-search { flex: 1 1 200px; max-width: none; order: -3; }
+  .disc-create { order: -2; }
+  .disc-head::before { content: ''; order: -1; flex-basis: 100%; }
+}
 /* Too narrow for both: the item chosen comes over the results. */
 @media (max-width: 900px) {
   .disc-head { padding: var(--s3) var(--s5); }

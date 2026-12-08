@@ -5,7 +5,7 @@
 // chosen opens beside the wall, where it is subscribed to, downloaded and installed into the library.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
-import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Image24Regular, Search16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { WallIcon } from '../icons';
 import { t, tn, type Key } from '../i18n';
 import { openEditor, setTab } from '../store';
@@ -13,7 +13,7 @@ import { Button, cx, IconButton, Progress, Select } from '../ui/controls';
 import { BBText } from './bbcode';
 import { count, date, percent, size } from './format';
 import {
-  AGES,
+  CATEGORY_TAGS,
   askShelf,
   askStatus,
   authorOf,
@@ -23,16 +23,19 @@ import {
   filtersOn,
   GENRE_TAGS,
   install,
+  installFlow,
   KIND_TAGS,
   loadMore,
   openInSteam,
   RATING_TAGS,
   RESOLUTION_TAGS,
   search,
-  setAge,
   setFilters,
+  setKind,
   setLayout,
   setLibraryTab,
+  setRating,
+  showComponent,
   steamReady,
   subscribeTo,
   TYPE_TAGS,
@@ -44,9 +47,11 @@ import {
   type SteamStatus,
   type WorkshopEntry,
 } from './state';
+import type { Kind } from './publish';
 import { descriptorLabel, ratingBadge, tagLabel } from './tags';
 import { arrange, CAPTION, type Place } from './wall';
 
+const KINDS: Kind[] = ['theme', 'component'];
 const SORTS: Sort[] = ['trend', 'recent', 'subscribed', 'rating'];
 const DAYS: Days[] = [1, 7, 30, 90, 365, 0];
 
@@ -95,6 +100,8 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
         <input type="search" aria-label={t('discover.search')} placeholder={t('discover.search')} value={text} spellCheck={false} disabled={disabled}
           onChange={e => { setText(e.currentTarget.value); setFilters({ text: e.currentTarget.value }); }} />
       </label>
+      <Select size="sm" label={t('discover.kind')} className="disc-order" disabled={disabled} value={f.kind}
+        options={KINDS.map(v => ({ value: v, label: t(`discover.kind.${v}`) }))} onChange={v => setKind(v as Kind)} />
       <Select size="sm" label={t('discover.sort')} className="disc-order" disabled={disabled} value={f.sort}
         options={SORTS.map(v => ({ value: v, label: t(`discover.sort.${v}`) }))} onChange={v => setFilters({ sort: v as Sort })} />
       {f.sort === 'trend' && (
@@ -122,6 +129,26 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
 function FilterFields({ filters: f }: { filters: Filters }) {
   return (
     <>
+      {f.kind === 'component' ? <Choices label={t('discover.category')} values={CATEGORY_TAGS} value={f.category} onChange={category => setFilters({ category })} /> : <ThemeFields filters={f} />}
+      <div className="disc-group" role="group" aria-label={t('discover.age')}>
+        <span className="t-cap">{t('discover.age')}</span>
+        <div className="disc-chips">
+          {RATING_TAGS.map(v => <Chip key={v} on={f.ratings.includes(v)} onChange={on => setRating(v, on)}>{tagLabel(v)}</Chip>)}
+          {/* Beside the last, R-18: what Steam lets be published at all. */}
+          <IconButton size="xs" quiet className="disc-rules" label={t('discover.age.rules')} icon={<QuestionCircle16Regular />} onClick={() => openInSteam('rules')} />
+        </div>
+        <span className="t-cap3">{t('discover.age.detail')}</span>
+      </div>
+      <div className="disc-clear">
+        <Button size="sm" disabled={!filtersOn(f)} onClick={() => clearFilters()}>{t('discover.clear')}</Button>
+      </div>
+    </>
+  );
+}
+
+function ThemeFields({ filters: f }: { filters: Filters }) {
+  return (
+    <>
       <Choices label={t('discover.type')} values={TYPE_TAGS} value={f.type} onChange={type => setFilters({ type })} />
       <div className="disc-group">
         <span className="t-cap">{t('discover.genre')}</span>
@@ -137,16 +164,6 @@ function FilterFields({ filters: f }: { filters: Filters }) {
           <Chip on={f.components} onChange={components => setFilters({ components })}>{tagLabel('Components')}</Chip>
           <Chip on={f.custom} onChange={custom => setFilters({ custom })}>{tagLabel('Custom components')}</Chip>
         </div>
-      </div>
-      <div className="disc-group" role="group" aria-label={t('discover.age')}>
-        <span className="t-cap">{t('discover.age')}</span>
-        <div className="disc-chips">
-          {AGES.map(age => <Chip key={age} on={f.age === age} onChange={() => setAge(age)}>{t(`discover.age.${age}`)}</Chip>)}
-        </div>
-        <span className="t-cap3">{t('discover.age.detail')}</span>
-      </div>
-      <div className="disc-clear">
-        <Button size="sm" disabled={!filtersOn(f)} onClick={() => clearFilters()}>{t('discover.clear')}</Button>
       </div>
     </>
   );
@@ -359,7 +376,7 @@ function Results() {
 }
 
 // A preview from Steam's servers; without one, or when it cannot be fetched, a plain frame.
-function Preview({ url, alt = '' }: { url: string; alt?: string }) {
+export function Preview({ url, alt = '' }: { url: string; alt?: string }) {
   const [failed, setFailed] = useState(false);
   if (!url || failed) return <span className="dpic-none" aria-hidden="true"><Image24Regular /></span>;
   return <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
@@ -394,7 +411,7 @@ function Detail({ item }: { item: WorkshopEntry }) {
   const busy = !!s.subscribing[item.id];
   const progress = s.progress[item.id] ?? shelf?.progress;
   const author = authorOf(item);
-  // Its rating has a line of its own, and everything here is a theme.
+  // Its rating has a line of its own, and everything here is of the kind chosen.
   const shownTags = item.tags.filter(tag => !RATING_TAGS.includes(tag) && !KIND_TAGS.includes(tag));
   const pane = useRef<HTMLElement>(null);
   // Opened, the keyboard is in it; closed, it goes back to the item's card.
@@ -470,6 +487,7 @@ function Actions({ item, subscribed, busy, progress }: { item: WorkshopEntry; su
     );
   }
   const state = shelf?.state;
+  const component = shelf?.kind === 'component';
   let main: ReactNode = null;
   if (progress || state === 'downloading') {
     const p = progress ? percent(progress.done, progress.total) : 0;
@@ -480,12 +498,18 @@ function Actions({ item, subscribed, busy, progress }: { item: WorkshopEntry; su
       </div>
     );
   } else if (state === 'notInstalled' || state === 'update') {
-    main = <Button variant="primary" shield onClick={() => install([item.id])}>{t(state === 'update' ? 'discover.install_update' : 'discover.install')}</Button>;
+    // A component's update is asked about first: what the old version kept goes with it.
+    main = (
+      <Button variant="primary" shield onClick={() => (component && state === 'update' ? installFlow([shelf!]) : install([item.id]))}>
+        {t(state === 'update' ? 'discover.install_update' : component ? 'discover.install_component' : 'discover.install')}
+      </Button>
+    );
   } else if (state === 'installed') {
     main = (
       <>
-        <span className="t-cap">{t('discover.installed')}</span>
-        <Button size="sm" onClick={() => { setLibraryTab('workshop'); setTab('mine'); }}>{t('discover.show_in_library')}</Button>
+        <span className="t-cap">{t(component ? 'discover.installed_component' : 'discover.installed')}</span>
+        {component ? <Button size="sm" onClick={() => showComponent(shelf!.component)}>{t('discover.show_in_components')}</Button>
+          : <Button size="sm" onClick={() => { setLibraryTab('workshop'); setTab('mine'); }}>{t('discover.show_in_library')}</Button>}
       </>
     );
   } else if (state === 'notDownloaded') {

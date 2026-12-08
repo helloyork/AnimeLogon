@@ -1,11 +1,12 @@
-// The Editor's 已发布 tab, in the Steam edition: the themes the account published to the Workshop, the
-// last updated first, as Steam describes them now. From here an item is updated from its theme, what Steam
-// says about it is changed without uploading it again, and it is deleted.
+// The Editor's 已发布 tab, in the Steam edition: the themes and components the account published to the Workshop, the
+// last updated first, as Steam describes them now. From here a component is published (a theme is from its
+// menu), an item is updated from what it was made from, what Steam says about it is changed without
+// uploading it again, and it is deleted.
 import { useEffect, useState } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Image24Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { t, tn, type Key } from '../i18n';
-import { openTheme, themeOf, useStore } from '../store';
+import { openDialog, openTheme, themeOf, useStore } from '../store';
 import { Button, IconButton, Progress } from '../ui/controls';
 import { date, exact } from './format';
 import { OwnProblem } from './OwnProblem';
@@ -15,35 +16,48 @@ import { tagLabel } from './tags';
 
 export function PublishedList() {
   const { own } = useSteam();
+  const { busy } = useStore();
   useEffect(() => askOwn(), []);
   if (own.error) return <OwnProblem />;
   if (!own.items) {
     return <div className="pub-wait" role="status"><Progress value={null} label={t('publish.connecting')} /><span className="t-cap">{t('publish.connecting')}</span></div>;
   }
+  const component = <Button size={own.items.length ? 'sm' : 'md'} disabled={!!busy} onClick={() => openDialog({ kind: 'publishComponent' })}>{t('published.component')}</Button>;
   if (!own.items.length) {
     return (
       <div className="shelf-empty">
         <p>{t('published.empty')}</p>
-        <Button onClick={() => setEditorTab('themes')}>{t('published.empty.themes')}</Button>
+        <div className="actions">
+          <Button onClick={() => setEditorTab('themes')}>{t('published.empty.themes')}</Button>
+          {component}
+        </div>
       </div>
     );
   }
   return (
-    <ul className="own-list" aria-label={t('editor.published')}>
-      {own.items.map(i => <Row key={i.id} item={i} />)}
-    </ul>
+    <>
+      <div className="shelf-bar">
+        <span className="t-cap num">{tn('published.count', own.items.length)}</span>
+        <div className="actions">{component}</div>
+      </div>
+      <ul className="own-list" aria-label={t('editor.published')}>
+        {own.items.map(i => <Row key={i.id} item={i} />)}
+      </ul>
+    </>
   );
 }
 
 function Row({ item: i }: { item: OwnItem }) {
-  const { busy } = useStore();
+  const { busy, lib } = useStore();
   const { deleting } = useSteam();
   const [failed, setFailed] = useState('');
-  const theme = i.theme ? themeOf(i.theme) : undefined;
+  const theme = i.kind === 'theme' && i.source ? themeOf(i.source) : undefined;
+  const source = theme ?? (i.kind === 'component' ? lib?.components.find(c => c.id === i.source) : undefined);
   // One upload, import or export at a time, and none of an item that is going.
   const off = !!busy || !!deleting[i.id];
-  const title = i.title || theme?.name || i.id;
+  const title = i.title || source?.name || i.id;
   const facts = [
+    i.kind === 'component' && tagLabel('Component'),
     t(i.visibility === 'unlisted' ? 'published.unlisted' : `publish.visibility.${i.visibility}` as Key),
     i.rating && tagLabel(i.rating),
     i.timeUpdated > 0 && t('published.updated', { date: date(i.timeUpdated) }),
@@ -63,9 +77,11 @@ function Row({ item: i }: { item: OwnItem }) {
         </div>
       </div>
       <div className="own-acts">
-        {theme
-          ? <Button size="sm" disabled={off} onClick={() => openPublish(theme.id, i.id)}>{t('published.update')}</Button>
-          : <span className="t-cap3 own-away" title={t('published.away.detail')}>{t('published.away')}</span>}
+        {source
+          ? <Button size="sm" disabled={off} onClick={() => openPublish(i.kind, source.id, i.id)}>{t('published.update')}</Button>
+          : i.kind === 'component'
+            ? <span className="t-cap3 own-away" title={t('published.away_component.detail')}>{t('published.away_component')}</span>
+            : <span className="t-cap3 own-away" title={t('published.away.detail')}>{t('published.away')}</span>}
         <Button size="sm" disabled={off} onClick={() => openDetails(i.id)}>{t('published.details')}</Button>
         <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
           <MenuTrigger disableButtonEnhancement>

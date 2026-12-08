@@ -91,8 +91,8 @@ struct Folder {
 // passed over.
 Folder Inspect(const std::wstring &dir);
 
-// The page's key for what is wrong with a folder that is not Ok (res/locales).
-const char *ProblemKey(Contents contents);
+// The page's key for what is wrong with a folder of a `kind` item that is not Ok (res/locales).
+const char *ProblemKey(Contents contents, Kind kind = Kind::Theme);
 
 // --- the items -----------------------------------------------------------------------------------
 
@@ -221,14 +221,16 @@ std::vector<std::wstring> ComponentTagsFor(const std::wstring &category, const s
 // .alcomp), rather than using only the built-in ones, which theme.xml names by id.
 bool CarriesOwnComponents(const std::vector<animelogon::package::Item> &items);
 
-// Why a theme cannot be published, or None: the Workshop takes what its author made.
+// Why a theme or component cannot be published, or None: the Workshop takes what its author made.
 enum class Refusal {
     None,
     BuiltIn,     // it came with AnimeLogon
-    Plugin,      // a plug-in draws it, which no item carries
+    Plugin,      // a plug-in draws the theme, which no item carries, or brought the component
     Scene,       // the importer does not take scenes (staging.h kTakesScenes), so nobody could install it
     Subscribed,  // it was installed from someone's Workshop item
     Credited,    // its <credit> names the Workshop item its wallpaper comes from, as Wallpaper Engine's do
+    Brought,     // the component came inside a theme, not on its own
+    OldFormat,   // the component is format 1, which has no package of its own
 };
 struct ThemeSource {
     std::wstring id;        // the theme's, in the library
@@ -238,5 +240,13 @@ struct ThemeSource {
     std::wstring workshop;  // theme::Credit::workshop
 };
 Refusal RefusalFor(const ThemeSource &theme, const Records &records);
+struct ComponentSource {
+    std::wstring id;       // the component's, in the library
+    bool builtIn = false;
+    bool plugin = false;
+    bool brought = false;  // by a theme
+    bool format2 = false;
+};
+Refusal RefusalFor(const ComponentSource &component, const Records &records);
 
 }  // namespace app::steam_workshop

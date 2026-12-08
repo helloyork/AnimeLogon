@@ -22,7 +22,8 @@ An item is one of the two and stays it. There are no items for:
 - **themes a plug-in draws**: they show nothing without the plug-in;
 - **scenes**: the importer does not take them.
 
-The settings app installs theme items. Component items are defined here, and not shown by it yet.
+An update of a component takes the place of the version installed before it, so the themes that show that
+one show it; what the old version kept (its data, its keys) is not carried over.
 
 ## Files
 
@@ -92,7 +93,8 @@ Steam's metadata, key-value tags, dependencies and required versions are not use
 
 **Publishing again.** The settings app remembers which theme or component of the person's became which
 item, also when it is renamed, and updates that item. On another computer, or when that record is gone, the author picks the
-item from those their account published (`published` in PROTOCOL.md).
+item from those their account published (`published` in PROTOCOL.md). A component's new version is
+imported as another component, so the one item of the account's that has its name is offered for it.
 
 **Without uploading.** The title, description, preview, genre and visibility, and the age rating by
 answering its two questions again, can also be changed on an item that keeps its files, whether or not its
@@ -100,7 +102,9 @@ theme is on the computer. Its other tags stay, as they say what is in the files,
 workshop.json. An item its author deletes is gone from the Workshop; the theme it was made from stays.
 
 **What can be published.** A theme that came with AnimeLogon, that was installed from someone else's
-item, or that credits the Workshop item its wallpaper was imported from cannot be.
+item, or that credits the Workshop item its wallpaper was imported from cannot be. Neither can a component that
+came with AnimeLogon, with a theme or a plug-in, or from someone else's item, or one in format 1, which has
+no package of its own.
 
 ## Tags
 

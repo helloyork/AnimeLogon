@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrange, CAPTION, COLUMN, GAP, isAtLeast, ROW, shown } from '../src/steam/wall.ts';
+import { arrange, CAPTION, COLUMN, GAP, isAtLeast, ROW, shown, withRating } from '../src/steam/wall.ts';
 
 test('as many columns of one width as fit', () => {
   assert.equal(arrange([], COLUMN * 3 + GAP * 2).columns, 3);
@@ -44,4 +44,12 @@ test('eighteen on the birthday, not the day before', () => {
   assert.equal(isAtLeast(18, '2008-12-08', today), false);
   assert.equal(isAtLeast(18, '1990-01-31', today), true);
   for (const wrong of ['', '2026-12-08', '2001-02-30', '1899-12-31', '90-01-01']) assert.equal(isAtLeast(18, wrong, today), null);
+});
+
+test('age ratings are shown each on its own, and never none', () => {
+  const all = ['Everyone', 'Questionable', 'Mature'];
+  assert.deepEqual(withRating(all, ['Everyone'], 'Mature', true), ['Everyone', 'Mature']);
+  assert.deepEqual(withRating(all, ['Everyone', 'Mature'], 'Everyone', false), ['Mature']);
+  assert.deepEqual(withRating(all, ['Mature'], 'Mature', false), ['Everyone']);
+  assert.deepEqual(withRating(all, ['Everyone'], 'Everyone', false), ['Everyone']);
 });

@@ -1144,6 +1144,16 @@ std::wstring Library::BroughtBy(const std::wstring &component) const {
     return L"";
 }
 
+bool Library::CameWithPlugin(const std::wstring &component) const {
+    const std::wstring theme = BroughtBy(component);
+    if (!theme.empty() && !PluginOf(theme).empty()) return true;
+    return std::any_of(wallpapers_.begin(), wallpapers_.end(), [&](const WallpaperInfo &w) {
+        if (w.kind != WallpaperKind::Plugin) return false;
+        const std::vector<std::wstring> brought = PluginBrought(w.id);
+        return std::find(brought.begin(), brought.end(), component) != brought.end();
+    });
+}
+
 bool Library::RemoveInstance(const std::wstring &instance) {
     if (open_.empty() || Own(open_).Find(instance)) return false;
     const auto &instances = set_.OverridesFor(open_).instances;

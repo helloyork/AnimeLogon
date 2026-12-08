@@ -137,12 +137,14 @@ private:
     // the import directory it is staged in.
     struct ImportJob {
         std::wstring source, name, dir;
-        // From the Steam Workshop: the item, Steam's time of its last update and its .altheme's
-        // write time (for workshop.ini), and the theme it replaces when it is that theme's update.
+        // From the Steam Workshop: the item, Steam's time of its last update and its package's
+        // write time (for workshop.ini), and the theme or component it replaces when it is an update.
         std::wstring item, replaces;
         long long updated = 0, fileTime = 0;
         // A plugin (.alplugin) to install rather than a theme to import.
         bool plugin = false;
+        // A Workshop item's component (.alcomp), likewise.
+        bool component = false;
         // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
         // `interactive` when the theme it comes as takes clicks on the logon screen.
         bool web = false, wallpaperEngine = false, interactive = false;
@@ -198,6 +200,12 @@ private:
     // (`capabilities`), and the import waits, still staged; otherwise it goes on (FinishImport).
     void ImportStaged();
     void FinishImport();
+    // Runs the elevated command lines `groups`, as many on one administrator's prompt as a command line
+    // holds; a group is never split. Stops at the first that fails, with its code (commit.h).
+    int RunGroups(const std::vector<std::wstring> &groups);
+    // Installs the Workshop's components staged by the jobs `which` of importJobs_ (FinishImport). An
+    // update takes the id of the component it replaces, so that the themes showing that one show it.
+    void InstallComponents(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
     // Sends the page the confirmation of what the components staged in `dirs` can do; false when
     // none can do anything listed, and nothing is sent.
     bool AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count);
@@ -334,6 +342,7 @@ private:
     };
     // Shown item by item in the library: an item, what workshop.ini has for it and its folder.
     struct SteamShown {
+        steam_workshop::Kind kind = steam_workshop::Kind::Theme;
         steam_workshop::Item item;
         steam_workshop::Folder folder;
         steam_workshop::State state = steam_workshop::State::NotDownloaded;
@@ -357,36 +366,43 @@ private:
     void SendSteamStatus(const json::Value &status);
     void InstallFromSteam(const json::Value &ids);
     // One of Steam's own pages, opened in Steam: the Workshop, an item's page, the Workshop's legal
-    // agreement, or Steam itself (`what` "workshop", "item", "agreement" or "steam").
+    // agreement, Steam's rules for what people publish, or Steam itself (`what` "workshop", "item",
+    // "agreement", "rules" or "steam").
     void OpenInSteam(const std::wstring &what, const std::wstring &item);
     void SteamDownload(const std::wstring &item, bool hurry);
 
-    // --- publishing a theme to the Workshop (host_publish.cpp)
+    // --- publishing a theme or component to the Workshop (host_publish.cpp)
     static constexpr UINT kCoverDone = WM_APP + 32, kPublishPacked = WM_APP + 33;
     enum class Cover { None, Wanted, Drawing, Made };
-    // Why theme `id` cannot be published, or None.
-    steam_workshop::Refusal PublishRefusal(const std::wstring &id) const;
-    // Opens the page's publish dialog for theme `id`, or says why it cannot be published; then asks
-    // Steam for the items the account published. `item`: the one to update, when it was published as several.
-    void OpenPublish(const std::wstring &id, const std::wstring &item);
+    // Why the theme or component `id` cannot be published, or None.
+    steam_workshop::Refusal PublishRefusal(steam_workshop::Kind kind, const std::wstring &id) const;
+    // The component `id` as the library lists it, or null.
+    const animelogon::ComponentEntry *Component(const std::wstring &id) const;
+    // Opens the page's publish dialog for the theme or component `id`, or says why it cannot be published;
+    // then asks Steam for the items the account published. `item`: the one to update, when it was
+    // published as several.
+    void OpenPublish(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &item);
     // Opens it for an item of the account's that keeps its files: only what Steam says about it changes.
     void OpenDetails(const std::wstring &item);
-    bool StartDialog(const std::wstring &theme, const std::wstring &name);
+    bool StartDialog(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &name);
     // The dialog was closed without publishing: what was made for it goes.
     void ClosePublish();
-    // The theme items the account published, for the Editor's list of them and the dialog: the page
-    // hears all of them at once.
+    // The items the account published, for the Editor's list of them and the dialog: the page hears all
+    // of them at once, with the components of the person's own that can be published.
     void AskPublished();
     void PublishedAnswered(const SteamRequest &request, const json::Value &answer);
     const json::Value *OwnItem(const std::wstring &item) const;
-    // Deletes an item of the account's from the Workshop, which the page has asked about; the theme it
-    // was made from stays.
+    // Deletes an item of the account's from the Workshop, which the page has asked about; the theme or
+    // component it was made from stays.
     void DeletePublished(const std::wstring &item);
     void DeleteAnswered(const std::wstring &item, const json::Value &answer);
     // The preview picture of the theme in the dialog, with or without the pictures the person chose for
     // its components, drawn on `coverer_` in a child process; the page shows it as publish/cover-<0|1>.jpg.
     std::wstring CoverPath(bool pictures) const;
     void MakeCover(bool pictures);
+    // A component's: the picture its author gave it, or the component as the library draws it, large on
+    // AnimeLogon's own wallpaper, square. Drawn here, at once.
+    bool DrawComponentCover(const std::wstring &id, const std::wstring &path);
     void CoverDone(bool pictures, int seq);
     void SendCover(bool pictures, const std::wstring &error);
     // A picture of the author's as the item's preview instead: one they pick, then the file at `source`
@@ -394,14 +410,14 @@ private:
     void PickPreview();
     bool TakePreview(const std::wstring &source, std::wstring *error);
     void SendPreviewPicture();
-    // Publishes the theme as the dialog was filled in: packed on `publisher_`, then uploaded. Whatever
+    // Publishes what the dialog is for as it was filled in: packed on `publisher_`, then uploaded. Whatever
     // goes wrong, the page hears why and opens the dialog again as it was (PublishFailed).
     void Publish(const json::Value &form);
     void PublishPacked();
     void PublishProgress(const json::Value &event);
     void PublishAnswered(const json::Value &answer);
     void PublishFailed(const std::wstring &why);
-    // Keeps in workshop.ini that the theme being published is `item`.
+    // Keeps in workshop.ini that what is being published is `item`.
     void PublishItem(const std::wstring &item);
     void EndPublish();
     void StopPublish();  // the window is gone
@@ -701,10 +717,12 @@ private:
     std::set<std::wstring> steamDownloadAsked_;   // items this window asked Steam to download
     std::map<std::wstring, std::wstring> steamProblems_;  // item -> why it could not be installed
 
-    // The theme in the publish dialog, or being published; empty for none, and while an item's details
-    // are changed. `publishDir_`, empty when neither, holds its preview pictures and then the item's folder.
-    std::wstring publishTheme_, publishName_, publishDir_;
-    std::vector<json::Value> ownItems_;           // the account's theme items, as Steam last described them
+    // The theme or component in the publish dialog, or being published, by its id; empty for none, and
+    // while an item's details are changed. `publishDir_`, empty when neither, holds its preview pictures
+    // and then the item's folder.
+    std::wstring publishId_, publishName_, publishDir_;
+    steam_workshop::Kind publishKind_ = steam_workshop::Kind::Theme;  // the item's, whichever it is
+    std::vector<json::Value> ownItems_;           // the account's items, as Steam last described them
     std::vector<json::Value> ownComing_;          // those of the list being asked for, page by page
     int ownSeq_ = 0, ownPage_ = 1;                // the last list asked for, and its page
     std::thread coverer_;
@@ -713,7 +731,7 @@ private:
     int coverSeq_ = 0;
     std::wstring ownPreview_;                     // the author's own picture, in publishDir_, or empty
     int ownPreviewRev_ = 0;
-    // The file it was made from and the theme it is for, empty for an item's details: an upload that
+    // The file it was made from and the publishId_ it is for, empty for an item's details: an upload that
     // failed takes it again.
     std::pair<std::wstring, std::wstring> ownPreviewFrom_;
     std::wstring coverError_;                     // written by coverer_ before it says it is done
