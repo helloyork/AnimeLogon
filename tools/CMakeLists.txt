@@ -112,7 +112,7 @@ target_link_libraries(backend_probe PRIVATE animelogon_common ws2_32 winhttp iph
 add_executable(network_probe network_probe.cpp)
 target_link_libraries(network_probe PRIVATE animelogon_backend_link)
 add_dependencies(network_probe fetcher backend)
-add_executable(scene_preview scene_preview.cpp
+add_executable(scene_preview scene_preview.cpp scene_live.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
@@ -124,7 +124,7 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(scene_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua animelogon_web_host mfplat mfreadwrite
-                      mfuuid ole32 d3d11 dxgi)
+                      mfuuid ole32 d3d11 dxgi winmm windowscodecs)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 

@@ -62,6 +62,8 @@ public:
              const scenegraph::Inputs &data, int soft, Surface **result, std::wstring *why);
     // Lets go of scratch textures, as when the canvas changes size.
     void Trim();
+    // How many it keeps.
+    size_t Pooled() const;
 private:
     struct State;
     std::unique_ptr<State> s_;

@@ -8,6 +8,7 @@
 #include "animelogon/text.h"
 #include "player.h"
 #include "layout.h"
+#include "readback.h"
 #include "preview_video_vs.h"
 #include "preview_video_ps.h"
 using Microsoft::WRL::ComPtr;
@@ -36,6 +37,47 @@ struct Preview::State {
     double sentTime = -1;
     Inputs sentInputs;
     std::vector<uint8_t> still;
+    // Newest's: the frame given last, the one being read back, and one the host holds meanwhile, each
+    // with the sequence it was drawn from; and the first sequence to show the newest values, moment
+    // and video frame. What else moves by itself, as the time of day does, makes no frame stale.
+    plugin::Layers last;
+    bool any = false, waiting = false;
+    Readback readback;
+    LONG reading = 0, held = 0, wanted = 0, reached = 0;
+    ULONGLONG asked = 0;  // when Newest was first asked
+    void Take() {
+        if (host.Poll()) { waiting = true; held = host.FrameSequence(); }
+        if (waiting && host.Ready() && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host.View())) {
+            waiting = false; reading = held;
+        }
+    }
+    bool Rewind(double time, std::wstring *why) {
+        if (!hasVideo || time >= sentTime) return true;
+        sent=false; videoReady=false; videoTime=-1;
+        if (!player.Open(videoPath,device.Get(),manager.Get())) { if (why) *why=L"video preview could not rewind"; return false; }
+        return true;
+    }
+    // Hands the renderer the video's frame at `time`; whether it was a new one.
+    bool FeedVideo(double time) {
+        if (!hasVideo) return false;
+        VideoPlayer::Frame frame; bool changed=false;
+        if (!player.FrameAt(time,&frame,&changed) || (!changed && videoReady)) return false;
+        const bool updated=videoReady=host.UpdateVideo([&](ID3D11Texture2D *t) { Video(t,frame); });
+        if (updated) videoTime=frame.time;
+        return updated;
+    }
+    // Asks for a frame when anything it shows is another than last time.
+    void Request(const Inputs &input, bool running, bool videoUpdated) {
+        const auto &d=input.data, &was=sentInputs.data;
+        const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning;
+        const bool request = marks || d.day != was.day ||
+            d.battery != was.battery || d.progress != was.progress || d.mediaState != was.mediaState || d.wake != was.wake ||
+            d.audio != was.audio || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;
+        if (!request) return;
+        Inputs in=input; in.values=values; requested=host.SetRunning(running,in,60,true);
+        if (marks) wanted=requested;
+        sent=true; sentRunning=running; sentTime=d.time; sentInputs=input;
+    }
     ~State() { player.Close(); host.Stop(); if (mf) MFShutdown(); }
     struct Params {
         float scale[2]{}, offset[2]{}, uvMax[2]{};
@@ -115,37 +157,44 @@ bool Preview::Failed(std::wstring *why) const {
     if (!s_) { if (why) *why=L"scene preview is unavailable"; return true; }
     if (!s_->still.empty()) return false;
     if (s_->player.failed()) { if (why) *why=s_->player.failure(); return true; }
-    return s_->host.Failed(why);
+    if (s_->host.Failed(why)) return true;
+    if (s_->any || !s_->asked || GetTickCount64()-s_->asked <= kFirstFrameMs) return false;
+    if (why) *why=Format(L"it drew nothing in %llu s",kFirstFrameMs/1000);
+    return true;
 }
 bool Preview::Frame(const Inputs &input, bool running, std::vector<uint8_t> *bitmap, std::wstring *why) {
     if (!s_ || Failed(why)) return false;
     if (!s_->still.empty()) { *bitmap=s_->still; return true; }
     auto &s=*s_; s.host.Poll();
-    if (s.hasVideo && input.data.time < s.sentTime) {
-        s.sent=false; s.videoReady=false; s.videoTime=-1;
-        if (!s.player.Open(s.videoPath,s.device.Get(),s.manager.Get())) { if (why) *why=L"video preview could not rewind"; return false; }
-    }
+    if (!s.Rewind(input.data.time,why)) return false;
     const bool received=s.sent && s.host.Ready() && s.host.FrameSequence() >= s.requested;
     std::vector<uint8_t> completed;
     if (received) completed=s.host.Bitmap(why);
-    bool videoChanged=false, videoUpdated=false;
-    if (s.hasVideo) {
-        VideoPlayer::Frame frame;
-        if (s.player.FrameAt(input.data.time,&frame,&videoChanged) && (videoChanged || !s.videoReady)) {
-            videoUpdated=s.videoReady=s.host.UpdateVideo([&](ID3D11Texture2D *t) { s.Video(t,frame); });
-            if (videoUpdated) s.videoTime=frame.time;
-        }
-    }
-    const auto &d=input.data, &was=s.sentInputs.data;
-    const bool request = !s.sent || d.time != s.sentTime || videoUpdated || running != s.sentRunning || d.day != was.day ||
-        d.battery != was.battery || d.progress != was.progress || d.mediaState != was.mediaState || d.wake != was.wake ||
-        d.audio != was.audio || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;
-    if (request) {
-        Inputs in=input; in.values=s.values; s.requested=s.host.SetRunning(running,in,60,true);
-        s.sent=true; s.sentRunning=running; s.sentTime=d.time; s.sentInputs=input;
-    }
+    s.Request(input,running,s.FeedVideo(input.data.time));
     if ((s.hasVideo && !s.videoReady) || (!running && s.host.FrameSequence() < s.requested)) return false;
     if (s.author && s.hasVideo && input.data.time-s.videoTime > s.player.frameSeconds()*1.25) return false;
     *bitmap=std::move(completed); return !bitmap->empty();
+}
+bool Preview::Still() const { return s_ && !s_->still.empty(); }
+const plugin::Layers *Preview::Newest(const Inputs &input, bool running, bool *fresh, std::wstring *why) {
+    *fresh=false;
+    if (Still() || Failed(why)) return nullptr;
+    auto &s=*s_;
+    if (!s.asked) s.asked=GetTickCount64();
+    if (!s.Rewind(input.data.time,why)) return nullptr;
+    s.Request(input,running,s.FeedVideo(input.data.time));
+    LONG drawn=0;
+    // The one asked for before, and the next if the card has it already.
+    for (int i=0;i<2;++i) {
+        const LONG of=s.reading;
+        // Until the video's first frame has come, the still under the preview is better than the poster.
+        if (s.readback.Finish(s.context.Get(),&s.last.width,&s.last.height,&s.last.back) && (!s.hasVideo || s.videoReady || s.any)) {
+            *fresh=s.any=true; drawn=of;
+        }
+        s.Take();
+    }
+    if (*fresh) s.reached=drawn;
+    s.last.current=s.sent && s.reached >= s.wanted;
+    return s.any ? &s.last : nullptr;
 }
 }

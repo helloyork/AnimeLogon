@@ -8,6 +8,7 @@
 #include "animelogon/settings.h"
 
 namespace animelogon::scene {
+namespace ipc { struct Status; struct UpdateSection; }
 using scenegraph::File;
 using scenegraph::Files;
 struct Inputs {
@@ -27,6 +28,8 @@ struct Options {
     // Importing turns a package's files into the library's (textures, checked Lottie files,
     // compiled shaders), then measures the trial; otherwise the files are the library's.
     bool importing = false;
+    // A scene being made: no files, but the updates Live (scenelive.h) sends while it is drawn.
+    bool live = false;
     Tier tier;
     Inputs initial;
     RenderQuality quality = RenderQuality::Auto;
@@ -60,6 +63,12 @@ public:
     uint64_t TextureBytes() const;
     // Runs trusted conversion/copy while holding the input texture's keyed mutex.
     bool UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw);
+    DWORD ProcessId() const;
+    // For Live: where a live scene's updates are written, what the renderer says of them (none of it
+    // to be trusted), and the update the frame Poll took was drawn after.
+    ipc::UpdateSection *Updates() const;
+    const ipc::Status *Said() const;
+    LONG ShownUpdate() const;
 private:
     struct State;
     std::unique_ptr<State> s_;

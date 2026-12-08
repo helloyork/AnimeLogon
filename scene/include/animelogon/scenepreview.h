@@ -1,4 +1,5 @@
 #pragma once
+#include "animelogon/pluginpreview.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/wallpaper.h"
 namespace animelogon::scene {
@@ -11,7 +12,19 @@ public:
     bool Open(const WallpaperInfo &wallpaper, int width, int height, const skin::Values &values, std::wstring *why, bool author = false,
               RenderQuality quality = RenderQuality::Auto);
     void SetValues(const skin::Values &values);
+    // The frame of exactly these inputs when not `running`, as the author's tool saves it, else a
+    // finished one, as a bitmap; false until it is there.
     bool Frame(const Inputs &inputs, bool running, std::vector<uint8_t> *bitmap, std::wstring *why);
+    // The newest finished frame, for a page that asks again and again: while a change of the values is
+    // being drawn, the one before it, never nothing. Null until the first, and once it has failed.
+    // `fresh` says whether it is a new one since the last call; its `current`, that it shows the values
+    // and the moment given last. It waits for nothing, so a frame asked for is had a call later. It is
+    // this preview's own until the next call. Not for a preview that shows a still picture instead
+    // (Still): that one has only Frame.
+    // One that has drawn nothing in kFirstFrameMs since it was first asked has failed.
+    static constexpr unsigned long long kFirstFrameMs = 30000;
+    const plugin::Layers *Newest(const Inputs &inputs, bool running, bool *fresh, std::wstring *why);
+    bool Still() const;
     bool Failed(std::wstring *why) const;
 private:
     struct State;
