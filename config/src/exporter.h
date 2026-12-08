@@ -20,7 +20,10 @@
 // names go in only when asked for (`pictures`: the person chose to carry them, each time a theme
 // naming any is exported or uploaded): pictures/<library id>.png, a PNG with straight alpha of the
 // library's pixels, for each the library has; without them, and for one the library lacks, those
-// settings go without a value, and a PC importing the theme shows no picture there. No preview.png.
+// settings go without a value, and a PC importing the theme shows no picture there. The theme's layers go
+// in with their names, where they stand among the components, the shape of each as layers/<n>.png, one for
+// each different shape (image.h EncodeShapePng). A layer whose shape the library lacks is left out, and so
+// are the layers of a wallpaper that takes none (resolve.h TakesLayers). No preview.png.
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 

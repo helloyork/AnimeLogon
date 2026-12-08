@@ -137,6 +137,16 @@ bool WriteNew(const std::wstring &path, const void *bytes, size_t size) {
 
 bool WriteNew(const std::wstring &path, const std::string &text) { return WriteNew(path, text.data(), text.size()); }
 
+// A shape as --commit-file takes it: `file`, what the library keeps of `shape`, and what is shown of it.
+bool WriteShape(const std::wstring &dir, const std::vector<uint8_t> &file, const files::Shape &shape, const std::wstring &name) {
+    files::File f;
+    f.kind = files::Kind::Shape;
+    f.name = name;
+    f.width = shape.width;
+    f.height = shape.height;
+    return WriteNew(dir + L"\\shape.bin", file.data(), file.size()) && WriteNew(dir + L"\\file.ini", files::Serialize(f));
+}
+
 std::wstring PictureProblem(image::Status status) {
     switch (status) {
     case image::Status::CannotOpen: return animelogon::i18n::Tr("picture.error.open");
@@ -503,6 +513,7 @@ Result PluginTheme(const std::wstring &source, const std::wstring &dir, const st
     if (t.wallpaper != L"none") return refused(L"names a wallpaper of its own: a plugin's theme names \"none\"");
     if (!theme::MusicTracks(t.music).empty()) return refused(L"names a music file: a plugin's theme carries none");
     if (t.greeting.declared) return refused(L"has a greeting: a plugin's theme carries no sound files");
+    if (!t.layers.empty()) return refused(L"has a layer: a plugin's wallpaper takes none");
 
     // A theme package of its own, in memory: theme.xml, the component files it names (under theme/ in
     // the plugin), and each font a value names by the SHA-256 of a file the plugin lists.
@@ -640,6 +651,16 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         if (!package::IsPictureEntry(picture->name, &id) || !namedFonts.count(id))
             return Error(animelogon::i18n::Tr("package.error.unused_picture", {{L"name", FromUtf8(picture->name)}}));
     }
+
+    // The layers' shapes: exactly those its <layer>s name.
+    std::vector<std::wstring> shapes;
+    for (const std::wstring &file : theme::PackageFiles(t))
+        if (theme::IsPackageShapeRef(file)) shapes.push_back(file);
+    for (const std::wstring &file : shapes)
+        if (!reader.Find(ToUtf8(file))) return Error(animelogon::i18n::Tr("package.error.no_layer", {{L"name", file}}));
+    for (const package::Entry *shape : reader.Layers())
+        if (std::find(shapes.begin(), shapes.end(), FromUtf8(shape->name)) == shapes.end())
+            return Error(animelogon::i18n::Tr("package.error.unused_layer", {{L"name", FromUtf8(shape->name)}}));
 
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -823,6 +844,25 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     for (theme::Instance &i : t.components)
         for (auto &[key, value] : i.sets)
             if (const auto it = pictureIds.find(value); it != pictureIds.end()) value = it->second;
+
+    // The layers' shapes, each decoded here and staged in dir\layers\<name>\ as one chosen for the library
+    // is, shown as the theme's name with its file's.
+    for (const std::wstring &file : shapes) {
+        const std::wstring leaf = file.substr(file.find(L'/') + 1);
+        const std::wstring sub = dir + L"\\layers\\" + leaf.substr(0, leaf.rfind(L'.'));
+        files::Shape shape;
+        std::vector<uint8_t> kept;
+        image::Status status = image::Status::CannotOpen;
+        if (reader.Read(*reader.Find(ToUtf8(file)), package::kMaxLayerBytes, &bytes, &why))
+            status = image::DecodeShape(bytes.data(), bytes.size(), &kept, nullptr, &shape, &why);
+        std::vector<uint8_t>().swap(bytes);
+        if (status != image::Status::Ok) {
+            ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), file.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("package.error.picture_file", {{L"name", file}}));
+        }
+        if (!paths::CreateDirectories(sub) || !WriteShape(sub, kept, shape, stem.substr(0, 80) + L" " + leaf))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+    }
 
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
@@ -1202,6 +1242,31 @@ Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring
     f.height = p.height;
     if (!WriteNew(dir + L"\\picture.bmp", bmp.data(), bmp.size()) || !WriteNew(dir + L"\\file.ini", files::Serialize(f)))
         return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = staged;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result Shape(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs) {
+    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+               name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"shape";
+    std::vector<uint8_t> bytes, file;
+    files::Shape shape;
+    std::wstring why, staged;
+    image::Status status = image::Status::CannotOpen;
+    if (secure::ReadFileBytes(source, &bytes, (size_t)image::kMaxSourceBytes))
+        status = image::DecodeShape(bytes.data(), bytes.size(), &file, &staged, &shape, &why);
+    if (status != image::Status::Ok) {
+        ALOG(L"import: shape %s %s", source.c_str(), why.c_str());
+        return Error(PictureProblem(status));
+    }
+    if (!WriteShape(dir, file, shape, name)) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (id) *id = staged;
     Result r;
     r.ok = true;

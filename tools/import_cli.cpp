@@ -21,6 +21,10 @@
 //       Stages a picture for a component's <picture> setting as the settings window does when one
 //       is chosen, and prints the directory and the id the setting's value names. The elevated
 //       helper then keeps it: animelogon.exe --commit-file <dir> picture.
+//   import_cli shape <picture> [<import dir>]
+//       Stages the shape of a theme's layer (theme.h <layer>) from a picture of it, and prints the
+//       directory and the id the layer's `shape` names. The elevated helper then keeps it:
+//       animelogon.exe --commit-file <dir> shape.
 //   import_cli export <theme id> <out.altheme> [--pictures]
 //       Exports an installed theme with this machine's settings.ini overrides, as the settings
 //       window does. A video wallpaper with sound goes in as one MP4 with its H.264 track and
@@ -29,6 +33,10 @@
 //   import_cli commit <import dir> <data dir>
 //       Installs a staged theme package into a scratch copy of the stores under <data dir>
 //       (no elevation, no ACLs) and prints the new theme's id.
+//   import_cli commit-file <import dir> <kind> <data dir>
+//   import_cli remove-theme <theme id> <data dir>
+//       Keeps a staged file in such a copy, and removes a theme from it with the files only it names, as
+//       the elevated helper's --commit-file and --remove-theme do on the real stores.
 //   import_cli export-from <data dir> <theme id> <out.altheme> [<instance>.<key>=<value> ...]
 //       Exports a theme from such a scratch copy, with the given values set as overrides (fit=...
 //       and wallpaper=... are the theme's own).
@@ -63,9 +71,11 @@ namespace {
 int Usage() {
     std::fwprintf(stderr,
                   L"usage: import_cli media|package|component|web <file or folder> [<import dir>]\n"
-                  L"       import_cli sound|page-file|picture <file> [<import dir>]\n"
+                  L"       import_cli sound|page-file|picture|shape <file> [<import dir>]\n"
                   L"       import_cli export <theme id> <out.altheme> [--pictures]\n"
                   L"       import_cli commit <import dir> <data dir>\n"
+                  L"       import_cli commit-file <import dir> <kind> <data dir>\n"
+                  L"       import_cli remove-theme <theme id> <data dir>\n"
                   L"       import_cli export-from <data dir> <theme id> <out.altheme> [<instance>.<key>=<value> ...]\n");
     return 2;
 }
@@ -106,10 +116,11 @@ int StageFile(const std::wstring &what, const std::wstring &file, std::wstring d
     if (dir.empty()) dir = staging::NewImportDir(what == L"page-file");
     else CreateDirectoryW(dir.c_str(), nullptr);
     if (dir.empty()) return Refused(L"no import directory");
-    std::wstring id, kind = what == L"picture" ? L"picture" : L"audio";
+    std::wstring id, kind = what == L"picture" || what == L"shape" ? what : L"audio";
     double seconds = 0;
     const staging::Result r = what == L"sound"     ? staging::Sound(file, dir, files::kMaxSoundSeconds, &id, &seconds)
                               : what == L"picture" ? staging::Picture(file, dir, &id)
+                              : what == L"shape"   ? staging::Shape(file, dir, &id)
                                                    : staging::PageFile(file, dir, true, true, &id, &kind);
     if (!r.ok) {
         secure::RemoveTree(dir);
@@ -131,7 +142,7 @@ int wmain(int argc, wchar_t **argv) {
     int code = 2;
     if ((what == L"media" || what == L"package" || what == L"component" || what == L"scene" || what == L"web") && argc <= 4) {
         code = Stage(what, argv[2], argc == 4 ? argv[3] : L"");
-    } else if ((what == L"sound" || what == L"page-file" || what == L"picture") && argc <= 4) {
+    } else if ((what == L"sound" || what == L"page-file" || what == L"picture" || what == L"shape") && argc <= 4) {
         code = StageFile(what, argv[2], argc == 4 ? argv[3] : L"");
     } else if (what == L"export" && (argc == 4 || (argc == 5 && std::wstring(argv[4]) == L"--pictures"))) {
         std::wstring error;
@@ -144,6 +155,12 @@ int wmain(int argc, wchar_t **argv) {
         if (!code)
             std::wprintf(L"theme %s, wallpaper %s%s\n", r.themeId.c_str(), r.wallpaperId.c_str(),
                          r.wallpaperReused ? L" (reused)" : L"");
+    } else if (what == L"commit-file" && argc == 5) {
+        std::wstring id;
+        code = store::CommitFile(scratch::PlainTarget(argv[4]), argv[2], argv[3], &id) == commit::kOk ? 0 : Refused(L"the staging was refused");
+        if (!code) std::wprintf(L"file %s\n", id.c_str());
+    } else if (what == L"remove-theme" && argc == 4) {
+        code = store::RemoveTheme(scratch::PlainTarget(argv[3]), argv[2]) == commit::kOk ? 0 : Refused(L"the theme could not be removed");
     } else if (what == L"export-from" && argc >= 5) {
         const scratch::PlainTarget target(argv[2]);
         const std::wstring id = argv[3];

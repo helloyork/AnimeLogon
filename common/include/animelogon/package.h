@@ -33,6 +33,11 @@
 //                                   check; the importer decodes it again as the person (a picture with
 //                                   transparency may then be kept under another id, which the values it
 //                                   names take).
+//   layers/<name>.png               0 to kMaxLayers: the shapes of the layers theme.xml names (theme.h
+//                                   <layer>), <name> matching [a-z0-9][a-z0-9_-]{0,31}, as greyscale PNGs,
+//                                   white where the layer is; each at most kMaxLayerBytes. That theme.xml
+//                                   names each is the importer's check, which decodes it as the person
+//                                   (image.h DecodeShape).
 //   components/<name>.xml           0 to kMaxComponents in all, <name> matching
 //   components/<name>.alcomp        [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
 //                                   each .alcomp (a format 2 component's own archive,
@@ -112,9 +117,10 @@ constexpr size_t kMaxFonts = 16;
 constexpr size_t kMaxPictures = 16;  // pictures for <picture> settings: as many as one theme names at most
 constexpr size_t kMaxGreetingSounds = 16;  // as many as a greeting plays from (settings.h kGreetingSoundsMax)
 constexpr size_t kMaxMusicTracks = 32;     // as many as a theme's music plays from (settings.h kMusicTracksMax)
-// A theme package: theme.xml, a wallpaper and a preview besides its music, component, font, picture and
-// greeting sound files.
-constexpr size_t kMaxEntries = 3 + kMaxMusicTracks + kMaxComponents + kMaxFonts + kMaxPictures + kMaxGreetingSounds;
+constexpr size_t kMaxLayers = 8;           // as many as a theme has (theme.h kMaxLayers)
+// A theme package: theme.xml, a wallpaper and a preview besides its music, component, font, picture,
+// greeting sound and layer files.
+constexpr size_t kMaxEntries = 3 + kMaxMusicTracks + kMaxComponents + kMaxFonts + kMaxPictures + kMaxGreetingSounds + kMaxLayers;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
@@ -123,6 +129,8 @@ constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 // A greeting's sound plays for at most 30 seconds (scenegraph.h kMaxSoundSeconds); this leaves room for
 // one written as a WAV of more channels or a higher rate than AnimeLogon keeps, as a scene's sound may be.
 constexpr uint32_t kMaxGreetingBytes = 32 * 1024 * 1024;
+// A layer's shape: room for the largest the library keeps (files.h kMaxShapeSide) as a picture of any kind.
+constexpr uint32_t kMaxLayerBytes = 64 * 1024 * 1024;
 // A format 2 component inside a theme package: what importing one on its own stages at most.
 constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 
@@ -131,10 +139,10 @@ constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
 // Font: a theme package's font file; Picture: its picture for a <picture> setting; Greeting: a sound
-// of its greeting.
+// of its greeting; Layer: the shape of one of its layers.
 // WebPak and WebSettings: a web wallpaper archive's web.pak and settings.xml.
 enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest,
-                  WebPak, WebSettings, Picture, Greeting };
+                  WebPak, WebSettings, Picture, Greeting, Layer };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;
@@ -199,6 +207,7 @@ public:
     std::vector<const Entry *> Fonts() const;  // the font files, in central directory order
     std::vector<const Entry *> Pictures() const;  // the pictures, likewise
     std::vector<const Entry *> Greetings() const;  // the greeting's sounds, likewise
+    std::vector<const Entry *> Layers() const;  // the layers' shapes, likewise
 
     // Reads an entry into memory, refusing one larger than `limit`, and checks its CRC
     // again.

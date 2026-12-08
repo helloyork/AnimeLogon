@@ -1208,6 +1208,8 @@
   "package.error.unused_music": "テーマ パッケージに音楽ファイル {name} がありますが、theme.xml で使用されていません。",
   "package.error.no_greeting": "theme.xml で指定されたあいさつのオーディオ ファイル {name} がテーマ パッケージにありません。",
   "package.error.unused_greeting": "テーマ パッケージにあいさつのオーディオ ファイル {name} がありますが、theme.xml で使用されていません。",
+  "package.error.no_layer": "theme.xml で指定されたレイヤー ファイル {name} がテーマ パッケージにありません。",
+  "package.error.unused_layer": "テーマ パッケージにレイヤー ファイル {name} がありますが、theme.xml で使用されていません。",
   "package.error.picture": "テーマ パッケージ内の壁紙の画像を使用できません: {why}",
   "package.error.scene": "シーン パッケージが無効です: {why}",
   "package.error.scene_wallpaper": "このテーマの壁紙はシーンです。このバージョンの AnimeLogon は、シーン壁紙のインポートにまだ対応していません。",

@@ -1208,6 +1208,8 @@
   "package.error.unused_music": "The package has the music file {name}, but theme.xml doesn't use it.",
   "package.error.no_greeting": "The package lacks the greeting audio file {name} that theme.xml names.",
   "package.error.unused_greeting": "The package has the greeting audio file {name}, but theme.xml doesn't use it.",
+  "package.error.no_layer": "The package lacks the layer file {name} that theme.xml names.",
+  "package.error.unused_layer": "The package has the layer file {name}, but theme.xml doesn't use it.",
   "package.error.picture": "The package's wallpaper picture can't be used: {why}",
   "package.error.scene": "The scene package is invalid: {why}",
   "package.error.scene_wallpaper": "This theme's wallpaper is a scene, and this version of AnimeLogon can't import scene wallpapers yet.",

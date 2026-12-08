@@ -358,9 +358,38 @@ Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_
     return Status::Ok;
 }
 
+Status DecodeShape(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, files::Shape *shape,
+                  std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    file->clear();
+    Picture p;
+    const Status status = DecodeImage(bytes, size, files::kMaxShapeSide, &p, why);
+    if (status != Status::Ok) return status;
+    files::Shape m;
+    m.width = p.width;
+    m.height = p.height;
+    m.pixels.resize(p.bgra.size() / 4);
+    bool opaque = true;
+    for (size_t i = 3; i < p.bgra.size() && opaque; i += 4) opaque = p.bgra[i] == 255;
+    // Brightness by BT.709's weights, in 256ths, which add up to 256: a grey is exactly itself.
+    for (size_t i = 0; i < m.pixels.size(); ++i) {
+        const uint8_t *c = &p.bgra[i * 4];
+        m.pixels[i] = opaque ? (uint8_t)((c[0] * 19u + c[1] * 183u + c[2] * 54u + 128u) >> 8) : c[3];
+    }
+    *file = files::BuildShape(m);
+    if (file->empty()) {
+        *why = L"could not be made into a shape the library keeps";
+        return Status::Failed;
+    }
+    if (id) *id = Sha256Of(file->data(), file->size());
+    if (shape) *shape = std::move(m);
+    return Status::Ok;
+}
+
 namespace {
 
-// `pixels`, rows of `rowBytes` in `format` (24bppBGR or 32bppBGRA), as a PNG.
+// `pixels`, rows of `rowBytes` in `format` (24bppBGR, 32bppBGRA or 8bppGray), as a PNG.
 bool WritePng(int width, int height, const std::vector<uint8_t> &pixels, size_t rowBytes, WICPixelFormatGUID wanted,
               std::vector<uint8_t> *png, std::wstring *why) {
     ComScope com;
@@ -464,6 +493,18 @@ bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t b
         straight[i + 3] = (uint8_t)a;
     }
     return WritePng(width, height, straight, (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
+}
+
+bool EncodeShapePng(const files::Shape &shape, std::vector<uint8_t> *png, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (shape.width < 1 || shape.height < 1 || shape.width > files::kMaxShapeSide || shape.height > files::kMaxShapeSide ||
+        shape.pixels.size() != (size_t)shape.width * shape.height) {
+        *why = L"has no pixels of the size it says";
+        return false;
+    }
+    return WritePng(shape.width, shape.height, shape.pixels, (size_t)shape.width, GUID_WICPixelFormat8bppGray, png, why);
 }
 
 }  // namespace animelogon::image

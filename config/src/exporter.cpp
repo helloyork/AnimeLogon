@@ -151,10 +151,12 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     // The wallpaper, unless it is built in or none.
     std::wstring wallpaperFile;
     package::Item wallpaper;
+    bool takesLayers = false;
     if (IsWallpaperId(t.wallpaper)) {
         WallpaperInfo w;
         if (!store.LoadWallpaper(t.wallpaper, &w, &why))
             return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": " + why);
+        takesLayers = TakesLayers(w);
         if (w.kind == WallpaperKind::Web) {
             // Its own archive (package.h .alweb): its web.pak as it is, and its settings with the
             // theme's values as their defaults, as a scene is baked with them. One that cannot fit in
@@ -205,6 +207,30 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
                 return Fail(error, animelogon::i18n::Tr("export.error.picture"), L"wallpaper " + t.wallpaper + L": " + why);
         }
         wallpaper.name = ToUtf8(wallpaperFile);
+    }
+
+    // The layers, each shape once.
+    std::map<std::wstring, std::wstring> shapeFiles;  // library file -> package file
+    std::vector<package::Item> shapeItems;
+    if (!takesLayers) t.layers.clear();
+    for (auto l = t.layers.begin(); l != t.layers.end();) {
+        if (!shapeFiles.count(l->shape)) {
+            files::File f;
+            files::Shape shape;
+            if (!store.LoadShape(l->shape, &f, &why) || !files::ReadShape(f.path, &shape, &why)) {
+                // One that is no longer there covers nothing on the lock screen either.
+                ALOG(L"export: theme %s: layer %s: %s -- left out", themeId.c_str(), l->id.c_str(), why.c_str());
+                l = t.layers.erase(l);
+                continue;
+            }
+            const std::wstring file = L"layers/" + std::to_wstring(shapeItems.size() + 1) + L".png";
+            package::Item item{ToUtf8(file), L"", {}};
+            if (!image::EncodeShapePng(shape, &item.bytes, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.failed"), L"layer " + l->id + L": " + why);
+            shapeFiles[l->shape] = file;
+            shapeItems.push_back(std::move(item));
+        }
+        ++l;
     }
 
     // The music, when it is files of the library: the person's own, or the ones the theme came with.
@@ -290,7 +316,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
             }
     }
 
-    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFiles))
+    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFiles, shapeFiles))
         return Fail(error, animelogon::i18n::Tr("export.error.failed"), L"theme " + themeId + L": " + why);
     if (musicItems.size() > 1) t.musicNames = std::move(musicNames);
     // With the overrides baked in the theme may have grown past what a theme.xml may hold.
@@ -306,6 +332,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     for (package::Item &f : fontItems) items->push_back(std::move(f));
     for (package::Item &p : pictureItems) items->push_back(std::move(p));
     for (package::Item &g : greetingItems) items->push_back(std::move(g));
+    for (package::Item &s : shapeItems) items->push_back(std::move(s));
     return true;
 }
 

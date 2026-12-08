@@ -43,12 +43,19 @@ enum class Source {
     Web,
 };
 
+// A piece of the wallpaper that covers the components under it (animelogon/layers.h).
+struct Layer {
+    std::wstring shape;  // its shape's file
+    size_t over = 0;     // how many of Display::components lie under it, from the first
+};
+
 struct Wallpaper {
     Source source = Source::None;
     std::wstring id;         // the wallpaper's id; "default" for the gradient
     // video.mp4 or image.bmp, found administrators-only by LoadWallpaper; a scene's still: still.bmp,
     // or `ownStill` once the overlay has drawn it. Images are held on the device by it.
     std::wstring path;
+    int width = 0, height = 0;  // the picture's own size, as wallpaper.ini has it
     std::wstring audioPath;  // a video's audio.wav, when it has sound
     std::wstring sceneDir, videoPath;
     animelogon::skin::Values values;
@@ -80,6 +87,7 @@ struct Wallpaper {
     // A video's crossfade back to its start, in seconds (looping.h); 0 for a cut. Scenes loop their
     // video as they say.
     float crossfade = 0.0f;
+    std::vector<Layer> layers;  // cut out of it, those that cover any component, from the bottom up
 };
 
 // The blur's standard deviation in pixels on a display `displayHeight` tall (blur.h).

@@ -16,6 +16,8 @@
 // - `components = false` leaves every instance out;
 // - an instance's values are its sets in theme.xml, then its overrides in settings.ini; values
 //   the component does not take are dropped.
+// - a layer (theme.h) is kept when a component that is shown lies under it; one whose shape does not
+//   load is left out of the stack.
 // Everything replaced or dropped is reported in `problems`.
 #pragma once
 
@@ -39,6 +41,16 @@ struct ResolvedComponent {
     skin::Values values;  // for skin::Resolve: only values the component takes
 };
 
+// Whether layers can be cut out of this wallpaper: a picture, a video, a web wallpaper, or a scene, whose
+// layers' shapes stand still. A plugin's has a front layer of its own, and the built-in one nothing to cut.
+bool TakesLayers(const WallpaperInfo &wallpaper);
+
+struct ResolvedLayer {
+    std::wstring id;
+    std::wstring shape;  // its shape's file (files.h ReadShape)
+    size_t over = 0;     // how many of ResolvedTheme::components lie under it, from the first: at least one
+};
+
 struct ResolvedTheme {
     std::wstring themeId;  // the theme shown: the one named, or "default" in its place
     std::optional<WallpaperInfo> wallpaper;  // with its file paths; none: nothing behind the components
@@ -59,6 +71,7 @@ struct ResolvedTheme {
     // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
     music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order
+    std::vector<ResolvedLayer> layers;          // the layers that cover any of them, from the bottom up
     // The displays the components are drawn on. Which display Auto means is the overlay's to find.
     ComponentDisplays componentDisplays = ComponentDisplays::Auto;
 };
@@ -97,6 +110,11 @@ public:
     // LoadPicture).
     virtual bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
         (void)id, (void)picture, (void)why;
+        return false;
+    }
+    // A layer's shape of the library (files.h LoadShapeInfo).
+    virtual bool LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
         return false;
     }
     // Where a still the library keeps is (ThemeOverrides::still): an image (files.h LoadMedia) that is a

@@ -259,14 +259,14 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         return true;
     }
     if (what == L"order") {
-        // Instance ids, each once, at most as many as a theme holds; none at all is no order.
+        // Ids of instances and layers, each once, at most as many as a theme holds; none at all is no order.
         std::vector<std::wstring> ids;
         for (size_t at = 0; at <= value.size();) {
             size_t comma = value.find(L',', at);
             if (comma == std::wstring_view::npos) comma = value.size();
             const std::wstring id(value.substr(at, comma - at));
             if (!theme::IsInstanceId(id) || std::find(ids.begin(), ids.end(), id) != ids.end() ||
-                ids.size() == theme::kMaxInstances)
+                ids.size() == theme::kMaxInstances + theme::kMaxLayers)
                 return false;
             ids.push_back(id);
             at = comma + 1;

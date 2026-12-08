@@ -3,7 +3,8 @@
 // the still baked from it. The wallpaper is drawn into the target Begin hands out, at the window's
 // size and as much past it as `margins` say (blur.h Reach: the wall around a display, when
 // spanning); End draws the window's part of it blurred into the window. Its textures are kept for
-// each size it is asked for.
+// each size it is asked for. The shape of a layer cut out of the wallpaper (animelogon/layers.h), drawn
+// into the picture's alpha, is blurred with it, and DrawThroughShape then draws the layer.
 #pragma once
 
 #include <d3d11.h>
@@ -18,6 +19,8 @@ class GpuBlur {
 public:
     // Its shaders, constants and sampler on `device`. False if any cannot be made.
     bool Create(ID3D11Device *device);
+    // The shaders that blur a shape too, made the first time they are asked for: most themes have no layers.
+    bool TakesShapes();
 
     // Where to draw the picture to blur: `width` x `height` for the window, with `margins` more on
     // each side, the window's part starting at (margins.left, margins.top). Null if its textures
@@ -25,7 +28,12 @@ public:
     ID3D11RenderTargetView *Begin(UINT width, UINT height, float sigma, const animelogon::blur::Margins &margins = {});
     // Draws the window's part of what was drawn since Begin into `target` (the window's size),
     // blurred by the sigma given to Begin, in pixels. Leaves no render target or shader resource bound.
-    bool End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
+    // With `shape` (after TakesShapes), the alpha of what was drawn is blurred too, for DrawThroughShape.
+    // Without a `target` only the blurring is done.
+    bool End(ID3D11DeviceContext *context, ID3D11RenderTargetView *target, bool shape = false);
+    // Draws the window's part of what the last End blurred into `target` through its shape: each colour
+    // times the shape, the shape as alpha, for the caller's blend state to lay over what is there.
+    bool DrawThroughShape(ID3D11DeviceContext *context, ID3D11RenderTargetView *target);
 
 private:
     struct Surface {
@@ -40,16 +48,19 @@ private:
     };
 
     bool Make(Surface *s, UINT width, UINT height, DXGI_FORMAT format);
+    void Bind(ID3D11DeviceContext *context);
+    void Up(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11RenderTargetView *target);
     void Pass(ID3D11DeviceContext *context, ID3D11PixelShader *shader, ID3D11ShaderResourceView *from,
               ID3D11RenderTargetView *to, UINT width, UINT height);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> box_, gauss_, up_, boxShape_, gaussShape_, upShape_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     std::map<std::tuple<UINT, UINT, int>, Surfaces> surfaces_;  // by width, height and factor
-    Surfaces *now_ = nullptr;
+    Surfaces *now_ = nullptr;     // between Begin and End
+    Surfaces *shaped_ = nullptr;  // what the last End blurred with its shape
     UINT width_ = 0, height_ = 0;            // the window
     UINT pictureW_ = 0, pictureH_ = 0;       // the picture, margins included
     animelogon::blur::Margins margins_;

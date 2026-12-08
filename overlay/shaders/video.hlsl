@@ -69,3 +69,33 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
     }
     return float4(rgb * (1.0 - dim), 1.0);
 }
+
+// A layer cut out of the wallpaper (animelogon/layers.h): its shape lies over the picture as the picture
+// lies on the window, so it is placed by the picture's own mapping -- but for the baked still, which is a
+// picture of the whole display, by the mapping of the wallpaper it shows.
+cbuffer Layer : register(b1) {
+    float2 shapeScale;  // window pixel to the shape's UV
+    float2 shapeOffset;
+};
+Texture2D<float> shape : register(t6);
+
+float ShapeAt(float2 uv) { return any(uv < 0) || any(uv > 1) ? 0 : shape.Sample(linearClamp, uv); }
+
+// How far this pixel is part of the layer. Where a scene's or a page's frames fade in over their still,
+// each by its own mapping, the shape does as they do.
+float InLayer(float2 at) {
+    float s = ShapeAt(at * shapeScale + shapeOffset);
+    if (source > 1.5 && liveMix > 0) s = lerp(s, ShapeAt(at * liveScale + liveOffset), liveMix);
+    return s;
+}
+
+// The wallpaper through the shape, premultiplied, blended over the components under the layer.
+float4 ThroughShape(float4 pos : SV_Position) : SV_Target {
+    float s = InLayer(pos.xy);
+    return float4(PS(pos).rgb * s, s);
+}
+
+// The wallpaper with the shape beside it, for the blur to blur both alike (blur.hlsl).
+float4 WithShape(float4 pos : SV_Position) : SV_Target {
+    return float4(PS(pos).rgb, InLayer(pos.xy));
+}

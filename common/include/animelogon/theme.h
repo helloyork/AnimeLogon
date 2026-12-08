@@ -1,4 +1,5 @@
-// Themes: what one display looks like -- one wallpaper and up to 64 components placed over it.
+// Themes: what one display looks like -- one wallpaper and up to 64 components placed over it, with up to
+// 8 layers cut out of the wallpaper standing among them.
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
@@ -13,6 +14,7 @@
 //       <set key="p1.anchor" value="bottom-left"/>
 //       <set key="p1.l1.t1.weight" value="600"/>
 //     </component>
+//     <layer id="girl" name="Girl" shape="b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"/>
 //   </theme>
 //
 // - <credit name? workshop?>, at most once, with at least one of them: where the theme's wallpaper
@@ -54,10 +56,18 @@
 // - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
 //   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
 //   twice. They are drawn in the order written, so a later one covers an earlier one.
+// - <layer id name shape>, at most 8, among the components and not counted with them: an irregular piece cut out of the wallpaper
+//   that covers the components written before it, as far as its shape reaches (layers.h). What it shows
+//   is the wallpaper itself at that moment; the theme holds only its shape. `id` as a component's, and
+//   unique among both. `name`, 1 to 40 characters, what whoever arranges the theme sees it as. `shape`, the picture of its shape: installed, a library
+//   file id (files.h Shape); in a package, layers/<name>.png, <name> matching [a-z0-9][a-z0-9_-]{0,31},
+//   a greyscale picture (image.h DecodeShape). Two layers may have one shape. The built-in wallpaper, none
+//   and a plugin's wallpaper take no layers: theirs are not drawn. Only in format 3.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
+// - `format` is 3 for a theme with a <layer>, which AnimeLogon 1.2 and earlier do not read and say needs a
+//   newer AnimeLogon; otherwise 1, or 2 for a theme with <credit>, <music>, <greeting>, a focal point, a wallpaper crossfade other than 1 or
 //   more than 8 components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads.
 //   Normalize also writes 2 for anything else AnimeLogon 1.0 cannot read: a web wallpaper, a format 2
@@ -70,11 +80,11 @@
 //
 // An installed theme lives in %ProgramData%\AnimeLogon\themes\<id>\theme.xml, written only by
 // the settings app's elevated helper, and its refs name ids: a wallpaper id, "default" or
-// "none"; a component id; a library file id for the music and for each greeting sound. In a theme
+// "none"; a component id; a library file id for the music, each greeting sound and each shape. In a theme
 // package (.altheme) the refs name the package's files instead: wallpaper.mp4, .png, .jpg or .webp
 // (or wallpaper.alscene, a scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml,
 // music.wav, .mp3, .m4a or .flac (or music/<name>.<extension> for each of several), and
-// greeting/<name>.<extension>; built-in ids ("default", "none",
+// greeting/<name>.<extension>, and layers/<name>.png; built-in ids ("default", "none",
 // "clock", "video") mean the same in both. ToInstalled and ToPackage rewrite them.
 //
 // What the person changes is never written into theme.xml: it is kept as overrides in
@@ -97,6 +107,7 @@ constexpr size_t kMaxInstances = 64;
 // AnimeLogon before format 2 took at most 8, so a theme with more says format 2.
 constexpr size_t kMaxFormat1Instances = 8;
 constexpr size_t kMaxSets = 128;  // per instance
+constexpr size_t kMaxLayers = 8;
 
 enum class Form { Installed, Package };
 
@@ -105,6 +116,14 @@ struct Instance {
     std::wstring ref;   // the component it places
     bool visible = true;
     skin::Values sets;  // by setting id or adjustment key
+};
+
+// A piece of the wallpaper that stands in front of the components under it (layers.h).
+struct Layer {
+    std::wstring id;     // its name within the theme, unique among the instances' ids too
+    std::wstring name;   // what whoever arranges the theme sees it as
+    std::wstring shape;  // its shape's library file id; in a package, layers/<name>.png
+    size_t over = 0;     // how many of Theme::components lie under it, from the first
 };
 
 struct GreetingSound {
@@ -160,12 +179,18 @@ struct Theme {
     float musicVolume = 1.0f;
     float musicCrossfade = kCrossfadeDefault;  // seconds a music file's loop crossfades over, 0 for a cut
     Greeting greeting;  // the theme's own; settings.ini's greeting overrides are applied by greeting.h, not Edited
+    // The stack over the wallpaper, from the bottom up: the components, and the layers among them, each
+    // where its `over` says, never lower than the layer before it.
     std::vector<Instance> components;
+    std::vector<Layer> layers;
 
     const Instance *Find(const std::wstring &instanceId) const;
+    const Layer *FindLayer(const std::wstring &layerId) const;
+    // The ids of both in the order they are drawn in.
+    std::vector<std::wstring> Stack() const;
 };
 
-// `newer` is set when the file is refused only because its format is newer than 2, so the
+// `newer` is set when the file is refused only because its format is newer than 3, so the
 // settings app can say that this theme needs a newer AnimeLogon.
 bool Parse(std::string_view utf8, Form form, Theme *theme, std::wstring *error, bool *newer = nullptr);
 // The theme as it is stored or packed: written afresh, so nothing unchecked survives. Sets are
@@ -189,38 +214,57 @@ bool IsPackageTrackRef(const std::wstring &ref);
 std::vector<std::wstring> MusicTracks(const std::wstring &ref);
 // greeting/<name>.wav, .mp3, .m4a or .flac; name [a-z0-9][a-z0-9_-]{0,31}.
 bool IsPackageGreetingRef(const std::wstring &ref);
+// layers/<name>.png; name [a-z0-9][a-z0-9_-]{0,31}.
+bool IsPackageShapeRef(const std::wstring &ref);
 
 // The files a package-form theme names: its wallpaper file, if it names one, then each
-// component file once, then its music files, if it names any, then its greeting's sounds. Built-in
-// refs name no file.
+// component file once, then its music files, if it names any, then its greeting's sounds, then each
+// layer's shape once. Built-in refs name no file.
 std::vector<std::wstring> PackageFiles(const Theme &theme);
 // Package form to installed form, for the importer. `wallpaperId` is what the wallpaper file
 // was installed as; `componentIds` maps each component file to the id it was installed as;
 // `musicIds` maps each music file to the library file it was kept as; `greetingIds` maps each
-// greeting sound file to the library file it was kept as. Two sound files kept as the same library
+// greeting sound file to the library file it was kept as; `shapeIds` maps each shape's file to the
+// library file it was kept as. Two sound files kept as the same library
 // file become one track or sound, and their names are dropped: the library keeps them. Built-in refs
 // are kept. Fails, leaving `theme` alone, when a file has no id.
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
                  std::wstring *error, const std::map<std::wstring, std::wstring> &musicIds = {},
-                 const std::map<std::wstring, std::wstring> &greetingIds = {});
+                 const std::map<std::wstring, std::wstring> &greetingIds = {},
+                 const std::map<std::wstring, std::wstring> &shapeIds = {});
 // Installed form to package form, for export: the reverse, with `wallpaperFile` (one of the
 // package wallpaper names), `componentFiles` mapping each component id to its file, and
 // `musicFiles` mapping each music file's library id to its package file: music.<ext> when it is the
 // only one, music/<name>.<ext> for each of several. The music's names, if any, are the caller's to
 // set (musicNames). A greeting must be in package form already: the exporter writes it from what
-// plays (greeting.h), not from theme.xml alone.
+// plays (greeting.h), not from theme.xml alone. `shapeFiles` maps each shape's library id to its package
+// file.
 bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<std::wstring, std::wstring> &componentFiles,
-               std::wstring *error, const std::map<std::wstring, std::wstring> &musicFiles = {});
+               std::wstring *error, const std::map<std::wstring, std::wstring> &musicFiles = {},
+               const std::map<std::wstring, std::wstring> &shapeFiles = {});
 
 // The theme with settings.ini's overrides for it applied, as the settings app shows and exports
 // it: the wallpaper, fit, focal point and music replaced; instances hidden, shown, added (an override with a `ref`
 // for an instance the theme does not have, after the theme's own, in id order) or given another
-// component (whose sets then start empty); override values placed over the sets; the instances put
-// in the overrides' `order`, those it does not name after it. Values are not checked against the components
+// component (whose sets then start empty); override values placed over the sets; the stack put in the
+// overrides' `order` (settings.h): the instances it does not name after it, a layer it does not name
+// directly over the topmost instance it names that the theme has under that layer, or at the bottom, and
+// the layers then filling the places layers have in their own order, which nothing changes. With another
+// wallpaper in place of the theme's own it has no layers, which were cut out of that one. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before
 // exporting. Overrides that cannot apply, or instances past kMaxInstances, are reported in
 // `problems` and left out.
 Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<std::wstring> *problems = nullptr);
+
+// Where one item of a theme's stack, a component or a layer by its id, may be moved to: the places from
+// `lowest` to `highest` in Theme::Stack(), its own among them. A component may go anywhere: under the
+// lowest layer, between two, over the topmost. A layer may pass components but no other layer. False when
+// the stack has no such item.
+bool MoveRange(const Theme &theme, const std::wstring &id, size_t *lowest, size_t *highest);
+// The stack with that item moved to place `to`, held to where it may go: the ids from the bottom up, all
+// of them, which is the `order` that keeps it so (settings.h): Edited makes exactly this stack of it. Empty
+// when the stack has no such item.
+std::vector<std::wstring> Moved(const Theme &theme, const std::wstring &id, size_t to);
 
 // The theme that comes with AnimeLogon: the built-in wallpaper, and the clock.
 const Theme &Default();

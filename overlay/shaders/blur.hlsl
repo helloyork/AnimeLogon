@@ -5,6 +5,9 @@
 //   Up    - each window pixel bilinear between cell centres, held at the edges.
 // Every pass draws a full-screen triangle into its own target, sized as that step's output. The
 // picture may reach past the window on some sides (blur.h Reach): Up then takes the window's part.
+// BoxShape and GaussShape do the same to the fourth channel too, where the shape of a layer cut out of
+// the wallpaper lies (video.hlsl WithShape), so that it is blurred as the picture is; UpShape then draws
+// the wallpaper through it, premultiplied, to blend over the components under the layer.
 
 cbuffer Blur : register(b0) {
     int2 size;       // the texels read: the picture (Box) or the cells (Gauss)
@@ -56,4 +59,38 @@ float4 Gauss(float4 pos : SV_Position) : SV_Target {
 
 float4 Up(float4 pos : SV_Position) : SV_Target {
     return float4(source.Sample(linearClamp, (pos.xy + offset) * scale).rgb, 1);
+}
+
+float4 BoxShape(float4 pos : SV_Position) : SV_Target {
+    int2 origin = int2(pos.xy) * factor;
+    float4 sum = 0;
+    float n = 0;
+    [loop] for (int y = 0; y < factor; ++y) {
+        [loop] for (int x = 0; x < factor; ++x) {
+            int2 p = origin + int2(x, y);
+            if (p.x < size.x && p.y < size.y) {
+                sum += source.Load(int3(p, 0));
+                n += 1;
+            }
+        }
+    }
+    return sum / max(n, 1);
+}
+
+float4 GaussShape(float4 pos : SV_Position) : SV_Target {
+    int2 p = int2(pos.xy);
+    int radius = (int)ceil(3 * sigma);
+    float4 sum = 0;
+    float total = 0;
+    [loop] for (int k = -radius; k <= radius; ++k) {
+        float w = exp(-0.5 * k * k / (sigma * sigma));
+        sum += w * source.Load(int3(clamp(p + direction * k, int2(0, 0), size - 1), 0));
+        total += w;
+    }
+    return sum / total;
+}
+
+float4 UpShape(float4 pos : SV_Position) : SV_Target {
+    float4 c = source.Sample(linearClamp, (pos.xy + offset) * scale);
+    return float4(c.rgb * c.a, c.a);
 }
