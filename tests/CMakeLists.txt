@@ -224,6 +224,13 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/library.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
+# An author's projects: their folders, the edits to a scene, one undo for all of a project, and building
+# one through the importer and the elevated commands into a sandbox's library.
+target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/project.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.
 target_sources(animelogon_tests PRIVATE updates_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/updates.cpp)
 # The settings app's preview of a web wallpaper, in the sandbox where the CEF runtime is there.

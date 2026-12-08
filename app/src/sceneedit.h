@@ -1,0 +1,104 @@
+// Every way a project's scene is edited (project.h), each a function from one moment of it to the next, or a
+// reason it is refused: a sentence for the person, in the window's language. What comes out has been read
+// back by the reader the importer uses (scenegraph::Parse), so no project ever holds a scene that could not
+// be built, and the moment that went in is left as it was.
+//
+// Layers are what the person sees of the scene's nodes: pictures, fills, particles and groups. Everything
+// is named by its id, which it keeps: "layer-2", "group-1", "bend-1", "mask-3". A picture or a mask that
+// nothing shows any more goes with whatever showed it last.
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "animelogon/scenedraft.h"
+
+#include "project.h"
+#include "json.h"
+
+namespace app::sceneedit {
+
+using Moment = project::Animation;
+using MomentRef = project::AnimationRef;
+
+struct Result {
+    MomentRef moment;                // null when refused
+    std::wstring why;                // why, then
+    std::vector<std::wstring> made;  // the ids of what the edit made, for the page to select
+    explicit operator bool() const { return moment != nullptr; }
+};
+
+// Where a layer goes: in a group, or at the top level when `parent` is empty; `at` counts the layers
+// there from the bottom, and -1 is over all of them.
+struct Place {
+    std::wstring parent;
+    int at = -1;
+};
+// Values by name; one without a value goes back to what it is unwritten.
+using Values = std::vector<std::pair<std::wstring, std::optional<std::wstring>>>;
+// A motion as the format has it: its element ("keys", "wave", "wander", "drive"), its attributes, and the
+// attributes of each <key>.
+struct Motion {
+    std::wstring kind;
+    std::vector<std::pair<std::wstring, std::wstring>> attributes;
+    std::vector<std::vector<std::pair<std::wstring, std::wstring>>> keys;
+};
+
+// A scene that shows one picture just as the picture wallpaper shows it: a stage of its shape, 1080 points
+// on the shorter side as the sizes of effects and particles are meant for, and one layer that fills it.
+Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height);
+
+// Layers. `pixels` is the name of pixels the project has (project::Folder::Put).
+Result AddPicture(const Moment &m, const std::wstring &pixels, const Place &place);
+Result AddFill(const Moment &m, const std::wstring &color, const Place &place);
+Result AddGroup(const Moment &m, const Place &place);
+Result AddParticles(const Moment &m, const std::wstring &preset, const Place &place);
+Result Remove(const Moment &m, const std::vector<std::wstring> &ids);
+Result Duplicate(const Moment &m, const std::wstring &id);  // over the one it copies
+// Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now.
+Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place);
+// Layers of one parent put into a new group where the topmost was; and a group's layers put back in its
+// place. Both leave the picture as it was, and are refused where they could not.
+Result Group(const Moment &m, const std::vector<std::wstring> &ids);
+Result Ungroup(const Moment &m, const std::wstring &id);
+Result Set(const Moment &m, const std::wstring &id, const Values &values);
+// A layer's name, or with no `id` the scene's. An empty one takes a layer's name away again.
+Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name);
+
+// Effects, by their own ids. `at` counts them in the order they are applied; -1 is after the others.
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values);
+Result RemoveEffect(const Moment &m, const std::wstring &effect);  // and what moves its parameters
+Result MoveEffect(const Moment &m, const std::wstring &effect, int at);
+Result SetEffect(const Moment &m, const std::wstring &effect, const Values &values);
+
+// Motions of a layer, or with no `id` of the camera, by their place among them.
+Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion);
+Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion);
+Result RemoveMotion(const Moment &m, const std::wstring &id, int at);
+
+// A new mask over a layer or an effect, in place of the one it had.
+Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+// Other pixels for a picture or a mask, wherever it is used.
+Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
+// Takes a mask off everything it is over, or a picture with the layers that show it.
+Result RemoveAsset(const Moment &m, const std::wstring &asset);
+
+// An edit as the page sends it, an object whose `do` names it (the list is in the function). `keep` keeps
+// pixels an edit makes and returns their name, or empty when they could not be written.
+using Keep = std::function<std::wstring(const animelogon::scenedraft::Pixels &)>;
+Result Apply(const Moment &m, const json::Value &edit, const Keep &keep);
+
+// The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
+// bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,
+// `mask` and a group's own `layers`; `camera`, its motions; and `assets`, the pictures and masks.
+using SizeOf = std::function<bool(const std::wstring &pixels, int *width, int *height)>;
+void Write(json::Writer &w, const Moment &m, const SizeOf &size);
+// What everything takes, from the reader's own tables: for each kind of layer and each effect, every
+// attribute with its type, range, step, words, default and whether it can be moved; the particle presets;
+// the data that can drive a motion; and how many there may be of each thing.
+void WriteCatalog(json::Writer &w);
+
+}  // namespace app::sceneedit

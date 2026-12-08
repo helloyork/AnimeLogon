@@ -1,0 +1,343 @@
+// The project open in this window (projects.h): Host's members for the page's messages about it.
+//
+// From the page, each answered by `projectAnswer` unless said otherwise:
+//   projectNew {from, name, theme, choose}   a new project, opened: `from` "picture" or "video", a file the
+//                                            person picks; "theme", the installed theme `theme`; or
+//                                            "empty". In Documents, or with `choose` in a folder they pick.
+//   projectOpen {folder}                     one of the recent projects, or without `folder` one they pick
+//   projectClose, projectRename {name}
+//   projectAnimate                           its picture becomes a scene
+//   projectEdit {edits, gesture, live}       edits to the scene, made together (sceneedit::Apply); with
+//                                            `live`, not written until `commit` or the next edit
+//   projectPicture {parent, at, asset}       a picture they pick: a new layer, or in place of `asset`
+//   projectBuild                             its theme goes into the library
+//   projectExport {pictures}                 its theme goes into an .altheme they name
+//   projectCatalog, projectRecent            answered by messages of those names
+// Everything else a theme's page sends works on the project while its theme is the one open
+// (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
+//
+// To the page:
+//   project {project}                        the project whenever it changed, or null
+//   projectAnswer {op, seq, ok, why, made}   `why` is a sentence for the person, empty when they did it
+//                                            themselves (declined, picked nothing)
+//   projectCatalog {...}, projectRecent {projects}
+#include "host.h"
+
+#include <commdlg.h>
+#include <knownfolders.h>
+
+#include <algorithm>
+
+#include "animelogon/i18n.h"
+#include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+
+#include "commit.h"
+#include "importable.h"
+
+using namespace animelogon;
+
+namespace app {
+
+namespace {
+
+const GUID kProjectFolder = {0x5d0c5a0e, 0x7a53, 0x4b0f, {0x9a, 0x35, 0x3f, 0x8a, 0x51, 0x0c, 0x27, 0x64}};
+
+// A sandbox has no administrator's prompt to decline; a file of this name in its folder stands for it.
+bool SandboxDeclines() {
+    return !paths::Sandbox().empty() && GetFileAttributesW((paths::Sandbox() + L"\\decline").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// A path the page names itself. Only a sandbox's page may, to be driven without dialogs.
+std::wstring SandboxPath(const json::Value &v) { return !paths::Sandbox().empty() && paths::IsPlainAbsolute(v.Str()) ? v.Str() : std::wstring(); }
+
+std::wstring PickFile(HWND owner, const std::wstring &label, const std::wstring &patterns, const wchar_t *extension, bool save, const std::wstring &name) {
+    std::wstring filter = label;
+    filter.push_back(L'\0');
+    filter += patterns;
+    filter.append(2, L'\0');
+    wchar_t path[32768]{};
+    if (name.size() < 260) wcscpy_s(path, name.c_str());
+    OPENFILENAMEW o{sizeof(o)};
+    o.hwndOwner = owner;
+    o.lpstrFilter = filter.c_str();
+    o.lpstrFile = path;
+    o.nMaxFile = ARRAYSIZE(path);
+    o.lpstrDefExt = extension;
+    o.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    return (save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)) ? path : std::wstring();
+}
+
+std::wstring Stem(const std::wstring &path) {
+    const std::wstring leaf = path.substr(path.find_last_of(L'\\') + 1);
+    return leaf.substr(0, leaf.rfind(L'.'));
+}
+
+}  // namespace
+
+bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
+    projects_.Gesture((int)m[L"gesture"].Num());
+    const int seq = (int)m[L"seq"].Num();
+    const std::wstring id = projects_.id();
+    if (op.rfind(L"project", 0) != 0) {
+        if (id.empty()) return false;
+        // What is done to a theme in the library is not done to a project.
+        static constexpr const wchar_t *kLibrarys[] = {L"apply", L"copy", L"rename", L"credit", L"remove", L"export", L"exportPreview"};
+        if (m[L"theme"].Str() == id &&
+            (op.rfind(L"steam", 0) == 0 || std::any_of(std::begin(kLibrarys), std::end(kLibrarys), [&](const wchar_t *k) { return op == k; }))) {
+            ALOG(L"project: %s asked of project %s -- refused", op.c_str(), id.c_str());
+            return true;
+        }
+        if (library_.open() != id || (op != L"undo" && op != L"redo")) return false;
+        const bool ok = op == L"undo" ? projects_.Undo(library_) : projects_.Redo(library_);
+        if (ok && !projects_.Save()) Problem(i18n::Tr("project.refused.disk"));
+        SendState();
+        if (ok) RenderPreview();
+        SendPreview(seq);
+        return true;
+    }
+    std::vector<std::wstring> made;
+    std::wstring why;
+    // What the library holds of the project open now that was not saved, before another takes its place.
+    if (projects_.open() && (op == L"projectNew" || op == L"projectOpen" || op == L"projectClose")) Save();
+    if (op == L"projectNew") {
+        NewProject(m, seq);
+    } else if (op == L"projectOpen") {
+        // One the page was told of; anywhere else the person shows the way.
+        const std::vector<std::wstring> recent = Projects::Recent();
+        std::wstring dir = m[L"folder"].Str();
+        if (dir.empty()) dir = PickFolder(hwnd_, i18n::Tr("project.pick_open"), kProjectFolder, FOLDERID_Documents);
+        else if (std::find(recent.begin(), recent.end(), dir) == recent.end()) dir = SandboxPath(m[L"folder"]);
+        const bool ok = !dir.empty() && !importing_ && projects_.Open(dir, &why);
+        ProjectOpened(op, ok, seq, why);
+    } else if (op == L"projectClose") {
+        if (library_.open() == id) library_.Close();
+        projects_.Close();
+        library_.Reload();
+        ProjectEdited(op, true, true, seq, made, L"");
+        SendState();
+    } else if (op == L"projectRename") {
+        const bool ok = projects_.Rename(m[L"name"].Str(), &why);
+        if (ok) library_.Reload();
+        ProjectEdited(op, ok, false, seq, made, why);
+    } else if (op == L"projectAnimate") {
+        const bool ok = projects_.Animate(library_, &why);
+        ProjectEdited(op, ok, false, seq, made, why);
+    } else if (op == L"projectEdit") {
+        const bool ok = projects_.Edit(library_, m[L"edits"].Items(), &made, &why);
+        ProjectEdited(op, ok, m[L"live"].Bool(), seq, made, why);
+    } else if (op == L"projectPicture") {
+        std::wstring file = SandboxPath(m[L"file"]);
+        if (file.empty() && projects_.open()) file = PickPicture(hwnd_);
+        // Decoded here, as the person: a large picture takes a moment, during which the window waits.
+        const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        const scenedraft::PixelsRef pixels = file.empty() ? nullptr : projectbuild::ReadPicture(file, &why);
+        const sceneedit::Place place{m[L"parent"].Str(), m[L"at"].IsNumber() ? (int)std::clamp(m[L"at"].Num(), -1.0, 1000.0) : -1};
+        const bool ok = pixels && projects_.Picture(library_, *pixels, place, m[L"asset"].Str(), &made, &why);
+        SetCursor(was);
+        ProjectEdited(op, ok, false, seq, made, why);
+    } else if (op == L"projectBuild") {
+        BuildProject(L"", true, seq);
+    } else if (op == L"projectExport") {
+        std::wstring path = SandboxPath(m[L"file"]);
+        if (path.empty() && projects_.open())
+            path = PickFile(hwnd_, i18n::Tr("filter.themes"), importable::Patterns(importable::kPackages), L"altheme", true,
+                            Stem(Projects::NewDir(projects_.folder()->info().name) + L".altheme") + L".altheme");
+        if (path.empty()) AnswerProject(op, seq, false, L"", made);
+        else BuildProject(path, m[L"pictures"].Bool(), seq);
+    } else if (op == L"projectCatalog") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"projectCatalog");
+        sceneedit::WriteCatalog(w);
+        w.EndObject();
+        Send(w);
+    } else if (op == L"projectRecent") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"projectRecent").Key(L"projects").BeginArray();
+        for (const std::wstring &dir : Projects::Recent()) {
+            project::Info info;
+            project::ReadInfo(dir, &info);
+            w.BeginObject().Member(L"folder", dir).Member(L"name", info.name).Member(L"built", info.built).Member(L"item", info.item).EndObject();
+        }
+        w.EndArray().EndObject();
+        Send(w);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void Host::AnswerProject(const std::wstring &op, int seq, bool ok, const std::wstring &why, const std::vector<std::wstring> &made) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectAnswer").Member(L"op", op).Member(L"seq", seq).Member(L"ok", ok).Member(L"why", why);
+    w.Key(L"made").BeginArray();
+    for (const std::wstring &id : made) w.String(id);
+    w.EndArray().EndObject();
+    Send(w);
+}
+
+void Host::SendProject() {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"project").Key(L"project");
+    projects_.Write(w);
+    w.EndObject();
+    if (w.text() == projectSent_ || (projectSent_.empty() && !projects_.open())) return;
+    projectSent_ = w.text();
+    Send(w);
+}
+
+void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why) {
+    // Written as it is, an unsaved slider on its components with it.
+    if (ok && !live && !projects_.Save()) why = i18n::Tr("project.refused.disk");
+    SendProject();
+    AnswerProject(op, seq, ok, why, made);
+}
+
+void Host::ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why) {
+    if (ok) {
+        library_.Reload();
+        library_.Open(projects_.id());
+        Reshow();
+    }
+    AnswerProject(op, seq, ok, why, {});
+}
+
+void Host::NewProject(const json::Value &m, int seq) {
+    const std::wstring from = m[L"from"].Str(), op = L"projectNew";
+    if (RefuseWhileBusy()) return AnswerProject(op, seq, false, L"", {});
+    const bool video = from == L"video", file = video || from == L"picture";
+    std::wstring why, source, name = m[L"name"].Str(), id = m[L"theme"].Str();
+    project::Moment moment;
+    if (file) {
+        source = SandboxPath(m[L"file"]);
+        if (source.empty())
+            source = video ? PickFile(hwnd_, i18n::Tr("filter.videos"), importable::Patterns(importable::kVideos), nullptr, false, L"")
+                           : PickFile(hwnd_, i18n::Tr("filter.pictures"), importable::Patterns(importable::kPictures), nullptr, false, L"");
+        if (source.empty()) return AnswerProject(op, seq, false, L"", {});
+        if (name.empty()) name = Stem(source);
+    } else if (from == L"theme") {
+        // One that is the person's own: not what came with AnimeLogon, with a plugin or from someone's
+        // Workshop item.
+        const ThemeEntry *e = library_.Entry(id);
+        steam_workshop::ThemeSource theme;
+        theme.id = id;
+        theme.builtIn = !e || e->builtIn || id == projects_.id();
+        theme.plugin = !library_.PluginOf(id).empty();
+        if (steam_workshop::RefusalFor(theme, steam_workshop::LoadRecords(steam_workshop::RecordsPath())) != steam_workshop::Refusal::None)
+            return AnswerProject(op, seq, false, i18n::Tr("project.refused.theme"), {});
+        if (name.empty()) name = e->name;
+        moment = Projects::FromTheme(library_, id);
+    } else {
+        if (name.empty()) name = i18n::Tr("project.unnamed");
+        moment = Projects::Plain();
+    }
+    std::wstring dir = SandboxPath(m[L"folder"]);
+    if (dir.empty()) dir = m[L"choose"].Bool() ? PickFolder(hwnd_, i18n::Tr("project.pick_new"), kProjectFolder, FOLDERID_Documents) : Projects::NewDir(name);
+    if (dir.empty()) return AnswerProject(op, seq, false, L"", {});
+    std::unique_ptr<project::Folder> folder = project::Folder::New(dir);
+    if (!folder) return AnswerProject(op, seq, false, i18n::Tr("project.refused.folder"), {});
+    if (!file) {
+        const bool ok = projects_.Begin(std::move(folder), moment, name, &why);
+        return ProjectOpened(op, ok, seq, why);
+    }
+    // The file is brought in as an import is, only into the project: a video may take minutes.
+    newProject_ = std::move(folder);
+    newProjectName_ = name;
+    ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name](const staging::Progress &progress) {
+        return staging::Media(source, dir + L"\\new", cancel_, progress, name);
+    });
+}
+
+void Host::ProjectWork(const std::wstring &op, const std::wstring &label, int seq, std::function<staging::Result(const staging::Progress &)> work) {
+    projectOp_ = op;
+    projectLabel_ = label;
+    projectSeq_ = seq;
+    cancel_ = false;
+    importing_ = true;
+    Busy(label, 0);
+    worker_ = std::thread([this, work = std::move(work)] {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        projectResult_ = work([this](double f) { PostMessageW(hwnd_, kProjectProgress, (WPARAM)(std::clamp(f, 0.0, 1.0) * 100), 0); });
+        if (SUCCEEDED(co)) CoUninitialize();
+        PostMessageW(hwnd_, kProjectDone, 0, 0);
+    });
+}
+
+void Host::BuildProject(const std::wstring &path, bool pictures, int seq) {
+    const std::wstring op = path.empty() ? L"projectBuild" : L"projectExport";
+    if (!projects_.open() || RefuseWhileBusy()) return AnswerProject(op, seq, false, L"", {});
+    if (!projects_.Save()) return AnswerProject(op, seq, false, i18n::Tr("project.refused.disk"), {});
+    projectTaken_ = projectbuild::Take(*projects_.folder(), projects_.now(), library_.settings());
+    projectDir_ = path.empty() ? staging::NewImportDir() : std::wstring();
+    if (!projectTaken_ || (path.empty() && projectDir_.empty())) {
+        projectTaken_.reset();
+        return AnswerProject(op, seq, false, i18n::Tr("error.temp_dir"), {});
+    }
+    const std::wstring name = projectTaken_->info.name;
+    ProjectWork(op, i18n::Tr("busy.packing", {{L"name", name}}), seq, [this, path, pictures](const staging::Progress &progress) {
+        if (path.empty()) return projectbuild::Stage(*projectTaken_, projectDir_, cancel_, progress);
+        staging::Result r;
+        r.ok = projectbuild::WriteTheme(*projectTaken_, path, pictures, cancel_, &r.error);
+        return r;
+    });
+}
+
+void Host::ProjectDone() {
+    if (worker_.joinable()) worker_.join();
+    if (projectOp_.empty()) return;
+    importing_ = false;
+    Busy(L"", 0);
+    const std::wstring op = std::exchange(projectOp_, L"");
+    const staging::Result r = std::exchange(projectResult_, {});
+    bool ok = r.ok && !cancel_;
+    std::wstring why = cancel_ ? std::wstring() : r.error;
+    if (!r.ok && !cancel_ && why.empty()) why = i18n::Tr("project.build.failed");
+    if (op == L"projectNew") {
+        if (ok) ok = projects_.BeginStaged(std::move(newProject_), newProjectName_, &why);
+        else project::Folder::Discard(std::move(newProject_));
+        return ProjectOpened(op, ok, projectSeq_, why);
+    }
+    // A project closed meanwhile, or another opened, is opened once more to say what it was built as.
+    if (ok && op == L"projectBuild") {
+        std::unique_ptr<project::Folder> closed;
+        project::Folder *folder = projects_.id() == projectTaken_->info.id ? projects_.folder() : nullptr;
+        if (!folder) {
+            const std::wstring dir = projectTaken_->folder->dir();
+            projectTaken_->folder.reset();
+            closed = project::Folder::Open(dir);
+            folder = closed.get();
+        }
+        projectbuild::Window window;
+        window.elevated = [this](const std::wstring &args) { return SandboxDeclines() ? (int)commit::kDeclined : commit::RunElevated(hwnd_, args); };
+        window.save = [this] { return Save(); };
+        const std::wstring old = projectTaken_->info.built;
+        std::wstring theme;
+        const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme) : projectbuild::Outcome::Failed;
+        ok = outcome == projectbuild::Outcome::Done;
+        if (outcome == projectbuild::Outcome::Failed) why = i18n::Tr("msg.write_failed");
+        if (ok && !old.empty()) {
+            // The Workshop item the theme was published as is the new one's, as when a theme is renamed.
+            steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+            if (records.Move(steam_workshop::Kind::Theme, old, theme) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+                ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
+        }
+        pictures_.Forget();
+        Reshow();
+    }
+    projectTaken_.reset();
+    if (!projectDir_.empty()) secure::RemoveTree(projectDir_);
+    projectDir_.clear();
+    SendProject();
+    AnswerProject(op, projectSeq_, ok, why, {});
+}
+
+void Host::StopProject() {
+    // Closed while a file was brought into a new project, which is none yet.
+    project::Folder::Discard(std::move(newProject_));
+    if (!projectDir_.empty()) secure::RemoveTree(projectDir_);
+    projectTaken_.reset();
+    projects_.Close();
+}
+
+}  // namespace app
