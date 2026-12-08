@@ -507,15 +507,31 @@ export function Canvas() {
     return () => cancelAnimationFrame(id);
   }, [warm]);
 
-  // A finished drag stays on the stage until the picture that answers it is shown.
+  // A finished drag stays on the stage until the picture that answers it is shown, and the component's
+  // panels drawn from frames have one as new as that picture: shown again before, they were back for a
+  // moment where they had been.
   const settle = () => {
     setDrag(null);
     hold(null);
     setDraft(null);
   };
+  const framesOf = useRef(new Map<string, number>());
+  const onFrame = useCallback((part: string, rev: number) => {
+    framesOf.current.set(part, rev);
+    if (dragRef.current?.settling) redraw();
+  }, []);
+  const ofDrag = (part: string) => !!drag && part.startsWith(drag.inst + '.');
+  const answered = !!drag?.settling && pv.shownSeq >= drag.settling;
+  const shownAgain = !drag?.lift || !pv.moving.some(p => ofDrag(p) && (framesOf.current.get(p) ?? -1) < pv.shown);
   useEffect(() => {
-    if (drag?.settling && pv.shownSeq >= drag.settling) settle();
+    if (answered && shownAgain) settle();
   });
+  // Not for long, should no frame come.
+  useEffect(() => {
+    if (!answered) return;
+    const timer = window.setTimeout(settle, 500);
+    return () => clearTimeout(timer);
+  }, [answered]);
   useEffect(() => {
     if (!drag?.settling) return;
     const timer = window.setTimeout(settle, 4000);
@@ -1088,6 +1104,7 @@ export function Canvas() {
                 <div className="live-panels" aria-hidden="true">
                   {pv.moving.map(p => (
                     <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')}
+                      rev={drag?.lift && ofDrag(p) ? pv.rev : undefined} onFrame={onFrame}
                       cover={pv.covers[p.slice(0, p.lastIndexOf('.'))]} />
                   ))}
                 </div>
