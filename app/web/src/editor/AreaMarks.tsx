@@ -104,8 +104,17 @@ function painter(canvas: HTMLCanvasElement): Painter | null {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       if (!q || !view.width || !view.height) return;
+      const area = what.area && mask.full;
+      // A layer smaller than the stage: what lies beside it is outside the area too, and as dark as TINT makes that.
+      if (area && what.look === 'dim') {
+        gl.clearColor(0.15 * 0.66, 0.15 * 0.66, 0.15 * 0.66, 0.66);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.blendFunc(gl.ZERO, gl.ZERO);
+        put(programs.tint, mask, q, view);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      }
       if (what.picture && image.full) put(programs.picture, image, q, view);
-      if (!what.area || !mask.full) return;
+      if (!area) return;
       gl.useProgram(programs.tint.program);
       gl.uniform1f(programs.tint.tint, what.look === 'tint' ? 1 : 0);
       gl.uniform1f(programs.tint.dim, what.look === 'dim' ? 1 : 0);
