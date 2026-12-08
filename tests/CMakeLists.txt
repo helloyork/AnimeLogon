@@ -361,3 +361,5 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
 # settings app's pictures and a theme's cover alike.
 target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
+# A layer bent by bones: its mesh, weights, pose and sway, and the file that keeps them.
+target_sources(animelogon_tests PRIVATE rig_tests.cpp)
