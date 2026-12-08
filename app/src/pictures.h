@@ -50,10 +50,6 @@ struct Glass {
     size_t screen = 0;
     std::wstring filter;
     float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
-    // The lowest of the theme's layers over its component (theme.h Theme::layers), which covers the glass
-    // too, as do those over that one; -1 when none does. A picture of the components alone has what the
-    // layers cover cut out of it, but the glass is the page's to draw.
-    int under = -1;
 };
 
 // What the lock-screen preview shows its components besides the clock, as this person's own lock
@@ -139,6 +135,19 @@ public:
     // proportions, which are the wallpaper's: white, as opaque as the layer covers, premultiplied.
     bool LayerShape(const std::wstring &shape, UINT height, animelogon::Picture *out);
 
+    // What a page that draws a component itself -- one that moves, is dragged, comes in or takes input, and
+    // any component's glass -- covers it with. For each of `theme`'s components that is shown with a layer
+    // over it, the lowest such layer (its index in Theme::layers), which covers it with all those over that
+    // one. Empty when no layer covers anything.
+    std::map<std::wstring, size_t> Covered(const animelogon::theme::Theme &theme);
+    // What Cover gives for the theme depends on besides the size: the shapes and how the wallpaper lies.
+    static std::wstring CoverKey(const animelogon::theme::Theme &theme);
+    // What layer `lowest` and those over it leave to be seen of what is drawn under them, on a picture
+    // `width` x `height` of the wall `screens`: white, transparent where they cover all of it,
+    // premultiplied. As the mask of a component drawn alone it does what layers::CutOut does with each.
+    bool Cover(const animelogon::theme::Theme &theme, size_t lowest, UINT width, UINT height, const std::vector<Screen> &screens,
+               animelogon::Picture *out);
+
     // The themes whose still with their values the lock screen has drawn since a picture of them
     // was drawn from still.bmp in its place: their pictures are worth fetching again. One that does
     // not come within two minutes is no longer looked for.
@@ -171,6 +180,9 @@ private:
 
     // A layer's shape by its library id, read once; null when it cannot be.
     const animelogon::files::Shape *ReadLayer(const std::wstring &shape);
+    // The picture `theme`'s layers were cut out of, as the wallpaper is drawn from it here; null when it has
+    // none, or the wallpaper takes none.
+    const animelogon::Picture *CutFrom(const animelogon::theme::Theme &theme, const std::wstring &themeId);
 
     const Library &library_;
     std::map<std::wstring, animelogon::files::Shape> shapes_;  // by library id; no pixels for one unreadable

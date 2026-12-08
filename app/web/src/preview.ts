@@ -2,6 +2,7 @@
 // way to it. Edits made while a picture is being drawn wait, and only the newest of them is sent;
 // a drag or a slider sends "live" edits that redraw without saving, and its end commits them.
 import { calm } from './motion';
+import { holdCover, type Covers } from './covers';
 import { fetchPicture, ORIGIN, send } from './native';
 import { getState } from './store';
 import type { Bound, Glass, ScreenRect } from './types';
@@ -26,6 +27,7 @@ export const pv = {
   screens: [] as ScreenRect[],
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
   moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
+  covers: {} as Covers,     // what covers the components the page draws itself that have a layer over them (covers.tsx)
   asked: '',        // the size last asked for
   waiting: false,
   pending: null as Pending | null,
@@ -84,18 +86,18 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, moving: [], url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, moving: [], covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[] }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; covers?: Covers }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own; in this picture's pixels.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
   if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, moving: m.moving || [], waiting: false });
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, moving: m.moving || [], covers: m.covers || {}, waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
   if (pv.pending) pump();
@@ -195,7 +197,8 @@ export const clearValues = (inst: string, keys: string[]) => edit('clear', { ins
 // Pictures at the preview's size: the theme without the component, and the component alone over
 // nothing. While dragging, the page moves the second over the first; the native side draws the exact
 // result once the drag ends. Where components are drawn over it, the first has only those under it,
-// and a third has those over it, alone, which the page lays over the one it moves.
+// and a third has those over it, alone, which the page lays over the one it moves. Where a layer of the
+// theme is over it, what covers it (covers.tsx) is ready with them.
 //
 // Each takes the native side a few drawings of the whole theme, so they are fetched ahead: for the
 // selected component and the one the pointer is over, once no edit is on its way (the picture it
@@ -209,6 +212,8 @@ export interface Lift {
   only: string;
   above: string;  // empty where no component is drawn over it
   images: HTMLImageElement[];  // the three decoded, held so that the stage shows them at once (decoded)
+  cover?: string;  // where what covers it is served, held as well; none where no layer is over it
+  uncover: () => void;
 }
 // Ready lifts, for the picture they were fetched with.
 const lifts: Lift[] = [];
@@ -265,18 +270,21 @@ export function requestLift(inst: string, then?: (l: Lift | null) => void) {
   const at = list.findIndex(i => i.id === inst);
   const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
   const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];
+  const cover = pv.covers[inst], covering = cover ? holdCover(cover) : null;
   Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(async ([base, only, above]) => {
     const made = !!base && !!only && (!covered || !!above) && gen === generation;
     // Decoded before anything takes it up: the first frame of a drag hides the picture and shows these.
     const images = made ? await Promise.all([base!, only!, ...(above ? [above] : [])].map(decoded)) : [];
+    await covering?.ready;
     const waiting = coming.get(key) ?? [];
     coming.delete(key);
     if (!made || gen !== generation) {
       for (const url of [base, only, above]) if (url) URL.revokeObjectURL(url);
+      covering?.letGo();
       waiting.forEach(f => f(null));
       return;
     }
-    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '', images };
+    const l: Lift = { inst, rev, base: base!, only: only!, above: above ?? '', images, cover, uncover: () => covering?.letGo() };
     if (rev === pv.rev) {
       const old = lifts.findIndex(o => o.inst === inst);
       if (old >= 0) letGo(lifts.splice(old, 1)[0]);
@@ -314,6 +322,7 @@ function release(l: Lift) {
   URL.revokeObjectURL(l.base);
   URL.revokeObjectURL(l.only);
   if (l.above) URL.revokeObjectURL(l.above);
+  l.uncover();
 }
 function dropLift() {
   ++generation;

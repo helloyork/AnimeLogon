@@ -435,11 +435,21 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"filter", g.filter).EndObject();
 }
 
-// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON.
-std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height) {
+// What covers the components the page draws itself, by instance (Host::Covers); nothing when nothing does.
+void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &covers) {
+    if (covers.empty()) return;
+    w.Key(L"covers").BeginObject();
+    for (const auto &[instance, address] : covers) w.Member(instance, address);
+    w.EndObject();
+}
+
+// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON,
+// and what covers the glass that is under a layer.
+std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height, const std::map<std::wstring, std::wstring> &covers = {}) {
     if (glasses.empty()) return L"";
     json::Writer w;
     w.BeginObject().Member(L"width", (int)width).Member(L"height", (int)height);
+    WriteCovers(w, covers);
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses) WriteGlass(w, g);
     w.EndArray().EndObject();
@@ -1307,6 +1317,8 @@ void Host::SendPreview(int seq) {
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses_) WriteGlass(w, g);
     w.EndArray();
+    // What covers the components it draws itself, the glass included (Covers).
+    WriteCovers(w, previewCovers_);
     // Several only when spanning: the displays, in the picture's pixels.
     w.Key(L"screens").BeginArray();
     for (const Screen &s : screens_) {
@@ -1388,6 +1400,7 @@ constexpr UINT kLiveWidth = 1280;
 void Host::RenderPreview(bool live) {
     bounds_.clear();
     glasses_.clear();
+    previewCovers_.clear();
     previewBytes_.clear();
     screens_.clear();
     previewLayer_ = false;
@@ -1415,7 +1428,18 @@ void Host::RenderPreview(bool live) {
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
                         &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
+    // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
+    if (library_.settings().components) previewCovers_ = Covers(library_.open(), t, previewW_, previewH_, true);
     ++previewRev_;
+}
+
+std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
+    std::map<std::wstring, std::wstring> covers;
+    if (t.layers.empty()) return covers;
+    const std::wstring size = Format(L".png?w=%u&h=%u%s&k=", width, height, wall ? L"&wall=1" : L"") + Pictures::CoverKey(t);
+    for (const auto &[instance, lowest] : pictures_.Covered(t))
+        covers[instance] = L"cover/" + themeId + L"/" + std::to_wstring(lowest) + size;
+    return covers;
 }
 
 void Host::Edited(bool ok, bool live, int seq) {
@@ -2192,6 +2216,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
+            // The component itself whole: the page covers it where it moves to (cover/, below).
+            if (what == L"only") t.layers.clear();
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
@@ -2266,8 +2292,20 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             std::vector<Glass> glasses;
             if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
                 body = Png(p);
-                glassHeader = GlassHeader(glasses, w, h);
+                glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }
+        }
+        type = L"image/png";
+    } else if (path.rfind(L"cover/", 0) == 0 && EndsWith(path, L".png")) {
+        // What the layers over a component leave to be seen of it, for the page to cover a component it
+        // draws itself: cover/<theme>/<the lowest layer>.png?w=&h=, as Covers names it (`wall`: the
+        // displays the theme spans lie on it as on the stage; `k` is for the page alone).
+        const size_t slash = path.find(L'/', 6);
+        const std::wstring id = slash == std::wstring::npos ? L"" : path.substr(6, slash - 6);
+        if (library_.Entry(id)) {
+            const UINT w = ParamSize(query, L"w", 960, 3840), h = ParamSize(query, L"h", 540, 3840);
+            const std::vector<Screen> wall = Param(query, L"wall") == L"1" ? Wall(w, h) : std::vector<Screen>();
+            if (pictures_.Cover(library_.Edited(id), (size_t)_wtoi(path.c_str() + slash + 1), w, h, wall, &p)) body = Png(p);
         }
         type = L"image/png";
     } else if (path.rfind(L"shape/", 0) == 0 && EndsWith(path, L".png")) {
@@ -2374,9 +2412,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const theme::Theme t = library_.Edited(id);
             // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
             const RegionalFormat format = UserFormat();
+            // What covers each, as large as its pictures (below).
+            const UINT width = ParamSize(query, L"w", 960, 3840);
+            UINT height = ParamSize(query, L"h", 0, 3840);
+            const bool shaped = height == 0;
+            if (shaped) Shape(id, width, &height);
+            const std::map<std::wstring, std::wstring> covers = Covers(id, t, width, height, shaped);
             for (const theme::Instance &i : t.components) {
                 skin::Skin skin;
                 if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
+                const auto cover = covers.find(i.id);
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
@@ -2405,7 +2450,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
                     w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
-                    w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
+                    w.Member(L"instance", i.id).Member(L"takes", takes);
+                    if (cover != covers.end()) w.Member(L"cover", cover->second);
+                    w.EndObject();
                 }
             }
         }
@@ -2483,18 +2530,26 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
         // The panels of a theme the page draws from frames over a picture that leaves them out
         // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
-        // None on a wall of displays, nor where components are not shown.
+        // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
+        // have a layer over them (Covers).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
         json::Writer w;
+        std::map<std::wstring, std::wstring> covers;
         w.BeginObject().Key(L"panels").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const UINT width = ParamSize(query, L"w", 384, 3840);
             UINT height = 0;
             Shape(id, width, &height);
-            if (Wall(width, height).empty())
-                for (const std::wstring &part : live_.Panels(library_.Edited(id))) w.String(part);
+            if (Wall(width, height).empty()) {
+                const theme::Theme t = library_.Edited(id);
+                const std::vector<std::wstring> panels = live_.Panels(t);
+                for (const std::wstring &part : panels) w.String(part);
+                if (!panels.empty()) covers = Covers(id, t, width, height, false);
+            }
         }
-        w.EndArray().EndObject();
+        w.EndArray();
+        WriteCovers(w, covers);
+        w.EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";

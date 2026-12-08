@@ -53,6 +53,7 @@ import {
 } from '../preview';
 import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
+import { Covered } from '../covers';
 import { GlassLayer } from '../glass';
 import { mocks, SignIn } from '../lock/LockPreview';
 import { DRAG_TYPE } from './AddPanel';
@@ -286,7 +287,8 @@ function lifting(inst: string, can: boolean, gesture: number, redo: () => void, 
 
 // The first time the GPU draws a component lifted (a drag's first frames), it makes the shaders for
 // that, which holds those frames up by tens of milliseconds. So each way a component is lifted -- with
-// components drawn over it or not, as one of several panels or not, with glass or not -- is drawn so
+// components drawn over it or not, as one of several panels or not, with glass or not, covered by a layer
+// or not -- is drawn so
 // once beforehand, while nothing is dragged, with the first lift of that way to come: shown lifted as
 // a drag shows it, for a couple of frames each moved, scaled and turned by a fraction of a pixel,
 // which looks as it was. Once while the page is open: the GPU keeps the shaders.
@@ -484,7 +486,7 @@ export function Canvas() {
     for (const [inst, pk] of sought) {
       const l = inst && inst !== 'wallpaper' ? liftFor(inst) : null;
       if (!l || !inst) continue;
-      const way = [l.above ? 'under' : '', multiPanel(inst) ? 'panels' : '', pv.shownGlass.glass.some(x => x.instance === inst) ? 'glass' : ''].join('|');
+      const way = [l.above ? 'under' : '', multiPanel(inst) ? 'panels' : '', pv.shownGlass.glass.some(x => x.instance === inst) ? 'glass' : '', l.cover ? 'covered' : ''].join('|');
       if (warmed.has(way)) continue;
       const g = geometry(inst, pk, k, stage, s.screen, step);
       if (!g || !canLift(inst, pk, g)) continue;
@@ -968,7 +970,7 @@ export function Canvas() {
   // glass moved by the drag as well would stand off by as much again for a frame.
   const startGlass = useRef(pv.shownGlass);
   if (!moving) startGlass.current = pv.shownGlass;
-  let sprite: CSSProperties | null = null, rest: CSSProperties | null = null, cut: CSSProperties | null = null;
+  let sprite: CSSProperties | null = null, rest: CSSProperties | null = null, cut: CSSProperties | null = null, back: CSSProperties | undefined;
   if (lifted && moving) {
     // Cut at the edges of the panel's own display: on a wall, what goes past them is not drawn on
     // the next one.
@@ -983,6 +985,13 @@ export function Canvas() {
       transformOrigin: `${origin.x}px ${origin.y}px`,
       ...(multi ? { clipPath: `inset(${r.top - m}px ${W - r.left - r.width - m}px ${H - r.top - r.height - m}px ${r.left - m}px)` } : {}),
     };
+    // The same the other way, in the pixels of the picture the glass is of, for what covers the glass to
+    // stay where it is.
+    if (lifted.cover && startGlass.current.width) {
+      const q = startGlass.current.width / W, t = new DOMMatrix(transform);
+      const way = new DOMMatrix().scale(q).translate(origin.x, origin.y).multiply(t).translate(-origin.x, -origin.y).scale(1 / q).inverse();
+      back = { transform: `matrix(${way.a}, ${way.b}, ${way.c}, ${way.d}, ${way.e}, ${way.f})`, transformOrigin: '0 0' };
+    }
     if (multi) {
       const l = r.left - m, tp = r.top - m, rr = r.left + r.width + m, b = r.top + r.height + m;
       rest = { clipPath: `path(evenodd, "M0 0 H${W} V${H} H0 Z M${l} ${tp} H${rr} V${b} H${l} Z")` };
@@ -1062,7 +1071,7 @@ export function Canvas() {
                   carries its own with it, below. */}
               {lockShown && pv.url && pv.shownLayer && (
                 <GlassLayer glass={pv.shownGlass.glass.filter(g => !lifted || g.instance !== moving?.inst)}
-                  width={pv.shownGlass.width} height={pv.shownGlass.height} />
+                  width={pv.shownGlass.width} height={pv.shownGlass.height} covers={pv.covers} />
               )}
               {lockShown && pv.url && <Picture url={pv.url} hidden={!!lifted} />}
               {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
@@ -1078,20 +1087,23 @@ export function Canvas() {
                 // frame of where it went, in the frame the lift goes.
                 <div className="live-panels" aria-hidden="true">
                   {pv.moving.map(p => (
-                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')} />
+                    <MovingFrames key={p} theme={t.id} part={p} query={liveSize} hidden={!!lifted && !!moving && p.startsWith(moving.inst + '.')}
+                      cover={pv.covers[p.slice(0, p.lastIndexOf('.'))]} />
                   ))}
                 </div>
               )}
-              {rest && lifted && <img className="sprite" src={lifted.only} style={rest} alt="" draggable={false} />}
+              {/* The lifted component, under the layers over it, which stay where they are (covers.tsx). */}
+              {rest && lifted && <Covered by={lifted.cover}><img className="sprite" src={lifted.only} style={rest} alt="" draggable={false} /></Covered>}
               {/* The lifted component's glass, moved with it: drawn alone over nothing, its picture
                   has nothing under its glass. Not cut at its display's edges as the picture is: a
                   clip-path round it would leave the glass nothing to see. */}
               {sprite && moving && (
                 <GlassLayer glass={startGlass.current.glass.filter(g => g.instance === moving.inst)}
                   width={startGlass.current.width} height={startGlass.current.height}
-                  style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }} />
+                  style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }}
+                  covers={lifted?.cover ? { [moving.inst]: lifted.cover } : undefined} back={back} />
               )}
-              {sprite && lifted && <div className="cut" style={cut ?? undefined}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div>}
+              {sprite && lifted && <Covered by={lifted.cover}><div className="cut" style={cut ?? undefined}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div></Covered>}
               {/* The components drawn over the one moving, which stay over it. */}
               {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}
               {/* A plugin's characters, over the components, when its high character drawing is on

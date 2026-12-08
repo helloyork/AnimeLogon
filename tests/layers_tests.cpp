@@ -933,7 +933,6 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             app::Pictures pictures(library);
             const theme::Theme shown = library.Edited(s.theme);
             Picture whole, under, over;
-            std::vector<app::Glass> glasses;
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::WallpaperOnly, &under, nullptr, nullptr, L"", nullptr, s.theme));
             // The layers show in it: without them it is another picture.
@@ -949,7 +948,7 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             CHECK(apart <= (blur > 0.0f ? 3 : 2));
 
             // The components alone, which the page lays over the wallpaper it plays: what the layers cover is
-            // cut out. Glass is the page's to draw there, and says which layer is over it.
+            // cut out.
             theme::Theme flat = shown;
             flat.components[1] = Ring(L"middle", L"right");
             CHECK(pictures.Theme(flat, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
@@ -957,8 +956,31 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             for (size_t i = 0; i < over.bgra.size(); ++i)
                 if (i % 4 != 3) under.bgra[i] = (uint8_t)std::min(255, over.bgra[i] + (under.bgra[i] * (255 - over.bgra[i | 3]) + 127) / 255);
             CHECK(Apart(under, whole) <= 2);
-            CHECK(pictures.Theme(shown, 960, 540, app::Draw::ComponentsOnly, &over, nullptr, nullptr, L"", nullptr, s.theme, nullptr, &glasses));
-            CHECK(std::any_of(glasses.begin(), glasses.end(), [](const app::Glass &g) { return g.instance == L"middle" && g.under == 1; }));
+            // A component the page draws itself, whole and alone, and covers with what it is given for it: the
+            // same as with the layers cut out of it here. The lowest has both layers over it, the highest none.
+            CHECK(pictures.Covered(flat) == (std::map<std::wstring, size_t>{{L"low", 0}, {L"middle", 1}}));
+            for (const auto &[instance, lowest] : pictures.Covered(flat)) {
+                theme::Theme alone = flat;
+                for (theme::Instance &i : alone.components) i.visible = i.id == instance;
+                Picture cut, cover;
+                CHECK(pictures.Theme(alone, 960, 540, app::Draw::ComponentsOnly, &cut) && pictures.Cover(flat, lowest, 960, 540, {}, &cover));
+                alone.layers.clear();
+                CHECK(pictures.Theme(alone, 960, 540, app::Draw::ComponentsOnly, &over) && Apart(over, cut) > 40);
+                for (size_t i = 0; i < over.bgra.size(); ++i) over.bgra[i] = (uint8_t)((over.bgra[i] * cover.bgra[i | 3] + 127) / 255);
+                CHECK(Apart(over, cut) <= 1);
+            }
+            // Another place or look of the wallpaper is another cover; another order, or a component changed, is not.
+            theme::Theme other = flat;
+            std::swap(other.components[0], other.components[2]);
+            CHECK(app::Pictures::CoverKey(other) == app::Pictures::CoverKey(flat));
+            other.focus.x = 0.25f;
+            CHECK(app::Pictures::CoverKey(other) != app::Pictures::CoverKey(flat));
+            // None for a hidden component, nor once the layers' wallpaper is gone.
+            other = flat;
+            other.components[0].visible = false;
+            CHECK(pictures.Covered(other).size() == 1);
+            other.wallpaper = L"default";
+            CHECK(pictures.Covered(other).empty());
 
             // Swapped by the person's order: nothing changes.
             s.themeOverrides[s.theme].order = Ids{L"low", L"girl", L"middle", L"hills", L"high"};

@@ -575,12 +575,13 @@ export interface Glass {
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[]; covers?: Record<string, string> }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number; cancellable?: boolean }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
+  | MovedMessage
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
   | { type: 'edit'; theme: string }

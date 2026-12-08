@@ -126,6 +126,11 @@ private:
     // --- the open theme
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
+    // Where the page gets what covers each component of theme `t` that has a layer over it (pictures.h
+    // Cover), for a picture `width` x `height` that is the wall of displays when the theme spans them
+    // (`wall`): by instance, the same address for as long as it is the same picture. Empty without layers.
+    std::map<std::wstring, std::wstring> Covers(const std::wstring &themeId, const animelogon::theme::Theme &t, UINT width, UINT height,
+                                                bool wall);
     bool Save();
     // Once settings.ini is written or read again, and with `displays` once the displays changed: with
     // another `render_gpu`, or the main display connected to another card, the previews let go of the card
@@ -571,6 +576,7 @@ private:
     bool namedKnown_ = false;
     PictureBin bin_;
     std::vector<Bound> bounds_;
+    std::map<std::wstring, std::wstring> previewCovers_;  // what covers the preview's components (Covers)
     std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;

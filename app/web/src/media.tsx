@@ -2,6 +2,7 @@
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { CENTRE, objectPosition } from './focus';
+import { Covered } from './covers';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
 import { ORIGIN, send, videoUrl } from './native';
@@ -187,9 +188,10 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
-// is shown again.
-export function MovingFrames({ theme, part, query, first, glass = true, hidden = false }: {
-  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
+// is shown again. `cover`: where what covers it is served, when a layer of the theme is over it
+// (covers.tsx), which covers its glass too.
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, cover }: {
+  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean; cover?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
@@ -282,8 +284,13 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
   }, [theme, part, query]);
   return (
     <>
-      {glass && shownGlass && <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined} />}
-      <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      {glass && shownGlass && (
+        <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined}
+          covers={cover ? { [part.slice(0, part.lastIndexOf('.'))]: cover } : undefined} />
+      )}
+      <Covered by={cover}>
+        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      </Covered>
     </>
   );
 }
