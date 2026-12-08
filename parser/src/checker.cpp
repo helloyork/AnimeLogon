@@ -735,8 +735,8 @@ void CheckReadComponent(const Files &files, const std::shared_ptr<alc::Component
         if (g.preset == alc::Preset::None) continue;
         const std::wstring tag =
             L"<" + std::wstring(alc::PresetName(g.preset)) + (g.id != alc::PresetName(g.preset) ? L" id=\"" + g.id + L"\"" : L"") + L"/>";
-        if (!g.properties && g.preset != alc::Preset::Animation)
-            r->Note(L"component.alc", tag + L" is outside <properties>: ready-made groups but <animation/> go in <properties> by "
+        if (!g.properties && g.preset != alc::Preset::Animation && g.preset != alc::Preset::Blend)
+            r->Note(L"component.alc", tag + L" is outside <properties>: ready-made groups but <animation/> and <blend/> go in <properties> by "
                                             L"convention, so that they show under Properties as every component's do");
         if (!extended.count(g.id))
             r->Warning(L"component.alc", tag + L" is named by no element's extend: AnimeLogon draws nothing with it, and only the "

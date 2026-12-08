@@ -316,7 +316,7 @@ void AddTop(std::vector<ElementWord> *out) {
                     kMeta + L"<div class=\"a\">x</div>\n<style@>\n.a { color: #FFFFFF; }\n</style>\n"});
     // A <div> at the top of the markup is a panel: what the person drags and resizes.
     const std::wstring groups =
-        L"<settings>\n<animation/>\n<shadow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n<textstyle id=\"title\" label=\"Title\"/>\n</settings>\n";
+        L"<settings>\n<animation/>\n<shadow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n<blend/>\n<textstyle id=\"title\" label=\"Title\"/>\n</settings>\n";
     std::vector<AttributeWord> panel = {
         Choose(L"anchor", L"Where on the screen the panel is placed.",
                {L"top", L"top-left", L"top-right", L"left", L"center", L"right", L"bottom-left", L"bottom", L"bottom-right"}),
@@ -333,7 +333,7 @@ void AddTop(std::vector<ElementWord> *out) {
         In(W(L"height", L"With resize=\"free\", the height of the box the person resizes, in em.", L"3"), kMeta + L"<div resize=\"free\"@>x</div>\n"),
         W(L"label", L"The panel's name in the theme editor, 1 to 40 characters.", L"Clock"),
         In(Several(L"extend", L"Ready-made groups of <settings> the panel is drawn with, by their ids, apart by spaces.",
-                   {L"animation", L"shadow", L"reflection", L"backdrop", L"texteffects", L"title"}),
+                   {L"animation", L"shadow", L"reflection", L"backdrop", L"texteffects", L"blend", L"title"}),
            kMeta + groups + L"<div@>x</div>\n")};
     out->push_back({L"", L"div", L"A panel: what the person drags and resizes in the theme editor.", Join({panel, Common(), Pointer()}),
                     kMeta + kInterfaceScript + L"<div@>x</div>\n"});
@@ -410,6 +410,7 @@ void AddSettings(std::vector<ElementWord> *out) {
                   {L"shadow", L"A shadow of all a panel that names it draws."},
                   {L"reflection", L"A panel that names it, mirrored beyond one edge."},
                   {L"backdrop", L"A glow behind an element that names it in extend, or a plate round it: acrylic, glass, a color, a gradient or a picture, with an edge and a shadow."},
+                  {L"blend", L"How a panel that names it in extend blends with the wallpaper and what else is under it."},
                   {L"texteffects", L"An outline, a glow and a gradient for the words of an element that names it in extend."},
                   {L"textstyle", L"How one text looks: its font, weight, size, color and the rest, for the elements that name it in extend."}};
     for (const auto &r : kReady) {
@@ -867,6 +868,7 @@ const std::vector<FunctionWord> &MarkupFunctions() {
         {L"days", L"days(date)", L"Days from today to a date written YYYY-MM-DD: 0 on the day, negative once past, nil for what is not a date."},
         {L"t", L"t(key, args)", L"The component's words for key in the lock screen's language, args filling in {placeholders}."},
         {L"Time.at", L"Time.at(zone)", L"The time in a time zone now."},
+        {L"Time.format", L"Time.format(pattern, language, zone)", L"The date and time written by a pattern such as \"MM.dd\" or \"d MMMM\". What is left out or nil follows the clock settings."},
     };
     return words;
 }

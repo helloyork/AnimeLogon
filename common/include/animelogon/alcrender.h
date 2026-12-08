@@ -232,7 +232,7 @@ public:
         skin::Evaluated attributes;
         // A text style whose own switch is off (Group::shows): what extends it is not there at all.
         bool hidden = false;
-        std::vector<css::Declaration> css;  // text style, text effects: below the sheet's rules
+        std::vector<css::Declaration> css;  // text style, text effects, blend: below the sheet's rules
         bool cutsShort = false;             // a text style with a width its words are cut short at
         std::shared_ptr<const css::Gradient> letters;  // text effects: the gradient of the words; null for none
         bool across = false;                           // one for all of them

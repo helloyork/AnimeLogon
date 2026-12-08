@@ -369,7 +369,7 @@ export type ThemePage = 'lock' | 'sign-in';
 export interface Group {
   id: string;
   label: string;
-  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects' | 'textstyle';
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects' | 'textstyle' | 'blend';
   properties: boolean;
   toggle: string;
   modified: boolean;

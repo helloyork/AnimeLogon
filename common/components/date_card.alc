@@ -23,6 +23,7 @@
     <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <toggle id="band" label="月份" detail="卡片样式中显示为顶部色带。" default="true"/>
@@ -83,7 +84,7 @@
 <div anchor="top-left"
      size="5"
      margin="4.5"
-     extend="animation texteffects shadow halo reflection" extend:backdrop={not card}
+     extend="animation texteffects shadow halo reflection blend" extend:backdrop={not card}
      class="panel"
      style="opacity: {Settings.opacity}; text-align: {align}">
   <!-- The page: as a card, its own colour with the month on a band; as words alone, no page at all. -->

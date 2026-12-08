@@ -16,6 +16,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
 #include "animelogon/secure.h"
+#include "animelogon/timeformat.h"
 #include "animelogon/zones.h"
 
 namespace animelogon::alc {
@@ -441,6 +442,17 @@ public:
         zoned_.emplace(zone.string(), v);
         return v;
     }
+    // Time.format(pattern, language, zone): without a pattern the date as the clock settings write it, without
+    // a language in the clock's, without a zone here. Nil for a zone Windows does not know, and where the clock
+    // settings show no date.
+    Value TimeFormat(const Value &pattern, const Value &language, const Value &zone) const override {
+        auto given = [](const Value &v) { return v.type() == Value::Type::String ? v.string() : std::wstring(); };
+        SYSTEMTIME t = moment_.local;
+        if (!zone.nil() && (zone.type() != Value::Type::String || !zones::TimeIn(zone.string(), instant_, &t, nullptr))) return {};
+        const std::wstring tongue = given(language).substr(0, LOCALE_NAME_MAX_LENGTH - 1), words = given(pattern);
+        if (!words.empty()) return Words(timeformat::Format(words, tongue.empty() ? moment_.format.locale : tongue, t));
+        return Words(FillText(L"{date}", FormatFor(moment_.format, StandardLocale(tongue)), moment_.style, t));
+    }
     // Whether `t` is a table Time.at gave in this evaluation.
     bool Zoned(const expr::Table *t) const {
         for (const auto &[name, v] : zoned_)
@@ -455,6 +467,17 @@ public:
     }
 
 private:
+    // The locale whose standard formats a language's dates take: the clock's own for the four AnimeLogon speaks.
+    static std::wstring StandardLocale(const std::wstring &language) {
+        std::wstring tag = language;
+        for (wchar_t &c : tag) c = (wchar_t)towlower(c);
+        if (tag == L"en") return L"en-US";
+        if (tag == L"ja") return L"ja-JP";
+        if (tag == L"zh" || tag == L"zh-hans") return L"zh-CN";
+        if (tag == L"zh-hant") return L"zh-TW";
+        return language;
+    }
+
     // The zones one evaluation may ask the time in; past them Time.at gives nil.
     static constexpr size_t kMaxZones = 64;
 
@@ -567,6 +590,9 @@ public:
         return parent_ ? parent_->Translate(key, args) : expr::Scope::Translate(key, args);
     }
     Value TimeAt(const Value &zone) const override { return parent_ ? parent_->TimeAt(zone) : expr::Scope::TimeAt(zone); }
+    Value TimeFormat(const Value &pattern, const Value &language, const Value &zone) const override {
+        return parent_ ? parent_->TimeFormat(pattern, language, zone) : expr::Scope::TimeFormat(pattern, language, zone);
+    }
 
 private:
     const expr::Scope *parent_;
@@ -1667,7 +1693,7 @@ Reads ReadsOf(const Component &c) {
     };
     for (const expr::Expression &e : c.expressions)
         for (const std::wstring &path : e.paths()) {
-            if (path == L"Time" || starts(path, L"Time.second")) r.seconds = true;
+            if (path == L"Time" || starts(path, L"Time.second") || starts(path, L"Time.format")) r.seconds = true;
             if (starts(path, L"Battery") || starts(path, L"Power")) r.battery = true;
             if (starts(path, L"Media")) {
                 r.media = true;
@@ -1850,6 +1876,9 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
         } else if (g.preset == Preset::TextEffects) {
             made.css = TextEffectsCss(made.attributes);
             made.letters = TextEffectsGradient(made.attributes, &made.across);
+        } else if (g.preset == Preset::Blend) {
+            for (const auto &[name, value] : made.attributes)
+                if (name == L"mode" && value != L"normal") made.css.push_back({L"mix-blend-mode", value, 0, false});
         } else if (g.preset == Preset::Backdrop && on) {
             made.backdrop = std::make_shared<const BackdropBoxes>(MakeBackdrop(made.attributes, g.filled));
         }

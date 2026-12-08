@@ -427,6 +427,51 @@ TEST(AlcGroupsABackdropShowsThePictureChosen) {
     CHECK(d.Count(isBlue) == 0 && std::abs(d.Count(isGreen) - 144 * 72) < 1400);
 }
 
+// --- blending -------------------------------------------------------------------------------------
+
+TEST(AlcGroupsAPanelBlendsWithWhatIsUnderIt) {
+    const auto c = Compile(L"<settings><blend/><reflection gap=\"0\" opacity=\"1\" length=\"1\"/></settings>"
+                           L"<div anchor=\"center\" size=\"10\" extend=\"blend reflection\" class=\"own\" style=\"width: 2rem; height: 1rem; background: #FFFFFF\"></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(Fallback(*c, L"blend.mode") == L"normal" && Render(c).panels[0].blend == skin::Blend::Normal);
+    CHECK(Render(c, {{L"blend.mode", L"soft-light"}}).panels[0].blend == skin::Blend::SoftLight);
+    // White over black: shown by a screen, nothing by a multiply, and its reflection goes the same way.
+    auto white = [](int r, int g, int b) { return r > 200 && g > 200 && b > 200; };
+    auto any = [](int r, int g, int b) { return r + g + b > 30; };
+    Drawn d;
+    CHECK(d.Of(c, {{L"blend.mode", L"screen"}, {L"reflection.edge", L"bottom"}}) && std::abs(d.Count(white) - 72 * 36) < 900 && d.Count(any) > 72 * 45);
+    CHECK(d.Of(c, {{L"blend.mode", L"multiply"}, {L"reflection.edge", L"bottom"}}) && d.Count(any) == 0);
+    CHECK(d.Of(c, {{L"reflection.edge", L"bottom"}}) && d.Count(any) > 72 * 45);
+    // The component's own rule wins; only a panel blends with the wallpaper.
+    const auto own = Compile(L"<settings><blend mode=\"multiply\"/></settings><div extend=\"blend\" class=\"own\">a</div><style>.own { mix-blend-mode: screen; }</style>");
+    CHECK(own && Render(own).panels[0].blend == skin::Blend::Screen);
+    CHECK(Fails(L"<settings><blend/></settings><div><p extend=\"blend\">a</p></div>", L"is a panel's"));
+    CHECK(SettingsFail(L"<blend mode=\"dissolve\"/>", L"is not a value for mode"));
+}
+
+// --- Time.format ----------------------------------------------------------------------------------
+
+TEST(AlcTimeFormatFollowsTheClockWhereNothingIsSaid) {
+    const auto c = Compile(L"<div><p>{Time.format()}</p><p>{Time.date}</p><p>{Time.format('MM.dd')}</p><p>{Time.format('EEEE', 'zh-Hans')}</p><p>{Time.format(nil, 'ja')}</p>"
+                           L"<p>{Time.format('EEE HH:mm', nil, 'Nowhere') or 'no zone'}</p><p>{Time.format('', '') == Time.date}</p></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::wstring words = boxes::Words(Render(c));
+    std::printf("  %s\n", ToUtf8(words).c_str());
+    const size_t bar = words.find(L'|');
+    CHECK(bar != std::wstring::npos && words.compare(bar + 1, bar, words, 0, bar) == 0);
+    CHECK(words.find(L"|12.07|星期一|") != std::wstring::npos && words.find(L"|12月7日") != std::wstring::npos && words.find(L"|no zone|true") != std::wstring::npos);
+    // It is read again with the seconds only where it writes them.
+    alc::Reads read;
+    alc::Instance(c, {}).Render(At(), &read);
+    CHECK(!read.seconds);
+    const auto seconds = Compile(L"<div>{Time.format('ss')}</div>");
+    CHECK(seconds != nullptr);
+    if (seconds) alc::Instance(seconds, {}).Render(At(), &read);
+    CHECK(read.seconds);
+}
+
 // --- the words' gradient --------------------------------------------------------------------------
 
 TEST(AlcGroupsTheWordsTakeAGradient) {

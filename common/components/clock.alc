@@ -16,6 +16,7 @@
     <number id="shade_strength" label="浓度" default="0.22" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="layout" label="排版">
     <choice id="align" label="文字对齐" detail="多行文字的对齐方式。" default="auto">
@@ -62,7 +63,7 @@
 </settings>
 
 <div anchor="top" size="10" margin="7" class:stack={Settings.layout.date_position == "above"}
-     extend="backdrop animation texteffects shadow reflection"
+     extend="backdrop animation texteffects shadow reflection blend"
      style:text-align={Settings.layout.align ~= "auto" and Settings.layout.align or nil} style="opacity: {Settings.opacity}">
   <div class="row">
     <!-- Fading, the characters one by one, counted from the last so that the minutes keep their places when

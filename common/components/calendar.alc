@@ -26,6 +26,7 @@
     <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <toggle id="title" label="标题" detail="显示年份和月份。" default="true"/>
@@ -122,7 +123,7 @@
 <div anchor="left"
      size="2.2"
      margin="4.5"
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      style:text-align={align}
      style="opacity: {Settings.opacity}; --column: {Settings.date.column}rem; --row: {Settings.date.row}rem; --dot: {Settings.today.size}rem; --other: {Settings.date.other}; --weekend: {Settings.weekend.color}">
   {#if Settings.content.title}

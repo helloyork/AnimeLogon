@@ -25,6 +25,7 @@
   <number id="line" label="线宽" detail="相对于组件大小。" default="0.05" min="0.01" max="0.5" step="0.005" unit="em"/>
   <number id="length" label="角标长度" detail="角标每条边的长度，相对于组件大小；不超过取景框短边的 45%。" default="1.6" min="0.2" max="10" step="0.05" unit="em"/>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <text id="label" label="标签" detail="显示在左上角内侧的一行文字，如「REC」；留空时不显示。" default="" max="32"/>
@@ -68,7 +69,7 @@
      resize="free"
      width="38"
      height="20"
-     extend="animation shadow"
+     extend="animation shadow blend"
      class="frame"
      style="opacity: {Settings.opacity}; --ink: {Settings.color}; --w: max(1px, {Settings.line}rem); --lines: {Settings.lines.opacity}; --tick: {Settings.lines.tick}rem; --step: {Settings.lines.spacing}rem">
   <!-- The corner's arms: as long as the setting says, but never past 45% of the box's shorter side.

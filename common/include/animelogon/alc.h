@@ -100,9 +100,9 @@ struct Setting {
 };
 
 // A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/>, <backdrop/>,
-// <texteffects/> or <textstyle/>. None for a <group> the author writes, whose settings mean what the
+// <texteffects/>, <textstyle/> or <blend/> (how a panel is laid over what is under it). None for a <group> the author writes, whose settings mean what the
 // author makes of them.
-enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle };
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle, Blend };
 
 struct Group {
     std::wstring id;

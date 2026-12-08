@@ -189,8 +189,8 @@ struct PresetField {
     // one shown on its own.
     std::wstring parent, option;
 };
-// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects or
-// textstyle -- in the order offered, one shown under another after it; empty for any other word.
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects, textstyle
+// or blend -- in the order offered, one shown under another after it; empty for any other word.
 std::vector<PresetField> PresetFields(const std::wstring &preset);
 
 // --- a component's reflection ------------------------------------------------------------

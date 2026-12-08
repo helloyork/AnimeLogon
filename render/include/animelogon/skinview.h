@@ -627,11 +627,13 @@ private:
     // drawn afresh there would: put down where it was made, or moved by whole steps of the grid
     // (KeptArea) with nothing of it cut off and all of it on the target.
     static bool Lands(const Built::Kept &kept, const D2D1_MATRIX_3X2_F &move, D2D1_SIZE_U target);
-    // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
+    // How something is put onto the target: `draw` draws it, the transform given following its own.
+    using Over = std::function<void(const std::function<void(const D2D1_MATRIX_3X2_F &base)> &draw)>;
+    // Draws the panel's reflection (skin::Reflection) onto `target` through `lay`: what `paint` draws, mirrored,
     // faded, folded and blurred, moved by `move` and as visible as `shown`. With `keep`, from
     // b.reflected, made first if it is not made for the reflection as it is.
     void Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                 const std::function<void()> &paint);
+                 const std::function<void()> &paint, const Over &lay);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own

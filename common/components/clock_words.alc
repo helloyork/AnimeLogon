@@ -34,6 +34,7 @@
     <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <choice id="way" label="说法" detail="精确：按时钟设置的 12 或 24 小时制读出时间；口语：12 小时制，带时段，使用「一刻」「半」等说法。" default="exact">
@@ -178,7 +179,7 @@
 <div anchor="left"
      size="6"
      margin="4.5"
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      class="panel"
      class:upright={vertical}
      style:text-align={not vertical and (Settings.layout.align ~= 'auto' and Settings.layout.align or 'left') or nil}

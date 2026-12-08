@@ -3512,7 +3512,6 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         dc_->BeginDraw();
         return copied ? copy : nullptr;
     };
-    auto copyUnder = [&]() { return copyOf(under); };
     // For glass: what is under `areas` once moved, and as far round them as a blur `reach` pixels
     // wide gathers from, so that its edges are made of what is really beside them rather than of the
     // copy's own edge; inside the target.
@@ -3538,8 +3537,52 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         else PaintPanel(b, panel);
     };
 
-    // Its reflection, under it and under its glass.
-    if (panel.reflection.edge != skin::Edge::None) Reflect(target, b, panel, move, shown, kept, paint);
+    // Lays what `draw` draws over what is in `region` of the target by the panel's blend, as
+    // visible as `visible`; false when it could not be.
+    auto blended = [&](const D2D1_RECT_U &region, float visible, const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+        const ComPtr<ID2D1Bitmap1> behind = copyOf(region);
+        ComPtr<ID2D1CommandList> own;
+        ComPtr<ID2D1Effect> blend;
+        if (!behind || FAILED(dc_->CreateCommandList(&own)) || FAILED(dc_->CreateEffect(CLSID_D2D1Blend, &blend))) return false;
+        dc_->EndDraw();
+        dc_->SetTarget(own.Get());
+        dc_->BeginDraw();
+        draw(D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+        dc_->EndDraw();
+        own->Close();
+        dc_->SetTarget(target);
+        dc_->BeginDraw();
+        blend->SetInput(0, behind.Get());  // what is under it
+        blend->SetInput(1, own.Get());     // what is laid over it
+        blend->SetValue(D2D1_BLEND_PROP_MODE, parts::BlendMode(static_cast<css::BlendMode>(panel.blend)));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        const D2D1_RECT_F whole = D2D1::RectF(0, 0, (float)(region.right - region.left), (float)(region.bottom - region.top));
+        const D2D1_RECT_F placed = D2D1::RectF((float)region.left, (float)region.top, (float)region.right, (float)region.bottom);
+        // The blend already holds what is under it: faded, it is mixed with that again.
+        if (visible < 1.0f)
+            dc_->PushLayer(D2D1::LayerParameters1(placed, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), visible), nullptr);
+        dc_->DrawImage(blend.Get(), D2D1::Point2F((float)region.left, (float)region.top), whole);
+        if (visible < 1.0f) dc_->PopLayer();
+        return true;
+    };
+    const bool blends = panel.blend != skin::Blend::Normal;
+
+    // Its reflection, under it and under its glass, laid over what is there as the panel is. How visible it
+    // is, is in its own fading.
+    if (panel.reflection.edge != skin::Edge::None)
+        Reflect(target, b, panel, move, shown, kept, paint, [&](const std::function<void(const D2D1_MATRIX_3X2_F &)> &draw) {
+            Mirror m;
+            if (blends && !b.bounds.empty() && MirrorOf(panel.reflection, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), area, b.px, &m)) {
+                const D2D1_RECT_F r = Moved(MirrorArea(panel.reflection, m), move);
+                const D2D1_RECT_U region = D2D1::RectU((UINT32)std::clamp(std::floor(r.left), 0.0f, (float)targetSize.width),
+                                                       (UINT32)std::clamp(std::floor(r.top), 0.0f, (float)targetSize.height),
+                                                       (UINT32)std::clamp(std::ceil(r.right), 0.0f, (float)targetSize.width),
+                                                       (UINT32)std::clamp(std::ceil(r.bottom), 0.0f, (float)targetSize.height));
+                if (region.right <= region.left || region.bottom <= region.top || blended(region, 1.0f, draw)) return;
+            }
+            draw(D2D1::IdentityMatrix());
+            dc_->SetTransform(D2D1::IdentityMatrix());
+        });
 
     // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
     // corners, under the panel's ink.
@@ -3581,37 +3624,12 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         }
     }
 
-    if (panel.blend != skin::Blend::Normal) {
-        // The panel drawn on its own, then laid over what is under it by the blend.
-        const ComPtr<ID2D1Bitmap1> behind = copyUnder();
-        ComPtr<ID2D1CommandList> own;
-        ComPtr<ID2D1Effect> blend;
-        if (behind && SUCCEEDED(dc_->CreateCommandList(&own)) && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1Blend, &blend))) {
-            dc_->EndDraw();
-            dc_->SetTarget(own.Get());
-            dc_->BeginDraw();
-            dc_->SetTransform(move * D2D1::Matrix3x2F::Translation(-(float)under.left, -(float)under.top));
+    // The panel drawn on its own, then laid over what is under it, its glass too, by the blend.
+    if (blends && blended(under, shown, [&](const D2D1_MATRIX_3X2_F &base) {
+            dc_->SetTransform(move * base);
             paint();
-            dc_->EndDraw();
-            own->Close();
-            dc_->SetTarget(target);
-            dc_->BeginDraw();
-            const D2D1_BLEND_MODE mode = parts::BlendMode(static_cast<css::BlendMode>(panel.blend));
-            blend->SetInput(0, behind.Get());  // what is under it
-            blend->SetInput(1, own.Get());     // the panel
-            blend->SetValue(D2D1_BLEND_PROP_MODE, mode);
-            dc_->SetTransform(D2D1::IdentityMatrix());
-            const D2D1_RECT_F region = D2D1::RectF(0, 0, (float)(under.right - under.left), (float)(under.bottom - under.top));
-            const D2D1_RECT_F placed = D2D1::RectF((float)under.left, (float)under.top, (float)under.right, (float)under.bottom);
-            // The blend already holds what is under it: faded, it is mixed with that again.
-            if (shown < 1.0f)
-                dc_->PushLayer(D2D1::LayerParameters1(placed, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), shown),
-                               nullptr);
-            dc_->DrawImage(blend.Get(), D2D1::Point2F((float)under.left, (float)under.top), region);
-            if (shown < 1.0f) dc_->PopLayer();
-            return;
-        }
-    }
+        }))
+        return;
 
     dc_->SetTransform(move);
     const bool layered = shown < 1.0f && area.right > area.left && area.bottom > area.top;
@@ -3904,7 +3922,7 @@ void SkinView::Assemble(Built &b, const std::vector<float> &poses) {
 }
 
 void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
-                       const std::function<void()> &paint) {
+                       const std::function<void()> &paint, const Over &lay) {
     const skin::Reflection &r = panel.reflection;
     // Kept once it is as visible two frames running, so that a fade does not make an image each frame,
     // and from the panel's second drawing, so that a panel built again each frame does not either.
@@ -3913,12 +3931,11 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
     // Drawn from its image where that comes out as drawing it afresh would (Lands).
     const D2D1_SIZE_U size = target->GetPixelSize();
     const bool made = b.reflected.bitmap && b.reflectedAs == r && b.reflectedShown == shown;
-    if (keep && made && Lands(b.reflected, move, size)) {
-        dc_->SetTransform(move);
+    auto drawKept = [&](const D2D1_MATRIX_3X2_F &base) {
+        dc_->SetTransform(move * base);
         dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
-        dc_->SetTransform(D2D1::IdentityMatrix());
-        return;
-    }
+    };
+    if (keep && made && Lands(b.reflected, move, size)) return lay(drawKept);
     Mirror m;
     if (b.bounds.empty() ||
         !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.mirrored, b.turn), AreaOf(b, panel), b.px, &m))
@@ -4003,16 +4020,12 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel,
             b.reflectedAs = r;
             b.reflectedShown = shown;
         }
-        if (stored && Lands(b.reflected, move, size)) {
-            dc_->SetTransform(move);
-            dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
-            dc_->SetTransform(D2D1::IdentityMatrix());
-            return;
-        }
+        if (stored && Lands(b.reflected, move, size)) return lay(drawKept);
     }
-    dc_->SetTransform(m.out * move);
-    dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
-    dc_->SetTransform(D2D1::IdentityMatrix());
+    lay([&](const D2D1_MATRIX_3X2_F &base) {
+        dc_->SetTransform(m.out * move * base);
+        dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
+    });
 }
 
 bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity) {

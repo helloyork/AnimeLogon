@@ -93,6 +93,9 @@ public:
     // What Time.at(zone) gives: the time in a time zone (zones.h At); nil where there is no moment to
     // ask, as without a component.
     virtual Value TimeAt(const Value &zone) const;
+    // What Time.format(pattern, language, zone) gives: the date and time written by a pattern (timeformat.h),
+    // each of the three nil where it is not given; nil where there is no moment to ask.
+    virtual Value TimeFormat(const Value &pattern, const Value &language, const Value &zone) const;
 };
 
 enum class Mode {

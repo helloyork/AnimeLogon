@@ -51,6 +51,7 @@ const wchar_t *PresetName(Preset preset) {
         case Preset::Backdrop: return L"backdrop";
         case Preset::TextEffects: return L"texteffects";
         case Preset::TextStyle: return L"textstyle";
+        case Preset::Blend: return L"blend";
         default: return L"";
     }
 }
@@ -62,7 +63,7 @@ bool ForAnyElement(const std::wstring &tag) {
 }
 
 bool IsReadyMade(const std::wstring &tag) {
-    for (const Preset p : {Preset::Animation, Preset::Shadow, Preset::Reflection})
+    for (const Preset p : {Preset::Animation, Preset::Shadow, Preset::Reflection, Preset::Blend})
         if (tag == PresetName(p)) return true;
     return ForAnyElement(tag);
 }
@@ -2599,6 +2600,7 @@ private:
                : tag == L"backdrop"   ? Preset::Backdrop
                : tag == L"texteffects" ? Preset::TextEffects
                : tag == L"textstyle"  ? Preset::TextStyle
+               : tag == L"blend"      ? Preset::Blend
                                       : Preset::None;
     }
 
@@ -4855,10 +4857,10 @@ private:
             const Group *g = out_->FindGroup(id);
             if (!g)
                 return Fail(at, L"extend=\"" + id + L"\": <settings> has no ready-made group " + id +
-                                    L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/> or <backdrop/> whose id is " + id);
+                                    L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/>, <backdrop/> or <blend/> whose id is " + id);
             if (g->preset == Preset::None)
                 return Fail(at, L"extend=\"" + id + L"\": " + id + L" is a <group> of the component's own, which only it reads; extend takes ready-made groups");
-            if (!panel && (g->preset == Preset::Animation || g->preset == Preset::Shadow || g->preset == Preset::Reflection))
+            if (!panel && !ForAnyElement(PresetName(g->preset)))
                 return Fail(at, L"extend=\"" + id + L"\": an <" + std::wstring(PresetName(g->preset)) + L"/> is a panel's: name it on a <div> at the top of the markup");
             if (g->preset == Preset::Animation) {
                 if (animation) return Fail(at, L"a panel comes in one way: its extend names one <animation/>");

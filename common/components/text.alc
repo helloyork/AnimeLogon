@@ -34,6 +34,7 @@
     <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <text id="title" label="标题" detail="留空时不显示此组件。" default="" max="128"/>
@@ -94,7 +95,7 @@
      size="6"
      margin="4.5"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'center'}
-     extend="backdrop animation texteffects shadow halo reflection"
+     extend="backdrop animation texteffects shadow halo reflection blend"
      style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --max: {max}rem; --speed: {Settings.layout.speed}em; --leading: {Settings.layout.leading}">
     <div class="row">
       <span class="text" extend="title" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'}

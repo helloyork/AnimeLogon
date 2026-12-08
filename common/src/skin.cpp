@@ -2248,6 +2248,12 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
         out.insert(out.end(), {gradient, colors, angle, span});
     } else if (preset == L"textstyle") {
         return TextStyleFields();
+    } else if (preset == L"blend") {
+        PresetField mode;
+        mode.id = L"mode", mode.label = L"混合模式", mode.fallback = L"normal", mode.control = Control::Choice;
+        mode.detail = L"整个组件与下方画面混合的方式。叠加、柔光、滤色适合浅色文字，正片叠底适合深色文字，差值使文字与画面反色。";
+        mode.options = {{L"normal", L"正常"}, {L"overlay", L"叠加"}, {L"soft-light", L"柔光（混合）"}, {L"screen", L"滤色"}, {L"multiply", L"正片叠底"}, {L"difference", L"差值"}};
+        out.push_back(mode);
     }
     return out;
 }
