@@ -336,6 +336,7 @@
   "dialog.steam_install.title": "「{name}」をインストール",
   "dialog.steam_install.title_components": "{n} 個のコンポーネントをインストール",
   "dialog.steam_install.title_n": "{n} 個のテーマをインストール",
+  "dialog.steam_install.title_update": "「{name}」を更新",
   "dialog.steam_install.update": "更新",
   "dialog.steam_install.updates": "このうち {n} 個はインストール済みテーマの更新です。古いバージョンを置き換え、そのカスタマイズは保持されます。",
   "dialog.steam_install.updates.one": "このうち {n} 個はインストール済みテーマの更新です。古いバージョンを置き換え、そのカスタマイズは保持されます。",

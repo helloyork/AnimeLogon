@@ -336,6 +336,7 @@
   "dialog.steam_install.title": "Install “{name}”",
   "dialog.steam_install.title_components": "Install {n} components",
   "dialog.steam_install.title_n": "Install {n} themes",
+  "dialog.steam_install.title_update": "Update “{name}”",
   "dialog.steam_install.update": "Update",
   "dialog.steam_install.updates": "{n} of them update installed themes; each replaces the old version and keeps your customizations of it.",
   "dialog.steam_install.updates.one": "One of them updates an installed theme; it replaces the old version and keeps your customizations of it.",

@@ -336,6 +336,7 @@
   "dialog.steam_install.title": "安装「{name}」",
   "dialog.steam_install.title_components": "安装 {n} 个组件",
   "dialog.steam_install.title_n": "安装 {n} 个主题",
+  "dialog.steam_install.title_update": "更新「{name}」",
   "dialog.steam_install.update": "更新",
   "dialog.steam_install.updates": "其中 {n} 个是已安装主题的更新，将替换旧版本，并保留对旧版本所做的自定义。",
   "dialog.steam_install.updates.one": "其中 {n} 个是已安装主题的更新，将替换旧版本，并保留对旧版本所做的自定义。",

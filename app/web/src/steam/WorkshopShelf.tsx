@@ -23,7 +23,10 @@ const installable = (i: ShelfItem) => i.state === 'notInstalled' || i.state === 
 // `open` and `onOpen` are the component library's: the component whose details are shown.
 export function WorkshopShelf({ kind, query = '', open, onOpen }: { kind: Kind; query?: string; open?: string | null; onOpen?: (component: string | null) => void }) {
   const s = useSteam();
-  useEffect(() => askShelf(), []);
+  useEffect(() => {
+    askShelf();
+    return () => setLeaving(null);
+  }, []);
   const shelf = s.shelf;
   if (!shelf) return <p className="t-cap shelf-note" role="status">{t('shelf.loading')}</p>;
   const items = shelf.items.filter(i => i.kind === kind);
@@ -33,7 +36,6 @@ export function WorkshopShelf({ kind, query = '', open, onOpen }: { kind: Kind; 
   const picked = s.picked.filter(id => can.some(i => i.id === id));
   const allPicked = can.length > 0 && can.every(i => picked.includes(i.id));
   const confirm = () => installFlow(shown.filter(i => picked.includes(i.id)));
-  useEffect(() => () => setLeaving(null), []);
   const mine = shown.filter(i => i.subscribed);
   const leaving = s.leaving && s.leaving.filter(id => mine.some(i => i.id === id));
   const toggle = (id: string) => leaving && setLeaving(leaving.includes(id) ? leaving.filter(x => x !== id) : [...leaving, id]);

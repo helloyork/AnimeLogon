@@ -336,7 +336,7 @@ export function installFlow(chosen: ShelfItem[]) {
   const updates = chosen.filter(i => i.state === 'update').length;
   openDialog({
     kind: 'confirm',
-    title: chosen.length === 1 ? t('dialog.steam_install.title', { name: chosen[0].title || chosen[0].id })
+    title: chosen.length === 1 ? t(updates ? 'dialog.steam_install.title_update' : 'dialog.steam_install.title', { name: chosen[0].title || chosen[0].id })
       : t(component ? 'dialog.steam_install.title_components' : 'dialog.steam_install.title_n', { n: chosen.length }),
     body: [
       ...(chosen.length > 1 || !updates ? [list(chosen.map(i => i.title || i.id))] : []),
