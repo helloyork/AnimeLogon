@@ -119,7 +119,7 @@ int DrawLive(const ipc::Command &command, ipc::Status *status, const ipc::Update
     bool shown = false, dirty = false, middle = false;
     LONG applied = 0;
     ULONGLONG awake = GetTickCount64(), updated = awake, measured = 0;
-    bool trimmed = true, tidied = true;  // since anything was drawn; since the last update
+    bool trimmed = true, tidied = true;  // since anything was drawn; since a picture was let go of
     while (!command.stop) {
         size_t read = 0;
         // Never stopping inside a group: what belongs together is drawn together.
@@ -136,6 +136,7 @@ int DrawLive(const ipc::Command &command, ipc::Status *status, const ipc::Update
                 return fail(why.empty() ? L"the scene's updates cannot be read" : why, E_FAIL);
             InterlockedExchange64(&status->taken, reader.taken());
             read += sizeof(record) + (record.kind == ipc::UpdateKind::Pass ? 0 : record.bytes);
+            if (record.kind == ipc::UpdateKind::Drop) tidied = false;
             if (record.kind == ipc::UpdateKind::Show) {
                 if (refused.empty()) shown = true;
                 else {
@@ -152,14 +153,15 @@ int DrawLive(const ipc::Command &command, ipc::Status *status, const ipc::Update
         }
         const ULONGLONG now = GetTickCount64();
         if (command.sequence != in.sequence) dirty = true;
-        if (read) updated = now, tidied = false;
+        if (read) updated = now;
         if (read || dirty || command.running) awake = now, trimmed = false;
         const bool resting = now - awake > kAwakeMs;
         clock.Active(!resting);
         if (now - measured >= 200 && (!resting || !trimmed)) {
             // Nothing is being drawn: the textures effects work in go.
             if (resting) renderer.Trim(), trimmed = true;
-            // Nothing is being changed: what the driver keeps of pictures let go of goes too.
+            // Nothing is being changed: what the driver keeps of pictures let go of goes too. Not sooner,
+            // since on a busy PC this can wait seconds for threads the driver runs when all else rests.
             if (!tidied && now - updated > kAwakeMs) {
                 context->Flush();
                 if (dxgi3) dxgi3->Trim();

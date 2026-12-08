@@ -3,6 +3,7 @@
 // machine has a graphics card.
 #include "check.h"
 #include <windows.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <memory>
 #include "animelogon/scenelive.h"
 #include "animelogon/text.h"
+#include "animelogon/texture.h"
 #include "renderer.h"
 #include "updates.h"
 using namespace animelogon;
@@ -127,13 +129,33 @@ bool Current(Live *live, LiveFrame *frame, double time = 0, bool running = false
     Inputs in;
     in.data.time = time;
     std::wstring why;
-    for (const ULONGLONG end = GetTickCount64() + 20000; GetTickCount64() < end;) {
+    for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end;) {
         if (live->Frame(in, running, frame, &why) && frame->current) return true;
         if (live->Failed(&why)) break;
         Sleep(1);
     }
     std::wprintf(L"    no frame: %s\n", why.c_str());
     return false;
+}
+// Whether the card has `bytes` of memory of its own, so that a test of the limits tests those and not it.
+bool HasMemory(uint64_t bytes) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC d{};
+    if (Device(&device, nullptr) && SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&d)) &&
+        d.DedicatedVideoMemory >= bytes) return true;
+    std::printf("  skipped: the graphics card has too little memory\n");
+    return false;
+}
+// The most private memory a process has had, in MB: what its job's limit is held against.
+double PeakMemory(DWORD process) {
+    PROCESS_MEMORY_COUNTERS m{};
+    if (const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process)) {
+        K32GetProcessMemoryInfo(h, &m, sizeof(m));
+        CloseHandle(h);
+    }
+    return m.PeakPagefileUsage / 1048576.0;
 }
 void ForThreads(DWORD process, DWORD(WINAPI *act)(HANDLE)) {
     const HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -373,6 +395,8 @@ TEST(LiveSceneChangesWithoutAnotherRenderer) {
     uint64_t pictures = 0;
     for (int i = 0; i < 300 && pictures != ipc::LiveBytes(899, 500, false) + ipc::LiveBytes(100, 100, true); ++i, Sleep(10)) live.VideoMemory(&pictures);
     CHECK(pictures == ipc::LiveBytes(899, 500, false) + ipc::LiveBytes(100, 100, true));
+    // And it is there still, after the last frame looked at.
+    CHECK(!live.Failed(&why));
 }
 
 TEST(LiveSceneSaysWhenItsRendererIsGone) {
@@ -393,7 +417,7 @@ TEST(LiveSceneSaysWhenItsRendererIsGone) {
         const ULONGLONG start = GetTickCount64();
         ULONGLONG longest = 0;
         int i = 0;
-        while (!live.Failed(&why) && GetTickCount64() - start < 20000) {
+        while (!live.Failed(&why) && GetTickCount64() - start < 40000) {
             const ULONGLONG call = GetTickCount64();
             sd::State next;
             next.document = Scene("<fill color=\"#00FF00\" x=\"" + std::to_string(++i % 100) + "\"/>");
@@ -404,8 +428,96 @@ TEST(LiveSceneSaysWhenItsRendererIsGone) {
         }
         const ULONGLONG took = GetTickCount64() - start;
         CHECK(live.Failed(&why) && !why.empty() && !live.Update(state, draft.source, &why));
-        CHECK(took < (killed ? 2000u : 12000u) && longest < 1500);
+        std::printf("  %s: told after %llu ms, longest call %llu ms\n", killed ? "ended" : "stopped", took, longest);
+        CHECK(took < (killed ? 2000u : 30000u) && longest < 1500);
         if (!killed) TerminateProcess(process, 1);
         CloseHandle(process);
     }
+}
+
+// A process whose job has no memory left does not only fail to make textures: a thread whose stack
+// cannot grow ends it, as a stack overflow (0xC00000FD) after a few KiB. So the limits on a scene's
+// pictures must leave it room, at their largest.
+TEST(LiveSceneHasRoomToChangeEverythingAtItsLargest) {
+    if (!HasCard() || !HasMemory(6ull << 30)) return;
+    Draft draft;
+    const auto one = Solid(8192, 4608, 0xFFFF0000), other = Solid(8192, 4608, 0xFF0000FF);
+    const uint64_t each = ipc::LiveBytes(8192, 4608, false);
+    const int count = (int)(ipc::kMaxLiveBytes / each);
+    const auto state = [&](int turn, int pictures) {
+        sd::State st;
+        std::string assets, nodes;
+        for (int i = 0; i < pictures; ++i) {
+            const std::string id = "p" + std::to_string(i);
+            const std::wstring name = std::to_wstring(turn) + L"-" + std::to_wstring(i);
+            assets += "<image id=\"" + id + "\" file=\"" + id + ".png\"/>";
+            nodes += "<layer source=\"" + id + "\" x=\"" + std::to_string(i * 10) + "\" width=\"150\"><effect type=\"glow\"/></layer>";
+            st.pixels[FromUtf8(id)] = name;
+            draft.store[name] = turn % 2 ? other : one;
+        }
+        st.document = Scene(nodes, assets);
+        return st;
+    };
+    Live live;
+    LiveFrame f;
+    std::wstring why;
+    CHECK(!live.Open(state(0, count + 1), draft.source, 2560, 1440, &why) && why.find(L"video memory") != std::wstring::npos);
+    if (!live.Open(state(0, count), draft.source, 2560, 1440, &why) || !Current(&live, &f)) { CHECK(false); return; }
+    const DWORD pid = live.ProcessId();
+    for (int turn = 1; turn <= 8; ++turn) {
+        CHECK(live.Update(state(turn, count), draft.source, &why));
+        // Every other one follows the one before it without waiting for it.
+        if (turn % 2 == 0 && !Current(&live, &f)) break;
+    }
+    const double peak = PeakMemory(pid);
+    std::printf("  %d pictures of 8192 x 4608: at most %.0f MB of %llu\n", count, peak, ipc::kLiveMemory >> 20);
+    const std::wstring refused = live.Refused();
+    if (live.Failed(&why) || !refused.empty()) std::wprintf(L"    %s %s\n", why.c_str(), refused.c_str());
+    CHECK(!live.Failed(&why) && refused.empty() && f.current && live.ProcessId() == pid);
+    CHECK(peak < (ipc::kLiveMemory >> 20) * .9);
+}
+
+TEST(SceneOfTheLargestTexturesHasRoom) {
+    if (!HasCard() || !HasMemory(4ull << 30)) return;
+    ComPtr<ID3D11Device> device;
+    std::wstring why;
+    CHECK(Device(&device, &why));
+    // Textures as the library keeps them, as many as a scene may bring: three as large as they get on
+    // a wide picture, and one that fills what is left.
+    std::string assets, nodes;
+    Files files(1);
+    uint64_t total = 0;
+    for (const uint32_t height : {4608u, 4608u, 4608u, 2560u}) {
+        texture::Info info;
+        info.format = texture::Format::Rgba8;
+        info.width = info.usedWidth = 8192;
+        info.height = info.usedHeight = height;
+        const auto layout = texture::Layout(info);
+        std::vector<uint8_t> file = texture::Header(info);
+        file.resize(layout.back().offset + layout.back().bytes, 255);
+        total += layout.back().bytes;
+        const std::string id = "p" + std::to_string(files.size());
+        assets += "<image id=\"" + id + "\" file=\"textures/" + id + ".tex\" exact=\"true\"/>";
+        nodes += "<layer source=\"" + id + "\" x=\"" + std::to_string(files.size() * 10) + "\" width=\"150\"><effect type=\"glow\"/></layer>";
+        files.push_back({L"textures/" + FromUtf8(id) + L".tex", std::move(file)});
+    }
+    CHECK(total == scenegraph::kMaxTextureBytes);
+    const std::string xml = Scene(nodes, assets);
+    files[0] = {L"scene.xml", {xml.begin(), xml.end()}};
+    Host host;
+    Options options;
+    options.tier = {true, 60, 1};
+    if (!host.Start(device.Get(), files, 3840, 2160, options, &why)) { std::wprintf(L"    %s\n", why.c_str()); CHECK(false); return; }
+    Inputs in;
+    int frames = 0;
+    for (const ULONGLONG end = GetTickCount64() + 20000; frames < 30 && GetTickCount64() < end && !host.Failed(&why);) {
+        in.data.time += .016;
+        host.SetRunning(true, in, 60, true);
+        frames += host.Poll();
+        Sleep(5);
+    }
+    const double peak = PeakMemory(host.ProcessId());
+    std::printf("  %llu MB of textures: %d frames, at most %.0f MB of 1024\n", total >> 20, frames, peak);
+    if (host.Failed(&why)) std::wprintf(L"    %s\n", why.c_str());
+    CHECK(frames == 30 && !host.Failed(&why) && peak < 1024 * .9);
 }

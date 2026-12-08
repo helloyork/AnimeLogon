@@ -87,6 +87,7 @@ TEST(ScenePreviewGoesOnWhileASettingIsDragged) {
                     moving ? "moving" : "still", start - opened, got, gap, slowest);
         CHECK(first > 0 && got >= 15 && gap < 750 && !back);
         CHECK(shown == value * 10 && value > 100);
+        CHECK(!p.Failed(&why));
     }
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);

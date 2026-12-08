@@ -85,8 +85,7 @@ int wmain(int argc, wchar_t **argv) {
         status->normalizedBytes = (uint32_t)packed.size();
     }
     Renderer renderer;
-    if (!renderer.Open(device.Get(), files, command->width, command->height, (int)std::min<uint32_t>(command->videoMemory, kVideoMemoryMax), &why)) return fail(why);
-    files.clear();
+    if (!renderer.Open(device.Get(), std::move(files), command->width, command->height, (int)std::min<uint32_t>(command->videoMemory, kVideoMemoryMax), &why)) return fail(why);
     status->textureBytes = renderer.TextureBytes(); status->reducedLevels = renderer.ReducedLevels();
     ComPtr<ID3D11Texture2D> videoCopy;
     LONG videoSequence = 0;

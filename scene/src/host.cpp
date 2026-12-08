@@ -193,8 +193,11 @@ bool Host::Poll() {
 bool Host::Ready() const { return s_ && s_->received && s_->status->state == 2; }
 bool Host::Failed(std::wstring *why) const {
     if (!s_) { Fail(why, L"renderer is unavailable"); return true; }
-    if (WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
-        DWORD code = 0; GetExitCodeProcess(s_->child.process(), &code); Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
+    // Its exit code is known as soon as it is being ended; the process itself is over only once each of
+    // its threads has run to its end, which on a busy PC takes seconds.
+    DWORD code = STILL_ACTIVE;
+    if ((GetExitCodeProcess(s_->child.process(), &code) && code != STILL_ACTIVE) || WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
+        Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
     }
     if (s_->status->state < 0) {
         const std::wstring error(s_->status->error, wcsnlen_s(s_->status->error, std::size(s_->status->error)));

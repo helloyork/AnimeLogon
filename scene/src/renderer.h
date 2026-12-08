@@ -13,9 +13,10 @@ class Renderer {
 public:
     Renderer();
     ~Renderer();
-    // `files` are a stored scene's library files. Its textures are kept within `videoMemory` MB by
-    // leaving out the largest ones' finest mipmap levels; 0 chooses a limit from the graphics card.
-    bool Open(ID3D11Device *device, const Files &files, int width, int height, int videoMemory, std::wstring *why);
+    // `files` are a stored scene's library files, given over: each is let go of once it is read. Its
+    // textures are kept within `videoMemory` MB by leaving out the largest ones' finest mipmap levels;
+    // 0 chooses a limit from the graphics card.
+    bool Open(ID3D11Device *device, Files files, int width, int height, int videoMemory, std::wstring *why);
     // Instead of Open, a scene being made (scenelive.h): it has no document until Show gives it one,
     // and another document, picture or part of a mask can take the place of what it has between two
     // frames. Pictures and masks are numbered by the caller, uncompressed with every mipmap level, and

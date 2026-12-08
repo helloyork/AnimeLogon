@@ -5,7 +5,8 @@
 #include "texencode.h"
 #include "updates.h"
 #include <d3d11shader.h>
-#include <dxgi.h>
+#include <dxgi1_3.h>
+#include <psapi.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
@@ -109,7 +110,7 @@ struct Renderer::State {
         bool cover = false;  // a picture the user chose: cropped to cover the box it is drawn in
     };
     struct Source {
-        const File *file = nullptr;
+        File *file = nullptr;
         texture::Info info;
         std::vector<texture::Level> levels;
         uint32_t skip = 0;
@@ -182,6 +183,47 @@ struct Renderer::State {
     std::map<std::wstring, uint32_t> bound;
     std::vector<uint8_t> weighted;  // Fill's rows, the colours weighted by the alpha
 
+    // Pixels handed to the card stay in this process's memory, which its job limits, until the card has
+    // copied them: after every 64 MB of them, waits until it has.
+    ComPtr<ID3D11Query> copied;
+    uint64_t uncopied = 0;
+    void Uploaded(uint64_t bytes) {
+        if ((uncopied += bytes) < (64ull << 20)) return;
+        uncopied = 0;
+        Finish();
+    }
+    // Waits until the card has done everything it was given.
+    void Finish() {
+        const D3D11_QUERY_DESC event{D3D11_QUERY_EVENT, 0};
+        if (!copied && FAILED(device->CreateQuery(&event, &copied))) { context->Flush(); return; }
+        context->End(copied.Get());
+        context->Flush();
+        // Most often it is done at once. After that the wait gives up the processor altogether: the
+        // driver's own threads need it to get on, and on a busy PC would not have it from a loop.
+        const auto since = std::chrono::steady_clock::now();
+        while (context->GetData(copied.Get(), nullptr, 0, 0) == S_FALSE) {
+            const auto waited = std::chrono::steady_clock::now() - since;
+            if (waited > std::chrono::milliseconds(1500)) break;
+            Sleep(waited > std::chrono::milliseconds(3) ? 1 : 0);
+        }
+    }
+    // Pictures let go of take their memory until the card is done with the frames that showed them.
+    // With much of it outstanding, more is asked for only once it is back: otherwise states following
+    // one another quickly are all in memory at once.
+    // The driver keeps some of it longer still. It is told to give that back only when this process
+    // nears the memory it may have with `bytes` more: on a busy PC that can take seconds, since the
+    // driver leaves it to threads that run when all else rests.
+    uint64_t released = 0;
+    void Reclaim(uint64_t bytes) {
+        if (released < (128ull << 20)) return;
+        released = 0;
+        Finish();
+        context->Flush();
+        PROCESS_MEMORY_COUNTERS memory{};
+        ComPtr<IDXGIDevice3> dxgi;
+        if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) && memory.PagefileUsage + bytes > ipc::kLiveMemory * 6 / 10 &&
+            SUCCEEDED(device.As(&dxgi))) dxgi->Trim();
+    }
     void Settle(Draft *draft) {
         if (!draft->stale || !draft->picture.view) return;
         context->GenerateMips(draft->picture.view.Get());
@@ -273,12 +315,18 @@ struct Renderer::State {
         t.premultiplied = s.info.premultiplied || s.info.format == texture::Format::Bc4;
         return true;
     }
+    // Gives a file's memory back, which emptying it alone would not.
+    static void Release(File *file) { std::vector<uint8_t>().swap(file->bytes); }
+    File *FileNamed(const std::wstring &name) {
+        for (File &f : files) if (f.name == name) return &f;
+        return nullptr;
+    }
     // Every texture, with the finest levels of the largest ones left out until they fit the limit.
     bool Textures(int videoMemory, std::wstring *why) {
         std::vector<Source> sources;
         auto add = [&](const std::wstring &name, Texture *into) {
             Source s;
-            s.file = sg::Find(files, name);
+            s.file = FileNamed(name);
             s.into = into;
             if (!s.file || !texture::Read(s.file->bytes.data(), s.file->bytes.size(), &s.info, &s.levels, why))
                 return Fail(why, L"missing or invalid texture " + name);
@@ -290,7 +338,7 @@ struct Renderer::State {
         // takes half a second on a fast card and more on integrated graphics, time a lock screen
         // waiting for the scene's first frame does not have.
         for (const auto &setting : d.settings) {
-            const File *f = setting.image ? sg::Find(files, sg::ChosenName(setting.base.id)) : nullptr;
+            File *f = setting.image ? FileNamed(sg::ChosenName(setting.base.id)) : nullptr;
             int w = 0, h = 0;
             if (!f || !bitmap::ReadSize(f->bytes.data(), f->bytes.size(), f->bytes.size(), &w, &h)) continue;
             std::vector<uint8_t> tex;
@@ -298,8 +346,9 @@ struct Renderer::State {
             if (!EncodeTexture(device.Get(), f->bytes.data() + bitmap::kHeaderBytes, (uint32_t)w, (uint32_t)h, (size_t)w * 4,
                                TextureKind::Exact, &tex, &encodeWhy)) continue;
             chosenFiles.push_back({setting.base.id, File{sg::ChosenName(setting.base.id), std::move(tex)}});
+            Release(f);
         }
-        for (const auto &[id, cf] : chosenFiles) {
+        for (auto &[id, cf] : chosenFiles) {
             Source s;
             s.file = &cf;
             s.into = &chosen[id];
@@ -343,7 +392,13 @@ struct Renderer::State {
             ++reduced;
         }
         textureBytes = total;
-        for (const auto &s : sources) if (!Create(s, why)) return false;
+        // Each file goes as soon as its texture is made: a large scene's files and textures together
+        // would not fit the memory this process may have.
+        for (const auto &s : sources) {
+            if (!Create(s, why)) return false;
+            Uploaded(BytesFrom(s));
+            Release(s.file);
+        }
         for (auto &[id, t] : chosen) t.cover = true;
         return true;
     }
@@ -806,12 +861,12 @@ float Renderer::TrialSeconds() const {
     return std::min(120.f, seconds);
 }
 
-bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int height, int videoMemory, std::wstring *why) {
+bool Renderer::Open(ID3D11Device *device, Files files, int width, int height, int videoMemory, std::wstring *why) {
     auto s = std::make_unique<State>();
     s->device = device;
     device->GetImmediateContext(&s->context);
     s->width = width; s->height = height;
-    s->files = files;
+    s->files = std::move(files);
     const auto *xml = sg::Find(s->files, L"scene.xml");
     if (!xml || !sg::Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), sg::Mode::Stored, &s->d, why)) return false;
     if (!s->Textures(videoMemory, why)) return false;
@@ -843,6 +898,8 @@ bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int hei
             s->masks[a.id] = {t.view.Get(), t.u, t.v};
         }
     if (!s->Pipeline(why)) return false;
+    s->files.clear();
+    s->chosenFiles.clear();
     s_ = std::move(s);
     return true;
 }
@@ -864,9 +921,10 @@ bool Renderer::MakePicture(uint32_t number, bool mask, int width, int height, st
     const int most = (int)texture::kMaxSide;
     if (width < 1 || height < 1 || width > most || height > most) return Fail(why, L"picture size out of range");
     if (s.drafts.count(number) || s.drafts.size() >= 4 * sg::kMaxImages) return Fail(why, L"too many pictures, or one made twice");
+    const uint64_t bytes = ipc::LiveBytes(width, height, mask);
+    s.Reclaim(bytes);
     State::Draft d;
     d.mask = mask;
-    const uint64_t bytes = ipc::LiveBytes(width, height, mask);
     // Twice the limit, for a document's pictures beside those of the one it takes the place of.
     if (s.textureBytes + bytes > 2 * ipc::kMaxLiveBytes) d.why = L"the pictures take too much video memory";
     else {
@@ -920,6 +978,7 @@ bool Renderer::FillPicture(uint32_t number, const RECT &area, const uint8_t *byt
     }
     const D3D11_BOX box{(UINT)area.left, (UINT)area.top, 0, (UINT)area.right, (UINT)area.bottom, 1};
     s.context->UpdateSubresource(d.picture.texture.Get(), 0, &box, bytes, (UINT)(w * (d.mask ? 1 : 4)), 0);
+    s.Uploaded(size);
     d.stale = true;
     ++d.edition;
     return true;
@@ -933,7 +992,11 @@ bool Renderer::DropPicture(uint32_t number, std::wstring *why) {
     State::Draft &d = it->second;
     // The document shown keeps its own hold of the texture, if it still names it.
     s.Settle(&d);
-    if (d.picture.texture) s.textureBytes -= ipc::LiveBytes(d.picture.width, d.picture.height, d.mask);
+    if (d.picture.texture) {
+        const uint64_t bytes = ipc::LiveBytes(d.picture.width, d.picture.height, d.mask);
+        s.textureBytes -= bytes;
+        if (std::none_of(s.bound.begin(), s.bound.end(), [&](const auto &b) { return b.second == number; })) s.released += bytes;
+    }
     s.drafts.erase(it);
     return true;
 }
@@ -956,6 +1019,13 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
         pictures[a.id] = d->second.picture;
         bound[a.id] = n->second;
     }
+    // Those dropped while the document before showed them go with it.
+    for (const auto &[asset, number] : s.bound)
+        if (!s.drafts.count(number)) {
+            const State::Texture &t = s.pictures[asset];
+            const sg::Asset *was = s.d.FindAsset(asset);
+            s.released += ipc::LiveBytes(t.width, t.height, was && was->kind == sg::AssetKind::Mask);
+        }
     // Nothing that points into the document shown until now may outlive it.
     s.HandOn(next);
     s.drawn.clear();

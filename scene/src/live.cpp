@@ -22,9 +22,9 @@ constexpr size_t kBand = 4 * 1024 * 1024;
 constexpr uint64_t kInPlace = 32 * 1024 * 1024;
 // Updates sent and not done with yet, past which the newest waits (and takes in those after it).
 constexpr LONG kAhead = 2;
-// How long the renderer may leave what it was sent before it is taken as gone: while it is starting,
-// and after that.
-constexpr ULONGLONG kStartingMs = 20000, kStalledMs = 8000;
+// How long the renderer may leave what it was sent before it is taken as stuck. One that has ended is
+// known at once; one at work can wait long for the graphics driver while every processor is busy.
+constexpr ULONGLONG kStalledMs = 20000;
 
 // Milliseconds that do not pass while the PC sleeps.
 ULONGLONG Awake() {
@@ -155,7 +155,7 @@ struct Live::State {
             seenApplied = applied;
             progress = now;
         }
-        return now - progress > (applied ? kStalledMs : kStartingMs);
+        return now - progress > kStalledMs;
     }
 
     // The next band of a texture's rows, from `bytes`. False when there is no room for it now.
