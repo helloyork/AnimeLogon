@@ -1,0 +1,938 @@
+// Layers cut out of a theme's wallpaper (layers.h): <layer> in theme.xml; the stack of layers and
+// components in the order the person gives it, and where an item of it may be moved; the shapes the
+// library keeps, the elevated helper's --commit-file shape and the library's tidying; layers in theme
+// packages; and a stack drawn by the logon screen's presenter, the settings app's pictures and a theme's
+// cover alike.
+#include "check.h"
+
+#include <windows.h>
+#include <d3d11.h>
+#include <objbase.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/files.h"
+#include "animelogon/image.h"
+#include "animelogon/layers.h"
+#include "animelogon/package.h"
+#include "animelogon/paths.h"
+#include "animelogon/resolve.h"
+#include "animelogon/secure.h"
+#include "animelogon/settings.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/theme.h"
+#include "animelogon/wallpaper.h"
+#include "commit.h"
+#include "exporter.h"
+#include "library.h"
+#include "offscreen.h"
+#include "pictures.h"
+#include "plan.h"
+#include "scratch.h"
+#include "staging.h"
+#include "store.h"
+#include "themepreview.h"
+#include "wall.h"
+
+using namespace animelogon;
+
+namespace {
+
+using Ids = std::vector<std::wstring>;
+
+const std::string kShape(64, 'a'), kOther(64, 'b');
+
+std::string Xml(const std::string &body, const char *format = "3", const char *wallpaper = "3f2a9c0d11e4b7a8") {
+    return std::string("<theme format=\"") + format + "\" name=\"t\"><wallpaper ref=\"" + wallpaper + "\" fit=\"fill\"/>" + body + "</theme>";
+}
+std::string Layer(const std::string &id, const std::string &shape = kShape) {
+    return "<layer id=\"" + id + "\" name=\"The " + id + "\" shape=\"" + shape + "\"/>";
+}
+std::string Clock(const std::string &id) { return "<component id=\"" + id + "\" ref=\"clock\"/>"; }
+
+theme::Theme Parsed(const std::string &xml, theme::Form form = theme::Form::Installed) {
+    theme::Theme t;
+    std::wstring why;
+    if (!theme::Parse(xml, form, &t, &why)) std::printf("  %s\n", ToUtf8(why).c_str());
+    return t;
+}
+bool Parses(const std::string &xml, theme::Form form = theme::Form::Installed) {
+    theme::Theme t;
+    return theme::Parse(xml, form, &t, nullptr);
+}
+
+std::wstring ScratchDir(const wchar_t *what) {
+    wchar_t temp[MAX_PATH + 1], longer[32768];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    std::wstring dir = n && n < ARRAYSIZE(longer) ? longer : temp;
+    while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+    dir += std::wstring(L"\\animelogon-layers-") + what + L"-" + RandomHex(6);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+std::wstring ImportDir(const std::wstring &scratch) {
+    const std::wstring dir = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+    paths::CreateDirectories(dir);
+    return dir;
+}
+
+bool Write(const std::wstring &path, const std::vector<uint8_t> &bytes) { return scratch::WriteFileBytes(path, bytes.data(), bytes.size()); }
+bool Write(const std::wstring &path, const std::string &text) { return scratch::WriteFileBytes(path, text.data(), text.size()); }
+bool Exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Ages a file by years, so that the library's tidying no longer counts it as just written.
+void Age(const std::wstring &path) {
+    HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    FILETIME old{};
+    old.dwHighDateTime = 0x01D00000;
+    SetFileTime(h, nullptr, nullptr, &old);
+    CloseHandle(h);
+}
+
+// A disc with a soft edge, its middle and radius as fractions of the width and the height.
+files::Shape Disc(int w, int h, double cx, double cy, double radius, double soft) {
+    files::Shape s;
+    s.width = w;
+    s.height = h;
+    s.pixels.resize((size_t)w * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const double d = std::hypot((x + 0.5) / w - cx, ((y + 0.5) / h - cy) * h / w);
+            s.pixels[(size_t)y * w + x] = (uint8_t)std::lround(255 * std::clamp((radius - d) / soft + 0.5, 0.0, 1.0));
+        }
+    return s;
+}
+
+files::File Info(const files::Shape &s) {
+    files::File f;
+    f.kind = files::Kind::Shape;
+    f.name = L"shape.png";
+    f.width = s.width;
+    f.height = s.height;
+    return f;
+}
+
+// Stages a shape for --commit-file; the directory.
+std::wstring Stage(const std::wstring &root, const std::vector<uint8_t> &bytes, const files::File &info) {
+    const std::wstring dir = ImportDir(root);
+    Write(dir + L"\\shape.bin", bytes);
+    Write(dir + L"\\file.ini", files::Serialize(info));
+    return dir;
+}
+
+// Two wallpapers' worth of pixels that change smoothly, so that a picture scaled by one filter and by
+// another are much alike.
+image::Picture Smooth(int w, int h) {
+    image::Picture p;
+    p.width = w;
+    p.height = h;
+    p.bgra.resize((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t *c = &p.bgra[((size_t)y * w + x) * 4];
+            const double u = (double)x / w, v = (double)y / h;
+            c[0] = (uint8_t)(60 + 150 * u);
+            c[1] = (uint8_t)(90 + 60 * std::sin(6.0 * v));
+            c[2] = (uint8_t)(200 - 140 * v);
+            c[3] = 255;
+        }
+    return p;
+}
+
+// Stores of their own for a test, in a sandbox (paths::UseSandbox) that goes when it ends, as the
+// installed ones are laid out.
+struct Sandbox {
+    std::wstring box = ScratchDir(L"box");
+    Sandbox() {
+        paths::UseSandbox(box);
+        paths::CreateDirectories(files::Dir());
+        paths::CreateDirectories(WallpapersDir());
+        paths::CreateDirectories(ThemesDir());
+    }
+    ~Sandbox() {
+        paths::UseSandbox(L"");
+        secure::RemoveTree(box);
+    }
+    // Each keeps one and says its id.
+    std::string Shape(const files::Shape &s) {
+        const std::vector<uint8_t> bytes = files::BuildShape(s);
+        const std::wstring id = Sha256Of(bytes.data(), bytes.size());
+        Write(files::ShapePath(id), bytes);
+        Write(files::InfoPath(id), files::Serialize(Info(s)));
+        return ToUtf8(id);
+    }
+    std::string Wallpaper(const image::Picture &p) {
+        const std::vector<uint8_t> bmp = bitmap::Build(p.width, p.height, p.bgra.data(), p.bgra.size());
+        WallpaperInfo w;
+        w.id = NewWallpaperId();
+        w.kind = WallpaperKind::Image;
+        w.name = w.sourceName = L"w.png";
+        w.importedAt = L"2026-12-07T12:00:00";
+        w.width = p.width;
+        w.height = p.height;
+        w.sha256 = Sha256Of(bmp.data(), bmp.size());
+        paths::CreateDirectories(WallpaperDir(w.id));
+        Write(WallpaperImagePath(w.id), bmp);
+        Write(WallpaperInfoPath(w.id), ToUtf8(SerializeWallpaperInfo(w)));
+        return ToUtf8(w.id);
+    }
+    std::wstring Theme(const theme::Theme &t) {
+        const std::wstring id = NewThemeId();
+        paths::CreateDirectories(ThemeDir(id));
+        Write(ThemeFilePath(id), theme::Normalize(t));
+        return id;
+    }
+};
+
+MonitorInfo Monitor(int index, RECT rect) {
+    MonitorInfo m;
+    m.key = L"000000000000000" + std::to_wstring(index);
+    m.rect = rect;
+    m.primary = index == 1;
+    return m;
+}
+
+// The displays as the logon screen draws them, each in its place.
+Picture Locked(const Settings &s, const std::vector<MonitorInfo> &monitors, size_t layers) {
+    const plan::Plan plan = plan::Build(s, monitors, DiskStore());
+    CHECK(plan.displays.front().wallpaper.layers.size() == layers);
+    offscreen::Screen screen;
+    std::wstring why;
+    Picture wall;
+    const RECT bounds = VirtualBounds(monitors);
+    wall.width = (UINT)(bounds.right - bounds.left);
+    wall.height = (UINT)(bounds.bottom - bounds.top);
+    wall.bgra.assign((size_t)wall.width * wall.height * 4, 0);
+    if (!screen.Open(plan, s, app::UserFormat(), &why)) {
+        std::printf("  %s\n", ToUtf8(why).c_str());
+        CHECK(false);
+        return wall;
+    }
+    for (size_t i = 0; i < plan.displays.size(); ++i) {
+        const RECT &r = plan.displays[i].rect;
+        Picture one;
+        CHECK(screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &one));
+        for (UINT y = 0; y < one.height; ++y)
+            memcpy(&wall.bgra[(((size_t)r.top - bounds.top + y) * wall.width + r.left - bounds.left) * 4], &one.bgra[(size_t)y * one.width * 4],
+                   (size_t)one.width * 4);
+    }
+    return wall;
+}
+
+int Apart(const Picture &a, const Picture &b) {
+    if (a.bgra.size() != b.bgra.size() || a.bgra.empty()) return 1000;
+    int worst = 0;
+    for (size_t i = 0; i < a.bgra.size(); ++i)
+        if (i % 4 != 3) worst = std::max(worst, std::abs((int)a.bgra[i] - (int)b.bgra[i]));
+    return worst;
+}
+
+// A component with large coloured areas and one with glass, no words in either.
+theme::Instance Ring(const wchar_t *id, const wchar_t *anchor) {
+    return {id, L"spectrum_ring", true, {{L"p1.anchor", anchor}, {L"p1.size", L"20"}, {L"content.center", L"circle"}}};
+}
+
+}  // namespace
+
+TEST(LayersStandAmongTheComponentsOfAThemeXml) {
+    const std::string xml = Xml(Layer("sky") + Clock("a") + Layer("hills", kOther) + Layer("girl") + Clock("b") + Layer("top"));
+    const theme::Theme t = Parsed(xml);
+    CHECK(t.layers.size() == 4 && t.components.size() == 2);
+    CHECK(t.layers[0].over == 0 && t.layers[1].over == 1 && t.layers[2].over == 1 && t.layers[3].over == 2);
+    CHECK(t.layers[1].id == L"hills" && t.layers[1].name == L"The hills" && ToUtf8(t.layers[1].shape) == kOther);
+    CHECK(t.Stack() == (Ids{L"sky", L"a", L"hills", L"girl", L"b", L"top"}));
+    // Written as it was read, and read again as it is written.
+    const std::string normal = theme::Normalize(t);
+    CHECK(normal.find("format=\"3\"") != std::string::npos);
+    CHECK(Parsed(normal).Stack() == t.Stack() && theme::Normalize(Parsed(normal)) == normal);
+
+    // Without layers a theme says the format it always said, and nothing of layers.
+    for (const auto &[body, format] : {std::pair{Clock("a"), "1"}, std::pair{std::string("<music ref=\"none\"/>"), "2"}}) {
+        const std::string plain = theme::Normalize(Parsed(Xml(body, "2")));
+        CHECK(plain.find(std::string("format=\"") + format + "\"") != std::string::npos && plain.find("layer") == std::string::npos);
+    }
+
+    // Format 3 alone; at most 8; an id of its own among both; a name and a shape.
+    CHECK(!Parses(Xml(Layer("a"), "1")) && !Parses(Xml(Layer("a"), "2")) && Parses(Xml(Layer("a"))));
+    std::string many;
+    for (int n = 0; n < 8; ++n) many += Layer("l" + std::to_string(n));
+    CHECK(Parses(Xml(many)) && !Parses(Xml(many + Layer("ninth"))));
+    CHECK(!Parses(Xml(Layer("a") + Layer("a"))) && !Parses(Xml(Layer("a") + Clock("a"))) && !Parses(Xml(Clock("a") + Layer("a"))));
+    CHECK(!Parses(Xml(Layer("A"))) && !Parses(Xml(Layer("fit"))));
+    CHECK(!Parses(Xml("<layer id=\"a\" shape=\"" + kShape + "\"/>")) && !Parses(Xml("<layer id=\"a\" name=\"\" shape=\"" + kShape + "\"/>")));
+    CHECK(!Parses(Xml("<layer id=\"a\" name=\"" + std::string(41, 'n') + "\" shape=\"" + kShape + "\"/>")));
+    CHECK(!Parses(Xml("<layer id=\"a\" name=\"n\"/>")) && !Parses(Xml("<layer id=\"a\" name=\"n\" shape=\"" + kShape + "\" x=\"1\"/>")));
+    // 64 components besides the layers.
+    std::string full = many;
+    for (int n = 0; n < 64; ++n) full += Clock("c" + std::to_string(n));
+    CHECK(Parses(Xml(full)) && !Parses(Xml(full + Clock("more"))));
+
+    // Installed, a shape is a library file; in a package, a file of it.
+    const std::string packed = "<theme format=\"3\" name=\"t\"><wallpaper ref=\"wallpaper.png\" fit=\"fill\"/>";
+    CHECK(Parses(packed + Layer("a", "layers/girl.png") + "</theme>", theme::Form::Package));
+    for (const char *bad : {"layers/Girl.png", "layers/girl.jpg", "layers/../a.png", "layers/con.png", "girl.png", "layers/.png"})
+        CHECK(!Parses(packed + Layer("a", bad) + "</theme>", theme::Form::Package));
+    CHECK(!Parses(packed + Layer("a") + "</theme>", theme::Form::Package) && !Parses(Xml(Layer("a", "layers/girl.png"))));
+
+    // A theme of a later format is for a newer AnimeLogon.
+    theme::Theme later;
+    bool newer = false;
+    CHECK(!theme::Parse(Xml(Clock("a"), "4"), theme::Form::Installed, &later, nullptr, &newer) && newer);
+}
+
+TEST(ThePersonsOrderMovesLayersPastComponentsButNotPastEachOther) {
+    // From the bottom: a, hills, b, girl, c.
+    const theme::Theme t = Parsed(Xml(Clock("a") + Layer("hills") + Clock("b") + Layer("girl") + Clock("c")));
+    auto stack = [&](const Ids &order) {
+        ThemeOverrides o;
+        o.order = order;
+        return theme::Edited(t, o).Stack();
+    };
+    CHECK(theme::Edited(t, {}).Stack() == (Ids{L"a", L"hills", L"b", L"girl", L"c"}));
+    // All of them named: as they are named.
+    CHECK(stack({L"hills", L"a", L"b", L"c", L"girl"}) == (Ids{L"hills", L"a", L"b", L"c", L"girl"}));
+    // The layers named the other way round take each other's places.
+    CHECK(stack({L"a", L"girl", L"b", L"hills", L"c"}) == (Ids{L"a", L"hills", L"b", L"girl", L"c"}));
+    CHECK(stack({L"girl", L"c", L"hills", L"a", L"b"}) == (Ids{L"hills", L"c", L"girl", L"a", L"b"}));
+    // An order from before layers, or written by a version without them, names components alone: each
+    // layer goes directly over the topmost of those the theme has under it.
+    CHECK(stack({L"b", L"a", L"c"}) == (Ids{L"b", L"a", L"hills", L"girl", L"c"}));
+    CHECK(stack({L"c", L"b", L"a"}) == (Ids{L"c", L"b", L"a", L"hills", L"girl"}));
+    CHECK(stack({L"a", L"c", L"b"}) == (Ids{L"a", L"hills", L"c", L"b", L"girl"}));
+    // None of them named: at the bottom. The components not named go over everything, as ever.
+    CHECK(stack({L"c"}) == (Ids{L"hills", L"girl", L"c", L"a", L"b"}));
+    // One layer named, and the other's place would be over it: still in their own order.
+    CHECK(stack({L"girl", L"c", L"a", L"b"}) == (Ids{L"hills", L"c", L"a", L"girl", L"b"}));
+    CHECK(stack({L"gone", L"a", L"hills", L"b", L"girl", L"c"}) == (Ids{L"a", L"hills", L"b", L"girl", L"c"}));
+
+    // What the person adds goes over everything, and may then be put anywhere; not under a layer's id.
+    ThemeOverrides o;
+    o.instances[L"added"].ref = L"clock";
+    CHECK(theme::Edited(t, o).Stack() == (Ids{L"a", L"hills", L"b", L"girl", L"c", L"added"}));
+    o.order = Ids{L"added", L"a", L"b", L"c"};
+    CHECK(theme::Edited(t, o).Stack() == (Ids{L"added", L"a", L"hills", L"b", L"girl", L"c"}));
+    ThemeOverrides taken;
+    taken.instances[L"girl"].ref = L"clock";
+    std::vector<std::wstring> problems;
+    CHECK(theme::Edited(t, taken, &problems).components.size() == 3 && problems.size() == 1);
+
+    // Another wallpaper has none of the layers, whatever the order says of them; its own has them again.
+    o.order = Ids{L"girl", L"c", L"hills", L"a", L"b", L"added"};
+    o.wallpaper = L"0000000000000001";
+    CHECK(theme::Edited(t, o).layers.empty() && theme::Edited(t, o).Stack() == (Ids{L"c", L"a", L"b", L"added"}));
+    o.wallpaper = t.wallpaper;
+    CHECK(theme::Edited(t, o).Stack() == (Ids{L"hills", L"c", L"girl", L"a", L"b", L"added"}));
+
+    // In settings.ini: 64 components and 8 layers.
+    const std::wstring key = L"theme.0123456789abcdef.order = ";
+    std::wstring list;
+    for (int n = 0; n < 72; ++n) list += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
+    problems.clear();
+    Settings s = ParseSettings(L"theme = default\r\n" + key + list + L"\r\n", &problems);
+    CHECK(problems.empty() && s.OverridesFor(L"0123456789abcdef").order->size() == 72);
+    s = ParseSettings(L"theme = default\r\n" + key + list + L",more\r\n", &problems);
+    CHECK(problems.size() == 1 && !s.OverridesFor(L"0123456789abcdef").order);
+}
+
+TEST(AnItemOfTheStackIsMovedOnlyWhereItMayGo) {
+    const theme::Theme t = Parsed(Xml(Clock("a") + Layer("hills") + Clock("b") + Clock("c") + Layer("girl") + Clock("d")));
+    size_t low = 0, high = 0;
+    // A component anywhere: under the lowest layer, between them, over the topmost.
+    for (const wchar_t *id : {L"a", L"b", L"c", L"d"}) CHECK(theme::MoveRange(t, id, &low, &high) && low == 0 && high == 5);
+    // A layer up to its neighbour, which it does not pass.
+    CHECK(theme::MoveRange(t, L"hills", &low, &high) && low == 0 && high == 3);
+    CHECK(theme::MoveRange(t, L"girl", &low, &high) && low == 2 && high == 5);
+    CHECK(!theme::MoveRange(t, L"nobody", &low, &high) && theme::Moved(t, L"nobody", 0).empty());
+    CHECK(theme::Moved(t, L"hills", 5) == (Ids{L"a", L"b", L"c", L"hills", L"girl", L"d"}));
+    CHECK(theme::Moved(t, L"girl", 0) == (Ids{L"a", L"hills", L"girl", L"b", L"c", L"d"}));
+    CHECK(theme::Moved(t, L"a", 5) == (Ids{L"hills", L"b", L"c", L"girl", L"d", L"a"}));
+    CHECK(theme::Moved(t, L"d", 0) == (Ids{L"d", L"a", L"hills", L"b", L"c", L"girl"}));
+
+    // However an item is moved, the order it gives is the stack the logon screen then draws, and moving
+    // on from there works the same; three layers, two of them together.
+    const theme::Theme own = Parsed(Xml(Layer("x") + Clock("a") + Clock("b") + Layer("y") + Layer("z") + Clock("c")));
+    ThemeOverrides o;
+    unsigned seed = 7;
+    for (int n = 0; n < 2000; ++n) {
+        const theme::Theme now = theme::Edited(own, o);
+        seed = seed * 1103515245u + 12345u;
+        const Ids before = now.Stack();
+        const std::wstring id = before[(seed >> 16) % before.size()];
+        const size_t to = (seed >> 8) % 8;
+        const Ids moved = theme::Moved(now, id, to);
+        CHECK(theme::MoveRange(now, id, &low, &high));
+        CHECK((size_t)(std::find(moved.begin(), moved.end(), id) - moved.begin()) == std::clamp(to, low, high));
+        o.order = moved;
+        const Ids after = theme::Edited(own, o).Stack();
+        if (after != moved) {
+            CHECK(after == moved);
+            break;
+        }
+    }
+}
+
+TEST(ALayersShapeIsKeptDecodedAndReadExactly) {
+    const files::Shape disc = Disc(40, 30, 0.4, 0.3, 0.2, 0.1);
+    const std::vector<uint8_t> file = files::BuildShape(disc);
+    CHECK(file.size() == files::kShapeHeaderBytes + 1200 && files::BuildShape(disc) == file);
+    int w = 0, h = 0;
+    CHECK(files::IsShapeFile(file.data(), file.size(), &w, &h) && w == 40 && h == 30);
+    files::Shape wrong = disc;
+    wrong.width = 41;
+    CHECK(files::BuildShape(wrong).empty());
+
+    // A PNG of it decodes to the same shape, byte for byte.
+    std::vector<uint8_t> png, back;
+    std::wstring id, why;
+    files::Shape decoded;
+    CHECK(image::EncodeShapePng(disc, &png, &why));
+    CHECK(image::DecodeShape(png.data(), png.size(), &back, &id, &decoded, &why) == image::Status::Ok && back == file);
+    CHECK(id == Sha256Of(file.data(), file.size()) && decoded.pixels == disc.pixels);
+    // So does every level of grey; a cut-out with transparency gives its alpha, whatever its colours.
+    files::Shape levels{256, 1, {}};
+    for (int v = 0; v < 256; ++v) levels.pixels.push_back((uint8_t)v);
+    CHECK(image::EncodeShapePng(levels, &png, &why) &&
+          image::DecodeShape(png.data(), png.size(), &back, &id, &decoded, &why) == image::Status::Ok && decoded.pixels == levels.pixels);
+    const std::vector<uint8_t> cut{0, 0, 128, 128, 10, 20, 30, 255, 0, 0, 0, 0, 64, 0, 0, 64};
+    CHECK(image::EncodePremultipliedPng(4, 1, cut.data(), cut.size(), &png, &why) &&
+          image::DecodeShape(png.data(), png.size(), &back, &id, &decoded, &why) == image::Status::Ok);
+    CHECK(decoded.pixels == (std::vector<uint8_t>{128, 255, 0, 64}));
+
+    const Sandbox box;
+    const std::wstring path = files::ShapePath(L"f" + std::wstring(63, L'0')), info = files::InfoPath(L"f" + std::wstring(63, L'0'));
+    const std::wstring name = L"f" + std::wstring(63, L'0');
+    files::File f;
+    files::Shape read;
+    auto keep = [&](const std::vector<uint8_t> &bytes, const files::File &ini) {
+        DeleteFileW(path.c_str());
+        return Write(path, bytes) && Write(info, files::Serialize(ini));
+    };
+    CHECK(keep(file, Info(disc)) && files::LoadShapeInfo(name, &f, &why) && f.path == path && f.width == 40 && f.kind == files::Kind::Shape);
+    CHECK(files::ReadShape(path, &read, &why) && read.pixels == disc.pixels);
+    // Too short, too long, another size than its .ini's, sides out of range or that overflow, no header.
+    auto refused = [&](std::vector<uint8_t> bytes, const files::File &ini) {
+        return keep(bytes, ini) && !files::LoadShapeInfo(name, &f, &why) && !why.empty();
+    };
+    std::vector<uint8_t> bytes = file;
+    bytes.pop_back();
+    CHECK(refused(bytes, Info(disc)) && !files::ReadShape(path, &read, &why));
+    bytes = file;
+    bytes.push_back(0);
+    CHECK(refused(bytes, Info(disc)) && !files::ReadShape(path, &read, &why));
+    files::File other = Info(disc);
+    other.width = 30, other.height = 40;
+    CHECK(refused(file, other));
+    for (const std::pair<uint32_t, uint32_t> size : {std::pair<uint32_t, uint32_t>{0, 30}, {4097, 1}, {0xFFFFFFFF, 0xFFFFFFFF}, {0x80000000, 2}}) {
+        bytes = file;
+        for (int k = 0; k < 4; ++k) bytes[8 + k] = (uint8_t)(size.first >> (8 * k)), bytes[12 + k] = (uint8_t)(size.second >> (8 * k));
+        CHECK(!files::IsShapeFile(bytes.data(), bytes.size()) && refused(bytes, Info(disc)) && !files::ReadShape(path, &read, &why));
+    }
+    CHECK(refused({}, Info(disc)) && refused({'A', 'L'}, Info(disc)) && refused(std::vector<uint8_t>(file.size(), 0), Info(disc)));
+    files::File picture = Info(disc);
+    picture.kind = files::Kind::Picture;
+    CHECK(refused(file, picture));
+    // A second name for a file elsewhere, and a link.
+    const std::wstring elsewhere = box.box + L"\\elsewhere.bin";
+    CHECK(keep(file, Info(disc)) && Write(elsewhere, file) && DeleteFileW(path.c_str()));
+    CHECK(CreateHardLinkW(path.c_str(), elsewhere.c_str(), nullptr) && !files::LoadShapeInfo(name, &f, &why) && !files::ReadShape(path, &read, &why));
+    DeleteFileW(path.c_str());
+    if (CreateSymbolicLinkW(path.c_str(), elsewhere.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+        CHECK(!files::LoadShapeInfo(name, &f, &why) && !files::ReadShape(path, &read, &why));
+}
+
+TEST(CommitFileShapeKeepsAShapeOnceAndRefusesTheRest) {
+    const std::wstring root = ScratchDir(L"commit");
+    scratch::PlainTarget target(root + L"\\store");
+    const files::Shape disc = Disc(32, 18, 0.5, 0.3, 0.2, 0.1);
+    const std::vector<uint8_t> file = files::BuildShape(disc);
+    files::File claims = Info(disc);
+    claims.width = claims.height = 7;  // worked out again from the shape
+    std::wstring id;
+    CHECK(store::CommitFile(target, Stage(root, file, claims), L"shape", &id) == commit::kOk && id == Sha256Of(file.data(), file.size()));
+    files::File back;
+    CHECK(files::Parse(scratch::ReadText(store::In(target, files::InfoPath(id)), files::kMaxInfoBytes), &back) &&
+          back.kind == files::Kind::Shape && back.width == 32 && back.height == 18);
+    CHECK(Exists(store::In(target, files::ShapePath(id))));
+    CHECK(store::CommitFile(target, Stage(root, file, claims), L"shape", &id) == commit::kOk);
+    std::vector<commit::Command> commands;
+    CHECK(commit::Parse({L"--commit-file", ImportDir(root), L"shape"}, &commands) == commit::kOk && commands.size() == 1);
+    CHECK(commit::Parse({L"--commit-file", ImportDir(root), L"mask"}, &commands) == commit::kBadArgs);
+
+    auto refused = [&](const std::wstring &dir, const wchar_t *kind = L"shape") { return store::CommitFile(target, dir, kind) == commit::kFailed; };
+    std::vector<uint8_t> bytes = file;
+    bytes.pop_back();
+    CHECK(refused(Stage(root, bytes, claims)));
+    bytes = file;
+    bytes.resize(bytes.size() + 4096);
+    CHECK(refused(Stage(root, bytes, claims)));
+    bytes = file;
+    bytes[9] = 0xFF;  // 65312 wide
+    CHECK(refused(Stage(root, bytes, claims)));
+    bytes.assign((size_t)files::kMaxShapeFileBytes + 1, 0);
+    std::copy(file.begin(), file.begin() + 16, bytes.begin());
+    CHECK(refused(Stage(root, bytes, claims)));
+    files::File picture = claims;
+    picture.kind = files::Kind::Picture;
+    CHECK(refused(Stage(root, file, picture)) && refused(Stage(root, file, claims), L"picture") && refused(Stage(root, file, claims), L"image"));
+    std::wstring dir = Stage(root, file, claims);
+    Write(dir + L"\\extra.txt", std::string("x"));
+    CHECK(refused(dir));
+    // A second name for a file elsewhere.
+    dir = Stage(root, file, claims);
+    DeleteFileW((dir + L"\\shape.bin").c_str());
+    Write(root + L"\\elsewhere.bin", file);
+    CHECK(CreateHardLinkW((dir + L"\\shape.bin").c_str(), (root + L"\\elsewhere.bin").c_str(), nullptr) && refused(dir));
+    secure::RemoveTree(root);
+}
+
+// A theme package with layers, through the importer, the elevated helper and the exporter, against a
+// scratch copy of the stores.
+namespace {
+
+struct Packages {
+    std::wstring root = ScratchDir(L"package");
+    scratch::PlainTarget target{root + L"\\store"};
+    const files::Shape hills = Disc(64, 36, 0.5, 0.6, 0.3, 0.05), girl = Disc(48, 27, 0.3, 0.2, 0.15, 0.1);
+    ~Packages() { secure::RemoveTree(root); }
+
+    std::vector<uint8_t> Png(const files::Shape &s) {
+        std::vector<uint8_t> png;
+        std::wstring why;
+        CHECK(image::EncodeShapePng(s, &png, &why));
+        return png;
+    }
+    std::vector<uint8_t> WallpaperPng() {
+        const image::Picture p = Smooth(64, 36);
+        std::vector<uint8_t> png;
+        std::wstring why;
+        CHECK(image::EncodePng(p.width, p.height, p.bgra.data(), p.bgra.size(), &png, &why));
+        return png;
+    }
+    // hills under girl, one shape between them twice, and three components among them.
+    std::string ThemeXml(const std::string &more = "") {
+        return Xml(Clock("a") + Layer("hills", "layers/far-hills.png") + Clock("b") + Layer("girl", "layers/girl.png") +
+                       Layer("haze", "layers/far-hills.png") + Clock("c") + more,
+                   "3", "wallpaper.png");
+    }
+    std::vector<uint8_t> Pack(const std::string &xml, std::vector<package::Item> more) {
+        more.insert(more.begin(), {{"theme.xml", L"", {xml.begin(), xml.end()}}, {"wallpaper.png", L"", WallpaperPng()}});
+        std::vector<uint8_t> zip;
+        std::wstring why;
+        if (!package::WriteToMemory(more, &zip, &why)) std::printf("  %s\n", ToUtf8(why).c_str());
+        return zip;
+    }
+    // Stages the package; the import directory.
+    staging::Result Stage(const std::vector<uint8_t> &zip, std::wstring *dir) {
+        const std::wstring file = root + L"\\" + RandomHex(4) + L".altheme";
+        Write(file, zip);
+        *dir = ImportDir(root);
+        const std::atomic<bool> cancel{false};
+        return staging::Package(file, *dir, cancel, nullptr);
+    }
+    std::wstring Import(const std::vector<uint8_t> &zip) {
+        std::wstring dir;
+        const staging::Result r = Stage(zip, &dir);
+        if (!r.ok) std::printf("  %s\n", ToUtf8(r.error).c_str());
+        store::PackageResult installed;
+        CHECK(r.ok && store::CommitPackage(target, dir, &installed) == commit::kOk);
+        return installed.themeId;
+    }
+    std::vector<uint8_t> Export(const std::wstring &id, const Settings &s = {}) {
+        std::vector<package::Item> items;
+        std::vector<uint8_t> zip;
+        std::wstring error;
+        const bool ok = exporter::Build(id, s, scratch::ScratchStore(target), root, &items, &error) && package::WriteToMemory(items, &zip, &error);
+        if (!ok) std::printf("  %s\n", ToUtf8(error).c_str());
+        CHECK(ok);
+        return zip;
+    }
+    // What a package says: its theme, and how many shapes it carries.
+    theme::Theme Read(const std::vector<uint8_t> &zip, size_t *shapes) {
+        package::Reader reader;
+        std::wstring why;
+        std::vector<uint8_t> xml;
+        theme::Theme t;
+        CHECK(reader.OpenBytes(zip, &why) && reader.Read(reader.Theme(), package::kMaxXmlBytes, &xml, &why) &&
+              theme::Parse(std::string_view((const char *)xml.data(), xml.size()), theme::Form::Package, &t, &why));
+        *shapes = reader.Layers().size();
+        return t;
+    }
+    std::vector<std::wstring> Kept() {
+        std::vector<std::wstring> ids;
+        for (const files::Shape *s : {&hills, &girl}) {
+            const std::vector<uint8_t> file = files::BuildShape(*s);
+            ids.push_back(Sha256Of(file.data(), file.size()));
+        }
+        return ids;
+    }
+};
+
+}  // namespace
+
+TEST(AThemePackageCarriesItsLayersAndEachShapeOnce) {
+    Packages p;
+    const std::vector<uint8_t> zip =
+        p.Pack(p.ThemeXml(), {{"layers/far-hills.png", L"", p.Png(p.hills)}, {"layers/girl.png", L"", p.Png(p.girl)}});
+    const std::wstring id = p.Import(zip);
+    const std::vector<std::wstring> kept = p.Kept();
+    theme::Theme t;
+    std::wstring why;
+    CHECK(scratch::ScratchStore(p.target).LoadTheme(id, &t, &why));
+    CHECK(t.Stack() == (Ids{L"a", L"hills", L"b", L"girl", L"haze", L"c"}) && t.layers.size() == 3);
+    CHECK(t.layers[0].shape == kept[0] && t.layers[1].shape == kept[1] && t.layers[2].shape == kept[0] && t.layers[1].name == L"The girl");
+    for (const std::wstring &shape : kept) CHECK(Exists(store::In(p.target, files::ShapePath(shape))));
+
+    // Exported it names its layers, with two shapes; imported into empty stores and exported again, it is
+    // the same package.
+    const std::vector<uint8_t> first = p.Export(id);
+    size_t shapes = 0;
+    const theme::Theme packed = p.Read(first, &shapes);
+    CHECK(shapes == 2 && packed.Stack() == t.Stack() && packed.layers[0].name == L"The hills" && packed.layers[0].shape == packed.layers[2].shape);
+    Packages empty;
+    CHECK(empty.Export(empty.Import(first)) == first);
+
+    // Rearranged by the person, it is exported as they have it.
+    Settings s;
+    s.themeOverrides[id].order = Ids{L"hills", L"a", L"b", L"c", L"girl", L"haze"};
+    CHECK(p.Read(p.Export(id, s), &shapes).Stack() == *s.themeOverrides[id].order && shapes == 2);
+    // With another wallpaper of theirs in place of the theme's, it has no layers, and no shapes: a package
+    // every version since format 1 reads.
+    const image::Picture other = Smooth(80, 45);
+    const std::vector<uint8_t> bmp = bitmap::Build(other.width, other.height, other.bgra.data(), other.bgra.size());
+    const std::wstring mine = L"00000000000000aa", dir = store::In(p.target, WallpaperDir(mine));
+    WallpaperInfo w;
+    w.kind = WallpaperKind::Image;
+    w.name = w.sourceName = L"mine.png";
+    w.importedAt = L"2026-12-07T12:00:00";
+    w.width = other.width;
+    w.height = other.height;
+    w.sha256 = Sha256Of(bmp.data(), bmp.size());
+    CHECK(paths::CreateDirectories(dir) && Write(dir + L"\\image.bmp", bmp) && Write(dir + L"\\wallpaper.ini", ToUtf8(SerializeWallpaperInfo(w))));
+    s.themeOverrides[id].wallpaper = mine;
+    const theme::Theme without = p.Read(p.Export(id, s), &shapes);
+    CHECK(shapes == 0 && without.layers.empty() && without.Stack() == (Ids{L"a", L"b", L"c"}));
+    CHECK(theme::Normalize(without).find("format=\"1\"") != std::string::npos);
+    // The built-in wallpaper likewise.
+    s.themeOverrides[id].wallpaper = L"default";
+    CHECK(p.Read(p.Export(id, s), &shapes).layers.empty() && shapes == 0);
+    // A theme made of a picture has none.
+    const std::wstring picture = p.root + L"\\mine.png";
+    CHECK(Write(picture, p.WallpaperPng()));
+    const std::wstring imported = ImportDir(p.root);
+    const std::atomic<bool> cancel{false};
+    store::PackageResult made;
+    CHECK(staging::Media(picture, imported, cancel, nullptr).ok && store::CommitPackage(p.target, imported, &made) == commit::kOk);
+    CHECK(p.Read(p.Export(made.themeId), &shapes).layers.empty() && shapes == 0);
+
+    // A shape the library has lost: the theme goes without that layer.
+    DeleteFileW(store::In(p.target, files::ShapePath(kept[1])).c_str());
+    CHECK(p.Read(p.Export(id), &shapes).Stack() == (Ids{L"a", L"hills", L"b", L"haze", L"c"}) && shapes == 1);
+}
+
+TEST(AThemePackageAndItsLayersMustAgree) {
+    Packages p;
+    std::wstring dir;
+    const package::Item hills{"layers/far-hills.png", L"", p.Png(p.hills)}, girl{"layers/girl.png", L"", p.Png(p.girl)};
+    const std::string notPicture = "not a picture";
+    // A shape missing, one nothing names, and one that is no picture.
+    staging::Result r = p.Stage(p.Pack(p.ThemeXml(), {hills}), &dir);
+    CHECK(!r.ok && r.error.find(L"layers/girl.png") != std::wstring::npos);
+    r = p.Stage(p.Pack(p.ThemeXml(), {hills, girl, {"layers/more.png", L"", p.Png(p.girl)}}), &dir);
+    CHECK(!r.ok && r.error.find(L"layers/more.png") != std::wstring::npos);
+    r = p.Stage(p.Pack(p.ThemeXml(), {hills, {"layers/girl.png", L"", {notPicture.begin(), notPicture.end()}}}), &dir);
+    CHECK(!r.ok && r.error.find(L"layers/girl.png") != std::wstring::npos);
+    // More shapes than a theme has layers.
+    std::vector<package::Item> nine{{"theme.xml", L"", {'<', 't', '/', '>'}}};
+    for (int n = 0; n < 9; ++n) nine.push_back({"layers/" + std::to_string(n) + ".png", L"", {1}});
+    std::vector<uint8_t> zip;
+    std::wstring why;
+    CHECK(!package::WriteToMemory(nine, &zip, &why) && why.find(L"layers") != std::wstring::npos);
+
+    // The elevated side checks the staging again: a shape of the wrong length, one too many, one missing.
+    auto refusedAfter = [&](const std::function<void(const std::wstring &)> &change) {
+        const staging::Result staged = p.Stage(p.Pack(p.ThemeXml(), {hills, girl}), &dir);
+        change(dir);
+        return staged.ok && store::CommitPackage(p.target, dir) == commit::kFailed && !Exists(store::In(p.target, files::ShapePath(p.Kept()[0])));
+    };
+    CHECK(refusedAfter([](const std::wstring &d) { Write(d + L"\\layers\\girl\\shape.bin", std::string("ALSHAPE\1")); }));
+    CHECK(refusedAfter([](const std::wstring &d) { CreateDirectoryW((d + L"\\layers\\more").c_str(), nullptr); }));
+    CHECK(refusedAfter([](const std::wstring &d) { secure::RemoveTree(d + L"\\layers\\girl"); }));
+    // A failure later on takes the shapes out again.
+    p.target.FailWritesOf(L"theme.xml");
+    CHECK(refusedAfter([](const std::wstring &) {}));
+}
+
+TEST(AShapeGoesWithTheLastThemeThatNamesIt) {
+    Packages p;
+    const std::vector<uint8_t> zip =
+        p.Pack(p.ThemeXml(), {{"layers/far-hills.png", L"", p.Png(p.hills)}, {"layers/girl.png", L"", p.Png(p.girl)}});
+    const std::wstring first = p.Import(zip), second = p.Import(zip);
+    const std::vector<std::wstring> kept = p.Kept();
+    for (const std::wstring &id : kept) {
+        Age(store::In(p.target, files::ShapePath(id)));
+        Age(store::In(p.target, files::InfoPath(id)));
+    }
+    auto there = [&] {
+        return Exists(store::In(p.target, files::ShapePath(kept[0]))) && Exists(store::In(p.target, files::ShapePath(kept[1]))) &&
+               Exists(store::In(p.target, files::InfoPath(kept[0])));
+    };
+    CHECK(there() && store::RemoveTheme(p.target, first) == commit::kOk && there());
+    CHECK(store::RemoveTheme(p.target, second) == commit::kOk);
+    for (const std::wstring &id : kept)
+        CHECK(!Exists(store::In(p.target, files::ShapePath(id))) && !Exists(store::In(p.target, files::InfoPath(id))));
+}
+
+TEST(OnlyLayersThatCoverSomethingReachTheLockScreen) {
+    Sandbox box;
+    const std::string shape = box.Shape(Disc(64, 36, 0.5, 0.3, 0.2, 0.1)), wallpaper = box.Wallpaper(Smooth(64, 36));
+    auto resolved = [&](const std::string &body, std::vector<std::wstring> *problems, const std::string &ref) {
+        Settings s;
+        s.theme = box.Theme(Parsed(Xml(body, "3", ref.c_str())));
+        return ResolveTheme(s, L"", problems);
+    };
+    std::vector<std::wstring> problems;
+    ResolvedTheme r = resolved(Layer("x", shape) + Clock("a") + Layer("y", shape) + Clock("b") + Layer("z", shape), &problems, wallpaper);
+    CHECK(problems.empty() && r.components.size() == 2 && r.layers.size() == 2);
+    CHECK(r.layers[0].id == L"y" && r.layers[0].over == 1 && r.layers[1].id == L"z" && r.layers[1].over == 2);
+    CHECK(r.layers[0].shape == files::ShapePath(FromUtf8(shape)));
+    // Over nothing that is shown.
+    r = resolved("<component id=\"a\" ref=\"clock\" visible=\"false\"/>" + Layer("y", shape) + Clock("b"), &problems, wallpaper);
+    CHECK(problems.empty() && r.layers.empty());
+    // Its shape not there: the stack without it, said once.
+    r = resolved(Clock("a") + Layer("y", kShape) + Clock("b") + Layer("z", shape), &problems, wallpaper);
+    CHECK(problems.size() == 1 && r.layers.size() == 1 && r.layers[0].id == L"z" && r.layers[0].over == 2);
+    // The built-in wallpaper, none, and the default one in place of one that is not there.
+    problems.clear();
+    CHECK(resolved(Clock("a") + Layer("y", shape), &problems, "default").layers.empty() && problems.empty());
+    CHECK(resolved(Clock("a") + Layer("y", shape), &problems, "none").layers.empty() && problems.empty());
+    CHECK(resolved(Clock("a") + Layer("y", shape), &problems, "dddddddddddddddd").layers.empty());
+    WallpaperInfo plugin;
+    plugin.kind = WallpaperKind::Plugin;
+    CHECK(!TakesLayers(plugin));
+
+    // The steps a stack is drawn in.
+    using layers::Steps;
+    CHECK(Steps(3, {}, {}).size() == 1 && Steps(3, {0}, {true}).size() == 1 && Steps(3, {2}, {false}).size() == 1);
+    const std::vector<layers::Step> steps = Steps(3, {1, 1, 3}, {true, false, true});
+    CHECK(steps.size() == 3 && steps[0].last == 1 && steps[0].layer == 0 && steps[1].first == 1 && steps[1].last == 3 && steps[1].layer == 2 &&
+          steps[2].first == 3 && steps[2].last == 3 && steps[2].layer == layers::kNone);
+}
+
+// A layer over one component is s*W + (1-s)*(the component over W), wherever the wallpaper lies: in every
+// fit, around a focal point, darkened, blurred, and across two displays.
+TEST(ALayerIsTheWallpaperAgainThroughItsShape) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        const files::Shape disc = Disc(160, 120, 0.62, 0.5, 0.2, 0.06);
+        theme::Theme t = Parsed(Xml(Layer("girl", box.Shape(disc)), "3", box.Wallpaper(Smooth(320, 240)).c_str()));
+        t.components = {Ring(L"ring", L"center")};
+        t.layers[0].over = 1;
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 640, 360})}, tall{Monitor(1, {0, 0, 270, 480})},
+            two{Monitor(1, {0, 0, 400, 300}), Monitor(2, {400, 0, 800, 300})};
+        struct Case {
+            const std::vector<MonitorInfo> *monitors;
+            Scaling fit;
+            Focus focus;
+            float brightness, blur;
+        };
+        for (const Case &c : {Case{&one, Scaling::Fill, {}, 1, 0}, Case{&one, Scaling::Fit, {}, 1, 0}, Case{&one, Scaling::Stretch, {}, 0.5f, 0},
+                              Case{&one, Scaling::Fill, {0.2f, 0.9f}, 1, 0}, Case{&tall, Scaling::Fill, {0.4f, 0.5f}, 1, 0},
+                              Case{&one, Scaling::Fill, {}, 0.8f, 2.0f}, Case{&tall, Scaling::Fit, {}, 1, 3.0f}, Case{&two, Scaling::Fill, {}, 1, 0},
+                              Case{&two, Scaling::Fill, {}, 1, 2.0f}}) {
+            t.fit = c.fit;
+            t.focus = c.focus;
+            t.brightness = c.brightness;
+            t.blur = c.blur;
+            theme::Theme uncovered = t, bare = t;
+            uncovered.layers.clear();
+            bare.layers.clear();
+            bare.components.clear();
+            Settings s;
+            s.componentDisplays = ComponentDisplays::All;
+            if (c.monitors->size() > 1) s.monitorMode = MonitorMode::Span;
+            s.theme = box.Theme(t);
+            const Picture covered = Locked(s, *c.monitors, 1);
+            s.theme = box.Theme(uncovered);
+            Picture expected = Locked(s, *c.monitors, 0);
+            s.theme = box.Theme(bare);
+            const Picture wallpaper = Locked(s, *c.monitors, 0);
+            CHECK(Apart(covered, expected) > 40 && Apart(covered, wallpaper) > 40);  // it covers part of the ring
+            // The shape where the logon screen's own arithmetic has the picture, not whole pixels.
+            const double W = expected.width, H = expected.height, sx = W / 320, sy = H / 240;
+            const double k = c.fit == Scaling::Fill ? std::max(sx, sy) : std::min(sx, sy);
+            const double pw = c.fit == Scaling::Stretch ? W : 320 * k, ph = c.fit == Scaling::Stretch ? H : 240 * k;
+            auto offset = [&](double canvas, double length, double focus) {
+                return length > canvas ? std::clamp(canvas / 2 - focus * length, canvas - length, 0.0) : (canvas - length) / 2;
+            };
+            std::vector<uint8_t> placed =
+                layers::Place(disc, offset(W, pw, c.fit == Scaling::Fill ? c.focus.x : 0.5), offset(H, ph, c.fit == Scaling::Fill ? c.focus.y : 0.5), pw, ph,
+                              (int)W, (int)H);
+            if (c.blur > 0) {
+                std::vector<uint8_t> grey(placed.size() * 4);
+                for (size_t i = 0; i < placed.size(); ++i) grey[i * 4] = placed[i];
+                const std::vector<app::Screen> wall = app::Wall(s, *c.monitors, expected.width, expected.height);
+                app::BlurWallpaper(grey.data(), expected.width, expected.height, c.blur, wall);
+                for (size_t i = 0; i < placed.size(); ++i) placed[i] = grey[i * 4];
+            }
+            layers::Cover(expected.bgra.data(), wallpaper.bgra.data(), placed.data(), placed.size());
+            const int apart = Apart(covered, expected);
+            if (apart > 2) std::printf("  fit %d, focus %g,%g, blur %g, %zu display(s): %d apart\n", (int)c.fit, c.focus.x, c.focus.y, c.blur, c.monitors->size(), apart);
+            CHECK(apart <= 2);
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A plugin's own front layer (plugins.h) goes over its blurred wallpaper where it has something, and leaves
+// the rest as it was.
+TEST(APluginsFrontLayerGoesOverItsBlurredWallpaper) {
+    using Microsoft::WRL::ComPtr;
+    Sandbox box;
+    const std::wstring still = WallpaperImagePath(FromUtf8(box.Wallpaper(Smooth(64, 64))));
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                      &device, nullptr, &context)));
+    if (!device) return;
+    auto texture = [&](const std::vector<uint32_t> &pixels, UINT bind) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = d.Height = 64;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = bind;
+        const D3D11_SUBRESOURCE_DATA data{pixels.data(), 64 * 4, 0};
+        ComPtr<ID3D11Texture2D> t;
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, &data, &t)));
+        return t;
+    };
+    // The plugin's frame grey all over; its front layer red in the left half, nothing in the right.
+    std::vector<uint32_t> grey(64 * 64, 0xFF808080), half(64 * 64, 0);
+    for (size_t i = 0; i < half.size(); ++i)
+        if (i % 64 < 32) half[i] = 0xFFFF0000;
+    ComPtr<ID3D11ShaderResourceView> frame, front;
+    CHECK(SUCCEEDED(device->CreateShaderResourceView(texture(grey, D3D11_BIND_SHADER_RESOURCE).Get(), nullptr, &frame)) &&
+          SUCCEEDED(device->CreateShaderResourceView(texture(half, D3D11_BIND_SHADER_RESOURCE).Get(), nullptr, &front)));
+    for (const float blur : {0.0f, 5.0f}) {
+        Presenter presenter;
+        CHECK(presenter.UseDevice(device.Get()));
+        Presenter::Target t;
+        t.rect = t.canvas = {0, 0, 64, 64};
+        t.wallpaper.source = plan::Source::Plugin;
+        t.wallpaper.path = still;
+        t.wallpaper.blur = blur;
+        presenter.SetTargets({t});
+        CHECK(presenter.LoadImageNow(still, still));
+        Presenter::Picture p;
+        p.kind = Presenter::Picture::Kind::Scene;
+        p.scene = frame.Get();
+        p.sceneW = p.sceneH = 64;
+        p.sceneMix = 1.0f;
+        p.front = front.Get();
+        const ComPtr<ID3D11Texture2D> to = texture(grey, D3D11_BIND_RENDER_TARGET);
+        CHECK(presenter.Draw(0, p, 0.0f, to.Get()));
+        D3D11_TEXTURE2D_DESC d{};
+        to->GetDesc(&d);
+        d.BindFlags = 0;
+        d.Usage = D3D11_USAGE_STAGING;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging)));
+        context->CopyResource(staging.Get(), to.Get());
+        CHECK(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)));
+        const uint32_t *row = (const uint32_t *)((const uint8_t *)map.pData + 32 * map.RowPitch);
+        const uint32_t left = row[8] & 0xFFFFFF, right = row[56] & 0xFFFFFF;
+        if (left != 0xFF0000 || right != 0x808080) std::printf("  blur %g: %06x, %06x\n", blur, left, right);
+        CHECK(left == 0xFF0000 && right == 0x808080);
+        context->Unmap(staging.Get(), 0);
+    }
+}
+
+// hills under girl and three components, one under both, one between them with glass, one on top: the same
+// picture from the logon screen and from the settings app, whole or as the components alone laid over the
+// wallpaper, and as the theme's cover; and the same again when the person's order swaps the layers.
+TEST(AStackIsDrawnAlikeEverywhere) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        Sandbox box;
+        theme::Theme t = Parsed(Xml(Layer("hills", box.Shape(Disc(192, 108, 0.35, 0.5, 0.15, 0.04))) +
+                                        Layer("girl", box.Shape(Disc(256, 144, 0.6, 0.45, 0.12, 0.08))),
+                                    "3", box.Wallpaper(Smooth(960, 540)).c_str()));
+        t.components = {Ring(L"low", L"center"),
+                        {L"middle", L"moon", true, {{L"p1.anchor", L"center"}, {L"p1.size", L"12"}, {L"p1.offset-x", L"4"}}},
+                        {L"high", L"spectrum_ring", true, {{L"p1.anchor", L"right"}, {L"p1.size", L"14"}, {L"content.center", L"circle"}, {L"p1.offset-x", L"12"}}}};
+        t.layers[0].over = 1;
+        t.layers[1].over = 2;
+        const std::vector<MonitorInfo> one{Monitor(1, {0, 0, 960, 540})};
+        for (const float blur : {0.0f, 1.5f}) {
+            t.blur = blur;
+            Settings s;
+            s.theme = box.Theme(t);
+            const Picture locked = Locked(s, one, 2);
+            Write(paths::SettingsPath(), ToUtf8(SerializeSettings(s)));
+            app::Library library(app::DiskStores());
+            app::Pictures pictures(library);
+            const theme::Theme shown = library.Edited(s.theme);
+            Picture whole, under, over;
+            std::vector<app::Glass> glasses;
+            CHECK(pictures.Theme(shown, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
+            CHECK(pictures.Theme(shown, 960, 540, app::Draw::WallpaperOnly, &under, nullptr, nullptr, L"", nullptr, s.theme));
+            // The layers show in it: without them it is another picture.
+            theme::Theme bare = shown;
+            bare.layers.clear();
+            Picture without;
+            CHECK(pictures.Theme(bare, 960, 540, app::Draw::Everything, &without, nullptr, nullptr, L"", nullptr, s.theme) && Apart(without, whole) > 40);
+            // The two draw it to within two levels; three where it is blurred, as the graphics card and the
+            // processor blur the wallpaper and the shapes to within a level or two (gpublur_tests.cpp), and
+            // the glass over them makes colours more vivid, and that difference with them.
+            const int apart = Apart(locked, whole);
+            if (apart > 2) std::printf("  blur %g: the logon screen and the settings app are %d apart\n", blur, apart);
+            CHECK(apart <= (blur > 0.0f ? 3 : 2));
+
+            // The components alone, which the page lays over the wallpaper it plays: what the layers cover is
+            // cut out. Glass is the page's to draw there, and says which layer is over it.
+            theme::Theme flat = shown;
+            flat.components[1] = Ring(L"middle", L"right");
+            CHECK(pictures.Theme(flat, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
+            CHECK(pictures.Theme(flat, 960, 540, app::Draw::ComponentsOnly, &over, nullptr, nullptr, L"", nullptr, s.theme));
+            for (size_t i = 0; i < over.bgra.size(); ++i)
+                if (i % 4 != 3) under.bgra[i] = (uint8_t)std::min(255, over.bgra[i] + (under.bgra[i] * (255 - over.bgra[i | 3]) + 127) / 255);
+            CHECK(Apart(under, whole) <= 2);
+            CHECK(pictures.Theme(shown, 960, 540, app::Draw::ComponentsOnly, &over, nullptr, nullptr, L"", nullptr, s.theme, nullptr, &glasses));
+            CHECK(std::any_of(glasses.begin(), glasses.end(), [](const app::Glass &g) { return g.instance == L"middle" && g.under == 1; }));
+
+            // Swapped by the person's order: nothing changes.
+            s.themeOverrides[s.theme].order = Ids{L"low", L"girl", L"middle", L"hills", L"high"};
+            CHECK(Apart(Locked(s, one, 2), locked) == 0);
+            // But a layer moved past a component does.
+            s.themeOverrides[s.theme].order = Ids{L"low", L"hills", L"girl", L"middle", L"high"};
+            CHECK(Apart(Locked(s, one, 2), locked) > 10);
+        }
+
+        // The cover the Workshop shows has the layers too.
+        Settings s;
+        t.blur = 0.0f;
+        const std::wstring with = box.Theme(t);
+        t.layers.clear();
+        const std::wstring bare = box.Theme(t);
+        Picture a, b;
+        CHECK(app::themepreview::Cover(s, with, DiskStore(), box.box + L"\\with.jpg").ok && LoadPicture(box.box + L"\\with.jpg", 0, &a));
+        CHECK(app::themepreview::Cover(s, bare, DiskStore(), box.box + L"\\bare.jpg").ok && LoadPicture(box.box + L"\\bare.jpg", 0, &b));
+        CHECK(Apart(a, b) > 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}

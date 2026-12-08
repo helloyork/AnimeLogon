@@ -48,16 +48,9 @@ target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.
 include(${PROJECT_SOURCE_DIR}/cmake/CompileShader.cmake)
 target_sources(animelogon_tests PRIVATE gpublur_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/gpublur.cpp)
-foreach(entry IN ITEMS VS Box Gauss Up)
-    string(TOLOWER ${entry} lower)
-    if(entry STREQUAL "VS")
-        set(profile vs_5_0)
-    else()
-        set(profile ps_5_0)
-    endif()
-    animelogon_compile_shader(animelogon_tests ${PROJECT_SOURCE_DIR}/overlay/shaders/blur.hlsl ${entry} ${profile}
-                              g_blur_${lower} blur_${lower}.h)
-endforeach()
+# The shaders are the overlay's, whose presenter draws the layers of themes in layers_tests.cpp.
+include(${PROJECT_SOURCE_DIR}/overlay/shaders/shaders.cmake)
+animelogon_overlay_shaders(animelogon_tests)
 target_sources(animelogon_tests PRIVATE scenegraph_tests.cpp)
 target_sources(animelogon_tests PRIVATE scene_runtime_tests.cpp)
 target_sources(animelogon_tests PRIVATE web_tests.cpp websettings_tests.cpp webimport_tests.cpp)
@@ -224,6 +217,13 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/library.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
+# An author's projects: their folders, the edits to a scene, one undo for all of a project, and building
+# one through the importer and the elevated commands into a sandbox's library.
+target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.
 target_sources(animelogon_tests PRIVATE updates_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/updates.cpp)
 # The settings app's preview of a web wallpaper, in the sandbox where the CEF runtime is there.
@@ -348,3 +348,8 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 # Pictures from data as CSS background images: url({Media.cover}) and the rest, drawn as an <img>'s,
 # and refused where a component may not read them or writes one out.
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
+# Layers cut out of a theme's wallpaper: the format, the order the person gives them, their shapes in the
+# library and in packages, and a stack of layers and components drawn by the logon screen's presenter, the
+# settings app's pictures and a theme's cover alike.
+target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp)
+target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)

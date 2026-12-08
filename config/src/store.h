@@ -33,6 +33,9 @@
 //                       canonical bitmap layout, bitmap.h, each side 1 to 2048, every colour at most its
 //                       alpha, every byte checked here) and file.ini (its name); kept as
 //                       files\<sha256 of picture.bmp>.picture, its size worked out here.
+//                       shape: shape.bin (the shape of a theme's layer: files.h's layout, each side 1 to
+//                       4096, exactly as long as its size says, checked here) and file.ini (its name); kept as
+//                       files\<sha256 of shape.bin>.shape, its size worked out here.
 //                       Each is kept once however often it comes: the same file again writes nothing.
 //   --commit-package    theme.xml in package form (theme.h);
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
@@ -53,7 +56,9 @@
 //                       greeting\1\ to greeting\<n>\, each staged as for --commit-file, exactly when
 //                       theme.xml's <greeting> names n sounds: the first <sound>'s in 1\, and so on;
 //                       kept in files\ as --commit-file keeps one, and theme.xml then names each by
-//                       its library id.
+//                       its library id;
+//                       layers\<name>\, staged as for --commit-file shape, one for each layers/<name>.png
+//                       theme.xml's layers name; kept in files\, and then named by its library id, likewise.
 //   --commit-plugin     plugin.alplugin, a plugin (plugin.h), checked in full here: its contract and
 //                       architecture, and every file against the manifest. Nothing says who made it:
 //                       the settings app has warned the person and asked them to confirm before this
@@ -125,9 +130,9 @@ int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also removes the sound files no theme names any more (RemoveUnnamedFiles).
 int RemoveTheme(const Target &t, const std::wstring &id);
-// A staged file into the library's files\ (`kind` is "audio", "font", "image", "video" or "picture").
-// Its id is the SHA-256 of sound.wav, font.bin, media.bin or picture.bmp, which the settings app works
-// out as well; `id` receives it.
+// A staged file into the library's files\ (`kind` is "audio", "font", "image", "video", "picture" or
+// "shape"). Its id is the SHA-256 of sound.wav, font.bin, media.bin, picture.bmp or shape.bin, which the
+// settings app works out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
 // Removes the library file with this id, the file and its .ini, whatever names it: the settings app
 // has put the settings that named it back first (`--remove-file`). kOk when nothing of it is left,
@@ -163,7 +168,7 @@ std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);
 // cannot be read, which might have named one.
 bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named);
 // Removes the library files that neither settings.ini (Target::ReadSettings) nor an installed theme
-// names -- sounds, pictures for components, pictures and videos for pages -- except `keep` and files
+// names -- sounds, pictures for components, layers' shapes, pictures and videos for pages -- except `keep` and files
 // written in the last ten minutes -- a file just committed that the settings app has yet to name. Any
 // value shaped like a file id counts as naming one. Does nothing when settings.ini or a theme could not
 // be read without a problem: what could not be read might have named a file. Font files stay until

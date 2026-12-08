@@ -64,8 +64,11 @@ public:
     void SetWallpaper(size_t target, const plan::Wallpaper &wallpaper);
 
     // The components drawn over the targets: for each target, the instances of `layer` it
-    // shows, in order. Null for none. The layer is not owned.
-    void SetComponents(ComponentLayer *layer, const std::vector<std::vector<size_t>> &perTarget);
+    // shows, in order, and for each of those its place among the display's components, which its
+    // wallpaper's layers are placed by (plan.h; without `places`, the place it has here). Null for none.
+    // The component layer is not owned.
+    void SetComponents(ComponentLayer *layer, const std::vector<std::vector<size_t>> &perTarget,
+                       const std::vector<std::vector<size_t>> &places = {});
     // The components' own opacity, for fading them in over the wallpaper.
     void SetComponentOpacity(float opacity) { componentOpacity_ = opacity; }
     // Draws the components on the target covering `monitor` alone. False if none covers it.
@@ -123,6 +126,9 @@ public:
     // unless the device already holds it and the file has not changed since; ImageStatus says when
     // it is ready, and if it failed, why.
     enum class ImageState { Reading, Ready, Failed };
+    // The shape of a wallpaper's layer (plan::Layer), kept as an image is, by its file: until it is ready,
+    // and if it fails, the components are drawn without the layer.
+    void RequestShape(const std::wstring &path);
     // `gain` and `offset` put the picture in another light as it is read (picture::Light): a plugin's
     // still in the light its engine starts at (plan.h Wallpaper::coverGain).
     void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
@@ -152,6 +158,12 @@ public:
     // One picture per target. `dim` fades the picture to black, over the darkening of the
     // target's own brightness; `opacity` fades the window.
     bool Render(const std::vector<Picture> &pictures, float dim, float opacity);
+    // What Render draws, without windows, for tools and tests: UseDevice in CreateDevice's place and
+    // SetTargets in CreateWindows's, then Draw one target as its window would show it into `to`, a
+    // B8G8R8A8 render target as large as its display.
+    bool UseDevice(ID3D11Device *device);
+    void SetTargets(const std::vector<Target> &targets);
+    bool Draw(size_t target, const Picture &picture, float dim, ID3D11Texture2D *to);
     void DrawVideo(const VideoPlayer::Frame &frame, int width, int height, animelogon::Scaling fit, ID3D11Texture2D *output);
 
 private:
@@ -179,8 +191,27 @@ private:
         float gain = 1.0f, offset = 0.0f;  // the light it was read in
         std::wstring why;               // why it failed
     };
+    // The steps a target's stack is drawn in: some instances, then the layer whose shape `shape` is, which
+    // is none in the last step (animelogon/layers.h). Worked out again until `settled`: every shape is
+    // ready or has failed.
+    struct Step {
+        std::vector<size_t> instances;
+        std::wstring shape;
+    };
+    struct Stack {
+        std::vector<size_t> places;  // SetComponents'
+        std::vector<Step> steps;
+        bool settled = false;
+    };
 
     bool CreateShaders();
+    void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, bool shape);
+    // Works out the steps target `i` is drawn in, its layers among its components.
+    void Settle(size_t i);
+    // The shaders that draw a layer, made the first time a theme has one.
+    bool TakesShapes();
+    // Whether target `i` shows any component now.
+    bool ShowsComponents(size_t i) const;
     // The built-in wallpaper for a canvas: one column, `rows` tall.
     const Texture *Gradient(int rows);
     // The texture a target's wallpaper is drawn from and how it is placed; null if not ready.
@@ -196,7 +227,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
-    Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for a plugin's front layer
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> throughShape_, withShape_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> layerConstants_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for what goes over the components
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stillView_;
     UINT stillW_ = 0, stillH_ = 0;
@@ -212,6 +245,8 @@ private:
     bool lost_ = false;
     ComponentLayer *components_ = nullptr;
     std::vector<std::vector<size_t>> componentsPerTarget_;
+    std::vector<Stack> stacks_;  // by target
+    bool shapesFailed_ = false;  // the shaders for layers cannot be made
     bool componentsFailed_ = false;
     float componentOpacity_ = 1.0f;
     // The themes' wallpaper blur; none if its shaders could not be made, and then the wallpaper

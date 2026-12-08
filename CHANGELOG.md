@@ -11,6 +11,7 @@ Changes merged into the develop branch for the next release.
 
 ### Added
 
+- Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library and theme previews show them. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 - **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
 - **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
@@ -25,6 +26,7 @@ Changes merged into the develop branch for the next release.
 ### Fixed
 
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
+- The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 
 ## 1.2.1
 

@@ -1,0 +1,159 @@
+// A project: what an author works on, apart from the themes installed. It holds a whole theme as the
+// author has it, and the scene its picture has become once it is animated; building it (projectbuild.h)
+// makes a theme. The lock screen never reads one, and settings.ini never names one.
+//
+// It is a folder the author chooses, to back up, copy or put under version control; nothing in it says
+// where it is, so a copied or moved one opens as it was:
+//   project.ini    what it is (Info). Written last when a project is made: a folder without one is none.
+//   state          the project as it is now (Moment)
+//   pixels\        the pictures and masks of its scene, each named by what it holds (NameOf)
+//   wallpapers\, components\, files\
+//                  what its theme names of those, laid out as the library has them: the picture or video
+//                  it was made from, and copies of what it took from the library (Folder::Gather), so
+//                  that the project stays whole whatever goes from there
+//   lock           held while a window has the project open
+//
+// Every file is written beside itself as <name>.new, flushed to the disk and then renamed over the one
+// it replaces, and what a state names is there before the state is: whenever the program or the machine
+// stops, the last state written in full is the one read next. A state also starts with the hash of the
+// rest of it, checked as it is read. Where another program holds a file -- a folder kept in step with a
+// cloud -- the write is tried for half a second; one that fails leaves the old state, and says so.
+//
+// Pixels are kept as they are in memory behind a small header, compressed with XPRESS, which Windows
+// has (the Compression API): lossless, and quick to write, which matters because a mask is saved after
+// each stroke of a brush. A 4K mask of soft strokes takes some 10 ms, where PNG takes four times that,
+// and comes to a quarter of its size; a picture that hardly gets smaller is kept uncompressed.
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "animelogon/scenedraft.h"
+
+namespace app::project {
+
+// project.ini's `format`. A project of a later one is left alone.
+constexpr int kFormat = 1;
+constexpr size_t kMaxStateBytes = 4 * 1024 * 1024;
+
+// The scene a project's picture has become. The names the person gave its layers are beside it, as the
+// scene format has only ids; they stay in the project.
+struct Animation {
+    animelogon::scenedraft::State scene;
+    std::map<std::wstring, std::wstring> names;  // a layer's id -> what the person calls it
+    bool operator==(const Animation &other) const { return scene == other.scene && names == other.names; }
+};
+using AnimationRef = std::shared_ptr<const Animation>;
+// The scene alone, for whoever draws it: the same object, kept alive by either.
+inline animelogon::scenedraft::StateRef SceneOf(const AnimationRef &a) {
+    return a ? animelogon::scenedraft::StateRef(a, &a->scene) : nullptr;
+}
+
+// A project at one moment: what one step of undo holds. Moments share what did not change between them.
+struct Moment {
+    // The theme the project began with, as theme.xml has an installed one (theme.h), and the author's
+    // changes to it, as settings.ini has a person's to an installed theme: each line of
+    // `theme.<id>.<rest>` as its <rest>. So whatever a theme's page can change, a project holds.
+    std::shared_ptr<const std::string> theme, edits;
+    // Shown in place of the theme's picture; null until it is animated.
+    AnimationRef animation;
+    bool operator==(const Moment &o) const {
+        return *theme == *o.theme && *edits == *o.edits && (animation == o.animation || (animation && o.animation && *animation == *o.animation));
+    }
+};
+std::shared_ptr<const std::string> Text(std::string text);
+
+// As `state` holds it, and back; false for anything Serialize did not write.
+std::string Serialize(const Moment &moment);
+bool Parse(std::string_view text, Moment *out);
+
+// What project.ini says.
+struct Info {
+    // 16 lowercase hex digits. While the project is open it is also the id its theme has in the window,
+    // where no installed theme has it.
+    std::wstring id;
+    std::wstring name;              // and the name of the theme built from it
+    std::wstring built;             // the theme it was last built as, in this computer's library; or empty
+    std::vector<std::wstring> old;  // earlier ones that could not be removed yet
+    std::wstring item;              // its Steam Workshop item, or empty
+    bool operator==(const Info &o) const { return id == o.id && name == o.name && built == o.built && old == o.old && item == o.item; }
+};
+std::string SerializeInfo(const Info &info);
+bool ParseInfo(std::string_view text, Info *out);
+// What the folder says it is, without opening it; false when it is no project this program reads.
+bool ReadInfo(const std::wstring &dir, Info *out);
+
+// What pixels are named by: the SHA-256 of their format (0 colour, 1 mask), width and height, each four
+// bytes, little-endian, and their bytes. Empty when they are not Valid.
+std::wstring NameOf(const animelogon::scenedraft::Pixels &pixels);
+// Pixels as a file of pixels\, and back (checked against `name`).
+std::vector<uint8_t> Pack(const animelogon::scenedraft::Pixels &pixels);
+bool Unpack(const std::vector<uint8_t> &file, const std::wstring &name, animelogon::scenedraft::Pixels *out);
+
+// The ids a moment's theme names of what a library keeps: wallpapers and components (16 hex digits) and
+// files (64), wherever in it they are.
+std::set<std::wstring> Named(const Moment &moment);
+
+// A project opened by this program. The first to open it may write it; the lock goes with the program,
+// however it ends.
+class Folder {
+public:
+    // Null when `dir` is no project this program reads. One another program has open is not writable().
+    static std::unique_ptr<Folder> Open(const std::wstring &dir);
+    // An empty folder for a new project: it is one once its state, then its Info have been written. `dir`
+    // is made, and must be empty or not be there. Null when it cannot be.
+    static std::unique_ptr<Folder> New(const std::wstring &dir);
+    // Takes away what was written of a project that did not come about, and the folder if that leaves
+    // nothing in it: anything the person put there meanwhile stays.
+    static void Discard(std::unique_ptr<Folder> folder);
+    ~Folder();
+    Folder(const Folder &) = delete;
+    Folder &operator=(const Folder &) = delete;
+
+    const std::wstring &dir() const { return dir_; }
+    const Info &info() const { return info_; }
+    bool writable() const { return writable_; }
+    const Moment &state() const { return state_; }  // as it was last written
+    // Each writes unless the file says just that; false when it could not, and the file is as it was.
+    bool Change(const Info &info);
+    bool Write(const Moment &moment);
+
+    // Keeps pixels, unless the project has them already: their name, or empty when they could not be written.
+    std::wstring Put(const animelogon::scenedraft::Pixels &pixels);
+    // The pixels of a name, or null: shared with whoever else here has them. From any thread.
+    animelogon::scenedraft::PixelsRef Get(const std::wstring &name) const;
+    bool SizeOf(const std::wstring &name, int *width, int *height) const;
+
+    // Copies from `library` (library::Dir()) whatever the moment's theme names that the library has and
+    // the project does not. False when something could not be copied.
+    bool Gather(const Moment &moment, const std::wstring &library);
+
+    // Removes what `state` does not name: pixels, and what Gather copied. For when no step of undo can
+    // bring it back any more. Nothing while anyone else has the project open.
+    void Tidy();
+
+private:
+    Folder() = default;
+    bool Take(const std::wstring &dir);  // the lock
+    std::wstring PixelsPath(const std::wstring &name) const { return dir_ + L"\\pixels\\" + name; }
+
+    std::wstring dir_;
+    HANDLE lock_ = INVALID_HANDLE_VALUE;
+    bool writable_ = false;
+    bool infoWritten_ = false, stateWritten_ = false;  // the files are there, and say info_ and state_
+    Info info_;
+    Moment state_;
+    std::set<std::wstring> gathered_;  // ids looked for in the library already
+    mutable std::mutex mutex_;         // what follows
+    mutable std::map<std::wstring, std::weak_ptr<const animelogon::scenedraft::Pixels>> loaded_;
+};
+
+}  // namespace app::project

@@ -478,14 +478,17 @@ TEST(PackageRefusesTooManyEntries) {
     };
     // And a sound of its greeting.
     auto sound = [](int n) { return Entry("greeting/s" + std::to_string(n) + ".wav", "s"); };
+    // And a layer's shape.
+    auto shape = [](int n) { return Entry("layers/l" + std::to_string(n) + ".png", "l"); };
     std::vector<Raw> e = Minimal();
     for (int i = 0; i < 67; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
     for (int i = 0; i < 16; ++i) e.push_back(sound(i));
     for (int i = 0; i < 31; ++i) e.push_back(Entry("music/m" + std::to_string(i) + ".mp3", "m"));
-    CHECK(e.size() == 148);
-    CHECK(RefusedWith(e, L"148 entries"));
+    for (int i = 0; i < 8; ++i) e.push_back(shape(i));
+    CHECK(e.size() == 156);
+    CHECK(RefusedWith(e, L"156 entries"));
     e = Minimal();
     for (int i = 0; i < 65; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     CHECK(RefusedWith(e, L"65 components"));
@@ -498,13 +501,17 @@ TEST(PackageRefusesTooManyEntries) {
     e = Minimal();
     for (int i = 0; i < 17; ++i) e.push_back(sound(i));
     CHECK(RefusedWith(e, L"17 greeting sounds"));
+    e = Minimal();
+    for (int i = 0; i < 9; ++i) e.push_back(shape(i));
+    CHECK(RefusedWith(e, L"9 layers"));
     // The most a theme package holds: theme.xml, a wallpaper, 32 music files, a preview, 64 components,
-    // 16 font files, 16 pictures and 16 greeting sounds.
+    // 16 font files, 16 pictures, 16 greeting sounds and 8 layers' shapes.
     e = Minimal();
     for (int i = 0; i < 64; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
     for (int i = 0; i < 16; ++i) e.push_back(font(i));
     for (int i = 0; i < 16; ++i) e.push_back(picture(i));
     for (int i = 0; i < 16; ++i) e.push_back(sound(i));
+    for (int i = 0; i < 8; ++i) e.push_back(shape(i));
     e.push_back(Entry("music.mp3", "m"));
     for (int i = 0; i < 31; ++i) e.push_back(Entry("music/m" + std::to_string(i) + ".mp3", "m"));
     e.push_back(Entry("preview.png", "p"));

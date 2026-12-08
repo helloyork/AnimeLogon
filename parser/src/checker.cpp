@@ -162,6 +162,7 @@ struct Contents {
     std::map<std::string, std::vector<uint8_t>> fonts;      // fonts/<sha256>.<format>, by entry name
     std::map<std::string, std::vector<uint8_t>> pictures;   // pictures/<library id>.png, by entry name
     std::set<std::string> greeting;                         // greeting/<name>.<ext>, by entry name
+    std::map<std::string, std::vector<uint8_t>> shapes;     // layers/<name>.png, by entry name
 };
 
 bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
@@ -170,7 +171,8 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (IsAuthorsOwn(e.path())) continue;
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music") {
+            if (name != L"components" && name != L"fonts" && name != L"pictures" && name != L"greeting" && name != L"music" &&
+                name != L"layers") {
                 r->Error(name + L"\\", name + L"\\ is not part of a theme package");
                 continue;
             }
@@ -195,7 +197,7 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             r->Error(wide, wide + L" is not part of a theme package (names are lowercase: theme.xml, "
                                   L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext> or music/<name>.<ext>, "
                                   L"greeting/<name>.<ext>, "
-                                  L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, preview.png)");
+                                  L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, layers/<name>.png, preview.png)");
             continue;
         }
         if (kind == package::Kind::Greeting) {
@@ -212,6 +214,11 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
             std::string bytes;
             if (!ReadFile(path, package::kMaxPictureBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 256 MB");
             else c->pictures[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+        }
+        if (kind == package::Kind::Layer) {
+            std::string bytes;
+            if (!ReadFile(path, package::kMaxLayerBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 64 MB");
+            else c->shapes[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
         }
         if (kind == package::Kind::Wallpaper) {
             if (!c->wallpaper.empty()) r->Error(wide, L"more than one wallpaper file");
@@ -263,6 +270,11 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, package::kMaxPictureBytes, &bytes, &why)) r->Error(wide, why);
             else c->pictures[e.name] = std::move(bytes);
+        }
+        if (e.kind == package::Kind::Layer) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, package::kMaxLayerBytes, &bytes, &why)) r->Error(wide, why);
+            else c->shapes[e.name] = std::move(bytes);
         }
         if (e.kind == package::Kind::Component && theme::IsPackageFormat2Ref(wide)) {
             std::vector<uint8_t> bytes;
@@ -366,8 +378,30 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
             r->Note(L"theme.xml", L"theme.xml names the library file " + id + L", which the package does not carry: a PC whose "
                                    L"library lacks it draws that text in the default font, or shows no picture there");
 
+    // The layers' shapes: exactly those its <layer>s name, each a picture Windows decodes.
+    const std::vector<std::wstring> namedFiles = theme::PackageFiles(t);
+    for (const std::wstring &file : namedFiles) {
+        if (!theme::IsPackageShapeRef(file)) continue;
+        const auto found = c.shapes.find(ToUtf8(file));
+        if (found == c.shapes.end()) {
+            r->Error(L"theme.xml", L"theme.xml names " + file + L", which is missing");
+            continue;
+        }
+        files::Shape shape;
+        std::vector<uint8_t> kept;
+        std::wstring problem;
+        if (image::DecodeShape(found->second.data(), found->second.size(), &kept, nullptr, &shape, &problem) != image::Status::Ok)
+            r->Error(file, file + L" is not a picture Windows decodes: " + problem);
+        else r->Note(file, file + Format(L" is a shape of %dx%d, laid over the whole of the wallpaper", shape.width, shape.height));
+    }
+    for (const auto &[name, bytes] : c.shapes)
+        if (std::find(namedFiles.begin(), namedFiles.end(), FromUtf8(name)) == namedFiles.end())
+            r->Error(FromUtf8(name), FromUtf8(name) + L" is not used: no <layer> of theme.xml names it");
+    if (!t.layers.empty() && !namesWallpaper)
+        r->Note(L"theme.xml", L"its layers are not drawn: the wallpaper \"" + t.wallpaper + L"\" takes none");
+
     std::vector<std::wstring> named;
-    for (const std::wstring &file : theme::PackageFiles(t))
+    for (const std::wstring &file : namedFiles)
         if (theme::IsPackageComponentRef(file)) named.push_back(file);
     for (const auto &[name, bytes] : c.xml)
         if (name != "theme.xml" && std::find(named.begin(), named.end(), FromUtf8(name)) == named.end())
@@ -435,7 +469,8 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
                 r->Error(L"theme.xml", L"component \"" + i.id + L"\" sets " + key + L"=\"" + value + L"\", which " + i.ref +
                                            L" does not take (it would be ignored)");
     }
-    *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size());
+    *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size()) +
+               (t.layers.empty() ? std::wstring() : Format(L", %zu layer(s)", t.layers.size()));
 }
 
 // --- format 2 components ----------------------------------------------------------------------

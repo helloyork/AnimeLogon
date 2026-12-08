@@ -206,7 +206,7 @@ int Hello(const Options &o) {
     }
     Print(L"AnimeLogon " + version + Format(L" (build %d), %s", ANIMELOGON_BUILD, Arch()));
     Print(Format(L"alc protocol %d to %d", protocol::kParserOldest, protocol::kParserNewest));
-    Print(Format(L"reads components of formats 1 and 2, theme packages of format 1 and plugins of contract %d", plugin::kContract));
+    Print(Format(L"reads components of formats 1 and 2, theme packages of formats 1 to 3 and plugins of contract %d", plugin::kContract));
     Print(L"programs in " + programs);
     return protocol::kExitOk;
 }

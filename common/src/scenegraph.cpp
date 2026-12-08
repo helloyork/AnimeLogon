@@ -1653,6 +1653,21 @@ std::wstring WordList(const wchar_t *const *words) {
     for (; words && *words; ++words) s += (s.empty() ? L"`" : L" `") + std::wstring(*words) + L"`";
     return s;
 }
+const wchar_t *NameOf(Type type) {
+    switch (type) {
+    case Type::Number: return L"number";
+    case Type::Integer: return L"integer";
+    case Type::Bool: return L"bool";
+    case Type::Enum: return L"enum";
+    case Type::Color: return L"color";
+    case Type::Colors: return L"colors";
+    case Type::Pair: return L"pair";
+    case Type::Range: return L"range";
+    case Type::Asset: return L"asset";
+    case Type::Vector: return L"vector";
+    }
+    return L"";
+}
 std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     switch (p.type) {
     case Type::Number: return p.lo <= -kBig && p.hi >= kBig ? L"number" : L"number, " + Short(p.lo) + L" to " + Short(p.hi);
@@ -1676,7 +1691,11 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
 std::vector<AttributeInfo> AttributeTable() {
     std::vector<AttributeInfo> out;
     auto add = [&](const std::wstring &element, const Prop *begin, const Prop *end) {
-        for (const Prop *p = begin; p != end; ++p) out.push_back({element, p->name, ValuesOf(*p, element), p->fallback, p->animated});
+        for (const Prop *p = begin; p != end; ++p) {
+            AttributeInfo info{element, p->name, ValuesOf(*p, element), p->fallback, p->animated, NameOf(p->type), p->lo, p->hi, {}};
+            for (const wchar_t *const *w = p->words; w && *w; ++w) info.words.push_back(*w);
+            out.push_back(std::move(info));
+        }
     };
     add(L"node", std::begin(kCommon), std::end(kCommon));
     add(L"layer", std::begin(kLayer), std::end(kLayer));

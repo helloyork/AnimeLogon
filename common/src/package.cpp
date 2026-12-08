@@ -16,6 +16,7 @@ namespace animelogon::package {
 
 static_assert(kMaxPictureBytes == image::kMaxSourceBytes, "a packed picture must be one the importer accepts");
 static_assert(kMaxXmlBytes == theme::kMaxBytes, "a packed theme.xml must be one the parser accepts");
+static_assert(kMaxLayers == theme::kMaxLayers, "a package carries as many shapes as a theme has layers");
 static_assert(kMaxGreetingSounds == kGreetingSoundsMax, "a package carries as many greeting sounds as a greeting plays from");
 
 namespace {
@@ -158,6 +159,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
     case Kind::Greeting: return kMaxGreetingBytes;
+    case Kind::Layer: return kMaxLayerBytes;
     case Kind::Font: return files::kMaxFontBytes;
     case Kind::Picture: return kMaxPictureBytes;
     case Kind::Alc: return alc::kMaxBytes;
@@ -188,6 +190,7 @@ int Rank(Kind kind) {
     case Kind::Font: return 5;
     case Kind::Picture: return 6;
     case Kind::Greeting: return 7;
+    case Kind::Layer: return 8;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
@@ -251,8 +254,9 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         return false;
     }
     size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0,
-           pictures = 0, greetings = 0;
+           pictures = 0, greetings = 0, layers = 0;
     for (Kind k : kinds) {
+        layers += k == Kind::Layer;
         pictures += k == Kind::Picture;
         greetings += k == Kind::Greeting;
         alcs += k == Kind::Alc;
@@ -284,7 +288,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
                                                        L"manifest.json and preview.png";
         return false;
     }
-    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0 && pictures == 0) return true;
+    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0 && pictures == 0 && layers == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
@@ -294,6 +298,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
     else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
     else if (pictures > kMaxPictures) *why = Format(L"has %zu pictures, more than %zu", pictures, kMaxPictures);
     else if (greetings > kMaxGreetingSounds) *why = Format(L"has %zu greeting sounds, more than %zu", greetings, kMaxGreetingSounds);
+    else if (layers > kMaxLayers) *why = Format(L"has %zu layers, more than %zu", layers, kMaxLayers);
     else return true;
     return false;
 }
@@ -597,6 +602,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;
     else if (theme::IsPackageMusicRef(wide) || theme::IsPackageTrackRef(wide)) k = Kind::Music;
     else if (theme::IsPackageGreetingRef(wide)) k = Kind::Greeting;
+    else if (theme::IsPackageShapeRef(wide)) k = Kind::Layer;
     else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
     if (kind) *kind = k;
@@ -1005,6 +1011,13 @@ std::vector<const Entry *> Reader::Greetings() const {
     std::vector<const Entry *> out;
     for (const Entry &e : entries_)
         if (e.kind == Kind::Greeting) out.push_back(&e);
+    return out;
+}
+
+std::vector<const Entry *> Reader::Layers() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Layer) out.push_back(&e);
     return out;
 }
 

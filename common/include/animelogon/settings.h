@@ -299,10 +299,13 @@ struct ThemeOverrides {
     std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or library file ids (IsMusicRef)
     std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
     std::optional<float> musicCrossfade;  // theme.<theme id>.music-crossfade: a music file's loop, seconds
-    // theme.<theme id>.order: the order the theme's component instances are drawn in, the one at the
-    // bottom first, comma-separated instance ids, each once, at most 64 (theme::kMaxInstances). An
-    // instance it leaves out is drawn over those it names, in the theme's own order; an id that names
-    // no instance of the theme is passed over (theme::Edited).
+    // theme.<theme id>.order: the order the theme's component instances and its layers (theme.h <layer>)
+    // are drawn in, the one at the bottom first, comma-separated ids, each once, at most 72
+    // (theme::kMaxInstances and kMaxLayers). An instance it leaves out is drawn over those it names, in
+    // the theme's own order; a layer it leaves out, directly over the topmost instance it names that the
+    // theme has under that layer, or at the bottom when it names none of them. The layers keep their own
+    // order among themselves: where this has them otherwise, they take the places it gives layers in
+    // their own order. An id that names neither is passed over (theme::Edited).
     std::optional<std::vector<std::wstring>> order;
     // theme.<theme id>.wallpaper_interactive: whether a web wallpaper takes clicks on the logon screen
     // -- in the regions it declares, or anywhere on it when it declares none -- instead of being woken
