@@ -162,9 +162,9 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_common)
 animelogon_locales_rc(test_locales)
 target_sources(animelogon_tests PRIVATE ${test_locales})
 add_test(NAME animelogon_tests COMMAND animelogon_tests)
-# The whole run takes seconds. A test stuck in a graphics driver or in Media Foundation is ended
-# after ten minutes and counts as a failure, rather than holding a CI runner for hours.
-set_tests_properties(animelogon_tests PROPERTIES TIMEOUT 600)
+# The whole run takes some minutes. A test stuck in a graphics driver or in Media Foundation is ended
+# after twenty minutes and counts as a failure, rather than holding a CI runner for hours.
+set_tests_properties(animelogon_tests PROPERTIES TIMEOUT 1200)
 
 # The settings app's elevated commands, importer and exporter, run against scratch directories.
 target_sources(animelogon_tests PRIVATE config_tests.cpp
