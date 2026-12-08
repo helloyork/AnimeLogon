@@ -1,0 +1,222 @@
+// A layer of a picture bent by bones: hair that sways, a sleeve, a chest that breathes. Everything that
+// is computation is here and nothing that draws: a mesh over the layer's outline, how much each of its
+// points follows each bone, where the points are for a pose of the bones, a pose that sways, and the
+// file that keeps it all. Whoever draws the layer draws the mesh's triangles, each point showing the
+// place of the picture it has at rest.
+//
+//   BuildMesh -> Bind -> (Brush) -> Write ... Read -> Solve -> Deform
+//
+// A moment of a moving layer is worked out from that moment alone: AddSway is a function of the time,
+// Solve and Deform of the pose. Nothing is carried from one frame to the next.
+//
+// Coordinates. Bones and the results are in the layer's box: x and y from 0 to 1, left to right and top
+// to bottom. Inside, places are whole numbers of units: the box's longer side is kUnits long and the
+// shorter one in proportion, so that a turn is a turn whatever the box's shape. Angles are in degrees,
+// clockwise as seen.
+//
+// The same on every processor: the mesh comes from whole numbers, the weights from additions,
+// multiplications, divisions and square roots alone, which IEEE 754 rounds the same everywhere, and
+// both are kept as whole numbers. So one layer and one set of bones give the same file on x64 and on
+// ARM64. A pose uses sines and cosines, whose last bits may differ between the two: far less than a
+// thousandth of a pixel, and never stored.
+//
+// The file (little-endian, no padding; exactly as long as its counts say):
+//
+//   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
+//               u32 triangles | u32 0
+//               width, height: the box in units; the longer is kUnits
+//   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
+//               i32 tailY | u32 1 when it is stiff, else 0
+//               parent: an earlier bone's index, or -1; head and tail at rest, in units, up to one
+//               kUnits outside the box
+//   16 a vertex u16 x | u16 y | u8 bone[4] | u16 weight[4]
+//               x, y: the place at rest, in units, which is also the place in the picture; weights
+//               from large to small, adding up to 65535, each of another bone; an unused slot is 0, 0
+//   6 a triangle u16 vertex[3], clockwise as seen, in the order they are drawn
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "animelogon/scenedraft.h"
+
+namespace animelogon::rig {
+
+constexpr size_t kMaxBones = 64, kMaxVertices = 8192, kMaxTriangles = 16384, kMaxId = 32;
+constexpr int kWeights = 4;         // at most this many bones move a vertex
+constexpr int kUnits = 16383;       // the box's longer side
+constexpr int kWholeWeight = 65535;  // what a vertex's weights add up to
+
+constexpr uint32_t kMagic = 0x47524C41;  // "ALRG"
+constexpr size_t kHeaderBytes = 32, kBoneBytes = 56, kVertexBytes = 16, kTriangleBytes = 6;
+constexpr size_t kMaxBytes =
+    kHeaderBytes + kMaxBones * kBoneBytes + kMaxVertices * kVertexBytes + kMaxTriangles * kTriangleBytes;
+
+// A bone as the document has it. Bones form a forest, each parent before its children. A child whose
+// head lies at its parent's tail carries on from it: such a chain bends as one smooth curve.
+struct Bone {
+    std::wstring id;  // as ids are in a scene: a-z, 0-9 and -, at most kMaxId
+    int parent = -1;  // an index before this bone's own, or -1
+    double headX = 0, headY = 0, tailX = 0, tailY = 0;
+    // A stiff bone keeps what is along it straight, and only the surroundings of its joints bend: a
+    // head, an upper arm. One that is not bends along its whole length: hair, a ribbon, a hem.
+    bool stiff = false;
+};
+
+struct Vertex {
+    uint16_t x = 0, y = 0;  // in units
+};
+
+struct Mesh {
+    int width = 0, height = 0;        // the box in units
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> triangles;  // three vertices each, clockwise as seen
+};
+
+// What moves one vertex. Weights from large to small; unused slots are bone 0 with weight 0.
+struct Binding {
+    std::array<uint8_t, kWeights> bone{};
+    std::array<uint16_t, kWeights> weight{};
+};
+
+// A bone at rest, as the weights were made for it.
+struct BoundBone {
+    std::wstring id;
+    int parent = -1;
+    int headX = 0, headY = 0, tailX = 0, tailY = 0;  // in units
+    bool stiff = false;
+};
+
+struct Rig {
+    Mesh mesh;
+    std::vector<BoundBone> bones;
+    std::vector<Binding> bindings;  // one a vertex
+};
+
+// Whether the bones can be bound: how many, their ids, parents before children, each with a length,
+// and none far outside the box.
+bool CheckBones(const std::vector<Bone> &bones, std::wstring *why);
+
+// --- The mesh (rig_mesh.cpp) ---
+
+struct MeshOptions {
+    // How far apart the points inside are, as a part of the box's longer side. The outline follows the
+    // picture as closely as that allows. A mesh that would have more than kMaxVertices is made with
+    // points further apart, and in the end without the gaps.
+    double spacing = 1.0 / 64;
+    // How far past the picture's visible pixels the outline runs, in its pixels; 0 for a margin that
+    // suits the spacing. Between two parts of the picture closer than twice the margin it stays on
+    // each one's own side, so that they remain apart.
+    double margin = 0;
+    int visible = 8;  // a pixel counts from this much alpha, of 255
+};
+
+// A mesh over every visible pixel of `picture`: its alpha, or the values of a mask. With `mask`, only
+// where that lets something through too; it may be of another size. `bones` (optional) makes the
+// points denser along them. Separate parts and holes stay so; a hole or a gap shorter than half the
+// spacing is meshed over, which shows nothing. Fails when the pixels are not valid or none is visible.
+bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask, const std::vector<Bone> *bones,
+               const MeshOptions &options, Mesh *out, std::wstring *why);
+
+// --- The weights (rig_weights.cpp) ---
+
+// The mesh bound to the bones. Along a chain, each place follows the bones around it by a quadratic
+// B-spline whose knots are the joints, so that the chain's turns give a curve without corners; from
+// the bones, the weights spread through the mesh as heat does, so around a gap and never across it,
+// and square to the outline of a strand. Between two chains the nearer takes over entirely, so that
+// what lies at one is not moved at all by the other. A separate part without a bone of its own
+// follows what is nearest to it.
+//
+// The triangles are put in drawing order: those of a later chain in front, where strands overlap.
+// Fails when CheckBones does, or when no bone touches the mesh.
+bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why);
+// The triangles' drawing order again, after the weights were changed.
+void SortTriangles(Rig *rig);
+
+enum class BrushKind { Raise, Lower, Smooth };
+struct BrushDab {
+    BrushKind kind = BrushKind::Raise;
+    int bone = 0;
+    double x = 0, y = 0;     // the middle, in the box
+    double radius = 0.05;    // as a part of the box's longer side
+    double strength = 0.25;  // 0..1 at the middle, none at the rim
+};
+// One dab of a brush on one bone's weight. It reaches only what hangs together with the mesh under its
+// middle inside its radius, so not the strand beside it. The other bones of a vertex give way or fill
+// up in proportion; those with a true in `locked` (one a bone, or empty) keep their weight, and the
+// brush's bone itself when it is locked. What nothing else holds goes to the bone's parent, or stays
+// when it has none. Returns how many vertices changed.
+size_t Brush(Rig *rig, const BrushDab &dab, const std::vector<bool> &locked);
+
+// --- The pose (rig_pose.cpp) ---
+
+// A bone's change from its rest, relative to its parent: turned around its head, then moved in the
+// parent's frame, scaled along and across itself. What a bone does, its children do with it.
+struct BonePose {
+    double rotation = 0;               // degrees
+    double x = 0, y = 0;               // in widths and heights of the box
+    double scaleX = 1, scaleY = 1;     // along the bone, across it
+};
+
+// What a pose does to the places each bone holds, ready to be blended (below).
+struct BoneMotion {
+    float real[2]{1, 0};       // cosine and sine of half its turn
+    float dual[2]{};           // its move: the dual part of a unit dual quaternion, in units
+    float stretch[4]{};        // its scale less the identity, row by row, before the turn
+    float head[2]{};           // where it is at rest, in units: what the scale holds still
+};
+
+// The skinning. A vertex v with weights w of bones b is moved by
+//     u = v + sum w * stretch(b) * (v - head(b))        the scales, blended as they are
+//     (r, d) = sum w * (real(b), dual(b))                the turns and moves: dual quaternion blending
+//     v' = turn(r / |r|) u + 2 (r0 d0 - r1 d1, r0 d1 + r1 d0) / |r|^2
+// Blending the turned places themselves, as is usual, pulls a vertex between two bones towards the
+// joint: by 13% of the width where a joint is bent 60 degrees, and it closes altogether at 180.
+// Blending the motions turns it around the joint by the angle in between, at the distance it has.
+// In the plane this costs no more. Turns are counted through, not taken the shorter way round, so a
+// bone may turn past 180 degrees.
+std::vector<BoneMotion> Solve(const Rig &rig, const std::vector<BonePose> &pose);
+
+struct Place {
+    float x = 0, y = 0;  // in the box; may lie outside it
+};
+// Where every vertex is: `out` has room for one a vertex. At rest this is exactly RestPlace.
+void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out);
+inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
+    return {(float)v.x / (float)mesh.width, (float)v.y / (float)mesh.height};
+}
+
+// --- The sway ---
+
+// Swaying as hair does in a light wind: nothing at the root, most at the tip, and the tip late, so that
+// a wave runs down the strand. It is given by how the strand looks, not by how many bones it has: the
+// same numbers give the same movement to three bones and to eight.
+struct Sway {
+    double strength = 12;       // how far the tip turns to either side at most, in degrees
+    double period = 6;          // seconds until everything repeats exactly
+    int swings = 1;             // how many times it swings to and fro in that time
+    double lag = 0.3;           // how far the tip is behind the root, in swings
+    double irregularity = 0.3;  // 0 for an even swing, 1 for one that hardly repeats within the period
+    double lean = 0;            // how far the tip is turned all the time, in degrees
+    double phase = 0;           // a head start, in swings: strands side by side differ a little
+    uint32_t seed = 0;          // another irregularity
+};
+
+// Adds the sway at `time` (seconds) to the rotations of bone `root` and of everything that hangs from
+// it. Continuous in the time with all its changes, the period's end included, where it is exactly what
+// it was at its start.
+void AddSway(const std::vector<BoundBone> &bones, int root, const Sway &sway, double time, std::vector<BonePose> *pose);
+
+// --- The file (rig_asset.cpp) ---
+
+// The rig as its file. Empty when it is not one Read would take.
+std::vector<uint8_t> Write(const Rig &rig);
+// Takes any bytes: checks the header, the counts against the limits, the length, and every value the
+// file holds, so that what it gives is safe to use without another look. `out` is changed only on
+// success.
+bool Read(const uint8_t *bytes, size_t size, Rig *out, std::wstring *why);
+
+}  // namespace animelogon::rig
