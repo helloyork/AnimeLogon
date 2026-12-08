@@ -172,7 +172,8 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
       <Section value="place" title={tr('scene.place')} sections={sections}>
         {fills ? <Button size="sm" onClick={free}>{tr('scene.free')}</Button> : (
           <>
-            <Grid o={o('node')} list={pick(PLACE)} />
+            {/* A group without a size is as large as what it holds. */}
+            <Grid o={o('node')} list={pick(PLACE.filter(n => layer.kind !== 'group' || !['width', 'height'].includes(n) || layer.attributes[n]))} />
             {layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
           </>
         )}

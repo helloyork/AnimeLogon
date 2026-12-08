@@ -1611,6 +1611,7 @@
   "project.refused.layer_effects": "1 つのレイヤーのエフェクトは {n} 個までです。",
   "project.refused.layers": "レイヤーは {n} 個までです。",
   "project.refused.motions": "1 つのレイヤーのアニメーションは {n} 個までです。",
+  "project.refused.move_shape": "このレイヤーを移動すると見た目が変わるため、移動できません。",
   "project.refused.moved": "このプロパティには、値を設定するアニメーションがすでにあります。",
   "project.refused.name": "この名前は使用できません。64 文字以内で入力してください。",
   "project.refused.nesting": "グループの入れ子は {n} 階層までです。",

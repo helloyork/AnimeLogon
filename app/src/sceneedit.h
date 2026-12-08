@@ -4,8 +4,9 @@
 // be built, and the moment that went in is left as it was.
 //
 // Layers are what the person sees of the scene's nodes: pictures, fills, particles and groups. Everything
-// is named by its id, which it keeps: "layer-2", "group-1", "bend-1", "mask-3". A picture or a mask that
-// nothing shows any more goes with whatever showed it last.
+// is named by its id, which it keeps: "layer-2", "group-1", "bend-1", "mask-3". A picture, a mask or a rig that
+// nothing has any more goes with whatever had it last. A layer's bones go wherever the layer goes; a copy of it
+// is bent by the same rig.
 #pragma once
 
 #include <functional>
@@ -59,8 +60,10 @@ Result AddGroup(const Moment &m, const Place &place);
 Result AddParticles(const Moment &m, const std::wstring &preset, const Place &place);
 Result Remove(const Moment &m, const std::vector<std::wstring> &ids);
 Result Duplicate(const Moment &m, const std::wstring &id);  // over the one it copies
-// Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now.
-Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place);
+// Moves layers, kept in the order they are drawn in, so that they come just over what is under `at` now. Into a
+// group or out of one they stay where they are on the picture, and so does everything else; it is refused where
+// they could not.
+Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place, const scenedrag::Canvas &canvas = {});
 // Layers of one parent put into a new group where the topmost was; and a group's layers put back in its
 // place. Both leave the picture as it was, and are refused where they could not.
 Result Group(const Moment &m, const std::vector<std::wstring> &ids);
@@ -112,9 +115,10 @@ Result RemoveSetting(const Moment &m, const std::wstring &id);
 // is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
 // among the layers that chance is drawn by.
 animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
-// Other pixels for a picture or a mask, wherever it is used.
+// Other pixels for a picture or a mask, wherever it is used. A rig is none of them, and is refused.
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);
-// Takes a mask off everything it is over, or a picture with the layers that show it.
+// Takes a mask off everything it is over, a picture with the layers that show it, or a rig with the bones of the
+// layers it bends, which stay.
 Result RemoveAsset(const Moment &m, const std::wstring &asset);
 
 // Moves, sizes or turns layers by the pointer (scenedrag.h). The drag is reckoned from `before`, the scene as

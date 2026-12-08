@@ -162,7 +162,7 @@ const std::vector<uint8_t> &Host::ProjectThumb(const std::wstring &pixels) {
     if (!projects_.open()) return none;
     if (const auto it = thumbs_.find(pixels); it != thumbs_.end()) return it->second;
     const scenedraft::PixelsRef p = projects_.folder()->Get(pixels);
-    if (!p || !scenedraft::Valid(*p)) return none;
+    if (!p || !scenedraft::Valid(*p) || p->format == scenedraft::Format::Rig) return none;
     constexpr int kSide = 96, kSamples = 6;
     const double by = std::min(1.0, (double)kSide / std::max(p->width, p->height));
     Picture out;

@@ -263,7 +263,7 @@ export interface ProjectScene {
   camera: { motions: SceneMotion[] };
   // `area`: the ready-made shape a mask still has, or empty (editor/ready.ts AREAS), and where that begins, in
   // percent across or down the picture.
-  assets: { id: string; kind: 'image' | 'mask'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
+  assets: { id: string; kind: 'image' | 'mask' | 'rig'; pixels: string; width: number; height: number; area?: string; edge?: number }[];
   settings: SceneSetting[];
 }
 export interface SceneLayer {

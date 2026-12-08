@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <random>
 
 #include "animelogon/placement.h"
@@ -456,6 +457,78 @@ TEST(TypedPlacesAreDrags) {
         if (page.Now() != dragged) std::printf("  %ls\n%s\n%s\n", drag, dragged.c_str(), page.Now().c_str());
         CHECK(page.Now() == dragged && page.Undo() && page.Now() == start);
     }
+}
+
+// Layers put into groups and taken out of them by the list stay where they are on the picture, and so does all else.
+TEST(LayersStayWhereTheyAreWhenTheyChangeGroups) {
+    const sg::OwnSize own = [](const sg::Placed &) { return sg::Size{640, 360}; };
+    const drag::Canvas canvas{1920, 1080, {}, own};
+    const auto corners = [&](const edit::MomentRef &m) {
+        const sg::Document d = Read(m->scene.document);
+        const sg::Frame f = sg::AtRest(d);
+        std::map<std::wstring, std::array<sg::Point, 4>> out;
+        for (const sg::Place &p : sg::Places(f, own, sg::StageOn(d, canvas.width, canvas.height, canvas.framing)))
+            if (p.placed->node->kind != sg::NodeKind::Group) out[p.placed->node->id] = p.Corners();
+        return out;
+    };
+    const auto off = [](const auto &a, const auto &b) {
+        double most = a.size() == b.size() ? 0 : 1e9;
+        for (const auto &[id, q] : a)
+            for (int i = 0; i < 4 && b.count(id); ++i) most = std::max(most, Off(q[i], b.at(id)[i]));
+        return most;
+    };
+    const auto apply = [&](const edit::MomentRef &m, const std::wstring &text) {
+        json::Value v;
+        CHECK(json::Parse(text, &v));
+        return edit::Apply(*m, v, {nullptr, nullptr, canvas});
+    };
+    // A picture that fills the stage, a layer of each kind, and groups: one turned and scaled, with a size of its own
+    // or without, one in it, and an empty one.
+    const auto scene = [](const std::string &group, const std::string &inner) {
+        return "<scene format=\"2\" name=\"t\" width=\"1920\" height=\"1080\"><assets><image id=\"image-1\" file=\"pictures/image-1.png\"/></assets>"
+               "<layer id=\"layer-1\" source=\"image-1\" full=\"true\"/>"
+               "<layer id=\"layer-2\" source=\"image-1\" x=\"300\" y=\"200\" rotation=\"15\" scale=\"0.5\" anchor=\"center\"/>"
+               "<fill id=\"fill-1\" color=\"#FF0000\" x=\"900\" y=\"500\" width=\"200\" height=\"120\" pivot=\"0 1\" rotation=\"-40\"/>"
+               "<particles id=\"particles-1\" preset=\"snow\"/>"
+               "<group id=\"group-1\" " + group + "><fill id=\"fill-2\" x=\"40\" y=\"30\" width=\"300\" height=\"200\"/>"
+               "<fill id=\"fill-3\" x=\"400\" y=\"260\" width=\"150\" height=\"150\" rotation=\"20\"/>"
+               "<group id=\"group-2\" " + inner + "><fill id=\"fill-4\" x=\"10\" y=\"10\" width=\"80\" height=\"60\"/><fill id=\"fill-5\" x=\"90\" y=\"70\" width=\"50\" height=\"40\"/></group></group>"
+               "<group id=\"group-3\" x=\"1200\" y=\"100\" rotation=\"30\"/></scene>";
+    };
+    int moved = 0, refused = 0;
+    double worst = 0;
+    std::mt19937 random(7);
+    for (const auto &[group, inner] : {std::pair("x=\"500\" y=\"300\" rotation=\"25\" scale=\"1.4\"", "x=\"200\" y=\"60\" rotation=\"-10\""),
+                                       std::pair("x=\"700\" y=\"200\" width=\"1100\" height=\"820\" rotation=\"-70\" anchor=\"center\"", "x=\"260\" y=\"300\" scale=\"2\""),
+                                       std::pair("x=\"100\" y=\"100\" width=\"900\"", "x=\"0\" y=\"400\" height=\"300\" pivot=\"0 0\" rotation=\"45\"")}) {
+        auto start = std::make_shared<edit::Moment>();
+        start->scene.document = sg::Write(Read(scene(group, inner)));
+        start->scene.pixels[L"image-1"] = std::wstring(64, L'a');
+        const wchar_t *const ids[] = {L"layer-2", L"fill-1", L"particles-1", L"fill-2", L"fill-3", L"fill-4", L"fill-5", L"group-2", L"group-3", L"group-1"}, *const into[] = {L"", L"group-1", L"group-2", L"group-3"};
+        edit::MomentRef m = start;
+        for (int i = 0; i < 160; ++i) {
+            const std::wstring id = ids[random() % 10], parent = into[random() % 4];
+            const auto before = corners(m);
+            const edit::Result r = apply(m, L"{\"do\":\"move\",\"ids\":[\"" + id + L"\"],\"parent\":\"" + parent + Format(L"\",\"at\":%d}", (int)(random() % 3) - 1));
+            if (!r) {
+                ++refused;
+                CHECK(!r.why.empty() && r.why.find(L"project.") == std::wstring::npos);
+                continue;
+            }
+            const double by = off(before, corners(r.moment));
+            worst = std::max(worst, by);
+            if (by > 0.5) {
+                std::printf("  %ls into '%ls': %.2f px away\n%s\n%s\n", id.c_str(), parent.c_str(), by, m->scene.document.c_str(), r.moment->scene.document.c_str());
+                CHECK(false);
+                return;
+            }
+            ++moved;
+            // From the start again now and then, as what is rounded each time adds up.
+            m = i % 8 == 7 ? edit::MomentRef(start) : r.moment;
+        }
+    }
+    std::printf("  %d moved, %d refused; at most %.3f px away\n", moved, refused, worst);
+    CHECK(moved > 200 && worst < 0.5);
 }
 
 TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {

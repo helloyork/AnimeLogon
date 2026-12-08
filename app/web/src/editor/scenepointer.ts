@@ -4,7 +4,7 @@
 // its answer, a drag meanwhile losing nothing: each step says where the pointer began and where it is.
 import { getState, select, setState } from '../store';
 import { pv } from '../preview';
-import type { LayerPlaces } from '../types';
+import type { LayerPlaces, ProjectScene } from '../types';
 import { askHit, chosen, findLayer, groundOf, isGround, liveEdits, outermost, scene, type Edit } from './scene';
 import { inside, mix, picks, quadOf, snapBox, snapPoint, spanOf, within, type Line, type Point, type Quad, type Span } from './scenesnap';
 
@@ -64,10 +64,16 @@ export function pointAtStage(p: Point | null, size: Size, found: (id: string | n
   };
   go();
 }
+// What was under the pointer where it was last, for a press that follows at once: it need not ask again, and a drag
+// starts with its first step.
+const FRESH_MS = 600;
+let seen: { p: Point; size: Size; of: ProjectScene; layers: string[]; at: number } | null = null;
 async function hitsAt(p: Point, size: Size): Promise<string[]> {
   const s = scene();
   if (!s) return [];
-  const layers = await askHit(p.x / size.width, p.y / size.height);
+  const known = seen && seen.of === s && seen.size.width === size.width && Math.hypot(seen.p.x - p.x, seen.p.y - p.y) < 2 && performance.now() - seen.at < FRESH_MS;
+  const layers = known ? seen!.layers : await askHit(p.x / size.width, p.y / size.height);
+  if (!known) seen = { p, size, of: s, layers, at: performance.now() };
   return scene() ? picks(scene()!, layers, getState().inGroup, groundOf()?.id) : [];
 }
 export const pickedAt = hitsAt;

@@ -1611,6 +1611,7 @@
   "project.refused.layer_effects": "一個圖層最多 {n} 個效果。",
   "project.refused.layers": "最多 {n} 個圖層。",
   "project.refused.motions": "一個圖層最多 {n} 個動畫。",
+  "project.refused.move_shape": "移到此處會改變該圖層的外觀，無法移動。",
   "project.refused.moved": "此屬性已有設定其值的動畫。",
   "project.refused.name": "無法使用此名稱。請輸入不超過 64 個字元。",
   "project.refused.nesting": "群組最多巢狀 {n} 層。",

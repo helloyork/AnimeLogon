@@ -1611,6 +1611,7 @@
   "project.refused.layer_effects": "一个图层最多 {n} 个效果。",
   "project.refused.layers": "最多 {n} 个图层。",
   "project.refused.motions": "一个图层最多 {n} 个动画。",
+  "project.refused.move_shape": "移到此处会改变该图层的外观，无法移动。",
   "project.refused.moved": "该属性已有设置其值的动画。",
   "project.refused.name": "无法使用该名称。请输入不超过 64 个字符。",
   "project.refused.nesting": "分组最多嵌套 {n} 层。",

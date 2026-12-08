@@ -46,6 +46,7 @@ enum class Refusal {
     Fills,   // it fills what it is in, and `free` does not say otherwise
     Around,  // a group round it fills what it is in, and would become another size
     Not,     // it has no size to take hold of, or the drag is none
+    Shape,   // where it is to go it could only be out of shape: turned in a group that is wider or higher than it was
 };
 
 // Makes the drag in `document`: in the attributes and motions of its nodes, not in its text, and only of the
@@ -54,6 +55,10 @@ Refusal Make(animelogon::scenegraph::Document *document, const Canvas &canvas, c
 // After the layer `id` was given another place or size by itself: puts the groups round it, as a drag does, so
 // that nothing else is elsewhere than in `before`, which has the same layers.
 Refusal Keep(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id);
+// After the layers `ids` were put into other groups, or out of them: gives them the places, sizes and turns, and
+// the groups they came from and went to the ones, with which everything is where it was in `before`. What
+// filled its group and would fill another part of the picture gets a place and size of its own.
+Refusal Carry(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids);
 
 // A number as a document writes it: at most four decimals, and no more than it needs.
 std::wstring Text(double value);

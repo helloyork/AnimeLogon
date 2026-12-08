@@ -123,8 +123,13 @@ bool PackScene(const scenedraft::State &state, const project::Folder &folder, co
         if (cancel) return false;
         const auto name = state.pixels.find(a.id);
         const PixelsRef p = name == state.pixels.end() ? nullptr : folder.Get(name->second);
-        const bool mask = a.kind == scenegraph::AssetKind::Mask;
-        if (!p || (!mask && a.kind != scenegraph::AssetKind::Image) || mask != (p->format == scenedraft::Format::Mask)) {
+        const auto is = [&](scenegraph::AssetKind kind, scenedraft::Format format) { return a.kind == kind && p && p->format == format; };
+        // What bends a layer is kept as the file it is.
+        if (is(scenegraph::AssetKind::Rig, scenedraft::Format::Rig)) {
+            items.push_back({ToUtf8(a.files.front()), L"", p->bytes});
+            continue;
+        }
+        if (!is(scenegraph::AssetKind::Image, scenedraft::Format::Color) && !is(scenegraph::AssetKind::Mask, scenedraft::Format::Mask)) {
             *why = a.id + L" has no pixels";
             return false;
         }

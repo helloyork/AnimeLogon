@@ -1611,6 +1611,7 @@
   "project.refused.layer_effects": "A layer can have at most {n} effects.",
   "project.refused.layers": "There can be at most {n} layers.",
   "project.refused.motions": "A layer can have at most {n} animations.",
+  "project.refused.move_shape": "This layer can't be moved there without changing how it looks.",
   "project.refused.moved": "This property already has an animation that sets it.",
   "project.refused.name": "This name can't be used. Enter up to 64 characters.",
   "project.refused.nesting": "Groups can be nested at most {n} deep.",
