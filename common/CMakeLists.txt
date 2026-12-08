@@ -49,6 +49,10 @@ add_library(animelogon_common STATIC
     src/plugin.cpp
     src/psl.cpp
     src/resolve.cpp
+    src/rig_asset.cpp
+    src/rig_mesh.cpp
+    src/rig_pose.cpp
+    src/rig_weights.cpp
     src/rotation.cpp
     src/sandbox.cpp
     src/wallhealth.cpp
