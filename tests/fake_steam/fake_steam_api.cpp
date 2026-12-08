@@ -343,7 +343,7 @@ void Advance() {
         Item *item = Find(u.item);
         if (const int32_t failure = Failure("submit")) {
             r.result = failure;
-        } else if (!item || u.content.empty() || a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        } else if (!item || (!u.content.empty() && (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)))) {
             r.result = steam::kResultFileNotFound;
         } else {
             r.result = steam::kResultOk;
@@ -875,6 +875,22 @@ FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_SubmitItemUpdate(steam::UGC *, ste
     u->submitted = GetTickCount64();
     u->call = F().nextCall++;
     return u->call;
+}
+
+FAKE_EXPORT steam::APICall SteamAPI_ISteamUGC_DeleteItem(steam::UGC *, steam::PublishedFileId id) {
+    Log("delete " + std::to_string(id));
+    std::vector<Item> &items = F().items;
+    const auto item = std::find_if(items.begin(), items.end(), [id](const Item &i) { return i.id == id; });
+    steam::SubscriptionResult r{steam::kResultOk, id};
+    if (const int32_t failure = Failure("delete"))
+        r.result = failure;
+    else if (item == items.end())
+        r.result = steam::kResultFileNotFound;
+    else if (item->owner != kAccount)
+        r.result = steam::kResultAccessDenied;
+    else
+        items.erase(item);
+    return Call(steam::kCallDeleteItemResult, r);
 }
 
 FAKE_EXPORT int32_t SteamAPI_ISteamUGC_GetItemUpdateProgress(steam::UGC *, steam::UpdateHandle h, uint64_t *processed, uint64_t *total) {

@@ -105,6 +105,25 @@ bool Has(const std::vector<std::wstring> &list, const wchar_t *what) { return st
 
 }  // namespace
 
+TEST(AnItemsDetailsChangeWithoutItsFiles) {
+    auto parse = [](const wchar_t *more, wp::Form *f) {
+        json::Value v;
+        CHECK(json::Parse(std::wstring(LR"({"item":"700","title":" Night ","description":"a\r\nb","visibility":"private","genre":"Anime")") + more + L"}", &v));
+        return wp::ParseDetails(v, f);
+    };
+    wp::Form f;
+    // Nothing is said about rights or the two questions: the item keeps its rating.
+    CHECK(parse(LR"(,"preview":"kept")", &f) && f.item == L"700" && f.title == L"Night" && f.description == L"a\nb" && !f.rated);
+    const std::vector<std::wstring> tags = {L"Theme", L"Video", L"Landscape", L"4K", L"Questionable"};
+    CHECK(wp::Retagged(tags, f) == (std::vector<std::wstring>{L"Theme", L"Video", L"4K", L"Questionable", L"Anime"}));
+    // Rated again, both are answered.
+    CHECK(parse(LR"(,"preview":"own","rerate":true,"sexual":"none","violence":"severe")", &f) && f.rated);
+    CHECK(wp::Retagged(tags, f) == (std::vector<std::wstring>{L"Theme", L"Video", L"4K", L"Anime", L"Mature"}));
+    CHECK(!parse(LR"(,"preview":"own","rerate":true,"sexual":"none")", &f));
+    // Its preview cannot be drawn without its theme, and it is an item that exists.
+    CHECK(!parse(LR"(,"preview":"drawn")", &f) && !parse(LR"(,"preview":"kept","item":"")", &f));
+}
+
 TEST(PublishTakesOnlyWhatTheWorkshopTakes) {
     wp::Form f;
     CHECK(wp::ParseForm(Page(kAnswers), &f));

@@ -68,8 +68,9 @@ export interface Shelf {
   items: ShelfItem[];
 }
 
-// What is popular comes first, by how items did over this many days.
-const TREND_DAYS = 7;
+export type Sort = 'trend' | 'recent' | 'subscribed' | 'rating';
+// The time range of what is popular, in days; 0 for all time.
+export type Days = 1 | 7 | 30 | 90 | 365 | 0;
 // How the results are laid out: each preview in its own proportions, or all of them square.
 export type Layout = 'wall' | 'squares';
 // The age ratings shown: Everyone only, Questionable as well, or all of them, Mature included.
@@ -83,6 +84,8 @@ const SHOWN: Record<Age, string[]> = {
 
 export interface Filters {
   text: string;
+  sort: Sort;
+  days: Days;
   type: string;        // a tag of TAGS.type, or empty for any
   genre: string;       // a tag of TAGS.genre, or empty
   resolution: string;  // a tag of TAGS.resolution, or empty
@@ -93,7 +96,7 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  text: '', type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
+  text: '', sort: 'trend', days: 7, type: '', genre: '', resolution: '', sound: false, components: false, custom: false, age: 'everyone',
 };
 
 export interface Results {
@@ -106,13 +109,19 @@ export interface Results {
   error: { code: string; message: string } | null;
 }
 
-// The theme in the publish dialog (PublishDialog.tsx).
+// The items the account published, as Steam last described them.
+export interface Own {
+  asking: boolean;      // asked again: what is here may have changed
+  error: { code: string; message: string } | null;  // of the last answer
+  items: OwnItem[] | null;  // null until Steam said
+}
+
+// The theme in the publish dialog (PublishDialog.tsx), or an item whose details are changed there.
 export interface Publishing {
-  theme: string;
+  theme: string;      // empty for an item's details
   name: string;
   pictures: number;   // how many pictures the person chose for its components
-  item: string;       // the item it was published as, as this computer remembers, or empty
-  own: { ok: boolean; error: string; message: string; items: OwnItem[] } | null;  // the account's items; null until Steam said
+  item: string;       // the item it was published as, as this computer remembers, or empty; the item whose details they are
   // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
   covers: [Cover?, Cover?];
   picture: number;    // the author's own picture for it, a number that changes with it; 0 for none
@@ -135,6 +144,9 @@ export interface SteamState {
   shelf: Shelf | null;
   libraryTab: 'themes' | 'workshop';
   picked: string[];                 // items chosen in the library to install
+  own: Own;
+  deleting: Record<string, boolean>;
+  editorTab: 'themes' | 'published';
   publish: Publishing | null;
 }
 
@@ -162,6 +174,9 @@ let state: SteamState = {
   shelf: null,
   libraryTab: 'themes',
   picked: [],
+  own: { asking: false, error: null, items: null },
+  deleting: {},
+  editorTab: 'themes',
   publish: null,
 };
 const listeners = new Set<() => void>();
@@ -192,8 +207,10 @@ function query(page: number) {
   const f = state.filters;
   // Themes only: components are for the component library.
   const required = ['Theme', f.type, f.genre, f.resolution, f.sound ? 'Sound' : '', f.components ? 'Components' : '', f.custom ? 'Custom components' : ''].filter(Boolean);
+  // Popular over all time is the most subscribed: Steam ranks by trend over a number of days only.
+  const sort: Sort = f.sort === 'trend' && f.days === 0 ? 'subscribed' : f.sort;
   send('steamQuery', {
-    seq: state.results.seq, sort: 'trend', trendDays: TREND_DAYS, text: f.text.trim(), requiredTags: required,
+    seq: state.results.seq, sort, trendDays: f.days || 7, text: f.text.trim(), requiredTags: required,
     matchAnyTag: false, ratings: SHOWN[f.age], page, perPage: PER_PAGE,
   });
 }
@@ -220,9 +237,10 @@ export function setFilters(patch: Partial<Filters>) {
   if ('text' in patch && Object.keys(patch).length === 1) typing = window.setTimeout(search, 350);
   else search();
 }
-// Every filter off, the words typed aside; the age ratings go back to Everyone with them.
+// Every filter off, the words typed and the order aside; the age ratings go back to Everyone with them.
 export function clearFilters(words = false) {
-  set({ filters: { ...DEFAULT_FILTERS, text: words ? '' : state.filters.text } });
+  const { text, sort, days } = state.filters;
+  set({ filters: { ...DEFAULT_FILTERS, sort, days, text: words ? '' : text } });
   search();
 }
 // How many filters are on, the words typed aside.
@@ -275,14 +293,28 @@ export function togglePick(id: string) {
 export const setPicked = (picked: string[]) => set({ picked });
 
 /* --- publishing --- */
-// What was filled in for a theme whose upload was started, until Steam has it or the person gives up:
-// an upload that fails opens the dialog with it again.
+// What was filled in for a theme whose upload was started, or with '' for an item's details, until Steam
+// has it or the person gives up: an upload that fails opens the dialog with it again.
 const filled = new Map<string, { form: PublishForm; error: string }>();
 
-export const openPublish = (theme: string) => send('steamPublishOpen', { theme });
+// `item`: the one of the theme's items to update, when it was published as several.
+export const openPublish = (theme: string, item?: string) => send('steamPublishOpen', { theme, itemId: item });
+export const openDetails = (item: string) => send('steamDetailsOpen', { itemId: item });
 export function askOwn() {
-  if (state.publish) set({ publish: { ...state.publish, own: null } });
-  send('steamPublishOwn');
+  set({ own: { ...state.own, asking: true } });
+  send('steamOwn');
+}
+export const setEditorTab = (editorTab: SteamState['editorTab']) => set({ editorTab });
+// Asked first: an item deleted does not come back.
+export function deleteFlow(item: OwnItem) {
+  openDialog({
+    kind: 'confirm', title: t('published.delete.title', { name: item.title }), action: t('published.delete.action'),
+    body: [t('published.delete.body')],
+    run: () => {
+      set({ deleting: { ...state.deleting, [item.id]: true } });
+      send('steamDelete', { itemId: item.id });
+    },
+  });
 }
 function setCover(pictures: boolean, cover?: Cover) {
   const p = state.publish;
@@ -318,7 +350,8 @@ type SteamMessage =
   | { type: 'steamInstalled'; id: string }
   | ({ type: 'steamItems' } & Shelf)
   | { type: 'steamPublishDraft'; theme: string; name: string; pictures: number; item: string }
-  | { type: 'steamPublishOwn'; theme: string; ok: boolean; error: string; message: string; items: OwnItem[] }
+  | { type: 'steamOwn'; ok: boolean; error: string; message: string; items: OwnItem[] }
+  | { type: 'steamDeleted'; itemId: string; ok: boolean; why: string }
   | { type: 'steamPublishCover'; theme: string; pictures: boolean; rev: number; error: string }
   | { type: 'steamPublishPicture'; theme: string; rev: number }
   | { type: 'steamPublished'; theme: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
@@ -402,13 +435,22 @@ function receive(m: SteamMessage) {
     case 'steamPublishDraft': {
       const { type: _type, ...draft } = m;
       const before = filled.get(m.theme);
-      set({ publish: { ...draft, own: null, covers: [], picture: 0 } });
+      // The native side asks Steam for the account's items with it.
+      set({ publish: { ...draft, covers: [], picture: 0 }, own: { ...state.own, asking: true, error: null } });
       openDialog({ kind: 'publish', theme: m.theme, form: before?.form, error: before?.error });
       break;
     }
-    case 'steamPublishOwn': {
-      const { type: _type, theme, ...own } = m;
-      if (state.publish?.theme === theme) set({ publish: { ...state.publish, own } });
+    case 'steamOwn':
+      set({ own: m.ok ? { asking: false, error: null, items: m.items } : { ...state.own, asking: false, error: { code: m.error, message: m.message } } });
+      break;
+    case 'steamDeleted': {
+      const deleting = { ...state.deleting };
+      delete deleting[m.itemId];
+      const { own } = state;
+      const title = own.items?.find(i => i.id === m.itemId)?.title ?? '';
+      set({ deleting, own: m.ok && own.items ? { ...own, items: own.items.filter(i => i.id !== m.itemId) } : own });
+      if (m.ok) toast(t('published.deleted', { name: title }));
+      else if (m.why) toast(t('published.delete_failed', { name: title, why: m.why }));
       break;
     }
     case 'steamPublishCover':
@@ -421,11 +463,15 @@ function receive(m: SteamMessage) {
       if (!m.ok) {
         // An item made before the upload failed is the one to go on with.
         const was = filled.get(m.theme);
-        if (was) filled.set(m.theme, { form: { ...was.form, item: m.itemId || was.form.item }, error: m.why });
-        openPublish(m.theme);
+        const item = m.itemId || was?.form.item || '';
+        if (was) filled.set(m.theme, { form: { ...was.form, item }, error: m.why });
+        if (m.theme) openPublish(m.theme);
+        else openDetails(item);
         break;
       }
       filled.delete(m.theme);
+      // The list shows it as it is now.
+      if (state.own.items) askOwn();
       if (m.needsLegalAgreement) {
         openDialog({
           kind: 'confirm', title: t('publish.agreement.title'), body: [t('publish.agreement.body', { name: m.name })],

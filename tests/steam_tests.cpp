@@ -614,6 +614,30 @@ TEST(SteamHelperListsWhatTheAccountPublished) {
     CHECK(h.Close() == 0);
 }
 
+TEST(SteamHelperChangesAnItemWithoutItsFilesAndDeletesIt) {
+    Lab lab;
+    const std::string items = "\"uploadMs\":50,\"items\":[{\"id\":\"100\",\"title\":\"Theirs\"},"
+                              "{\"id\":\"200\",\"title\":\"Mine\",\"description\":\"Rain.\",\"owner\":\"76561198000000000\","
+                              "\"tags\":[\"Theme\",\"Mature\"],\"descriptors\":[2]}]}";
+    Helper h(lab, L"--appid 480", lab.Fixture("{" + items));
+    // A folder given is still one that exists, and a new item needs one.
+    CHECK(Error(h.Call("publish", "\"itemId\":\"200\",\"folder\":\"nowhere\"")) == L"bad_request");
+    const json::Value u = h.Call("publish", "\"itemId\":\"200\",\"title\":\"Renamed\",\"visibility\":\"unlisted\",\"tags\":[\"Theme\",\"Anime\",\"Mature\"]");
+    CHECK(Ok(u) && u[L"itemId"].Str() == L"200" && !u[L"created"].Bool(true));
+    const json::Value d = h.Call("details", "\"itemId\":\"200\"");
+    const json::Value &item = d[L"item"];
+    CHECK(item[L"title"].Str() == L"Renamed" && item[L"visibility"].Str() == L"unlisted" && item[L"tags"].size() == 3);
+    CHECK(item[L"description"].Str() == L"Rain." && item[L"descriptors"].size() == 1);  // not given, they stay
+    CHECK(ReadText(lab.Log()).find("content ") == std::string::npos);
+
+    CHECK(Error(h.Call("delete")) == L"bad_request");
+    const json::Value theirs = h.Call("delete", "\"itemId\":\"100\"");
+    CHECK(Error(theirs) == L"steam_error" && theirs[L"message"].Str() == L"AccessDenied");
+    CHECK(Ok(h.Call("delete", "\"itemId\":\"200\"")) && h.Call("published")[L"items"].size() == 0);
+    CHECK(Error(h.Call("delete", "\"itemId\":\"200\"")) == L"steam_error");
+    CHECK(h.Close() == 0);
+}
+
 TEST(SteamHelperSaysWhenTheWorkshopAgreementIsNeeded) {
     Lab lab;
     const std::wstring content = lab.dir + L"\\upload";

@@ -49,10 +49,10 @@ std::wstring Lines(std::wstring text) {
     return std::wstring(Trim(text));
 }
 
-}  // namespace
-
-bool ParseForm(const json::Value &m, Form *out) {
+// Reads what both forms have; `rated`: with the answers to the two questions.
+bool Parse(const json::Value &m, bool rated, Form *out) {
     Form f;
+    f.rated = rated;
     f.item = m[L"item"].Str();
     if (!f.item.empty() && !steam::IsItemId(f.item)) return false;
     f.title = std::wstring(Trim(m[L"title"].Str()));
@@ -62,8 +62,8 @@ bool ParseForm(const json::Value &m, Form *out) {
     f.genre = m[L"genre"].Str();
     f.pictures = m[L"pictures"].Bool();
     int visibility = 0, sexual = 0, violence = 0, preview = 0;
-    if (!m[L"rights"].Bool() || !steam_workshop::IsGenre(f.genre) || !IndexOf(kVisibilities, f.visibility, &visibility) ||
-        !IndexOf(kSexual, m[L"sexual"].Str(), &sexual) || !IndexOf(kViolence, m[L"violence"].Str(), &violence) ||
+    if (!steam_workshop::IsGenre(f.genre) || !IndexOf(kVisibilities, f.visibility, &visibility) ||
+        (rated && (!IndexOf(kSexual, m[L"sexual"].Str(), &sexual) || !IndexOf(kViolence, m[L"violence"].Str(), &violence))) ||
         !IndexOf(kPreviews, m[L"preview"].Str(), &preview) || (preview == (int)Preview::Kept && f.item.empty()) ||
         ToUtf8(f.changeNote).size() > workshop_item::kMaxDescriptionBytes)
         return false;
@@ -78,6 +78,27 @@ bool ParseForm(const json::Value &m, Form *out) {
     if (workshop_item::Write(d).empty()) return false;
     *out = std::move(f);
     return true;
+}
+
+}  // namespace
+
+bool ParseForm(const json::Value &m, Form *out) { return m[L"rights"].Bool() && Parse(m, true, out); }
+
+bool ParseDetails(const json::Value &m, Form *out) {
+    Form f;
+    if (!Parse(m, m[L"rerate"].Bool(), &f) || f.item.empty() || f.preview == Preview::Drawn) return false;
+    f.pictures = false;
+    *out = std::move(f);
+    return true;
+}
+
+std::vector<std::wstring> Retagged(const std::vector<std::wstring> &tags, const Form &form) {
+    std::vector<std::wstring> out;
+    for (const std::wstring &t : tags)
+        if (!steam_workshop::IsGenre(t) && !(form.rated && steam_workshop::IsRating(t))) out.push_back(t);
+    out.push_back(form.genre);
+    if (form.rated) out.push_back(steam_workshop::RatingFor(form.sexual, form.violence).rating);
+    return out;
 }
 
 steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const Settings &settings, const ThemeStore &store) {

@@ -28,6 +28,13 @@ test('an update keeps the preview the item has, if it has one', () => {
   assert.equal(newForm('Theme').preview, 'drawn');
 });
 
+test('changing only the details keeps the rating unless it is rated again', () => {
+  const f = formOf(item({ rating: 'Questionable' }), 'Theme');
+  assert.deepEqual(wrongIn(f, true), {});
+  assert.deepEqual(wrongIn({ ...f, rerate: true }, true), { sexual: 'required', violence: 'required' });
+  assert.deepEqual(wrongIn({ ...f, rerate: true, sexual: 'none', violence: 'mild' }, true), {});
+});
+
 test('only the answers Steam keeps are read back from a rating', () => {
   const answers = patch => { const f = formOf(item(patch), 'Theme'); return [f.sexual, f.violence]; };
   assert.deepEqual(answers({ rating: 'Questionable' }), ['', '']);

@@ -108,6 +108,7 @@
 .pub-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); padding: var(--s4); text-align: center; }
 .fui-DialogContent > div > .pub-wait { min-height: 200px; }
 .pub-wait .progress { width: 200px; }
+.pub-rated { display: flex; align-items: baseline; gap: var(--s2); }
 .pub-pictures { display: flex; flex-direction: column; gap: var(--s1); }
 .pub-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--h-sm); }
 .pub-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
