@@ -912,14 +912,36 @@ struct ParseFailure {
     std::wstring message;
 };
 
+// Where something is written: `file` empty for component.alc itself, or one it imports; line and
+// column from 1, 0 when not known.
+struct WrittenAt {
+    std::wstring file;
+    int line = 0, column = 0;
+};
+
+// What a component's files say that Component does not keep.
+struct Written {
+    std::vector<WrittenAt> expressions;  // where each of Component::expressions starts, at its '{'
+    // Where each line of the text read is from, every import in place: line N, as Node::line and
+    // css::Declaration::line count them, is lines[N - 1]. No column.
+    std::vector<WrittenAt> lines;
+    // Each <number> setting by its key: where it is, and which of its range it writes.
+    struct Number {
+        WrittenAt at;
+        bool min = false, max = false, step = false;
+    };
+    std::map<std::wstring, Number> numbers;
+};
+
 // Reads component.alc. On failure `error` says what and on which line: "line 12: ..." for
 // component.alc itself, "feed.alc:12: ..." for a file it imports. Each <import file="x.alc"/> is
 // that file's text in its place, read with `imports` (none given: an import is refused); a file
 // imported holds whole elements, nests at most kMaxImportDepth deep and never imports itself, and
 // component.alc and every file it imports hold at most kMaxBytes together. `expanded` gets the
 // text as read, every import in place, as UTF-8: what a sandbox reads again without the files.
-// `failure` gets the place apart from the words, with its column.
+// `failure` gets the place apart from the words, with its column. `written` gets where what was read
+// stands in the files, for what is said of it afterwards.
 bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports = {}, std::string *expanded = nullptr,
-           ParseFailure *failure = nullptr);
+           ParseFailure *failure = nullptr, Written *written = nullptr);
 
 }  // namespace animelogon::alc
