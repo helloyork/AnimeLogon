@@ -1,0 +1,514 @@
+#include "projectfolder.h"
+
+#include <compressapi.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/wallpaper.h"
+
+using namespace animelogon;
+using scenedraft::Pixels;
+using scenedraft::PixelsRef;
+
+namespace app::project {
+namespace {
+
+constexpr size_t kMaxInfoBytes = 64 * 1024;
+// The first line of a state, followed by the hash of everything after that line.
+constexpr std::string_view kStateHead = "AnimeLogon project 1 ";
+
+bool IsHex(std::wstring_view s, size_t length) {
+    return s.size() == length && std::all_of(s.begin(), s.end(), [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); });
+}
+bool IsPixelsName(std::wstring_view s) { return IsHex(s, 64); }
+// An id as a line of a state has it: nothing that would end it.
+bool IsWord(std::wstring_view s) {
+    return !s.empty() && s.size() <= 256 && std::none_of(s.begin(), s.end(), [](wchar_t c) { return c <= 32 || c == 127; });
+}
+bool IsLine(std::wstring_view s) {
+    return s.size() <= 512 && std::none_of(s.begin(), s.end(), [](wchar_t c) { return c < 32 || c == 127; });
+}
+
+// The next line of `text`, without its end; false when there is none.
+bool NextLine(std::string_view *text, std::string_view *line) {
+    const size_t end = text->find('\n');
+    if (end == std::string_view::npos) return false;
+    *line = text->substr(0, end);
+    text->remove_prefix(end + 1);
+    return true;
+}
+
+bool Read(const std::wstring &path, std::vector<uint8_t> *bytes, size_t limit) {
+    bytes->clear();
+    // The writer may rename another over it meanwhile: what was opened is still read whole.
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool ok = secure::ReadHandleBytes(h, bytes, limit);
+    CloseHandle(h);
+    return ok;
+}
+
+// Puts `bytes` in place of what `path` holds, all of it or none.
+bool Replace(const std::wstring &path, const void *bytes, size_t size) {
+    const std::wstring fresh = path + L".new";
+    HANDLE h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        ALOG(L"project: %s cannot be written (%lu)", fresh.c_str(), GetLastError());
+        return false;
+    }
+    const auto *p = static_cast<const uint8_t *>(bytes);
+    bool ok = true;
+    for (size_t done = 0; ok && done < size;) {
+        const DWORD want = (DWORD)std::min<size_t>(size - done, 1u << 24);
+        DWORD wrote = 0;
+        ok = WriteFile(h, p + done, want, &wrote, nullptr) && wrote == want;
+        done += wrote;
+    }
+    // On the disk before it has the name: a rename may reach the disk ahead of what the file holds.
+    ok = ok && FlushFileBuffers(h);
+    DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(h);
+    // Whoever is reading the old one just now is done in moments.
+    for (int attempt = 0; ok; ++attempt) {
+        if (MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+        error = GetLastError();
+        if ((error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) || attempt == 50) ok = false;
+        else Sleep(10);
+    }
+    DeleteFileW(fresh.c_str());
+    ALOG(L"project: %s cannot be written (%lu)", path.c_str(), error);
+    return false;
+}
+
+bool ReadState(const std::wstring &dir, Moment *out) {
+    std::vector<uint8_t> bytes;
+    // On a drive that cannot rename over a file in one go, the new one may be there alone.
+    for (const wchar_t *file : {L"\\state", L"\\state.new"})
+        if (Read(dir + file, &bytes, kMaxStateBytes) && Parse(std::string_view((const char *)bytes.data(), bytes.size()), out)) return true;
+    return false;
+}
+
+// The lock file's two bytes: whoever writes the project holds the first alone; everyone who has it open
+// shares the second, which whoever removes something from it needs alone.
+constexpr DWORD kWriter = 0, kOpen = 1;
+bool LockByte(HANDLE h, DWORD which, DWORD flags) {
+    OVERLAPPED at{};
+    at.Offset = which;
+    return LockFileEx(h, flags, 0, 1, 0, &at) != 0;
+}
+void UnlockByte(HANDLE h, DWORD which) {
+    OVERLAPPED at{};
+    at.Offset = which;
+    UnlockFileEx(h, 0, 1, 0, &at);
+}
+// What is in a folder, files and folders alike; `pattern` as Windows takes one.
+std::vector<std::wstring> In(const std::wstring &dir, const std::wstring &pattern = L"*") {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW found{};
+    HANDLE h = FindFirstFileW((dir + L"\\" + pattern).c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return names;
+    do
+        if (wcscmp(found.cFileName, L".") && wcscmp(found.cFileName, L"..")) names.push_back(found.cFileName);
+    while (FindNextFileW(h, &found));
+    FindClose(h);
+    return names;
+}
+bool IsNew(const std::wstring &name) { return name.size() > 4 && name.compare(name.size() - 4, 4, L".new") == 0; }
+
+// A folder of the library, with everything in it. Links are not followed: the library has none.
+bool CopyFolder(const std::wstring &from, const std::wstring &to) {
+    if (!paths::CreateDirectories(to)) return false;
+    for (const std::wstring &name : In(from)) {
+        const std::wstring source = from + L"\\" + name, target = to + L"\\" + name;
+        const DWORD a = GetFileAttributesW(source.c_str());
+        if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        if (!((a & FILE_ATTRIBUTE_DIRECTORY) ? CopyFolder(source, target) : CopyFileW(source.c_str(), target.c_str(), FALSE) != 0)) return false;
+    }
+    return true;
+}
+
+// --- pixels\ ---------------------------------------------------------------------------------
+
+struct Head {
+    char magic[4];       // "ALPX"
+    uint32_t version;    // 1
+    uint32_t format;     // 0 colour, 1 mask
+    uint32_t width, height;
+    uint32_t method;     // how the bytes after this are kept: 0 as they are, 1 XPRESS
+};
+static_assert(sizeof(Head) == 24);
+
+bool HeadOf(const uint8_t *bytes, size_t size, Head *out) {
+    if (size < sizeof(Head)) return false;
+    std::memcpy(out, bytes, sizeof(Head));
+    return !std::memcmp(out->magic, "ALPX", 4) && out->version == 1 && out->format <= 1 && out->method <= 1 && out->width > 0 && out->height > 0 &&
+           out->width <= (uint32_t)scenedraft::kMaxSide && out->height <= (uint32_t)scenedraft::kMaxSide;
+}
+
+// The Compression API, from cabinet.dll in System32, loaded the first time pixels are written or read.
+struct Cabinet {
+    decltype(&::CreateCompressor) createCompressor = nullptr;
+    decltype(&::Compress) compress = nullptr;
+    decltype(&::CloseCompressor) closeCompressor = nullptr;
+    decltype(&::CreateDecompressor) createDecompressor = nullptr;
+    decltype(&::Decompress) decompress = nullptr;
+    decltype(&::CloseDecompressor) closeDecompressor = nullptr;
+    bool ready = false;
+    Cabinet() {
+        const HMODULE m = LoadLibraryExW(L"cabinet.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!m) return;
+        auto get = [m](auto *f, const char *name) {
+            *f = reinterpret_cast<std::remove_pointer_t<decltype(f)>>(GetProcAddress(m, name));
+            return *f != nullptr;
+        };
+        ready = get(&createCompressor, "CreateCompressor") && get(&compress, "Compress") && get(&closeCompressor, "CloseCompressor") &&
+                get(&createDecompressor, "CreateDecompressor") && get(&decompress, "Decompress") && get(&closeDecompressor, "CloseDecompressor");
+    }
+};
+const Cabinet &Compression() {
+    static const Cabinet cabinet;
+    return cabinet;
+}
+
+}  // namespace
+
+// --- what the files hold -----------------------------------------------------------------------
+
+std::shared_ptr<const std::string> Text(std::string text) { return std::make_shared<const std::string>(std::move(text)); }
+
+// The first line and the hash; a line for each picture, mask and name; how long each text is; an empty
+// line; then the texts, one after another.
+std::string Serialize(const Moment &m) {
+    std::string rest;
+    if (m.animation) {
+        for (const auto &[id, name] : m.animation->scene.pixels) rest += "pixels " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
+        for (const auto &[id, name] : m.animation->names) rest += "name " + ToUtf8(id) + " " + ToUtf8(name) + "\n";
+    }
+    rest += "text theme " + std::to_string(m.theme->size()) + "\ntext edits " + std::to_string(m.edits->size()) + "\n";
+    if (m.animation) rest += "text scene " + std::to_string(m.animation->scene.document.size()) + "\n";
+    rest += "\n" + *m.theme + *m.edits;
+    if (m.animation) rest += m.animation->scene.document;
+    return std::string(kStateHead) + ToUtf8(Sha256Of(rest.data(), rest.size())) + "\n" + rest;
+}
+
+bool Parse(std::string_view text, Moment *out) {
+    std::string_view line;
+    if (!NextLine(&text, &line) || line.substr(0, kStateHead.size()) != kStateHead) return false;
+    const std::wstring hash = Sha256Of(text.data(), text.size());
+    if (hash.empty() || ToUtf8(hash) != line.substr(kStateHead.size())) return false;
+    Animation a;
+    std::vector<std::pair<std::wstring, size_t>> lengths;
+    for (;;) {
+        if (!NextLine(&text, &line)) return false;
+        if (line.empty()) break;
+        const size_t x = line.find(' '), y = x == std::string_view::npos ? x : line.find(' ', x + 1);
+        if (y == std::string_view::npos) return false;
+        const std::string_view what = line.substr(0, x);
+        const std::wstring id = FromUtf8(line.substr(x + 1, y - x - 1)), value = FromUtf8(line.substr(y + 1));
+        long long n = 0;
+        if (!IsWord(id)) return false;
+        if (what == "pixels" && IsPixelsName(value)) a.scene.pixels[id] = value;
+        else if (what == "name" && IsLine(value)) a.names[id] = value;
+        else if (what == "text" && ParseInt(value, &n) && n >= 0 && n <= (long long)text.size()) lengths.emplace_back(id, (size_t)n);
+        else return false;
+    }
+    Moment m;
+    bool scene = false;
+    for (const auto &[what, length] : lengths) {
+        if (length > text.size()) return false;
+        const std::string_view part = text.substr(0, length);
+        text.remove_prefix(length);
+        if (what == L"theme") m.theme = Text(std::string(part));
+        else if (what == L"edits") m.edits = Text(std::string(part));
+        else if (what == L"scene") a.scene.document = std::string(part), scene = true;
+        else return false;
+    }
+    if (!text.empty() || !m.theme || !m.edits) return false;
+    if (scene) m.animation = std::make_shared<const Animation>(std::move(a));
+    *out = std::move(m);
+    return true;
+}
+
+std::string SerializeInfo(const Info &info) {
+    std::wstring old;
+    for (const std::wstring &id : info.old) old += (old.empty() ? L"" : L" ") + id;
+    std::wstring text = L"format = " + std::to_wstring(kFormat) + L"\r\nid = " + info.id + L"\r\nname = " + info.name + L"\r\nbuilt = " + info.built + L"\r\n";
+    if (!old.empty()) text += L"old = " + old + L"\r\n";
+    if (!info.item.empty()) text += L"item = " + info.item + L"\r\n";
+    return ToUtf8(text);
+}
+
+bool ParseInfo(std::string_view text, Info *out) {
+    Info info;
+    long long format = 0;
+    while (!text.empty()) {
+        std::string_view line;
+        if (!NextLine(&text, &line)) line = text, text = {};
+        const std::wstring wide = FromUtf8(line);
+        const size_t eq = wide.find(L'=');
+        if (eq == std::wstring::npos) continue;
+        const std::wstring key(Trim(std::wstring_view(wide).substr(0, eq))), value(Trim(std::wstring_view(wide).substr(eq + 1)));
+        if (key == L"format") ParseInt(value, &format);
+        else if (key == L"id") info.id = value;
+        else if (key == L"name") info.name = value;
+        else if (key == L"built" && IsHex(value, 16)) info.built = value;
+        else if (key == L"item" && std::all_of(value.begin(), value.end(), iswdigit)) info.item = value;
+        else if (key == L"old")
+            for (size_t at = 0; at < value.size(); at += 17)
+                if (const std::wstring id = value.substr(at, 16); IsHex(id, 16)) info.old.push_back(id);
+    }
+    if (format != kFormat || !IsHex(info.id, 16)) return false;
+    *out = std::move(info);
+    return true;
+}
+
+bool ReadInfo(const std::wstring &dir, Info *out) {
+    std::vector<uint8_t> bytes;
+    return Read(dir + L"\\project.ini", &bytes, kMaxInfoBytes) && ParseInfo(std::string_view((const char *)bytes.data(), bytes.size()), out);
+}
+
+std::set<std::wstring> Named(const Moment &m) {
+    std::set<std::wstring> ids;
+    for (const auto &text : {m.theme, m.edits}) {
+        size_t start = 0;
+        for (size_t i = 0; i <= text->size(); ++i) {
+            const char c = i < text->size() ? (*text)[i] : ' ';
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) continue;
+            // A word of nothing but hex digits, of one of the two lengths.
+            if (i - start == 16 || i - start == 64) ids.insert(FromUtf8(std::string_view(*text).substr(start, i - start)));
+            start = i + 1;
+        }
+    }
+    return ids;
+}
+
+std::wstring NameOf(const Pixels &p) {
+    if (!scenedraft::Valid(p)) return L"";
+    const uint32_t head[3] = {p.format == scenedraft::Format::Mask ? 1u : 0u, (uint32_t)p.width, (uint32_t)p.height};
+    Sha256 hash;
+    hash.Update(head, sizeof(head));
+    hash.Update(p.bytes.data(), p.bytes.size());
+    return hash.Finish();
+}
+
+std::vector<uint8_t> Pack(const Pixels &p) {
+    if (!scenedraft::Valid(p)) return {};
+    Head head{{'A', 'L', 'P', 'X'}, 1, p.format == scenedraft::Format::Mask ? 1u : 0u, (uint32_t)p.width, (uint32_t)p.height, 1};
+    // Room for what is worth keeping compressed: a tenth saved. More than that does not fit, and fails.
+    std::vector<uint8_t> file(sizeof(Head) + p.bytes.size() / 10 * 9 + 1024);
+    const Cabinet &c = Compression();
+    COMPRESSOR_HANDLE h = nullptr;
+    SIZE_T made = 0;
+    if (c.ready && c.createCompressor(COMPRESS_ALGORITHM_XPRESS, nullptr, &h)) {
+        if (!c.compress(h, p.bytes.data(), p.bytes.size(), file.data() + sizeof(Head), file.size() - sizeof(Head), &made)) made = 0;
+        c.closeCompressor(h);
+    }
+    if (made) {
+        file.resize(sizeof(Head) + made);
+    } else {
+        head.method = 0;
+        file.resize(sizeof(Head) + p.bytes.size());
+        std::memcpy(file.data() + sizeof(Head), p.bytes.data(), p.bytes.size());
+    }
+    std::memcpy(file.data(), &head, sizeof(Head));
+    return file;
+}
+
+bool Unpack(const std::vector<uint8_t> &file, const std::wstring &name, Pixels *out) {
+    Head head;
+    if (!HeadOf(file.data(), file.size(), &head)) return false;
+    Pixels p;
+    p.format = head.format ? scenedraft::Format::Mask : scenedraft::Format::Color;
+    p.width = (int)head.width;
+    p.height = (int)head.height;
+    const size_t size = (size_t)p.width * p.height * scenedraft::BytesPerPixel(p.format), kept = file.size() - sizeof(Head);
+    if (head.method == 0) {
+        if (kept != size) return false;
+        p.bytes.assign(file.begin() + sizeof(Head), file.end());
+    } else {
+        const Cabinet &c = Compression();
+        DECOMPRESSOR_HANDLE h = nullptr;
+        if (!c.ready || !c.createDecompressor(COMPRESS_ALGORITHM_XPRESS, nullptr, &h)) return false;
+        p.bytes.resize(size);
+        SIZE_T made = 0;
+        const bool ok = c.decompress(h, file.data() + sizeof(Head), kept, p.bytes.data(), size, &made) && made == size;
+        c.closeDecompressor(h);
+        if (!ok) return false;
+    }
+    if (NameOf(p) != name) return false;
+    *out = std::move(p);
+    return true;
+}
+
+// --- a project's folder ---------------------------------------------------------------------------
+
+Folder::~Folder() {
+    // Closing the file lets go of both locks.
+    if (lock_ != INVALID_HANDLE_VALUE) CloseHandle(lock_);
+}
+
+bool Folder::Take(const std::wstring &dir) {
+    dir_ = dir;
+    lock_ = CreateFileW((dir + L"\\lock").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // Waits while another window removes something, which takes moments.
+    if (lock_ == INVALID_HANDLE_VALUE || !LockByte(lock_, kOpen, 0)) return false;
+    writable_ = LockByte(lock_, kWriter, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY);
+    return true;
+}
+
+std::unique_ptr<Folder> Folder::Open(const std::wstring &dir) {
+    std::unique_ptr<Folder> f(new Folder);
+    // What it says is read once it is held, so that nothing it names is removed meanwhile.
+    if (!ReadInfo(dir, &f->info_) || !f->Take(dir) || !ReadInfo(dir, &f->info_) || !ReadState(dir, &f->state_)) return nullptr;
+    f->infoWritten_ = f->stateWritten_ = true;
+    return f;
+}
+
+std::unique_ptr<Folder> Folder::New(const std::wstring &dir) {
+    if (!paths::CreateDirectories(dir) || !In(dir).empty()) {
+        ALOG(L"project: %s is not a folder to make one in", dir.c_str());
+        return nullptr;
+    }
+    std::unique_ptr<Folder> f(new Folder);
+    return f->Take(dir) && f->writable_ ? std::move(f) : nullptr;
+}
+
+void Folder::Discard(std::unique_ptr<Folder> f) {
+    if (!f) return;
+    const std::wstring dir = f->dir_;
+    f.reset();
+    for (const wchar_t *name : {L"\\project.ini", L"\\project.ini.new", L"\\state", L"\\state.new", L"\\lock"}) DeleteFileW((dir + name).c_str());
+    for (const wchar_t *name : {L"\\new", L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"}) secure::RemoveTree(dir + name);
+    RemoveDirectoryW(dir.c_str());
+}
+
+bool Folder::Change(const Info &info) {
+    if (!writable_) return false;
+    if (infoWritten_ && info == info_) return true;
+    const std::string text = SerializeInfo(info);
+    if (!Replace(dir_ + L"\\project.ini", text.data(), text.size())) return false;
+    info_ = info;
+    infoWritten_ = true;
+    return true;
+}
+
+bool Folder::Write(const Moment &moment) {
+    if (!writable_) return false;
+    if (stateWritten_ && state_ == moment) return true;
+    const std::string text = Serialize(moment);
+    if (text.size() > kMaxStateBytes || !Replace(dir_ + L"\\state", text.data(), text.size())) return false;
+    state_ = moment;
+    stateWritten_ = true;
+    return true;
+}
+
+bool Folder::Gather(const Moment &moment, const std::wstring &library) {
+    if (!writable_) return false;
+    bool all = true;
+    for (const std::wstring &id : Named(moment)) {
+        // The wallpaper AnimeLogon comes with is wherever AnimeLogon is.
+        if (id == kBundledWallpaper || gathered_.count(id)) continue;
+        bool there = false, ok = true;
+        if (id.size() == 64) {
+            there = GetFileAttributesW((dir_ + L"\\files\\" + id + L".ini").c_str()) != INVALID_FILE_ATTRIBUTES;
+            // The file, then what is said of it: only the two together are one.
+            std::vector<std::wstring> names = there ? std::vector<std::wstring>() : In(library + L"\\files", id + L".*");
+            std::stable_partition(names.begin(), names.end(), [&](const std::wstring &n) { return n != id + L".ini"; });
+            for (const std::wstring &name : names) {
+                const std::wstring to = dir_ + L"\\files\\" + name;
+                ok = ok && paths::CreateDirectories(dir_ + L"\\files") && CopyFileW((library + L"\\files\\" + name).c_str(), (to + L".new").c_str(), FALSE) &&
+                     MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+                there = ok;
+            }
+        } else {
+            for (const wchar_t *kind : {L"\\wallpapers", L"\\components"}) {
+                const std::wstring from = library + kind + L"\\" + id, to = dir_ + kind + L"\\" + id;
+                if (there || GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    there = true;
+                    continue;
+                }
+                if (GetFileAttributesW(from.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+                secure::RemoveTree(to + L".new");
+                ok = there = CopyFolder(from, to + L".new") && MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH);
+            }
+        }
+        if (there) gathered_.insert(id);
+        if (!ok) ALOG(L"project: %s could not be copied from the library (%lu)", id.c_str(), GetLastError());
+        all = all && ok;
+    }
+    return all;
+}
+
+std::wstring Folder::Put(const Pixels &pixels) {
+    const std::wstring name = NameOf(pixels);
+    if (!writable_ || name.empty()) return L"";
+    // Written whole under this name, or not there.
+    if (GetFileAttributesW(PixelsPath(name).c_str()) != INVALID_FILE_ATTRIBUTES) return name;
+    const std::vector<uint8_t> file = Pack(pixels);
+    if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+    return name;
+}
+
+PixelsRef Folder::Get(const std::wstring &name) const {
+    if (!IsPixelsName(name)) return nullptr;
+    std::lock_guard<std::mutex> hold(mutex_);
+    if (const auto it = loaded_.find(name); it != loaded_.end())
+        if (PixelsRef there = it->second.lock()) return there;
+    std::vector<uint8_t> file;
+    auto p = std::make_shared<Pixels>();
+    constexpr size_t kMost = (size_t)scenedraft::kMaxSide * scenedraft::kMaxSide * 4 + 4096;
+    if (!Read(PixelsPath(name), &file, kMost) || !Unpack(file, name, p.get())) {
+        ALOG(L"project: %s is missing or damaged", PixelsPath(name).c_str());
+        return nullptr;
+    }
+    for (auto it = loaded_.begin(); it != loaded_.end();) it = it->second.expired() ? loaded_.erase(it) : std::next(it);
+    loaded_[name] = p;
+    return p;
+}
+
+bool Folder::SizeOf(const std::wstring &name, int *width, int *height) const {
+    if (!IsPixelsName(name)) return false;
+    HANDLE h = CreateFileW(PixelsPath(name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    uint8_t bytes[sizeof(Head)];
+    DWORD got = 0;
+    Head head{};
+    const bool ok = ReadFile(h, bytes, sizeof(bytes), &got, nullptr) && HeadOf(bytes, got, &head);
+    CloseHandle(h);
+    if (!ok) return false;
+    *width = (int)head.width;
+    *height = (int)head.height;
+    return true;
+}
+
+void Folder::Tidy() {
+    if (!writable_ || !stateWritten_) return;
+    UnlockByte(lock_, kOpen);
+    if (LockByte(lock_, kOpen, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)) {
+        std::set<std::wstring> named = Named(state_);
+        if (state_.animation)
+            for (const auto &[id, name] : state_.animation->scene.pixels) named.insert(name);
+        // Only what has a name of the project's making: anything else in the folder is the person's.
+        for (const wchar_t *kind : {L"\\pixels", L"\\files", L"\\wallpapers", L"\\components"})
+            for (const std::wstring &name : In(dir_ + kind)) {
+                const std::wstring id = name.substr(0, name.find(L'.')), path = dir_ + kind + L"\\" + name;
+                if ((!IsHex(id, 64) && !IsHex(id, 16)) || (named.count(id) && !IsNew(name))) continue;
+                if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_DIRECTORY) secure::RemoveTree(path);
+                else DeleteFileW(path.c_str());
+            }
+        for (const wchar_t *name : {L"\\state.new", L"\\project.ini.new"}) DeleteFileW((dir_ + name).c_str());
+        gathered_.clear();
+        UnlockByte(lock_, kOpen);
+    }
+    LockByte(lock_, kOpen, 0);
+}
+
+}  // namespace app::project
