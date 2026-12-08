@@ -39,6 +39,7 @@ Changes merged into the develop branch for the next release.
 - While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 - For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
 - When a component can't be imported because it uses something this version of AnimeLogon doesn't have, the message says it may need a newer version. Before, it only said that the component's markup had an error.
+- On a theme's page, in the theme library and in the lock screen preview, a blurred wallpaper that is a web page, a plug-in or a scene moves more smoothly.
 
 ### Fixed
 

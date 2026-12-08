@@ -230,7 +230,10 @@ private:
 // `screens`). When spanning, each display on its own, its edges held, by the sigma of the main
 // display's height (WallSigma) on every one, as the logon screen blurs each display's part of the
 // wall; what lies between displays, which no display shows, is blurred as one piece by that sigma.
-void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens);
+// With `fourth` the fourth byte is blurred too.
+void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens, bool fourth = false);
+// A picture is blurred on so many threads: a scene's every frame is, while the window waits.
+constexpr int kBlurThreads = 8;
 
 // A picture of a wallpaper over a black display of `width` x `height`, placed as `fit` says, a fill
 // cropped around `focus` (placement.h), as the pictures of themes here place it: the theme's preview

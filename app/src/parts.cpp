@@ -208,7 +208,7 @@ void BlurFrame(std::vector<uint8_t> *back, std::vector<scene::PiecePixels> *piec
     const auto wide = [](const RECT &r) { return (size_t)(r.right - r.left); };
     std::vector<uint8_t> there = *back;
     BlurWallpaper(back->data(), width, height, blurPercent, screens);
-    std::vector<uint8_t> under = *back, over, cover;
+    std::vector<uint8_t> under = *back, over;
     for (scene::PiecePixels &p : *pieces) {
         if (IsRectEmpty(&p.area)) continue;
         // On a wall each display is blurred by itself.
@@ -217,18 +217,14 @@ void BlurFrame(std::vector<uint8_t> *back, std::vector<scene::PiecePixels> *piec
         for (LONG y = p.area.top; y < p.area.bottom; ++y)
             layers::LayOver(&there[((size_t)y * width + p.area.left) * 4], &p.bgra[(size_t)(y - p.area.top) * wide(p.area) * 4], wide(p.area));
         over.resize(pixels * 4);
-        cover.assign(pixels * 4, 0);
+        // What is there up to this piece, and in the fourth byte how far the piece covers.
         for (LONG y = from.top; y < from.bottom; ++y) std::copy_n(&there[((size_t)y * width + from.left) * 4], row * 4, &over[(size_t)(y - from.top) * row * 4]);
+        for (size_t i = 3; i < over.size(); i += 4) over[i] = 0;
         for (LONG y = p.area.top; y < p.area.bottom; ++y)
             for (LONG x = p.area.left; x < p.area.right; ++x)
-                cover[((size_t)(y - from.top) * row + (x - from.left)) * 4] = p.bgra[((size_t)(y - p.area.top) * wide(p.area) + (x - p.area.left)) * 4 + 3];
-        if (screens.empty()) {
-            blur::Apply(over.data(), (int)row, (int)(from.bottom - from.top), 4, sigma);
-            blur::Apply(cover.data(), (int)row, (int)(from.bottom - from.top), 4, sigma);
-        } else {
-            BlurWallpaper(over.data(), width, height, blurPercent, screens);
-            BlurWallpaper(cover.data(), width, height, blurPercent, screens);
-        }
+                over[((size_t)(y - from.top) * row + (x - from.left)) * 4 + 3] = p.bgra[((size_t)(y - p.area.top) * wide(p.area) + (x - p.area.left)) * 4 + 3];
+        if (screens.empty()) blur::Apply(over.data(), (int)row, (int)(from.bottom - from.top), 4, sigma, kBlurThreads, true);
+        else BlurWallpaper(over.data(), width, height, blurPercent, screens, true);
         p.area = reach;
         p.bgra.resize(wide(reach) * (size_t)(reach.bottom - reach.top) * 4);
         uint8_t *to = p.bgra.data();
@@ -236,7 +232,7 @@ void BlurFrame(std::vector<uint8_t> *back, std::vector<scene::PiecePixels> *piec
             const size_t at = ((size_t)(y - from.top) * row + (reach.left - from.left)) * 4;
             uint8_t *below = &under[((size_t)y * width + reach.left) * 4];
             for (size_t x = 0; x < wide(reach) * 4; x += 4, to += 4) {
-                const int a = cover[at + x];
+                const int a = over[at + x + 3];
                 for (int c = 0; c < 3; ++c) to[c] = (uint8_t)std::max(0, over[at + x + c] - (below[x + c] * (255 - a) + 127) / 255), below[x + c] = over[at + x + c];
                 to[3] = (uint8_t)a;
             }

@@ -1727,22 +1727,47 @@ void Straight(const uint8_t *from, UINT width, const RECT &box, uint8_t *to, flo
 
 // A scene's piece as two pictures a page can lay over another, each rows of straight R G B A at `brightness`: at `over`
 // its light as far as it covers, and at `light` what it gives beyond that, opaque, to be added. Whether there is any of that.
+// Several of these are made for every frame, most of their pixels empty: those are passed over two at a time, the colours
+// come from a table, and `light` is written only when there is any.
 bool Split(const scene::PiecePixels &piece, float brightness, uint8_t *over, uint8_t *light) {
+    // By cover and light, the straight colour.
+    static const std::vector<uint8_t> straight = [] {
+        std::vector<uint8_t> t(256 * 256);
+        for (unsigned a = 1; a < 256; ++a)
+            for (unsigned v = 0; v < 256; ++v) t[a * 256 + v] = (uint8_t)((std::min(v, a) * 255 + a / 2) / a);
+        return t;
+    }();
     uint8_t table[256];
     for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
-    unsigned any = 0;
-    for (const uint8_t *p = piece.bgra.data(), *end = p + piece.bgra.size(); p < end; p += 4, over += 4, light += 4) {
-        const unsigned a = p[3];
-        for (int c = 0; c < 3; ++c) {
-            const unsigned v = table[p[2 - c]], covered = std::min(v, a);
-            over[c] = a ? (uint8_t)((covered * 255 + a / 2) / a) : 0;
-            light[c] = (uint8_t)(v - covered);
-            any |= v - covered;
+    const uint8_t *const from = piece.bgra.data(), *const end = from + piece.bgra.size();
+    const auto empty = [end](const uint8_t *p) {
+        uint64_t two = 1;
+        if (end - p >= 8) memcpy(&two, p, 8);
+        return two == 0;
+    };
+    bool any = false;
+    for (const uint8_t *p = from; p < end;) {
+        if (empty(p)) {
+            memset(over, 0, 8);
+            p += 8;
+            over += 8;
+            continue;
         }
-        over[3] = (uint8_t)a;
+        const uint8_t a = p[3], r = table[p[2]], g = table[p[1]], b = table[p[0]], *const row = straight.data() + a * 256;
+        over[0] = row[r];
+        over[1] = row[g];
+        over[2] = row[b];
+        over[3] = a;
+        any |= r > a || g > a || b > a;
+        p += 4;
+        over += 4;
+    }
+    if (!any) return false;
+    for (const uint8_t *p = from; p < end; p += 4, light += 4) {
+        for (int c = 0; c < 3; ++c) light[c] = (uint8_t)std::max(0, table[p[2 - c]] - p[3]);
         light[3] = 255;
     }
-    return any != 0;
+    return true;
 }
 
 // Where a part of a frame `width` x `height` goes, in fractions of it, as JSON.

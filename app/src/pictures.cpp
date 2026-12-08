@@ -1079,11 +1079,11 @@ data::Snapshot LockSnapshot(const data::Snapshot &read, unsigned known, uint64_t
     return s;
 }
 
-void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens) {
+void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens, bool fourth) {
     if (percent <= 0 || !width || !height) return;
     const float sigma = WallSigma(percent, screens, height);
     if (screens.empty()) {
-        animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma);
+        animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma, kBlurThreads, fourth);
         return;
     }
     Picture whole;
@@ -1101,7 +1101,7 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
         covered += (uint64_t)(r.right - r.left) * (r.bottom - r.top);
     }
     // Where the displays leave part of the wall's bounds bare, that part is blurred as one piece.
-    if (covered < (uint64_t)width * height) animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma);
+    if (covered < (uint64_t)width * height) animelogon::blur::Apply(bgra, (int)width, (int)height, 4, sigma, kBlurThreads, fourth);
     // Each display as the logon screen blurs it: its part with the wall around it as far as the blur
     // reaches, so that the blur runs on across the seams (blur.h Reach), then cut back to the part.
     for (const RECT &r : parts) {
@@ -1109,7 +1109,7 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
             animelogon::blur::Reach({0, 0, (int)width, (int)height}, {(int)r.left, (int)r.top, (int)r.right, (int)r.bottom}, sigma);
         const RECT wide{r.left - m.left, r.top - m.top, r.right + m.right, r.bottom + m.bottom};
         Picture part = Crop(whole, wide);
-        animelogon::blur::Apply(part.bgra.data(), (int)part.width, (int)part.height, 4, sigma);
+        animelogon::blur::Apply(part.bgra.data(), (int)part.width, (int)part.height, 4, sigma, kBlurThreads, fourth);
         const UINT partW = (UINT)(r.right - r.left), partH = (UINT)(r.bottom - r.top);
         for (UINT y = 0; y < partH; ++y)
             memcpy(bgra + (((size_t)r.top + y) * width + r.left) * 4, &part.bgra[(((size_t)y + m.top) * part.width + m.left) * 4],

@@ -45,11 +45,11 @@ public:
         for (size_t i = 0; i < pieces_; ++i) {
             PiecePixels &p = (*pieces)[i];
             p.area = reach_[i];
-            p.bgra.clear();
-            if (Empty(p.area)) continue;
+            // Not cleared first: of the same size as before, it is not filled for nothing.
+            const size_t part = Empty(p.area) ? 0 : (size_t)(p.area.right - p.area.left) * 4;
+            p.bgra.resize(part ? part * (size_t)(p.area.bottom - p.area.top) : 0);
+            if (!part) continue;
             if (FAILED(context->Map(piece_[i].Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
-            const size_t part = (size_t)(p.area.right - p.area.left) * 4;
-            p.bgra.resize(part * (size_t)(p.area.bottom - p.area.top));
             for (LONG y = p.area.top; y < p.area.bottom; ++y)
                 std::memcpy(p.bgra.data() + part * (size_t)(y - p.area.top),
                             (const uint8_t *)m.pData + (size_t)m.RowPitch * (size_t)y + (size_t)p.area.left * 4, part);

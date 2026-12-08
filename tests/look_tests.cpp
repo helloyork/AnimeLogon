@@ -130,3 +130,22 @@ TEST(BlurWorksOnCellsAndKeepsWhatIsEven) {
     blur::Apply(same.data(), 64, 8, 3, 0.0f);
     CHECK(same == line);
 }
+
+// Shared out among threads, and with the fourth byte taken along, the colours are the same; and the fourth byte is
+// blurred as a colour is.
+TEST(BlurIsTheSameOnSeveralThreadsAndWithFourBytes) {
+    constexpr int kW = 211, kH = 130;
+    std::vector<uint8_t> from((size_t)kW * kH * 4);
+    unsigned seed = 7;
+    for (size_t i = 0; i < from.size(); ++i) from[i] = i % 4 == 3 ? from[i - 3] : (uint8_t)((seed = seed * 1103515245u + 12345u) >> 16);
+    for (float sigma : {0.7f, 2.2f, 4.0f, 11.0f}) {
+        std::vector<uint8_t> one = from, many = from, all = from;
+        blur::Apply(one.data(), kW, kH, 4, sigma);
+        blur::Apply(many.data(), kW, kH, 4, sigma, 8);
+        blur::Apply(all.data(), kW, kH, 4, sigma, 8, true);
+        bool same = one == many;
+        for (size_t i = 0; i < from.size(); i += 4)
+            same &= one[i + 3] == from[i + 3] && std::equal(&one[i], &one[i] + 3, &all[i]) && all[i + 3] == all[i];
+        CHECK(same);
+    }
+}
