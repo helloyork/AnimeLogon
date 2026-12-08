@@ -55,13 +55,14 @@ struct LayerParams {
     float liveOffset[2];
 };
 
-// The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
-// t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape.
 // What Under takes off a picture.
 struct OwnParams {
     float placed[animelogon::layers::kMaxDivisions][4]{};
     float count = 0, pad[3]{};
 };
+
+// The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
+// t4 and t5 the planes of the video's outgoing frame where its loop crossfades, t6 a layer's shape.
 constexpr UINT kViews = 6, kViewsWithShape = 7, kViewsWithOwn = 7 + (UINT)animelogon::layers::kMaxDivisions;
 
 bool IsLost(HRESULT hr) {
