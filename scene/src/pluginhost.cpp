@@ -8,8 +8,11 @@
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <system_error>
+#include <thread>
 #include <vector>
 
+#include "animelogon/making.h"
 #include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
@@ -32,6 +35,34 @@ HANDLE Inheritable(HANDLE h, DWORD access) {
 
 std::wstring Quoted(const std::wstring &s) { return L"\"" + s + L"\""; }
 
+// What making the engine's process uses, kept until it is made: the attribute list points at the
+// handles and the job beside it here.
+struct Birth {
+    std::wstring exe, line, package;
+    std::vector<HANDLE> handles;  // the engine's inheritable copies, which this side then closes
+    HANDLE job = nullptr;         // the engine's State's
+    std::vector<BYTE> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    Making making;
+
+    bool Make(PROCESS_INFORMATION *made) {
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.lpAttributeList = list;
+        // No console: an engine built as a console program would otherwise open a window of its own
+        // each time it starts, which in the settings app is every preview frame's engine.
+        return CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE,
+                              EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, nullptr,
+                              package.empty() ? nullptr : package.c_str(), &si.StartupInfo, made) != FALSE;
+    }
+    ~Birth() {
+        making.End();  // first: it uses the rest
+        if (list) DeleteProcThreadAttributeList(list);
+        for (HANDLE h : handles)
+            if (h) CloseHandle(h);
+    }
+};
+
 }  // namespace
 
 struct Engine::State {
@@ -48,8 +79,10 @@ struct Engine::State {
     ComPtr<ID3D11Texture2D> back, front, backCopy, frontCopy, furniture;
     ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, furnitureMutex;
     ComPtr<ID3D11ShaderResourceView> backView, frontView;
+    std::unique_ptr<Birth> birth;  // until the engine has arrived
 
     ~State() {
+        birth.reset();
         if (command) InterlockedExchange(&command->stop, 1);
         if (process && WaitForSingleObject(process, 0) != WAIT_OBJECT_0) {
             TerminateProcess(process, pluginipc::kExitNotWoken);
@@ -85,10 +118,10 @@ struct Engine::State {
 };
 
 Engine::Engine() = default;
-Engine::~Engine() = default;
+Engine::~Engine() { Drop(); }
 
 bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
-    s_.reset();
+    Drop();
     const bool draws = l.mode != pluginipc::Mode::Prepare;
     if (!device && draws) return Fail(why, L"no graphics device");
     if (l.width <= 0 || l.height <= 0 || l.width > 16384 || l.height > 16384) return Fail(why, L"invalid texture size");
@@ -145,7 +178,9 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
                            s->Texture(s->furniture, s->furnitureMutex, &s->furnitureHandle, unusedCopy, unusedView);
 
     // The engine gets inheritable copies, the command read-only; this side's own handles never are.
-    std::vector<HANDLE> handles{Inheritable(s->commandMap, FILE_MAP_READ), Inheritable(s->statusMap, 0)};
+    auto birth = std::make_unique<Birth>();
+    std::vector<HANDLE> &handles = birth->handles;
+    handles = {Inheritable(s->commandMap, FILE_MAP_READ), Inheritable(s->statusMap, 0)};
     if (draws) {
         handles.push_back(Inheritable(s->backHandle, 0));
         handles.push_back(Inheritable(s->frontHandle, 0));
@@ -156,13 +191,6 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
         handles.push_back(Inheritable(s->furnitureHandle, 0));
         c.furniture = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
     }
-    struct Close {
-        std::vector<HANDLE> &h;
-        ~Close() {
-            for (HANDLE x : h)
-                if (x) CloseHandle(x);
-        }
-    } close{handles};
     if (std::find(handles.begin(), handles.end(), nullptr) != handles.end())
         return Fail(why, Format(L"the handles for the engine cannot be made (%lu)", GetLastError()));
 
@@ -176,46 +204,64 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     for (size_t i = 0; i < onLine; ++i) line += Format(L" %llu", (unsigned long long)(uintptr_t)handles[i]);
 
     SIZE_T bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-    std::vector<BYTE> storage(bytes);
-    auto *list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    if (!InitializeProcThreadAttributeList(list, 1, 0, &bytes)) return Fail(why, L"the engine's start-up attributes cannot be made");
-    const bool listed = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
-                                                  handles.size() * sizeof(HANDLE), nullptr, nullptr) != FALSE;
-    // Ended with this side: the job goes when its last handle does, and takes the engine with it.
-    s->job = CreateJobObjectW(nullptr, nullptr);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &bytes);
+    birth->storage.resize(bytes);
+    auto *list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(birth->storage.data());
+    if (!InitializeProcThreadAttributeList(list, 2, 0, &bytes)) return Fail(why, L"the engine's start-up attributes cannot be made");
+    birth->list = list;
+    // Ended with this side: the job goes when its last handle does, and takes the engine with it. The
+    // engine is in it from the moment it is made, so that this side may go even while it is being made.
+    s->job = birth->job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-    const bool jobbed = s->job && SetInformationJobObject(s->job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    si.lpAttributeList = list;
-    PROCESS_INFORMATION pi{};
-    BOOL started = FALSE;
-    DWORD error = 0;
-    if (listed && jobbed) {
-        // No console: an engine built as a console program would otherwise open a window of its own
-        // each time it starts, which in the settings app is every preview frame's engine.
-        started = CreateProcessW(l.exe.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED |
-                                     CREATE_UNICODE_ENVIRONMENT,
-                                 nullptr,
-                                 l.package.empty() ? nullptr : l.package.c_str(), &si.StartupInfo, &pi);
-        error = GetLastError();
-    }
-    DeleteProcThreadAttributeList(list);
-    if (!listed || !jobbed) return Fail(why, Format(L"the engine's job or handle list cannot be made (%lu)", GetLastError()));
-    if (!started) return Fail(why, Format(L"%s cannot be started (%lu)", l.exe.c_str(), error));
-    s->process = pi.hProcess;
-    s->pid = pi.dwProcessId;
-    const bool ok = AssignProcessToJobObject(s->job, pi.hProcess) && ResumeThread(pi.hThread) != (DWORD)-1;
-    CloseHandle(pi.hThread);
-    if (!ok) {
-        TerminateProcess(pi.hProcess, pluginipc::kExitBadCall);
-        return Fail(why, Format(L"the engine could not be put in its job (%lu)", GetLastError()));
-    }
+    if (!s->job || !SetInformationJobObject(s->job, JobObjectExtendedLimitInformation, &limit, sizeof(limit)) ||
+        !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(), handles.size() * sizeof(HANDLE), nullptr,
+                                   nullptr) ||
+        !UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &birth->job, sizeof(HANDLE), nullptr, nullptr))
+        return Fail(why, Format(L"the engine's job or handle list cannot be made (%lu)", GetLastError()));
+    birth->exe = l.exe;
+    birth->line = std::move(line);
+    birth->package = l.package;
+    s->birth = std::move(birth);
     s_ = std::move(s);
-    return true;
+    s_->birth->making.Begin([b = s_->birth.get()](PROCESS_INFORMATION *made) { return b->Make(made); }, l.aside);
+    return l.aside || Arrive(why) == Arrival::Here;
+}
+
+Engine::Arrival Engine::Arrive(std::wstring *why) {
+    if (!s_) return Arrival::Failed;
+    if (!s_->birth) return Arrival::Here;
+    if (s_->birth->making.Pending()) return Arrival::Waiting;
+    PROCESS_INFORMATION made{};
+    DWORD error = 0;
+    const bool there = s_->birth->making.Take(&made, &error);
+    const std::wstring exe = s_->birth->exe;
+    s_->birth.reset();
+    if (!there) {
+        s_.reset();
+        Fail(why, Format(L"%s cannot be started (%lu)", exe.c_str(), error));
+        return Arrival::Failed;
+    }
+    s_->process = made.hProcess;
+    s_->pid = made.dwProcessId;
+    const bool runs = ResumeThread(made.hThread) != (DWORD)-1;
+    if (!runs) Fail(why, Format(L"the engine could not be let run (%lu)", GetLastError()));
+    CloseHandle(made.hThread);
+    if (runs) return Arrival::Here;
+    s_.reset();
+    return Arrival::Failed;
+}
+
+// Lets go of the engine. One still being made is left to a thread, which waits for it and ends it.
+void Engine::Drop() {
+    if (s_ && s_->birth && s_->birth->making.Pending()) {
+        try {
+            std::thread([s = std::move(s_)]() mutable { s.reset(); }).detach();
+        } catch (const std::system_error &) {
+            // No thread to be had: it has been waited for here.
+        }
+    }
+    s_.reset();
 }
 
 void Engine::Stop(DWORD waitMs) {
@@ -224,12 +270,12 @@ void Engine::Stop(DWORD waitMs) {
         InterlockedExchange(&s_->command->stop, 1);
         if (WaitForSingleObject(s_->process, waitMs) != WAIT_OBJECT_0) TerminateProcess(s_->process, pluginipc::kExitNotWoken);
     }
-    s_.reset();
+    Drop();
 }
 
 void Engine::Kill() {
     if (s_ && s_->process) TerminateProcess(s_->process, pluginipc::kExitDismissed);
-    s_.reset();
+    Drop();
 }
 
 bool Engine::Started() const { return s_ != nullptr; }

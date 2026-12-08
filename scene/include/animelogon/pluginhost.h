@@ -42,6 +42,9 @@ struct Launch {
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
     std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
+    // The engine's process is made on a thread of its own (making.h), and Engine::Arrive says when it is
+    // there: for the lock screen, which must not wait.
+    bool aside = false;
 };
 
 class Engine {
@@ -53,8 +56,15 @@ public:
 
     // Makes the wire on `device`'s adapter and starts the engine. False, with `why`, if it could not
     // be started; it is then not running. Prepare mode draws nothing on the device and needs none.
+    // With Launch::aside, true means only that its process is being made: until it has arrived there is
+    // no pid, and it has not exited, drawn or said anything.
     bool Start(ID3D11Device *device, const Launch &launch, std::wstring *why);
-    // Asks it to leave and waits up to `waitMs`; ends it if it is still there.
+    // Nonblocking. An engine made aside does not run until this has said once that it is here. Failed,
+    // with `why`: it could not be made, and is not started any more.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
+    // Asks it to leave and waits up to `waitMs`; ends it if it is still there. One still being made is
+    // not waited for: it is ended, without having run, once it is made.
     void Stop(DWORD waitMs = 1000);
     // Ends it at once.
     void Kill();
@@ -113,6 +123,7 @@ public:
 
 private:
     struct State;
+    void Drop();
     std::unique_ptr<State> s_;
 };
 

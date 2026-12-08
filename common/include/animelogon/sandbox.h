@@ -24,6 +24,7 @@
 
 #include <windows.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,9 @@ struct Options {
     std::wstring displayName = L"AnimeLogon", description = L"Isolated AnimeLogon process";
     std::wstring stationPrefix = L"AnimeLogonSandbox", desktopPrefix = L"Sandbox";
     DWORD priorityClass = 0;       // a creation flag such as BELOW_NORMAL_PRIORITY_CLASS; 0: normal
+    // The child and its container are made on a thread of their own (making.h), and Process::Arrive says
+    // when it is there: for a parent that must not wait.
+    bool aside = false;
 };
 
 // The id of the process that made a profile of AnimeLogon's own form, AnimeLogon.<kind>.<pid>.<serial>
@@ -85,15 +89,22 @@ struct JobEvents {
 
 class Process {
 public:
-    Process() = default;
+    Process();
     ~Process();
     Process(const Process &) = delete;
     Process &operator=(const Process &) = delete;
 
     // Starts the child; false with `why` (which stage failed, and the error) when it could not be.
-    // A Process starts one child once.
+    // A Process starts one child once. With Options::aside, true means only that the child is being
+    // made; the handles it inherits stay open until it has arrived, or the Process has ended.
     bool Start(const Options &options, std::wstring *why);
-    // Waits up to `ms` for the child to end, ends it if it has not, and lets go of it and its job.
+    // Non-blocking. A child made aside does not run until this has said once that it is here; false
+    // ones that could not be made say why, as Start does.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
+    bool Arriving() const { return birth_ != nullptr; }
+    // Waits up to `ms` for the child to end, ends it if it has not, and lets go of it and its job. One
+    // still being made is waited for, however long that takes, and ended without having run.
     // The station, desktop and profile go when the Process does.
     void End(DWORD ms);
 
@@ -109,6 +120,8 @@ public:
     bool Suspend(bool suspend);
 
 private:
+    struct Birth;  // what making the child uses, until it has arrived
+    std::unique_ptr<Birth> birth_;
     HANDLE process_ = nullptr, job_ = nullptr, port_ = nullptr;
     JobEvents events_;
     bool started_ = false;

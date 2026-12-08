@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <system_error>
 
 #include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
@@ -843,6 +844,16 @@ bool Screen::Any() const {
     return false;
 }
 
+// A process that is still being made is not waited for: while Windows starts, that has been seen to take
+// ten seconds and more. A thread ends it once it is there.
+static void EndOnceStarted(std::unique_ptr<Host> host) {
+    try {
+        std::thread([h = std::move(host)]() mutable { h.reset(); }).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: it has been waited for here.
+    }
+}
+
 void Screen::End() {
     // Each process gets a moment for its last words (what it keeps), then goes.
     for (auto &[component, e] : entries_)
@@ -865,6 +876,7 @@ void Screen::End() {
         Sleep(10);
     }
     for (auto &[component, e] : entries_) {
+        if (e->host && e->host->state() == Host::State::Starting) EndOnceStarted(std::move(e->host));
         if (e->host) {
             const bool clean = !e->dead && e->host->state() == Host::State::Ended && e->host->ExitCode() == 0 && !e->host->Broken();
             e->host->End(0);

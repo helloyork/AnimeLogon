@@ -187,6 +187,8 @@ add_executable(animelogon_fake_engine fake_engine.cpp)
 target_include_directories(animelogon_fake_engine PRIVATE ${PROJECT_SOURCE_DIR}/common/include)
 target_link_libraries(animelogon_fake_engine PRIVATE d3d11 dxgi)
 target_sources(animelogon_tests PRIVATE pluginhost_tests.cpp)
+# Programs made aside, while Windows takes its time over them.
+target_sources(animelogon_tests PRIVATE making_tests.cpp)
 add_dependencies(animelogon_tests animelogon_fake_engine)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$<TARGET_FILE:animelogon_fake_engine>\"")
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.

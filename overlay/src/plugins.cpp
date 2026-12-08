@@ -146,7 +146,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
     frames_ = 0;
-    away_ = leftAway_ = false;
+    away_ = leftAway_ = starting_ = false;
     stillOut_.clear();
     stillSeen_ = 0;
     stillAt_ = 0;
@@ -231,11 +231,13 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     // Where it may write a fresh still before the wake; one left from an earlier screen is not this one's.
     l.stillOut = l.state + L"\\" + kHostStillName;
     DeleteFileW(l.stillOut.c_str());
+    l.aside = true;
     startedAt_ = lastTick_ = GetTickCount64();
     if (!engine_.Start(device, l, &why)) {
         Fail(L"failed", why, true);
         return;
     }
+    starting_ = true;
     stillOut_ = l.stillOut;
     // The room prepare mode queued for this theme, which the still shows (pluginstills.h): the first
     // frame's room should be it.
@@ -243,9 +245,22 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     const std::wstring room = plugin::ReadRoom(c.id, c.theme, &queued)
                                   ? Format(L"room %S queued, revision %ld", queued.name.c_str(), queued.revision)
                                   : std::wstring(L"no room prepared yet");
-    ALOG(L"plugin: %s %s started for theme %s (engine %lu, %dx%d at %u dpi, frame rate cap %s; %s; checked in %.1f ms)",
-         c.id.c_str(), c.version.c_str(), c.theme.c_str(), engine_.pid(), c.width, c.height, l.dpi,
+    ALOG(L"plugin: %s %s starts for theme %s (%dx%d at %u dpi, frame rate cap %s; %s; checked in %.1f ms)",
+         c.id.c_str(), c.version.c_str(), c.theme.c_str(), c.width, c.height, l.dpi,
          l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str(), checkMs);
+}
+
+bool Plugins::Arrived(ULONGLONG now) {
+    std::wstring why;
+    switch (engine_.Arrive(&why)) {
+    case plugin::Engine::Arrival::Waiting: return false;
+    case plugin::Engine::Arrival::Failed: Fail(L"failed", why, true); return false;
+    default: break;
+    }
+    starting_ = false;
+    ALOG(L"plugin: engine %lu runs, %llu ms after it was asked for", engine_.pid(), now - startedAt_);
+    startedAt_ = lastTick_ = now;
+    return true;
 }
 
 void Plugins::Count() {
@@ -262,6 +277,7 @@ void Plugins::Clear() {
 void Plugins::Fail(const wchar_t *how, const std::wstring &why, bool counted) {
     if (failed_ || !chosen_) return;
     failed_ = true;
+    starting_ = false;
     if (engine_.Started()) engine_.Stop(200);
     if (counted) Count();
     ALOG(L"plugin: %s stopped (%s) -- its still for the rest of this lock%s", chosen_->id.c_str(), why.c_str(),
@@ -280,12 +296,14 @@ void Plugins::Record(const wchar_t *how, const std::wstring &what) {
     if (!plugin::RecordRun(chosen_->id, run)) ALOG(L"plugin: how %s's run ended could not be recorded", chosen_->id.c_str());
 }
 
-// The graphics device going is not the plugin's doing: counted, as before, but not recorded as its end.
-void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, true); }
+// The graphics device going is not the plugin's doing: not recorded as its end, but counted, unless its
+// engine did not run yet.
+void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, !starting_); }
 
 bool Plugins::Tick(bool displayOn, bool onGlass) {
     if (!live_ || failed_ || !engine_.Started()) return false;
     const ULONGLONG now = GetTickCount64();
+    if (starting_ && !Arrived(now)) return failed_;
     // The time the display is dark does not count towards the first frame: the engine draws nothing then.
     if (!displayOn) startedAt_ += now - lastTick_;
     lastTick_ = now;
@@ -374,6 +392,13 @@ bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Starte
 bool Plugins::Drawing() const { return live_ && !failed_ && chosen_ && chosen_->primary && fade_ && engine_.Started(); }
 
 bool Plugins::Wake(Presenter &presenter) {
+    if (starting_) {
+        starting_ = false;
+        failed_ = true;  // the still, as far as the screen's own wake shows it
+        engine_.Stop(0);
+        ALOG(L"plugin: woken %llu ms after the engine was asked for, before it ran -- the screen gives way without it",
+             GetTickCount64() - startedAt_);
+    }
     if (!Drawing() || woken_) return false;
     woken_ = true;
     wokeAt_ = GetTickCount64();
@@ -414,6 +439,9 @@ void Plugins::End(bool logonGone) {
     // A still being taken goes on into the library and the background before the screen's end does.
     JoinStill();
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
+    if (starting_)
+        ALOG(L"plugin: the screen ended %llu ms after the engine was asked for, before it ran", GetTickCount64() - startedAt_);
+    starting_ = false;
     // Whether this lock ends the run of failures or adds to it: once the engine has stopped (here), or
     // left the password screen (Left, Tend). Failing there counts as failing before the wake does.
     DWORD code = 0;

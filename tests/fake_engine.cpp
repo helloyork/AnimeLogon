@@ -35,9 +35,13 @@
 //   badstill    the still is half as wide as asked
 //   unprepared  exits 0 without saying it prepared
 //   again       asks for its room drawn again in 90 s (Status::prepareAgainMs)
+//
+// With `--hold <file> <held> <wanted> <release>` it is no engine: it holds the file for heldfile.h, the
+// last three being inherited events.
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_4.h>
+#include <winioctl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -138,9 +142,44 @@ void HostStill(ipc::Status *st, const std::wstring &out, UINT w, UINT h, LONG re
     InterlockedIncrement(&st->stillSequence);
 }
 
+// Holds `path` with a batch oplock: whoever opens it waits until this handle closes. Sets `held` once it
+// does, `wanted` when somebody waits, and lets go at `release`, or 30 s after it started.
+int Hold(const wchar_t *path, HANDLE held, HANDLE wanted, HANDLE release) {
+    const ULONGLONG until = GetTickCount64() + 30000;
+    const auto left = [&] {
+        const ULONGLONG now = GetTickCount64();
+        return now < until ? (DWORD)(until - now) : 0;
+    };
+    OVERLAPPED broken{};
+    broken.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE file = INVALID_HANDLE_VALUE;
+    // The lock is refused while anybody else has the file open, as a virus scanner may for a moment.
+    for (bool locked = false; !locked;) {
+        file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        DWORD bytes = 0;
+        locked = file != INVALID_HANDLE_VALUE && !DeviceIoControl(file, FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0, &bytes, &broken) &&
+                 GetLastError() == ERROR_IO_PENDING;
+        if (locked) break;
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        if (!left() || WaitForSingleObject(release, 50) == WAIT_OBJECT_0) return 1;
+    }
+    SetEvent(held);
+    const HANDLE either[] = {release, broken.hEvent};
+    if (WaitForMultipleObjects(2, either, FALSE, left()) == WAIT_OBJECT_0 + 1) {
+        SetEvent(wanted);
+        WaitForSingleObject(release, left());
+    }
+    CloseHandle(file);
+    return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 6 && !wcscmp(argv[1], L"--hold")) {
+        const auto event = [&](int i) { return (HANDLE)(uintptr_t)_wcstoui64(argv[i], nullptr, 10); };
+        return Hold(argv[2], event(3), event(4), event(5));
+    }
     std::wstring behave = L"frames", state, stillOut;
     bool prepare = false, told = false;
     std::vector<HANDLE> handles;

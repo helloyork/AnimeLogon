@@ -63,6 +63,9 @@ struct Options {
     // What the page's localStorage holds as it starts: a JSON object of strings, as Host::Stored gave
     // it last time (PageStorage). Anything else starts it empty.
     std::string storage = "{}";
+    // web.exe's process is made on a thread of its own (making.h), and Host::Arrive says when it is
+    // there: for the lock screen, which must not wait.
+    bool aside = false;
 };
 
 // The language a page is told it is shown in, as Wallpaper Engine names it (applyGeneralProperties'
@@ -91,9 +94,14 @@ public:
     Host(const Host &) = delete;
     Host &operator=(const Host &) = delete;
 
+    // With Options::aside, true means only that web.exe is being made: until it has arrived it has
+    // drawn nothing, and has not failed. What it is told meanwhile it finds when it starts.
     bool Start(ID3D11Device *device, const Options &options, std::wstring *why);
+    // Non-blocking. A web.exe made aside does not run until this has said once that it is here.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
     // Ends web.exe and its processes and removes the run's directory. What the page stored as it
-    // closed is still there for Stored.
+    // closed is still there for Stored. One still being made is waited for, however long that takes.
     void Stop();
 
     // Takes the newest frame, if web.exe has drawn one since; non-blocking.

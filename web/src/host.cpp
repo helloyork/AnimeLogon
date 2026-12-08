@@ -5,10 +5,13 @@
 #include <sddl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <new>
+#include <system_error>
+#include <thread>
 
 #include "animelogon/bitmap.h"
 #include "animelogon/files.h"
@@ -136,6 +139,26 @@ std::wstring PageFileUrl(const std::wstring &fileId) {
     return files::LoadForPage(fileId, &f) ? L"animelogon-files/" + files::PageName(f) : std::wstring();
 }
 
+// Removes a run's directory. The processes that wrote in it have been ended, but on a busy machine they
+// may take seconds to go and to let go of their files: a thread then goes on trying.
+static void RemoveRun(const std::wstring &run) {
+    std::error_code held;
+    std::filesystem::remove_all(run, held);
+    if (!held) return;
+    try {
+        std::thread([run] {
+            for (int i = 0; i < 120; ++i) {
+                Sleep(250);
+                std::error_code still;
+                std::filesystem::remove_all(run, still);
+                if (!still) return;
+            }
+        }).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: whoever sweeps the directory the runs are in finds it.
+    }
+}
+
 struct Host::State {
     HANDLE map = nullptr, pak = nullptr;
     HANDLE shared[ipc::kTextures]{};
@@ -160,6 +183,14 @@ struct Host::State {
     ULONGLONG pausedAt = 0;  // when the page was paused; 0 while it is not
     bool frozen = false;     // web.exe's processes are suspended (Tend)
     bool unfreezable = false;  // suspending them failed once: the run is left as it is
+    std::wstring limits;       // what its job holds it to, for the log
+
+    // web.exe runs from here on.
+    void Arrived() {
+        ALOG(L"web: AppContainer child %lu, no capabilities, private desktop, %s", child.id(), limits.c_str());
+        // Paused while it was being made: it is given the time to say so to the page all the same.
+        if (pausedAt) pausedAt = std::max<ULONGLONG>(GetTickCount64(), 1);
+    }
 
     // Resumes web.exe's processes, and starts the heartbeat's watch afresh.
     void Thaw() {
@@ -179,10 +210,7 @@ struct Host::State {
         for (HANDLE h : {map, pak, shared[0], shared[1]})
             if (h) CloseHandle(h);
         for (HANDLE h : files) CloseHandle(h);
-        if (!run.empty()) {
-            std::error_code ignored;
-            std::filesystem::remove_all(run, ignored);
-        }
+        if (!run.empty()) RemoveRun(run);
     }
 
     template <typename F>
@@ -311,8 +339,10 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     b.storageBytes = (uint32_t)storage.size();
     memcpy(b.storage, storage.data(), storage.size());
 
-    // The run's own directory, the only place the container may write.
-    s->run = o.scratch + Format(L"\\web-%lu-%llu", GetCurrentProcessId(), GetTickCount64());
+    // The run's own directory, the only place the container may write. The serial tells runs started
+    // within one tick apart.
+    static std::atomic<unsigned> serial{0};
+    s->run = o.scratch + Format(L"\\web-%lu-%llu-%u", GetCurrentProcessId(), GetTickCount64(), ++serial);
     std::error_code made;
     std::filesystem::create_directories(s->run, made);
     if (made) return Fail(why, L"the web wallpaper's directory cannot be made: " + s->run);
@@ -334,11 +364,25 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     so.description = L"Isolated web wallpaper renderer";
     so.stationPrefix = L"AnimeLogonWeb";
     so.desktopPrefix = L"Web";
+    so.aside = o.aside;
+    s->limits = Format(L"up to %d processes, %llu MiB and %d%% of the processor", so.processes, so.memory >> 20,
+                       so.cpuPercent ? so.cpuPercent : 100);
     if (!s->child.Start(so, why)) return false;
-    ALOG(L"web: AppContainer child %lu, no capabilities, private desktop, up to %d processes, %llu MiB and %d%% of the processor",
-         s->child.id(), so.processes, so.memory >> 20, so.cpuPercent ? so.cpuPercent : 100);
     s_ = std::move(s);
+    if (!o.aside) s_->Arrived();
     return true;
+}
+
+Host::Arrival Host::Arrive(std::wstring *why) {
+    if (!s_) return Arrival::Failed;
+    if (!s_->child.Arriving()) return s_->child.process() ? Arrival::Here : Arrival::Failed;
+    switch (s_->child.Arrive(why)) {
+    case sandbox::Process::Arrival::Waiting: return Arrival::Waiting;
+    case sandbox::Process::Arrival::Failed: return Arrival::Failed;
+    default: break;
+    }
+    s_->Arrived();
+    return Arrival::Here;
 }
 
 bool Host::Poll() {
@@ -412,6 +456,7 @@ Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
         Fail(why, L"web.exe is not running");
         return Failure::Exited;
     }
+    if (s_->child.Arriving()) return Failure::None;
     const ipc::Block &b = *s_->block;
     auto said = [&](const std::wstring &fallback) {
         const std::wstring error(b.error, wcsnlen_s(b.error, std::size(b.error)));
@@ -465,7 +510,7 @@ void Host::SetPaused(bool paused) {
 void Host::Tend(unsigned long long now) {
     // Half a second for web.exe to tell the page it is paused and stop drawing before it stops.
     constexpr ULONGLONG kFreezeAfterMs = 500;
-    if (!s_ || !s_->pausedAt || s_->frozen || s_->unfreezable || now - s_->pausedAt < kFreezeAfterMs) return;
+    if (!s_ || !s_->pausedAt || s_->frozen || s_->unfreezable || s_->child.Arriving() || now - s_->pausedAt < kFreezeAfterMs) return;
     if (s_->child.Suspend(true)) {
         s_->frozen = true;
         return;

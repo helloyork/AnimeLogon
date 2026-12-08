@@ -38,6 +38,7 @@ Changes merged into the develop branch for the next release.
 
 - When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
+- A web wallpaper that starts with the PC has a minute to show its page, instead of 15 seconds, before that start is counted as failed and shows only its still picture.
 - Opening AnimeLogon again a moment after closing it, while a busy PC is still ending it, no longer does nothing: the new window comes up once the old one has gone.
 - When the browser component that shows AnimeLogon's windows (Microsoft Edge WebView2) ends unexpectedly, the window loads its page again instead of staying empty.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.

@@ -466,6 +466,43 @@ addEventListener('load', function () {
     std::filesystem::remove_all(dir, ignored);
 }
 
+// Runs started one right after another, as for a wallpaper on each display: each has a directory of its
+// own, which goes with it and leaves the others theirs. Made aside and never let run, web.exe is quick.
+TEST(WebRunsStartedTogetherHaveDirectoriesOfTheirOwn) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webdirs");
+    Put(dir + L"\\page\\index.html", "<!doctype html><html><body></body></html>");
+    std::wstring why;
+    CHECK(webpak::Pack(dir + L"\\page", dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir + L"\\runs";
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.aside = true;
+    auto runs = [&] {
+        size_t n = 0;
+        std::error_code ignored;
+        for (const auto &e : std::filesystem::directory_iterator(options.scratch, ignored)) n += e.is_directory();
+        return n;
+    };
+    web::Host hosts[6];
+    for (web::Host &h : hosts) {
+        why.clear();
+        CHECK(h.Start(device.Get(), options, &why));
+        if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    }
+    CHECK(runs() == std::size(hosts));
+    for (size_t i = 0; i < std::size(hosts); ++i) {
+        hosts[i].Stop();
+        CHECK(runs() == std::size(hosts) - 1 - i);
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
 // A page that plays as soon as it loads: its sound comes to the parent through the ring and through
 // nothing else -- no web.exe process opens an audio session on any output, not even for the moment
 // before Chromium notices the page is audible (it used to play that much on the default device
