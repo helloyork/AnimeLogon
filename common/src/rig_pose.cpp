@@ -236,26 +236,48 @@ Fringe FringeOf(const Mesh &mesh) {
 
 void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest) {
     const float seam = (float)width, w = (float)mesh.width, h = (float)mesh.height;
-    // As wide as ever while nothing has moved apart, so that nothing is missing between; narrow once a quarter of the
-    // seam's width has opened, at the vertex or near it along the border: wide at one and narrow at the next is a spike.
-    std::vector<float> opened(fringe.border.size(), 0);
-    for (size_t k = 0; k < opened.size(); ++k) {
+    // As wide as ever while what lies opposite is where it was, so that nothing is missing between; narrow once that has
+    // moved by a quarter of the seam's width, at the vertex or near it along the border: wide at one and narrow at the next
+    // is a spike. Nearer counts as well: its edge is then no longer where the fringe would show it either.
+    std::vector<float> moved(fringe.border.size(), 0);
+    for (size_t k = 0; k < moved.size(); ++k) {
         const Fringe::Room &room = fringe.room[k];
         if (room.wide >= seam) continue;
         const Place of = posed[fringe.border[room.of]], a = posed[fringe.border[room.from]], b = posed[fringe.border[room.to]];
         const float apart = std::hypot((a.x + (b.x - a.x) * room.part - of.x) * w, (a.y + (b.y - a.y) * room.part - of.y) * h);
-        opened[k] = std::clamp((apart - room.apart) / (seam / 4), 0.0f, 1.0f);
+        moved[k] = std::min(std::abs(apart - room.apart) / (seam / 4), 1.0f);
     }
     for (int round = 0; round < 2; ++round) {
-        const std::vector<float> was = opened;
-        for (const auto &e : fringe.edges) opened[e[0]] = std::max(opened[e[0]], was[e[1]]), opened[e[1]] = std::max(opened[e[1]], was[e[0]]);
+        const std::vector<float> was = moved;
+        for (const auto &e : fringe.edges) moved[e[0]] = std::max(moved[e[0]], was[e[1]]), moved[e[1]] = std::max(moved[e[1]], was[e[0]]);
     }
     Outward(mesh, fringe, [&](uint16_t v) { return posed[v]; }, [&](size_t k, Place way) {
-        const float wide = seam - std::max(0.0f, seam - fringe.room[k].wide) * opened[k];
+        const float wide = seam - std::max(0.0f, seam - fringe.room[k].wide) * moved[k];
         const Place at = posed[fringe.border[k]], rest = RestPlace(mesh, mesh.vertices[fringe.border[k]]), still = fringe.outward[k];
         twins[k] = {at.x + way.x * wide, at.y + way.y * wide};
         atRest[k] = {rest.x + still.x * wide, rest.y + still.y * wide};
     });
+    // At the inner end of a notch that changes its shape, a triangle can become a sliver that it was not at rest. It may cover
+    // a single pixel, and for that the picture would be read as though it were drawn tiny: one dot in the colour of all that is
+    // around. The twin there goes back onto its vertex, and the triangle is gone. So does one far thinner at rest than its twin is out,
+    // once its place has moved: what holds a layer at the picture's sides bends it further than is known here.
+    static constexpr float kSqueezed = 3;
+    const auto sliver = [&](Place a, Place b, Place c, Place restA, Place restB, Place restC, float out) {
+        const float bx = (b.x - a.x) * w, by = (b.y - a.y) * h, cx = (c.x - a.x) * w, cy = (c.y - a.y) * h;
+        const float ox = (restB.x - restA.x) * w, oy = (restB.y - restA.y) * h, qx = (restC.x - restA.x) * w, qy = (restC.y - restA.y) * h;
+        const float xx = ox * cy - qx * by, xy = oy * cy - qy * by, yx = qx * bx - ox * cx, yy = qy * bx - oy * cx;
+        const float area = bx * cy - by * cx, restArea = ox * qy - oy * qx, dx = (a.x - restA.x) * w, dy = (a.y - restA.y) * h;
+        const float longest = std::max({ox * ox + oy * oy, qx * qx + qy * qy, (qx - ox) * (qx - ox) + (qy - oy) * (qy - oy)});
+        if (restArea * restArea < out * out / 16 * longest && dx * dx + dy * dy > seam * seam / 16) return true;
+        return xx * xx + xy * xy + yx * yx + yy * yy > 2 * kSqueezed * kSqueezed * area * area;
+    };
+    const auto off = [&](Place a, Place b) { return std::hypot((a.x - b.x) * w, (a.y - b.y) * h); };
+    for (const auto &e : fringe.edges) {
+        const uint16_t v = fringe.border[e[0]], u = fringe.border[e[1]];
+        const Place a = posed[v], b = posed[u], restA = RestPlace(mesh, mesh.vertices[v]), restB = RestPlace(mesh, mesh.vertices[u]);
+        if (sliver(a, twins[e[0]], twins[e[1]], restA, atRest[e[0]], atRest[e[1]], off(restA, atRest[e[0]]))) twins[e[0]] = a, atRest[e[0]] = restA;
+        if (sliver(a, twins[e[1]], b, restA, atRest[e[1]], restB, off(restB, atRest[e[1]]))) twins[e[1]] = b, atRest[e[1]] = restB;
+    }
 }
 
 void AddSway(const std::vector<BoundBone> &bones, int root, const Sway &sway, double time, std::vector<BonePose> *pose) {

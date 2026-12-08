@@ -149,7 +149,7 @@ struct Resting {
     std::function<std::vector<double>(const Rig &moving)> much;
 };
 bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting = nullptr);
-// The triangles in their drawing order: of a rig as it is, whichever version wrote it, and put so after its weights were changed.
+// The triangles in their drawing order, as Bind puts them, and put so again after the weights were changed.
 std::vector<uint16_t> DrawingOrder(const Rig &rig);
 void SortTriangles(Rig *rig);
 
@@ -234,7 +234,7 @@ struct Fringe {
 // Nothing is added along the sides of the box, where the picture itself ends.
 Fringe FringeOf(const Mesh &mesh);
 // Where the twins are, `width` units out from the mesh as it is posed, or less (Room), and which places at rest they show: one
-// each for every vertex in `border`.
+// each for every vertex in `border`. A twin whose triangle would be a sliver is at its vertex.
 void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest);
 
 // --- The sway ---

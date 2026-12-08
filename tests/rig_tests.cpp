@@ -380,6 +380,36 @@ TEST(RigFringeLeavesTheNextStrandAlone) {
     }
 }
 
+TEST(RigFringeHasNoSlivers) {
+    // A triangle of the fringe that is far thinner than at rest would read the picture as though it were drawn tiny, and put a
+    // dot of some mixed colour where strands part.
+    const rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones());
+    const rig::Fringe f = rig::FringeOf(r.mesh);
+    const size_t inner = r.mesh.vertices.size();
+    std::vector<rig::Place> twins(f.border.size()), rest(f.border.size());
+    double worst = 0;
+    for (int turn = -25; turn <= 25; ++turn) for (const double width : {60.0, 110.0, 250.0}) {
+        std::vector<rig::BonePose> pose(r.bones.size());
+        for (int i = 1; i < 5; ++i) pose[i].rotation = turn, pose[i + 4].rotation = -turn / 2.0;
+        const std::vector<rig::Place> posed = Posed(r, pose);
+        rig::PlaceFringe(r.mesh, f, posed.data(), width, twins.data(), rest.data());
+        for (size_t t = 0; t < f.triangles.size(); t += 3) {
+            double x[3], y[3], u[3], v[3];
+            for (int i = 0; i < 3; ++i) {
+                const uint16_t n = f.triangles[t + i];
+                const rig::Place p = n < inner ? posed[n] : twins[n - inner], q = n < inner ? rig::RestPlace(r.mesh, r.mesh.vertices[n]) : rest[n - inner];
+                x[i] = p.x * r.mesh.width, y[i] = p.y * r.mesh.height, u[i] = q.x * r.mesh.width, v[i] = q.y * r.mesh.height;
+            }
+            const double ax = x[1] - x[0], ay = y[1] - y[0], bx = x[2] - x[0], by = y[2] - y[0], area = ax * by - ay * bx;
+            if (std::abs(area) < 1) continue;  // gone, or nothing a pixel could meet
+            const double au = u[1] - u[0], av = v[1] - v[0], bu = u[2] - u[0], bv = v[2] - v[0];
+            worst = std::max({worst, std::hypot(au * by - bu * ay, av * by - bv * ay) / std::abs(area), std::hypot(bu * ax - au * bx, bv * ax - av * bx) / std::abs(area)});
+        }
+    }
+    std::printf("  the most of the picture a step passes over: %.1f steps\n", worst);
+    CHECK(worst > 0.9 && worst < 4.5);
+}
+
 TEST(RigStrandsOfOneChainOverlapInOneOrder) {
     // Both strands go with one chain, differently: one strand is in front of the other as a whole, in whatever order the
     // triangles were.
