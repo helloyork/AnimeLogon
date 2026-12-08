@@ -1094,9 +1094,9 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
         }
         if (it.declaration->property.rfind(L"--", 0) == 0) continue;
         if (it.declaration->property == L"text-align") alignWritten = true;
+        // em is the element's font size once settled, also between two declarations of it: a rule's
+        // font-size is applied again here before the element's own takes its place.
         apply(it, false);
-        // em in later values is the settled font size, whatever an earlier shorthand made it.
-        context.fontSize = s.fontSize;
     }
 
     // Computed values that depend on others.
