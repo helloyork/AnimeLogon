@@ -506,7 +506,7 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
     auto plate = [](const skin::Panel &p) -> const skin::Box * {
         if (!p.root) return nullptr;
         for (const skin::Box &b : p.root->children)
-            if (b.tag == L"::backdrop" || b.tag == L"::before") return &b;
+            if (b.tag == L"::backdrop") return &b;
         return nullptr;
     };
     // The blur of the card's backdrop filter (made more vivid too, with saturate()).
