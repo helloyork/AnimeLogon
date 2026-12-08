@@ -1111,11 +1111,11 @@ bool Library::SetVisible(const std::wstring &instance, bool visible) {
     return true;
 }
 
-std::wstring Library::AddInstance(const std::wstring &component) {
-    return open_.empty() ? L"" : AddInstanceTo(open_, component);
+std::wstring Library::AddInstance(const std::wstring &component, std::optional<size_t> to) {
+    return open_.empty() ? L"" : AddInstanceTo(open_, component, to);
 }
 
-std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component) {
+std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component, std::optional<size_t> to) {
     skin::Skin skin;
     if (!Entry(target) || !LoadSkin(component, &skin)) return L"";
     const theme::Theme own = Own(target), edited = Edited(target);
@@ -1145,6 +1145,7 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     // Over all the others, and the layers. Tidy drops the order again where it is the one they have anyway.
     order.push_back(id);
     mine.order = std::move(order);
+    if (to) mine.order = OrderWith(target, id, *to);
     Tidy(target);
     return id;
 }
@@ -1229,15 +1230,20 @@ bool Library::SetOrder(const std::vector<std::wstring> &ids) {
 
 bool Library::MoveTo(const std::wstring &item, size_t to) {
     if (open_.empty()) return false;
-    const theme::Theme own = Own(open_), edited = Edited(open_);
-    std::vector<std::wstring> stack = theme::Moved(edited, item, to);
-    if (stack.empty() || stack == edited.Stack()) return false;
-    // Without its own wallpaper, the layers it does not show stay where they are among them.
-    if (edited.layers.empty() && !own.layers.empty()) stack = Restacked(WithLayers(own, set_.OverridesFor(open_)), stack);
+    std::vector<std::wstring> order = OrderWith(open_, item, to);
+    if (order.empty() || order == WithLayers(Own(open_), set_.OverridesFor(open_)).Stack()) return false;
     Step(0);
-    Overrides().order = std::move(stack);
+    Overrides().order = std::move(order);
     Tidy();
     return true;
+}
+
+std::vector<std::wstring> Library::OrderWith(const std::wstring &id, const std::wstring &item, size_t to) const {
+    const theme::Theme own = Own(id), edited = Edited(id);
+    std::vector<std::wstring> stack = theme::Moved(edited, item, to);
+    // Without its own wallpaper, the layers it does not show stay where they are among them.
+    if (!stack.empty() && edited.layers.empty() && !own.layers.empty()) stack = Restacked(WithLayers(own, set_.OverridesFor(id)), stack);
+    return stack;
 }
 
 std::vector<Library::StackItem> Library::StackOf(const theme::Theme &edited) const {

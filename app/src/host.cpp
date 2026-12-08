@@ -2799,7 +2799,10 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"visible") {
         Edited(library_.SetVisible(instance, m[L"on"].Bool()), false, seq);
     } else if (op == L"add") {
-        const std::wstring id = library_.AddInstance(m[L"component"].Str());
+        // On top of the stack, or at place `to` of it from the bottom: one step to undo either way.
+        std::optional<size_t> to;
+        if (!m[L"to"].IsNull()) to = (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0);
+        const std::wstring id = library_.AddInstance(m[L"component"].Str(), to);
         if (!id.empty()) {
             json::Writer w;
             w.BeginObject().Member(L"type", L"added").Member(L"instance", id).EndObject();
