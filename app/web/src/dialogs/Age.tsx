@@ -1,6 +1,6 @@
 // Asked before the discover page shows mature items, as Wallpaper Engine asks it: the date of birth. Only
-// that the person is old enough is kept, and only while the window is open (steam/state.ts `adult`).
-// Someone who is not is told so, and the ratings shown stay as they were.
+// that the person is old enough is kept, never the date, and they are not asked again (steam/state.ts
+// `adult`). Someone who is not is told so, and the ratings shown stay as they were.
 import { useState } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { t } from '../i18n';
