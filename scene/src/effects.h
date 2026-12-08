@@ -33,6 +33,7 @@ struct Surface {
 struct MaskView {
     ID3D11ShaderResourceView *view = nullptr;
     float u = 1, v = 1;
+    bool padded = false;  // it lies over the node's whole picture, margin included, and not over its box
 };
 
 // Where a node's picture is: `width` x `height` pixels with the box `margin` pixels in from each
@@ -54,6 +55,10 @@ public:
     bool Open(ID3D11Device *device, std::wstring *why);
     // How many pixels the effects can move or spread a w x h box's picture outward.
     static int Margin(const std::vector<scenegraph::PlacedEffect> &effects, int width, int height);
+    // The same with room for what reaches out of the box by itself, `reach` pixels of it.
+    static int Margin(const std::vector<scenegraph::PlacedEffect> &effects, int width, int height, double reach);
+    // Whether an effect spreads the picture past its own outline, as light and blur do.
+    static bool Spreads(const scenegraph::Effect &effect);
     // Runs `effects` in order over the picture in `a`; `b` is a scratch surface at least as large.
     // `soft` (1, 2 or 4) is the coarsest resolution divisor blurs, glows and rays may work at.
     // `*result` is set to whichever of a and b holds the outcome.

@@ -139,17 +139,19 @@ bool CopyFolder(const std::wstring &from, const std::wstring &to) {
 struct Head {
     char magic[4];       // "ALPX"
     uint32_t version;    // 1
-    uint32_t format;     // 0 colour, 1 mask
+    uint32_t format;     // 0 colour, 1 mask, 2 a rig's file
     uint32_t width, height;
     uint32_t method;     // how the bytes after this are kept: 0 as they are, 1 XPRESS
 };
 static_assert(sizeof(Head) == 24);
+uint32_t NumberOf(scenedraft::Format format) { return format == scenedraft::Format::Mask ? 1 : format == scenedraft::Format::Rig ? 2 : 0; }
 
 bool HeadOf(const uint8_t *bytes, size_t size, Head *out) {
     if (size < sizeof(Head)) return false;
     std::memcpy(out, bytes, sizeof(Head));
-    return !std::memcmp(out->magic, "ALPX", 4) && out->version == 1 && out->format <= 1 && out->method <= 1 && out->width > 0 && out->height > 0 &&
-           out->width <= (uint32_t)scenedraft::kMaxSide && out->height <= (uint32_t)scenedraft::kMaxSide;
+    const uint32_t most = out->format == 2 ? (uint32_t)scenedraft::kMaxRigBytes : (uint32_t)scenedraft::kMaxSide;
+    return !std::memcmp(out->magic, "ALPX", 4) && out->version == 1 && out->format <= 2 && out->method <= 1 && out->width > 0 && out->height > 0 &&
+           out->width <= most && out->height <= (out->format == 2 ? 1 : most);
 }
 
 // The Compression API, from cabinet.dll in System32, loaded the first time pixels are written or read.
@@ -291,7 +293,7 @@ std::set<std::wstring> Named(const Moment &m) {
 
 std::wstring NameOf(const Pixels &p) {
     if (!scenedraft::Valid(p)) return L"";
-    const uint32_t head[3] = {p.format == scenedraft::Format::Mask ? 1u : 0u, (uint32_t)p.width, (uint32_t)p.height};
+    const uint32_t head[3] = {NumberOf(p.format), (uint32_t)p.width, (uint32_t)p.height};
     Sha256 hash;
     hash.Update(head, sizeof(head));
     hash.Update(p.bytes.data(), p.bytes.size());
@@ -300,7 +302,7 @@ std::wstring NameOf(const Pixels &p) {
 
 std::vector<uint8_t> Pack(const Pixels &p) {
     if (!scenedraft::Valid(p)) return {};
-    Head head{{'A', 'L', 'P', 'X'}, 1, p.format == scenedraft::Format::Mask ? 1u : 0u, (uint32_t)p.width, (uint32_t)p.height, 1};
+    Head head{{'A', 'L', 'P', 'X'}, 1, NumberOf(p.format), (uint32_t)p.width, (uint32_t)p.height, 1};
     // Room for what is worth keeping compressed: a tenth saved. More than that does not fit, and fails.
     std::vector<uint8_t> file(sizeof(Head) + p.bytes.size() / 10 * 9 + 1024);
     const Cabinet &c = Compression();
@@ -325,7 +327,7 @@ bool Unpack(const std::vector<uint8_t> &file, const std::wstring &name, Pixels *
     Head head;
     if (!HeadOf(file.data(), file.size(), &head)) return false;
     Pixels p;
-    p.format = head.format ? scenedraft::Format::Mask : scenedraft::Format::Color;
+    p.format = head.format == 2 ? scenedraft::Format::Rig : head.format ? scenedraft::Format::Mask : scenedraft::Format::Color;
     p.width = (int)head.width;
     p.height = (int)head.height;
     const size_t size = (size_t)p.width * p.height * scenedraft::BytesPerPixel(p.format), kept = file.size() - sizeof(Head);

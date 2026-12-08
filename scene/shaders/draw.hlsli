@@ -1,4 +1,5 @@
-// Every node is one quad: a unit square carried onto the canvas by an affine transform. The pixel
+// Every node is one quad: a unit square carried onto the canvas by an affine transform; a layer bent by
+// its bones is a mesh instead (mesh_vs.hlsl), whose points show another place than they are at. The pixel
 // shader takes a texture over the quad, a colour, a gradient, or an offscreen layer pixel for pixel,
 // and a mask over the node's box. Colours leave it premultiplied; the blend state does the rest.
 cbuffer Draw : register(b0) {
@@ -11,5 +12,6 @@ cbuffer Draw : register(b0) {
     float4 stops[8];
     float4 stopAt0, stopAt1;
     float opacity, mode, useMask, stopCount;
-    float gradient, premultiplied, whole, unused;
+    float gradient, premultiplied, whole;
+    float inside;                     // 1 for a mesh to draw nothing where the quad would not
 };

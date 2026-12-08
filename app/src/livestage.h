@@ -71,6 +71,7 @@ private:
     static Cover CoverOf(const animelogon::scenedraft::Pixels &pixels);
     animelogon::scenedraft::Source Reading();
     const Cover *CoverFor(const std::wstring &name) const;
+    std::shared_ptr<const animelogon::rig::Rig> RigFor(const std::wstring &name) const;
     animelogon::scenegraph::OwnSize SizesOf(const Shown &shown) const;
     void Began();
     bool Open(int width, int height, animelogon::RenderQuality quality);
@@ -88,6 +89,7 @@ private:
     } painted_;
     std::deque<Shown> shown_;
     mutable std::map<std::wstring, Cover> covers_;  // by the pixels' name
+    mutable std::map<std::wstring, std::shared_ptr<const animelogon::rig::Rig>> rigs_;  // by the file's name
     animelogon::plugin::Layers last_;
     Shown lastShown_;
     animelogon::scene::Inputs lastInputs_;

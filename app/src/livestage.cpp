@@ -55,7 +55,7 @@ LiveStage::Cover LiveStage::CoverOf(const sd::Pixels &p) {
 sd::Source LiveStage::Reading() {
     return [this](const std::wstring &name) {
         const sd::PixelsRef p = pixels_ ? pixels_(name) : nullptr;
-        if (p && sd::Valid(*p) && !covers_.count(name)) covers_[name] = CoverOf(*p);
+        if (p && sd::Valid(*p) && p->format != sd::Format::Rig && !covers_.count(name)) covers_[name] = CoverOf(*p);
         return p;
     };
 }
@@ -64,10 +64,21 @@ const LiveStage::Cover *LiveStage::CoverFor(const std::wstring &name) const {
     auto it = covers_.find(name);
     if (it == covers_.end()) {
         const sd::PixelsRef p = pixels_ ? pixels_(name) : nullptr;
-        if (!p || !sd::Valid(*p)) return nullptr;
+        if (!p || !sd::Valid(*p) || p->format == sd::Format::Rig) return nullptr;
         it = covers_.emplace(name, CoverOf(*p)).first;
     }
     return &it->second;
+}
+
+std::shared_ptr<const rig::Rig> LiveStage::RigFor(const std::wstring &name) const {
+    auto it = rigs_.find(name);
+    if (it == rigs_.end()) {
+        const sd::PixelsRef p = pixels_ ? pixels_(name) : nullptr;
+        auto r = std::make_shared<rig::Rig>();
+        if (!p || p->format != sd::Format::Rig || !rig::Read(p->bytes.data(), p->bytes.size(), r.get(), nullptr)) return nullptr;
+        it = rigs_.emplace(name, std::move(r)).first;
+    }
+    return it->second;
 }
 
 sg::OwnSize LiveStage::SizesOf(const Shown &shown) const {
@@ -90,12 +101,16 @@ void LiveStage::Began() {
     if (own_) problem_.clear();
     own_ = false;
     // What only earlier documents showed is read again if they come back.
-    for (auto it = covers_.begin(); it != covers_.end();) {
-        const auto names = [&](const Shown &s) {
-            return std::any_of(s.pixels.begin(), s.pixels.end(), [&](const auto &p) { return p.second == it->first; });
-        };
-        it = std::any_of(shown_.begin(), shown_.end(), names) || names(lastShown_) ? std::next(it) : covers_.erase(it);
-    }
+    const auto tidy = [&](auto *kept) {
+        for (auto it = kept->begin(); it != kept->end();) {
+            const auto names = [&](const Shown &s) {
+                return std::any_of(s.pixels.begin(), s.pixels.end(), [&](const auto &p) { return p.second == it->first; });
+            };
+            it = std::any_of(shown_.begin(), shown_.end(), names) || names(lastShown_) ? std::next(it) : kept->erase(it);
+        }
+    };
+    tidy(&covers_);
+    tidy(&rigs_);
 }
 
 void LiveStage::Lost(const std::wstring &why) {
@@ -239,8 +254,17 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         return c->values[(size_t)std::min(cy, down - 1) * c->across + std::min(cx, c->across - 1)] / 255.0;
     };
     const sg::Frame now = sg::Evaluate(d, lastInputs_.values, lastInputs_.data);
+    // A bent layer is picked where it was drawn in that frame.
+    const auto unbend = [&](const sg::Placed &layer, sg::Point at) {
+        const auto named = lastShown_.pixels.find(layer.rig);
+        const auto r = named == lastShown_.pixels.end() ? nullptr : RigFor(named->second);
+        if (!r) return std::vector<sg::Point>{};
+        std::vector<rig::Place> posed(r->mesh.vertices.size());
+        rig::Deform(*r, rig::Solve(*r, sg::PoseOf(layer, *r, lastInputs_.data.time)), posed.data());
+        return sg::PlacesAt(r->mesh, posed, at);
+    };
     for (const sg::Node *n : sg::Under(now, SizesOf(lastShown_), sg::StageOn(d, last_.width, last_.height, lastInputs_.framing),
-                                       {x * last_.width, y * last_.height}, covers))
+                                       {x * last_.width, y * last_.height}, covers, unbend))
         if (!n->id.empty()) ids.push_back(n->id);
     return ids;
 }

@@ -7,6 +7,7 @@
 #include <d3d11shader.h>
 #include <dxgi1_3.h>
 #include <psapi.h>
+#include <cstddef>
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
@@ -24,6 +25,7 @@
 #include "scene_draw_ps.h"
 #include "scene_draw_vs.h"
 #include "scene_fullscreen_vs.h"
+#include "scene_mesh_vs.h"
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace sg = scenegraph;
@@ -37,7 +39,11 @@ struct DrawConstants {
     float stops[8][4]{};
     float stopAt[8]{};
     float opacity = 1, mode = 0, useMask = 0, stopCount = 0;
-    float gradient = 0, premultiplied = 1, whole = 0, unused = 0;
+    float gradient = 0, premultiplied = 1, whole = 0, inside = 0;
+};
+// A point of a bent layer, both places in fractions of its box.
+struct MeshPoint {
+    rig::Place place, rest;
 };
 enum Mode { kTexture = 0, kColor = 1, kGradient = 2, kLayer = 3 };
 
@@ -128,6 +134,11 @@ struct Renderer::State {
         std::string key;
         int width = 0, height = 0, margin = 0;
         bool handedOn = false;  // the surface was an earlier document's node's
+        // A layer with a rig whose effects include some that spread past its outline: the layer bent, and
+        // those run over that. `picture` is then what it is at rest, when others come before them.
+        Surface bent;
+        std::string bentKey;
+        int bentMargin = 0;
     };
     std::map<const sg::Node *, Effected> effected;
     Surface scratch;
@@ -152,6 +163,35 @@ struct Renderer::State {
     size_t timing = 0;  // the set the next frame uses; the oldest one issued
     float gpuMs = 0;    // the card's time for the newest frame read back
     const Inputs *in = nullptr;
+    // What bends layers, by asset id, and each one's triangles on the card.
+    sg::Rigs rigs;
+    struct Skin {
+        std::shared_ptr<const rig::Rig> rig;
+        std::vector<rig::Place> rest;  // the mesh's vertices
+        rig::Fringe fringe;
+        ComPtr<ID3D11Buffer> indices;  // the mesh's, then the fringe's
+    };
+    std::map<const rig::Rig *, Skin> skins;
+    // Each layer with a rig as it is in the frame being drawn.
+    struct Posed {
+        const rig::Rig *rig = nullptr;
+        std::vector<rig::BonePose> pose;
+        std::vector<rig::Place> places;
+        float left = 0, top = 0, right = 1, bottom = 1;  // what they span, in fractions of the box
+        // How far it is outside a box of w x h at most.
+        double Reach(double w, double h) const {
+            return std::max({0.0, -left * w, -top * h, (right - 1.0) * w, (bottom - 1.0) * h});
+        }
+    };
+    std::map<const sg::Node *, Posed> posed;
+    std::vector<rig::Place> twins, twinsAtRest;
+    ComPtr<ID3D11Buffer> meshPoints;
+    size_t meshRoom = 0;
+    ComPtr<ID3D11VertexShader> meshVs;
+    ComPtr<ID3D11InputLayout> meshLayout;
+    ComPtr<ID3D11DepthStencilState> marks, unmarked;  // says what the mesh covers; draws once where nothing is
+    std::map<std::pair<UINT, UINT>, ComPtr<ID3D11DepthStencilView>> stencils;  // by the target's size
+    std::vector<Surface> bentMasks;
     // A scene being made (OpenDraft): its pictures and masks by the parent's numbers, and which of
     // them the document shown names. `pictures` holds the same textures by asset id.
     struct Draft {
@@ -163,6 +203,7 @@ struct Renderer::State {
     };
     bool live = false;
     std::map<uint32_t, Draft> drafts;
+    std::map<uint32_t, std::shared_ptr<const rig::Rig>> draftRigs;  // numbered along with the pictures
     std::map<std::wstring, uint32_t> bound;
     std::vector<uint8_t> weighted;  // Fill's rows, the colours weighted by the alpha
 
@@ -239,6 +280,7 @@ struct Renderer::State {
             if (it == effected.end() || after[i]->effects.empty()) continue;
             Effected e;
             e.picture = std::move(it->second.picture);
+            e.bent = std::move(it->second.bent);
             e.handedOn = true;
             kept[after[i]] = std::move(e);
             effected.erase(it);
@@ -360,6 +402,9 @@ struct Renderer::State {
                 SUCCEEDED(adapter->GetDesc(&desc)) && desc.DedicatedVideoMemory < (2ull << 30);
             limit = (modest ? 256ull : 512ull) << 20;
         }
+        // A layer with a rig keeps pictures of its own besides, at the size it has on the canvas. They are
+        // taken off, as long as that leaves the textures half.
+        limit = std::max(limit / 2, limit - std::min(limit, BentBytes(d.nodes)));
         uint64_t total = 0;
         for (const auto &s : sources) total += BytesFrom(s);
         while (total > limit) {
@@ -384,6 +429,26 @@ struct Renderer::State {
         }
         for (auto &[id, t] : chosen) t.cover = true;
         return true;
+    }
+
+    // What layers with rigs take besides their textures, reckoned as large as the canvas: the picture at rest
+    // with its effects, the bent one for those that spread, and what keeps the fringe to one a pixel.
+    uint64_t BentBytes(const std::vector<sg::Node> &nodes) const {
+        const uint64_t whole = (uint64_t)width * (uint64_t)height * 4;
+        uint64_t bytes = 0;
+        bool any = false;
+        const std::function<void(const std::vector<sg::Node> &)> walk = [&](const std::vector<sg::Node> &list) {
+            for (const auto &n : list) {
+                walk(n.children);
+                if (!n.Find(L"rig")) continue;
+                any = true;
+                const auto spreads = std::find_if(n.effects.begin(), n.effects.end(), [](const sg::Effect &e) { return EffectChain::Spreads(e); });
+                if (spreads != n.effects.begin()) bytes += whole;
+                if (spreads != n.effects.end()) bytes += whole;
+            }
+        };
+        walk(nodes);
+        return bytes + (any ? whole : 0);
     }
 
     // A layer's own content size: its picture's, its frame sequence's first frame's, its Lottie's.
@@ -518,12 +583,152 @@ struct Renderer::State {
         return true;
     }
 
+    // Makes a rig's triangles ready to draw.
+    bool MakeSkin(const std::shared_ptr<const rig::Rig> &r, std::wstring *why) {
+        Skin &s = skins[r.get()];
+        if (s.indices) return true;
+        s.rig = r;
+        s.fringe = rig::FringeOf(r->mesh);
+        s.rest.clear();
+        for (const rig::Vertex &v : r->mesh.vertices) s.rest.push_back(rig::RestPlace(r->mesh, v));
+        std::vector<uint16_t> all = r->mesh.triangles;
+        all.insert(all.end(), s.fringe.triangles.begin(), s.fringe.triangles.end());
+        D3D11_BUFFER_DESC desc{};
+        desc.ByteWidth = (UINT)(all.size() * sizeof(uint16_t));
+        desc.Usage = D3D11_USAGE_IMMUTABLE; desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+        const D3D11_SUBRESOURCE_DATA data{all.data(), 0, 0};
+        return SUCCEEDED(device->CreateBuffer(&desc, &data, &s.indices)) || Fail(why, L"cannot create a rig's mesh");
+    }
+    // Works out how every layer with a rig is held at this moment.
+    void Pose(const std::vector<sg::Placed> &nodes) {
+        for (const auto &p : nodes) {
+            Pose(p.children);
+            const auto r = p.rig.empty() ? rigs.end() : rigs.find(p.rig);
+            if (r == rigs.end() || p.opacity <= 0) continue;
+            const rig::Rig &rig = *r->second;
+            Posed &at = posed[p.node];
+            std::vector<rig::BonePose> pose = sg::PoseOf(p, rig, in->data.time);
+            if (at.rig == &rig && at.pose.size() == pose.size() && !std::memcmp(at.pose.data(), pose.data(), pose.size() * sizeof(pose[0]))) continue;
+            at.rig = &rig;
+            at.pose = std::move(pose);
+            at.places.resize(rig.mesh.vertices.size());
+            rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data());
+            at.left = at.top = 1e9f; at.right = at.bottom = -1e9f;
+            for (const rig::Place &v : at.places) {
+                at.left = std::min(at.left, v.x); at.right = std::max(at.right, v.x);
+                at.top = std::min(at.top, v.y); at.bottom = std::max(at.bottom, v.y);
+            }
+        }
+    }
+    // How far the bent layers in a group are outside their boxes at most, in the units `ground` maps onto.
+    double Reach(const sg::Placed &group, const sg::Ground &ground) const {
+        double most = 0;
+        for (const auto &c : group.children) {
+            const Size box = sg::BoxOf(c, c.width, c.height, ground.box, ownSize);
+            if (c.opacity <= 0 || box.w <= 0 || box.h <= 0) continue;
+            const Affine m = sg::PlaceIn(ground, c, box);
+            if (c.node->kind == sg::NodeKind::Group) most = std::max(most, Reach(c, sg::Inside(ground, c, m, box, ownSize)));
+            else if (const auto at = posed.find(c.node); !c.rig.empty() && at != posed.end())
+                most = std::max(most, at->second.Reach(box.w, box.h) * std::max(std::hypot(m.a, m.b), std::hypot(m.c, m.d)));
+        }
+        return most;
+    }
+
+    // A stencil for a target: it must have the target's very size.
+    ID3D11DepthStencilView *StencilFor(const Texture &target) {
+        D3D11_TEXTURE2D_DESC desc{};
+        target.texture->GetDesc(&desc);
+        const auto size = std::make_pair(desc.Width, desc.Height);
+        if (const auto it = stencils.find(size); it != stencils.end()) return it->second.Get();
+        if (stencils.size() >= 4) stencils.clear();
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        desc.SampleDesc = {1, 0};
+        desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        desc.CPUAccessFlags = desc.MiscFlags = 0;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11DepthStencilView> view;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &texture)) || FAILED(device->CreateDepthStencilView(texture.Get(), nullptr, &view))) return nullptr;
+        return (stencils[size] = view).Get();
+    }
+    // Draws a bent layer's triangles: `c` says what they show, as for a quad over the picture, `q` carries the
+    // layer's box onto the target, and `texel` is a pixel of the picture in the rig's units. Each triangle goes
+    // over those before it, so that where strands overlap the later one covers the earlier; what the target
+    // gets is the same as if the layer had been put together on its own first.
+    bool Bend(const Texture &target, const Affine &q, DrawConstants c, const Posed &at, double texel, ID3D11ShaderResourceView *picture,
+              ID3D11ShaderResourceView *mask, std::wstring *why) {
+        const rig::Mesh &mesh = at.rig->mesh;
+        const Skin &skin = skins.at(at.rig);
+        const double unit = std::min(std::hypot(q.a, q.b) / mesh.width, std::hypot(q.c, q.d) / mesh.height);  // pixels
+        if (!(unit > 1e-9)) return true;
+        const size_t inner = mesh.vertices.size(), outer = skin.fringe.border.size();
+        // Wide enough for what filtering brings together: two pixels of the target, and more than one of the picture.
+        const double seam = std::min(std::max(2 / unit, 1.5 * texel), 0.05 * rig::kUnits);
+        twins.resize(outer);
+        twinsAtRest.resize(outer);
+        rig::PlaceFringe(mesh, skin.fringe, at.places.data(), seam, twins.data(), twinsAtRest.data());
+        if (meshRoom < inner + outer) {
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = (UINT)((inner + outer) * sizeof(MeshPoint));
+            desc.Usage = D3D11_USAGE_DYNAMIC; desc.BindFlags = D3D11_BIND_VERTEX_BUFFER; desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            meshPoints.Reset();
+            if (FAILED(device->CreateBuffer(&desc, nullptr, &meshPoints))) return Fail(why, L"cannot create a rig's points");
+            meshRoom = inner + outer;
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(context->Map(meshPoints.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return Fail(why, L"cannot write a rig's points");
+        MeshPoint *to = static_cast<MeshPoint *>(mapped.pData);
+        for (size_t i = 0; i < inner; ++i) *to++ = {at.places[i], skin.rest[i]};
+        for (size_t i = 0; i < outer; ++i) *to++ = {twins[i], twinsAtRest[i]};
+        context->Unmap(meshPoints.Get(), 0);
+        ID3D11DepthStencilView *stencil = StencilFor(target);
+        if (!stencil) return Fail(why, L"cannot allocate a rig's stencil");
+        context->ClearDepthStencilView(stencil, D3D11_CLEAR_STENCIL, 1, 0);
+
+        Corners(&c, q, target);
+        c.inside = 1;
+        context->UpdateSubresource(drawConstants.Get(), 0, nullptr, &c, 0, 0);
+        Bind(target);
+        ID3D11RenderTargetView *rtv = target.target.Get();
+        context->OMSetRenderTargets(1, &rtv, stencil);
+        context->IASetInputLayout(meshLayout.Get());
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11Buffer *vertices = meshPoints.Get();
+        const UINT stride = sizeof(MeshPoint), offset = 0;
+        context->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
+        context->IASetIndexBuffer(skin.indices.Get(), DXGI_FORMAT_R16_UINT, 0);
+        context->VSSetShader(meshVs.Get(), nullptr, 0);
+        context->PSSetShader(drawPs.Get(), nullptr, 0);
+        ID3D11Buffer *cb = drawConstants.Get();
+        context->VSSetConstantBuffers(0, 1, &cb);
+        context->PSSetConstantBuffers(0, 1, &cb);
+        ID3D11SamplerState *s = sampler.Get();
+        context->PSSetSamplers(0, 1, &s);
+        ID3D11ShaderResourceView *views[2]{picture, mask};
+        context->PSSetShaderResources(0, 2, views);
+        const float factor[4]{};
+        context->OMSetBlendState(blends[(int)sg::Blend::Normal].Get(), factor, 0xFFFFFFFF);
+        context->OMSetDepthStencilState(marks.Get(), 1);
+        context->DrawIndexed((UINT)mesh.triangles.size(), 0, 0);
+        context->OMSetDepthStencilState(unmarked.Get(), 1);
+        context->DrawIndexed((UINT)skin.fringe.triangles.size(), (UINT)mesh.triangles.size(), 0);
+        context->OMSetDepthStencilState(nullptr, 0);
+        ID3D11ShaderResourceView *none[2]{};
+        context->PSSetShaderResources(0, 2, none);
+        ID3D11Buffer *noBuffer = nullptr;
+        const UINT zero = 0;
+        context->IASetVertexBuffers(0, 1, &noBuffer, &zero, &zero);
+        context->OMSetRenderTargets(1, &rtv, nullptr);
+        return true;
+    }
+
     // Draws `p` onto `target`, placed in `ground`.
     bool DrawNode(const sg::Placed &p, const sg::Ground &ground, size_t depth, const Texture &target, std::wstring *why) {
         if (p.opacity <= 0) return true;
         const Size box = sg::BoxOf(p, p.width, p.height, ground.box, ownSize);
         if (box.w <= 0 || box.h <= 0) return true;
         const Affine m = sg::PlaceIn(ground, p, box);
+        if (!p.rig.empty()) return DrawBent(p, m, box, ground.box, depth, target, why);
         if (!p.effects.empty()) return DrawEffected(p, m, box, ground.box, depth, target, why);
         return DrawContent(p, m, box, ground.box, depth, target, {p.opacity, p.blend, &p.mask}, why);
     }
@@ -619,8 +824,8 @@ struct Renderer::State {
             if (!t || !t->view) return true;
             c.mode = kTexture;
             c.sourceRect[0] = t->u; c.sourceRect[1] = t->v;
+            // The middle of a picture the user chose, as much of it as covers the box's shape.
             if (t->cover && t->usedW > 0 && t->usedH > 0) {
-                // The middle of the picture, as much of it as covers the box's shape.
                 const double boxAspect = std::hypot(q.a, q.b) / std::max(1e-9, std::hypot(q.c, q.d)), own = t->usedW / t->usedH;
                 if (own > boxAspect) {
                     const double k = boxAspect / own;
@@ -651,17 +856,51 @@ struct Renderer::State {
     bool DrawEffected(const sg::Placed &p, const Affine &m, Size box, Size parentBox, size_t depth, const Texture &target, std::wstring *why) {
         const auto [W, H] = Pixels(m * Scale(box.w, box.h), target);
         Effected &e = effected[p.node];
-        // A node that fills the screen repeats its edges instead (EffectBox::extend). The margin only
-        // grows while the box keeps its size, so a parameter moving with time does not resize the
-        // picture every frame.
-        if (e.width != W || e.height != H) e.margin = 0;
-        e.margin = std::max(e.margin, p.full ? 0 : EffectChain::Margin(p.effects, W, H));
-        const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
-        const double mx = (double)M / W, my = (double)M / H;
-        const Affine padded = m * Move(-mx * box.w, -my * box.h) * Scale((1 + 2 * mx) * box.w, (1 + 2 * my) * box.h);
+        // What swings out of its box in a group is not cut where the group's own picture ends.
+        double reach = 0;
+        if (p.node->kind == sg::NodeKind::Group && !rigs.empty())
+            reach = Reach(p, sg::Inside({Affine{}, parentBox, false}, p, Scale(W / box.w, H / box.h), box, ownSize));
+        Widen(&e, p.full ? 0 : EffectChain::Margin(p.effects, W, H, reach), W, H);
+        const double mx = (double)e.margin / W, my = (double)e.margin / H;
+        const Affine padded = Padded(m, box, mx, my);
         if (!Visible(padded, target)) return true;
+        if (!RestPicture(p, p.effects, W, H, box, parentBox, depth, &e, why)) return false;
+        DrawConstants c;
+        Corners(&c, padded, target);
+        c.opacity = p.opacity;
+        Show(&c, e.picture, W, H, e.margin);
+        ID3D11ShaderResourceView *mask = nullptr;
+        Mask(&c, p.mask, &mask);
+        Quad(target, c, p.blend, e.picture.view.Get(), mask);
+        return true;
+    }
+    // A node that fills the screen repeats its edges instead of having a margin (EffectBox::extend). The
+    // margin only grows while the box keeps its size, so a parameter moving with time does not resize the
+    // picture every frame.
+    static void Widen(Effected *e, int margin, int W, int H) {
+        if (e->width != W || e->height != H) e->margin = e->bentMargin = 0;
+        e->margin = std::max(e->margin, margin);
+    }
+    // A box with a margin of mx and my of its size around it, as a unit square on what `m` maps onto.
+    static Affine Padded(const Affine &m, Size box, double mx, double my) {
+        return m * Move(-mx * box.w, -my * box.h) * Scale((1 + 2 * mx) * box.w, (1 + 2 * my) * box.h);
+    }
+    // Has a quad, or a mesh, over a box with its margin show a node's own picture.
+    static void Show(DrawConstants *c, const Surface &picture, int W, int H, int margin) {
+        c->mode = kTexture;
+        c->sourceRect[0] = (float)(W + 2 * margin) / picture.width; c->sourceRect[1] = (float)(H + 2 * margin) / picture.height;
+        const double mx = (double)margin / W, my = (double)margin / H;
+        const float map[4]{(float)(1 + 2 * mx), (float)(1 + 2 * my), (float)-mx, (float)-my};
+        std::copy(map, map + 4, c->maskMap);
+    }
+    // The node's content with `effects` run over it, in its own picture: drawn again only when something it
+    // depends on has changed.
+    bool RestPicture(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, int W, int H, Size box, Size parentBox, size_t depth,
+                     Effected *kept, std::wstring *why) {
+        Effected &e = *kept;
+        const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
         std::string key;
-        LocalKey(p, W, H, M, &key);
+        LocalKey(p, effects, W, H, M, &key);
         if (key != e.key || !e.picture.texture) {
             e.key.clear();
             // One handed on by a much larger node is not kept for a smaller one.
@@ -673,7 +912,7 @@ struct Renderer::State {
             context->ClearRenderTargetView(picture.target.Get(), clear);
             if (!DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why)) return false;
             Surface *result = nullptr;
-            if (!chain.Run(p.effects, {W, H, M, p.full}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;
+            if (!chain.Run(effects, {W, H, M, p.full}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;
             if (result != &e.picture) {
                 const D3D11_BOX all{0, 0, 0, (UINT)w, (UINT)h, 1};
                 context->CopySubresourceRegion(e.picture.texture.Get(), 0, 0, 0, 0, result->texture.Get(), 0, &all);
@@ -681,21 +920,120 @@ struct Renderer::State {
             e.key = std::move(key);
             e.width = W; e.height = H;
         }
+        return true;
+    }
+
+    // A layer with a rig: its picture with its effects and its mask, as it is at rest, then bent. So what is
+    // painted on the hair, and an effect's area, go with the hair; and the picture at rest is kept while only
+    // the bones move. Light and blur go past the outline, where the mesh ends: from the first effect that
+    // spreads on, they run over the bent picture, their masks bent by the same mesh.
+    bool DrawBent(const sg::Placed &p, const Affine &m, Size box, Size parentBox, size_t depth, const Texture &target, std::wstring *why) {
+        const auto found = posed.find(p.node);
+        if (found == posed.end()) return Fail(why, L"missing rig " + p.rig);
+        const Posed &at = found->second;
+        const Affine q = m * Scale(box.w, box.h);
+        const auto [W, H] = Pixels(q, target);
+        const auto split = std::find_if(p.effects.begin(), p.effects.end(), [](const sg::PlacedEffect &e) { return EffectChain::Spreads(*e.effect); });
+        const std::vector<sg::PlacedEffect> before(p.effects.begin(), split), after(split, p.effects.end());
+        // Where it can be seen: what the mesh spans, and what spreads from there.
+        const double spread = after.empty() || p.full ? 0 : EffectChain::Margin(after, W, H);
+        const double ex = (spread + 3) / W, ey = (spread + 3) / H;
+        const Affine spans = q * Move(at.left - ex, at.top - ey) * Scale(at.right - at.left + 2 * ex, at.bottom - at.top + 2 * ey);
+        if (!Visible(spans, target)) return true;
+
         DrawConstants c;
-        Corners(&c, padded, target);
-        c.mode = kTexture; c.opacity = p.opacity;
-        c.sourceRect[0] = (float)w / e.picture.width; c.sourceRect[1] = (float)h / e.picture.height;
-        const float map[4]{(float)(1 + 2 * mx), (float)(1 + 2 * my), (float)-mx, (float)-my};
-        std::copy(map, map + 4, c.maskMap);
-        ID3D11ShaderResourceView *mask = nullptr;
+        ID3D11ShaderResourceView *picture = nullptr, *mask = nullptr;
+        double texel = 0;
         Mask(&c, p.mask, &mask);
-        Quad(target, c, p.blend, e.picture.view.Get(), mask);
+        Effected *e = p.effects.empty() ? nullptr : &effected[p.node];
+        if (e) Widen(e, before.empty() || p.full ? 0 : EffectChain::Margin(before, W, H), W, H);
+        if (!before.empty()) {
+            if (!RestPicture(p, before, W, H, box, parentBox, depth, e, why)) return false;
+            Show(&c, e->picture, W, H, e->margin);
+            picture = e->picture.view.Get();
+            texel = (double)at.rig->mesh.width / W;
+        } else {
+            const Texture *t = nullptr;
+            if (!LayerPicture(p, q, target, &t, why)) return false;
+            if (!t || !t->view) return true;
+            c.mode = kTexture;
+            c.sourceRect[0] = t->u; c.sourceRect[1] = t->v;
+            c.premultiplied = t->premultiplied ? 1.f : 0.f;
+            const float map[4]{t->crop[2], t->crop[3], t->crop[0], t->crop[1]};
+            std::copy(map, map + 4, c.maskMap);
+            picture = t->view.Get();
+            texel = at.rig->mesh.width * (double)t->crop[2] / std::max(1.0, (double)t->width * t->u);
+        }
+        if (after.empty()) {
+            if (p.opacity >= 1 && p.blend == sg::Blend::Normal) return Bend(target, q, c, at, texel, picture, mask, why);
+            // Put together on its own first, so that strands do not show through each other.
+            if (depth >= layers.size()) return Fail(why, L"groups are nested too deeply");
+            if (!layers[depth].Fit(device.Get(), target.width, target.height)) return Fail(why, L"cannot allocate a layer");
+            const Texture layer = View(layers[depth], target.width, target.height);
+            const float clear[4]{};
+            context->ClearRenderTargetView(layer.target.Get(), clear);
+            if (!Bend(layer, q, c, at, texel, picture, mask, why)) return false;
+            DrawConstants over;
+            Corners(&over, spans, target);
+            over.mode = kLayer; over.opacity = p.opacity;
+            over.sourceRect[0] = layer.u; over.sourceRect[1] = layer.v;
+            Quad(target, over, p.blend, layer.view.Get(), nullptr);
+            return true;
+        }
+
+        // Bent into a picture of its own, in the layer's frame, with room for how far it swings.
+        e->bentMargin = std::max(e->bentMargin, p.full ? 0 : EffectChain::Margin(after, W, H, at.Reach(W, H)));
+        const int M = e->bentMargin, w = W + 2 * M, h = H + 2 * M;
+        std::string key;
+        LocalKey(p, before, W, H, M, &key);
+        key.append(ToUtf8(p.mask)); key.push_back(0);
+        Edition(p.mask, &key);
+        key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
+        EffectsKey(after, &key);
+        if (key != e->bentKey || !e->bent.texture) {
+            e->bentKey.clear();
+            if (!e->bent.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect picture");
+            const Affine inside = Move(M, M) * Scale(W, H);
+            const float clear[4]{};
+            const Texture bent = View(e->bent, w, h);
+            context->ClearRenderTargetView(bent.target.Get(), clear);
+            if (!Bend(bent, inside, c, at, texel, picture, mask, why)) return false;
+            std::map<std::wstring, MaskView> moved;
+            size_t used = 0;
+            for (const auto &effect : after) {
+                const auto from = effect.mask.empty() ? masks.end() : masks.find(effect.mask);
+                if (from == masks.end() || moved.count(effect.mask)) continue;
+                if (used == bentMasks.size()) bentMasks.emplace_back();
+                Surface &s = bentMasks[used++];
+                if (!s.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect's mask");
+                const Texture over = View(s, w, h);
+                context->ClearRenderTargetView(over.target.Get(), clear);
+                DrawConstants mc;
+                mc.mode = kTexture;
+                mc.sourceRect[0] = from->second.u; mc.sourceRect[1] = from->second.v;
+                if (!Bend(over, inside, mc, at, texel, from->second.view, nullptr, why)) return false;
+                moved[effect.mask] = {s.view.Get(), (float)w / s.width, (float)h / s.height, true};
+            }
+            Surface *result = nullptr;
+            if (!chain.Run(after, {W, H, M, p.full}, &e->bent, &scratch, moved, shaders, in->data, soft, &result, why)) return false;
+            if (result != &e->bent) {
+                const D3D11_BOX all{0, 0, 0, (UINT)w, (UINT)h, 1};
+                context->CopySubresourceRegion(e->bent.texture.Get(), 0, 0, 0, 0, result->texture.Get(), 0, &all);
+            }
+            e->bentKey = std::move(key);
+            e->width = W; e->height = H;
+        }
+        DrawConstants out;
+        Corners(&out, Padded(m, box, (double)M / W, (double)M / H), target);
+        out.opacity = p.opacity;
+        Show(&out, e->bent, W, H, M);
+        Quad(target, out, p.blend, e->bent.view.Get(), nullptr);
         return true;
     }
 
     // What a node's effected picture depends on: everything Key() covers except where the node is
     // placed and how it is composited, which only change the final quad.
-    void LocalKey(const sg::Placed &p, int w, int h, int margin, std::string *key) const {
+    void LocalKey(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, int w, int h, int margin, std::string *key) const {
         auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
         const int size[]{w, h, margin};
         put(size, sizeof(size));
@@ -713,7 +1051,7 @@ struct Renderer::State {
         if (lotties.count(p.source) || shaders.count(p.source)) put(&p.localTime, sizeof(p.localTime));
         if (p.source == videoId) put(&in->videoSequence, sizeof(in->videoSequence));
         ParticlesKey(p, key);
-        EffectsKey(p, key);
+        EffectsKey(effects, key);
         for (const auto &c : p.children) Key(c, key);
     }
     // Particles move all the time, and how many there are follows the density setting.
@@ -724,10 +1062,10 @@ struct Renderer::State {
     }
     // A node's effects: their parameters and masks, the time when they move by themselves, and the
     // inputs when an author's shader can read them.
-    void EffectsKey(const sg::Placed &p, std::string *key) const {
+    void EffectsKey(const std::vector<sg::PlacedEffect> &effects, std::string *key) const {
         auto put = [&](const void *bytes, size_t n) { key->append((const char *)bytes, n); };
         bool moves = false, reads = false;
-        for (const auto &e : p.effects) {
+        for (const auto &e : effects) {
             put(&e.effect, sizeof(e.effect));
             key->append(ToUtf8(e.mask)); key->push_back(0);
             Edition(e.mask, key);
@@ -742,7 +1080,7 @@ struct Renderer::State {
             put(numbers, sizeof(numbers));
             key->append(ToUtf8(data.mediaState)); key->push_back(0);
         }
-        if (!p.effects.empty()) put(&soft, sizeof(soft));
+        if (!effects.empty()) put(&soft, sizeof(soft));
     }
 
     // A short summary of everything a frame depends on: when it is the same as the last frame's,
@@ -762,7 +1100,9 @@ struct Renderer::State {
         for (const auto &[k, v] : p.text) { key->append(ToUtf8(k)); key->push_back('='); key->append(ToUtf8(v)); key->push_back(0); }
         if (lotties.count(p.source) || shaders.count(p.source) || p.source == videoId) put(&p.localTime, sizeof(p.localTime));
         ParticlesKey(p, key);
-        EffectsKey(p, key);
+        EffectsKey(p.effects, key);
+        if (const auto at = p.rig.empty() ? posed.end() : posed.find(p.node); at != posed.end())
+            put(at->second.pose.data(), at->second.pose.size() * sizeof(rig::BonePose));
         for (const auto &c : p.children) Key(c, key);
         key->push_back(1);
     }
@@ -775,6 +1115,19 @@ struct Renderer::State {
             FAILED(device->CreatePixelShader(g_scene_draw_ps, sizeof(g_scene_draw_ps), nullptr, &drawPs)) ||
             FAILED(device->CreateVertexShader(g_scene_fullscreen_vs, sizeof(g_scene_fullscreen_vs), nullptr, &fullScreenVs)))
             return Fail(why, L"cannot create the scene renderer's shaders");
+        const D3D11_INPUT_ELEMENT_DESC point[]{
+            {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(MeshPoint, place), D3D11_INPUT_PER_VERTEX_DATA, 0},
+            {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(MeshPoint, rest), D3D11_INPUT_PER_VERTEX_DATA, 0}};
+        D3D11_DEPTH_STENCIL_DESC ds{};
+        ds.StencilEnable = TRUE; ds.StencilReadMask = ds.StencilWriteMask = 0xFF;
+        ds.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+        ds.BackFace = ds.FrontFace;
+        D3D11_DEPTH_STENCIL_DESC once = ds;
+        once.FrontFace.StencilFunc = once.BackFace.StencilFunc = D3D11_COMPARISON_NOT_EQUAL;
+        if (FAILED(device->CreateVertexShader(g_scene_mesh_vs, sizeof(g_scene_mesh_vs), nullptr, &meshVs)) ||
+            FAILED(device->CreateInputLayout(point, 2, g_scene_mesh_vs, sizeof(g_scene_mesh_vs), &meshLayout)) ||
+            FAILED(device->CreateDepthStencilState(&ds, &marks)) || FAILED(device->CreateDepthStencilState(&once, &unmarked)))
+            return Fail(why, L"cannot create what bends layers");
         D3D11_BUFFER_DESC cb{};
         cb.Usage = D3D11_USAGE_DEFAULT; cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
         cb.ByteWidth = sizeof(DrawConstants);
@@ -829,6 +1182,7 @@ Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
 uint64_t Renderer::TextureBytes() const { return s_ ? s_->textureBytes : 0; }
 uint32_t Renderer::ReducedLevels() const { return s_ ? s_->reduced : 0; }
+float Renderer::CardMilliseconds() const { return s_ ? s_->gpuMs : 0; }
 void Renderer::SetQuality(RenderQuality quality) { if (s_) s_->quality = quality; }
 void Renderer::SetParticles(int percent) { if (s_) s_->particlePercent = std::clamp(percent, 0, 100); }
 float Renderer::TrialSeconds() const {
@@ -845,6 +1199,12 @@ bool Renderer::Open(ID3D11Device *device, Files files, int width, int height, in
     s->files = std::move(files);
     const auto *xml = sg::Find(s->files, L"scene.xml");
     if (!xml || !sg::Parse(std::string_view((const char *)xml->bytes.data(), xml->bytes.size()), sg::Mode::Stored, &s->d, why)) return false;
+    if (!sg::ReadRigs(s->d, [&](const std::wstring &file, std::vector<uint8_t> *bytes) {
+            const auto *f = sg::Find(s->files, file);
+            if (f) *bytes = f->bytes;
+            return f != nullptr;
+        }, &s->rigs, why)) return false;
+    for (const auto &[id, r] : s->rigs) if (!s->MakeSkin(r, why)) return false;
     if (!s->Textures(videoMemory, why)) return false;
     for (const auto &a : s->d.assets) {
         if (a.kind == sg::AssetKind::Lottie) {
@@ -960,9 +1320,20 @@ bool Renderer::FillPicture(uint32_t number, const RECT &area, const uint8_t *byt
     return true;
 }
 
+bool Renderer::KeepRig(uint32_t number, const uint8_t *bytes, size_t size, std::wstring *why) {
+    if (!s_ || !s_->live) return Fail(why, L"the scene is not being made");
+    if (s_->draftRigs.count(number) || s_->drafts.count(number) || s_->draftRigs.size() >= 4 * sg::kMaxRigs)
+        return Fail(why, L"too many rigs, or one made twice");
+    auto r = std::make_shared<rig::Rig>();
+    if (!rig::Read(bytes, size, r.get(), why)) return false;
+    s_->draftRigs[number] = std::move(r);
+    return true;
+}
+
 bool Renderer::DropPicture(uint32_t number, std::wstring *why) {
     if (!s_) return Fail(why, L"the scene is not being made");
     auto &s = *s_;
+    if (s.draftRigs.erase(number)) return true;  // the document shown has its own hold of it
     const auto it = s.drafts.find(number);
     if (it == s.drafts.end()) return Fail(why, L"no such picture");
     State::Draft &d = it->second;
@@ -984,9 +1355,15 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     if (!sg::Parse(document, sg::Mode::Package, &next, why) || !ipc::CheckLive(next, why)) return false;
     std::map<std::wstring, State::Texture> pictures;
     std::map<std::wstring, uint32_t> bound;
+    sg::Rigs rigs;
     for (const auto &a : next.assets) {
         if (a.kind == sg::AssetKind::Sound) continue;
         const auto n = named.find(a.id);
+        if (a.kind == sg::AssetKind::Rig) {
+            const auto r = n == named.end() ? s.draftRigs.end() : s.draftRigs.find(n->second);
+            if (r != s.draftRigs.end()) rigs[a.id] = r->second;
+            continue;  // one that is missing is found below
+        }
         const auto d = n == named.end() ? s.drafts.end() : s.drafts.find(n->second);
         if (d == s.drafts.end()) return Fail(why, L"there are no pixels for " + a.id);
         if (!d->second.picture.texture) return Fail(why, a.id + L": " + d->second.why);
@@ -995,6 +1372,8 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
         pictures[a.id] = d->second.picture;
         bound[a.id] = n->second;
     }
+    if (!sg::CheckRigs(next, rigs, why)) return false;
+    for (const auto &[id, r] : rigs) if (!s.MakeSkin(r, why)) return false;
     // Those dropped while the document before showed them go with it.
     for (const auto &[asset, number] : s.bound)
         if (!s.drafts.count(number)) {
@@ -1004,6 +1383,10 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
         }
     // Nothing that points into the document shown until now may outlive it.
     s.HandOn(next);
+    s.posed.clear();
+    s.rigs = std::move(rigs);
+    for (auto it = s.skins.begin(); it != s.skins.end();)
+        it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
     s.drawn.clear();
     s.masks.clear();
     s.lastKey.clear();
@@ -1021,6 +1404,8 @@ void Renderer::Trim() {
     if (!s_) return;
     s_->chain.Trim();
     s_->scratch = Surface{};
+    s_->bentMasks.clear();
+    s_->stencils.clear();
 }
 
 bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why,
@@ -1055,6 +1440,8 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         // Effect pictures were sized for the old canvas.
         s.effected.clear();
         s.scratch = Surface{};
+        s.bentMasks.clear();
+        s.stencils.clear();
         s.chain.Trim();
     }
     if (!s.Make(&s.canvas, cw, ch)) return Fail(why, L"cannot allocate the scene canvas");
@@ -1075,6 +1462,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
         s.context->End(timing.begin.Get());
     }
     const sg::Frame frame = sg::Evaluate(s.d, in.values, in.data);
+    if (!s.rigs.empty()) s.Pose(frame.nodes);
     std::string key;
     key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
     key.append((const char *)&in.videoSequence, sizeof(in.videoSequence));
