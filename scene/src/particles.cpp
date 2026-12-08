@@ -118,7 +118,12 @@ void ParticleDrawer::Draw(const sg::Placed &p, const std::vector<ParticlePicture
     ID3D11SamplerState *sampler = s.sampler.Get();
     s.context->PSSetSamplers(0, 1, &sampler);
     // A frame sequence is drawn once per frame, each draw keeping the particles showing that frame.
-    Put(c.frameNow, {0, (float)std::max(1.0, num(L"fps"))});
+    // Half of the largest a particle gets, a streak as long as it moves in a moment.
+    const double largest = std::max(c.look[0], c.look[1]) * 1.3, drag = num(L"drag"), pull = std::abs(num(L"gravity"));
+    const double fastest = num(L"speed") * 1.2 + std::abs(num(L"wind")) + (drag > 1e-4 ? std::min(pull / drag, pull * longest) : pull * longest);
+    const double beyond = (largest + std::max(largest, fastest * num(L"stretch"))) / 2;
+    const bool unseen = emit <= 1 ? t.across : emit <= 3 && t.down;
+    Put(c.frameNow, {0, (float)std::max(1.0, num(L"fps")), unseen ? (float)beyond : -1.f});
     const size_t draws = std::max<size_t>(1, frames.size());
     for (size_t i = 0; i < draws; ++i) {
         const ParticlePicture *art = frames.empty() ? nullptr : &frames[i];

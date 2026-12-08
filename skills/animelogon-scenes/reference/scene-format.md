@@ -121,6 +121,10 @@ the screen's height from there. Its size still follows the stage's scale.
 (`media.state=playing`, `clock.period!=night`, `battery.level`) or a setting (`$snow`,
 `$style=night`, `!$stars`). One condition an element.
 
+**Hidden.** `hidden="true"` on a node or an effect leaves it out of the picture, whatever its `when` says,
+while it keeps its room in its group. It is for trying a scene without something: take out what a finished
+scene does not show.
+
 ## The camera
 
 ```xml
@@ -301,7 +305,9 @@ float4 main(float2 uv : TEXCOORD0) : SV_Target { ... }
 
 An emitter gives off particles from its box: just outside an edge (`emit="top"` and so on), at its
 centre, along its middle across, or anywhere in it. Left without a size, the box is the one it is
-in: the whole stage at the top level. Each particle's place is worked out from the moment, its
+in: the whole stage at the top level. From an edge of a box that reaches across the stage, what the
+angle, the wind or gravity carries out at one side comes in at the other, so that slanting rain falls on
+all of it. Each particle's place is worked out from the moment, its
 number and the seed, so particles are the same every time a moment is drawn, and some are already in
 flight at the scene's first moment.
 

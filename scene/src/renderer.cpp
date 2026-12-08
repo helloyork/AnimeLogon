@@ -17,6 +17,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <tuple>
 #include "animelogon/bitmap.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
@@ -184,6 +185,11 @@ struct Renderer::State {
         }
     };
     std::map<const sg::Node *, Posed> posed;
+    // The emitters whose boxes reach across the whole stage, and down it, with nothing moving them: where the
+    // camera goes does not change which. Worked out again when a setting changes.
+    std::map<const sg::Node *, std::pair<bool, bool>> reaching;
+    sg::Values reachingWith;
+    bool reached = false;
     std::vector<rig::Place> twins, twinsAtRest;
     ComPtr<ID3D11Buffer> meshPoints;
     size_t meshRoom = 0;
@@ -599,6 +605,25 @@ struct Renderer::State {
         const D3D11_SUBRESOURCE_DATA data{all.data(), 0, 0};
         return SUCCEEDED(device->CreateBuffer(&desc, &data, &s.indices)) || Fail(why, L"cannot create a rig's mesh");
     }
+    void Reaching(const sg::Values &values) {
+        if (reached && reachingWith == values) return;
+        reached = true;
+        reachingWith = values;
+        reaching.clear();
+        const sg::Frame rest = sg::AtRest(d, values);
+        const double W = d.width, H = d.height;
+        for (const sg::Place &p : sg::Places(rest, ownSize, sg::StageOn(d, W, H, {}))) {
+            if (p.placed->node->kind != sg::NodeKind::Particles || p.map.Flat()) continue;
+            const Affine back = p.map.Inverse();
+            bool across = true, down = true;
+            for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{W, 0}, sg::Point{W, H}, sg::Point{0, H}}) {
+                const sg::Point at = back(corner);
+                across = across && at.x > -1 && at.x < p.box.w + 1;
+                down = down && at.y > -1 && at.y < p.box.h + 1;
+            }
+            reaching[p.placed->node] = {across, down};
+        }
+    }
     // Works out how every layer with a rig is held at this moment.
     void Pose(const std::vector<sg::Placed> &nodes) {
         for (const auto &p : nodes) {
@@ -789,6 +814,7 @@ struct Renderer::State {
             if (const auto it = maskId.empty() ? pictures.end() : pictures.find(maskId); it != pictures.end()) {
                 pt.mask = it->second.view.Get(); pt.maskU = it->second.u; pt.maskV = it->second.v;
             }
+            if (const auto it = reaching.find(p.node); it != reaching.end()) std::tie(pt.across, pt.down) = it->second;
             particles.Draw(p, frames, pt, in->data.time, density);
             return true;
         }
@@ -1384,6 +1410,8 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
     // Nothing that points into the document shown until now may outlive it.
     s.HandOn(next);
     s.posed.clear();
+    s.reaching.clear();
+    s.reached = false;
     s.rigs = std::move(rigs);
     for (auto it = s.skins.begin(); it != s.skins.end();)
         it = std::any_of(s.rigs.begin(), s.rigs.end(), [&](const auto &r) { return r.second.get() == it->first; }) ? std::next(it) : s.skins.erase(it);
@@ -1463,6 +1491,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     }
     const sg::Frame frame = sg::Evaluate(s.d, in.values, in.data);
     if (!s.rigs.empty()) s.Pose(frame.nodes);
+    s.Reaching(in.values);
     std::string key;
     key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
     key.append((const char *)&in.videoSequence, sizeof(in.videoSequence));

@@ -448,7 +448,7 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                        std::vector<std::wstring> *made, std::wstring *why) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
-    // A mask is no picture: it is replaced by what is painted.
+    // A mask is no picture: it is replaced by what is painted. Nor is a rig (sceneedit::Replace).
     if (asset.compare(0, 5, L"mask-") == 0) return Refuse("project.refused.value", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);

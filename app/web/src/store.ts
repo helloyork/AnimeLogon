@@ -8,8 +8,9 @@ import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
+import { CAMERA, effectOf, findLayer, isGround, setCatalog, setHit } from './editor/scene';
 import type { PublishForm } from './steam/publish';
-import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
+import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
@@ -18,8 +19,9 @@ export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'pl
 export interface Selection {
   // An instance's id, a layer's, 'wallpaper' for what the wallpaper draws, or THEME_SETTINGS. With none, what
   // is under them all is shown: the theme in the first window, its background in the Editor.
+  // A layer of a project's animated picture goes by its own id too (editor/scene.ts).
   inst: string | null;
-  part: string | null;  // p1, or p1.l1.t1
+  part: string | null;  // p1, or p1.l1.t1; of a picture's layer, one of its effects
 }
 
 // The settings of a project's theme as a whole, in the Editor's list; not an id an instance can have.
@@ -63,6 +65,9 @@ export interface State {
   // Which page of the open theme the stage shows and the panel lists: the lock screen, or the
   // sign-in screen of a theme that has something there (pagesOf).
   themePage: ThemePage;
+  also: string[];                   // layers of a project's picture selected beside sel.inst
+  inGroup: string | null;           // the group of it that was gone into: what is in it is picked by itself
+  stageWhy: string;                 // why the picture on the stage is not the newest, or empty
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number; cancellable: boolean } | null;
@@ -109,6 +114,9 @@ let state: State = {
   tab: 'mine',
   sel: { inst: null, part: null },
   themePage: 'lock',
+  also: [],
+  inGroup: null,
+  stageWhy: '',
   screen: 0,
   hover: null,
   busy: null,
@@ -435,9 +443,49 @@ export function setTab(tab: Tab) {
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
   setState({ tab, hover: null });
 }
-export function select(inst: string | null, part: string | null = null) {
-  setState({ sel: { inst, part } });
+// The background of a project's picture is what is selected when nothing is.
+export function select(inst: string | null, part: string | null = null, also: string[] = []) {
+  setState({ sel: { inst: !part && isGround(inst) ? null : inst, part }, also });
 }
+// While a layer or a slider is dragged, the project comes with each step: the stage shows those, and the page, which
+// is drawn whole for each, takes the latest a few times a second. What ends the drag is taken at once.
+let steps = 0, later = 0, latest: Project | null = null;
+export function duringSteps(on: boolean) {
+  steps += on ? 1 : -1;
+}
+const STEP_MS = 120;
+function takeProject(project: Project | null) {
+  if (steps && project && state.project?.id === project.id) {
+    latest = project;
+    later ||= window.setTimeout(() => { later = 0; if (latest) showProject(latest); }, STEP_MS);
+    return;
+  }
+  showProject(project);
+}
+function showProject(project: Project | null) {
+  clearTimeout(later);
+  later = 0;
+  latest = null;
+  if (project) projects.add(project.id);
+  const lib = state.lib && installed({ ...state.lib, themes: projectTheme ? [...state.lib.themes, projectTheme] : state.lib.themes });
+  // What is selected of its picture may have gone with the edit, or with a step undone.
+  const was = state.project?.scene ?? null, now = project?.scene ?? null, at = findLayer(state.sel.inst, now);
+  const gone = state.sel.inst === CAMERA ? !now?.camera.motions.length : !!findLayer(state.sel.inst, was) && !at;
+  const also = state.also.filter(id => findLayer(id, now));
+  const lost = !!at && !!state.sel.part && !effectOf(at.layer, state.sel.part);
+  // Its page is shown while there is one.
+  setState({
+    project, lib, view: project ? 'theme' : 'library', also: gone ? [] : also,
+    inGroup: findLayer(state.inGroup, now) ? state.inGroup : null,
+    // Filling the picture again, the lowest layer is the background, which is selected when nothing is.
+    ...(gone || (at && !state.sel.part && now!.layers[0].id === at.layer.id && at.layer.attributes.full === 'true') ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
+    ...(project ? {} : { adding: false, addHover: null, hover: null, stageWhy: '' }),
+  });
+}
+
+// Who waits for the answer to one of the project's messages, by its number; it says then what there is to say.
+const answers = new Map<number, (a: ProjectAnswer) => void>();
+export const onProjectAnswer = (seq: number, f: (a: ProjectAnswer) => void) => { answers.set(seq, f); };
 // Back, as a window's back button, Alt+Left or the mouse's back button go: up one level of where one
 // is (a part to its component, a component to the theme's list), out of a theme's page to the
 // library, and from the settings or the discover page back to the page left for them. In the Editor, whose
@@ -739,7 +787,7 @@ function receive(m: FromNative) {
       const patch: Partial<State> = { lib: installed(m.library), open: m.open, clock: m.clock };
       if (state.view === 'theme' && !m.open) patch.view = 'library';
       const inst = state.sel.inst;
-      const there = (o: OpenTheme) => inst === THEME_SETTINGS || (inst === 'wallpaper' ? !!o.wallpaper.scene : o.stack.some(i => i.id === inst));
+      const there = (o: OpenTheme) => inst === THEME_SETTINGS || (inst === 'wallpaper' ? !!o.wallpaper.scene : o.stack.some(i => i.id === inst) || !!findLayer(inst) || (inst === CAMERA && !!state.project?.scene?.camera.motions.length));
       if (other || (inst && m.open && !there(m.open))) patch.sel = { inst: null, part: null };
       // A page the theme no longer has anything on (its plugin updated, say): back to the lock screen.
       if (state.themePage !== 'lock' && !pagesOf(m.open).includes(state.themePage)) {
@@ -767,19 +815,23 @@ function receive(m: FromNative) {
       setState({ moved: m.seq, ...(open && stack.length === open.stack.length ? { open: { ...open, stack } } : {}) });
       break;
     }
-    case 'project': {
-      if (m.project) projects.add(m.project.id);
-      const project = m.project, lib = state.lib && installed({ ...state.lib, themes: projectTheme ? [...state.lib.themes, projectTheme] : state.lib.themes });
-      // Its page is shown while there is one.
-      setState({ project, lib, view: project ? 'theme' : 'library', ...(project ? {} : { adding: false, addHover: null, hover: null }) });
-      break;
-    }
+    case 'project': takeProject(m.project); break;
     case 'projectRecent': setState({ recent: m.projects }); break;
-    case 'projectAnswer':
+    case 'projectCatalog': setCatalog(m); break;
+    case 'projectHit': setHit(m); break;
+    case 'projectStage': setState({ stageWhy: m.why }); break;
+    case 'projectAnswer': {
+      const waits = answers.get(m.seq);
+      answers.delete(m.seq);
+      if (waits) {
+        waits(m);
+        break;
+      }
       if (m.why) openDialog({ kind: 'problem', text: m.why });
       else if (m.ok && m.op === 'projectBuild') toast(t('project.built', { name: state.project?.name ?? '' }), { label: t('project.built.show'), op: 'showMain', args: { what: 'library' } });
       else if (m.ok && m.op === 'projectExport') toast(t('project.written', { name: state.project?.name ?? '' }));
       break;
+    }
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
     case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count }); break;

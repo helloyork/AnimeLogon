@@ -12,6 +12,9 @@ Changes merged into the develop branch for the next release.
 ### Added
 
 - The Editor, a window of its own for making themes. **Create themes** in the theme library opens it. Work in it is kept as a project, a folder you can back up or copy, in Documents unless you choose another. A project starts from a picture, a video or nothing, or from a theme of your own with **New project from this theme** in the theme's menu. The Editor lists the layers on the left, shows the lock screen in the middle and the properties of what is selected on the right. It saves as you go. **Build theme** puts the theme in the theme library, and building again replaces it. A project can also be exported as a theme package (.altheme).
+- The Editor can make a picture move. **+** over the list of layers adds motion that is ready to use: hair in the wind, water, breathing, light rays, glow, drifting clouds, a slow camera, and petals, snow, rain, fireflies and more that fall or float. More effects, such as ripples, blur, color adjustment and film grain, are under **More effects**. Pictures and fills can be added as layers of their own, which are moved, sized, turned, grouped and put in order on the stage and in the list. An effect covers the whole layer or one of five areas, whose edge can be moved.
+- In the Editor, a value can follow the sound that is playing, change over time, or be left to whoever uses the theme: press the mark before its name. What is left to them is shown under **The author's settings** on the theme's page.
+- The lock screen preview shows a project in the Editor with everything that moves in it.
 - Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library, the Editor and previews show them, also in front of components that move or are being dragged. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 - **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
@@ -35,6 +38,8 @@ Changes merged into the develop branch for the next release.
 
 - When the PC starts, AnimeLogon covers the sign-in screen sooner, so that the PIN or password box is seen for less time before the lock screen, or not at all. Before, its service was among the last that Windows starts.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
+- Opening AnimeLogon again a moment after closing it, while a busy PC is still ending it, no longer does nothing: the new window comes up once the old one has gone.
+- When the browser component that shows AnimeLogon's windows (Microsoft Edge WebView2) ends unexpectedly, the window loads its page again instead of staying empty.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
 - In the Editor, a spectrum or another component that moves no longer goes back to where it was for a moment after it is dragged.

@@ -416,7 +416,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
   const video = !!t && t.wallpaperKind === 'video' && motion();
   const web = !!t && t.wallpaperKind === 'web';
-  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web);
+  // The open project's picture, once it is animated, is drawn as it is now; the stage's frames wait meanwhile.
+  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web || (s.project?.id === id && !!s.project.scene));
   const plugin = !!t && t.wallpaperKind === 'plugin';
   // Its pointer and its sound only where things may move; a web wallpaper's page has the pointer while
   // the lock screen's content takes input.

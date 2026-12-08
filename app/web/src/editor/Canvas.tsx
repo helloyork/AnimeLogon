@@ -62,8 +62,11 @@ import { Button, cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
+import { ItemMenu, type ItemAt } from './ItemMenu';
 import { LayerMark } from './LayerMark';
-import { OrderMenu, type MenuAt } from './stacking';
+import { stageSound } from './scene';
+import { SceneMarks } from './SceneMarks';
+import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
   adjustment,
   boundOf,
@@ -337,6 +340,8 @@ export function Canvas() {
 
   /* --- the page shown: the lock screen, or the sign-in screen --- */
   const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
+  // Whether the stage shows a project's picture made of layers, which are picked and moved on it.
+  const layered = pv.animated && !!s.project?.scene;
   const onPage = (b: Bound) => pageOfBound(b) === page;
   // The page the program's frame on the stage is of. After a change it still shows the other page's
   // until the first frame of this one; meanwhile it is hidden.
@@ -554,6 +559,14 @@ export function Canvas() {
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
     const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
+    if (layered) {
+      // Under the components, the layers of the project's picture.
+      pointAtStage(hit ? null : p, stage, id => {
+        setOver(!!id);
+        setHover(id ? { inst: id, pk: null } : null);
+      });
+      if (!hit) return;
+    }
     setOver(!!hit);
     setHover(hit ? { inst: hit.instance, pk: hit.key.split('.')[0] } : null);
   };
@@ -604,7 +617,17 @@ export function Canvas() {
       }
       return;
     }
-    const handle = (e.target as HTMLElement).dataset.handle;
+    endNudge();
+    const { layerHandle, layerPoint, handle } = (e.target as HTMLElement).dataset;
+    if (layerHandle || layerPoint) {
+      e.preventDefault();
+      if (layerHandle) pressHandle(layerHandle, local(e), stage, e.nativeEvent);
+      else {
+        const [layer, effect, name] = layerPoint!.split(' ');
+        pressPoint(layer, effect, name, local(e), stage, e.nativeEvent);
+      }
+      return;
+    }
     if (handle) {
       e.preventDefault();
       if (handle === 'turn') startTurn(e);
@@ -622,12 +645,15 @@ export function Canvas() {
         const at = under.findIndex(b => pickKey(b) === series.current);
         const next = under[(at + 1) % under.length];
         series.current = pickKey(next);
+        if (at === under.length - 1 && layered) return pressLayers(e, p, 1);
         pick(next);
         startDrag(e, next.instance, next.key.split('.')[0], null);
         return;
       }
+      if (under.length === 1 && layered) return pressLayers(e, p, 1);
     }
     let hit = hitTest(p.x, p.y, k, onPage);
+    if (layered && (!hit || (n > 1 && !series.current))) return pressLayers(e, p, n);
     if (!hit) {
       series.current = '';
       select(null);
@@ -657,6 +683,12 @@ export function Canvas() {
     const part = was && held.key.includes('.') && !!instOf(held.instance)?.parts?.some(p => p.key === held.key);
     startDrag(e, hit.instance, pk, part ? hit.key : null, instead);
   };
+  // A press on the project's picture (scenepointer.ts): the runs of presses there are its own.
+  const pressLayers = (e: ReactPointerEvent, p: { x: number; y: number }, count: number) => {
+    e.preventDefault();
+    series.current = '';
+    press({ p, size: stage, event: e.nativeEvent, count });
+  };
   // What a click picks: a component, or one of its panels where it has several, or a layer.
   const pick = (b: Bound) => {
     setState({ screen: b.screen });
@@ -664,12 +696,18 @@ export function Canvas() {
   };
   // The right button on a component: it is picked, and the commands that change the order its
   // theme's components are drawn in open where the pointer is.
-  const [menu, setMenu] = useState<MenuAt | null>(null);
-  const onContext = (e: ReactMouseEvent) => {
+  const [menu, setMenu] = useState<ItemAt | null>(null);
+  const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
     if (dragRef.current || signIn) return;
     const p = local(e), hit = hitTest(p.x, p.y, k, b => onPage(b) && b.instance !== 'wallpaper');
-    if (!hit) return;
+    if (!hit) {
+      const x = e.clientX, y = e.clientY, id = layered ? (await pickedAt(p, stage))[0] : undefined;
+      if (!id) return;
+      const { sel, also } = getState();
+      if (sel.inst !== id && !also.includes(id)) select(id);
+      return setMenu({ x, y, id });
+    }
     if (getState().sel.inst !== hit.instance) pick(hit);
     setMenu({ x: e.clientX, y: e.clientY, id: hit.instance });
   };
@@ -1079,9 +1117,9 @@ export function Canvas() {
                   <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !scene.static} front={characters}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} still={!signIn}
-                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : undefined}
+                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') : undefined}
                     onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
-                    onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
+                    onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
@@ -1145,6 +1183,7 @@ export function Canvas() {
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
             </svg>}
 
+            {!picking && layered && <SceneMarks width={stage.width} height={stage.height} />}
             {!picking && !drag && lockShown && marked && <LayerMark key={marked.id} layer={marked} width={stage.width} height={stage.height} />}
             {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
@@ -1171,6 +1210,8 @@ export function Canvas() {
         <Desktop16Regular />
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {signIn ? <span>· {tr('canvas.sign_in_note')}</span> : !s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
+        {/* Why a project's picture is not shown as it is now. */}
+        {layered && s.stageWhy && <span className="warn" role="status">{s.stageWhy}</span>}
       </div>
       {/* How far the stage is zoomed; pressed, it is shown whole again. */}
       <div className="stage-zoom">
@@ -1179,7 +1220,7 @@ export function Canvas() {
           {Math.round(view.zoom * 100)}%
         </Button>
       </div>
-      <OrderMenu at={menu} onClose={() => setMenu(null)} />
+      <ItemMenu at={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }

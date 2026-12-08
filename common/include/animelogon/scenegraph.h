@@ -75,6 +75,7 @@ struct Motion {
 
 struct Effect {
     std::wstring id, type, source, mask, when;  // a built-in `type`, or the `source` of an effect shader
+    bool hidden = false;                        // not applied, whatever `when` says
     Attributes params;                          // built-in parameters by name; a shader's slots "0".."15"
     int line = 0;
 };

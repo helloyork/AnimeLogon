@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <cwchar>
 #include <set>
 
@@ -62,7 +63,7 @@ struct Rest {
 };
 
 // A node's box in its ground's units.
-Affine Within(const Place &p) { return sg::PlaceIn({Affine{}, p.ground.box, p.ground.screen}, *p.placed, p.box); }
+Affine BoxIn(const Place &p) { return sg::PlaceIn({Affine{}, p.ground.box, p.ground.screen}, *p.placed, p.box); }
 
 // Whether a node takes the box it is in: one that fills it, or a fill or particles without a size.
 bool Takes(const Place &p) {
@@ -90,13 +91,153 @@ public:
         return wrong_ ? Refusal::Not : Refusal::None;
     }
 
+    Refusal Keep(const sg::Document &before, const std::wstring &id) {
+        const Rest was(before, c_);
+        const int at = was.IndexOf(id);
+        if (at < 0) return Refusal::Gone;
+        const Refusal r = Settle(was, at);
+        return r == Refusal::None && wrong_ ? Refusal::Not : r;
+    }
+
+    Refusal Carry(const sg::Document &before, const std::vector<std::wstring> &ids) {
+        const Rest was(before, c_);
+        // What a layer of `now` is in, as that is to be: as it was before anything moved.
+        const auto groundOf = [&](const Rest &now, int i, sg::Ground *out) {
+            const int g = now.places[i].parent;
+            if (g < 0) return *out = now.places[i].ground, true;
+            const int then = was.IndexOf(now.places[g].placed->node->id);
+            return then >= 0 && (*out = Within(was, then), true);
+        };
+        for (const std::wstring &id : ids) {
+            const Rest now(d_, c_);
+            const int from = was.IndexOf(id), at = now.IndexOf(id);
+            sg::Ground ground;
+            if (from < 0 || at < 0 || !groundOf(now, at, &ground)) return Refusal::Gone;
+            const int a = was.places[from].parent, b = now.places[at].parent;
+            if ((a < 0 && b < 0) || (a >= 0 && b >= 0 && was.places[a].placed->node->id == now.places[b].placed->node->id)) continue;
+            if (was.places[from].ground.screen != ground.screen) return Refusal::Shape;
+            if (was.places[from].placed->node->kind == sg::NodeKind::Group) continue;
+            if (const Refusal r = Into(was.places[from], ground); r != Refusal::None) return r;
+        }
+        // Then every group, so that it carries what is in it to where that was. A group without a size is as large as
+        // what it holds, or where that is nothing, as what it is in: one put right can be another's turn again.
+        bool again = true;
+        for (int pass = 0; again && pass < 8; ++pass) {
+            again = false;
+            for (int i = (int)Rest(d_, c_).places.size() - 1; i >= 0; --i) {
+                const Rest now(d_, c_);
+                const Place &p = now.places[i];
+                const int from = p.placed->node->kind == sg::NodeKind::Group && !p.placed->node->children.empty() ? was.IndexOf(p.placed->node->id) : -1;
+                sg::Ground ground;
+                if (from < 0 || p.map.Flat() || was.places[from].map.Flat() || !groundOf(now, i, &ground) || ground.map.Flat()) continue;
+                const Affine to = ground.map.Inverse() * Within(was, from).map;
+                const sg::Size content = Within(now, i).box;
+                // Where it would carry them, in what it is in as that is to be.
+                const Affine is = sg::PlaceIn({Affine{}, ground.box, ground.screen}, *p.placed, p.box) * Affine::Scale(p.box.w / content.w, p.box.h / content.h);
+                double off = 0;
+                for (const Point c : {Point{0, 0}, Point{content.w, 0}, Point{0, content.h}}) off = std::max(off, std::hypot(to(c).x - is(c).x, to(c).y - is(c).y));
+                if (off < 1e-3) continue;
+                if (p.placed->full) return Refusal::Around;
+                double turned = 0, la = 0, lb = 0;
+                if (!Square(to, &turned, &la, &lb)) return Refusal::Shape;
+                Node *n = Find(&d_.nodes, p.placed->node->id);
+                const sg::Size box{la / p.placed->scaleX * content.w, lb / p.placed->scaleY * content.h};
+                if (std::abs(box.w - p.box.w) > 1e-4 || std::abs(box.h - p.box.h) > 1e-4) {
+                    SetTo(n, L"width", p.placed->width, box.w);
+                    SetTo(n, L"height", p.placed->height, box.h);
+                }
+                Turn(n, p, turned);
+                PutAt(n, p, box, to({0, 0}), turned, p.placed->scaleX, p.placed->scaleY, ground);
+                again = true;
+            }
+        }
+        // What fills a group that has become another size is the one thing this does not keep.
+        const Rest now(d_, c_);
+        for (const Place &p : now.places) {
+            const int from = was.IndexOf(p.placed->node->id);
+            if (from < 0 || p.placed->node->kind == sg::NodeKind::Group || !was.places[from].sized) continue;
+            const auto a = was.places[from].Corners(), b = p.Corners();
+            for (int i = 0; i < 4; ++i)
+                if (std::hypot(a[i].x - b[i].x, a[i].y - b[i].y) > 0.3) return Refusal::Shape;
+        }
+        return wrong_ ? Refusal::Not : Refusal::None;
+    }
+
 private:
+    // What is in the group `g` is placed in.
+    sg::Ground Within(const Rest &r, int g) const {
+        const Place &p = r.places[g];
+        return sg::Inside(p.ground, *p.placed, p.map, p.box, c_.own);
+    }
+
+    // The turn and the two scales a map is made of; false where it is made of more: a box it carries would have
+    // corners that are not square, or be a mirror image.
+    static bool Square(const Affine &m, double *turned, double *across, double *down) {
+        const Point a = m.Step({1, 0}), b = m.Step({0, 1});
+        *across = std::hypot(a.x, a.y);
+        *down = std::hypot(b.x, b.y);
+        *turned = std::atan2(a.y, a.x) * 180 / 3.14159265358979323846;
+        return *across > 0 && *down > 0 && std::abs(a.x * b.x + a.y * b.y) <= 1e-4 * *across * *down && a.x * b.y - a.y * b.x > 0;
+    }
+    void Turn(Node *n, const Place &p, double to) {
+        if (std::abs(std::remainder(to - p.placed->rotation, 360)) > 1e-5) SetTo(n, L"rotation", p.placed->rotation, std::remainder(to, 360));
+    }
+
+    // Gives the layer that was at `p` the values with which it is there in `ground`.
+    Refusal Into(const Place &p, const sg::Ground &ground) {
+        if (!p.sized || ground.map.Flat()) return Refusal::None;  // nothing of it is seen, or could be
+        Node *n = Find(&d_.nodes, p.placed->node->id);
+        const bool takes = Takes(p), particles = n->kind == sg::NodeKind::Particles;
+        if (takes) {
+            // As it is, it may fill the same there.
+            const sg::Size box = sg::BoxOf(*p.placed, p.placed->width, p.placed->height, ground.box, c_.own);
+            const Affine map = sg::PlaceIn(ground, *p.placed, box);
+            double off = 0;
+            const std::array<Point, 4> was = p.Corners(), now{map({0, 0}), map({box.w, 0}), map({box.w, box.h}), map({0, box.h})};
+            for (int i = 0; i < 4; ++i) off = std::max(off, std::hypot(was[i].x - now[i].x, was[i].y - now[i].y));
+            if (off < 0.01) return Refusal::None;
+            Erase(n, L"full");
+            Erase(n, L"fit");
+        }
+        const Affine in = ground.map.Inverse() * p.map;
+        double turned = 0, la = 0, lb = 0, sx = p.placed->scaleX, sy = p.placed->scaleY;
+        if (!Square(in, &turned, &la, &lb)) return Refusal::Shape;
+        const double kx = la / sx, ky = lb / sy;
+        const bool other = std::abs(kx - 1) > 1e-6 || std::abs(ky - 1) > 1e-6;
+        sg::Size box = p.box;
+        if (other && particles) {
+            // How large they are is not the box's to say: the box and they are scaled together.
+            const auto value = [&](const wchar_t *name) {
+                const auto it = p.placed->values.find(name);
+                return it == p.placed->values.end() ? 1.0 : (double)it->second[0];
+            };
+            if (std::abs(kx - ky) < 1e-6) SetTo(n, L"scale", value(L"scale"), value(L"scale") * kx);
+            else {
+                SetTo(n, L"scale-x", value(L"scale-x"), value(L"scale-x") * kx);
+                SetTo(n, L"scale-y", value(L"scale-y"), value(L"scale-y") * ky);
+            }
+            sx = la;
+            sy = lb;
+        } else {
+            box = {box.w * kx, box.h * ky};
+        }
+        // One of the two sizes alone is enough only for what has a shape of its own.
+        const bool own = n->kind == sg::NodeKind::Layer;
+        if (takes || (other && !particles) || (!own && (p.placed->width <= 0 || p.placed->height <= 0))) {
+            SetTo(n, L"width", p.placed->width, box.w);
+            SetTo(n, L"height", p.placed->height, box.h);
+        }
+        Turn(n, p, turned);
+        PutAt(n, p, box, in({0, 0}), turned, sx, sy, ground);
+        return Refusal::None;
+    }
+
     Refusal One(const Rest &was, int at, const Drag &drag) {
         const Place &p = was.places[at];
         if (!p.sized) return Refusal::Not;
         if (Takes(p) && !drag.free) return Refusal::Fills;
         Node *n = Find(&d_.nodes, p.placed->node->id);
-        const Affine within = Within(p), onto = p.ground.map, back = onto.Inverse();
+        const Affine within = BoxIn(p), onto = p.ground.map, back = onto.Inverse();
         const Point step{drag.to.x - drag.from.x, drag.to.y - drag.from.y};
         sg::Size box = p.box;
         Point origin = within({0, 0});
@@ -181,12 +322,15 @@ private:
     // Places a node, whose box is `box` large now, so that its own top left corner comes to `origin` in its
     // ground's units, turned and scaled as it is.
     void PutAt(Node *n, const Place &p, sg::Size box, Point origin) {
-        // Turned about its pivot, which is elsewhere in a box of another size. The angle is the one there
-        // was, or the one just set: nothing else is turned about that corner.
-        const Affine linear = Affine::Turn(p.placed->rotation) * Affine::Scale(p.placed->scaleX, p.placed->scaleY);
+        // The angle is the one there was, or the one just set: nothing else is turned about that corner.
+        PutAt(n, p, box, origin, p.placed->rotation, p.placed->scaleX, p.placed->scaleY, p.ground);
+    }
+    void PutAt(Node *n, const Place &p, sg::Size box, Point origin, double rotation, double scaleX, double scaleY, const sg::Ground &ground) {
+        // Turned about its pivot, which is elsewhere in a box of another size.
+        const Affine linear = Affine::Turn(rotation) * Affine::Scale(scaleX, scaleY);
         const Point pivot{p.placed->pivotX * box.w, p.placed->pivotY * box.h}, turned = linear.Step(pivot);
         const Point corner{origin.x - pivot.x + turned.x, origin.y - pivot.y + turned.y};
-        const Point xy = sg::AnchorFrom(p.ground, *p.placed, {corner.x + (p.placed->anchor % 3) * .5 * box.w, corner.y + (p.placed->anchor / 3) * .5 * box.h});
+        const Point xy = sg::AnchorFrom(ground, *p.placed, {corner.x + (p.placed->anchor % 3) * .5 * box.w, corner.y + (p.placed->anchor / 3) * .5 * box.h});
         SetTo(n, L"x", p.placed->x, xy.x);
         SetTo(n, L"y", p.placed->y, xy.y);
     }
@@ -198,14 +342,20 @@ private:
             const Rest now(d_, c_);
             const sg::Size before = was.places[child].ground.box, after = now.places[child].ground.box;
             if (std::abs(before.w - after.w) < 1e-6 && std::abs(before.h - after.h) < 1e-6) break;
-            const Place &p = was.places[g];
-            if (p.placed->full) return Refusal::Around;
-            Node *n = Find(&d_.nodes, p.placed->node->id);
-            const sg::Size box{p.box.w / before.w * after.w, p.box.h / before.h * after.h};
-            if (p.placed->width > 0) SetTo(n, L"width", p.placed->width, box.w);
-            if (p.placed->height > 0) SetTo(n, L"height", p.placed->height, box.h);
-            PutAt(n, p, box, Within(p)({0, 0}));
+            if (const Refusal r = Hold(was.places[g], before, after); r != Refusal::None) return r;
         }
+        return Refusal::None;
+    }
+    // Puts the group that was at `p`, and whose layers took up `before` and take up `after` now, so that it carries
+    // them to the same places.
+    Refusal Hold(const Place &p, sg::Size before, sg::Size after) {
+        if (std::abs(before.w - after.w) < 1e-6 && std::abs(before.h - after.h) < 1e-6) return Refusal::None;
+        if (p.placed->full) return Refusal::Around;
+        Node *n = Find(&d_.nodes, p.placed->node->id);
+        const sg::Size box{p.box.w / before.w * after.w, p.box.h / before.h * after.h};
+        if (p.placed->width > 0) SetTo(n, L"width", p.placed->width, box.w);
+        if (p.placed->height > 0) SetTo(n, L"height", p.placed->height, box.h);
+        PutAt(n, p, box, BoxIn(p)({0, 0}));
         return Refusal::None;
     }
 
@@ -229,6 +379,20 @@ Refusal Make(sg::Document *document, const Canvas &canvas, const Drag &drag) {
         if (!std::isfinite(v)) return Refusal::Not;
     sg::Document next = *document;
     if (const Refusal r = Making(&next, canvas).Run(drag); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas).Keep(before, id); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Carry(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::vector<std::wstring> &ids) {
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas).Carry(before, ids); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }

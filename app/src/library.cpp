@@ -2242,6 +2242,38 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndArray();
 }
 
+namespace {
+
+// `uses`: what a scene's number setting is the value of, so that the page shows it as the Editor does where the
+// author left it to the person: an effect's parameter (`of` its type) or a node's attribute (`of` its kind), and
+// the size of the scene's stage, which lengths are parts of, `full` where the node covers it. Nothing for one that is only a condition or drives a
+// motion.
+void WriteUse(json::Writer &w, const scenegraph::Document &doc, const skin::Setting &s) {
+    const std::wstring value = L"$" + s.id;
+    const auto write = [&](const wchar_t *of, const std::wstring &name, const scenegraph::Node &on, bool top) {
+        const std::wstring *full = on.Find(L"full");
+        w.Key(L"uses").BeginObject().Member(L"of", of).Member(L"name", name).Member(L"usual", s.fallback);
+        w.Member(L"width", doc.width).Member(L"height", doc.height);
+        w.Member(L"full", top && full && *full == L"true").EndObject();
+        return true;
+    };
+    const std::function<bool(const std::vector<scenegraph::Node> &, bool)> find = [&](const std::vector<scenegraph::Node> &nodes, bool top) {
+        for (const scenegraph::Node &n : nodes) {
+            const wchar_t *kind = n.kind == scenegraph::NodeKind::Particles ? L"particles" : n.kind == scenegraph::NodeKind::Fill ? L"fill" : L"node";
+            for (const auto &[name, v] : n.attributes)
+                if (v == value) return write(kind, name, n, top);
+            for (const scenegraph::Effect &e : n.effects)
+                for (const auto &[name, v] : e.params)
+                    if (v == value) return write(e.type.c_str(), name, n, top);
+            if (find(n.children, false)) return true;
+        }
+        return false;
+    };
+    find(doc.nodes, true);
+}
+
+}  // namespace
+
 void Library::WriteOpen(json::Writer &w) const {
     if (open_.empty()) {
         w.Null();
@@ -2296,6 +2328,7 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"detail",i18n::Label(s.detail)).Member(L"value",scenegraph::ValueOf(doc,o.wallpaperValues,s.id));
             w.Member(L"modified",o.wallpaperValues.count(s.id)>0).Member(L"min",s.min).Member(L"max",s.max).Member(L"step",s.step);
             w.Member(L"group",i18n::Label(setting.group)).Member(L"shown",scenegraph::Shown(doc,o.wallpaperValues,setting));
+            if (s.kind == skin::SettingKind::Number) WriteUse(w, doc, s);
             if (!setting.image) {
                 WriteOptions(w,s.options);
             } else {

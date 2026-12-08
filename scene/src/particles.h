@@ -31,6 +31,8 @@ struct ParticleTarget {
     float opacity = 1;
     ID3D11ShaderResourceView *mask = nullptr;
     float maskU = 1, maskV = 1;
+    // Whether the box's left and right sides, and its top and bottom, are out of sight (particles.hlsl).
+    bool across = false, down = false;
 };
 
 class ParticleDrawer {

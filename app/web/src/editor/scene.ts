@@ -1,0 +1,255 @@
+// The open project's animated picture as the Editor edits it: its layers, effects and motions, as the native
+// side sends them (types.ts ProjectScene), and the edits sent back (app/src/sceneedit.cpp Apply). Nothing
+// here knows what an effect is or which values it takes: that is the catalogue's to say.
+import { send } from '../native';
+import { newGesture, pv } from '../preview';
+import { duringSteps, getState, onProjectAnswer, select, setState, toast, type Restack } from '../store';
+import type { CatalogAttribute, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
+
+export type Edit = { do: string } & Record<string, unknown>;
+export type Values = Record<string, string | number | boolean | null>;
+
+/* --- what there is --- */
+export const scene = (): ProjectScene | null => getState().project?.scene ?? null;
+
+// Where a layer is: the layers it is among, from the bottom up, its place there, and the groups round it,
+// the innermost last.
+export interface At { layer: SceneLayer; among: SceneLayer[]; index: number; groups: SceneLayer[] }
+export function findLayer(id: string | null, s: ProjectScene | null = scene()): At | null {
+  const look = (among: SceneLayer[], groups: SceneLayer[]): At | null => {
+    for (let index = 0; index < among.length; index++) {
+      const layer = among[index];
+      if (layer.id === id) return { layer, among, index, groups };
+      const in_ = layer.layers && look(layer.layers, [...groups, layer]);
+      if (in_) return in_;
+    }
+    return null;
+  };
+  return s && id ? look(s.layers, []) : null;
+}
+export const sceneLayer = (id: string | null) => findLayer(id)?.layer;
+// The background is the lowest layer of all while it fills the picture: what the project was made of. Given a
+// place of its own it is a layer like the others.
+export const groundOf = (s: ProjectScene | null = scene()) => (s?.layers[0]?.attributes.full === 'true' ? s.layers[0] : undefined);
+export const isGround = (id: string | null) => !!id && groundOf()?.id === id;
+
+// An effect is selected as a part of its layer.
+const EFFECT = 'fx:';
+export const effectPart = (effect: string) => EFFECT + effect;
+export const effectOf = (layer: SceneLayer | undefined, part: string | null): SceneEffect | undefined =>
+  part?.startsWith(EFFECT) ? layer?.effects.find(e => e.id === part.slice(EFFECT.length)) : undefined;
+// What an effect was added as: its type, or the ready-made one (ready.ts).
+export const addedAs = (effect: SceneEffect) => effect.id.replace(/-\d+$/, '');
+
+// What is selected for the camera, whose motions move the picture as a whole.
+export const CAMERA = '#camera';
+
+// Kept and not drawn, whatever its condition says.
+export const hidden = (attributes: Record<string, string>) => attributes.hidden === 'true';
+export const showing = (on: boolean): Values => ({ hidden: on ? null : true });
+
+// The layers selected, in no order: one, and those beside it.
+export function chosen(): string[] {
+  const { sel, also } = getState();
+  return sel.inst && !sel.part && findLayer(sel.inst) ? [sel.inst, ...also] : [];
+}
+// Of layers some of which are in others, the outermost.
+export const outermost = (ids: string[]) => ids.filter(id => !findLayer(id)?.groups.some(g => ids.includes(g.id)));
+
+// The id the native side gives the next thing of a kind (sceneedit.cpp NewId), so that one batch of edits can
+// name what an edit before it makes.
+export function nextId(stem: string, s: ProjectScene | null = scene()) {
+  let most = 0;
+  const see = (id: string) => {
+    const m = id.startsWith(stem + '-') ? /^\d+$/.exec(id.slice(stem.length + 1)) : null;
+    if (m) most = Math.max(most, +m[0]);
+  };
+  const walk = (l: SceneLayer) => {
+    see(l.id);
+    l.effects.forEach(e => see(e.id));
+    l.layers?.forEach(walk);
+  };
+  s?.layers.forEach(walk);
+  s?.assets.forEach(a => see(a.id));
+  return `${stem}-${most + 1}`;
+}
+
+/* --- what everything takes --- */
+let catalog: SceneCatalog | null = null;
+const waiting: (() => void)[] = [];
+export const theCatalog = () => catalog;
+export function setCatalog(c: SceneCatalog) {
+  catalog = c;
+  waiting.splice(0).forEach(f => f());
+  setState({});
+}
+export const askCatalog = () => { if (!catalog) send('projectCatalog'); };
+export const effectInfo = (type: string) => catalog?.effects.find(e => e.type === type);
+export function attributesOf(kind: SceneLayer['kind']): CatalogAttribute[] {
+  if (!catalog) return [];
+  return [...(kind === 'group' ? [] : catalog.layers[kind]), ...catalog.layers.node];
+}
+// What an attribute is when it is not written: the particles' preset may say, else the reader's default. What
+// particles come to at the end of their life is what they were, unless it is written.
+const AT_END: Record<string, string> = { 'size-end': 'size', 'color-end': 'color', 'opacity-end': '' };
+export function unwritten(a: CatalogAttribute, attributes: Record<string, string>): string {
+  const preset = attributes.preset && catalog?.presets[attributes.preset]?.[a.name], as = AT_END[a.name];
+  if (preset || as === undefined) return preset || a.default;
+  const first = catalog?.layers.particles.find(x => x.name === as);
+  return first ? attributes[as] ?? unwritten(first, attributes) : '1';
+}
+
+/* --- motions --- */
+// The motions of a layer that move `property`: an attribute, or `<effect>.<parameter>`; with where each is
+// among all of the layer's, which is how the native side names them.
+export const motionsOf = (motions: SceneMotion[], property: string) =>
+  motions.map((motion, at) => ({ motion, at })).filter(m => m.motion.property === property);
+
+// Whether the stage's frames are asked for with a made-up sound where none plays (app/src/host_stage.cpp).
+export const stageSound = { sample: false };
+
+/* --- what can be seen at a point of the stage --- */
+const hits = new Map<number, (layers: string[]) => void>();
+export function setHit(m: { seq: number; layers: string[] }) {
+  hits.get(m.seq)?.(m.layers);
+  hits.delete(m.seq);
+}
+// The layers there, the topmost first; the point in fractions of the stage.
+export function askHit(x: number, y: number): Promise<string[]> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    hits.set(seq, done);
+    send('projectHit', { x, y, seq });
+  });
+}
+
+/* --- edits --- */
+function ask(op: string, args: Record<string, unknown>): Promise<ProjectAnswer> {
+  const seq = ++pv.seq;
+  return new Promise(done => {
+    onProjectAnswer(seq, done);
+    send(op, { ...args, seq });
+  });
+}
+
+// Edits made together, which is one step to undo; with a `gesture`, one step with every other edit of it, and
+// with `live` not written until one without it. A refusal is said and changes nothing.
+export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = false } = {}): Promise<ProjectAnswer> {
+  const a = await ask('projectEdit', { edits, ...(gesture ? { gesture } : {}), ...(live ? { live } : {}) });
+  // Once for all the steps of a gesture.
+  if (!a.ok && a.why && !quiet && (!gesture || told !== gesture)) {
+    told = gesture;
+    toast(a.why);
+  }
+  return a;
+}
+let told = 0;
+
+// The edits of a gesture: while it lasts the latest is made, the next once that is answered, so that none waits
+// in line behind others that are out of date; and the last one is written. With `refused` it is told why one is,
+// or that the latest was not, instead of the person.
+export function liveEdits(refused?: (why: string) => void) {
+  const gesture = newGesture();
+  let next: Edit[] | null = null, last: Edit[] | null = null, waiting = false, on = false;
+  const make = (edits: Edit[], live: boolean) => edit(edits, { gesture, live, quiet: !!refused }).then(a => { refused?.(a.ok ? '' : a.why); return a; });
+  const pump = () => {
+    if (waiting || !next) return;
+    const edits = next;
+    next = null;
+    waiting = true;
+    make(edits, true).then(() => { waiting = false; pump(); });
+  };
+  return {
+    step(edits: Edit[]) {
+      if (!on) duringSteps(on = true);
+      next = last = edits;
+      pump();
+    },
+    end() {
+      const written = last;
+      last = next = null;
+      if (on) duringSteps(on = false);
+      return written ? make(written, false) : null;
+    },
+  };
+}
+
+// Edits that need the picture to be animated: it is, in the same step, where it was not yet. `make` is given
+// the scene there is then.
+export async function change(make: (s: ProjectScene) => Edit[]): Promise<ProjectAnswer | null> {
+  const gesture = newGesture();
+  if (!scene()) {
+    const a = await ask('projectAnimate', { gesture });
+    if (!a.ok) {
+      if (a.why) toast(a.why);
+      return null;
+    }
+  }
+  const s = scene();
+  const a = s && await edit(make(s), { gesture });
+  return a?.ok ? a : null;
+}
+
+/* --- what the list, the menus and the keys do to layers --- */
+export const setEffect = (effect: string, values: Values) => edit([{ do: 'effectSet', effect, values }]);
+export const showLayers = (ids: string[], on: boolean) => edit(ids.map(id => ({ do: 'set', id, values: showing(on) })));
+export function removeLayers(ids: string[]) {
+  if (ids.length) edit([{ do: 'remove', ids: outermost(ids) }]);
+}
+export function removeEffect(effect: string) {
+  edit([{ do: 'effectRemove', effect }]);
+}
+// Copies lie over what they are of, and are selected.
+export async function duplicateLayers(ids: string[]) {
+  const a = await edit(outermost(ids).map(id => ({ do: 'duplicate', id })));
+  if (a.ok) select(a.made[0], null, a.made.slice(1).filter(id => findLayer(id)));
+}
+export async function groupLayers(ids: string[]) {
+  const a = await edit([{ do: 'group', ids: outermost(ids) }]);
+  if (a.ok && a.made[0]) select(a.made[0]);
+}
+export async function ungroupLayer(id: string) {
+  const held = findLayer(id)?.layer.layers?.map(l => l.id) ?? [];
+  const a = await edit([{ do: 'ungroup', id }]);
+  if (a.ok && held.length) select(held[0], null, held.slice(1));
+}
+// Where `how` takes a layer among those it is with, or null where it would stay. Nothing goes under the
+// background.
+export function layerPlace(id: string, how: Restack): number | null {
+  const at = findLayer(id);
+  if (!at || isGround(id)) return null;
+  const least = at.groups.length || !groundOf() ? 0 : 1, most = at.among.length - 1;
+  const to = how === 'front' ? most : how === 'back' ? least : at.index + (how === 'forward' ? 1 : -1);
+  return to === at.index || to < least || to > most ? null : to;
+}
+export function restackLayer(id: string, how: Restack) {
+  const at = findLayer(id), to = layerPlace(id, how);
+  // The place is counted with the layer still in it (sceneedit.h Move).
+  if (at && to !== null) moveLayers([id], at.groups.at(-1)?.id ?? '', to > at.index ? to + 1 : to);
+}
+export const moveLayers = (ids: string[], parent: string, at: number) => edit([{ do: 'move', ids: outermost(ids), parent, at }]);
+
+// A picture the person picks, over the other layers.
+export async function addPicture() {
+  const gesture = newGesture(), fresh = !scene();
+  if (fresh && !(await ask('projectAnimate', { gesture })).ok) return null;
+  const a = await ask('projectPicture', { gesture, at: -1 });
+  // It lies in the middle as large as fits, with a place of its own, to be dragged from there.
+  if (a.ok) {
+    await edit([{ do: 'drag', ids: a.made, from: [0.5, 0.5], to: [0.5, 0.5], free: true }], { gesture, quiet: true });
+    return a.made;
+  }
+  if (a.why) toast(a.why);
+  // None was picked: nothing was done.
+  if (fresh) send('undo', { seq: ++pv.seq });
+  return null;
+}
+
+// Another picture in place of one of the scene's, wherever that is shown.
+export async function replacePicture(asset: string) {
+  const a = await ask('projectPicture', { gesture: newGesture(), asset });
+  if (!a.ok && a.why) toast(a.why);
+}
+
+// Whether the open project's picture can be animated at all: it is, or it is a picture still.
+export const canAnimate = () => !!scene() || getState().open?.wallpaper.kind === 'image';
