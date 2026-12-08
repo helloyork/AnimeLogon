@@ -680,11 +680,17 @@ TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
     Packages p;
     std::wstring dir;
     const package::Item hills{"layers/far-hills.png", L"", p.Png(p.hills)}, girl{"layers/girl.png", L"", p.Png(p.girl)};
+    // An entry's name in its local header and in the directory, not where theme.xml names it.
     auto changed = [](std::vector<uint8_t> zip, const std::string &from, const std::string &to) {
         size_t times = 0;
-        for (auto at = zip.begin(); (at = std::search(at, zip.end(), from.begin(), from.end())) != zip.end(); at += (ptrdiff_t)to.size(), ++times)
-            std::copy(to.begin(), to.end(), at);
-        CHECK(times == 2);  // its local header and the directory
+        for (const auto &[signature, name] : {std::pair<std::string, size_t>{"PK\x03\x04", 30}, {"PK\x01\x02", 46}})
+            for (size_t at = 0; at + name + from.size() <= zip.size(); ++at)
+                if (std::equal(signature.begin(), signature.end(), zip.begin() + (ptrdiff_t)at) &&
+                    std::equal(from.begin(), from.end(), zip.begin() + (ptrdiff_t)(at + name))) {
+                    std::copy(to.begin(), to.end(), zip.begin() + (ptrdiff_t)(at + name));
+                    ++times;
+                }
+        CHECK(times == 2);
         return zip;
     };
     const std::wstring newer = i18n::Tr("package.error.newer"), invalid = i18n::Tr("package.error.invalid"),

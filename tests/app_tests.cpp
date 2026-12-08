@@ -1052,7 +1052,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
 }
 
 // The order a theme's components are drawn in: a component added goes over the others, the page
-// gives another order whole, and it is undone, saved, followed by removals and copies as any edit.
+// moves one at a time, and it is undone, saved, followed by removals and copies as any edit.
 TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     FakeStores s = Stores();
     const std::wstring kOther = L"00aa00aa00aa00aa";
@@ -1064,7 +1064,7 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
         return v;
     };
     using Ids = std::vector<std::wstring>;
-    CHECK(!l.SetOrder({L"clock"}));  // nothing open
+    CHECK(!l.MoveTo(L"clock", 0));  // nothing open
     CHECK(l.Open(kThemeT));
     // Added, over all the others: settings.ini keeps no order where it is the one they have anyway, and
     // one where the new instance's id would put it under one added before.
@@ -1073,20 +1073,17 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     const std::wstring other = l.AddInstance(kOther);
     CHECK(other < battery);
     CHECK(ids(kThemeT) == (Ids{L"clock", battery, other}) && l.settings().OverridesFor(kThemeT).order);
-    // Another order names each instance once, hidden ones too, and nothing else.
+    // Moved, past a hidden one too; the order kept names that one as well.
     CHECK(l.SetVisible(battery, false));
-    CHECK(!l.SetOrder({other, L"clock"}));
-    CHECK(!l.SetOrder({other, L"clock", L"clock"}));
-    CHECK(!l.SetOrder({other, L"clock", L"nobody"}));
-    CHECK(!l.SetOrder({L"clock", battery, other}));  // the order they have
-    CHECK(l.SetOrder({other, L"clock", battery}));
+    CHECK(!l.MoveTo(L"nobody", 0) && !l.MoveTo(other, 2));  // where it is
+    CHECK(l.MoveTo(other, 0));
     CHECK(ids(kThemeT) == (Ids{other, L"clock", battery}));
     CHECK(l.Undo() && ids(kThemeT) == (Ids{L"clock", battery, other}));
     CHECK(l.Redo() && ids(kThemeT) == (Ids{other, L"clock", battery}));
     // Removed, an instance leaves the order; back to the order they would have anyway, it is dropped.
     CHECK(l.RemoveInstance(other));
     CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
-    CHECK(l.SetOrder({battery, L"clock"}));
+    CHECK(l.MoveTo(battery, 0));
     // Saved and read back, as the logon screen reads it (ResolveTheme goes through theme::Edited).
     CHECK(l.Save());
     CHECK(s.written.find(L"theme." + kThemeT + L".order = " + battery + L",clock\r\n") != std::wstring::npos);
@@ -1203,18 +1200,12 @@ TEST(AppLibraryKeepsLayersThroughEveryChange) {
     CHECK(l.SetVisible(L"ring", true) && l.SetBlur(2.0f, 0) && l.SetFit(Scaling::Fit) && l.SetBrightness(0.5f, 0));
     CHECK(kept(kThemeL).size() == 7 && kept(kThemeL) == stack(kThemeL));
     CHECK(l.RemoveInstance(second) && stack(kThemeL) == under && kept(kThemeL) == under);
-    // The components in another order, the page naming them alone: the clock goes down next to the ring,
-    // then up past the hills to the moon, the layers where they were.
-    CHECK(l.SetOrder({L"ring", L"clock", added, L"moon"}) && kept(kThemeL) == (Ids{L"ring", L"clock", added, L"hills", L"moon", L"girl"}));
-    CHECK(l.SetOrder({L"ring", added, L"moon", L"clock"}) && kept(kThemeL) == (Ids{L"ring", added, L"hills", L"moon", L"clock", L"girl"}));
-    CHECK(l.Undo() && l.Undo() && kept(kThemeL) == under);
-    // Turned round altogether, each layer stays over the topmost it lay over.
-    CHECK(l.SetOrder({L"clock", L"moon", added, L"ring"}) && kept(kThemeL) == (Ids{L"clock", L"moon", added, L"ring", L"hills", L"girl"}));
-    CHECK(l.Undo() && kept(kThemeL) == under);
     // Another wallpaper shows no layers, but settings.ini keeps where they are, also through edits made
     // meanwhile: they are there again with the theme's own.
     CHECK(l.SetWallpaper(kWallpaperY) && l.Edited(kThemeL).layers.empty() && kept(kThemeL) == under);
     CHECK(stack(kThemeL) == (Ids{L"ring", added, L"moon", L"clock"}));
+    CHECK(l.MoveTo(L"clock", 1) && kept(kThemeL) == (Ids{L"ring", L"clock", added, L"hills", L"moon", L"girl"}));
+    CHECK(l.MoveTo(L"clock", 3) && kept(kThemeL) == (Ids{L"ring", added, L"hills", L"moon", L"clock", L"girl"}));
     CHECK(l.MoveTo(L"clock", 0) && kept(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
     CHECK(l.SetWallpaper(kWallpaperX) && stack(kThemeL) == (Ids{L"clock", L"ring", added, L"hills", L"moon", L"girl"}));
     // Saved and read back.

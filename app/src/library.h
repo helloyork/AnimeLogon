@@ -255,14 +255,9 @@ public:
     bool CameWithPlugin(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
-    // Draws the open theme's instances in the order `ids` gives, the one at the bottom first (settings.h
-    // ThemeOverrides::order). `ids` names each instance once, hidden ones too, and nothing else.
-    // False, and nothing changes, when it does not, or when it is the order they have now. The theme's
-    // layers stay where they are among them: one instance moved goes next to the one it now follows or
-    // precedes.
-    bool SetOrder(const std::vector<std::wstring> &ids);
     // Moves one item of the open theme's stack, a component or a layer by its id, to place `to` of it,
-    // counted from the bottom and held to where the item may go (theme.h MoveRange, Moved). False, and
+    // counted from the bottom and held to where the item may go (theme.h MoveRange, Moved), which
+    // ThemeOverrides::order keeps (settings.h). False, and
     // nothing changes, when there is no such item or it is there already.
     bool MoveTo(const std::wstring &item, size_t to);
     // An item of a theme's stack (theme.h Theme::Stack), and where it may go: the places from `lowest` to

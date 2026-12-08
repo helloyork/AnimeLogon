@@ -63,11 +63,12 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
   const cover = useCover(by);
   const id = 'glass' + useId().replace(/[^\w-]/g, '-');
   const w = g.right - g.left, h = g.bottom - g.top;
-  if (cover === null || w <= 0 || h <= 0) return null;
-  if (!cover) return <div className="glass-piece" style={style} />;
+  if (w <= 0 || h <= 0) return null;
+  if (!cover) return <div className="glass-piece" style={cover === null ? { ...style, visibility: 'hidden' } : style} />;
   const box = new DOMMatrix().translate(g.left + w / 2, g.top + h / 2).rotate(g.rotate ?? 0).translate(-w / 2, -h / 2).scale(w, h).inverse();
   return (
     <>
+      <div className="glass-piece" style={{ ...style, mask: `url(#${id})` }} />
       <svg className="glass-cover">
         <mask id={id} x="0" y="0" width="1" height="1" maskContentUnits="objectBoundingBox" style={{ maskType: 'alpha' }}>
           <g transform={`matrix(${box.a} ${box.b} ${box.c} ${box.d} ${box.e} ${box.f})`}>
@@ -77,7 +78,6 @@ function CoveredPiece({ g, width, height, style, by, back }: { g: Glass; width: 
           </g>
         </mask>
       </svg>
-      <div className="glass-piece" style={{ ...style, mask: `url(#${id})` }} />
     </>
   );
 }

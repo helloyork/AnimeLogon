@@ -12,7 +12,7 @@ Changes merged into the develop branch for the next release.
 ### Added
 
 - The Editor, a window of its own for making themes. **Create themes** in the theme library opens it. Work in it is kept as a project, a folder you can back up or copy, in Documents unless you choose another. A project starts from a picture, a video or nothing, or from a theme of your own with **New project from this theme** in the theme's menu. The Editor lists the layers on the left, shows the lock screen in the middle and the properties of what is selected on the right. It saves as you go. **Build theme** puts the theme in the theme library, and building again replaces it. A project can also be exported as a theme package (.altheme).
-- Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library and theme previews show them. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
+- Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library, the Editor and previews show them, also in front of components that move or are being dragged. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 - **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
 - **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
@@ -31,6 +31,7 @@ Changes merged into the develop branch for the next release.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
+- In the Editor, a spectrum or another component that moves no longer goes back to where it was for a moment after it is dragged.
 
 ## 1.2.1
 

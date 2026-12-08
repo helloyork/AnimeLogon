@@ -14,7 +14,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
-import { Covered } from '../covers';
+import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
@@ -159,6 +159,8 @@ function useEntering(id: string, query: string, wall: boolean) {
   useEffect(() => {
     let alive = true;
     const urls: string[] = [];
+    // What covers them, ready before they come in: what is put up later would miss the start of it.
+    const covers = new Map<string, ReturnType<typeof holdCover>>();
     if (shownFor.current !== id) {
       shownFor.current = id;
       setParts(null);
@@ -178,6 +180,10 @@ function useEntering(id: string, query: string, wall: boolean) {
         const img = new Image();
         img.src = url;
         await img.decode();
+        if (e.cover && alive) {
+          if (!covers.has(e.cover)) covers.set(e.cover, holdCover(e.cover));
+          await covers.get(e.cover)!.ready;
+        }
         return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
@@ -218,6 +224,7 @@ function useEntering(id: string, query: string, wall: boolean) {
     return () => {
       alive = false;
       urls.forEach(u => URL.revokeObjectURL(u));
+      covers.forEach(c => c.letGo());
     };
   }, [id, query, wall]);
   return parts;

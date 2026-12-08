@@ -188,16 +188,25 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
-// is shown again. `cover`: where what covers it is served, when a layer of the theme is over it
+// is shown again. `rev` numbers the theme's picture meanwhile: a newer one is asked after at once, rather
+// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `cover`: where what covers it is served, when a layer of the theme is over it
 // (covers.tsx), which covers its glass too.
-export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, cover }: {
-  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean; cover?: string;
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, cover }: {
+  theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
+  rev?: number; onFrame?: (part: string, rev: number) => void; cover?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ rev, onFrame });
+  const askNow = useRef(() => {});
+  useEffect(() => {
+    const newer = latest.current.rev !== undefined && rev !== undefined && rev !== latest.current.rev;
+    latest.current = { rev, onFrame };
+    if (newer) askNow.current();
+  });
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
   useEffect(() => {
     // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
-    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '';
+    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false;
     // Where the canvas goes and what it shows change together, in the same paint.
     const place = (box: string) => {
       const el = canvas.current;
@@ -216,8 +225,10 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
     const next = async () => {
       if (!active) return;
       if (document.hidden) return later(500);
-      const asked = performance.now();
+      const asked = performance.now(), of = latest.current.rev;
       let wait = 1000;
+      asking = true;
+      again = false;
       try {
         const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         if (!active) return;
@@ -250,11 +261,19 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         if (response.status === 200 || response.status === 204) {
           fails = 0;
           wait = Number.isFinite(said) && response.headers.has('X-Live-Next') ? Math.max(0, said - (performance.now() - asked)) : 250;
+          if (of !== undefined) latest.current.onFrame?.(part, of);
         } else wait = ++fails < 20 ? 250 : 2000;
       } catch {
         wait = ++fails < 20 ? 250 : 2000;
       }
-      later(wait);
+      asking = false;
+      later(again ? 0 : wait);
+    };
+    askNow.current = () => {
+      if (asking) return void (again = true);
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      void next();
     };
     (async () => {
       // The picture given, on the canvas before any frame is put over it: the next may be a part of it.
