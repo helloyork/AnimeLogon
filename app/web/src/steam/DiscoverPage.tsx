@@ -157,7 +157,6 @@ function FilterFields({ filters: f }: { filters: Filters }) {
           {/* Beside the last, R-18: what Steam lets be published at all. */}
           <IconButton size="xs" quiet className="disc-rules" label={t('discover.age.rules')} icon={<QuestionCircle16Regular />} onClick={() => openInSteam('rules')} />
         </div>
-        <span className="t-cap3">{t('discover.age.detail')}</span>
       </div>
       <div className="disc-clear">
         <Button size="sm" disabled={!filtersOn(f)} onClick={() => clearFilters()}>{t('discover.clear')}</Button>
@@ -212,7 +211,7 @@ export function SteamProblem({ status }: { status: SteamStatus }) {
   const known = ['not_running', 'missing_dll', 'no_appid', 'init_failed', 'helper_failed', 'helper_exited', 'not_logged_on', 'not_owned'];
   const key = known.includes(which) ? which : 'init_failed';
   return (
-    <State title={t(`steam.state.${key}` as Key)} detail={t(`steam.state.${key}.detail` as Key)}>
+    <State title={t(`steam.state.${key}` as Key)} detail={key === 'init_failed' || key === 'missing_dll' ? t(`steam.state.${key}.detail`) : undefined}>
       {key === 'not_running' && <Button onClick={() => openInSteam('steam')}>{t('discover.start_steam')}</Button>}
       <Button icon={<ArrowClockwise16Regular />} onClick={askStatus}>{t('discover.retry')}</Button>
     </State>
@@ -367,7 +366,7 @@ function Results() {
   if (!r.items.length && !r.loading) {
     const narrowed = !!s.filters.text.trim() || filtersOn(s.filters) > 0;
     return (
-      <State title={t('discover.empty')} detail={r.hidden ? tn('discover.hidden', r.hidden) : narrowed ? t('discover.empty.detail') : undefined}>
+      <State title={t('discover.empty')} detail={r.hidden ? tn('discover.hidden', r.hidden) : undefined}>
         {narrowed && <Button onClick={() => clearFilters(true)}>{t('discover.clear')}</Button>}
       </State>
     );

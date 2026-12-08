@@ -1,45 +1,41 @@
-// Asked before the discover page shows mature items: the date of birth. Only the answer, old enough
-// or not, is kept, and only while the window is open (steam/state.ts `adult`). Someone who said they
-// are not is not asked again until the app is started anew.
+// Asked before the discover page shows mature items, as Wallpaper Engine asks it: the date of birth. Only
+// that the person is old enough is kept, and only while the window is open (steam/state.ts `adult`).
+// Someone who is not is told so, and the ratings shown stay as they were.
 import { useState } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 import { t } from '../i18n';
 import { closeDialog, type Dialog as DialogState } from '../store';
-import { saidAge, useSteam } from '../steam/state';
+import { saidAdult } from '../steam/state';
 import { isAtLeast } from '../steam/wall';
 import { Button, Select } from '../ui/controls';
 
 const ADULT = 18;
 
 export function AgeDialog({ d }: { d: Extract<DialogState, { kind: 'age' }> }) {
-  const { adult } = useSteam();
+  const [refused, setRefused] = useState(false);
   const [born, setBorn] = useState<Record<Part, string>>({ year: '', month: '', day: '' });
   const close = () => closeDialog(d.id);
   const old = isAtLeast(ADULT, `${born.year}-${born.month}-${born.day}`, new Date());
   const go = () => {
     if (old === null) return;
-    saidAge(old);
-    if (old) close();
+    if (!old) return setRefused(true);
+    saidAdult();
+    close();
   };
-  const refused = adult === false;
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && close()}>
       <DialogSurface className="dialog" style={{ maxWidth: '440px' }}>
         <DialogBody>
           <DialogTitle>{t('age.title')}</DialogTitle>
           <DialogContent>
-            {refused ? <p role="alert">{t('age.refused', { n: ADULT })}</p> : (
-              <div className="dlg-stack">
-                <p>{t('age.body', { n: ADULT })}</p>
-                <div className="dlg-field" role="group" aria-labelledby="age-born">
-                  <span className="dlg-label" id="age-born">{t('age.born')}</span>
-                  <div className="age-parts">
-                    {order().map(part => (
-                      <Select key={part} label={t(`age.${part}`)} value={born[part]} onChange={v => setBorn({ ...born, [part]: v })}
-                        options={[...(born[part] ? [] : [{ value: '', label: t(`age.${part}`) }]), ...choices(part, born)]} />
-                    ))}
-                  </div>
-                  <p className="t-cap">{t('age.detail')}</p>
+            {refused ? <p role="alert">{t('age.refused')}</p> : (
+              <div className="dlg-field" role="group" aria-labelledby="age-born">
+                <span className="dlg-label" id="age-born">{t('age.born')}</span>
+                <div className="age-parts">
+                  {order().map(part => (
+                    <Select key={part} label={t(`age.${part}`)} value={born[part]} onChange={v => setBorn({ ...born, [part]: v })}
+                      options={[...(born[part] ? [] : [{ value: '', label: t(`age.${part}`) }]), ...choices(part, born)]} />
+                  ))}
                 </div>
               </div>
             )}

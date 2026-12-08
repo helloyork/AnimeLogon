@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { listen, send } from '../native';
 import { openDialog, setTab, toast } from '../store';
-import { list, t, tn } from '../i18n';
+import { list, t } from '../i18n';
 import type { Kind, OwnItem, PublishForm } from './publish';
 import { TAGS } from './tags';
 import { withRating } from './wall';
@@ -137,9 +137,8 @@ export interface SteamState {
   status: SteamStatus | null;
   filters: Filters;
   layout: Layout;
-  // Whether the person said they are old enough for mature items, or that they are not; null until
-  // asked. Kept while the window is open and nowhere else.
-  adult: boolean | null;
+  // The person said they are old enough for mature items. Kept while the window is open and nowhere else.
+  adult: boolean;
   authors: Record<string, string>;  // names Steam said after the items they belong to, by owner
   results: Results;
   chosen: string | null;            // the item open beside the results
@@ -174,7 +173,7 @@ let state: SteamState = {
   status: null,
   filters: DEFAULT_FILTERS,
   layout: savedLayout(),
-  adult: null,
+  adult: false,
   authors: {},
   results: { seq: 0, items: [], total: 0, hidden: 0, next: null, loading: false, error: null },
   chosen: null,
@@ -286,9 +285,9 @@ export function setRating(rating: string, on: boolean) {
   if (rating === 'Mature' && on && !state.adult) openDialog({ kind: 'age' });
   else setFilters({ ratings: withRating(TAGS.rating, state.filters.ratings, rating, on) });
 }
-export function saidAge(adult: boolean) {
-  set({ adult });
-  if (adult) setRating('Mature', true);
+export function saidAdult() {
+  set({ adult: true });
+  setRating('Mature', true);
 }
 
 export function setLayout(layout: Layout) {
@@ -329,7 +328,7 @@ export const install = (ids: string[]) => {
   set({ picked: state.picked.filter(id => !ids.includes(id)) });
   send('steamInstall', { items: ids });
 };
-// Installs items of one kind, asking first: what they are, and what becomes of the versions they replace.
+// Installs items of one kind, asking first.
 export function installFlow(chosen: ShelfItem[]) {
   if (!chosen.length) return;
   const component = chosen[0].kind === 'component';
@@ -338,10 +337,7 @@ export function installFlow(chosen: ShelfItem[]) {
     kind: 'confirm',
     title: chosen.length === 1 ? t(updates ? 'dialog.steam_install.title_update' : 'dialog.steam_install.title', { name: chosen[0].title || chosen[0].id })
       : t(component ? 'dialog.steam_install.title_components' : 'dialog.steam_install.title_n', { n: chosen.length }),
-    body: [
-      ...(chosen.length > 1 || !updates ? [list(chosen.map(i => i.title || i.id))] : []),
-      ...(updates ? [component ? t('dialog.steam_install.updates_component', { names: list(chosen.filter(i => i.state === 'update').map(i => i.title || i.id)) }) : tn('dialog.steam_install.updates', updates)] : []),
-    ],
+    body: chosen.length > 1 ? [list(chosen.map(i => i.title || i.id))] : [],
     action: t(updates === chosen.length ? 'dialog.steam_install.update' : 'dialog.steam_install.action'),
     elevated: true,
     run: () => install(chosen.map(i => i.id)),
@@ -370,7 +366,7 @@ export function unsubscribeFlow(chosen: ShelfItem[]) {
   openDialog({
     kind: 'confirm',
     title: chosen.length === 1 ? t('dialog.unsubscribe.title', { name: chosen[0].title || chosen[0].id }) : t('dialog.unsubscribe.title_n', { n: chosen.length }),
-    body: [...(chosen.length > 1 ? [list(chosen.map(i => i.title || i.id))] : []), t(chosen[0].kind === 'component' ? 'dialog.unsubscribe.components' : 'dialog.unsubscribe.themes')],
+    body: [...(chosen.length > 1 ? [list(chosen.map(i => i.title || i.id))] : []), t('dialog.unsubscribe.body')],
     action: t('discover.unsubscribe'),
     run: () => {
       set({ leaving: null });
