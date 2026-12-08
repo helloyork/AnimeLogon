@@ -1,0 +1,179 @@
+// Draws a theme as the logon screen draws it, with its own code (overlay/src presenter, plan and component
+// layer), into a PNG instead of a window, from the stores of a settings app's sandbox (paths.h): nothing is
+// locked, installed or shown. Not installed.
+//
+//   lock_picture <sandbox dir> <out.png> [options]
+//     --theme <id>         the theme, in place of the one the sandbox's settings.ini names
+//     --display <w>x<h>    a display, the first the primary one; more than one stand side by side, each
+//                          drawn in its place (monitor_mode in settings.ini says how); 1920x1080 without any
+//     --app <png>          the same theme as the settings app draws it (app/src/pictures.h), and how far
+//                          the two differ; also how far its picture of the components alone, laid over its
+//                          picture of the wallpaper, differs from its whole picture
+//     --diff <png>         with --app: how far each pixel differs, 32 times as bright
+//     --without-layers     leaves the theme's layers out, for comparing
+//     --time <frames>      how long the graphics card takes for a frame of the first display, with the
+//                          theme's layers and without them
+//
+// The clock says the time now; what plays and the other data are the samples previews show, and spectra
+// have settled at the sample sound's levels. A video is drawn at its first frame, a scene and a web
+// wallpaper as their stills. The sandbox's data directory is <sandbox dir>\ProgramData\AnimeLogon, which
+// theme_fixture and import_cli commit write.
+//
+// Exit codes: 0 done, 1 failed (the reason is printed), 2 usage.
+#include <windows.h>
+#include <mfapi.h>
+
+#include <fcntl.h>
+#include <io.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "animelogon/monitors.h"
+#include "animelogon/paths.h"
+#include "animelogon/resolve.h"
+#include "animelogon/settings.h"
+#include "animelogon/skinpreview.h"
+
+#include "library.h"
+#include "offscreen.h"
+#include "pictures.h"
+#include "plan.h"
+#include "wall.h"
+
+using namespace animelogon;
+
+namespace {
+
+int Usage() {
+    std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>]... [--app <png>]\n"
+                          L"                    [--diff <png>] [--without-layers] [--time <frames>]\n");
+    return 2;
+}
+
+int Failed(const std::wstring &what) {
+    std::fwprintf(stderr, L"lock_picture: %s\n", what.c_str());
+    return 1;
+}
+
+// Says how far two pictures differ, and draws it.
+void Compare(const wchar_t *what, const Picture &a, const Picture &b, Picture *diff) {
+    int worst = 0;
+    size_t over2 = 0, differ = 0;
+    if (diff) *diff = a;
+    for (size_t i = 0; i < a.bgra.size() && i < b.bgra.size(); i += 4) {
+        int most = 0;
+        for (size_t c = 0; c < 3; ++c) {
+            const int d = std::abs((int)a.bgra[i + c] - (int)b.bgra[i + c]);
+            most = std::max(most, d);
+            if (diff) diff->bgra[i + c] = (uint8_t)std::min(255, d * 32);
+        }
+        worst = std::max(worst, most);
+        differ += most > 0;
+        over2 += most > 2;
+    }
+    std::wprintf(L"%s: at most %d/255 apart; %zu of %zu pixels differ, %zu by more than 2\n", what, worst, differ, a.bgra.size() / 4, over2);
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    _setmode(_fileno(stdout), _O_U8TEXT);
+    _setmode(_fileno(stderr), _O_U8TEXT);
+    if (argc < 3) return Usage();
+    std::wstring theme, appOut, diffOut;
+    std::vector<SIZE> sizes;
+    bool layers = true;
+    int frames = 0;
+    for (int i = 3; i < argc; ++i) {
+        const std::wstring a = argv[i];
+        const bool more = i + 1 < argc;
+        SIZE s{};
+        if (a == L"--without-layers") layers = false;
+        else if (a == L"--theme" && more) theme = argv[++i];
+        else if (a == L"--app" && more) appOut = argv[++i];
+        else if (a == L"--diff" && more) diffOut = argv[++i];
+        else if (a == L"--time" && more) frames = _wtoi(argv[++i]);
+        else if (a == L"--display" && more && swscanf_s(argv[++i], L"%ldx%ld", &s.cx, &s.cy) == 2 && s.cx > 0 && s.cy > 0 && s.cx <= 16384 && s.cy <= 16384)
+            sizes.push_back(s);
+        else return Usage();
+    }
+    if (sizes.empty()) sizes.push_back({1920, 1080});
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    wchar_t full[MAX_PATH + 1] = L"";
+    GetFullPathNameW(argv[1], ARRAYSIZE(full), full, nullptr);
+    paths::UseSandbox(full);
+
+    app::Library library(app::DiskStores());
+    Settings settings = library.settings();
+    if (!theme.empty()) settings.theme = theme;
+    std::vector<MonitorInfo> monitors;
+    LONG left = 0;
+    for (const SIZE &s : sizes) {
+        MonitorInfo m;
+        m.key = L"000000000000000" + std::to_wstring(monitors.size() + 1);
+        m.rect = {left, 0, left + s.cx, s.cy};
+        m.primary = monitors.empty();
+        left += s.cx;
+        monitors.push_back(m);
+    }
+    plan::Plan plan = plan::Build(settings, monitors, DiskStore());
+    for (const std::wstring &p : plan.problems) std::wprintf(L"%s\n", p.c_str());
+    plan::Plan bare = plan;
+    for (plan::Display &d : bare.displays) d.wallpaper.layers.clear();
+    if (!layers) plan = bare;
+    for (const plan::Display &d : plan.displays) std::wprintf(L"%s\n", plan::Describe(d).c_str());
+
+    const RECT wall = VirtualBounds(monitors);
+    Picture shown;
+    shown.width = (UINT)(wall.right - wall.left);
+    shown.height = (UINT)(wall.bottom - wall.top);
+    shown.bgra.assign((size_t)shown.width * shown.height * 4, 0);
+    std::wstring why;
+    {
+        offscreen::Screen screen;
+        if (!screen.Open(plan, settings, app::UserFormat(), &why)) return Failed(why);
+        for (size_t i = 0; i < plan.displays.size(); ++i) {
+            const RECT &r = plan.displays[i].rect;
+            Picture one;
+            if (!screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &one)) return Failed(L"a display could not be drawn");
+            for (UINT y = 0; y < one.height; ++y)
+                memcpy(&shown.bgra[(((size_t)r.top + y) * shown.width + r.left) * 4], &one.bgra[(size_t)y * one.width * 4], (size_t)one.width * 4);
+        }
+        if (frames > 0) {
+            offscreen::Screen without;
+            if (!without.Open(bare, settings, app::UserFormat(), &why)) return Failed(why);
+            const UINT w = (UINT)sizes[0].cx, h = (UINT)sizes[0].cy;
+            const double a = screen.Time(0, w, h, frames), b = without.Time(0, w, h, frames);
+            std::wprintf(L"a frame at %ux%u on the graphics card, the median of %d: %.3f ms with %zu layer(s), %.3f ms without\n", w, h, frames, a,
+                         plan.displays[0].wallpaper.layers.size(), b);
+        }
+    }
+    if (!SavePicture(argv[2], shown)) return Failed(std::wstring(argv[2]) + L" cannot be written");
+
+    if (!appOut.empty()) {
+        app::Pictures pictures(library);
+        theme::Theme t = library.Edited(settings.theme);
+        if (!layers) t.layers.clear();
+        const std::vector<app::Screen> screens = app::Wall(settings, monitors, shown.width, shown.height);
+        const std::vector<app::Screen> *on = screens.empty() ? nullptr : &screens;
+        Picture whole, under, over, diff;
+        if (!pictures.Theme(t, shown.width, shown.height, app::Draw::Everything, &whole, nullptr, on, L"", nullptr, settings.theme) ||
+            !pictures.Theme(t, shown.width, shown.height, app::Draw::WallpaperOnly, &under, nullptr, on, L"", nullptr, settings.theme) ||
+            !pictures.Theme(t, shown.width, shown.height, app::Draw::ComponentsOnly, &over, nullptr, on, L"", nullptr, settings.theme))
+            return Failed(L"the settings app's pictures could not be drawn");
+        if (!SavePicture(appOut, whole)) return Failed(appOut + L" cannot be written");
+        Compare(L"the logon screen and the settings app's picture", shown, whole, &diff);
+        if (!diffOut.empty() && !SavePicture(diffOut, diff)) return Failed(diffOut + L" cannot be written");
+        for (size_t i = 0; i < over.bgra.size(); i += 4)
+            for (size_t c = 0; c < 3; ++c)
+                under.bgra[i + c] = (uint8_t)std::min(255, over.bgra[i + c] + (under.bgra[i + c] * (255 - over.bgra[i + 3]) + 127) / 255);
+        Compare(L"its components laid over its wallpaper and its whole picture", under, whole, nullptr);
+    }
+    return 0;
+}

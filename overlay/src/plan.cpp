@@ -20,6 +20,9 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
     if (!theme.wallpaper) return w;
     const animelogon::WallpaperInfo &info = *theme.wallpaper;
     w.id = info.id;
+    w.width = info.width;
+    w.height = info.height;
+    for (const animelogon::ResolvedLayer &l : theme.layers) w.layers.push_back({l.shape, l.over});
     if (info.builtIn) {
         w.source = Source::Gradient;
     } else if (info.kind == animelogon::WallpaperKind::Scene && info.sceneLegacy) {
@@ -195,10 +198,12 @@ std::wstring Describe(const Display &d) {
     if (d.wallpaper.blur > 0.0f) brightness += animelogon::Format(L", blurred by %g%%", d.wallpaper.blur);
     if (d.wallpaper.crossfade > 0.0f)
         brightness += animelogon::Format(L", looping with a %g s crossfade", d.wallpaper.crossfade);
-    return animelogon::Format(L"display %s%s %ldx%ld: theme %s, %s, %s%s, %zu component(s)%s", d.monitorKey.c_str(),
+    const std::wstring layers =
+        d.wallpaper.layers.empty() ? std::wstring() : animelogon::Format(L", %zu layer(s) over them", d.wallpaper.layers.size());
+    return animelogon::Format(L"display %s%s %ldx%ld: theme %s, %s, %s%s, %zu component(s)%s%s", d.monitorKey.c_str(),
                               d.primary ? L" (primary)" : L"", d.rect.right - d.rect.left, d.rect.bottom - d.rect.top,
                               d.themeId.c_str(), wallpaper.c_str(),
-                              animelogon::ToString(d.wallpaper.fit), brightness.c_str(), d.components.size(),
+                              animelogon::ToString(d.wallpaper.fit), brightness.c_str(), d.components.size(), layers.c_str(),
                               d.components.empty() ? L"" : d.showComponents ? L", drawn here" : L", not drawn here");
 }
 

@@ -26,6 +26,7 @@
 #include "animelogon/files.h"
 #include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
+#include "animelogon/layers.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -385,6 +386,7 @@ public:
         } else if (!Still(error)) {
             return false;
         }
+        Layers();
 
         // The components, as the logon screen resolves and draws them (overlay/src/plan.cpp).
         if (!theme_.components.empty() && !Device()) return *error = Error("preview.error.draw"), false;
@@ -480,23 +482,27 @@ public:
         const SYSTEMTIME local = Clock(t);
         const uint64_t utc = utc0_ + (uint64_t)std::llround(t * kTicks);
         bool ok = true;
-        for (auto &v : views_) {
-            v->SetEntrance(entering ? (float)t : -1.0f);
-            if (audio && v->Listens()) v->SetAudio(*audio);
-            v->Tick(local, utc);
-            ok = v->Draw(bitmap_.Get(), width_, height_, 0) && ok;
+        Picture wallpaper;  // as it is under the components, for the layers
+        if (steps_.size() > 1) wallpaper = *out;
+        for (const layers::Step &step : steps_) {
+            for (size_t i = step.first; i < step.last; ++i) {
+                SkinView &v = *views_[i];
+                v.SetEntrance(entering ? (float)t : -1.0f);
+                if (audio && v.Listens()) v.SetAudio(*audio);
+                v.Tick(local, utc);
+                ok = v.Draw(bitmap_.Get(), width_, height_, 0) && ok;
+            }
+            if (step.layer == layers::kNone) break;
+            // The layer over what is drawn so far, which the next components are drawn on.
+            if (!ok || !ReadBack(out)) return false;
+            const std::vector<uint8_t> &shape = shapes_[(size_t)step.layer];
+            Rows(height_, 1, [&](UINT y0, UINT y1) {
+                const size_t at = (size_t)y0 * width_;
+                layers::Cover(&out->bgra[at * 4], &wallpaper.bgra[at * 4], &shape[at], (size_t)(y1 - y0) * width_);
+            });
+            context_->UpdateSubresource(target_.Get(), 0, nullptr, out->bgra.data(), width_ * 4, 0);
         }
-        if (!ok) return false;
-        context_->CopyResource(staging_.Get(), target_.Get());
-        D3D11_MAPPED_SUBRESOURCE map{};
-        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
-        for (UINT y = 0; y < height_; ++y) {
-            uint8_t *row = &out->bgra[(size_t)y * width_ * 4];
-            memcpy(row, (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)width_ * 4);
-            for (UINT x = 0; x < width_; ++x) row[x * 4 + 3] = 255;  // the target ignores alpha
-        }
-        context_->Unmap(staging_.Get(), 0);
-        return true;
+        return ok && ReadBack(out);
     }
 
     const ResolvedTheme &theme() const { return theme_; }
@@ -516,6 +522,40 @@ private:
         return st;
     }
 
+    // What has been drawn, into `out`.
+    bool ReadBack(Picture *out) {
+        context_->CopyResource(staging_.Get(), target_.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return false;
+        for (UINT y = 0; y < height_; ++y) {
+            uint8_t *row = &out->bgra[(size_t)y * width_ * 4];
+            memcpy(row, (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)width_ * 4);
+            for (UINT x = 0; x < width_; ++x) row[x * 4 + 3] = 255;  // the target ignores alpha
+        }
+        context_->Unmap(staging_.Get(), 0);
+        return true;
+    }
+
+    // The shapes of the theme's layers, placed as the wallpaper is, and the steps the stack is drawn in.
+    void Layers() {
+        // The picture as it is before it is placed: a frame of the video cut down by factor_, or the image.
+        const UINT w = video_ ? (UINT)(main_.width() / factor_) : imageW_, h = video_ ? (UINT)(main_.height() / factor_) : imageH_;
+        std::vector<size_t> over;
+        std::vector<bool> there;
+        for (const ResolvedLayer &l : theme_.layers) {
+            files::Shape shape;
+            std::wstring why;
+            std::vector<uint8_t> placed;
+            if (files::ReadShape(l.shape, &shape, &why))
+                placed = PlaceShape(shape, w, h, theme_.fit, theme_.focus, width_, height_, theme_.blur);
+            else ALOG(L"preview: layer %s: %s -- drawn without it", l.id.c_str(), why.c_str());
+            over.push_back(l.over);
+            there.push_back(!placed.empty());
+            shapes_.push_back(std::move(placed));
+        }
+        steps_ = layers::Steps(theme_.components.size(), over, there);
+    }
+
     // A wallpaper that does not move, placed and looked as the theme says once.
     bool Still(std::wstring *error) {
         if (!theme_.wallpaper) {
@@ -533,6 +573,8 @@ private:
                 ALOG(L"preview: the image %s cannot be read", theme_.wallpaper->imagePath.c_str());
                 return *error = Error("export.error.picture"), false;
             }
+            imageW_ = image.width;
+            imageH_ = image.height;
         }
         Look(&still_);
         return true;
@@ -615,6 +657,9 @@ private:
     double loop_ = 0.0, crossfade_ = 0.0;
     int factor_ = 1;
     Picture still_, shown_, ending_, blended_;
+    UINT imageW_ = 0, imageH_ = 0;              // still_'s picture before it was placed
+    std::vector<std::vector<uint8_t>> shapes_;  // the theme's layers', placed (PlaceShape)
+    std::vector<layers::Step> steps_;           // of views_
     unsigned shownSerial_ = 0, endingSerial_ = 0;
 
     ComPtr<ID3D11Device> device_;

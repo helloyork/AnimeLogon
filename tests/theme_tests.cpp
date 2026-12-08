@@ -204,7 +204,7 @@ TEST(ThemeNewerFormat) {
     theme::Theme t;
     std::wstring error;
     bool newer = false;
-    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"3\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
+    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"4\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(newer);
     CHECK(!theme::Parse(Theme(kWallpaper, "format=\"x\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(!newer);
@@ -503,15 +503,15 @@ TEST(ThemeEditedDrawsInstancesInTheOrderGiven) {
     CHECK(theme::Parse(theme::Normalize(theme::Edited(t, o)), theme::Form::Installed, &back, nullptr));
     CHECK(ids(back) == L"b,clock,c,added");
 
-    // In settings.ini: instance ids, each once, at most 64.
+    // In settings.ini: ids, each once, at most as many as a theme's 64 components and 8 layers.
     const std::wstring id = L"0123456789abcdef", key = L"theme." + id + L".order = ";
     std::vector<std::wstring> problems;
     Settings s = ParseSettings(L"theme = default\r\n" + key + L"c,added,clock\r\n", &problems);
     CHECK(problems.empty() && s.OverridesFor(id).order == (std::vector<std::wstring>{L"c", L"added", L"clock"}));
     CHECK(SerializeSettings(s).find(key + L"c,added,clock\r\n") != std::wstring::npos);
-    std::wstring sixtyFive;
-    for (int n = 0; n < 65; ++n) sixtyFive += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
-    for (const std::wstring bad : {L"", L"c,,clock", L"c,clock,c", L"c,Clock", L"c,", sixtyFive.c_str()}) {
+    std::wstring tooMany;
+    for (int n = 0; n < 73; ++n) tooMany += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
+    for (const std::wstring bad : {L"", L"c,,clock", L"c,clock,c", L"c,Clock", L"c,", tooMany.c_str()}) {
         problems.clear();
         s = ParseSettings(L"theme = default\r\n" + key + bad + L"\r\n", &problems);
         CHECK(!s.OverridesFor(id).order && problems.size() == 1);

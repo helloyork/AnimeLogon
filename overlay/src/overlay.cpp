@@ -1248,6 +1248,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                  t.wallpaper.source == plan::Source::Plugin || t.wallpaper.source == plan::Source::Web) &&
                 images.insert(t.wallpaper.path).second)
                 presenter.RequestImage(t.wallpaper.path, t.wallpaper.path, t.wallpaper.coverGain, t.wallpaper.coverOffset);
+        for (const Presenter::Target &t : targets)
+            for (const plan::Layer &l : t.wallpaper.layers)
+                if (images.insert(l.shape).second) presenter.RequestShape(l.shape);
         presenter.KeepImages(images);
     };
     requestImages();
@@ -1357,6 +1360,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 break;
             }
             if (p.kind != drawn[i]) *changed = true;
+            // The components come in once the layers over them are there.
+            for (const plan::Layer &l : targets[i].wallpaper.layers)
+                if (presenter.ImageStatus(l.shape) == Presenter::ImageState::Reading) *ready = false;
         }
         return pictures;
     };
@@ -1526,7 +1532,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             layer.SetSession(at.signedIn, at.user);
         }
         if (layerReady < 0) return;
-        std::vector<std::vector<size_t>> perTarget(targets.size());
+        // For each display the instances it shows, and which of its components each of them is.
+        std::vector<std::vector<size_t>> perTarget(targets.size()), places(targets.size());
         for (size_t i = 0; i < shown.size(); ++i) {
             for (const plan::Component &c : shown[i]->components) {
                 auto it = byKey.find(c.key);
@@ -1539,7 +1546,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                     }
                     it = byKey.emplace(c.key, index).first;
                 }
-                if (it->second != kNone) perTarget[i].push_back(it->second);
+                if (it->second != kNone) {
+                    perTarget[i].push_back(it->second);
+                    places[i].push_back((size_t)(&c - shown[i]->components.data()));
+                }
                 if (it->second != kNone && c.format2 && c.format2->reads().system && !system) {
                     system = std::make_unique<SystemControl>();
                     system->Start();
@@ -1576,7 +1586,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             fronts.Secrets(component, filled);
         }
         withComponents = layer.size() > 0;
-        if (withComponents) presenter.SetComponents(&layer, perTarget);
+        if (withComponents) presenter.SetComponents(&layer, perTarget, places);
         drawnInstances.clear();
         for (const std::vector<size_t> &shownThere : perTarget)
             for (size_t index : shownThere)

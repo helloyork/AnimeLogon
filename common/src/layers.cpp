@@ -1,0 +1,86 @@
+#include "animelogon/layers.h"
+
+#include <algorithm>
+
+namespace animelogon::layers {
+
+std::vector<Step> Steps(size_t components, const std::vector<size_t> &over, const std::vector<bool> &there) {
+    std::vector<Step> steps;
+    size_t drawn = 0;
+    for (size_t l = 0; l < over.size() && l < there.size(); ++l) {
+        const size_t under = std::clamp(over[l], drawn, components);
+        if (!there[l] || !under) continue;
+        steps.push_back({drawn, under, (int)l});
+        drawn = under;
+    }
+    steps.push_back({drawn, components, kNone});
+    return steps;
+}
+
+std::vector<uint8_t> Place(const files::Shape &shape, double left, double top, double pictureW, double pictureH, int width, int height) {
+    std::vector<uint8_t> out((size_t)std::max(0, width) * std::max(0, height), 0);
+    if (shape.width < 1 || shape.height < 1 || shape.pixels.size() != (size_t)shape.width * shape.height || !(pictureW > 0) ||
+        !(pictureH > 0) || out.empty())
+        return out;
+    // Along one axis: the shape's two pixels a display pixel lies between and how far it is from the
+    // first; `inside` is false where the picture does not reach.
+    struct Sample {
+        int a = 0, b = 0;
+        float t = 0.0f;
+        bool inside = false;
+    };
+    auto along = [](double start, double length, int pixels, int texels) {
+        std::vector<Sample> samples((size_t)pixels);
+        for (int i = 0; i < pixels; ++i) {
+            const double uv = (i + 0.5 - start) / length;
+            if (uv < 0 || uv > 1) continue;
+            const float at = (float)std::clamp(uv * texels - 0.5, 0.0, (double)(texels - 1));
+            Sample &s = samples[(size_t)i];
+            s.a = (int)at;
+            s.b = std::min(s.a + 1, texels - 1);
+            s.t = at - (float)s.a;
+            s.inside = true;
+        }
+        return samples;
+    };
+    const std::vector<Sample> columns = along(left, pictureW, width, shape.width), rows = along(top, pictureH, height, shape.height);
+    for (int y = 0; y < height; ++y) {
+        const Sample &r = rows[(size_t)y];
+        if (!r.inside) continue;
+        const uint8_t *upper = &shape.pixels[(size_t)r.a * shape.width], *lower = &shape.pixels[(size_t)r.b * shape.width];
+        uint8_t *to = &out[(size_t)y * width];
+        for (int x = 0; x < width; ++x) {
+            const Sample &c = columns[(size_t)x];
+            if (!c.inside) continue;
+            const float p = upper[c.a] + (upper[c.b] - upper[c.a]) * c.t;
+            const float q = lower[c.a] + (lower[c.b] - lower[c.a]) * c.t;
+            to[x] = (uint8_t)(p + (q - p) * r.t + 0.5f);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// `v` / 255, rounded, for v up to 255 * 255.
+uint8_t Over255(unsigned v) { return (uint8_t)((v + 127) / 255); }
+
+}  // namespace
+
+void Cover(uint8_t *drawn, const uint8_t *wallpaper, const uint8_t *shape, size_t pixels) {
+    for (size_t i = 0; i < pixels; ++i, drawn += 4, wallpaper += 4) {
+        const unsigned s = shape[i];
+        if (!s) continue;
+        for (int c = 0; c < 3; ++c) drawn[c] = Over255(wallpaper[c] * s + drawn[c] * (255 - s));
+    }
+}
+
+void CutOut(uint8_t *premultiplied, const uint8_t *shape, size_t pixels) {
+    for (size_t i = 0; i < pixels; ++i, premultiplied += 4) {
+        const unsigned s = shape[i];
+        if (!s) continue;
+        for (int c = 0; c < 4; ++c) premultiplied[c] = Over255(premultiplied[c] * (255 - s));
+    }
+}
+
+}  // namespace animelogon::layers

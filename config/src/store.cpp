@@ -53,6 +53,7 @@ constexpr const wchar_t *kComponentsDirName = L"components";
 constexpr const wchar_t *kMusicDirName = L"music";
 constexpr const wchar_t *kFontsDirName = L"fonts";
 constexpr const wchar_t *kPicturesDirName = L"pictures";
+constexpr const wchar_t *kLayersDirName = L"layers";
 constexpr const wchar_t *kGreetingDirName = L"greeting";
 
 class Disk_ : public Target {
@@ -849,6 +850,66 @@ void RemovePicture(const Target &t, const std::wstring &id) {
     t.RemoveTree(In(t, files::InfoPath(id)));
 }
 
+// A staged shape of a layer (files.h): shape.bin, as files::IsShapeFile takes it, and file.ini, of
+// which only the name is taken. Its id is the SHA-256 of shape.bin and its size the one in its header,
+// both worked out here.
+struct StagedShape {
+    std::vector<uint8_t> bytes;
+    files::File info;
+};
+
+bool ReadStagedShape(const std::wstring &dir, StagedShape *s, std::wstring *why) {
+    if (!HoldsExactly(dir, {L"shape.bin", L"file.ini"}, {}, why)) return false;
+    Handle shape = OpenSource(dir + L"\\shape.bin", why);
+    if (!shape) return false;
+    if (SizeOf(shape.get()) > files::kMaxShapeFileBytes || !secure::ReadHandleBytes(shape.get(), &s->bytes, (size_t)files::kMaxShapeFileBytes))
+        return Fail(why, L"shape.bin is larger than the library keeps, or cannot be read");
+    std::wstring reason;
+    int width = 0, height = 0;
+    if (!files::IsShapeFile(s->bytes.data(), s->bytes.size(), &width, &height, &reason)) return Fail(why, L"shape.bin: " + reason);
+    Handle infoFile = OpenSource(dir + L"\\file.ini", why);
+    if (!infoFile) return false;
+    std::vector<uint8_t> info;
+    if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
+        return Fail(why, L"file.ini: " + reason);
+    if (s->info.kind != files::Kind::Shape) return Fail(why, L"file.ini does not describe a shape");
+    s->info.id = Sha256Of(s->bytes.data(), s->bytes.size());
+    if (!files::IsFileId(s->info.id)) return Fail(why, L"shape.bin could not be hashed");
+    s->info.width = width;
+    s->info.height = height;
+    return true;
+}
+
+void RemoveShape(const Target &t, const std::wstring &id) {
+    t.RemoveTree(In(t, files::ShapePath(id)));
+    t.RemoveTree(In(t, files::InfoPath(id)));
+}
+
+// Keeps a staged shape in files\ unless the library has it already; `wrote` says whether it was written
+// here, so that a command that fails later can take it out again.
+bool KeepShape(const Target &t, const StagedShape &s, bool *wrote, std::wstring *why) {
+    *wrote = false;
+    const std::wstring &id = s.info.id;
+    if (HasFile(t, id, files::ShapePath(id))) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+        return true;
+    }
+    DWORD e = t.MakeDirectory(In(t, files::Dir()));
+    RemoveShape(t, id);
+    // The shape first, then what is shown of it: until both are there nothing names it.
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, files::ShapePath(id)), s.bytes.data(), s.bytes.size());
+    const std::string text = files::Serialize(s.info);
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, files::InfoPath(id)), text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        RemoveShape(t, id);
+        return Fail(why, Format(L"writing %s failed (%lu)", id.c_str(), e));
+    }
+    ALOG(L"file: %s (a shape, %dx%d) is in the library as %s", s.info.name.c_str(), s.info.width, s.info.height, id.c_str());
+    *wrote = true;
+    return true;
+}
+
 void RemoveFont(const Target &t, const files::File &info) {
     t.RemoveTree(In(t, files::FontPath(info.id, info.format)));
     t.RemoveTree(In(t, files::InfoPath(info.id)));
@@ -975,6 +1036,8 @@ bool RefsInstalled(const Target &t, const theme::Theme &th, std::wstring *why) {
         if (!HasFile(t, file)) return Fail(why, L"music " + file + L" is not in the library");
     for (const theme::GreetingSound &s : th.greeting.sounds)
         if (!HasFile(t, s.ref)) return Fail(why, L"greeting sound " + s.ref + L" is not in the library");
+    for (const theme::Layer &l : th.layers)
+        if (!HasFile(t, l.shape, files::ShapePath(l.shape))) return Fail(why, L"layer " + l.id + L"'s shape " + l.shape + L" is not in the library");
     return true;
 }
 
@@ -1166,6 +1229,7 @@ bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named) {
         }
         for (const std::wstring &file : MusicFiles(th.music)) named->insert(file);
         for (const theme::GreetingSound &s : th.greeting.sounds) named->insert(s.ref);
+        for (const theme::Layer &l : th.layers) named->insert(l.shape);
         for (const theme::Instance &i : th.components) FilesNamedBy(i.sets, named);
     }
     return true;
@@ -1251,10 +1315,20 @@ int RemoveFile(const Target &t, const std::wstring &id) {
 }
 
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
-    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font" && kind != L"image" && kind != L"video" && kind != L"picture"))
+    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font" && kind != L"image" && kind != L"video" && kind != L"picture" &&
+                               kind != L"shape"))
         return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    if (kind == L"shape") {
+        StagedShape m;
+        bool wrote = false;
+        if (!ReadStagedShape(dir, &m, &why)) return Refused(L"file: refused", why);
+        if (!KeepShape(t, m, &wrote, &why)) return Refused(L"file", why);
+        RemoveUnnamedFiles(t, m.info.id);
+        if (idOut) *idOut = m.info.id;
+        return commit::kOk;
+    }
     if (kind == L"picture") {
         StagedPicture p;
         bool wrote = false;
@@ -1713,7 +1787,14 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     std::vector<std::wstring> greetingDirs;
     for (size_t n = 1; n <= th.greeting.sounds.size(); ++n) greetingDirs.push_back(std::to_wstring(n));
     const bool hasGreeting = !greetingDirs.empty();
+    // The layers' shapes, each staged as for --commit-file in layers\<name>\ for the layers/<name>.png
+    // theme.xml names.
+    const std::wstring layersDir = dir + L"\\" + kLayersDirName;
+    std::vector<std::wstring> layerDirs;
+    for (const std::wstring &file : theme::PackageFiles(th))
+        if (theme::IsPackageShapeRef(file)) layerDirs.push_back(file.substr(file.find(L'/') + 1, file.rfind(L'.') - file.find(L'/') - 1));
     std::vector<std::wstring> dirs;
+    if (!layerDirs.empty()) dirs.push_back(kLayersDirName);
     if (hasWallpaper) dirs.push_back(kWallpaperDirName);
     if (hasComponents) dirs.push_back(kComponentsDirName);
     if (hasMusic) dirs.push_back(kMusicDirName);
@@ -1724,6 +1805,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)) ||
         (hasFonts && !HoldsExactly(fontsDir, {}, fontIds, &why)) || (hasPictures && !HoldsExactly(picturesDir, {}, pictureIds, &why)) ||
         (hasGreeting && !HoldsExactly(greetingDir, {}, greetingDirs, &why)) ||
+        (!layerDirs.empty() && !HoldsExactly(layersDir, {}, layerDirs, &why)) ||
         (hasMusic && !oneMusicFile && !HoldsExactly(dir + L"\\" + kMusicDirName, {}, musicDirs, &why)))
         return Refused(L"package: refused", why);
     // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
@@ -1741,6 +1823,13 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (!ReadStagedSound(greetingDir + L"\\" + greetingDirs[n], &greeting[n], &why))
             return Refused(L"package: refused", L"greeting sound " + greetingDirs[n] + L": " + why);
         greetingIds[th.greeting.sounds[n].ref] = greeting[n].info.id;
+    }
+    std::vector<StagedShape> shapes(layerDirs.size());
+    std::map<std::wstring, std::wstring> shapeIds;  // package file -> library file
+    for (size_t n = 0; n < shapes.size(); ++n) {
+        if (!ReadStagedShape(layersDir + L"\\" + layerDirs[n], &shapes[n], &why))
+            return Refused(L"package: refused", L"layers\\" + layerDirs[n] + L": " + why);
+        shapeIds[L"layers/" + layerDirs[n] + L".png"] = shapes[n].info.id;
     }
     // The fonts likewise, each one a value of the theme's components names and its bytes what its
     // folder's name says.
@@ -1835,19 +1924,20 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     for (const StagedSound &s : music)
         if (std::find(r.musicIds.begin(), r.musicIds.end(), s.info.id) == r.musicIds.end()) r.musicIds.push_back(s.info.id);
     if (!r.musicIds.empty()) r.musicId = r.musicIds.front();
-    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why, musicIds, greetingIds)) return Refused(L"package: refused", why);
+    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why, musicIds, greetingIds, shapeIds)) return Refused(L"package: refused", why);
     r.themeId = FreshId(In(t, ThemesDir()), &taken);
 
     // Components, the wallpaper, the music and the greeting's sounds, then the theme that names them;
     // all or nothing.
     std::vector<std::wstring> written;
     std::vector<const files::File *> fontsWritten;
-    std::vector<std::wstring> picturesWritten, soundsWritten;  // the music's files among the sounds
+    std::vector<std::wstring> picturesWritten, shapesWritten, soundsWritten;  // the music's files among the sounds
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
         for (const std::wstring &id : soundsWritten) RemoveSound(t, id);
         for (const files::File *f : fontsWritten) RemoveFont(t, *f);
         for (const std::wstring &id : picturesWritten) RemovePicture(t, id);
+        for (const std::wstring &id : shapesWritten) RemoveShape(t, id);
         return Refused(L"package", what);
     };
     for (StagedSound &s : music) {
@@ -1870,6 +1960,11 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (!KeepPicture(t, p, &wrote, &why)) return undo(why);
         if (wrote) picturesWritten.push_back(p.info.id);
     }
+    for (const StagedShape &s : shapes) {
+        bool wrote = false;
+        if (!KeepShape(t, s, &wrote, &why)) return undo(why);
+        if (wrote) shapesWritten.push_back(s.info.id);
+    }
     for (const auto &[id, component] : toWrite) {
         const bool ok = component->format2 ? WriteFormat2(t, In(t, ComponentDir(id)), component->files, &why) : WriteComponent(t, id, component->key, &why);
         if (!ok) return undo(why);
@@ -1881,9 +1976,9 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
     ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s), %zu picture(s), "
-         L"%zu greeting sound(s)",
+         L"%zu greeting sound(s), %zu layer(s)",
          r.themeId.c_str(), r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",
-         toWrite.size(), r.componentsReused.size(), th.music.c_str(), fonts.size(), pictures.size(), th.greeting.sounds.size());
+         toWrite.size(), r.componentsReused.size(), th.music.c_str(), fonts.size(), pictures.size(), th.greeting.sounds.size(), th.layers.size());
     if (result) *result = std::move(r);
     return commit::kOk;
 }

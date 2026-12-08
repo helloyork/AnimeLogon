@@ -12,10 +12,10 @@
 //   --commit-theme <id> <dir>        install a staged theme (installed form) as themes\<id>
 //   --remove-theme <id>
 //   --commit-package <dir>           install a staged theme package under new ids
-//   --commit-file <dir> audio|font|image|video|picture
+//   --commit-file <dir> audio|font|image|video|picture|shape
 //                                    keep a staged sound, font file, picture or video for a web
-//                                    wallpaper's page, or picture for a component's <picture> setting,
-//                                    in the library's files\ (files.h)
+//                                    wallpaper's page, picture for a component's <picture> setting, or
+//                                    shape of a theme's layer, in the library's files\ (files.h)
 //   --remove-file <id>               remove a file from files\ (its id is 64 lowercase hex digits)
 //   --commit-plugin <dir>            install a staged plugin as wallpapers\<its id> (plugin.h);
 //                                    a plugin is removed with --remove-wallpaper

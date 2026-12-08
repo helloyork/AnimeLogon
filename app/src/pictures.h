@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "animelogon/data.h"
+#include "animelogon/files.h"
 #include "animelogon/settings.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/theme.h"
@@ -49,6 +50,10 @@ struct Glass {
     size_t screen = 0;
     std::wstring filter;
     float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
+    // The lowest of the theme's layers over its component (theme.h Theme::layers), which covers the glass
+    // too, as do those over that one; -1 when none does. A picture of the components alone has what the
+    // layers cover cut out of it, but the glass is the page's to draw.
+    int under = -1;
 };
 
 // What the lock-screen preview shows its components besides the clock, as this person's own lock
@@ -117,6 +122,8 @@ public:
     // <picture> setting names is read from the library, as the lock screen reads it; one with none
     // chosen shows nothing, unless `samples` -- the theme page's stage, where a component is placed
     // before a picture is chosen for it -- where it shows the sample picture (skin::Skin::samples).
+    // The theme's layers (layers.h) cover the components under them as on the logon screen; in a picture
+    // of the components alone, what they cover is cut out. But not with `only`, whose one panel is whole.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
@@ -152,7 +159,18 @@ private:
     // The wallpapers the themes show, `first`'s before the others, for the loader to read.
     void QueueStills(const std::wstring &first);
 
+    // The shapes of `theme`'s layers on a picture `width` x `height` of the wall `screens`, each as
+    // PlaceShape gives it; null for one that cannot be read, and for all of them when no component that is
+    // shown lies under any or the wallpaper takes no layers.
+    using Placed = std::shared_ptr<const std::vector<uint8_t>>;
+    std::vector<Placed> Shapes(const animelogon::theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
+                               const std::wstring &themeId);
+
     const Library &library_;
+    std::map<std::wstring, animelogon::files::Shape> shapes_;  // by library id; no pixels for one unreadable
+    // The shapes placed last, by everything they were placed by, so that dragging a component on the theme
+    // page does not have them placed and blurred again at each step.
+    std::map<std::wstring, Placed> placed_;
     std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id, or by path for OwnStill
     std::unique_ptr<Loader> loader_;  // once Preload has been called
     std::wstring preloadFirst_;       // what Preload was given, for Forget to read again
@@ -173,6 +191,12 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
 // (themepreview.h) places each frame so.
 bool PlaceWallpaper(const animelogon::Picture &still, animelogon::Scaling fit, UINT width, UINT height,
                     animelogon::Picture *out, animelogon::Focus focus = {});
+
+// A layer's shape (layers.h) where PlaceWallpaper puts a picture of `pictureW` x `pictureH` pixels, blurred
+// as BlurWallpaper blurs it: one byte a pixel of the display.
+std::vector<uint8_t> PlaceShape(const animelogon::files::Shape &shape, UINT pictureW, UINT pictureH, animelogon::Scaling fit,
+                                animelogon::Focus focus, UINT width, UINT height, float blurPercent,
+                                const std::vector<Screen> &screens = {});
 
 // A picture the library keeps for a <picture> setting (files.h LoadPicture), premultiplied, made small:
 // its longer side at most `maxSide`, never enlarged, each pixel the mean of the pixels it stands for --
