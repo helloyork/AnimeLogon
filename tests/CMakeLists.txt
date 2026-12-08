@@ -223,6 +223,7 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/rigedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.

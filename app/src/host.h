@@ -479,6 +479,33 @@ private:
     std::map<std::wstring, std::vector<uint8_t>> thumbs_;
     void ProjectPaint(const json::Value &m, int seq);
 
+    // --- the bones of its layers (host_rig.cpp)
+    static constexpr UINT kRigDone = WM_APP + 36;
+    struct RigJob;
+    void ProjectRig(const json::Value &m, int seq);
+    void ProjectBones(const json::Value &m);
+    void StartRig(std::shared_ptr<RigJob> job);
+    // Waits for the rig being made, if any, and puts it into the scene.
+    void FinishRig();
+    // Has a mesh made anew for bones whose layer is no longer what theirs was made for.
+    void CheckRigs();
+    // The scene for the stage: the project's, its bones held still while the page says so.
+    animelogon::scenedraft::StateRef StageScene();
+    std::shared_ptr<RigJob> rigJob_;
+    WPARAM rigNumber_ = 0;  // its number, which kRigDone says
+    std::map<std::wstring, std::wstring> rigFor_;  // a rig's file -> what its mesh was made for
+    std::pair<animelogon::scenedraft::PixelsRef, animelogon::scenedraft::PixelsRef> rigPictures_;  // kept in memory while the tool is in use
+    std::wstring bonesOf_;                         // the layer the tool is at
+    std::wstring heldOf_;                          // the layer whose bones are, or were last, held still
+    bool rest_ = false;
+    double heldPart_ = 1, heldAt_ = 0;             // how far from rest they are, 0 to 1, and when that was
+    struct {
+        animelogon::scenedraft::StateRef of;
+        std::wstring layer;
+        double part = 1;
+        animelogon::scenedraft::StateRef scene;
+    } still_;
+
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
     // the main one).

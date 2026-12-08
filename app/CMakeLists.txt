@@ -57,6 +57,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/host_preview.cpp
         src/host_project.cpp
         src/host_publish.cpp
+        src/host_rig.cpp
         src/host_stage.cpp
         src/host_steam.cpp
         src/library.cpp
@@ -77,6 +78,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/projectbuild.cpp
         src/projects.cpp
         src/resources.cpp
+        src/rigedit.cpp
         src/scenedrag.cpp
         src/sceneedit.cpp
         src/stagedcapabilities.cpp

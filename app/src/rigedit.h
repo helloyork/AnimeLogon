@@ -1,0 +1,111 @@
+// The bones of a layer of a project's scene as the person draws them, and the rig (animelogon/rig.h) made of
+// them. A person sees chains: a lock of hair, an arm. Each is a line of joints that hangs from a bone of
+// another chain or from nothing. What a layer's rig file holds is enough to have them back, so a project
+// keeps nothing else: the bones of the chain "bone-2" are "bone-2-1", "bone-2-2" ... from its root on.
+//
+// An edit changes the chains, then the mesh and the weights are made anew for all of them (Make). That takes
+// a tenth of a second for a large picture, so it is done beside the window's thread, from things that do not
+// change; what comes out goes into the scene in one step (sceneedit::Bend).
+//
+// Whatever no chain holds would follow the nearest one, a face the hair beside it. So until the person has
+// drawn what is to stay, a chain of its own lies through the middle of the rest of the figure ("rest"). It is
+// laid anew with every chain that is drawn, and is the person's own once they have changed it ("torso").
+//
+// Places are in the layer's box, 0 to 1 across and down.
+#pragma once
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "animelogon/rig.h"
+#include "animelogon/scenedraft.h"
+#include "animelogon/scenegraph.h"
+
+#include "json.h"
+
+namespace app::rigedit {
+
+struct Point {
+    double x = 0, y = 0;
+};
+
+struct Chain {
+    std::wstring id;
+    bool stiff = false;             // bends only at its joints (rig::Bone::stiff)
+    std::wstring on;                // the chain it hangs from, or empty
+    int bone = 0;                   // and the bone of it, from 0
+    std::vector<Point> joints;      // one more than it has bones
+    std::vector<std::wstring> was;  // the id each bone had in the rig this came from, empty for a new one
+    int bones() const { return (int)joints.size() - 1; }
+};
+
+struct Skeleton {
+    // The box in units of rig.h, for lengths and angles.
+    double width = animelogon::rig::kUnits, height = animelogon::rig::kUnits;
+    std::vector<Chain> chains;  // a later one is drawn in front
+    Chain *Find(const std::wstring &id);
+};
+Skeleton Of(const animelogon::rig::Rig &rig);
+// The bones for the rig, each parent before what hangs from it.
+std::vector<animelogon::rig::Bone> BonesOf(const Skeleton &s);
+
+// The chains that hold what nobody has drawn a bone for: laid by itself, and once it was changed.
+constexpr const wchar_t *kRest = L"rest", *kTorso = L"torso";
+
+// What an edit is made from. None of it changes while that is done.
+struct From {
+    std::shared_ptr<const animelogon::rig::Rig> rig;  // null for a layer that has none yet
+    animelogon::scenedraft::PixelsRef picture, mask;  // the layer's, the mask null for none
+    double margin = 0;                                // MarginOf
+};
+
+using Written = std::vector<std::pair<std::wstring, std::wstring>>;
+
+// What came of it.
+struct Made {
+    // A sentence for the person: an edit that cannot be made. Nothing else is set then.
+    std::wstring why;
+    // The rig, or null when no bone is left.
+    std::shared_ptr<const animelogon::rig::Rig> rig;
+    // The bones and the chains there were before and are still, by the ids they had and have.
+    std::vector<std::pair<std::wstring, std::wstring>> bones, chains;
+    std::vector<std::wstring> drawn;  // the chains drawn, for the page to select
+    // How a chain that was drawn sways: its id, and the attributes of its <sway>.
+    std::vector<std::pair<std::wstring, Written>> sways;
+};
+
+// Edits as the page sends them, made together or not at all; none at all makes the same bones' mesh and
+// weights anew, for a picture that has changed. Joints are counted from 0, a chain's root, and a bone has the
+// number of the joint it begins at.
+//   draw {points, parts, stiff, from: {chain, at}, sway}   a chain along a line; `parts`, how many bones, or 0
+//                                  for as many as its length and bends ask for; `from`, the joint it was begun
+//                                  at: from the last joint of a chain of its kind it goes on with that chain
+//   joint {chain, at, to}          a joint moved to a place
+//   split {chain, at, to}          a joint more, in the bone `at`, at `to` or in its middle
+//   join {chain, at}               a joint less
+//   parts {chain, parts}           so many bones along the same line
+//   remove {chains}                what hung from one hangs from what that hung from
+//   stiff {chain, on}              bends only at its joints, or all along
+//   parent {chain, on, bone}       hangs from another bone, or with an empty `on` from nothing
+// From any thread.
+Made Make(const From &from, const std::vector<json::Value> &edits);
+
+// How far beyond a layer's outline its mesh has to reach, in parts of the layer's height: as far as its effects
+// push the picture outwards before it is bent. It goes up in steps, so that a slider moved a little makes no
+// other mesh; 0 where the margin a mesh has anyway is enough.
+double MarginOf(const animelogon::scenegraph::Document &document, const animelogon::scenegraph::Node &layer);
+
+// The chains for the page: an array of {id, name, named, stiff, on, bone, joints: [[x, y], ...]}, `on` empty for
+// none. The person's names for them are in `names` as "<asset>/<chain>".
+void Write(json::Writer &w, const animelogon::rig::Rig &rig, const std::wstring &asset, const std::map<std::wstring, std::wstring> &names);
+// Where the joints are in a pose, as JSON: by chain, the x and y of each joint one after the other.
+std::wstring JointsOf(const animelogon::rig::Rig &rig, const std::vector<animelogon::rig::BonePose> &pose);
+
+// The scene with the bones of `layer` only `part` as far from rest as they are: 0 for at rest, 1 for as it is.
+// For the stage, while joints are moved.
+std::string Held(const std::string &document, const std::wstring &layer, double part);
+
+}  // namespace app::rigedit
