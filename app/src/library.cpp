@@ -97,31 +97,18 @@ theme::Theme WithLayers(const theme::Theme &own, ThemeOverrides o) {
     return theme::Edited(own, o);
 }
 
-// The stack of `t` with its components in the order `ids` gives, which names them all, the layers kept
-// where they are. One component moved up goes directly over the one now under it, one moved down directly
-// under the one now over it. Where more changed, each layer stays over the topmost of the components it
-// lies over now (theme::Edited).
-std::vector<std::wstring> Restacked(const theme::Theme &t, const std::vector<std::wstring> &ids) {
-    size_t first = 0, last = ids.size();
-    while (first < last && t.components[first].id == ids[first]) ++first;
-    while (last > first && t.components[last - 1].id == ids[last - 1]) --last;
+// The stack of `t` with component `moved` where `ids` has it, which names the components alone, the others
+// in the order they have: the layers stay where they are, and one moved up goes directly over the component
+// now under it, one moved down directly under the one now over it.
+std::vector<std::wstring> Restacked(const theme::Theme &t, const std::vector<std::wstring> &ids, const std::wstring &moved) {
     std::vector<std::wstring> stack = t.Stack();
-    if (first == last) return stack;
-    --last;
-    auto passed = [&](size_t from, size_t to) {
-        for (size_t i = first; i < last; ++i)
-            if (t.components[from + i].id != ids[to + i]) return false;
-        return true;
-    };
-    const bool up = passed(1, 0), down = !up && passed(0, 1);
-    if (!up && !down) {
-        ThemeOverrides o;
-        o.order = ids;
-        return theme::Edited(t, o).Stack();
-    }
-    const std::wstring &moved = ids[up ? last : first], &next = ids[up ? last - 1 : first + 1];
+    const size_t to = (size_t)(std::find(ids.begin(), ids.end(), moved) - ids.begin());
+    size_t from = 0;
+    while (from < t.components.size() && t.components[from].id != moved) ++from;
+    if (from == to || from >= t.components.size() || to >= ids.size()) return stack;
+    const bool up = to > from;
     stack.erase(std::find(stack.begin(), stack.end(), moved));
-    stack.insert(std::find(stack.begin(), stack.end(), next) + (up ? 1 : 0), moved);
+    stack.insert(std::find(stack.begin(), stack.end(), ids[up ? to - 1 : to + 1]) + (up ? 1 : 0), moved);
     return stack;
 }
 
@@ -1213,21 +1200,6 @@ bool Library::RemoveInstance(const std::wstring &instance) {
     return true;
 }
 
-bool Library::SetOrder(const std::vector<std::wstring> &ids) {
-    if (open_.empty()) return false;
-    const theme::Theme edited = Edited(open_);
-    std::vector<std::wstring> now;
-    for (const theme::Instance &i : edited.components) now.push_back(i.id);
-    if (ids.size() != now.size() || ids == now) return false;
-    for (size_t n = 0; n < ids.size(); ++n)
-        if (!edited.Find(ids[n]) || std::find(ids.begin(), ids.begin() + n, ids[n]) != ids.begin() + n) return false;
-    const std::vector<std::wstring> stack = Restacked(WithLayers(Own(open_), set_.OverridesFor(open_)), ids);
-    Step(0);
-    Overrides().order = stack;
-    Tidy();
-    return true;
-}
-
 bool Library::MoveTo(const std::wstring &item, size_t to) {
     if (open_.empty()) return false;
     std::vector<std::wstring> order = OrderWith(open_, item, to);
@@ -1242,7 +1214,7 @@ std::vector<std::wstring> Library::OrderWith(const std::wstring &id, const std::
     const theme::Theme own = Own(id), edited = Edited(id);
     std::vector<std::wstring> stack = theme::Moved(edited, item, to);
     // Without its own wallpaper, the layers it does not show stay where they are among them.
-    if (!stack.empty() && edited.layers.empty() && !own.layers.empty()) stack = Restacked(WithLayers(own, set_.OverridesFor(id)), stack);
+    if (!stack.empty() && edited.layers.empty() && !own.layers.empty()) stack = Restacked(WithLayers(own, set_.OverridesFor(id)), stack, item);
     return stack;
 }
 

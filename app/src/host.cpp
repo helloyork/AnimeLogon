@@ -2827,11 +2827,6 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removePart") {
         Edited(library_.RemovePart(instance), false, seq);
-    } else if (op == L"order") {
-        // Every instance of the open theme, in the order to draw them, the one at the bottom first.
-        std::vector<std::wstring> ids;
-        for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
-        Edited(library_.SetOrder(ids), false, seq);
     } else if (op == L"move") {
         // An item of the open theme's stack, a component or a layer, to place `to` of it from the bottom,
         // or as near as it may go. The stack it comes to is answered before the state.
