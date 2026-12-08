@@ -19,6 +19,7 @@
 #include "WebView2.h"
 
 #include "animelogon/monitors.h"
+#include "exporter.h"
 #include "staging.h"
 
 #include "frame.h"
@@ -95,7 +96,9 @@ private:
     void Toast(const std::wstring &text);
     // A toast with a button, `label`, that sends the page message `op` back.
     void Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op);
-    void Problem(const std::wstring &text);
+    // Something the person has to read before they go on, in a dialog: something that went wrong, or
+    // under `title` something else.
+    void Problem(const std::wstring &text, const std::wstring &title = L"");
     // `cancellable`: the bar offers to cancel what it shows.
     void Busy(const std::wstring &label, int percent, bool cancellable = true);
     void OnMessage(const json::Value &m);
@@ -295,11 +298,13 @@ private:
     void RemoveTheme(const std::wstring &id);
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
     // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
-    // the person chose is not exported until the person has said whether the pictures go with it:
-    // `pictures` is that answer (a bool), and without one the page is asked, and sends `export` again
-    // with it.
-    void ExportTheme(const std::wstring &id, const json::Value &pictures);
+    // the person chose, or use font files of the library, is not exported until the person has said
+    // whether the pictures go with it and the fonts beside it: `pictures` is that answer (a bool), with
+    // `fonts`, and without one the page is asked, and sends `export` again with both.
+    void ExportTheme(const std::wstring &id, const json::Value &pictures, bool fonts);
     void FinishExport();
+    // Removes what an export that was cancelled had written.
+    void DropExport();
     // Makes the theme's preview -- its cover picture and its clip (themepreview.h) -- into a folder the
     // person picks, on `previewer_` in a child process (host_preview.cpp). It counts as an export: one
     // export or import at a time, the busy bar showing how far it has come, cancelled from the bar or
@@ -739,13 +744,15 @@ private:
     bool closing_ = false;  // the page was told the window closes, and its answer is awaited
 
     // An export, written on `exporter_`. The worker writes only the atomics and, before it says it is
-    // done, exportOk_ and exportError_. Cancelled (from the busy bar, or by closing the window), it
+    // done, exportOk_, exportError_, the fonts copied beside the package and the installed ones to name. Cancelled (from the busy bar, or by closing the window), it
     // stops before packing if it can, and the file it wrote is deleted either way.
     std::thread exporter_;
     std::atomic<bool> exporting_{false};
     std::atomic<bool> exportCancel_{false};
     std::atomic<bool> exportOk_{false};
     std::wstring exportPath_, exportError_;
+    exporter::FontsCopied exportFonts_;
+    std::vector<std::wstring> exportInstalled_;  // fonts the theme uses that did not come with Windows
     // A theme's preview being made (ExportPreview): the worker writes only the atomics and, before it
     // says it is done, previewMade_.
     static constexpr UINT kPreviewProgress = WM_APP + 30, kPreviewDone = WM_APP + 31;

@@ -2,7 +2,7 @@
 // the focus inside, closes on Esc and animates itself in and out; what is in it is the page's own.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t as tr, tn, type Key } from '../i18n';
-import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
+import { Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Checkmark12Filled, FolderOpen16Regular, Video16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
@@ -47,7 +47,7 @@ function One({ d }: { d: DialogState }) {
   switch (d.kind) {
     case 'problem':
       return (
-        <Frame d={d} title={tr('dialog.problem.title')} actions={<Button variant="primary" onClick={close}>{tr('button.ok')}</Button>}>
+        <Frame d={d} title={d.title || tr('dialog.problem.title')} actions={<Button variant="primary" onClick={close}>{tr('button.ok')}</Button>}>
           <p className="selectable dlg-lines">{d.text}</p>
         </Frame>
       );
@@ -84,8 +84,8 @@ function One({ d }: { d: DialogState }) {
       return <PluginWarningDialog d={d} />;
     case 'capabilities':
       return <CapabilitiesDialog d={d} />;
-    case 'pictures':
-      return <PicturesDialog d={d} />;
+    case 'export':
+      return <ExportDialog d={d} />;
     case 'age':
       return <AgeDialog d={d} />;
     case 'publishComponent':
@@ -138,14 +138,27 @@ function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentL
 // Before a theme whose components show pictures the person chose is exported, whether the pictures go
 // with it: they may be the person's own photos, or someone else's. Asked each time, as the native side
 // asks (host.cpp ExportTheme), or before a project's theme is written to a file (store.ts writeProject). Publishing to the Workshop asks in its own dialog.
-function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }) {
+// For a theme that uses font files of the library, also whether they are copied beside the package.
+function ExportDialog({ d }: { d: Extract<DialogState, { kind: 'export' }> }) {
   const theme = themeOf(d.theme);
   const { project } = useStore();
+  const [fonts, setFonts] = useState(false);
   const answer = (pictures: boolean) => {
     closeDialog(d.id);
     if (project?.id === d.theme) send('projectExport', { pictures });
-    else send('export', { theme: d.theme, pictures });
+    else send('export', { theme: d.theme, pictures, fonts });
   };
+  const tick = d.fonts && <Checkbox className="dlg-tick" checked={fonts} onChange={(_, data) => setFonts(data.checked === true)} label={tr('dialog.export.fonts')} />;
+  if (!d.pictures) {
+    return (
+      <Frame d={d} title={tr('dialog.pictures.title.export', { name: theme?.name ?? '' })} actions={<>
+        <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
+        <Button variant="primary" onClick={() => answer(false)}>{tr('dialog.export.action')}</Button>
+      </>}>
+        {tick}
+      </Frame>
+    );
+  }
   return (
     // Three buttons that say what they do run long in Japanese: wider than the usual dialog.
     <Frame d={d} width={600} title={tr('dialog.pictures.title.export', { name: theme?.name ?? '' })} actions={<>
@@ -154,8 +167,9 @@ function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }
       <Button variant="primary" onClick={() => answer(true)}>{tr('dialog.pictures.with.export')}</Button>
     </>}>
       <div className="dlg-text">
-        <p>{tn('dialog.pictures.body', d.count)}</p>
+        <p>{tn('dialog.pictures.body', d.pictures)}</p>
         <p className="quiet">{tr('dialog.pictures.detail.export')}</p>
+        {tick}
       </div>
     </Frame>
   );

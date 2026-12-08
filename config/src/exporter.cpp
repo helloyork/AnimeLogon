@@ -22,6 +22,7 @@
 #include "animelogon/websettings.h"
 #include "animelogon/scenegraph.h"
 
+#include "fonts.h"
 #include "remux.h"
 
 using namespace animelogon;
@@ -366,6 +367,159 @@ bool Export(const std::wstring &themeId, const Settings &settings, const ThemeSt
     else if (ok && !package::Write(items, path, &why)) ok = Fail(error, animelogon::i18n::Tr("export.error.write", {{L"path", path}}), why);
     secure::RemoveTree(work);
     return ok;
+}
+
+FontsUsed FontsOf(const std::wstring &themeId, const Settings &settings, const ThemeStore &store) {
+    FontsUsed used;
+    theme::Theme own;
+    std::wstring why;
+    if (!store.LoadTheme(themeId, &own, &why)) return used;
+    std::set<std::wstring> seen;
+    auto add = [&](const std::wstring &font) {
+        if (font.empty() || !seen.insert(font).second) return;
+        files::File f;
+        if (!files::IsFileId(font)) used.families.push_back(font);
+        else if (store.LoadFont(font, &f, &why)) used.files.push_back(std::move(f));
+    };
+    for (const theme::Instance &i : theme::Edited(own, settings.OverridesFor(themeId)).components) {
+        skin::Skin c;
+        if (!store.LoadComponent(i.ref, &c, &why)) continue;
+        for (const skin::Setting &s : c.settings)
+            if (s.kind == skin::SettingKind::Font) add(skin::ValueOf(c, s, i.sets));
+        if (c.format2) continue;
+        for (const skin::Part &part : skin::Parts(c))
+            for (const skin::Adjustment &a : part.adjustments)
+                if (a.control == skin::Control::Font) add(skin::Effective(c, i.sets, a));
+    }
+    return used;
+}
+
+namespace {
+
+// A font's name as the name of a file, without its extension. Characters a file name cannot have become
+// underscores; those that show nothing or turn the direction of the text around, which would make it look
+// like another name, go. A name Windows keeps for a device gets an underscore before it.
+std::wstring FileNameOf(const std::wstring &font) {
+    std::wstring name;
+    for (wchar_t c : font) {
+        if ((c >= 0x7F && c <= 0x9F) || c == 0xAD || c == 0x61C || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) ||
+            (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF)
+            continue;
+        name += c < 0x20 || wcschr(L"\\/:*?\"<>|", c) ? L'_' : c;
+    }
+    if (name.size() > 120) name.resize(name[119] >= 0xD800 && name[119] <= 0xDBFF ? 119 : 120);
+    name = std::wstring(Trim(name));
+    static constexpr const wchar_t *kDevices[] = {L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$"};
+    const std::wstring base(Trim(name.substr(0, name.find(L'.'))));
+    bool device = base.size() == 4 && (_wcsnicmp(base.c_str(), L"COM", 3) == 0 || _wcsnicmp(base.c_str(), L"LPT", 3) == 0) &&
+                  wcschr(L"0123456789\u00B9\u00B2\u00B3", base[3]);
+    for (const wchar_t *d : kDevices) device = device || _wcsicmp(base.c_str(), d) == 0;
+    return device ? L"_" + name : name;
+}
+
+// `path` with " (n)" at its end from the second on.
+std::wstring Numbered(const std::wstring &path, int n) { return n == 1 ? path : path + L" (" + std::to_wstring(n) + L")"; }
+constexpr int kMostNumbered = 100;
+
+bool IsThere(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// The folder named `path`, or where a file has that name one numbered; added to `made` when it was not
+// there. Empty when it cannot be made.
+std::wstring FolderFor(const std::wstring &path, std::vector<std::wstring> *made) {
+    for (int n = 1; n <= kMostNumbered; ++n) {
+        const std::wstring dir = Numbered(path, n);
+        if (CreateDirectoryW(dir.c_str(), nullptr)) return made->push_back(dir), dir;
+        const DWORD error = GetLastError();
+        const DWORD attributes = GetFileAttributesW(dir.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            ALOG(L"export: folder %s cannot be made (%lu)", dir.c_str(), error);
+            return L"";
+        }
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) return dir;
+    }
+    return L"";
+}
+
+// `bytes` as the file `path` + `extension`, numbered where another file has that name; added to `made`
+// unless the same file was there.
+bool PutFile(const std::wstring &path, const std::wstring &extension, const std::vector<uint8_t> &bytes, std::vector<std::wstring> *made) {
+    for (int n = 1; n <= kMostNumbered; ++n) {
+        const std::wstring file = Numbered(path, n) + extension;
+        const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            if (!IsThere(file)) {
+                ALOG(L"export: %s cannot be written (%lu)", file.c_str(), error);
+                return false;
+            }
+            std::vector<uint8_t> there;
+            if (secure::ReadFileBytes(file, &there, bytes.size()) && there == bytes) return true;
+            continue;
+        }
+        DWORD wrote = 0;
+        const bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+        const DWORD error = ok ? ERROR_SUCCESS : GetLastError();
+        if (CloseHandle(h) && ok) return made->push_back(file), true;
+        ALOG(L"export: %s cannot be written (%lu)", file.c_str(), error);
+        DeleteFileW(file.c_str());
+        return false;
+    }
+    return false;
+}
+
+}  // namespace
+
+FontsCopied CopyFonts(const std::vector<files::File> &files, const std::wstring &package, const std::atomic<bool> &cancel) {
+    FontsCopied copied;
+    struct Font {
+        const files::File *file;
+        std::wstring name;
+    };
+    std::vector<Font> copies;
+    std::vector<uint8_t> bytes;
+    for (const files::File &f : files) {
+        if (cancel) return copied;
+        if (!secure::ReadFileBytes(f.path, &bytes, (size_t)files::kMaxFontBytes)) {
+            ALOG(L"export: font %s cannot be read", f.id.c_str());
+            copied.failed.push_back(f.family);
+            continue;
+        }
+        const fonts::FileInfo info = fonts::Describe(bytes.data(), bytes.size());
+        std::wstring name = info.family.empty() ? f.family : info.family;
+        if (!info.style.empty()) name += L" " + info.style;
+        if (info.mayPassOn) copies.push_back({&f, name});
+        else copied.restricted.push_back(name);
+    }
+    if (copies.empty()) return copied;
+
+    // The package's folder, with its backslash, and its name without its extension.
+    const size_t slash = package.find_last_of(L"\\/") + 1;
+    std::wstring dir = package.substr(0, slash);
+    const std::wstring stem = package.substr(slash, package.find_last_of(L'.') > slash ? package.find_last_of(L'.') - slash : std::wstring::npos);
+    if (copies.size() > 1) {
+        dir = FolderFor(dir + i18n::Tr("export.fonts_folder", {{L"name", stem}}), &copied.made);
+        if (!dir.empty()) dir += L"\\";
+    }
+    for (const Font &f : copies) {
+        if (cancel) return copied;
+        const std::wstring name = FileNameOf(f.name);
+        if (!dir.empty() && secure::ReadFileBytes(f.file->path, &bytes, (size_t)files::kMaxFontBytes) &&
+            PutFile(dir + (name.empty() ? f.file->id : name), L"." + f.file->format, bytes, &copied.made))
+            ++copied.count;
+        else copied.failed.push_back(f.name);
+    }
+    // A folder nothing could be put into is not left there.
+    if (!copied.count) {
+        TakeBack(copied);
+        copied.made.clear();
+    }
+    return copied;
+}
+
+void TakeBack(const FontsCopied &copied) {
+    for (auto path = copied.made.rbegin(); path != copied.made.rend(); ++path)
+        // A folder something else was put into since stays.
+        if (!DeleteFileW(path->c_str())) RemoveDirectoryW(path->c_str());
 }
 
 }  // namespace exporter
