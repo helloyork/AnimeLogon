@@ -623,6 +623,7 @@ TEST(ProjectLayersAreTheThemes) {
     CHECK(page.New(box.file, L"Harbour") && StackOf(page) == std::vector<std::wstring>{L"clock"} && page.Animate() && Words(StackOf(page)) == L"clock ");
     CHECK(page.Edit(LR"({"do":"add","kind":"fill"},{"do":"add","kind":"group"},{"do":"add","kind":"particles","preset":"petals"})"));
     CHECK(Words(StackOf(page)) == L"fill-1 group-1 particles-1 clock " && page.projects.StackChanged() && !page.projects.StackChanged());
+    CHECK(sceneedit::Tops(*page.projects.now().animation).back().name == i18n::Tr("particles.petals"));
     // A component goes between any two, and a layer past others, which moves it in the scene in the same step.
     CHECK(page.Edited(page.library.MoveTo(L"clock", 1)) && Words(StackOf(page)) == L"fill-1 clock group-1 particles-1 ");
     const std::string before = page.Now();

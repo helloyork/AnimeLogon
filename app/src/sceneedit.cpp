@@ -406,9 +406,16 @@ Result FromPicture(const std::wstring &name, const std::wstring &pixels, int wid
 std::vector<Top> Tops(const Moment &m) {
     std::vector<Top> tops;
     const Scene s(m);
+    std::map<std::wstring, int> alike;
     for (const Element &e : s.root.children)
         if (IsLayer(e)) {
-            const std::wstring id = Get(e, L"id"), name = s.NameOf(id);
+            const std::wstring id = Get(e, L"id"), preset = e.name == L"particles" ? Get(e, L"preset") : L"";
+            std::wstring name = s.NameOf(id);
+            // Particles are called what falls, and the later ones alike numbered, as the page does (scenewords.ts).
+            if (const std::string key = "particles." + ToUtf8(preset); name.empty() && !preset.empty() && i18n::Has(key)) {
+                name = i18n::Tr(key);
+                if (const int n = ++alike[preset]; n > 1) name += L" " + std::to_wstring(n);
+            }
             tops.push_back({id, name.empty() ? DefaultName(id, e.name) : name, e.Find(L"hidden") != nullptr});
         }
     return tops;

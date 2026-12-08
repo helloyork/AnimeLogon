@@ -2,7 +2,7 @@
 // layers of the project's picture with their effects or those cut out of the wallpaper, the background last. A tree
 // with one stop for the keyboard: the arrows go from row to row and fold, F2 renames, Delete deletes. A row
 // is dragged to another place, which a line shows; several layers are selected with Ctrl and Shift.
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, Settings16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { wallpaperUrl } from '../native';
@@ -212,6 +212,10 @@ export function LayerList() {
     setMenu({ x: keyed ? b.left + 40 : e.clientX, y: keyed ? b.bottom : e.clientY, id: r.kind === 'ground' ? scene?.layers[0]?.id ?? '' : r.id, effect: r.effect, bone: r.bone });
   };
 
+  // For the rows: one that is not drawn again calls what is so now, with the rows as they are.
+  const acts = useRef<RowActs>(null!);
+  acts.current = { grab, click, fold, onMenu, name: setNaming };
+
   const hover = s.hover?.inst;
   return (
     <section ref={column} className={cx('layers', held && 'moving')} aria-label={tr('layers.title')} onKeyDown={onKey}>
@@ -231,7 +235,7 @@ export function LayerList() {
                 line={over && !over.into && over.line === i ? over.depth : over && !over.into && over.line === rows.length && i === rows.length - 1 ? -1 - over.depth : null}
                 picture={r.kind === 'ground' ? <img src={wallpaperUrl(t.wallpaper.ref)} alt="" draggable={false} />
                   : instance ? iconOf(instance) : r.kind === 'cut' ? <ShapePicture layer={layerOf(r.id)!} height={56} /> : null}
-                act={{ grab, click, fold, onMenu, name: setNaming }} />
+                acts={acts} />
             );
           })}
         </div>
@@ -293,7 +297,7 @@ interface RowProps {
   into: boolean;
   line: number | null;  // a line over it, this far in; below -1, under it
   picture: ReactNode;
-  act: RowActs;
+  acts: RefObject<RowActs>;
 }
 
 // What the pointer is over in the list is marked on the stage, and the other way round.
@@ -311,9 +315,7 @@ function show(r: Row, on: boolean) {
 }
 
 // Drawn again only when something of its own changed; what it calls is the list's of the moment.
-const RowView = memo(function RowView({ r, layer, name, on, first, pointed, shown, missing, naming, lifted, into, line, picture, act }: RowProps) {
-  const acts = useRef(act);
-  acts.current = act;
+const RowView = memo(function RowView({ r, layer, name, on, first, pointed, shown, missing, naming, lifted, into, line, picture, acts }: RowProps) {
   const effect = r.effect ? layer?.effects.find(e => e.id === r.effect) : undefined;
   const inset = (n: number) => ({ left: 8 + n * STEP });
   return (
@@ -340,7 +342,7 @@ const RowView = memo(function RowView({ r, layer, name, on, first, pointed, show
       )}
     </div>
   );
-}, (a, b) => (Object.keys(a) as (keyof RowProps)[]).every(k => k === 'act' || (k === 'r' ? same(a.r, b.r) : k === 'picture' ? !a.picture === !b.picture && a.r.kind !== 'ground' && a.r.kind !== 'cut' : a[k] === b[k])));
+}, (a, b) => (Object.keys(a) as (keyof RowProps)[]).every(k => (k === 'r' ? same(a.r, b.r) : k === 'picture' ? !a.picture === !b.picture && a.r.kind !== 'ground' && a.r.kind !== 'cut' : a[k] === b[k])));
 const same = (a: Row, b: Row) => a.key === b.key && a.depth === b.depth && a.folds === b.folds && a.open === b.open && a.parent === b.parent && a.at === b.at && a.kind === b.kind;
 
 // The name of a layer, an effect or a chain of bones, typed in its row. An empty one gives it back the name of what it is.
