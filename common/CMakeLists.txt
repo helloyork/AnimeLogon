@@ -43,6 +43,13 @@ add_library(animelogon_common STATIC
     src/others.cpp
     src/package.cpp
     src/paths.cpp
+    src/paint_area.cpp
+    src/paint_cut.cpp
+    src/paint_flow.cpp
+    src/paint_guide.cpp
+    src/paint_keep.cpp
+    src/paint_pick.cpp
+    src/paint_stroke.cpp
     src/pattern.cpp
     src/places.cpp
     src/plugin.cpp
