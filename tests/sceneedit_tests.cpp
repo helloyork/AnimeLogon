@@ -456,7 +456,7 @@ TEST(WhatIsChosenStaysUntilItIsCutOut) {
     const std::wstring picture = page.projects.now().animation->scene.pixels.at(L"image-1");
     paint::CutOut out;
     CHECK(paint::Cut(*page.projects.folder()->Get(picture), *page.projects.folder()->Get(chosen), {}, &out));
-    edit::Cut cut{L"layer-1", page.projects.folder()->Put(out.layer), page.projects.folder()->Put(out.behind), out.area, 640, 360};
+    edit::CutPart cut{L"layer-1", page.projects.folder()->Put(out.layer), page.projects.folder()->Put(out.behind), out.area, 640, 360};
     const app::scenedrag::Canvas canvas{1920, 1080, {}, [](const sg::Placed &) { return sg::Size{640, 360}; }};
     for (int i = 1; i <= 2; ++i) {
         page.projects.Gesture(10 + i);

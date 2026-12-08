@@ -947,7 +947,7 @@ Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, co
     return s.Done();
 }
 
-Result CutOut(const Moment &m, const Cut &cut, const scenedrag::Canvas &canvas) {
+Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canvas) {
     Scene s(m);
     if (!s.ok()) return s.Broken();
     if (const Scene::At at = s.Layer(cut.layer); !at || at->name != L"layer") return Refuse("project.refused.gone");

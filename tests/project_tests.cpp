@@ -617,6 +617,28 @@ TEST(ProjectStackFollowsItsScene) {
     CHECK(to({L"", L"1", L"a", L"2"}, {L"", L"a"}, {L"layer-1", L"a"}) == L"layer-1 1 a 2 ");
 }
 
+// What is cut out lies directly over the layer it was cut from and under the components there; that is one step.
+TEST(ProjectLayersCutOutLieUnderTheComponents) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.Edit(LR"({"do":"add","kind":"fill"})"));
+    CHECK(page.Edited(!page.library.AddInstance(L"battery").empty()) && page.Edited(page.library.MoveTo(L"clock", 0)));
+    CHECK(Words(StackOf(page)) == L"clock fill-1 battery ");
+    Pixels front{scenedraft::Format::Color, 40, 30, std::vector<uint8_t>(40 * 30 * 4, 255)};
+    const sceneedit::CutPart cut{L"layer-1", page.projects.folder()->Put(front), L"", {-2, 10, 38, 40}, 640, 360};
+    const scenedrag::Canvas canvas{1920, 1080, {}, [](const scenegraph::Placed &) { return scenegraph::Size{640, 360}; }};
+    const std::string before = page.Now();
+    page.projects.Gesture(40);
+    CHECK(page.projects.CutOut(page.library, cut, canvas, &page.made, &page.why) && page.made.size() == 1);
+    const std::wstring made = page.made.empty() ? L"" : page.made[0];
+    CHECK(Words(StackOf(page)) == made + L" clock fill-1 battery ");
+    // A component goes under it, and all of it is taken back.
+    page.projects.Gesture(0);
+    CHECK(page.Edited(page.library.MoveTo(L"battery", 0)) && Words(StackOf(page)) == L"battery " + made + L" clock fill-1 ");
+    CHECK(page.Undo() && Words(StackOf(page)) == made + L" clock fill-1 battery ");
+    CHECK(page.Undo() && Words(StackOf(page)) == L"clock fill-1 battery " && page.Now() == before);
+}
+
 TEST(ProjectLayersAreTheThemes) {
     const Box box;
     Page page;

@@ -145,7 +145,7 @@ public:
     // An area picked or changed as a whole, as one step; without pixels it is none again.
     bool SetArea(Library &library, const sceneedit::AreaId &id, const animelogon::scenedraft::Pixels *pixels, const project::Clicks &clicks, std::wstring *why);
     // A part of a layer's picture becomes a layer of its own (sceneedit::CutOut); the pixels are the project's already.
-    bool CutOut(Library &library, const sceneedit::Cut &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why);
+    bool CutOut(Library &library, const sceneedit::CutPart &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why);
     // A picture as a new layer, or with `asset` in place of one the scene has.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                  std::vector<std::wstring> *made, std::wstring *why);

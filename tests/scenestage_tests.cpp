@@ -557,7 +557,7 @@ TEST(CutOutLayersLieWhereTheyLay) {
         const sg::Document before = Read(text);
         // Every other one goes on past the picture's sides.
         const bool beyond = n % 2 == 1;
-        edit::Cut cut{L"target", L"bb", L"cc", beyond ? RECT{-20, 60, 220, 315} : RECT{40, 60, 220, 270}, 400, 300};
+        edit::CutPart cut{L"target", L"bb", L"cc", beyond ? RECT{-20, 60, 220, 315} : RECT{40, 60, 220, 270}, 400, 300};
         const edit::Result r = edit::CutOut(a, cut, canvas);
         CHECK(r && r.made == std::vector<std::wstring>{L"layer-1"});
         if (!r) {

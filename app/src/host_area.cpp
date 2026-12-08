@@ -105,7 +105,7 @@ struct Host::AreaJob {
     paint::GuideRef guide;
     std::wstring guideFor;
     scenedraft::Pixels made;
-    sceneedit::Cut cut;
+    sceneedit::CutPart cut;
     bool ok = false, disk = false;
     std::thread thread;
 };

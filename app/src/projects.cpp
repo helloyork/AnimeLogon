@@ -438,7 +438,7 @@ std::shared_ptr<scenedraft::Pixels> Projects::BeginStroke(Library &library, cons
         // It gets a mask of its own first, in the same step: the scene shows the stroke on that.
         if (name.empty()) name = open_->folder->Put(*pixels);
         if (name.empty()) return refuse("project.refused.disk");
-        if (!Set(sceneedit::SetArea(*open_->now.animation, id, name), nullptr, why)) return nullptr;
+        if (!Set(library, sceneedit::SetArea(*open_->now.animation, id, name), nullptr, why)) return nullptr;
         sceneedit::AreaPixels(*open_->now.animation, id, mask);
     }
     open_->stroke = {id, pixels, open_->asked};
@@ -465,14 +465,14 @@ bool Projects::SetArea(Library &library, const sceneedit::AreaId &id, const scen
     Take(library);
     const std::wstring name = pixels ? open_->folder->Put(*pixels) : std::wstring();
     if (pixels && name.empty()) return Refuse("project.refused.disk", why);
-    return Set(sceneedit::SetArea(*open_->now.animation, id, name, clicks), nullptr, why);
+    return Set(library, sceneedit::SetArea(*open_->now.animation, id, name, clicks), nullptr, why);
 }
 
-bool Projects::CutOut(Library &library, const sceneedit::Cut &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why) {
+bool Projects::CutOut(Library &library, const sceneedit::CutPart &cut, const scenedrag::Canvas &canvas, std::vector<std::wstring> *made, std::wstring *why) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
-    return Set(sceneedit::CutOut(*open_->now.animation, cut, canvas), made, why);
+    return Set(library, sceneedit::CutOut(*open_->now.animation, cut, canvas), made, why);
 }
 
 void Projects::Close() {
