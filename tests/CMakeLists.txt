@@ -224,7 +224,8 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)
+                                        ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.

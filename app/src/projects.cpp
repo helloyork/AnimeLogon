@@ -4,6 +4,7 @@
 #include <knownfolders.h>
 
 #include <algorithm>
+#include <set>
 
 #include "animelogon/data.h"
 #include "animelogon/i18n.h"
@@ -77,14 +78,125 @@ ThemeOverrides OverridesOf(const std::string &edits) {
     return ParseSettings(FromUtf8(text)).OverridesFor(kAnyTheme);
 }
 
+// --- the stack --------------------------------------------------------------------------------------
+
+namespace {
+
+std::vector<std::wstring> Ids(const std::vector<sceneedit::Top> &layers) {
+    std::vector<std::wstring> ids;
+    for (const sceneedit::Top &l : layers) ids.push_back(l.id);
+    return ids;
+}
+
+// The project's own theme, the layers of its scene among it: under its components until an order says
+// otherwise. A name is cut to what a theme takes, not within a character.
+bool ThemeOf(const std::string &text, const std::vector<sceneedit::Top> *layers, theme::Theme *out, std::wstring *why) {
+    if (!theme::Parse(text, theme::Form::Installed, out, why)) return false;
+    if (!layers) return true;
+    out->layers.clear();
+    for (size_t n = 1; n < layers->size(); ++n) {
+        std::wstring name = (*layers)[n].name.substr(0, theme::kMaxLabel);
+        if (IS_HIGH_SURROGATE(name.back())) name.pop_back();
+        theme::Layer l;
+        l.id = (*layers)[n].id;
+        l.name = std::move(name);
+        out->layers.push_back(std::move(l));
+    }
+    return true;
+}
+
+// The order in `stack`, the background first, among the changes of `m`; none where the theme has it anyway.
+void PutOrder(project::Moment *m, const std::vector<std::wstring> &stack) {
+    const std::vector<sceneedit::Top> layers = LayersOf(*m);
+    theme::Theme t;
+    if (!ThemeOf(*m->theme, m->animation ? &layers : nullptr, &t, nullptr)) return;
+    ThemeOverrides o = OverridesOf(*m->edits);
+    o.order.reset();
+    std::vector<std::wstring> order(stack.begin() + 1, stack.end());
+    if (order != theme::Edited(t, o).Stack()) o.order = std::move(order);
+    m->edits = project::Text(EditsOf(o));
+}
+
+// The picture a project shows is its theme's own once it is animated: what the author had chosen in its place
+// is written into the theme, which the scene's layers are then of.
+void TakeIn(project::Moment *m) {
+    theme::Theme t;
+    ThemeOverrides o = OverridesOf(*m->edits);
+    if (!theme::Parse(*m->theme, theme::Form::Installed, &t, nullptr) || (!o.wallpaper && t.layers.empty())) return;
+    t.wallpaper = theme::Edited(t, o).wallpaper;
+    t.layers.clear();
+    o.wallpaper.reset();
+    m->theme = project::Text(theme::Normalize(t));
+    m->edits = project::Text(EditsOf(o));
+}
+
+}  // namespace
+
+std::vector<sceneedit::Top> LayersOf(const project::Moment &m) {
+    if (m.animation) return sceneedit::Tops(*m.animation);
+    std::vector<sceneedit::Top> layers{{L"", L"", false}};
+    theme::Theme t;
+    if (theme::Parse(*m.theme, theme::Form::Installed, &t, nullptr))
+        for (const theme::Layer &l : theme::Edited(t, OverridesOf(*m.edits)).layers) layers.push_back({l.id, l.name, false});
+    return layers;
+}
+
+std::vector<std::wstring> Restacked(const std::vector<std::wstring> &stack, const std::vector<std::wstring> &was, const std::vector<std::wstring> &now) {
+    // The components directly over each layer.
+    const size_t a = was.size(), b = now.size();
+    std::vector<std::vector<std::wstring>> over(a);
+    size_t under = 0;
+    for (const std::wstring &item : stack)
+        if (const auto layer = std::find(was.begin(), was.end(), item); layer != was.end()) under = (size_t)(layer - was.begin());
+        else if (a) over[under].push_back(item);
+    // The layers that stay where they are: the longest run of them in the same order before and after.
+    std::vector<size_t> longest((a + 1) * (b + 1), 0);
+    const auto at = [&](size_t i, size_t j) -> size_t & { return longest[i * (b + 1) + j]; };
+    for (size_t i = a; i-- > 0;)
+        for (size_t j = b; j-- > 0;) at(i, j) = was[i] == now[j] ? at(i + 1, j + 1) + 1 : std::max(at(i + 1, j), at(i, j + 1));
+    std::vector<std::wstring> out, held;  // `held`, the components over the last that stayed or went
+    const auto append = [&out](std::vector<std::wstring> *items) {
+        out.insert(out.end(), items->begin(), items->end());
+        items->clear();
+    };
+    for (size_t i = 0, j = 0; i < a || j < b;) {
+        std::vector<std::wstring> come;
+        while ((i < a || j < b) && !(i < a && j < b && was[i] == now[j])) {
+            if (j >= b || (i < a && at(i + 1, j) >= at(i, j + 1))) {
+                // One that goes leaves its components where they are.
+                append(&held);
+                held = over[i++];
+            } else {
+                come.push_back(now[j++]);
+            }
+        }
+        append(&come);
+        append(&held);
+        if (i < a && j < b) {
+            out.push_back(was[i]);
+            held = over[i];
+            ++i, ++j;
+        }
+    }
+    append(&held);
+    // Nothing lies under the background.
+    if (b) {
+        const auto ground = std::find(out.begin(), out.end(), now.front());
+        std::rotate(out.begin(), ground, ground + 1);
+    }
+    return out;
+}
+
 // --- ProjectStore ----------------------------------------------------------------------------------
 
-ProjectStore::ProjectStore(std::wstring dir, const project::Info &info, std::shared_ptr<const std::string> theme)
-    : dir_(std::move(dir)), id_(info.id), name_(info.name), theme_(std::move(theme)) {}
+ProjectStore::ProjectStore(std::wstring dir, const project::Info &info, const project::Moment &moment)
+    : dir_(std::move(dir)), id_(info.id), name_(info.name), theme_(moment.theme) {
+    if (moment.animation) layers_ = LayersOf(moment);
+}
 
 bool ProjectStore::LoadTheme(const std::wstring &id, theme::Theme *out, std::wstring *why) const {
     if (id != id_) return DiskStore().LoadTheme(id, out, why);
-    if (!theme::Parse(*theme_, theme::Form::Installed, out, why)) return false;
+    if (!ThemeOf(*theme_, layers_ ? &*layers_ : nullptr, out, why)) return false;
     out->name = name_;
     return true;
 }
@@ -247,8 +359,9 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     Close();
     open_ = std::make_unique<Opened>();
     open_->now = f->state();
-    open_->store = std::make_unique<ProjectStore>(f->dir(), f->info(), f->state().theme);
+    if (open_->now.animation) TakeIn(&open_->now);
     open_->folder = std::move(f);
+    Stand(true);
     Remember(dir);
     ALOG(L"project: %s is open (%s)", id().c_str(), dir.c_str());
     return true;
@@ -346,8 +459,28 @@ bool Projects::Rename(const std::wstring &name, std::wstring *why) {
     info.name = ProjectName(name);
     if (!open_ || info.name.empty()) return Refuse("project.refused.name", why);
     if (!open_->folder->Change(info)) return Refuse("project.refused.disk", why);
-    open_->store = std::make_unique<ProjectStore>(open_->folder->dir(), info, open_->now.theme);
+    Stand(true);
     return true;
+}
+
+// The stores for the project as it is now, made anew when its theme or its picture's layers are others.
+bool Projects::Stand(bool anew) const {
+    std::vector<sceneedit::Top> layers = LayersOf(open_->now);
+    if (!anew && open_->theme == open_->now.theme && layers == open_->layers) return false;
+    open_->theme = open_->now.theme;
+    open_->layers = std::move(layers);
+    open_->store = std::make_unique<ProjectStore>(open_->folder->dir(), open_->folder->info(), open_->now);
+    ++stamp_;
+    return true;
+}
+
+// The background, and over it the theme's stack.
+std::vector<std::wstring> Projects::Stack() const {
+    theme::Theme t;
+    std::vector<std::wstring> stack{open_->layers.front().id};
+    if (!open_->store->LoadTheme(id(), &t, nullptr)) return stack;
+    for (std::wstring &item : theme::Edited(t, OverridesOf(*open_->now.edits)).Stack()) stack.push_back(std::move(item));
+    return stack;
 }
 
 bool Projects::Save() const {
@@ -379,6 +512,7 @@ void Projects::Take(const std::string &edits) const {
     open_->store->LoadTheme(id(), &t, nullptr);
     if (theme::Edited(t, OverridesOf(edits)).wallpaper != theme::Edited(t, OverridesOf(*open_->now.edits)).wallpaper) next.animation = nullptr;
     Step(std::move(next));
+    Stand();
 }
 
 void Projects::Take(const Library &library) const { Take(EditsOf(library.settings().OverridesFor(id()))); }
@@ -390,17 +524,12 @@ bool Projects::Go(Library &library, std::vector<project::Moment> *from, std::vec
     Take(library);
     if (from->empty()) return false;
     to->push_back(open_->now);
-    const std::shared_ptr<const std::string> theme = open_->now.theme;
     open_->now = std::move(from->back());
     from->pop_back();
     open_->gesture = 0;
-    if (*theme != *open_->now.theme) {
-        open_->store = std::make_unique<ProjectStore>(open_->folder->dir(), open_->folder->info(), open_->now.theme);
-        library.Reload();
-    } else {
-        library.RereadSettings();
-        library.Redraw(id());
-    }
+    Stand();
+    library.RereadSettings();
+    library.Redraw(id());
     return true;
 }
 
@@ -414,20 +543,87 @@ bool Projects::Animate(Library &library, std::wstring *why) {
     if (!pixels) return Refuse("project.refused.picture", why);
     const std::wstring name = open_->folder->Put(*pixels);
     if (name.empty()) return Refuse("project.refused.disk", why);
-    const sceneedit::Result r = sceneedit::FromPicture(open_->folder->info().name, name, pixels->width, pixels->height);
-    return Set(r, nullptr, why);
+    std::vector<sceneedit::Cut> cuts;
+    for (const theme::Layer &l : library.Edited(id()).layers) {
+        files::File file;
+        files::Shape shape;
+        std::wstring reason;
+        scenedraft::Pixels cut;
+        if (!open_->store->LoadShape(l.shape, &file, &reason) || !files::ReadShape(file.path, &shape, &reason)) {
+            ALOG(L"project: layer %s is left out of the scene: %s", l.id.c_str(), reason.c_str());
+            continue;
+        }
+        cut.width = shape.width;
+        cut.height = shape.height;
+        if (!shape.own) {
+            cut.format = scenedraft::Format::Mask;
+            cut.bytes = std::move(shape.pixels);
+        } else {
+            // Weighted by what it covers, which a project's pictures are not.
+            cut.bytes.assign((size_t)cut.width * cut.height * 4, 0);
+            for (int y = 0; y < shape.areaHeight; ++y)
+                for (int x = 0; x < shape.areaWidth; ++x) {
+                    const uint8_t *from = &shape.pixels[((size_t)y * shape.areaWidth + x) * 4];
+                    uint8_t *to = &cut.bytes[((size_t)(shape.top + y) * cut.width + shape.left + x) * 4];
+                    const unsigned a = std::max({from[0], from[1], from[2], from[3]});
+                    for (int c = 0; a && c < 3; ++c) to[c] = (uint8_t)((from[c] * 255u + a / 2) / a);
+                    to[3] = (uint8_t)a;
+                }
+        }
+        const std::wstring kept = open_->folder->Put(cut);
+        if (kept.empty()) return Refuse("project.refused.disk", why);
+        cuts.push_back({l.id, l.name, shape.own ? L"" : kept, shape.own ? kept : L""});
+    }
+    const sceneedit::Result r = Apart(sceneedit::FromPicture(open_->folder->info().name, name, pixels->width, pixels->height, cuts));
+    if (!r) return Refuse("project.refused.picture", why);
+    project::Moment next = open_->now;
+    TakeIn(&next);
+    next.animation = r.moment;
+    Put(library, std::move(next), Restacked(Stack(), Ids(open_->layers), Ids(sceneedit::Tops(*r.moment))));
+    return true;
 }
 
-bool Projects::Set(const sceneedit::Result &r, std::vector<std::wstring> *made, std::wstring *why) {
+// In one stack no layer has the id of a component.
+sceneedit::Result Projects::Apart(sceneedit::Result r) const {
+    if (!r) return r;
+    theme::Theme t;
+    std::set<std::wstring> taken;
+    if (theme::Parse(*open_->now.theme, theme::Form::Installed, &t, nullptr))
+        for (const theme::Instance &i : t.components) taken.insert(i.id);
+    for (const auto &[id, i] : OverridesOf(*open_->now.edits).instances) taken.insert(id);
+    const std::vector<std::wstring> was = Ids(sceneedit::Tops(*r.moment));
+    if (std::none_of(was.begin(), was.end(), [&](const std::wstring &id) { return taken.count(id) > 0; })) return r;
+    sceneedit::Result given = sceneedit::GiveIds(*r.moment, taken);
+    if (!given) return given;
+    const std::vector<std::wstring> now = Ids(sceneedit::Tops(*given.moment));
+    given.made = std::move(r.made);
+    for (size_t n = 0; n < was.size(); ++n) std::replace(given.made.begin(), given.made.end(), was[n], now[n]);
+    return given;
+}
+
+bool Projects::Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
+                   const std::vector<std::wstring> *stack) {
+    const sceneedit::Result r = stack ? result : Apart(result);
     if (!r) {
         *why = r.why;
         return false;
     }
     project::Moment next = open_->now;
     next.animation = r.moment;
-    Step(std::move(next));
+    Put(library, std::move(next), stack ? *stack : Restacked(Stack(), Ids(open_->layers), Ids(sceneedit::Tops(*r.moment))));
     if (made) *made = r.made;
     return true;
+}
+
+void Projects::Put(Library &library, project::Moment next, const std::vector<std::wstring> &stack) {
+    const std::shared_ptr<const std::string> edits = open_->now.edits;
+    if (stack != Stack()) PutOrder(&next, stack);
+    Step(std::move(next));
+    if (!Stand() && *edits == *open_->now.edits) return;
+    // The library has what the project had before.
+    restacked_ = true;
+    library.RereadSettings();
+    library.Redraw(id());
 }
 
 bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
@@ -437,16 +633,63 @@ bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std
     Take(library);
     // The scene when the gesture began: the last step's, once the gesture has made it.
     const bool begun = open_->asked && open_->asked == open_->gesture && !open_->undo.empty() && open_->undo.back().animation;
-    const sceneedit::With with{[this](const scenedraft::Pixels &p) { return open_->folder->Put(p); },
+    sceneedit::With with{[this](const scenedraft::Pixels &p) { return open_->folder->Put(p); },
                                begun ? open_->undo.back().animation : open_->now.animation, canvas};
     sceneedit::Result all{open_->now.animation, L"", {}};
+    std::vector<std::wstring> stack = Stack(), layers = Ids(open_->layers);
     for (const json::Value &edit : edits) {
-        sceneedit::Result r = sceneedit::Apply(*all.moment, edit, with);
+        const json::Value &over = edit[L"over"];
+        std::vector<std::wstring> moving;
+        for (const json::Value &id : edit[L"ids"].Items()) moving.push_back(id.Str());
+        const auto moves = [&moving](const std::wstring &id) { return std::find(moving.begin(), moving.end(), id) != moving.end(); };
+        // Where in the scene the place in the stack is: under the next layer over it that stays.
+        std::wstring under = over.Str().empty() ? stack.front() : over.Str();
+        with.at.reset();
+        if (over.IsString()) {
+            auto it = std::find(stack.begin(), stack.end(), under);
+            if (it == stack.end()) return Refuse("project.refused.gone", why);
+            while (it != stack.begin() && moves(*it)) --it;
+            under = moves(*it) ? L"" : *it;
+            with.at = -1;
+            for (; it != stack.end() && *with.at < 0; ++it)
+                if (const auto layer = std::find(layers.begin(), layers.end(), *it); *it != under && !moves(*it) && layer != layers.end())
+                    with.at = (int)(layer - layers.begin());
+        }
+        sceneedit::Result r = Apart(sceneedit::Apply(*all.moment, edit, with));
+        if (!r) return Set(library, r, made, why);
+        std::vector<std::wstring> now = Ids(sceneedit::Tops(*r.moment));
+        stack = Restacked(stack, layers, now);
+        layers = std::move(now);
+        if (over.IsString()) {
+            if (moving.empty()) moving = r.made;
+            std::vector<std::wstring> taken;
+            for (const std::wstring &id : layers)
+                if (moves(id)) taken.push_back(id);
+            stack.erase(std::remove_if(stack.begin(), stack.end(), moves), stack.end());
+            const auto at = std::find(stack.begin(), stack.end(), under);
+            stack.insert(at == stack.end() ? stack.begin() : at + 1, taken.begin(), taken.end());
+            const auto ground = std::find(stack.begin(), stack.end(), layers.front());
+            std::rotate(stack.begin(), ground, ground + 1);
+        }
         r.made.insert(r.made.begin(), all.made.begin(), all.made.end());
         all = std::move(r);
-        if (!all) break;
     }
-    return Set(all, made, why);
+    return Set(library, all, made, why, &stack);
+}
+
+bool Projects::MoveTo(Library &library, const std::wstring &layer, size_t to) {
+    if (!open_) return false;
+    Take(library);
+    std::vector<std::wstring> stack = Stack();
+    const auto at = std::find(stack.begin() + 1, stack.end(), layer);
+    if (at == stack.end() || !open_->now.animation) return false;
+    const size_t from = (size_t)(at - stack.begin()) - 1;
+    stack.erase(at);
+    to = std::min(to, stack.size() - 1);
+    if (to == from) return false;
+    json::Value edit;
+    std::wstring why;
+    return json::Parse(LR"([{"do":"move","ids":[")" + layer + LR"("],"over":")" + stack[to] + LR"("}])", &edit) && Edit(library, edit.Items(), nullptr, &why);
 }
 
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
@@ -459,7 +702,7 @@ bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const
     const std::wstring name = open_->folder->Put(pixels);
     if (name.empty()) return Refuse("project.refused.disk", why);
     const sceneedit::Moment &scene = *open_->now.animation;
-    return Set(asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
+    return Set(library, asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
 }
 
 void Projects::Write(json::Writer &w) const {

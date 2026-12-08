@@ -8,6 +8,13 @@
 // The project has an undo of its own. A step is the whole project (project::Moment), so that changes to
 // its components and to its scene are undone in the order they were made; the library's own steps, which
 // an installed theme is undone by, hold nothing of it.
+//
+// Once its picture is animated, the picture's layers are the theme's: each of the scene that is in no group,
+// but for the lowest, which is the background, is a layer of the theme (theme.h) with the same id and the
+// name it has, and they lie with the components in one stack, the author's `order`. The scene alone says
+// which layers there are and how they follow one another, and the project's theme is given them as it is
+// read; what an edit of the scene changes is where the components lie among them, which the same step sets
+// (Restacked). A layer moved past another in the stack is moved in the scene.
 #pragma once
 
 #include <memory>
@@ -28,7 +35,7 @@ namespace app {
 // beside what the library has. Nothing it holds changes, so a thread building the project may have its own.
 class ProjectStore : public animelogon::ThemeStore {
 public:
-    ProjectStore(std::wstring dir, const project::Info &info, std::shared_ptr<const std::string> theme);
+    ProjectStore(std::wstring dir, const project::Info &info, const project::Moment &moment);
     bool LoadTheme(const std::wstring &id, animelogon::theme::Theme *theme, std::wstring *why) const override;
     bool LoadWallpaper(const std::wstring &id, animelogon::WallpaperInfo *info, std::wstring *why) const override;
     bool LoadComponent(const std::wstring &id, animelogon::skin::Skin *component, std::wstring *why) const override;
@@ -48,11 +55,20 @@ public:
 private:
     std::wstring dir_, id_, name_;
     std::shared_ptr<const std::string> theme_;
+    std::optional<std::vector<sceneedit::Top>> layers_;  // of its picture, once that is animated
 };
 
 // A person's or an author's changes to a theme as a project holds them (project::Moment::edits), and back.
 std::string EditsOf(const animelogon::ThemeOverrides &overrides);
 animelogon::ThemeOverrides OverridesOf(const std::string &edits);
+
+// The layers of a project's picture from the bottom up, the background first: those of its scene, or, of a
+// picture not animated, the picture itself without an id and the layers the theme has.
+std::vector<sceneedit::Top> LayersOf(const project::Moment &moment);
+// The stack of a project, the background first, once its layers have gone from `was` to `now`: each
+// component stays beside the layers it was beside. A new layer comes directly over the one under it, and
+// one that takes the place of others, as a group does and what it held, where the topmost of those was.
+std::vector<std::wstring> Restacked(const std::vector<std::wstring> &stack, const std::vector<std::wstring> &was, const std::vector<std::wstring> &now);
 
 class Projects : public Stores {
 public:
@@ -68,6 +84,8 @@ public:
     bool TryReadSettings(animelogon::Settings *out, std::wstring *why) const override;
     bool WriteSettings(const std::wstring &text) const override;
     uint64_t SettingsStamp() const override { return disk_.SettingsStamp(); }
+    uint64_t ThemeStamp(const std::wstring &theme) const override { return open_ && theme == id() ? stamp_ : 0; }
+    bool LayersPass(const std::wstring &theme) const override { return open_ && open_->now.animation && theme == id(); }
     animelogon::rotation::State ReadRotation() const override { return disk_.ReadRotation(); }
     bool LoadFile(const std::wstring &id, animelogon::files::File *out) const override;
     bool LoadFont(const std::wstring &id, animelogon::files::File *out) const override;
@@ -99,11 +117,17 @@ public:
     // slider still moving) is taken first, so that the order is the order things were done in.
     // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
     void Gesture(int gesture) { if (open_) open_->asked = gesture; }
+    // Its picture becomes a scene, and layers cut out of it become layers of that.
     bool Animate(Library &library, std::wstring *why);
     // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all; `canvas` is
-    // what those by the pointer are over.
+    // what those by the pointer are over. One with `over` names an item of the stack, which what it moves or
+    // makes goes directly over.
     bool Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
               const scenedrag::Canvas &canvas = {});
+    // Library::MoveTo for a layer of the scene, which may pass the others.
+    bool MoveTo(Library &library, const std::wstring &layer, size_t to);
+    // Whether the stack has another item, name or order since this was last asked.
+    bool StackChanged() { return std::exchange(restacked_, false); }
     // Painting on a mask: `bytes`, one a pixel, rows `area` wide, go into it. Nothing is a step, or written,
     // before EndStroke, which anything else done to the project calls first. Returns the mask as it is now,
     // for who shows it; null when there is none such.
@@ -141,16 +165,26 @@ private:
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
             int gesture = 0;
         } stroke;
+        // For `now`: what its picture's layers are, and the stores as the library sees them.
+        std::vector<sceneedit::Top> layers;
+        std::shared_ptr<const std::string> theme;
         std::unique_ptr<ProjectStore> store;
     };
+    bool Stand(bool anew = false) const;
+    std::vector<std::wstring> Stack() const;
+    sceneedit::Result Apart(sceneedit::Result result) const;
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;
     bool Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to);
-    bool Set(const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why);
+    bool Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
+             const std::vector<std::wstring> *stack = nullptr);
+    void Put(Library &library, project::Moment next, const std::vector<std::wstring> &stack);
 
     const Stores &disk_;
     std::unique_ptr<Opened> open_;
+    mutable uint64_t stamp_ = 0;
+    bool restacked_ = false;
     mutable std::wstring written_;  // settings.ini as it was last read or written, without the project
 };
 

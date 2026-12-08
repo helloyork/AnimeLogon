@@ -219,6 +219,12 @@ void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, co
     ShowProject();
     SendProject();
     AnswerProject(op, seq, ok, why, made);
+    // The layers of the scene are the theme's, and the components lie among them.
+    if (projects_.StackChanged() && library_.open() == projects_.id()) {
+        SendState();
+        RenderPreview();
+        SendPreview(seq);
+    }
 }
 
 void Host::ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why) {

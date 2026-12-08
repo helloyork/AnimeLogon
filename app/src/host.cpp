@@ -2919,7 +2919,11 @@ void Host::OnMessage(const json::Value &m) {
         // An item of the open theme's stack, a component or a layer, to place `to` of it from the bottom,
         // or as near as it may go. The stack it comes to is answered before the state.
         const std::wstring item = m[L"item"].Str();
-        const bool moved = library_.MoveTo(item, (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0));
+        const size_t to = (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0);
+        // A layer of the project's scene is moved there, past others too.
+        const bool scenes = library_.stores().LayersPass(library_.open()) && library_.Edited(library_.open()).FindLayer(item);
+        const bool moved = scenes ? projects_.MoveTo(library_, item, to) : library_.MoveTo(item, to);
+        if (scenes && moved && projects_.StackChanged()) ShowStage();
         const std::vector<std::wstring> stack =
             library_.open().empty() ? std::vector<std::wstring>() : library_.Edited(library_.open()).Stack();
         const auto at = std::find(stack.begin(), stack.end(), item);

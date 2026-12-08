@@ -79,6 +79,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/resources.cpp
         src/scenedrag.cpp
         src/sceneedit.cpp
+        src/scenestill.cpp
         src/stagedcapabilities.cpp
         src/steam_authors.cpp
         src/steam_client.cpp
