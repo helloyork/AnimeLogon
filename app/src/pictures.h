@@ -17,6 +17,7 @@
 #include "animelogon/skinpreview.h"
 #include "animelogon/theme.h"
 
+#include "parts.h"
 #include "wall.h"
 
 namespace app {
@@ -120,11 +121,20 @@ public:
     // before a picture is chosen for it -- where it shows the sample picture (skin::Skin::samples).
     // The theme's layers (layers.h) cover the components under them as on the logon screen; in a picture
     // of the components alone, what they cover is cut out. But not with `only`, whose one panel is whole.
+    // A wallpaper divided at its layers (parts.h) is drawn in its parts with the components between them: a scene's
+    // only with `themeId`, from what the lock screen drew for the theme or else what is drawn on a thread here, and
+    // until that has come with all the components over it (Drawn). In a picture of the components alone nothing is cut
+    // out for it: with `level`, only those with so many pieces under them are drawn.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
                const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
-               std::vector<Glass> *glasses = nullptr, bool samples = false);
+               std::vector<Glass> *glasses = nullptr, bool samples = false, const size_t *level = nullptr);
+    // While there are any, `parts` are what Theme draws `themeId`'s wallpaper from: a project's scene, which is drawn
+    // elsewhere, divided as DivisionOf says. Without pieces it is the whole of it, for the components to lie on.
+    void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) { given_ = {themeId, std::move(parts)}; }
+    // Waits for the scenes being drawn in parts.
+    void Wait();
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of
     // `width` x `height` with the values it is added with (components.h StartingValues) over its
@@ -132,7 +142,8 @@ public:
     // a format 2 component shows its Feed samples, and a <picture> setting the sample picture.
     bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
     // The shape of a theme's layer by its library id, at most `height` pixels high, in its own
-    // proportions, which are the wallpaper's: white, as opaque as the layer covers, premultiplied.
+    // proportions, which are the wallpaper's: white, as opaque as the layer covers, premultiplied. A layer by
+    // itself shows as it is.
     bool LayerShape(const std::wstring &shape, UINT height, animelogon::Picture *out);
 
     // What a page that draws a component itself -- one that moves, is dragged, comes in or takes input, and
@@ -150,7 +161,7 @@ public:
 
     // The themes whose still with their values the lock screen has drawn since a picture of them
     // was drawn from still.bmp in its place: their pictures are worth fetching again. One that does
-    // not come within two minutes is no longer looked for.
+    // not come within two minutes is no longer looked for. And those whose scene has been drawn in parts since.
     std::vector<std::wstring> Drawn();
 
     // Drops what was read from the stores, after they changed; once preloading, reads the stills of the
@@ -160,6 +171,15 @@ public:
 private:
     // What reads stills away from the window's thread (pictures.cpp).
     class Loader;
+    // What draws scenes in parts, on a thread of its own.
+    class Drawer;
+
+    // The wallpaper of `theme` divided as `division` says, no more than 1920 pixels wide, or no larger than it was
+    // given (Show); null when it is not there, or not yet.
+    std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division);
+    // The same on a display, as PlaceParts gives it.
+    std::shared_ptr<const Parts> PlacedParts(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
+                                             UINT width, UINT height, const std::vector<Screen> &screens);
 
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
@@ -185,6 +205,11 @@ private:
     const animelogon::Picture *CutFrom(const animelogon::theme::Theme &theme, const std::wstring &themeId);
 
     const Library &library_;
+    std::unique_ptr<Drawer> drawer_;  // once a scene is to be drawn
+    std::pair<std::wstring, std::shared_ptr<const Parts>> given_;
+    // The wallpapers in parts used last, and the one placed last, by everything they come from.
+    std::vector<std::pair<std::wstring, std::shared_ptr<const Parts>>> parts_;
+    std::pair<std::wstring, std::shared_ptr<const Parts>> placedParts_;
     std::map<std::wstring, animelogon::files::Shape> shapes_;  // by library id; no pixels for one unreadable
     // The shapes placed last, by everything they were placed by, so that dragging a component on the theme
     // page does not have them placed and blurred again at each step.

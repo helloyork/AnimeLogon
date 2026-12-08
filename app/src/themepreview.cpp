@@ -45,6 +45,7 @@
 #include "nv12.h"
 #include "soundloop.h"
 
+#include "parts.h"
 #include "pictures.h"
 
 #pragma comment(lib, "d2d1.lib")
@@ -483,7 +484,7 @@ public:
         const uint64_t utc = utc0_ + (uint64_t)std::llround(t * kTicks);
         bool ok = true;
         Picture wallpaper;  // as it is under the components, for the layers
-        if (steps_.size() > 1) wallpaper = *out;
+        if (steps_.size() > 1 && pieces_.empty()) wallpaper = *out;
         for (const layers::Step &step : steps_) {
             for (size_t i = step.first; i < step.last; ++i) {
                 SkinView &v = *views_[i];
@@ -495,10 +496,10 @@ public:
             if (step.layer == layers::kNone) break;
             // The layer over what is drawn so far, which the next components are drawn on.
             if (!ok || !ReadBack(out)) return false;
-            const std::vector<uint8_t> &shape = shapes_[(size_t)step.layer];
             Rows(height_, 1, [&](UINT y0, UINT y1) {
-                const size_t at = (size_t)y0 * width_;
-                layers::Cover(&out->bgra[at * 4], &wallpaper.bgra[at * 4], &shape[at], (size_t)(y1 - y0) * width_);
+                const size_t at = (size_t)y0 * width_, pixels = (size_t)(y1 - y0) * width_;
+                if (pieces_.empty()) layers::Cover(&out->bgra[at * 4], &wallpaper.bgra[at * 4], &shapes_[(size_t)step.layer][at], pixels);
+                else layers::LayOver(&out->bgra[at * 4], &pieces_[(size_t)step.layer].bgra[at * 4], pixels);
             });
             context_->UpdateSubresource(target_.Get(), 0, nullptr, out->bgra.data(), width_ * 4, 0);
         }
@@ -542,6 +543,38 @@ private:
         const UINT w = video_ ? (UINT)(main_.width() / factor_) : imageW_, h = video_ ? (UINT)(main_.height() / factor_) : imageH_;
         std::vector<size_t> over;
         std::vector<bool> there;
+        if (!theme_.layers.empty() && !theme_.layers.front().own.empty()) {
+            // Layers by themselves: the picture is taken apart into what lies under them and each as it lies over
+            // that (parts.h).
+            Parts parts, placed;
+            parts.back = std::move(image_);
+            parts.whole = true;
+            for (const ResolvedLayer &l : theme_.layers) {
+                std::vector<files::Shape> own(l.own.size());
+                files::Shape joined;
+                std::wstring why;
+                Picture piece;
+                bool read = true;
+                for (size_t i = 0; read && i < own.size(); ++i) read = files::ReadShape(l.own[i], &own[i], &why);
+                if (read && layers::Join(own, &joined)) piece = PieceOf(joined, parts.back.width, parts.back.height);
+                if (!piece.width) {
+                    ALOG(L"preview: layer %s: %s -- drawn without it", l.id.c_str(), why.c_str());
+                    continue;
+                }
+                over.push_back(l.over);
+                parts.pieces.push_back(std::move(piece));
+            }
+            there.assign(over.size(), true);
+            if (!over.empty() && PlaceParts(parts, theme_.fit, theme_.focus, theme_.brightness, theme_.blur, width_, height_, {}, &placed)) {
+                still_ = std::move(placed.back);
+                pieces_ = std::move(placed.pieces);
+            } else {
+                over.clear();
+                there.clear();
+            }
+            steps_ = layers::Steps(theme_.components.size(), over, there);
+            return;
+        }
         for (const ResolvedLayer &l : theme_.layers) {
             files::Shape shape;
             std::wstring why;
@@ -575,6 +608,7 @@ private:
             }
             imageW_ = image.width;
             imageH_ = image.height;
+            if (!theme_.layers.empty() && !theme_.layers.front().own.empty()) image_ = std::move(image);
         }
         Look(&still_);
         return true;
@@ -658,7 +692,9 @@ private:
     int factor_ = 1;
     Picture still_, shown_, ending_, blended_;
     UINT imageW_ = 0, imageH_ = 0;              // still_'s picture before it was placed
+    Picture image_;                             // that picture, when the theme's layers are by themselves
     std::vector<std::vector<uint8_t>> shapes_;  // the theme's layers', placed (PlaceShape)
+    std::vector<Picture> pieces_;               // or its layers by themselves, over still_ (PlaceParts)
     std::vector<layers::Step> steps_;           // of views_
     unsigned shownSerial_ = 0, endingSerial_ = 0;
 

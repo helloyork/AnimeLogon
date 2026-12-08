@@ -19,7 +19,8 @@
 // light and what it covers (files.h Shape) beside the picture W the scene was built as, which shows everything.
 // What lies under the layers is got back from W, the topmost layer taken off first: where light C lies over what
 // was covered to 1-a of it, (W - C) / (1-a) was there. Whatever that is off by where a is nearly 1 is covered
-// again as much, so that the layers laid back give W.
+// again as much, so that the layers laid back give W. Where the layer covers everything nothing tells what was
+// there, and W stays: no black for a blur, or a component's glass beside the layer, to draw in.
 //
 // The logon screen does this on the graphics card (overlay/src/presenter.h), the settings app's pictures
 // on the processor with what is here.

@@ -69,6 +69,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
+        src/parts.cpp
         src/pictures.cpp
         src/placesearch.cpp
         src/callcli.cpp

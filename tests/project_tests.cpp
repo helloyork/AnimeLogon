@@ -15,6 +15,7 @@
 #include "animelogon/scenehost.h"
 #include "animelogon/sha256.h"
 #include "junction.h"
+#include "pictures.h"
 #include "scenestill.h"
 
 using namespace projectbox;
@@ -451,6 +452,13 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     secure::RemoveTree(import);
 }
 
+int Off(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+    int most = a.size() == b.size() ? 0 : 999;
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+        if (i % 4 != 3) most = std::max(most, std::abs(a[i] - b[i]));
+    return most;
+}
+
 // The layers of a scene are those of the theme built from it, the hidden ones left out; whoever has the theme
 // moves components between them, and the layers stay in their order.
 TEST(ProjectBuiltWithItsScenesLayers) {
@@ -459,7 +467,7 @@ TEST(ProjectBuiltWithItsScenesLayers) {
     const Box box;
     Page page;
     CHECK(page.New(box.file, L"Harbour") && page.Animate());
-    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#802040"},{"do":"set","id":"fill-1","values":{"width":400,"height":300}},{"do":"add","kind":"group"},{"do":"add","kind":"particles","preset":"petals"})"));
+    CHECK(page.Edit(LR"({"do":"add","kind":"fill","color":"#802040"},{"do":"set","id":"fill-1","values":{"width":1920,"height":1080}},{"do":"add","kind":"group"},{"do":"add","kind":"particles","preset":"petals"})"));
     CHECK(page.Edit(LR"({"do":"rename","id":"particles-1","name":"Petals"},{"do":"set","id":"group-1","values":{"hidden":true}})"));
     CHECK(page.Edited(!page.library.AddInstance(L"battery", 0).empty()) && page.Edited(page.library.MoveTo(L"clock", 2)));
     CHECK(Words(StackOf(page)) == L"battery fill-1 clock group-1 particles-1 ");
@@ -472,6 +480,26 @@ TEST(ProjectBuiltWithItsScenesLayers) {
     std::vector<std::wstring> problems;
     const ResolvedTheme r = ResolveTheme(s, L"", &problems);
     CHECK(problems.empty() && r.layers.size() == 2 && r.layers[0].id == L"fill-1" && r.layers[1].id == L"particles-1");
+    // Its picture has the battery in front of everything until the scene has been drawn in parts, and then, with the
+    // second layer all over it, not at all.
+    page.library.Reload();
+    Pictures pictures(page.library);
+    theme::Theme without = t;
+    for (theme::Instance &i : without.components) i.visible = i.id != L"battery";
+    const auto drawn = [&](const theme::Theme &of) {
+        Picture p;
+        CHECK(pictures.Theme(of, 960, 540, Draw::Everything, &p, nullptr, nullptr, L"", nullptr, built));
+        return p.bgra;
+    };
+    const std::vector<uint8_t> before = drawn(t);
+    CHECK(Off(before, drawn(without)) > 40 && pictures.Drawn().empty());
+    for (int n = 0; n < 2; ++n) {
+        drawn(n ? without : t);
+        pictures.Wait();
+        CHECK(pictures.Drawn() == Ids{built} && pictures.Drawn().empty());
+        drawn(n ? without : t);
+    }
+    CHECK(Off(drawn(t), drawn(without)) <= 1 && Off(drawn(t), before) > 40);
     // As a person who has the theme.
     Page other;
     CHECK(other.library.Open(built) && other.Edited(other.library.MoveTo(L"battery", 2)) && other.library.Edited(built).Stack() == (Ids{L"fill-1", L"clock", L"battery", L"particles-1"}));
@@ -480,13 +508,6 @@ TEST(ProjectBuiltWithItsScenesLayers) {
     page.library.Reload();
     CHECK(page.Edit(LR"({"do":"rename","id":"particles-1","name":"Snow"})") && page.Build(&built) == Outcome::Done);
     CHECK(page.library.Edited(built).Stack() == (Ids{L"fill-1", L"particles-1", L"clock", L"battery"}) && page.library.Edited(built).layers[1].name == L"Snow");
-}
-
-int Off(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-    int most = a.size() == b.size() ? 0 : 999;
-    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
-        if (i % 4 != 3) most = std::max(most, std::abs(a[i] - b[i]));
-    return most;
 }
 
 // A scene in which nothing moves is built as a picture, and each of its layers by itself: more than the

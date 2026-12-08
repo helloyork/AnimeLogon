@@ -166,25 +166,13 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     // Where the scene is divided for the components between its own layers, and likewise a picture with layers
     // by themselves: which of them cover what is the same whichever components are hidden.
     std::vector<bool> divided(edited.layers.size(), false);
-    if (takesLayers && !edited.layers.empty() && edited.layers.front().own) {
-        std::vector<size_t> over;
-        for (const theme::Layer &l : edited.layers) over.push_back(l.over);
-        if (r.wallpaper->kind != WallpaperKind::Image) takesLayers = false, Report(problems, L"theme " + id + L": its layers are a picture's -- passed over");
-        else for (const size_t l : layers::Divided(over)) divided[l] = true;
-    } else if (takesLayers && !edited.layers.empty() && edited.layers.front().OfScene()) {
-        std::vector<size_t> found, over;
-        size_t node = 0;  // the one last found; the lowest covers nothing
-        for (size_t l = 0; l < edited.layers.size(); ++l) {
-            const auto at = nodes.empty() ? nodes.end() : std::find(nodes.begin() + (ptrdiff_t)node + 1, nodes.end(), edited.layers[l].id);
-            if (at == nodes.end()) {
-                Report(problems, L"theme " + id + L": layer " + edited.layers[l].id + L" is none of its wallpaper's in this place -- passed over");
-                continue;
-            }
-            node = (size_t)(at - nodes.begin());
-            found.push_back(l);
-            over.push_back(edited.layers[l].over);
-        }
-        for (const size_t f : layers::Divided(over)) divided[found[f]] = true;
+    if (takesLayers) {
+        std::vector<size_t> strange;
+        for (const size_t l : DividedAt(edited, r.wallpaper->kind, nodes, &strange)) divided[l] = true;
+        for (const size_t l : strange)
+            Report(problems, L"theme " + id + L": layer " + edited.layers[l].id + L" is none of its wallpaper's in this place -- passed over");
+        // All of a picture's layers, over another kind of wallpaper.
+        if (!strange.empty() && edited.layers.front().own) takesLayers = false;
     }
     // The layers stand where they do among the components that are shown. One over none of those covers
     // nothing: its shape is not even looked for.
@@ -247,6 +235,32 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
 }  // namespace
 
 bool TakesLayers(const WallpaperInfo &w) { return !w.builtIn && w.kind != WallpaperKind::Plugin; }
+
+std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes, std::vector<size_t> *strange) {
+    std::vector<size_t> found, over;
+    if (theme.layers.empty() || (!theme.layers.front().own && !theme.layers.front().OfScene())) return found;
+    size_t node = 0;  // the one last found; the lowest covers nothing
+    for (size_t l = 0; l < theme.layers.size(); ++l) {
+        if (theme.layers[l].own) {
+            if (kind != WallpaperKind::Image) {
+                if (strange) strange->push_back(l);
+                continue;
+            }
+        } else {
+            const auto at = nodes.empty() ? nodes.end() : std::find(nodes.begin() + (ptrdiff_t)node + 1, nodes.end(), theme.layers[l].id);
+            if (at == nodes.end()) {
+                if (strange) strange->push_back(l);
+                continue;
+            }
+            node = (size_t)(at - nodes.begin());
+        }
+        found.push_back(l);
+        over.push_back(theme.layers[l].over);
+    }
+    std::vector<size_t> at;
+    for (const size_t f : layers::Divided(over)) at.push_back(found[f]);
+    return at;
+}
 
 const ThemeStore &DiskStore() {
     static const Disk disk{};

@@ -131,7 +131,7 @@ Texture2D<float4> own3 : register(t10);
 
 float3 Without(float3 c, float4 own) {
     float left = 1.0 - own.a;
-    return left > 0.5 / 255.0 ? saturate((c - own.rgb) / left) : float3(0, 0, 0);
+    return left > 1.5 / 255.0 ? saturate((c - own.rgb) / left) : c;
 }
 float4 OwnAt(Texture2D<float4> own, float2 uv, float4 at) {
     uv = uv * at.xy + at.zw;

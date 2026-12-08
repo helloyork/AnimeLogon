@@ -1317,6 +1317,37 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
                 std::printf("    %ux%u on %zu, fit %d, brightness %g, blur %g, %s: %d beside the rings, %d between; rings %d\n", got.width, got.height, c.monitors->size(),
                             (int)c.fit, c.brightness, c.blur, scene2 ? "a scene's still" : "a picture", beside, between, Apart(got, untouched));
                 CHECK(beside <= 2 && between <= 2 && Apart(got, untouched) > 40);
+                // The settings app's picture of it: the logon screen's where a pixel is a pixel, as the two enlarge a
+                // picture differently, and everywhere the whole picture where no ring is.
+                const auto drawn = [&](theme::Theme t, bool parts) {
+                    t.fit = c.fit, t.brightness = c.brightness, t.blur = c.blur;
+                    Settings s;
+                    s.componentDisplays = ComponentDisplays::All;
+                    if (c.monitors->size() > 1) s.monitorMode = MonitorMode::Span;
+                    s.theme = box.Theme(t);
+                    if (parts) {
+                        size_t i = 0;
+                        const image::Picture *of[]{&sky, &her, &top};
+                        for (const std::wstring &f : SceneStillParts(s.theme, t.wallpaper, {}, {L"her", L"top"})) Write(f, bitmap::BuildPiece(320, 240, of[i]->bgra.data(), of[i]->bgra.size())), ++i;
+                    }
+                    Write(paths::SettingsPath(), ToUtf8(SerializeSettings(s)));
+                    app::Library library(app::DiskStores());
+                    app::Pictures pictures(library);
+                    const RECT bounds = VirtualBounds(*c.monitors);
+                    const std::vector<app::Screen> wall = app::Wall(s, *c.monitors, (UINT)bounds.right, (UINT)bounds.bottom);
+                    Picture p;
+                    CHECK(pictures.Theme(library.Edited(s.theme), (UINT)bounds.right, (UINT)bounds.bottom, app::Draw::Everything, &p, nullptr, wall.empty() ? nullptr : &wall, L"", nullptr, s.theme));
+                    return p;
+                };
+                const Picture app = drawn(scene2 ? moving : still, scene2), plain = drawn(bare, false);
+                int beyond = 0;
+                for (size_t i = 0; i < app.bgra.size(); i += 4) {
+                    if (memcmp(&on[0].bgra[i], &on[1].bgra[i], 3) != 0 || memcmp(&on[2].bgra[i], &on[3].bgra[i], 3) != 0) continue;
+                    for (int k = 0; k < 3; ++k) beyond = std::max(beyond, std::abs(app.bgra[i + k] - plain.bgra[i + k]));
+                }
+                const int same = c.monitors == &tiny ? Apart(app, got) : 0;
+                std::printf("      the settings app's: %d beside the rings, %d from the logon screen's\n", beyond, same);
+                CHECK(app.width == got.width && beyond <= 2 && same <= (c.blur > 0 ? 3 : 2) && Apart(app, plain) > 40);
                 if (!scene2 || c.monitors != &tiny) continue;
                 // The live scene, here showing what the still does: in its place, fading in over the still in
                 // pieces, and where there is only the whole still.
@@ -1329,6 +1360,12 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
                 CHECK(Apart(shown(moving, 2, false, 0.0f), all) <= 2);
             }
         }
+        // The cover the Workshop shows has a picture's layers between its components too.
+        Picture a, b, plain;
+        for (const auto &[t, to] : {std::pair{&still, &a}, {&bare, &plain}}) CHECK(app::themepreview::Cover({}, box.Theme(*t), DiskStore(), box.box + L"\\cover.jpg").ok && LoadPicture(box.box + L"\\cover.jpg", 0, to));
+        bare.components = {low, high};
+        CHECK(app::themepreview::Cover({}, box.Theme(bare), DiskStore(), box.box + L"\\cover.jpg").ok && LoadPicture(box.box + L"\\cover.jpg", 0, &b));
+        CHECK(Apart(a, b) > 40 && Apart(a, plain) > 40);
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }

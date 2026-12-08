@@ -27,6 +27,10 @@ struct Still {
 bool Draw(const animelogon::scenedraft::State &scene, const animelogon::scenedraft::Source &pixels, int width, int height,
           const animelogon::scenegraph::Framing &framing, const std::vector<std::wstring> &pieces, const std::atomic<bool> &cancel, Still *out,
           std::wstring *why);
+// A scene installed in `directory`, with `values` for its settings, as its still.bmp is drawn: the whole canvas, as
+// large as said. At most scene::PiecesFor that size.
+bool Draw(const std::wstring &directory, const animelogon::scenegraph::Values &values, int width, int height,
+          const std::vector<std::wstring> &pieces, const std::atomic<bool> &cancel, Still *out, std::wstring *why);
 
 // Whether a picture can stand for the scene: nothing in it moves, whoever uses it can set nothing, and it
 // neither looks at anything outside it nor places anything by the display.

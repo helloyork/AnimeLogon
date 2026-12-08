@@ -47,6 +47,13 @@ struct ResolvedComponent {
 // shapes stand still and its own layers move with it. A plugin's has a front layer of its own, and the built-in one nothing to cut.
 bool TakesLayers(const WallpaperInfo &wallpaper);
 
+// The layers of `theme` that its wallpaper, of this `kind`, is divided at for the components between them
+// (layers.h Divided), from the bottom, by their places among its layers: those of a scene whose nodes at the top
+// level are `nodes`, from the bottom, or a picture's by themselves. `strange` gets the layers the wallpaper does not
+// have in that place.
+std::vector<size_t> DividedAt(const theme::Theme &theme, WallpaperKind kind, const std::vector<std::wstring> &nodes,
+                              std::vector<size_t> *strange = nullptr);
+
 struct ResolvedLayer {
     std::wstring id;
     std::wstring shape;  // its shape's file (files.h ReadShape); empty for a scene's own, the node `id`

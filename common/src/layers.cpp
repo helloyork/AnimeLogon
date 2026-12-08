@@ -116,8 +116,8 @@ std::vector<uint8_t> PlaceOwn(const files::Shape &own, double left, double top, 
 void TakeOff(uint8_t *drawn, const uint8_t *own, size_t pixels) {
     for (size_t i = 0; i < pixels; ++i, drawn += 4, own += 4) {
         const int left = 255 - own[3];
-        for (int c = 0; c < 3 && (own[c] || own[3]); ++c)
-            drawn[c] = left ? (uint8_t)std::clamp(((drawn[c] - own[c]) * 255 + left / 2) / left, 0, 255) : 0;
+        for (int c = 0; c < 3 && left > 1 && (own[c] || own[3]); ++c)
+            drawn[c] = (uint8_t)std::clamp(((drawn[c] - own[c]) * 255 + left / 2) / left, 0, 255);
     }
 }
 

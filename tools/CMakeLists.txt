@@ -44,7 +44,9 @@ add_executable(lock_picture lock_picture.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/wallhealth.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
     ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/parts.cpp
     ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp
     ${PROJECT_SOURCE_DIR}/app/src/library.cpp
     ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp

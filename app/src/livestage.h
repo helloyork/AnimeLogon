@@ -37,6 +37,8 @@ public:
     // shows the newest change at the moment and framing of `inputs`. It is this stage's own until the next call.
     const animelogon::plugin::Layers *Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
                                             animelogon::RenderQuality quality, bool *fresh);
+    // The frame given last, if there has been one since Stop.
+    const animelogon::plugin::Layers *Last() const { return any_ ? &last_ : nullptr; }
     // Where every layer is in the frame given last, as an object by its id: `now`, its corners as drawn, and
     // `rest`, without motions (its own top left, top right, bottom right and bottom left, x and y of each);
     // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. In fractions of the

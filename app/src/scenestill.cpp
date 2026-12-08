@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <functional>
 
+#include "animelogon/bitmap.h"
+#include "animelogon/scenehost.h"
 #include "animelogon/scenelive.h"
 
 using namespace animelogon;
@@ -67,6 +69,41 @@ bool Draw(const scenedraft::State &state, const scenedraft::Source &pixels, int 
         if (last) return true;
         from += count - 1;
     }
+}
+
+bool Draw(const std::wstring &directory, const sg::Values &values, int width, int height, const std::vector<std::wstring> &pieces,
+          const std::atomic<bool> &cancel, Still *out, std::wstring *why) {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    scene::Files files;
+    sg::Document d;
+    if (!scene::Device(&device, why) || !scene::LoadWithValues(directory, values, &files, &d, why)) return false;
+    // The logon screen's own still in pieces is drawn the same way (overlay/src/scenestills.cpp).
+    scene::Options options;
+    options.tier = {true, 0, 1};
+    options.quality = RenderQuality::Highest;
+    options.initial.data.time = d.still;
+    options.initial.pieces = pieces;
+    options.room = pieces.size();
+    scene::Host host;
+    if (!host.Start(device.Get(), files, width, height, options, why)) return false;
+    for (const ULONGLONG began = GetTickCount64(); !host.Ready(); Sleep(5)) {
+        if (cancel) return why->clear(), false;
+        host.Poll();
+        if (host.Failed(why)) return false;
+        if (GetTickCount64() - began > kGiveUpMs) return *why = L"no picture in 30 seconds", false;
+    }
+    if (host.Pieces() != pieces.size()) return *why = L"it is not in as many pieces as it was asked for in", false;
+    *out = {};
+    out->width = width;
+    out->height = height;
+    for (size_t i = 0; i <= pieces.size(); ++i) {
+        std::vector<uint8_t> bmp = host.Bitmap(why, i);
+        if (bmp.size() != bitmap::kHeaderBytes + (size_t)width * height * 4) return false;
+        bmp.erase(bmp.begin(), bmp.begin() + bitmap::kHeaderBytes);
+        if (i) out->pieces.push_back({{0, 0, width, height}, std::move(bmp)});
+        else out->back = std::move(bmp);
+    }
+    return true;
 }
 
 bool IsPicture(const sg::Document &d) {
