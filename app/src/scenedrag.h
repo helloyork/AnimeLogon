@@ -1,0 +1,58 @@
+// Moving, sizing and turning a scene's layers by the pointer: from where it was pressed and where it is now,
+// in the pixels of the picture of the scene (scenestage.h), to the attributes that put the layer there,
+// whatever groups, turns and scales it is under.
+//
+// Reckoned with every motion at rest, so that what a drag makes does not depend on the moment it is made:
+// a layer moves as its marks at rest do. A property that keys or data set rather than add to is moved by
+// moving all the values they set.
+//
+// A group without a size of its own is as large as what it holds, and turns about a point of that: moving
+// what is in it would move everything else there. So the groups round a layer are moved and sized with it
+// just so that nothing but the layer moves. Only what fills such a group goes on filling it.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "animelogon/scenestage.h"
+
+namespace app::scenedrag {
+
+// The picture the pointer is over.
+struct Canvas {
+    double width = 0, height = 0;  // pixels
+    animelogon::scenegraph::Framing framing;
+    animelogon::scenegraph::OwnSize own;
+};
+
+enum class Kind { Move, Size, Turn };
+struct Drag {
+    Kind kind = Kind::Move;
+    std::vector<std::wstring> ids;            // one, except to move
+    animelogon::scenegraph::Point from, to;   // pixels of the canvas
+    // Size: the side or corner held, of n, s, w and e. `keep`: it keeps its shape. `middle`: its middle
+    // stays where it is, and not what is opposite the handle.
+    std::wstring handle;
+    bool keep = false, middle = false;
+    double step = 0;    // Turn: the degrees the angle comes to are a multiple of, or 0
+    // A layer that fills what it is in (a background, nearly always) stays as it is unless this says
+    // that it gets a place and a size of its own.
+    bool free = false;
+};
+
+enum class Refusal {
+    None,
+    Gone,    // there is no such layer
+    Fills,   // it fills what it is in, and `free` does not say otherwise
+    Around,  // a group round it fills what it is in, and would become another size
+    Not,     // it has no size to take hold of, or the drag is none
+};
+
+// Makes the drag in `document`: in the attributes and motions of its nodes, not in its text, and only of the
+// layers dragged and the groups they are in. Refused, the document is as it was.
+Refusal Make(animelogon::scenegraph::Document *document, const Canvas &canvas, const Drag &drag);
+
+// A number as a document writes it: at most four decimals, and no more than it needs.
+std::wstring Text(double value);
+
+}  // namespace app::scenedrag

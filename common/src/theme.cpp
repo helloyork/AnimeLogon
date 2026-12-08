@@ -110,16 +110,17 @@ public:
 
     bool Run(const xml::Element &root) {
         if (root.name != L"theme") return Fail(root, L"the root element must be <theme>");
+        // A newer format first, as anything else in it may be new as well.
+        for (const auto &[name, value] : root.attributes)
+            if (long long n = 0; name == L"format" && ParseInt(value, &n) && n > 3) {
+                newer_ = true;
+                return Fail(root, L"format " + value + L" needs a newer AnimeLogon");
+            }
         // `second` and `third`: the theme says at least that format.
         bool format = false, second = false, third = false;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"format") {
-                if (value != L"1" && value != L"2" && value != L"3") {
-                    long long n = 0;
-                    newer_ = ParseInt(value, &n) && n > 3;
-                    return Fail(root, newer_ ? L"format " + value + L" needs a newer AnimeLogon"
-                                             : L"unsupported format " + value);
-                }
+                if (value != L"1" && value != L"2" && value != L"3") return Fail(root, L"unsupported format " + value);
                 format = true;
                 third = value == L"3";
                 second = third || value == L"2";

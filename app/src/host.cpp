@@ -435,11 +435,21 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"filter", g.filter).EndObject();
 }
 
-// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON.
-std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height) {
+// What covers the components the page draws itself, by instance (Host::Covers); nothing when nothing does.
+void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &covers) {
+    if (covers.empty()) return;
+    w.Key(L"covers").BeginObject();
+    for (const auto &[instance, address] : covers) w.Member(instance, address);
+    w.EndObject();
+}
+
+// A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON,
+// and what covers the glass that is under a layer.
+std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height, const std::map<std::wstring, std::wstring> &covers = {}) {
     if (glasses.empty()) return L"";
     json::Writer w;
     w.BeginObject().Member(L"width", (int)width).Member(L"height", (int)height);
+    WriteCovers(w, covers);
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses) WriteGlass(w, g);
     w.EndArray().EndObject();
@@ -632,7 +642,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_SIZE:
-        if (wp == SIZE_MINIMIZED) scenePreviews_.clear();
+        if (wp == SIZE_MINIMIZED) {
+            scenePreviews_.clear();
+            stage_.Rest();
+        }
         Fit();
         return 0;
     case WM_TIMER:
@@ -721,6 +734,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             // kept a while, so that the next change does not wait for its renderer to start.
             if (GetTickCount64()-it->second.used > (it->second.still ? 30000u : 1500u)) it=scenePreviews_.erase(it); else ++it;
         }
+        if (stage_.Running() && GetTickCount64() - stageFrames_.used > (stageFrames_.still ? 30000u : 1500u)) stage_.Rest();
         // A scene theme's still with its values, drawn by the lock screen after the theme's pictures
         // were drawn from still.bmp: those pictures are fetched again.
         if (const std::vector<std::wstring> drawn = pictures_.Drawn(); !drawn.empty()) {
@@ -852,6 +866,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
+        StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
         if (controller_) controller_->Close();
@@ -1084,6 +1099,14 @@ void Host::SendState() {
     w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
     w.Key(L"library").BeginObject();
     library_.WriteLibrary(w);
+    // The themes a project may be made of, which the library's menus offer.
+    w.Key(L"forProjects").BeginArray();
+    {
+        const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+        for (const ThemeEntry &e : library_.themes())
+            if (ForProject(e.id, records)) w.String(e.id);
+    }
+    w.EndArray();
     w.EndObject();
     w.Key(L"open");
     library_.WriteOpen(w);
@@ -1100,7 +1123,7 @@ bool Host::OnAsked(const COPYDATASTRUCT &cd) {
         return true;
     }
     if (cd.dwData == kAskEdit || cd.dwData == kAskShow) {
-        // Each only of the window it is for: themes are shown in the Editor, everything else in the other.
+        // Each only of the window it is for: projects are made in the Editor, everything else is the other's.
         if ((cd.dwData == kAskEdit) != editor_ || cd.cbData % sizeof(wchar_t) || cd.cbData > 160 * sizeof(wchar_t) || (cd.cbData && !cd.lpData))
             return false;
         const std::wstring what(static_cast<const wchar_t *>(cd.lpData), cd.cbData / sizeof(wchar_t));
@@ -1134,6 +1157,8 @@ void Host::Reveal() {
     if (editor_ && !library_.Entry(what)) Reread();
     if (editor_ && !library_.Entry(what)) return;
     if (editor_) return Edit(what);
+    // Nor one the Editor built.
+    if (what.rfind(L"theme:", 0) == 0 && !library_.Entry(what.substr(6))) Reread();
     json::Writer w;
     w.BeginObject().Member(L"type", L"show").Member(L"what", what).EndObject();
     Send(w);
@@ -1277,7 +1302,7 @@ void Host::SendEnvironment() {
 void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
-    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
+    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_).Member(L"animated", previewAnimated_);
     // Drawn smaller than the page asked, for a live edit (RenderPreview): only this picture is.
     w.Member(L"reduced", drawnW_ < previewW_);
     // The panels left out of the picture, for the page to draw from frames (livepanels.h).
@@ -1309,6 +1334,8 @@ void Host::SendPreview(int seq) {
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses_) WriteGlass(w, g);
     w.EndArray();
+    // What covers the components it draws itself, the glass included (Covers).
+    WriteCovers(w, previewCovers_);
     // Several only when spanning: the displays, in the picture's pixels.
     w.Key(L"screens").BeginArray();
     for (const Screen &s : screens_) {
@@ -1358,6 +1385,7 @@ bool Host::FollowCard(bool displays) {
     cardDisplay_ = display;
     ChooseCardAgain();
     scenePreviews_.clear();
+    stage_.Rest();
     lock_.reset();
     lockKey_.clear();
     return true;
@@ -1390,9 +1418,10 @@ constexpr UINT kLiveWidth = 1280;
 void Host::RenderPreview(bool live) {
     bounds_.clear();
     glasses_.clear();
+    previewCovers_.clear();
     previewBytes_.clear();
     screens_.clear();
-    previewLayer_ = false;
+    previewLayer_ = previewAnimated_ = false;
     drawnW_ = previewW_;
     drawnH_ = previewH_;
     if (live && drawnW_ > kLiveWidth) {
@@ -1405,7 +1434,8 @@ void Host::RenderPreview(bool live) {
     // A video wallpaper plays in the page itself, under the components drawn here.
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
-    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
+    previewAnimated_ = ProjectAnimated(library_.open());
+    previewLayer_ = previewAnimated_ || library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
@@ -1417,7 +1447,18 @@ void Host::RenderPreview(bool live) {
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
                         &screens_, L"", nullptr, L"", &previewMoving_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
+    // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
+    if (library_.settings().components) previewCovers_ = Covers(library_.open(), t, previewW_, previewH_, true);
     ++previewRev_;
+}
+
+std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
+    std::map<std::wstring, std::wstring> covers;
+    if (t.layers.empty()) return covers;
+    const std::wstring size = Format(L".png?w=%u&h=%u%s&k=", width, height, wall ? L"&wall=1" : L"") + Pictures::CoverKey(t);
+    for (const auto &[instance, lowest] : pictures_.Covered(t))
+        covers[instance] = L"cover/" + themeId + L"/" + std::to_wstring(lowest) + size;
+    return covers;
 }
 
 void Host::Edited(bool ok, bool live, int seq) {
@@ -1487,6 +1528,11 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const WallpaperInfo *plugged = nullptr;
     const UINT asked = width;
     const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
+    // The open project's, whose picture has become a scene: the one being edited, not one of the library's.
+    if (ProjectAnimated(id)) {
+        *bounds = L"[]";
+        return ProjectFrame(width, height, query, time, motion, bytes, headers, pictureBytes);
+    }
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();++it) if (it->second.used < oldest->second.used) oldest=it;
@@ -1554,13 +1600,8 @@ int Numbers(const std::wstring &text, int *out, int most) {
 // A length in ten-thousandths of `whole` pixels, in pixels.
 int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
 
-// PluginFrame's answer when its program has drawn nothing since the frame it sent last: OnResource
-// sends 204 with this header, and the page asks again shortly (media.tsx SceneFrames).
-constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
 // SharedFrame's: the body is JSON saying where in the shared memory the frame is.
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
-// ScenePicture's: the page asks again though it wants only one picture.
-constexpr const wchar_t *kMoreFrames = L"X-Scene-More: 1";
 
 // The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
 // straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
@@ -1950,10 +1991,7 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     return true;
 }
 
-bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
-                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
-    entry->still = !motion;
-    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
+bool Host::SceneInputs(const std::wstring &id, double time, SceneEntry *entry, scene::Inputs *input) {
     // What plays is read anew after a while in which nothing asked; until it is known, the scene goes on
     // with what was known before, and one that has drawn nothing yet waits for it.
     bool known = false;
@@ -1961,16 +1999,26 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     snapshot.media = previewMedia_.Get(library_.settings().media, &known);
     if (known) entry->media = snapshot.media;
     else if (entry->sent) snapshot.media = entry->media;
-    else {
-        *headers = kSameFrame;
-        return true;
-    }
+    else return false;
     snapshot.battery = data::ReadBattery();
     FILETIME utc{};
     GetSystemTimeAsFileTime(&utc);
+    scene::SetData(&input->data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
+    input->data.time = time;
+    const theme::Theme t = library_.Edited(id);
+    input->framing = {t.fit, t.focus};
+    return true;
+}
+
+bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
+                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
+    entry->still = !motion;
+    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
     scene::Inputs input;
-    scene::SetData(&input.data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
-    input.data.time = time;
+    if (!SceneInputs(id, time, entry, &input)) {
+        *headers = kSameFrame;
+        return true;
+    }
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
@@ -2235,6 +2283,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
+            // The component itself whole: the page covers it where it moves to (cover/, below).
+            if (what == L"only") t.layers.clear();
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
@@ -2309,8 +2359,37 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             std::vector<Glass> glasses;
             if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
                 body = Png(p);
-                glassHeader = GlassHeader(glasses, w, h);
+                glassHeader = GlassHeader(glasses, w, h, glasses.empty() ? std::map<std::wstring, std::wstring>() : Covers(id, t, w, h, shaped));
             }
+        }
+        type = L"image/png";
+    } else if (path.rfind(L"recent/", 0) == 0 && EndsWith(path, L".png")) {
+        // The picture a project of the Editor's list keeps of itself: recent/<its place in the list last
+        // sent>.png (host_project.cpp projectRecent).
+        const size_t n = (size_t)wcstoul(path.c_str() + 7, nullptr, 10);
+        if (n < recent_.size() && !secure::ReadFileBytes(recent_[n] + kProjectPicture, &body, 8 * 1024 * 1024)) body.clear();
+        type = L"image/png";
+    } else if (path.rfind(L"cover/", 0) == 0 && EndsWith(path, L".png")) {
+        // What the layers over a component leave to be seen of it, for the page to cover a component it
+        // draws itself: cover/<theme>/<the lowest layer>.png?w=&h=, as Covers names it (`wall`: the
+        // displays the theme spans lie on it as on the stage; `k` is for the page alone).
+        const size_t slash = path.find(L'/', 6);
+        const std::wstring id = slash == std::wstring::npos ? L"" : path.substr(6, slash - 6);
+        if (library_.Entry(id)) {
+            const UINT w = ParamSize(query, L"w", 960, 3840), h = ParamSize(query, L"h", 540, 3840);
+            const std::vector<Screen> wall = Param(query, L"wall") == L"1" ? Wall(w, h) : std::vector<Screen>();
+            if (pictures_.Cover(library_.Edited(id), (size_t)_wtoi(path.c_str() + slash + 1), w, h, wall, &p)) body = Png(p);
+        }
+        type = L"image/png";
+    } else if (path.rfind(L"shape/", 0) == 0 && EndsWith(path, L".png")) {
+        // The shape of one of a theme's layers, as Library::WriteOpen names it: shape/<theme>/<layer>/
+        // <the start of its shape's id>.png?h=<pixels>, white with the shape as its alpha.
+        const size_t a = path.find(L'/', 6), b = a == std::wstring::npos ? a : path.find(L'/', a + 1);
+        const std::wstring id = a == std::wstring::npos ? L"" : path.substr(6, a - 6);
+        if (b != std::wstring::npos && library_.Entry(id)) {
+            const theme::Theme t = library_.Edited(id);
+            const theme::Layer *l = t.FindLayer(path.substr(a + 1, b - a - 1));
+            if (l && pictures_.LayerShape(l->shape, ParamSize(query, L"h", 96, 1080), &p)) body = Png(p);
         }
         type = L"image/png";
     } else if (path.rfind(L"greeting/", 0) == 0 && EndsWith(path, L".wav")) {
@@ -2411,9 +2490,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const theme::Theme t = library_.Edited(id);
             // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
             const RegionalFormat format = UserFormat();
+            // What covers each, as large as its pictures (below).
+            const UINT width = ParamSize(query, L"w", 960, 3840);
+            UINT height = ParamSize(query, L"h", 0, 3840);
+            const bool shaped = height == 0;
+            if (shaped) Shape(id, width, &height);
+            const std::map<std::wstring, std::wstring> covers = Covers(id, t, width, height, shaped);
             for (const theme::Instance &i : t.components) {
                 skin::Skin skin;
                 if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
+                const auto cover = covers.find(i.id);
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
@@ -2442,7 +2528,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
                     w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
-                    w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
+                    w.Member(L"instance", i.id).Member(L"takes", takes);
+                    if (cover != covers.end()) w.Member(L"cover", cover->second);
+                    w.EndObject();
                 }
             }
         }
@@ -2520,18 +2608,26 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
         // The panels of a theme the page draws from frames over a picture that leaves them out
         // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
-        // None on a wall of displays, nor where components are not shown.
+        // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
+        // have a layer over them (Covers).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
         json::Writer w;
+        std::map<std::wstring, std::wstring> covers;
         w.BeginObject().Key(L"panels").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const UINT width = ParamSize(query, L"w", 384, 3840);
             UINT height = 0;
             Shape(id, width, &height);
-            if (Wall(width, height).empty())
-                for (const std::wstring &part : live_.Panels(library_.Edited(id))) w.String(part);
+            if (Wall(width, height).empty()) {
+                const theme::Theme t = library_.Edited(id);
+                const std::vector<std::wstring> panels = live_.Panels(t);
+                for (const std::wstring &part : panels) w.String(part);
+                if (!panels.empty()) covers = Covers(id, t, width, height, false);
+            }
         }
-        w.EndArray().EndObject();
+        w.EndArray();
+        WriteCovers(w, covers);
+        w.EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -2645,6 +2741,11 @@ void Host::OnMessage(const json::Value &m) {
         // The entry the same page's frames came from, their size taken as OnResource takes it.
         const auto id=m[L"theme"].Str();
         if (!library_.Entry(id)) return;
+        // Going on at another size, the same renderer is kept until the first frame is asked for at it.
+        if (ProjectAnimated(id)) {
+            if (!m[L"resized"].Bool()) StopStage();
+            return;
+        }
         UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);
         width = width ? std::min<UINT>(width, 3840) : 960;
         if (!height) Shape(id, width, &height);
@@ -2682,6 +2783,8 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring instance = m[L"instance"].Str();
 
     if (op == L"ready") {
+        // A page loaded again knows of no project yet.
+        projectSent_.clear();
         SendEnvironment();
         SendState();
         ready_ = true;
@@ -2692,7 +2795,7 @@ void Host::OnMessage(const json::Value &m) {
         // The page has written what its fields held (WM_CLOSE).
         if (closing_ && !commit::Elevating()) CloseNow();
     } else if (op == L"editor") {
-        // The Editor, at a theme's page or as it is.
+        // The Editor, to make a new project of a theme, or as it is.
         const std::wstring id = m[L"theme"].Str();
         if (!editor_ && (id.empty() || (IsPlainId(id) && library_.Entry(id)))) ShowEditor(id);
     } else if (op == L"showMain") {
@@ -2738,7 +2841,10 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"visible") {
         Edited(library_.SetVisible(instance, m[L"on"].Bool()), false, seq);
     } else if (op == L"add") {
-        const std::wstring id = library_.AddInstance(m[L"component"].Str());
+        // On top of the stack, or at place `to` of it from the bottom: one step to undo either way.
+        std::optional<size_t> to;
+        if (!m[L"to"].IsNull()) to = (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0);
+        const std::wstring id = library_.AddInstance(m[L"component"].Str(), to);
         if (!id.empty()) {
             json::Writer w;
             w.BeginObject().Member(L"type", L"added").Member(L"instance", id).EndObject();
@@ -2758,11 +2864,22 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removePart") {
         Edited(library_.RemovePart(instance), false, seq);
-    } else if (op == L"order") {
-        // Every instance of the open theme, in the order to draw them, the one at the bottom first.
-        std::vector<std::wstring> ids;
-        for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
-        Edited(library_.SetOrder(ids), false, seq);
+    } else if (op == L"move") {
+        // An item of the open theme's stack, a component or a layer, to place `to` of it from the bottom,
+        // or as near as it may go. The stack it comes to is answered before the state.
+        const std::wstring item = m[L"item"].Str();
+        const bool moved = library_.MoveTo(item, (size_t)std::clamp(m[L"to"].Num(), 0.0, 1000.0));
+        const std::vector<std::wstring> stack =
+            library_.open().empty() ? std::vector<std::wstring>() : library_.Edited(library_.open()).Stack();
+        const auto at = std::find(stack.begin(), stack.end(), item);
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"moved").Member(L"item", item);
+        w.Member(L"to", at == stack.end() ? -1 : (int)(at - stack.begin())).Member(L"seq", seq);
+        w.Key(L"stack").BeginArray();
+        for (const std::wstring &id : stack) w.String(id);
+        w.EndArray().EndObject();
+        Send(w);
+        Edited(moved, false, seq);
     } else if (op == L"copyComponents") {
         // The open theme is unchanged, so its picture stays; the targets' pictures follow their
         // revisions in the state.
@@ -3301,7 +3418,6 @@ int Host::RunGroups(const std::vector<std::wstring> &groups) {
 }
 
 void Host::FinishImport() {
-    std::wstring opened;  // the theme the Editor goes to
     if (worker_.joinable()) worker_.join();
     importing_ = false;
     Busy(L"", 0);
@@ -3389,9 +3505,8 @@ void Host::FinishImport() {
             } else if (importJobs_.size() == 1) {
                 // What was just imported is what the person wants to see next.
                 if (code == commit::kOk) {
-                    // One theme is put in use at once; brought into the Editor, it is opened there instead.
-                    if (editor_ && added.size() == 1) opened = added[0];
-                    const bool applied = !editor_ && added.size() == 1 && library_.Apply(added[0], L"all");
+                    // One theme is put in use at once.
+                    const bool applied = added.size() == 1 && library_.Apply(added[0], L"all");
                     if (applied) Save();
                     Toast(i18n::Tr(applied ? "msg.imported_applied" : "msg.imported", {{L"name", results[staged[0]].name}}));
                 }
@@ -3424,7 +3539,6 @@ void Host::FinishImport() {
     if (steam_ && !steamShown_.empty()) SendSteamItems();
     if (edited) Edited(true, false, 0);
     else SendState();
-    if (!opened.empty()) Edit(opened);
 }
 
 // The installed wallpaper of `id`, or null.

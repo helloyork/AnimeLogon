@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -206,7 +207,7 @@ public:
     // Every library file id (files.h) a theme or settings.ini names, as the elevated side's tidying
     // counts them (store.h RemoveUnnamedFiles): each installed theme's component values as it is
     // shown, its music and its own greeting's sounds, and every value settings.ini holds for any theme, installed or not, its
-    // wallpaper's, greeting sounds and music included.
+    // wallpaper's, greeting sounds and music included; and the shapes of each theme's layers.
     std::set<std::wstring> NamedFiles() const;
 
     // --- the theme open on its page ----------------------------------------------------------
@@ -225,9 +226,10 @@ public:
     bool SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture = 0);
     bool ClearValues(const std::wstring &instance, const std::vector<std::wstring> &keys, int gesture = 0);
     bool SetVisible(const std::wstring &instance, bool visible);
-    // Adds an instance of `component`, drawn over all the others; returns its id, or empty when the
-    // theme has no room.
-    std::wstring AddInstance(const std::wstring &component);
+    // Adds an instance of `component`, drawn over all the others and the theme's layers, or at place `to`
+    // of the stack it is then in, as MoveTo counts and holds it; returns its id, or empty when the theme
+    // has no room.
+    std::wstring AddInstance(const std::wstring &component, std::optional<size_t> to = std::nullopt);
     // The open theme's plugin's parts (plugin.h Instance): adds the next instance of part `part`,
     // returning its id (empty when the part holds as many as it may), or removes an instance the
     // person added, with everything kept for it. Each a step to undo.
@@ -235,7 +237,7 @@ public:
     bool RemovePart(const std::wstring &instance);
     // The same on any installed theme, from the component library: a step to undo only when it
     // is the open theme. settings.ini is not saved here.
-    std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component);
+    std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component, std::optional<size_t> to = std::nullopt);
 
     // --- the component library ----------------------------------------------------------------
     // Remembers an imported component as installed on its own (settings.h `standalone_components`),
@@ -253,10 +255,20 @@ public:
     bool CameWithPlugin(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
-    // Draws the open theme's instances in the order `ids` gives, the one at the bottom first (settings.h
-    // ThemeOverrides::order). `ids` names each instance once, hidden ones too, and nothing else.
-    // False, and nothing changes, when it does not, or when it is the order they have now.
-    bool SetOrder(const std::vector<std::wstring> &ids);
+    // Moves one item of the open theme's stack, a component or a layer by its id, to place `to` of it,
+    // counted from the bottom and held to where the item may go (theme.h MoveRange, Moved), which
+    // ThemeOverrides::order keeps (settings.h). False, and
+    // nothing changes, when there is no such item or it is there already.
+    bool MoveTo(const std::wstring &item, size_t to);
+    // An item of a theme's stack (theme.h Theme::Stack), and where it may go: the places from `lowest` to
+    // `highest`, and where one step takes it, which passes the next item that is drawn there and any hidden
+    // ones on the way, or goes to that end where none is; its own place where it can go no further.
+    struct StackItem {
+        std::wstring id;
+        bool layer = false;
+        size_t lowest = 0, highest = 0, backward = 0, forward = 0;
+    };
+    std::vector<StackItem> StackOf(const animelogon::theme::Theme &edited) const;
     // Gives each theme of `targets` the open theme's components as they are now: the same
     // components, shown or hidden alike, with the same values, drawn in the same order. A target keeps its wallpaper, its fit
     // and focal point, its brightness and blur and its wake transition; the components and adjustments it had are replaced. The targets do
@@ -348,6 +360,9 @@ private:
     // Keeps `o.order` (for theme `id`) to the instances there are, all of them, or drops it where it is
     // the order they would be drawn in without it.
     void TidyOrder(const std::wstring &id, animelogon::ThemeOverrides *o) const;
+    // The order (ThemeOverrides::order) that has `item` of theme `id` at place `to` of its stack, as MoveTo
+    // moves it. Empty when it has no such item.
+    std::vector<std::wstring> OrderWith(const std::wstring &id, const std::wstring &item, size_t to) const;
     void Touched(const std::wstring &id);
     // The overrides that give theme `target` the instances `want`, keeping the rest of its own.
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,

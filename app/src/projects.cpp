@@ -102,7 +102,10 @@ bool ProjectStore::LoadComponent(const std::wstring &id, skin::Skin *component, 
 bool ProjectStore::OwnFile(const std::wstring &id, files::Kind kind, files::File *out) const {
     if (!files::IsFileId(id) || !files::Parse(scratch::ReadText(dir_ + L"\\files\\" + id + L".ini", files::kMaxInfoBytes), out) || out->kind != kind) return false;
     out->id = id;
-    out->path = dir_ + L"\\files\\" + id + (kind == files::Kind::Audio ? L".wav" : kind == files::Kind::Picture ? L".picture" : L"." + out->format);
+    out->path = dir_ + L"\\files\\" + id + (kind == files::Kind::Audio     ? L".wav"
+                                                         : kind == files::Kind::Picture ? L".picture"
+                                                         : kind == files::Kind::Shape   ? L".shape"
+                                                                                        : L"." + out->format);
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if (!GetFileAttributesExW(out->path.c_str(), GetFileExInfoStandard, &a)) return false;
     out->bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
@@ -128,6 +131,9 @@ bool ProjectStore::LoadPicture(const std::wstring &id, data::Picture *picture, s
     picture->id = data::PictureId(w, h, pixels->data(), pixels->size());
     picture->bgra = std::move(pixels);
     return true;
+}
+bool ProjectStore::LoadShape(const std::wstring &id, files::File *file, std::wstring *why) const {
+    return DiskStore().LoadShape(id, file, why) || OwnFile(id, files::Kind::Shape, file);
 }
 bool ProjectStore::HasPicture(const std::wstring &path) const { return DiskStore().HasPicture(path); }
 bool ProjectStore::PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {
@@ -287,6 +293,42 @@ project::Moment Projects::FromTheme(const Library &library, const std::wstring &
     return {project::Text(theme::Normalize(library.Own(id))), project::Text(EditsOf(library.settings().OverridesFor(id))), nullptr};
 }
 
+animelogon::scenedraft::PixelsRef Projects::Paint(Library &library, const std::wstring &mask, const RECT &area, const std::vector<uint8_t> &bytes) {
+    if (!open_ || !open_->now.animation) return nullptr;
+    auto &stroke = open_->stroke;
+    if (stroke.pixels && (stroke.mask != mask || stroke.gesture != open_->asked)) EndStroke();
+    if (!stroke.pixels) {
+        Take(library);
+        const auto &named = open_->now.animation->scene.pixels;
+        const auto it = named.find(mask);
+        const scenedraft::PixelsRef was = it == named.end() ? nullptr : open_->folder->Get(it->second);
+        if (!was || was->format != scenedraft::Format::Mask) return nullptr;
+        stroke = {mask, std::make_shared<scenedraft::Pixels>(*was), open_->asked};
+    }
+    scenedraft::Pixels &p = *stroke.pixels;
+    const size_t width = (size_t)(area.right - area.left);
+    if (area.left < 0 || area.top < 0 || area.right <= area.left || area.bottom <= area.top || area.right > p.width || area.bottom > p.height ||
+        bytes.size() != width * (size_t)(area.bottom - area.top))
+        return nullptr;
+    for (LONG y = area.top; y < area.bottom; ++y)
+        std::copy_n(bytes.data() + (size_t)(y - area.top) * width, width, p.bytes.data() + (size_t)y * p.width + area.left);
+    return stroke.pixels;
+}
+
+bool Projects::EndStroke() const {
+    if (!open_ || !open_->stroke.pixels) return true;
+    const auto stroke = std::exchange(open_->stroke, {});
+    const std::wstring name = open_->folder->Put(*stroke.pixels);
+    const sceneedit::Result r = name.empty() || !open_->now.animation ? sceneedit::Result{} : sceneedit::Replace(*open_->now.animation, stroke.mask, name);
+    if (!r) return false;
+    project::Moment next = open_->now;
+    next.animation = r.moment;
+    const int asked = std::exchange(open_->asked, stroke.gesture);
+    Step(std::move(next));
+    open_->asked = asked;
+    return true;
+}
+
 void Projects::Close() {
     if (!open_) return;
     Save();
@@ -306,9 +348,10 @@ bool Projects::Rename(const std::wstring &name, std::wstring *why) {
 
 bool Projects::Save() const {
     if (!open_) return true;
+    const bool painted = EndStroke();
     // First what the state will name.
     const bool gathered = open_->folder->Gather(open_->now, library::Dir());
-    return open_->folder->Write(open_->now) && gathered;
+    return open_->folder->Write(open_->now) && gathered && painted;
 }
 
 void Projects::Step(project::Moment next) const {
@@ -324,6 +367,7 @@ void Projects::Step(project::Moment next) const {
 
 void Projects::Take(const std::string &edits) const {
     if (edits == *open_->now.edits) return;
+    EndStroke();
     project::Moment next = open_->now;
     next.edits = project::Text(edits);
     // Another wallpaper takes the scene's place: the scene was made from the one before.
@@ -338,6 +382,7 @@ void Projects::Take(const Library &library) const { Take(EditsOf(library.setting
 bool Projects::Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to) {
     if (!open_) return false;
     open_->asked = 0;
+    EndStroke();
     Take(library);
     if (from->empty()) return false;
     to->push_back(open_->now);
@@ -381,12 +426,18 @@ bool Projects::Set(const sceneedit::Result &r, std::vector<std::wstring> *made, 
     return true;
 }
 
-bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why) {
+bool Projects::Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
+                    const scenedrag::Canvas &canvas) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
+    // The scene when the gesture began: the last step's, once the gesture has made it.
+    const bool begun = open_->asked && open_->asked == open_->gesture && !open_->undo.empty() && open_->undo.back().animation;
+    const sceneedit::With with{[this](const scenedraft::Pixels &p) { return open_->folder->Put(p); },
+                               begun ? open_->undo.back().animation : open_->now.animation, canvas};
     sceneedit::Result all{open_->now.animation, L"", {}};
     for (const json::Value &edit : edits) {
-        sceneedit::Result r = sceneedit::Apply(*all.moment, edit, [this](const scenedraft::Pixels &p) { return open_->folder->Put(p); });
+        sceneedit::Result r = sceneedit::Apply(*all.moment, edit, with);
         r.made.insert(r.made.begin(), all.made.begin(), all.made.end());
         all = std::move(r);
         if (!all) break;
@@ -399,6 +450,7 @@ bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     // A mask is no picture: it is replaced by what is painted.
     if (asset.compare(0, 5, L"mask-") == 0) return Refuse("project.refused.value", why);
+    if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
     const std::wstring name = open_->folder->Put(pixels);
     if (name.empty()) return Refuse("project.refused.disk", why);

@@ -1,6 +1,7 @@
 // The theme library: the theme in use, large, then every theme. A click on a theme puts it in use.
 // The rotation's bar stays at the foot of the window, under the page that scrolls.
-// Making a theme, changing one and everything done with its files is the Editor's (editor/EditorHome.tsx).
+// What is done with an installed theme is here, in its menu, and on its own page (editor/ThemePage.tsx); an
+// author's projects are the Editor's (editor/EditorHome.tsx).
 // The favourites come first, as they were when the page was entered: marking a theme there does not
 // move its card from under the pointer.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
@@ -8,13 +9,15 @@ import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, M
 import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
-import { EDITOR, layerUrl, ORIGIN, send, thumbUrl } from '../native';
+import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
+import type { Covers } from '../covers';
 import { LayerPicture } from '../glass';
 import { motion } from '../preview';
 import {
   addToList,
   addToRotation,
   applyFlow,
+  byOthers,
   canRotate,
   copyFlow,
   deleteFlow,
@@ -60,7 +63,7 @@ const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKin
 
 // Every theme, the favourites as they were when the library was entered first. The page is mounted
 // anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
-export function useThemeOrder(): ThemeEntry[] {
+function useThemeOrder(): ThemeEntry[] {
   const s = useStore();
   const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
   return favoritesFirst(s.lib!.themes, favorites);
@@ -78,10 +81,10 @@ export function LibraryPage() {
           <div className="pagehead">
             <h1 className="t-title">{tr('library.title')}</h1>
             <div className="actions">
+              <Button variant="ghost" onClick={() => openEditor()}>{tr('editor.create')}</Button>
               {/* Asks what to import first; the administrator's approval comes after that choice. The
                   focus comes back here when the question is closed. One import runs at a time: not
                   offered while one does (the busy bar is up). */}
-              <Button variant="ghost" onClick={() => openEditor()}>{tr('editor.create')}</Button>
               <Button {...restoreFocus} disabled={!!s.busy} onClick={() => importFlow()}>{tr('library.import')}</Button>
             </div>
           </div>
@@ -165,21 +168,24 @@ function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
 }
 
 // The panels of a theme that move (moving/<theme>.json: a spectrum, or a CSS animation and the like),
-// once known, while `on`; none otherwise. Asked again as the theme or the minute changes.
+// once known, and what covers them (covers.tsx), while `on`; none otherwise. Asked again as the theme or
+// the minute changes.
+interface MovingPanels { panels: string[]; covers?: Covers }
+const NO_PANELS: MovingPanels = { panels: [] };
 function useMovingPanels(id: string, revision: number, tick: number, width: number, on: boolean) {
-  const [panels, setPanels] = useState<string[]>([]);
+  const [moving, setMoving] = useState(NO_PANELS);
   useEffect(() => {
-    if (!on) return setPanels([]);
+    if (!on) return setMoving(NO_PANELS);
     let alive = true;
     fetch(`${ORIGIN}moving/${id}.json?w=${width}&r=${revision}.${tick}`, { cache: 'no-store' })
       .then(r => r.json())
-      .then((m: { panels?: string[] }) => {
-        if (alive) setPanels(old => (JSON.stringify(old) === JSON.stringify(m.panels ?? []) ? old : m.panels ?? []));
+      .then((m: MovingPanels) => {
+        if (alive) setMoving(old => (JSON.stringify(old) === JSON.stringify(m) ? old : m));
       })
       .catch(() => {});
     return () => { alive = false; };
   }, [id, revision, tick, width, on]);
-  return panels;
+  return moving;
 }
 
 // What the shown picture is made of: the still, then over it the wallpaper playing and the
@@ -189,7 +195,7 @@ function useMovingPanels(id: string, revision: number, tick: number, width: numb
 export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEntry; width: number; playing: boolean; framed?: boolean }) {
   const s = useStore();
   const play = playing && motion() && moving(t);
-  const panels = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
+  const { panels, covers } = useMovingPanels(t.id, t.revision, s.tick, width, framed && playing && motion() && s.lib!.settings.components);
   const without = panels.length ? '&moving=1' : '';
   // Not drawn while the lock-screen preview covers the page.
   const shown = panels.length > 0 && !s.lock;
@@ -202,7 +208,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
       {play && s.lib!.settings.components && <LayerPicture url={layerUrl(t.id, t.revision, width, s.tick) + without} />}
       {shown && (
         <div className="live-panels" aria-hidden="true">
-          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} />)}
+          {panels.map(p => <MovingFrames key={p} theme={t.id} part={p} query={`w=${width}&library=1`} cover={covers?.[p.slice(0, p.lastIndexOf('.'))]} />)}
         </div>
       )}
     </>
@@ -301,8 +307,8 @@ function Screens() {
   );
 }
 
-// In the library, a theme's menu is about using it, and leads to the Editor; in the Editor, about the
-// theme itself. `onPage`: on the theme's own page, whose toolbar has some of it.
+// Everything done with an installed theme: using it, then the theme itself and its files. `onPage`: on the
+// theme's own page, whose toolbar has some of it and which is not about using it.
 // Copy, Rename and Delete carry the shield of an administrator's action; `hasIcons` keeps that
 // column on every item, so all the names start at the same place. `extra` comes last.
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
@@ -311,9 +317,10 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
     <MenuList hasIcons>
       {!onPage && <MenuItem onClick={() => openTheme(theme.id)}>{tr('theme.customize')}</MenuItem>}
       {!onPage && <MenuItem onClick={() => setState({ lock: { theme: theme.id } })}>{tr('theme.lock_preview')}</MenuItem>}
-      {!EDITOR && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
-      {!EDITOR && <RotationItems theme={theme} />}
-      {EDITOR && <ManageItems theme={theme} first={!!onPage} />}
+      {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
+      {!onPage && <RotationItems theme={theme} />}
+      {!onPage && <MenuDivider />}
+      <ManageItems theme={theme} onPage={!!onPage} />
       {!theme.builtIn && <MenuDivider />}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}
       {extra}
@@ -321,16 +328,16 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
   );
 }
 
-function ManageItems({ theme, first }: { theme: ThemeEntry; first: boolean }) {
+function ManageItems({ theme, onPage }: { theme: ThemeEntry; onPage: boolean }) {
   // One export or import at a time: not offered while the busy bar is up.
-  const { busy, env } = useStore();
+  const { busy, env, lib } = useStore();
+  const others = byOthers(theme);
   // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
   // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
   const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
     : theme.wallpaperKind === 'plugin' ? tr('theme.export_preview_plugin') : '';
   return (
     <>
-      {!first && <MenuDivider />}
       {/* A plugin's theme is the plugin's only one: not copied, and a package cannot carry a plugin. */}
       {!theme.plugin && <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => renameFlow(theme.id)}>{tr('theme.rename')}</MenuItem>}
@@ -342,7 +349,10 @@ function ManageItems({ theme, first }: { theme: ThemeEntry; first: boolean }) {
       {env.steam && !theme.builtIn && !theme.plugin && (
         <MenuItem disabled={!!busy} onClick={() => openPublish('theme', theme.id)}>{tr('theme.publish')}</MenuItem>
       )}
-      {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
+      {/* In the Editor, where the project is the author's own copy: the theme stays as it is. */}
+      {lib!.forProjects.includes(theme.id) && <MenuItem onClick={() => openEditor(theme.id)}>{tr('theme.to_project')}</MenuItem>}
+      {/* On the page of someone else's theme the toolbar has it. */}
+      {theme.modifications > 0 && !(onPage && others) && <MenuItem onClick={() => resetFlow(theme.id)}>{tr(others ? 'theme.restore' : 'theme.reset')}</MenuItem>}
     </>
   );
 }
@@ -381,9 +391,9 @@ function RotationItems({ theme }: { theme: ThemeEntry }) {
   return <MenuItem onClick={() => addToRotation([theme.id])}>{tr('theme.rotation_add')}</MenuItem>;
 }
 
-// A theme: its picture and name are one button that puts it in use, or in the Editor opens its page;
-// Customize and its menu sit over the picture's corner, beside that button rather than inside it.
-export function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
+// A theme: its picture and name are one button that puts it in use; Customize and its menu sit over
+// the picture's corner, beside that button rather than inside it.
+function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
@@ -393,10 +403,8 @@ export function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
   return (
     <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu')} data-theme={t.id} style={shapeVars(t.id)}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
-      <button type="button" className="hit" aria-pressed={EDITOR ? undefined : used.length > 0}
-        aria-label={EDITOR ? tr('theme.customize_named', { name: t.name }) : undefined}
+      <button type="button" className="hit" aria-pressed={used.length > 0}
         onClick={() => {
-          if (EDITOR) return openTheme(t.id);
           // The theme in use is already applied; with a theme for each display, choosing it
           // again still asks which display to put it on.
           if (used.length && !perMonitor()) return;
@@ -415,7 +423,7 @@ export function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
       </button>
       <div className="over">
         <div className={cx('hov', menuOpen && 'shown')}>
-          {!EDITOR && <Button size="sm" onClick={() => openTheme(t.id)}>{tr('theme.customize')}</Button>}
+          <Button size="sm" onClick={() => openTheme(t.id)}>{tr('theme.customize')}</Button>
           <Menu open={menuOpen} onOpenChange={(_, d) => setMenuOpen(d.open)} positioning={{ position: 'below', align: 'end', offset: 4 }}>
             <MenuTrigger disableButtonEnhancement>
               <IconButton size="sm" variant="secondary" label={tr('theme.more_named', { name: t.name })} tip={tr('common.more')} icon={<MoreHorizontal16Regular />} />

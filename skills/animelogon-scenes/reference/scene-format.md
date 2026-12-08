@@ -49,9 +49,11 @@ can show of it is made smaller. A picture is still laid out by its own size.
 | `width`, `height` | The stage: the scene's own size in points, 16 to 16384. Default 1920 x 1080. |
 | `still` | The moment, in seconds, the still picture and thumbnail show. Default 0. |
 
-**The stage covers each screen**, scaled up or down until it fills it, so on a screen of another
-shape its sides (or top and bottom) are cut. Keep what matters away from the stage's edges, or pin
-it to the screen with `space="screen"`. With several screens, each draws the scene at its own
+**The stage lies on each screen as the theme's fit says**, as a picture wallpaper does. **Fill**, which
+a theme starts with, scales it until it covers the screen, so on a screen of another shape its sides
+(or top and bottom) are cut, around the theme's focal point; **Fit** shows the whole stage between
+bars, and **Stretch** gives it the screen's shape. Keep what matters away from the stage's edges, or
+pin it to the screen with `space="screen"`. With several screens, each draws the scene at its own
 shape, at the same moment.
 
 ## Assets

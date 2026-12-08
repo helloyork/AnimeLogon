@@ -9,8 +9,11 @@
 #include "animelogon/wallpaper.h"
 using namespace animelogon;
 namespace {
-std::wstring Key(const plan::Wallpaper &w) {
-    std::wstring key = w.id;
+std::wstring Key(const plan::Wallpaper &w, const RECT &canvas) {
+    // Shapes a pixel or two apart are one, which no one can tell from the other.
+    const double shape = (double)(canvas.right-canvas.left)/std::max(1L,canvas.bottom-canvas.top);
+    std::wstring key = w.id + Format(L"\n%.0f %d",std::log(shape)*2000,(int)w.fit);
+    if (w.fit == Scaling::Fill) key += L" " + FocusText(w.focus);
     for (const auto &[name,value] : w.values) key += L"\n"+name+L"="+value;
     return key;
 }
@@ -21,10 +24,11 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
     std::map<std::wstring, std::pair<int,int>> wanted;
     std::map<std::wstring, const plan::Wallpaper *> wallpapers;
     for (const auto &d : plan.displays) if (d.wallpaper.source == plan::Source::Scene) {
-        auto &size = wanted[Key(d.wallpaper)];
+        const std::wstring key = Key(d.wallpaper,d.canvas);
+        auto &size = wanted[key];
         const int w = d.canvas.right-d.canvas.left, h = d.canvas.bottom-d.canvas.top;
         if ((int64_t)w*h > (int64_t)size.first*size.second) size = {w,h};
-        wallpapers[Key(d.wallpaper)] = &d.wallpaper;
+        wallpapers[key] = &d.wallpaper;
         presenter.RequestImage(d.wallpaper.path,d.wallpaper.path);
     }
     for (auto it = entries_.begin(); it != entries_.end();) {
@@ -32,7 +36,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
     }
     for (const auto &[id, size] : wanted) {
         auto [it, added] = entries_.try_emplace(id); auto &e = it->second;
-        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
+        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = {wallpapers[id]->fit,wallpapers[id]->focus}; e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
         const bool sameSettings = e.quality == (int)render_.quality && e.videoMemory == render_.videoMemory && e.particles == render_.particles;
         if (e.host && e.width == size.first && e.height == size.second && sameSettings && !e.blocked) continue;
         e.host.reset(); e.width = size.first; e.height = size.second;
@@ -59,6 +63,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
             options.tier.scale = std::clamp((float)(options.tier.scale*ratio),.5f,1.f);
         }
         options.quality = render_.quality; options.videoMemory = render_.videoMemory; options.particles = render_.particles;
+        options.initial.framing = e.framing;
         // The user's values become the scene's defaults, so the renderer needs nothing else.
         if (scene::LoadWithValues(wallpapers[id]->sceneDir,e.values,&files,&document,&why) &&
             host->Start(presenter.device(),files,e.width,e.height,options,&why)) {
@@ -111,7 +116,9 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
     for (auto &[id,e] : entries_) {
         if (!e.host || e.failed) continue;
         // The values are already the scene's defaults (Bake), so none go with the inputs.
-        e.host->SetRunning(live_ && e.active && moving,inputs,rate > 0 ? rate : 1.f);
+        scene::Inputs own = inputs;
+        own.framing = e.framing;
+        e.host->SetRunning(live_ && e.active && moving,own,rate > 0 ? rate : 1.f);
         if (e.host->Poll()) { e.last = now; changed = live_ || changed; if (live_) ++e.frames; }
         if (e.host->Ready()) {
             if (!e.everReady) ALOG(L"scene: %s ready, trial p95 %.2f ms",e.id.c_str(),e.host->Milliseconds());
@@ -134,7 +141,11 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
 }
 void Scenes::Pause() {
     live_ = false;
-    for (auto &[id,e] : entries_) if (e.host) e.host->SetRunning(false,{});
+    for (auto &[id,e] : entries_) if (e.host) {
+        scene::Inputs own;
+        own.framing = e.framing;
+        e.host->SetRunning(false,own);
+    }
 }
 void Scenes::End() {
     for (const auto &[key,e] : entries_) if (e.active && e.everReady) ALOG(L"scene: %s drew %u frames this lock",e.id.c_str(),e.frames);
@@ -147,13 +158,13 @@ void Scenes::Unlocked() {
     health_.Unlocked();
     for (auto &[id,e] : entries_) if (e.blocked) { e.blocked = false; e.failed = false; }
 }
-Presenter::Picture Scenes::Picture(const plan::Wallpaper &w) const {
+Presenter::Picture Scenes::Picture(const plan::Wallpaper &w, const RECT &canvas) const {
     Presenter::Picture p; p.kind = Presenter::Picture::Kind::Scene;
-    const auto it = entries_.find(Key(w));
+    const auto it = entries_.find(Key(w,canvas));
     if (it == entries_.end()) return p;
     const auto &e = it->second;
     if (live_ && e.host && e.active && !e.failed && e.host->Ready() && e.fade) {
-        p.scene = e.host->View(); p.sceneW = e.width; p.sceneH = e.height;
+        p.scene = e.host->View(); p.sceneW = e.width; p.sceneH = e.height; p.sceneFramed = true;
         p.sceneMix = std::min(1.f,(GetTickCount64()-e.fade)/400.f);
     }
     return p;

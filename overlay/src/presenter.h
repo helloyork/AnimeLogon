@@ -150,6 +150,8 @@ public:
         int videoW = 0, videoH = 0;
         ID3D11ShaderResourceView *scene = nullptr;
         int sceneW = 0, sceneH = 0;
+        // The frame is the whole canvas's picture already, drawn as the theme's fit and focal point say.
+        bool sceneFramed = false;
         float sceneMix = 0;
         // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
         // over the components.

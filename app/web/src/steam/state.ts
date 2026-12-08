@@ -154,7 +154,7 @@ export interface SteamState {
   leaving: string[] | null;         // items chosen there to unsubscribe from; null when not choosing
   own: Own;
   deleting: Record<string, boolean>;
-  editorTab: 'themes' | 'published';
+  editorTab: 'projects' | 'published';
   component: string;                // one of the library's to show as the component library opens
   publish: Publishing | null;
 }
@@ -194,7 +194,7 @@ let state: SteamState = {
   leaving: null,
   own: { asking: false, error: null, items: null, components: [] },
   deleting: {},
-  editorTab: 'themes',
+  editorTab: 'projects',
   component: '',
   publish: null,
 };

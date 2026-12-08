@@ -1,7 +1,8 @@
 // The logon screen's drawing of a plan without its windows, for tools and tests: the presenter and the
 // component layer it draws with, each display read back as a picture. What plays and the other data are the
 // samples previews show, spectra have settled at the sample sound's levels, and every component is in
-// place. A video is at its first frame, a scene and a web wallpaper are their stills.
+// place. A video is at its first frame, a scene and a web wallpaper are their stills, unless Show gives a
+// display another picture.
 #pragma once
 
 #include <windows.h>
@@ -98,6 +99,9 @@ public:
         }
         return true;
     }
+
+    Presenter &presenter() { return presenter_; }
+    void Show(size_t i, const Presenter::Picture &picture) { pictures_[i] = picture; }
 
     bool Draw(size_t i, UINT width, UINT height, animelogon::Picture *out) {
         Microsoft::WRL::ComPtr<ID3D11Texture2D> target = Target(width, height), staging;

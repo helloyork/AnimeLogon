@@ -2,7 +2,8 @@ import { Component, useEffect, type ReactNode } from 'react';
 import { FluentProvider, Toast, Toaster, ToastFooter, ToastTitle, useId, useToastController } from '@fluentui/react-components';
 import { Dialogs } from './dialogs/Dialogs';
 import { EditorHome } from './editor/EditorHome';
-import { EditorPage } from './editor/EditorPage';
+import { ProjectPage } from './editor/ProjectPage';
+import { ThemePage } from './editor/ThemePage';
 import { WindowButtons, WindowTitle } from './frame';
 import { LibraryPage } from './library/LibraryPage';
 import { RotationPage } from './library/RotationPage';
@@ -154,10 +155,13 @@ function pageOf(s: ReturnType<typeof useStore>) {
   return s.tab === 'mine' && s.view === 'theme' && !!s.open ? 'theme' : 'library';
 }
 
+// The Editor has two: a project's, afresh for each, and before one is open its list of them.
 function Page() {
-  const page = pageOf(useStore());
-  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <EditorPage />
-    : page === 'rotation' ? <RotationPage /> : EDITOR ? <EditorHome /> : <LibraryPage />;
+  const s = useStore();
+  const page = pageOf(s);
+  if (EDITOR) return s.project && s.open?.id === s.project.id ? <ProjectPage key={s.project.id} /> : <EditorHome />;
+  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <ThemePage />
+    : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 
 // An import, an export or an upload to the Workshop under way, with Cancel where it can be. An export does not say how far it is, so its bar
@@ -194,7 +198,7 @@ function Toasts() {
             <ToastTitle>{text}</ToastTitle>
             {action && (
               <ToastFooter>
-                <button type="button" className="link" onClick={() => { send(action.op); if (toastId) dismissToast(toastId); }}>{action.label}</button>
+                <button type="button" className="link" onClick={() => { send(action.op, action.args); if (toastId) dismissToast(toastId); }}>{action.label}</button>
               </ToastFooter>
             )}
           </Toast>,

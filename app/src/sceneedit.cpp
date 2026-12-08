@@ -41,13 +41,7 @@ void Put(Element *e, const std::wstring &name, const std::optional<std::wstring>
     }
 }
 
-// A number as the document writes it: at most four decimals, and no more than it needs.
-std::wstring Text(double v) {
-    std::wstring s = Format(L"%.4f", v);
-    s.erase(s.find_last_not_of(L'0') + 1);
-    if (!s.empty() && s.back() == L'.') s.pop_back();
-    return s == L"-0" ? L"0" : s;
-}
+using scenedrag::Text;
 bool Number(const std::wstring &s, double *out) {
     wchar_t *end = nullptr;
     *out = wcstod(s.c_str(), &end);
@@ -664,6 +658,59 @@ Result RemoveAsset(const Moment &m, const std::wstring &asset) {
     return s.Done();
 }
 
+Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canvas, const scenedrag::Drag &drag) {
+    Scene s(m);
+    sg::Document d;
+    if (!s.ok() || !sg::Parse(before.scene.document, sg::Mode::Package, &d, nullptr)) return s.Broken();
+    switch (scenedrag::Make(&d, canvas, drag)) {
+    case scenedrag::Refusal::None: break;
+    case scenedrag::Refusal::Gone: return Refuse("project.refused.gone");
+    case scenedrag::Refusal::Fills: return Refuse("project.refused.fills");
+    case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
+    case scenedrag::Refusal::Not: return Refuse("project.refused.value");
+    }
+    // Everything a drag can set, of the layers dragged and the groups round them, as it is in the scene
+    // dragged: what an earlier step of the same gesture set there and this one does not goes back with it.
+    const std::function<bool(const sg::Node &)> concerned = [&](const sg::Node &n) {
+        return std::find(drag.ids.begin(), drag.ids.end(), n.id) != drag.ids.end() || std::any_of(n.children.begin(), n.children.end(), concerned);
+    };
+    sg::Document was;
+    sg::Parse(m.scene.document, sg::Mode::Package, &was, nullptr);
+    const std::function<const sg::Node *(const std::vector<sg::Node> &, const std::wstring &)> find = [&](const std::vector<sg::Node> &in, const std::wstring &id) {
+        for (const sg::Node &n : in) {
+            if (n.id == id) return &n;
+            if (const sg::Node *c = find(n.children, id)) return c;
+        }
+        return (const sg::Node *)nullptr;
+    };
+    const std::function<bool(const std::vector<sg::Node> &)> put = [&](const std::vector<sg::Node> &nodes) {
+        for (const sg::Node &n : nodes) {
+            if (!concerned(n)) continue;
+            const sg::Node *there = find(was.nodes, n.id);
+            const Scene::At at = s.Layer(n.id);
+            if (!there || !at) return false;
+            for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"rotation", L"full", L"fit"}) {
+                const std::wstring *to = n.Find(name), *from = there->Find(name);
+                if ((to ? *to : L"") != (from ? *from : L"")) Put(&*at, name, to ? std::optional(*to) : std::nullopt);
+            }
+            for (size_t i = 0; i < n.motions.size() && i < there->motions.size(); ++i) {
+                const sg::Motion &to = n.motions[i], &from = there->motions[i];
+                const Scene::At motion = MotionAt(&*at, (int)i);
+                if (!motion || to.property != from.property || to.kind != from.kind || to.keys.size() != from.keys.size()) continue;
+                if (to.kind == sg::MotionKind::Drive) {
+                    Put(&*motion, L"from", to.from);
+                    Put(&*motion, L"to", to.to);
+                }
+                for (size_t k = 0; k < to.keys.size() && k < motion->children.size(); ++k) Put(&motion->children[k], L"value", to.keys[k].value);
+            }
+            if (!put(n.children)) return false;
+        }
+        return true;
+    };
+    if (!put(d.nodes)) return Refuse("project.refused.gone");
+    return s.Done();
+}
+
 // --- the page ------------------------------------------------------------------------------------
 
 namespace {
@@ -708,6 +755,12 @@ std::wstring Flat(const json::Value &v, const Keep &keep) {
     p.height = (int)std::clamp(v[L"height"].Num(), 1.0, (double)scenedraft::kMaxSide);
     p.bytes.assign((size_t)p.width * p.height, (uint8_t)std::clamp(v[L"fill"].Num(255), 0.0, 255.0));
     return keep(p);
+}
+
+// Where the pointer is, which the page says in fractions of the picture.
+sg::Point PointOf(const json::Value &v, const scenedrag::Canvas &canvas) {
+    if (v.size() != 2 || !v[(size_t)0].IsNumber() || !v[(size_t)1].IsNumber()) return {std::nan(""), std::nan("")};
+    return {v[(size_t)0].Num() * canvas.width, v[(size_t)1].Num() * canvas.height};
 }
 
 void WriteMotions(json::Writer &w, const Element &in) {
@@ -790,10 +843,12 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
 // effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
 // values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
-// height, fill}; maskFill {asset, width, height, fill}; assetRemove {asset}. In `values` null puts a value
+// height, fill}; maskFill {asset, width, height, fill}; assetRemove {asset}; drag {ids, from, to, free}; size
+// {id, handle, from, to, keep, middle, free}; turn {id, from, to, step, free}. In `values` null puts a value
 // back to what it is unwritten. A motion is {kind, property, ...its attributes, keys: [{at, value, ease}]};
-// without an `id` it is the camera's, and a name is the scene's.
-Result Apply(const Moment &m, const json::Value &v, const Keep &keep) {
+// without an `id` it is the camera's, and a name is the scene's. The last three are the pointer's: from where
+// it was pressed to where it is, each [x, y] in fractions of the picture (scenedrag::Drag has the rest).
+Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
     const int at = IndexOf(v[L"at"]);
     const Place place{v[L"parent"].Str(), at};
@@ -821,11 +876,24 @@ Result Apply(const Moment &m, const json::Value &v, const Keep &keep) {
         const bool add = what == L"maskAdd";
         // Only a mask is filled: a picture has other pixels.
         if (!add && asset.compare(0, 5, L"mask-") != 0) return Refuse("project.refused.gone");
-        const std::wstring pixels = Flat(v, keep);
+        const std::wstring pixels = Flat(v, with.keep);
         if (pixels.empty()) return Refuse("project.refused.disk");
         return add ? AddMask(m, id, pixels) : Replace(m, asset, pixels);
     }
     if (what == L"assetRemove") return RemoveAsset(m, asset);
+    if (what == L"drag" || what == L"size" || what == L"turn") {
+        scenedrag::Drag drag;
+        drag.kind = what == L"drag" ? scenedrag::Kind::Move : what == L"size" ? scenedrag::Kind::Size : scenedrag::Kind::Turn;
+        drag.ids = what == L"drag" ? Ids(v[L"ids"]) : std::vector<std::wstring>{id};
+        drag.from = PointOf(v[L"from"], with.canvas);
+        drag.to = PointOf(v[L"to"], with.canvas);
+        drag.handle = v[L"handle"].Str();
+        drag.keep = v[L"keep"].Bool();
+        drag.middle = v[L"middle"].Bool();
+        drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
+        drag.free = v[L"free"].Bool();
+        return Drag(m, with.before ? *with.before : m, with.canvas, drag);
+    }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());
     return Refuse("project.refused.value");
 }

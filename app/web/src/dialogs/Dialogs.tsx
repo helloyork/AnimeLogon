@@ -137,12 +137,14 @@ function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentL
 
 // Before a theme whose components show pictures the person chose is exported, whether the pictures go
 // with it: they may be the person's own photos, or someone else's. Asked each time, as the native side
-// asks (host.cpp ExportTheme). Publishing to the Workshop asks in its own dialog.
+// asks (host.cpp ExportTheme), or before a project's theme is written to a file (store.ts writeProject). Publishing to the Workshop asks in its own dialog.
 function PicturesDialog({ d }: { d: Extract<DialogState, { kind: 'pictures' }> }) {
   const theme = themeOf(d.theme);
+  const { project } = useStore();
   const answer = (pictures: boolean) => {
     closeDialog(d.id);
-    send('export', { theme: d.theme, pictures });
+    if (project?.id === d.theme) send('projectExport', { pictures });
+    else send('export', { theme: d.theme, pictures });
   };
   return (
     // Three buttons that say what they do run long in Japanese: wider than the usual dialog.
@@ -183,10 +185,10 @@ function NameDialog({ d }: { d: Extract<DialogState, { kind: 'name' }> }) {
   return (
     <Frame d={d} title={d.title} actions={<>
       <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
-      <Button variant="primary" shield disabled={!value.trim()} onClick={done}>{d.action}</Button>
+      <Button variant="primary" shield={!d.free} disabled={!value.trim()} onClick={done}>{d.action}</Button>
     </>}>
       <Labelled label={tr('dialog.name')} htmlFor="dlg-name">
-        <TextInput id="dlg-name" value={d.value} maxLength={40} autoFocus live={setValue} onEnter={done} />
+        <TextInput id="dlg-name" value={d.value} maxLength={d.free ? 64 : 40} autoFocus live={setValue} onEnter={done} />
       </Labelled>
     </Frame>
   );

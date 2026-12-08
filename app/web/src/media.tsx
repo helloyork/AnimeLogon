@@ -2,11 +2,12 @@
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { CENTRE, objectPosition } from './focus';
+import { Covered } from './covers';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
-import { ORIGIN, send, videoUrl } from './native';
+import { listen, ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
-import type { Bound, Fit, Focus } from './types';
+import type { Bound, Fit, Focus, LayerPlaces } from './types';
 
 const OBJECT_FIT: Record<Fit, CSSProperties['objectFit']> = { fill: 'cover', fit: 'contain', stretch: 'fill' };  // as the logon screen fits a wallpaper
 
@@ -187,15 +188,25 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // next. Its glass (X-Part-Glass) is drawn under it with the browser's backdrop-filter (glass.tsx),
 // unless `glass` is false: where its parent fades it, and draws its glass itself.
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
-// is shown again.
-export function MovingFrames({ theme, part, query, first, glass = true, hidden = false }: {
+// is shown again. `rev` numbers the theme's picture meanwhile: a newer one is asked after at once, rather
+// than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `cover`: where what covers it is served, when a layer of the theme is over it
+// (covers.tsx), which covers its glass too.
+export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, cover }: {
   theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
+  rev?: number; onFrame?: (part: string, rev: number) => void; cover?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ rev, onFrame });
+  const askNow = useRef(() => {});
+  useEffect(() => {
+    const newer = latest.current.rev !== undefined && rev !== undefined && rev !== latest.current.rev;
+    latest.current = { rev, onFrame };
+    if (newer) askNow.current();
+  });
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
   useEffect(() => {
     // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
-    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '';
+    let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false;
     // Where the canvas goes and what it shows change together, in the same paint.
     const place = (box: string) => {
       const el = canvas.current;
@@ -214,8 +225,10 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
     const next = async () => {
       if (!active) return;
       if (document.hidden) return later(500);
-      const asked = performance.now();
+      const asked = performance.now(), of = latest.current.rev;
       let wait = 1000;
+      asking = true;
+      again = false;
       try {
         const response = await fetch(`${ORIGIN}moving/${theme}/${part}.bmp?${query}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
         if (!active) return;
@@ -248,11 +261,19 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         if (response.status === 200 || response.status === 204) {
           fails = 0;
           wait = Number.isFinite(said) && response.headers.has('X-Live-Next') ? Math.max(0, said - (performance.now() - asked)) : 250;
+          if (of !== undefined) latest.current.onFrame?.(part, of);
         } else wait = ++fails < 20 ? 250 : 2000;
       } catch {
         wait = ++fails < 20 ? 250 : 2000;
       }
-      later(wait);
+      asking = false;
+      later(again ? 0 : wait);
+    };
+    askNow.current = () => {
+      if (asking) return void (again = true);
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      void next();
     };
     (async () => {
       // The picture given, on the canvas before any frame is put over it: the next may be a part of it.
@@ -282,8 +303,13 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
   }, [theme, part, query]);
   return (
     <>
-      {glass && shownGlass && <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined} />}
-      <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      {glass && shownGlass && (
+        <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined}
+          covers={cover ? { [part.slice(0, part.lastIndexOf('.'))]: cover } : undefined} />
+      )}
+      <Covered by={cover}>
+        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      </Covered>
     </>
   );
 }
@@ -358,6 +384,12 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
   place(canvas, null);
 }
 
+// Those that show one picture of the open project's scene, to be asked for again after each edit.
+const edited = new Set<() => void>();
+listen(m => {
+  if (edited.size && ['project', 'projectAnswer'].includes(m.type)) edited.forEach(f => f());
+});
+
 // A scene's frames at `width` x `height` (0: the theme's own shape). With `moving`, frames follow
 // one another; otherwise one frame is shown, and fetched again whenever `refresh` changes. Frames come
 // through memory shared with the page, the response saying where in it they are, and are put on a
@@ -373,15 +405,20 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 // A web wallpaper's page is drawn by web.exe (host.cpp WebFrame), whose frames say where the page takes
 // clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere). With `audio` its sound
 // plays as well, from a page of its own.
+// The open project's scene is drawn as it is edited (host_stage.cpp), and each frame says where its layers
+// are in it: `onLayers` hears of them as the frame is put on the canvas. Such frames follow one another
+// faster (X-Scene-Step), so that an edit is seen at once; where one is shown, it is fetched again after an
+// edit.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
   theme: string;
   width: number;
   height?: number;
   moving: boolean;
   refresh?: number;
   onBounds?: (bounds: Bound[]) => void;
+  onLayers?: (layers: LayerPlaces) => void;
   onFrame?: (asked: string) => void;
   onRegions?: (regions: number[][]) => void;
   style?: CSSProperties;
@@ -395,8 +432,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onFrame, onRegions, query, front });
-  callbacks.current = { onBounds, onFrame, onRegions, query, front };
+  const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front });
+  callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front };
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -435,6 +472,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         return;
       }
       const ticket = ++serial, asked = performance.now(), time = moving ? asked - started : 0;
+      let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '';
         const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
@@ -508,6 +546,12 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         if (response.ok) {
           const rectangles = response.headers.get('X-Scene-Bounds');
           if (rectangles) callbacks.current.onBounds?.(JSON.parse(rectangles));
+          const layers = response.headers.get('X-Scene-Layers');
+          if (layers) {
+            callbacks.current.onLayers?.(JSON.parse(layers));
+            if (!moving) edited.add(again);
+          }
+          step = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
@@ -519,16 +563,17 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       } catch {
         if (++attempts > 100) return;
       }
-      // One frame every 33 ms, counting the time this one took.
-      if (active) timer = window.setTimeout(next, attempts ? 100 : Math.max(0, 33 - (performance.now() - asked)));
+      // One frame every 33 ms, or as often as it said, counting the time this one took.
+      if (active) timer = window.setTimeout(next, attempts ? 100 : Math.max(0, step - (performance.now() - asked)));
     };
-    kick.current = () => {
+    const again = kick.current = () => {
       clearTimeout(timer);
       timer = window.setTimeout(next, 0);
     };
     timer = window.setTimeout(next, 0);
     return () => {
       active = false;
+      edited.delete(again);
       clearTimeout(timer);
       characters(null);
       urls.forEach(u => URL.revokeObjectURL(u));

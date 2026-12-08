@@ -236,6 +236,28 @@ export interface Library {
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];
   components: ComponentEntry[];
+  forProjects: string[];  // the themes a project may be made of: the person's own
+}
+
+// The project open in the Editor (app/src/projects.h): its theme is the open one, under the project's id,
+// and is undone by the project's own steps. `built` is the theme it was last built as, `item` its Workshop
+// item, each empty for none.
+export interface Project {
+  id: string;
+  name: string;
+  folder: string;
+  built: string;
+  item: string;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+// One opened before, as its folder says it is; `picture` is served from ORIGIN, empty when it has none.
+export interface RecentProject {
+  folder: string;
+  name: string;
+  built: string;
+  item: string;
+  picture: string;
 }
 
 export type Fit = 'fill' | 'fit' | 'stretch';
@@ -403,6 +425,37 @@ export interface WallpaperHealth {
   why: string;
 }
 
+// A layer cut out of a theme's wallpaper, which stands in front of the components under it.
+export interface ThemeLayer {
+  id: string;
+  name: string;     // as its author wrote it
+  picture: string;  // its shape: ORIGIN + picture + '?h=<pixels>', white with the shape as alpha, in the wallpaper's proportions
+}
+
+// One item of a theme's stack, and where it may go (MovedMessage): the places in `stack` from `lowest` to
+// `highest`, its own among them, and where one step takes it, past any hidden components on the way.
+export interface StackItem {
+  id: string;
+  kind: 'component' | 'layer';
+  lowest: number;
+  highest: number;
+  backward: number | null;  // null: it is at that end already
+  forward: number | null;
+}
+
+// Moving an item: send('move', { item, to, seq }), `to` its place in `stack` afterwards, held by the
+// native side to where it may go. One move is one step to undo. This answers it, before the state and the
+// preview: the item's place now (-1: there is no such item) and the stack's ids from the bottom up.
+// A component is added on top, or with send('add', { component, to, seq }) at place `to` of the stack it
+// is then in, in the same step.
+export interface MovedMessage {
+  type: 'moved';
+  item: string;
+  to: number;
+  seq: number;
+  stack: string[];
+}
+
 export interface OpenTheme {
   id: string;
   name: string;
@@ -438,6 +491,11 @@ export interface OpenTheme {
   ownWakeSeconds: number;
   room: number;       // how many more components fit
   instances: Instance[];
+  // The layers cut out of its wallpaper, and the whole stack of components and layers, both from the
+  // bottom up. Without layers, or with another wallpaper in place of the theme's own, `layers` is empty and
+  // `stack` has the components alone.
+  layers: ThemeLayer[];
+  stack: StackItem[];
   greeting: Greeting;
   music: Music;
 }
@@ -513,6 +571,19 @@ export interface Bound {
   rotate?: number;
 }
 
+// Where a layer of the open project's scene is in the frame shown (media.tsx SceneFrames onLayers): x and y
+// of its own top left, top right, bottom right and bottom left corner, in fractions of the frame. `now`, as
+// it is drawn in that frame; `rest`, without motions, which is what dragging it changes, and `pivot`, the
+// point it turns about then. Null for one without a size, such as a group that holds nothing. `hidden`: it
+// is not drawn, for its own opacity or that of a group it is in.
+export interface LayerPlace {
+  now: number[] | null;
+  rest: number[] | null;
+  pivot: number[] | null;
+  hidden?: boolean;
+}
+export type LayerPlaces = Record<string, LayerPlace>;  // by the layer's id, groups too
+
 export interface ScreenRect {
   left: number;
   top: number;
@@ -541,15 +612,26 @@ export interface Glass {
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[]; covers?: Record<string, string> }
+  // Answers projectHit: the layers of the project's scene that can be seen at a point of the frame shown,
+  // in fractions of it, the topmost first.
+  | { type: 'projectHit'; seq: number; x: number; y: number; layers: string[] }
+  // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
+  | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number; cancellable?: boolean }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
+  | MovedMessage
+  | { type: 'project'; project: Project | null }
+  // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when
+  // they declined or picked nothing.
+  | { type: 'projectAnswer'; op: string; seq: number; ok: boolean; why: string; made: string[] }
+  | { type: 'projectRecent'; projects: RecentProject[] }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
-  | { type: 'edit'; theme: string }
+  | { type: 'edit'; theme: string }  // the Editor: a new project of this theme
   | { type: 'show'; what: string }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities

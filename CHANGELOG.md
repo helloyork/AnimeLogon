@@ -11,7 +11,8 @@ Changes merged into the develop branch for the next release.
 
 ### Added
 
-- Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library and theme previews show them. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
+- The Editor, a window of its own for making themes. **Create themes** in the theme library opens it. Work in it is kept as a project, a folder you can back up or copy, in Documents unless you choose another. A project starts from a picture, a video or nothing, or from a theme of your own with **New project from this theme** in the theme's menu. The Editor lists the layers on the left, shows the lock screen in the middle and the properties of what is selected on the right. It saves as you go. **Build theme** puts the theme in the theme library, and building again replaces it. A project can also be exported as a theme package (.altheme).
+- Themes can have layers: pieces cut out of the wallpaper, such as a character or a line of hills, that stand in front of components, so that a ring spectrum can be behind a character's head. The lock screen, the theme library, the Editor and previews show them, also in front of components that move or are being dragged. They come with a theme package (.altheme) that has them, and go with the theme when it is exported. A package with layers needs this version: 1.2 and earlier say it is not a valid theme package. For theme authors, the theme package reference describes `<layer>`.
 - **Ring spectrum**: the center can be a picture you choose. Set **Center** to **Picture** under Content on the component's page.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
 - **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
@@ -21,12 +22,17 @@ Changes merged into the develop branch for the next release.
 
 ### Changed
 
-- Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
+- A theme's page starts with its outline: everything on the lock screen, top first, over the background. Components are dragged to another place in it as before. In a theme with layers they can also go between the layers or under all of them, and a layer can be moved past components, but not past another layer. **Background music**, **Wake transition** and **Greeting** are folded at first and say what they are set to.
+- A theme made by someone else that you have changed has **Restore the author's version** at the top of its page. It removes all your changes, and can be undone.
+- Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
+- While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 
 ### Fixed
 
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
+- A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
+- In the Editor, a spectrum or another component that moves no longer goes back to where it was for a moment after it is dragged.
 
 ## 1.2.1
 

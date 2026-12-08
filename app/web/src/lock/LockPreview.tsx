@@ -14,6 +14,7 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
+import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
 import { MovingFrames, SceneFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
@@ -135,6 +136,7 @@ interface Entering {
   framed: boolean; // it is drawn from frames (MovingFrames), as it holds a spectrum or moves, and the page may move things
   instance: string;  // the placement it is a panel of
   takes: boolean;    // its component takes input: shown live once in (LiveComponent)
+  cover?: string;    // where what covers it is served, when a layer of the theme is over it (covers.tsx)
   theme: string;
   query: string;  // what its pictures were asked for with
   url: string;
@@ -157,6 +159,8 @@ function useEntering(id: string, query: string, wall: boolean) {
   useEffect(() => {
     let alive = true;
     const urls: string[] = [];
+    // What covers them, ready before they come in: what is put up later would miss the start of it.
+    const covers = new Map<string, ReturnType<typeof holdCover>>();
     if (shownFor.current !== id) {
       shownFor.current = id;
       setParts(null);
@@ -176,6 +180,10 @@ function useEntering(id: string, query: string, wall: boolean) {
         const img = new Image();
         img.src = url;
         await img.decode();
+        if (e.cover && alive) {
+          if (!covers.has(e.cover)) covers.set(e.cover, holdCover(e.cover));
+          await covers.get(e.cover)!.ready;
+        }
         return { ...e, framed, theme: id, query: q, url, box: (r.headers.get('X-Part-Box') || '0,0,1,1').split(',').map(Number), glass: glassOf(r) };
       } catch {
         return null;  // a panel that cannot be drawn is left out, as the logon screen leaves it out
@@ -216,6 +224,7 @@ function useEntering(id: string, query: string, wall: boolean) {
     return () => {
       alive = false;
       urls.forEach(u => URL.revokeObjectURL(u));
+      covers.forEach(c => c.letGo());
     };
   }, [id, query, wall]);
   return parts;
@@ -244,8 +253,15 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
   };
   // Its glass under it, coming in and leaving with it: moved by a layer of its own and faded piece by
   // piece, as a faded layer would see nothing under it (glass.tsx).
+  // What covers it stays where it is as it comes in: the glass's goes back by as much.
+  const h = p.glass?.height ?? 0, w = p.glass?.width ?? 0;
+  const back: CSSProperties = {
+    transform: style.transform === 'none' ? 'none' : p.enter === 'rise' ? `translateY(${(-0.0035 * p.size * h).toFixed(3)}px)` : `scale(${1 / 0.9})`,
+    transformOrigin: `${(((x0 + x1) / 2) * w).toFixed(2)}px ${(((y0 + y1) / 2) * h).toFixed(2)}px`,
+    transition: style.transition,
+  };
   const glass = p.glass && (
-    <GlassLayer glass={p.glass.glass} width={p.glass.width} height={p.glass.height}
+    <GlassLayer glass={p.glass.glass} width={p.glass.width} height={p.glass.height} covers={p.cover ? { [p.instance]: p.cover } : undefined} back={back}
       style={{ transform: style.transform, transformOrigin: style.transformOrigin, transition: style.transition }}
       fade={{ shown: Number(style.opacity), transition: style.transition }} />
   );
@@ -253,15 +269,17 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
     return (
       <>
         {glass}
-        <div className="lock-fill" style={style}>
-          <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
-        </div>
+        <Covered by={p.cover}>
+          <div className="lock-fill" style={style}>
+            <MovingFrames theme={p.theme} part={p.part} query={`${p.query}&lock=1`} first={{ url: p.url, box: p.box }} glass={false} />
+          </div>
+        </Covered>
       </>
     );
   return (
     <>
       {glass}
-      <img className="lock-fill" src={p.url} style={style} alt="" />
+      <Covered by={p.cover}><img className="lock-fill" src={p.url} style={style} alt="" /></Covered>
     </>
   );
 }
@@ -280,8 +298,8 @@ function answerOf(r: Response): Answer | null {
 // second while the person has just moved or pressed, and four times a second otherwise (a clock, what
 // plays); the answer is empty while nothing has changed. `onShown` once its first picture is up, for
 // its panels' still pictures to give way; `onAnswer` with what a long press did.
-function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
-  theme: string; instance: string; query: string; active: boolean;
+function LiveComponent({ theme, instance, query, active, cover, onShown, onAnswer }: {
+  theme: string; instance: string; query: string; active: boolean; cover?: string;
   onShown: (instance: string) => void; onAnswer: (a: Answer) => void;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -354,8 +372,8 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   }, [theme, instance, query]);
   return (
     <>
-      {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} />}
-      <img ref={img} className="lock-live" alt="" draggable={false} />
+      {glass && <GlassLayer glass={glass.glass} width={glass.width} height={glass.height} covers={cover ? { [instance]: cover } : undefined} />}
+      <Covered by={cover}><img ref={img} className="lock-live" alt="" draggable={false} /></Covered>
     </>
   );
 }
@@ -683,7 +701,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
             <Fragment key={p.part}>
               <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
               {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
-                <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke}
+                <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke} cover={p.cover}
                   onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
               )}
             </Fragment>

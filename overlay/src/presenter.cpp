@@ -50,6 +50,8 @@ static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
 struct LayerParams {
     float scale[2];
     float offset[2];
+    float liveScale[2];
+    float liveOffset[2];
 };
 
 // The shader resources video.hlsl reads: t0 and t1 the video's planes, t2 a picture, t3 a scene over it,
@@ -777,7 +779,8 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
             if (pic.kind == Picture::Kind::Scene && pic.scene && pic.sceneMix > 0) {
                 views[3] = pic.scene;
                 p.mix = pic.sceneMix;
-                const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, fit, t.wallpaper.focus);
+                const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, pic.sceneFramed ? animelogon::Scaling::Stretch : fit,
+                                              t.wallpaper.focus);
                 p.liveScale[0] = live.scaleX; p.liveScale[1] = live.scaleY;
                 p.liveOffset[0] = live.offsetX; p.liveOffset[1] = live.offsetY;
             }
@@ -830,8 +833,15 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     if (layers && pic.kind == Picture::Kind::Still)
         over = layout::Map(t.wallpaper.width, t.wallpaper.height, t.canvas, t.rect, t.wallpaper.fit, t.wallpaper.focus);
     auto setShape = [&](const Step &step, const animelogon::blur::Margins &past) {
-        const LayerParams l{{over.scaleX, over.scaleY},
-                            {over.offsetX - (float)past.left * over.scaleX, over.offsetY - (float)past.top * over.scaleY}};
+        LayerParams l{{over.scaleX, over.scaleY},
+                      {over.offsetX - (float)past.left * over.scaleX, over.offsetY - (float)past.top * over.scaleY},
+                      {p.liveScale[0], p.liveScale[1]},
+                      {p.liveOffset[0], p.liveOffset[1]}};
+        // The frames of a scene are pictures of the display, on which the scene lies as its still does.
+        if (pic.sceneFramed) {
+            std::copy(l.scale, l.scale + 2, l.liveScale);
+            std::copy(l.offset, l.offset + 2, l.liveOffset);
+        }
         context_->UpdateSubresource(layerConstants_.Get(), 0, nullptr, &l, 0, 0);
         const auto image = images_.find(step.shape);
         views[kViews] = image == images_.end() ? nullptr : image->second.texture.view.Get();

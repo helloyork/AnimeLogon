@@ -76,16 +76,18 @@ float4 PS(float4 pos : SV_Position) : SV_Target {
 cbuffer Layer : register(b1) {
     float2 shapeScale;  // window pixel to the shape's UV
     float2 shapeOffset;
+    float2 liveShapeScale;  // and where it lies over the frames of a scene or a page
+    float2 liveShapeOffset;
 };
 Texture2D<float> shape : register(t6);
 
 float ShapeAt(float2 uv) { return any(uv < 0) || any(uv > 1) ? 0 : shape.Sample(linearClamp, uv); }
 
-// How far this pixel is part of the layer. Where a scene's or a page's frames fade in over their still,
-// each by its own mapping, the shape does as they do.
+// How far this pixel is part of the layer. Where a page's frames fade in over their still, each by its own
+// mapping, the shape does as they do; a scene lies in its frames as its still lies on the window.
 float InLayer(float2 at) {
     float s = ShapeAt(at * shapeScale + shapeOffset);
-    if (source > 1.5 && liveMix > 0) s = lerp(s, ShapeAt(at * liveScale + liveOffset), liveMix);
+    if (source > 1.5 && liveMix > 0) s = lerp(s, ShapeAt(at * liveShapeScale + liveShapeOffset), liveMix);
     return s;
 }
 

@@ -52,6 +52,8 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
     c.batteryState = IndexOf(ipc::kBatteryStates, d.batteryState);
     c.powerSource = IndexOf(ipc::kPowerSources, d.powerSource);
     c.mediaState = IndexOf(ipc::kMediaStates, d.mediaState);
+    c.fit = (uint32_t)in.framing.fit;
+    c.focusX = in.framing.focus.x; c.focusY = in.framing.focus.y;
     std::string text;
     for (const auto &[k, v] : in.values) text += ToUtf8(k) + "=" + ToUtf8(v) + "\n";
     c.valuesBytes = (uint32_t)std::min(text.size(), sizeof(c.values));

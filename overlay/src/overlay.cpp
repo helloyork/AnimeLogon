@@ -193,6 +193,8 @@ SceneStills g_sceneStills;
 PluginStills g_pluginStills;
 // Web wallpapers' stills with their themes' values, drawn while parked at the desktop.
 WebStills g_webStills;
+// The display, for when these stills may be begun; followed on the lock screen too.
+stillpace::Display g_stillsDisplay;
 const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 // The background music (audio.h). It outlives an appearance: after a wake it plays on through the
@@ -422,6 +424,13 @@ void PointTo(const POINT *at) {
     g_pressPresenter->PointerAt(at, g_press.HoldingInstance());
     ActEvents();
     if (g_pressLayer) g_pressLayer->SetPointer(g_press);
+}
+
+// Whether somebody has given input since the display was reported off. Nobody types at a dark screen:
+// it is coming on, or is on already and Windows' word of it went missing.
+bool InputSinceDark() {
+    LASTINPUTINFO li{sizeof(li), 0};
+    return GetLastInputInfo(&li) && (LONG)(li.dwTime - g_overlay.displayOffInput) > 0;
 }
 
 // A raw packet before it is looked at for a wake (inputsink::Filter). The key press the keyboard
@@ -852,10 +861,7 @@ void TendMusic(bool over) {
         g_musicToDesktop = false;
         g_music.FadeOut(seconds);
     }
-    if (!g_overlay.displayOn) {
-        LASTINPUTINFO li{sizeof(li), 0};
-        if (GetLastInputInfo(&li) && (LONG)(li.dwTime - g_overlay.displayOffInput) > 0) g_overlay.displayOn = true;
-    }
+    if (!g_overlay.displayOn && InputSinceDark()) g_overlay.displayOn = true;
     if (g_overlay.displayOn) g_music.Resume();
     else g_music.Pause();
     g_music.Tick(0.0);
@@ -940,7 +946,10 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // The theme list moves, and the sign-in background is baked, only while somebody is using
         // the session at the console. A scene whose theme gives its settings values has its still
         // drawn with them first (scenestills.h), and a plugin's engine draws the room its theme's next
-        // screen shows (pluginstills.h); the background waits for them.
+        // screen shows (pluginstills.h); the background waits for them. With the display dark, or only
+        // just back on, no still is begun (stillpace.h Display): the background is baked from the one
+        // there is, which is what a lock would come up on, and again once the new one is drawn.
+        g_stillsDisplay.Seen(g_overlay.displayOn || InputSinceDark(), GetTickCount64());
         if (atDesktop && GetTickCount64() - bakedAt > kBakeCheckMs) {
             // A step here that never returned would leave this process parked for good and no later
             // lock covered: it is timed, and the launcher starts a fresh overlay in its place.
@@ -948,9 +957,10 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             TurnRotation();
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
-            const bool scene = g_sceneStills.Want(shown, presenter.device());
-            const bool plugin = g_pluginStills.Want(shown, presenter.device(), plugins.Watching());
-            const bool web = g_webStills.Want(shown, presenter.device());
+            const bool stills = g_stillsDisplay.Ready(GetTickCount64());
+            const bool scene = stills && g_sceneStills.Want(shown, presenter.device());
+            const bool plugin = stills && g_pluginStills.Want(shown, presenter.device(), plugins.Watching());
+            const bool web = stills && g_webStills.Want(shown, presenter.device());
             if (!scene && !plugin && !web) {
                 bake::Refresh();
                 LoadStill(presenter);
@@ -1310,7 +1320,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             const plan::Wallpaper &w = targets[i].wallpaper;
             switch (w.source) {
             case plan::Source::Scene: {
-                p = scenes.Picture(w);
+                p = scenes.Picture(w,targets[i].canvas);
                 const auto it = players.find(w.id);
                 bool fresh = false;
                 if (it != players.end() && it->second->FrameAt(t,&held[i],&fresh,hold) && fresh) {
@@ -2160,13 +2170,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (g_press.Holding()) Act(g_press.Tick(PreciseSeconds()), L"");
         mediaControl.Tick();
 
-        if (g_overlay.displayOn == false) {
-            LASTINPUTINFO li{sizeof(li), 0};
-            if (GetLastInputInfo(&li) && (LONG)(li.dwTime - g_overlay.displayOffInput) > 0) {
-                g_overlay.displayOn = true;
-                keyhook::State().displayOff.store(false);
-            }
+        if (!g_overlay.displayOn && InputSinceDark()) {
+            g_overlay.displayOn = true;
+            keyhook::State().displayOff.store(false);
         }
+        g_stillsDisplay.Seen(g_overlay.displayOn, now);
         const bool draw = g_overlay.displayOn || g_overlay.woke;
         if (plugins.EnginePid() && now - glassAt >= kGlassCheckMs) {
             glassAt = now;

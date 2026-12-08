@@ -674,6 +674,57 @@ TEST(AThemePackageAndItsLayersMustAgree) {
     CHECK(refusedAfter([](const std::wstring &) {}));
 }
 
+// A package of a format newer than this program reads says so, whatever else in it is new: an entry of a
+// name there is none of yet, more entries, another compression.
+TEST(AThemePackageOfANewerFormatIsToldFromADamagedOne) {
+    Packages p;
+    std::wstring dir;
+    const package::Item hills{"layers/far-hills.png", L"", p.Png(p.hills)}, girl{"layers/girl.png", L"", p.Png(p.girl)};
+    // An entry's name in its local header and in the directory, not where theme.xml names it.
+    auto changed = [](std::vector<uint8_t> zip, const std::string &from, const std::string &to) {
+        size_t times = 0;
+        for (const auto &[signature, name] : {std::pair<std::string, size_t>{"PK\x03\x04", 30}, {"PK\x01\x02", 46}})
+            for (size_t at = 0; at + name + from.size() <= zip.size(); ++at)
+                if (std::equal(signature.begin(), signature.end(), zip.begin() + (ptrdiff_t)at) &&
+                    std::equal(from.begin(), from.end(), zip.begin() + (ptrdiff_t)(at + name))) {
+                    std::copy(to.begin(), to.end(), zip.begin() + (ptrdiff_t)(at + name));
+                    ++times;
+                }
+        CHECK(times == 2);
+        return zip;
+    };
+    const std::wstring newer = i18n::Tr("package.error.newer"), invalid = i18n::Tr("package.error.invalid"),
+                       compressed = i18n::Tr("package.error.compressed");
+    std::string xml = p.ThemeXml();
+    const std::vector<uint8_t> now = p.Pack(xml, {hills, girl});
+    const size_t at = xml.find("format=\"3\"");
+    CHECK(at != std::string::npos);
+    xml.replace(at, 10, "format=\"4\" depth=\"new\"");
+    const std::vector<uint8_t> next = p.Pack(xml, {hills, girl});
+    CHECK(p.Stage(now, &dir).ok && p.Stage(next, &dir).error == newer);
+    for (const char *name : {"depths/girl.png", "layers/girl.exr", "layers/GIRL.png", "theme.xmlx/l.png"}) {
+        const std::string entry = std::string(name).substr(0, 15);
+        CHECK(p.Stage(changed(now, "layers/girl.png", entry), &dir).error == invalid);
+        CHECK(p.Stage(changed(next, "layers/girl.png", entry), &dir).error == newer);
+    }
+    // A compressed entry: the method in its directory record.
+    auto packed = [](std::vector<uint8_t> zip) {
+        const std::string name = "layers/girl.png";
+        const auto last = std::find_end(zip.begin(), zip.end(), name.begin(), name.end());
+        *(last - 46 + 10) = 8;
+        return zip;
+    };
+    CHECK(p.Stage(packed(now), &dir).error == compressed && p.Stage(packed(next), &dir).error == newer);
+    // Cut short, or its theme.xml damaged: no package at all.
+    std::vector<uint8_t> broken = changed(next, "layers/girl.png", "depths/girl.png");
+    const std::string format = "format=\"4\"";
+    *std::search(broken.begin(), broken.end(), format.begin(), format.end()) = 'F';
+    CHECK(p.Stage(broken, &dir).error == invalid);
+    broken = next;
+    broken.resize(broken.size() - 10);
+    CHECK(p.Stage(broken, &dir).error == invalid);
+}
+
 TEST(AShapeGoesWithTheLastThemeThatNamesIt) {
     Packages p;
     const std::vector<uint8_t> zip =
@@ -888,7 +939,6 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             app::Pictures pictures(library);
             const theme::Theme shown = library.Edited(s.theme);
             Picture whole, under, over;
-            std::vector<app::Glass> glasses;
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::WallpaperOnly, &under, nullptr, nullptr, L"", nullptr, s.theme));
             // The layers show in it: without them it is another picture.
@@ -904,7 +954,7 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             CHECK(apart <= (blur > 0.0f ? 3 : 2));
 
             // The components alone, which the page lays over the wallpaper it plays: what the layers cover is
-            // cut out. Glass is the page's to draw there, and says which layer is over it.
+            // cut out.
             theme::Theme flat = shown;
             flat.components[1] = Ring(L"middle", L"right");
             CHECK(pictures.Theme(flat, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
@@ -912,8 +962,31 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             for (size_t i = 0; i < over.bgra.size(); ++i)
                 if (i % 4 != 3) under.bgra[i] = (uint8_t)std::min(255, over.bgra[i] + (under.bgra[i] * (255 - over.bgra[i | 3]) + 127) / 255);
             CHECK(Apart(under, whole) <= 2);
-            CHECK(pictures.Theme(shown, 960, 540, app::Draw::ComponentsOnly, &over, nullptr, nullptr, L"", nullptr, s.theme, nullptr, &glasses));
-            CHECK(std::any_of(glasses.begin(), glasses.end(), [](const app::Glass &g) { return g.instance == L"middle" && g.under == 1; }));
+            // A component the page draws itself, whole and alone, and covers with what it is given for it: the
+            // same as with the layers cut out of it here. The lowest has both layers over it, the highest none.
+            CHECK(pictures.Covered(flat) == (std::map<std::wstring, size_t>{{L"low", 0}, {L"middle", 1}}));
+            for (const auto &[instance, lowest] : pictures.Covered(flat)) {
+                theme::Theme alone = flat;
+                for (theme::Instance &i : alone.components) i.visible = i.id == instance;
+                Picture cut, cover;
+                CHECK(pictures.Theme(alone, 960, 540, app::Draw::ComponentsOnly, &cut) && pictures.Cover(flat, lowest, 960, 540, {}, &cover));
+                alone.layers.clear();
+                CHECK(pictures.Theme(alone, 960, 540, app::Draw::ComponentsOnly, &over) && Apart(over, cut) > 40);
+                for (size_t i = 0; i < over.bgra.size(); ++i) over.bgra[i] = (uint8_t)((over.bgra[i] * cover.bgra[i | 3] + 127) / 255);
+                CHECK(Apart(over, cut) <= 1);
+            }
+            // Another place or look of the wallpaper is another cover; another order, or a component changed, is not.
+            theme::Theme other = flat;
+            std::swap(other.components[0], other.components[2]);
+            CHECK(app::Pictures::CoverKey(other) == app::Pictures::CoverKey(flat));
+            other.focus.x = 0.25f;
+            CHECK(app::Pictures::CoverKey(other) != app::Pictures::CoverKey(flat));
+            // None for a hidden component, nor once the layers' wallpaper is gone.
+            other = flat;
+            other.components[0].visible = false;
+            CHECK(pictures.Covered(other).size() == 1);
+            other.wallpaper = L"default";
+            CHECK(pictures.Covered(other).empty());
 
             // Swapped by the person's order: nothing changes.
             s.themeOverrides[s.theme].order = Ids{L"low", L"girl", L"middle", L"hills", L"high"};
@@ -935,4 +1008,63 @@ TEST(AStackIsDrawnAlikeEverywhere) {
         CHECK(Apart(a, b) > 40);
     }
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A scene's frames are pictures of the display, on which it lies as the theme's fit and focal point say: its
+// layers cover the components where the same wallpaper's do, still or moving, sharp or blurred.
+TEST(LayersLieOverASceneAsOverItsPicture) {
+    using Microsoft::WRL::ComPtr;
+    Sandbox box;
+    theme::Theme t;
+    t.name = L"t";
+    t.wallpaper = FromUtf8(box.Wallpaper(Smooth(1200, 500)));
+    t.focus = {0.3f, 0.5f};
+    t.components.push_back(Ring(L"ring", L"center"));
+    t.layers.push_back({L"girl", L"girl", FromUtf8(box.Shape(Disc(1200, 500, 0.35, 0.45, 0.06, 0.004))), 1});
+    const std::vector<MonitorInfo> monitors{Monitor(1, {0, 0, 600, 600})};
+    for (const float blur : {0.0f, 1.0f})
+        for (const Scaling fit : {Scaling::Fill, Scaling::Fit, Scaling::Stretch}) {
+            t.blur = blur;
+            t.fit = fit;
+            Settings s;
+            s.theme = box.Theme(t);
+            const Picture still = Locked(s, monitors, 1);
+            theme::Theme bare = t;
+            bare.components.clear();
+            bare.layers.clear();
+            bare.blur = 0;
+            Settings alone;
+            alone.theme = box.Theme(bare);
+            Picture frame = Locked(alone, monitors, 0);
+            bare.components = t.components;
+            bare.blur = blur;
+            alone.theme = box.Theme(bare);
+            const Picture uncovered = Locked(alone, monitors, 0);
+
+            offscreen::Screen screen;
+            std::wstring why;
+            Picture live;
+            CHECK(screen.Open(plan::Build(s, monitors, DiskStore()), s, app::UserFormat(), &why));
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width = d.Height = 600;
+            d.MipLevels = d.ArraySize = 1;
+            d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            d.SampleDesc.Count = 1;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            const D3D11_SUBRESOURCE_DATA pixels{frame.bgra.data(), 2400, 0};
+            ComPtr<ID3D11Texture2D> texture;
+            ComPtr<ID3D11ShaderResourceView> view;
+            CHECK(SUCCEEDED(screen.presenter().device()->CreateTexture2D(&d, &pixels, &texture)) &&
+                  SUCCEEDED(screen.presenter().device()->CreateShaderResourceView(texture.Get(), nullptr, &view)));
+            Presenter::Picture p;
+            p.kind = Presenter::Picture::Kind::Scene;
+            p.scene = view.Get();
+            p.sceneW = p.sceneH = 600;
+            p.sceneFramed = true;
+            p.sceneMix = 1;
+            screen.Show(0, p);
+            CHECK(screen.Draw(0, 600, 600, &live));
+            if (Apart(still, live) > 3 || Apart(still, uncovered) < 40) std::printf("  blur %g, fit %d: %d apart, %d covered\n", blur, (int)fit, Apart(still, live), Apart(still, uncovered));
+            CHECK(Apart(still, live) <= 3 && Apart(still, uncovered) >= 40);
+        }
 }
