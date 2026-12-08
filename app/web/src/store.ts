@@ -477,7 +477,8 @@ function showProject(project: Project | null) {
   setState({
     project, lib, view: project ? 'theme' : 'library', also: gone ? [] : also,
     inGroup: findLayer(state.inGroup, now) ? state.inGroup : null,
-    ...(gone ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
+    // Filling the picture again, the lowest layer is the background, which is selected when nothing is.
+    ...(gone || (at && !state.sel.part && now!.layers[0].id === at.layer.id && at.layer.attributes.full === 'true') ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
     ...(project ? {} : { adding: false, addHover: null, hover: null, stageWhy: '' }),
   });
 }

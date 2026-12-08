@@ -195,8 +195,8 @@ function MovesPanel({ o: was, a }: { o: Owner; a: CatalogAttribute }) {
     if (to === mode) return;
     const base = +value, edits = still(o, a), property_ = property(o, a.name);
     if (to === 'sound') {
-      // From what it is now to half as far again along its slider, or down where there is no room.
-      const at = clamp((base - low) / span, 0, 1) ** (1 / c.bend), far = fine(low + span * (at <= 0.7 ? Math.min(1, at + 0.3) : at - 0.4) ** c.bend);
+      // From what it is now to a fifth of its slider farther, or down where there is no room.
+      const at = clamp((base - low) / span, 0, 1) ** (1 / c.bend), far = fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
       edits.push({ do: 'motionAdd', id: o.layer.id, motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: far } });
     } else if (to === 'time') {
       // As much either way as there is room for, within reason.

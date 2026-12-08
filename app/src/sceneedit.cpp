@@ -846,6 +846,7 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         for (const Element &c : s.root.children)
             if (IsLayer(c)) walk(c);
     }
+    const Element nothing{L"fill", {{L"opacity", L"0"}}, {}, 0};
     size_t number = 0;
     const auto layers = [](const Element &e) {
         size_t n = 0;
@@ -881,7 +882,8 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
                 in->children.erase(in->children.begin() + i);
                 continue;
             }
-            Element stand{L"group", {}, {}, 0};
+            // As deep as what it stands for: a group only for a group.
+            Element stand = c.name == L"group" ? Element{L"group", {}, {}, 0} : nothing;
             if (const std::wstring id = Get(c, L"id"); !id.empty()) Put(&stand, L"id", id);
             for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"anchor", L"full", L"when"})
                 if (const std::wstring *v = c.Find(name)) Put(&stand, name, *v);
@@ -898,14 +900,14 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
                 if (text(L"width") <= 0) Put(&stand, L"width", Text(box.w));
                 if (text(L"height") <= 0) Put(&stand, L"height", Text(box.h));
             }
-            for (size_t n = 1; counts && n < held; ++n) stand.children.push_back({L"group", {}, {}, 0});
+            for (size_t n = 1; counts && n < held; ++n) stand.children.push_back(nothing);
             c = std::move(stand);
             ++i;
         }
     };
     clean(&s.root, false);
     // A scene is something, even with everything in it hidden.
-    if (std::none_of(s.root.children.begin(), s.root.children.end(), IsLayer)) s.root.children.push_back({L"group", {}, {}, 0});
+    if (std::none_of(s.root.children.begin(), s.root.children.end(), IsLayer)) s.root.children.push_back(nothing);
     const Result done = s.Done();
     if (done) return done.moment->scene;
     ALOG(L"project: the scene is built with what is hidden in it: %s", done.why.c_str());

@@ -236,7 +236,7 @@ const CAMERA_NAMES: Record<string, Key> = { x: 'scene.camera.x', y: 'scene.camer
 export function CameraView() {
   const s = useStore(), now = s.project!.scene!, sections = useSections('camera', ['scale', 'x', 'y', 'rotation']);
   const set = (at: number, motion: SceneMotion, values: object) => [{ do: 'motionSet', id: '', at, motion: { ...motion, ...values } }];
-  const seconds = range(1, 60, 1, 1, tr('unit.seconds'), { min: 0.5, max: 600 }), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 }), shift = range(0, 0.1, 100, 1, '%', { max: 1, bend: 2 }), turn = range(0, 10, 1, 1, '°', { max: 180 });
+  const seconds = range(1, 60, 1, 1, tr('unit.seconds'), { min: 0.5, max: 600 }), zoom = range(1, 1.5, 100, 1, '%', { min: 0.1, max: 10, bend: 2 }), shift = (unit: Key) => range(0, 0.1, 100, 1, tr(unit), { max: 1, bend: 2 }), turn = range(0, 10, 1, 1, '°', { max: 180 });
   return (
     <>
       <Head title={tr('layers.camera')} menu={<MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>} />
@@ -255,7 +255,7 @@ export function CameraView() {
               )}
               {(m.kind === 'wander' || m.kind === 'wave') && (
                 <>
-                  <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={m.property === 'rotation' ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side} scale={m.property === 'rotation' ? turn : shift}
+                  <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={m.property === 'rotation' ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side} scale={m.property === 'rotation' ? turn : shift(m.property === 'x' ? 'unit.screen_width' : 'unit.screen_height')}
                     change={v => set(at, m, { amplitude: m.property === 'rotation' ? v : +(v * side).toFixed(2) })} />
                   <SceneNumber id={id + '-period'} label={tr('moves.period')} value={+(m.period ?? 1)} scale={seconds} change={v => set(at, m, { period: v })} />
                 </>

@@ -54,9 +54,9 @@ export const MOTIONS: Ready[] = [
   // Patches of it drift sideways, so that what stands in the water is hardly seen to bend.
   on('water', 'ready.water', { type: 'flow', values: { direction: 0, speed: 0.06, amount: 0.008 }, area: 'lower', edge: 58 }),
   on('breathing', 'ready.breathing', { type: 'breathe', values: { amount: 0.01, period: 4.5 }, area: 'middle' }),
-  on('rays', 'ready.rays', { type: 'rays', values: { strength: 0.12, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.05, period: 7 } }),
-  on('glow', 'ready.glow', { type: 'glow', values: { strength: 0.2, radius: 0.03, threshold: 0.8 }, rises: { name: 'strength', amplitude: 0.08, period: 5 } }),
-  on('clouds', 'ready.clouds', { type: 'flow', values: { direction: 0, speed: 0.04, amount: 0.01 }, area: 'upper', edge: 45 }),
+  on('rays', 'ready.rays', { type: 'rays', values: { strength: 0.15, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.08, period: 7 } }),
+  on('glow', 'ready.glow', { type: 'glow', values: { strength: 0.3, radius: 0.04, threshold: 0.75 }, rises: { name: 'strength', amplitude: 0.15, period: 5 } }),
+  on('clouds', 'ready.clouds', { type: 'flow', values: { direction: 0, speed: 0.05, amount: 0.014 }, area: 'upper', edge: 50 }),
 ];
 
 /* --- layers of their own --- */
@@ -73,8 +73,9 @@ function particles(name: string, values: Values, picture?: () => { width: number
   };
 }
 export const FALLING: Ready[] = [
-  particles('petals', { color: '#FFFFFF', size: 22, rate: 10 }, drawPetal),
-  particles('snow', {}),
+  // Long enough in the air to come all the way down.
+  particles('petals', { color: '#FFFFFF', size: 22, rate: 10, lifetime: 18 }, drawPetal),
+  particles('snow', { rate: 32, lifetime: 24, max: 1600 }),
   particles('rain', {}),
   particles('fireflies', { rate: 8, size: 14 }),
 ];
@@ -96,15 +97,15 @@ const STRENGTHS: Record<string, Strengths> = {
   water: three(['scene.calm', 'scene.waves', 'scene.rough'], { speed: 0.04, amount: 0.004 }, { speed: 0.06, amount: 0.008 }, { speed: 0.12, amount: 0.016 }),
   wave: three(strong, { amplitude: 0.0015, period: 3.2 }, { amplitude: 0.003, period: 2.4 }, { amplitude: 0.008, period: 1.6 }),
   breathe: three(strong, { amount: 0.005 }, { amount: 0.01 }, { amount: 0.02 }),
-  flow: three(strong, { speed: 0.025, amount: 0.005 }, { speed: 0.04, amount: 0.01 }, { speed: 0.1, amount: 0.025 }),
-  rays: three(strong, { strength: 0.07 }, { strength: 0.12 }, { strength: 0.3 }),
-  glow: three(strong, { strength: 0.1, radius: 0.02 }, { strength: 0.2, radius: 0.03 }, { strength: 0.5, radius: 0.05 }),
+  flow: three(strong, { speed: 0.03, amount: 0.007 }, { speed: 0.05, amount: 0.014 }, { speed: 0.1, amount: 0.028 }),
+  rays: three(strong, { strength: 0.09 }, { strength: 0.15 }, { strength: 0.35 }),
+  glow: three(strong, { strength: 0.18, radius: 0.03 }, { strength: 0.3, radius: 0.04 }, { strength: 0.7, radius: 0.06 }),
   haze: three(strong, { amount: 0.002 }, { amount: 0.005 }, { amount: 0.012 }),
 };
 export const strengthsOf = (as: string, type: string): Strengths | undefined => STRENGTHS[as] ?? STRENGTHS[type];
 export const AMOUNTS: Record<string, Strengths> = {
   petals: three(many, { rate: 4 }, { rate: 10 }, { rate: 24 }),
-  snow: three(many, { rate: 15 }, { rate: 40 }, { rate: 55 }),
+  snow: three(many, { rate: 14 }, { rate: 32 }, { rate: 60 }),
   rain: three(many, { rate: 120 }, { rate: 300 }, { rate: 800 }),
   fireflies: three(many, { rate: 4 }, { rate: 8 }, { rate: 16 }),
   stars: three(many, { rate: 20 }, { rate: 60 }, { rate: 80 }),

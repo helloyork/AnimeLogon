@@ -459,6 +459,16 @@ TEST(SceneHiddenLayersAndEffects) {
     in.time = 1;
     d = Read(still);
     CHECK(sg::Evaluate(d, {}, in).nodes[0].effects.size() == 1);
+    // In groups as deep as they may be.
+    MomentRef deep = Done(Start(), LR"({"do":"add","kind":"fill","color":"#00FF00"})");
+    deep = Done(deep, LR"({"do":"set","id":"fill-1","values":{"x":10,"y":10,"width":100,"height":80}})");
+    std::wstring inner = L"fill-1";
+    for (size_t i = 1; i <= sg::kMaxNesting; ++i) {
+        deep = Done(deep, L"{\"do\":\"group\",\"ids\":[\"" + inner + L"\"]}");
+        inner = L"group-" + std::to_wstring(i);
+    }
+    deep = Done(deep, LR"({"do":"set","id":"fill-1","values":{"hidden":true}})");
+    CHECK(edit::Built(*deep, own).document.find("hidden") == std::string::npos);
     // All of it hidden is still a scene.
     MomentRef none = Done(m, LR"({"do":"set","id":"layer-1","values":{"hidden":true}})");
     none = Done(none, LR"({"do":"set","id":"group-1","values":{"hidden":true}})");

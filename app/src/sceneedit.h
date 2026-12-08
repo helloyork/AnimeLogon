@@ -109,8 +109,8 @@ Result PutSetting(const Moment &m, const Setting &setting);
 Result RemoveSetting(const Moment &m, const std::wstring &id);
 
 // The scene as it is built: without what is hidden, and the pictures and settings only that used. What is left
-// is drawn just as it was. An empty group stands where a hidden layer made room in a group, or counted among
-// the layers that chance is drawn by.
+// is drawn just as it was. One that draws nothing stands where a hidden layer made room in a group, or counted
+// among the layers that chance is drawn by.
 animelogon::scenedraft::State Built(const Moment &m, const animelogon::scenegraph::OwnSize &own);
 // Other pixels for a picture or a mask, wherever it is used.
 Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels);

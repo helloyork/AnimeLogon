@@ -234,7 +234,11 @@ export async function addPicture() {
   const gesture = newGesture(), fresh = !scene();
   if (fresh && !(await ask('projectAnimate', { gesture })).ok) return null;
   const a = await ask('projectPicture', { gesture, at: -1 });
-  if (a.ok) return a.made;
+  // It lies in the middle as large as fits, with a place of its own, to be dragged from there.
+  if (a.ok) {
+    await edit([{ do: 'drag', ids: a.made, from: [0.5, 0.5], to: [0.5, 0.5], free: true }], { gesture, quiet: true });
+    return a.made;
+  }
   if (a.why) toast(a.why);
   // None was picked: nothing was done.
   if (fresh) send('undo', { seq: ++pv.seq });

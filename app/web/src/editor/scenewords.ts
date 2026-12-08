@@ -62,7 +62,7 @@ const REACH: Record<string, [number, number]> = {
   'particles.rate': [0, 800], 'particles.lifetime': [0.1, 30], 'particles.speed': [0, 2000], 'particles.gravity': [-500, 500], 'particles.wind': [-400, 400],
   'particles.size': [0, 160], 'particles.size-end': [0, 160], 'particles.spin': [-720, 720], 'particles.sway': [0, 200],
   'particles.stretch': [0, 0.2], 'particles.max': [1, 4000], 'particles.seed': [0, 100],
-  period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 5],
+  period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
   'speed-x': [-1, 1], 'speed-y': [-1, 1], 'glow.radius': [0, 0.2], 'glow.strength': [0, 2], 'rays.strength': [0, 2], 'wave.amplitude': [0, 0.05], 'wave.length': [0.01, 1],
   'breathe.amount': [0, 0.08], 'flow.amount': [0, 0.1], 'haze.amount': [0, 0.03],
 };
@@ -76,6 +76,9 @@ function reachOf(of: string, a: CatalogAttribute): [number, number] {
 // What it most often is: of an effect offered in strengths the middle one's, of particles their kind's, else what
 // it is unwritten. `as` is what the effect was added as, or the particles' kind.
 function usual(of: string, a: CatalogAttribute, as: string): number {
+  // What particles come to is most often what they were.
+  const was = a.name.endsWith('-end') && theCatalog()?.layers.particles.find(x => x.name === a.name.slice(0, -4));
+  if (was) return usual(of, was, as);
   const set = of === 'particles' ? AMOUNTS[as] : strengthsOf(as, of);
   return Number(set?.[1]?.[1][a.name] ?? (of === 'particles' ? theCatalog()?.presets[as]?.[a.name] : undefined) ?? a.default);
 }

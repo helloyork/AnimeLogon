@@ -110,7 +110,7 @@
 /* Beside the first line of a control that has several. */
 .scene-props > .moves:has(+ .plabel.top) { align-self: start; margin-top: 2px; }
 /* A number is as wide as what is usually in it, however much may be typed: the slider has the rest. */
-.scene-props .num input, .moves-pop .num input { max-width: 4.2ch; }
+.scene-props .num input, .moves-pop .num input { max-width: 5ch; }
 .scene-props .num, .moves-pop .num { gap: 2px; padding-inline: 7px; }
 @media (max-width: 1200px) {
   .props.scene-props { grid-template-columns: 14px 58px minmax(0, 1fr); }
