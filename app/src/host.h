@@ -397,6 +397,8 @@ private:
     // then asks Steam for the items the account published. `item`: the one to update, when it was
     // published as several.
     void OpenPublish(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &item);
+    // The same for the project open here, whose theme is built for it into publishDir_ alone.
+    void OpenPublishProject();
     // Opens it for an item of the account's that keeps its files: only what Steam says about it changes.
     void OpenDetails(const std::wstring &item);
     bool StartDialog(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &name);
@@ -414,6 +416,7 @@ private:
     // The preview picture of the theme in the dialog, with or without the pictures the person chose for
     // its components, drawn on `coverer_` in a child process; the page shows it as publish/cover-<0|1>.jpg.
     std::wstring CoverPath(bool pictures) const;
+    std::wstring PackedPath(bool pictures) const;  // a project's theme (packed_)
     void MakeCover(bool pictures);
     // A component's: the picture its author gave it, or the component as the library draws it, large on
     // AnimeLogon's own wallpaper, square. Drawn here, at once.
@@ -432,8 +435,11 @@ private:
     void PublishProgress(const json::Value &event);
     void PublishAnswered(const json::Value &answer);
     void PublishFailed(const std::wstring &why);
-    // Keeps in workshop.ini that what is being published is `item`.
+    // Keeps in workshop.ini that what is being published is `item`: of a project, that the theme it was built
+    // as is, or with none in the library, the project itself by its id.
     void PublishItem(const std::wstring &item);
+    // Keeps in the project's folder that it was published as `item`, also when it was closed meanwhile.
+    void ProjectPublished(const std::wstring &item);
     void EndPublish();
     void StopPublish();  // the window is gone
     // After an import: what was installed from the Workshop goes into workshop.ini, and an update
@@ -835,6 +841,11 @@ private:
     // and then the item's folder.
     std::wstring publishId_, publishName_, publishDir_;
     steam_workshop::Kind publishKind_ = steam_workshop::Kind::Theme;  // the item's, whichever it is
+    // Of a project: its folder, the project as it was when the dialog opened, until it is packed, and its theme
+    // without the person's pictures and with them, as coverer_ packed it to draw it.
+    std::wstring publishProject_;
+    std::unique_ptr<projectbuild::Snapshot> publishTaken_;
+    projectbuild::Packed packed_[2];
     std::vector<json::Value> ownItems_;           // the account's items, as Steam last described them
     std::vector<json::Value> ownComing_;          // those of the list being asked for, page by page
     int ownSeq_ = 0, ownPage_ = 1;                // the last list asked for, and its page

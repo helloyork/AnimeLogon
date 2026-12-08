@@ -3,7 +3,8 @@
 // makes a theme. The lock screen never reads one, and settings.ini never names one.
 //
 // It is a folder the author chooses, to back up, copy or put under version control; nothing in it says
-// where it is, so a copied or moved one opens as it was:
+// where it is, so a moved one, or a copy on another computer, opens as it was. A copy beside the first on
+// one computer is another project (Projects::Open):
 //   project.ini    what it is (Info). Written last when a project is made: a folder without one is none.
 //   state          the project as it is now (Moment)
 //   pixels\        the pictures, masks and rigs of its scene, each named by what it holds (NameOf)
@@ -84,8 +85,13 @@ struct Info {
     std::wstring name;              // and the name of the theme built from it
     std::wstring built;             // the theme it was last built as, in this computer's library; or empty
     std::vector<std::wstring> old;  // earlier ones that could not be removed yet
-    std::wstring item;              // its Steam Workshop item, or empty
-    bool operator==(const Info &o) const { return id == o.id && name == o.name && built == o.built && old == o.old && item == o.item; }
+    // The Steam Workshop item a project was published as, and that project's id. A copy that became a
+    // project of its own still has the first one's here, until it is published itself.
+    std::wstring item, itemOf;
+    bool OwnItem() const { return !item.empty() && itemOf == id; }
+    bool operator==(const Info &o) const {
+        return id == o.id && name == o.name && built == o.built && old == o.old && item == o.item && itemOf == o.itemOf;
+    }
 };
 std::string SerializeInfo(const Info &info);
 bool ParseInfo(std::string_view text, Info *out);

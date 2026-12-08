@@ -97,6 +97,8 @@ public:
 
     // --- the project open here: one at a time. The library is to Reload after each of these.
     // Each returns false, with a sentence for the person, when it cannot; a project open stays open then.
+    // One with the id of another that is still where it was last opened is a copy of that: it gets an id of
+    // its own, and is built and published apart from it.
     bool Open(const std::wstring &dir, std::wstring *why);
     // Makes a project in `folder` (project::Folder::New) and opens it: of `moment`, Plain or FromTheme; or
     // of a picture or a video, once staging::Media has put it in the folder's new\.
@@ -151,7 +153,8 @@ public:
     // The project for the page: an object, or null.
     void Write(json::Writer &w) const;
 
-    // --- projects the person had open lately, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt
+    // --- projects the person had open lately, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt,
+    // which has more than are listed, for a copy to be told by
     static std::vector<std::wstring> Recent();
     static void Remember(const std::wstring &dir);
     // Where a new project called `name` goes when the person does not say: Documents\AnimeLogon\Projects\
@@ -174,6 +177,7 @@ private:
         std::shared_ptr<const std::string> theme;
         std::unique_ptr<ProjectStore> store;
     };
+    static std::vector<std::wstring> Known();
     bool Stand(bool anew = false) const;
     std::vector<std::wstring> Stack() const;
     sceneedit::Result Apart(sceneedit::Result result) const;

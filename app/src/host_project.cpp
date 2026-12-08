@@ -12,6 +12,7 @@
 //   projectPicture {parent, at, asset}       a picture they pick: a new layer, or in place of `asset`
 //   projectBuild                             its theme goes into the library
 //   projectExport {pictures}                 its theme goes into an .altheme they name
+//   projectPublish                           the publish dialog for it (host_publish.cpp); not answered
 //   projectCatalog, projectRecent            answered by messages of those names
 //   projectHit, projectPaint                 on the stage: host_stage.cpp
 //   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
@@ -23,7 +24,7 @@
 //   projectAnswer {op, seq, ok, why, made}   `why` is a sentence for the person, empty when they did it
 //                                            themselves (declined, picked nothing)
 //   projectCatalog {...}
-//   projectRecent {projects}                 the last opened first: {folder, name, built, item, picture}, the
+//   projectRecent {projects}                 the last opened first: {folder, name, built, picture}, the
 //                                            picture a path of the page's origin, empty when there is none
 #include "host.h"
 
@@ -175,6 +176,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
                             Stem(Projects::NewDir(projects_.folder()->info().name) + L".altheme") + L".altheme");
         if (path.empty()) AnswerProject(op, seq, false, L"", made);
         else BuildProject(path, m[L"pictures"].Bool(), seq);
+    } else if (op == L"projectPublish") {
+        OpenPublishProject();
     } else if (op == L"projectCatalog") {
         json::Writer w;
         w.BeginObject().Member(L"type", L"projectCatalog");
@@ -194,7 +197,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
             if (GetFileAttributesExW((recent_[n] + kProjectPicture).c_str(), GetFileExInfoStandard, &file))
                 picture = L"recent/" + std::to_wstring(n) + L".png?r=" + std::to_wstring(file.ftLastWriteTime.dwHighDateTime) + L"." +
                           std::to_wstring(file.ftLastWriteTime.dwLowDateTime);
-            w.BeginObject().Member(L"folder", recent_[n]).Member(L"name", info.name).Member(L"built", info.built).Member(L"item", info.item);
+            w.BeginObject().Member(L"folder", recent_[n]).Member(L"name", info.name).Member(L"built", info.built);
             w.Member(L"picture", picture).EndObject();
         }
         w.EndArray().EndObject();
@@ -396,10 +399,12 @@ void Host::ProjectDone() {
         const projectbuild::Outcome outcome = folder && folder->writable() ? projectbuild::Commit(library_, *folder, projectDir_, window, &theme) : projectbuild::Outcome::Failed;
         ok = outcome == projectbuild::Outcome::Done;
         if (outcome == projectbuild::Outcome::Failed) why = i18n::Tr("msg.write_failed");
-        if (ok && !old.empty()) {
-            // The Workshop item the theme was published as is the new one's, as when a theme is renamed.
+        if (ok) {
+            // The Workshop item the theme was published as is the new one's, as when a theme is renamed. So is
+            // the project's own, published while the library had no theme of it.
             steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-            if (records.Move(steam_workshop::Kind::Theme, old, theme) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
+            const bool moved = records.Move(steam_workshop::Kind::Theme, projectTaken_->info.id, theme);
+            if (((!old.empty() && records.Move(steam_workshop::Kind::Theme, old, theme)) || moved) && !steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
                 ALOG(L"steam: %s could not be written", steam_workshop::RecordsPath().c_str());
         }
         pictures_.Forget();

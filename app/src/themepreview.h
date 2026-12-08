@@ -15,8 +15,8 @@
 // preview is made, and the battery, what is playing, the volume and the like are the samples the
 // theme page shows (data::Sample). A format 2 component sees a locked screen whose user has no name.
 //
-// Neither is drawn for a scene, which this release does not offer, or a plugin, whose engine
-// draws its frames live.
+// Neither is drawn for a plugin, whose engine draws its frames live, and no clip for a scene, which this
+// release does not offer: a scene's cover is the moment its still is of.
 #pragma once
 
 #include <windows.h>
@@ -99,11 +99,12 @@ void NamesIn(const std::wstring &folder, const std::wstring &name, std::wstring 
 // kChildSwitch; it reads the stores as this process does (the sandbox too), the settings as given here,
 // and writes into a directory of its own, from which the files are moved to `coverPath` and `clipPath`
 // once both are made. Cancelled or failed, neither is left there. With no `clipPath`, only the cover
-// is made, square: an item's preview on the Workshop.
+// is made, square: an item's preview on the Workshop. `root`: the theme is in the stores there, laid out as a
+// sandbox's (paths.h), instead.
 constexpr const wchar_t *kChildSwitch = L"--theme-preview";
 Made MakeApart(const animelogon::Settings &settings, const std::wstring &themeId, const std::wstring &coverPath,
                const std::wstring &clipPath, const std::atomic<bool> &cancel,
-               const std::function<void(double)> &progress, const std::wstring &program = L"");
+               const std::function<void(double)> &progress, const std::wstring &program = L"", const std::wstring &root = L"");
 // The child's side, given the arguments after kChildSwitch; returns its exit code.
 int RunChild(const std::vector<std::wstring> &args);
 

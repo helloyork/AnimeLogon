@@ -96,6 +96,9 @@ Steam's metadata, key-value tags, dependencies and required versions are not use
 item, also when it is renamed, and updates that item. On another computer, or when that record is gone, the author picks the
 item from those their account published (`published` in PROTOCOL.md). A component's new version is
 imported as another component, so the one item of the account's that has its name is offered for it.
+An Editor project keeps its item in its own folder, so that a copy of the folder on another computer updates
+the same item. A copy opened on the computer that has the first project is a project of its own: publishing it
+for the first time asks whether it becomes a new item or updates the first one's.
 
 **Without uploading.** The title, description, preview, genre and visibility, and the age rating by
 answering its two questions again, can also be changed on an item that keeps its files, whether or not its
@@ -105,7 +108,9 @@ workshop.json. An item its author deletes is gone from the Workshop; the theme i
 **What can be published.** A theme that came with AnimeLogon, that was installed from someone else's
 item, or that credits the Workshop item its wallpaper was imported from cannot be. Neither can a component that
 came with AnimeLogon, with a theme or a plug-in, or from someone else's item, or one in format 1, which has
-no package of its own.
+no package of its own. An Editor project is published as the theme it is built as, with its layers, its fonts
+and the values its author chose, without that theme being in their library. A theme or project whose wallpaper
+is a scene cannot be published while the settings app takes no scenes from others.
 
 ## Tags
 
@@ -125,7 +130,7 @@ tags without their groups, so no tag is in two.
 | `genre` | themes | Exactly one, chosen by the author. |
 | `category` | components | Exactly one, by the component's `<meta category>`; `Uncategorized` without one. |
 | `resolution` | themes | By a video's or picture's shorter side: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high, `Portrait` when it is higher than wide. A web wallpaper is `Dynamic resolution`. |
-| `content` | themes | `Sound`: it plays sound on the logon screen, its wallpaper's or music; a web wallpaper's own sound, which cannot be told beforehand, does not count. `Greeting`: it brings a greeting. `Components`: it shows components. `Custom components`: its package carries components of its own, not only the built-in ones. `Customizable`: its web wallpaper has settings. |
+| `content` | themes | `Sound`: it plays sound on the logon screen, its wallpaper's or music; a web wallpaper's own sound, which cannot be told beforehand, does not count. `Greeting`: it brings a greeting. `Components`: it shows components. `Custom components`: its package carries components of its own, not only the built-in ones. `Customizable`: its web wallpaper or scene has settings. |
 | `rating` | all | Exactly one. See "Age rating". |
 
 Tags are matched as they are written, so items are published with these spellings only.

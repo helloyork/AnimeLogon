@@ -11,6 +11,7 @@
 #include "animelogon/settings.h"
 
 #include "json.h"
+#include "projectbuild.h"
 #include "steam_workshop.h"
 #include "workshop_item.h"
 
@@ -63,6 +64,9 @@ struct Made {
 // it stops before packing and returns neither ok nor an error. Call with COM initialised.
 Made MakeFolder(const std::wstring &id, const Form &form, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
                 const std::wstring &cover, const std::wstring &workDir, const std::atomic<bool> &cancel);
+// The same for a project, from its theme as it was packed, whose package is moved from there.
+Made MakeProjectFolder(const projectbuild::Packed &packed, const Form &form, const animelogon::Settings &settings, const std::wstring &cover,
+                       const std::wstring &workDir);
 // The same for the format 2 component `id`: its own archive, tagged by its category.
 Made MakeComponentFolder(const std::wstring &id, const Form &form, const animelogon::ThemeStore &store, const std::wstring &cover,
                          const std::wstring &workDir);

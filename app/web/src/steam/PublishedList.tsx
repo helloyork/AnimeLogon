@@ -1,12 +1,12 @@
 // The Editor's 已发布 tab, in the Steam edition: the themes and components the account published to the Workshop, the
 // last updated first, as Steam describes them now. From here a component is published (a theme is from its
-// menu in the library), an item is updated from what it was made from, what Steam says about it is changed without
+// menu in the library, a project from its own page), an item is updated from what it was made from, what Steam says about it is changed without
 // uploading it again, and it is deleted.
 import { useEffect, useState } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Image24Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { t, tn, type Key } from '../i18n';
-import { openDialog, openTheme, showLibrary, themeOf, useStore } from '../store';
+import { openDialog, openProject, openTheme, showLibrary, themeOf, useStore } from '../store';
 import { Button, IconButton, Progress } from '../ui/controls';
 import { date, exact } from './format';
 import { OwnProblem } from './OwnProblem';
@@ -79,6 +79,7 @@ function Row({ item: i }: { item: OwnItem }) {
       <div className="own-acts">
         {source
           ? <Button size="sm" disabled={off} onClick={() => openPublish(i.kind, source.id, i.id)}>{t('published.update')}</Button>
+          : i.project ? <Button size="sm" disabled={off} onClick={() => openProject(i.project)}>{t('published.open_project')}</Button>
           : <span className="t-cap3 own-away">{t(i.kind === 'component' ? 'published.away_component' : 'published.away')}</span>}
         <Button size="sm" disabled={off} onClick={() => openDetails(i.id)}>{t('published.details')}</Button>
         <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
@@ -88,6 +89,7 @@ function Row({ item: i }: { item: OwnItem }) {
           <MenuPopover className="menu">
             <MenuList>
               {theme && <MenuItem onClick={() => openTheme(theme.id)}>{t('published.open_theme')}</MenuItem>}
+              {theme && i.project && <MenuItem disabled={off} onClick={() => openProject(i.project)}>{t('published.open_project')}</MenuItem>}
               <MenuItem onClick={() => openInSteam('item', i.id)}>{t('discover.view_in_steam')}</MenuItem>
               <MenuDivider />
               <MenuItem disabled={off} onClick={() => deleteFlow(i)}>{t('published.delete')}</MenuItem>

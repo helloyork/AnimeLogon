@@ -461,10 +461,10 @@ static bool FromSomeone(Kind kind, const std::wstring &id, const Records &record
                        [&](const auto &r) { return r.second.kind == kind && r.second.id == id && !records.published.count(r.first); });
 }
 
-Refusal RefusalFor(const ThemeSource &theme, const Records &records) {
+Refusal RefusalFor(const ThemeSource &theme, const Records &records, bool takesScenes) {
     if (theme.builtIn) return Refusal::BuiltIn;
     if (theme.plugin) return Refusal::Plugin;
-    if (theme.scene && !staging::kTakesScenes) return Refusal::Scene;
+    if (theme.scene && !takesScenes) return Refusal::Scene;
     if (FromSomeone(Kind::Theme, theme.id, records)) return Refusal::Subscribed;
     if (!theme.workshop.empty()) return Refusal::Credited;
     return Refusal::None;

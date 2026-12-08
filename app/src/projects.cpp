@@ -22,7 +22,7 @@ using namespace animelogon;
 namespace app {
 namespace {
 
-constexpr size_t kMostSteps = 200, kMostRecent = 20;
+constexpr size_t kMostSteps = 200, kMostRecent = 20, kMostKnown = 200;
 // The id the changes are written under on their way through settings.ini's form.
 const std::wstring kAnyTheme = L"0000000000000000";
 
@@ -41,6 +41,21 @@ std::vector<std::wstring> FoldersIn(const std::wstring &dir) {
     while (FindNextFileW(h, &found));
     FindClose(h);
     return ids;
+}
+
+// Whether two paths lead to one folder, whatever each is written like.
+bool SameFolder(const std::wstring &a, const std::wstring &b) {
+    FILE_ID_INFO ids[2]{};
+    const std::wstring *paths[] = {&a, &b};
+    for (int i = 0; i < 2; ++i) {
+        HANDLE h = CreateFileW(paths[i]->c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        const bool read = h != INVALID_HANDLE_VALUE && GetFileInformationByHandleEx(h, FileIdInfo, &ids[i], sizeof(ids[i]));
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        // A file system without ids: by name.
+        if (!read) return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+    }
+    return ids[0].VolumeSerialNumber == ids[1].VolumeSerialNumber && !memcmp(&ids[0].FileId, &ids[1].FileId, sizeof(ids[0].FileId));
 }
 
 // A theme's name: one line, no longer than a theme takes.
@@ -356,6 +371,19 @@ bool Projects::Open(const std::wstring &dir, std::wstring *why) {
     std::unique_ptr<project::Folder> f = project::Folder::Open(dir);
     if (!f) return Refuse("project.refused.none", why);
     if (!f->writable()) return Refuse("project.refused.elsewhere", why);
+    const std::vector<std::wstring> known = Known();
+    const bool copy = std::any_of(known.begin(), known.end(), [&](const std::wstring &d) {
+        project::Info other;
+        return project::ReadInfo(d, &other) && other.id == f->info().id && !SameFolder(d, dir);
+    });
+    if (copy) {
+        project::Info info = f->info();
+        ALOG(L"project: %s is a copy of %s", dir.c_str(), info.id.c_str());
+        info.id = RandomHex(8);
+        info.built.clear();
+        info.old.clear();
+        if (!f->Change(info)) return Refuse("project.refused.disk", why);
+    }
     Close();
     open_ = std::make_unique<Opened>();
     open_->now = f->state();
@@ -730,7 +758,10 @@ void Projects::Write(json::Writer &w) const {
     }
     const project::Info &info = open_->folder->info();
     w.BeginObject().Member(L"id", info.id).Member(L"name", info.name).Member(L"folder", open_->folder->dir());
-    w.Member(L"built", info.built).Member(L"item", info.item).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
+    w.Member(L"built", info.built).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
+    // Whether its theme has a scene, which decides whether it can be published.
+    const projectbuild::AsScene as = projectbuild::BuiltAsScene(*open_->folder, open_->now);
+    w.Member(L"asScene", as == projectbuild::AsScene::No ? L"" : as == projectbuild::AsScene::Moves ? L"moves" : L"other");
     w.Key(L"scene");
     if (open_->now.animation) {
         w.BeginObject();
@@ -759,6 +790,12 @@ void Projects::Write(json::Writer &w) const {
 static std::wstring RecentPath() { return paths::UserDataDir() + L"\\projects.txt"; }
 
 std::vector<std::wstring> Projects::Recent() {
+    std::vector<std::wstring> dirs = Known();
+    if (dirs.size() > kMostRecent) dirs.resize(kMostRecent);
+    return dirs;
+}
+
+std::vector<std::wstring> Projects::Known() {
     std::vector<std::wstring> dirs;
     const std::wstring text = FromUtf8(scratch::ReadText(RecentPath(), 256 * 1024));
     for (size_t at = 0; at < text.size();) {
@@ -773,10 +810,10 @@ std::vector<std::wstring> Projects::Recent() {
 }
 
 void Projects::Remember(const std::wstring &dir) {
-    std::vector<std::wstring> dirs = Recent();
+    std::vector<std::wstring> dirs = Known();
     dirs.erase(std::remove_if(dirs.begin(), dirs.end(), [&](const std::wstring &d) { return CompareStringOrdinal(d.c_str(), -1, dir.c_str(), -1, TRUE) == CSTR_EQUAL; }), dirs.end());
     dirs.insert(dirs.begin(), dir);
-    if (dirs.size() > kMostRecent) dirs.resize(kMostRecent);
+    if (dirs.size() > kMostKnown) dirs.resize(kMostKnown);
     std::wstring text;
     for (const std::wstring &d : dirs) text += d + L"\r\n";
     const std::string bytes = ToUtf8(text);
