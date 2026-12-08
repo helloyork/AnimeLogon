@@ -71,7 +71,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/placesearch.cpp
         src/callcli.cpp
         src/json.cpp
-        src/project.cpp
+        src/projectfolder.cpp
         src/projectbuild.cpp
         src/projects.cpp
         src/resources.cpp

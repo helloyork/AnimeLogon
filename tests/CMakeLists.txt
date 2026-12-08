@@ -227,7 +227,7 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
 # An author's projects: their folders, the edits to a scene, one undo for all of a project, and building
 # one through the importer and the elevated commands into a sandbox's library.
 target_sources(animelogon_tests PRIVATE project_tests.cpp sceneedit_tests.cpp
-                                        ${PROJECT_SOURCE_DIR}/app/src/project.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/projectfolder.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projectbuild.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/projects.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp)

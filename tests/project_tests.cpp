@@ -1,4 +1,4 @@
-// An author's projects: their folders (app/src/project.h), the window's library over one (projects.h), and
+// An author's projects: their folders (app/src/projectfolder.h), the window's library over one (projects.h), and
 // building one into a sandbox's library (projectbuild.h) through the same importer and the same commands
 // the elevated helper runs.
 #include "project_box.h"

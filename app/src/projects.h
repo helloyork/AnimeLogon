@@ -1,4 +1,4 @@
-// The project open in a window (project.h), as the window's library sees it: one more theme, which is in
+// The project open in a window (projectfolder.h), as the window's library sees it: one more theme, which is in
 // no store. Everything a theme's page can do (library.h) then works on the project as it does on an
 // installed theme, with nothing written twice: Projects stands between the library and the stores on
 // disk, gives it the project's theme and the author's changes among settings.ini's, and, when the library
@@ -19,7 +19,7 @@
 
 #include "json.h"
 #include "library.h"
-#include "project.h"
+#include "projectfolder.h"
 #include "sceneedit.h"
 
 namespace app {

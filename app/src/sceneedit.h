@@ -1,4 +1,4 @@
-// Every way a project's scene is edited (project.h), each a function from one moment of it to the next, or a
+// Every way a project's scene is edited (projectfolder.h), each a function from one moment of it to the next, or a
 // reason it is refused: a sentence for the person, in the window's language. What comes out has been read
 // back by the reader the importer uses (scenegraph::Parse), so no project ever holds a scene that could not
 // be built, and the moment that went in is left as it was.
@@ -16,7 +16,7 @@
 
 #include "animelogon/scenedraft.h"
 
-#include "project.h"
+#include "projectfolder.h"
 #include "json.h"
 
 namespace app::sceneedit {

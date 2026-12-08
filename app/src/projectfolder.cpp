@@ -1,4 +1,4 @@
-#include "project.h"
+#include "projectfolder.h"
 
 #include <compressapi.h>
 

@@ -1,4 +1,4 @@
-// A project (project.h) made into a theme: written to an .altheme, or built, which is the same package
+// A project (projectfolder.h) made into a theme: written to an .altheme, or built, which is the same package
 // taken through the importer's staging and the elevated helper's --commit-package into the library. Each
 // building makes a new theme, as nothing in the library is ever changed; it takes the place of the one
 // built before, which then goes.
@@ -16,7 +16,7 @@
 #include "staging.h"
 
 #include "library.h"
-#include "project.h"
+#include "projectfolder.h"
 
 namespace app::projectbuild {
 
