@@ -227,7 +227,7 @@ TEST(SlipsKnowTheFieldsTheReferenceAndTheLockScreenHave) {
         if (described == docs.fields.end()) continue;
         std::vector<std::wstring> known = FieldsOf(object), said;
         for (const lsp::FieldDoc &f : described->second)
-            if (f.name != L"at") said.push_back(f.name);
+            if (f.name != L"at" && f.name != L"format") said.push_back(f.name);  // called, not read
         std::sort(known.begin(), known.end());
         std::sort(said.begin(), said.end());
         if (known != said) std::printf("  %s: %zu fields known, %zu described\n", ToUtf8(object).c_str(), known.size(), said.size());

@@ -2713,6 +2713,19 @@ bool Listens(const Resolved &skin) {
     return std::any_of(skin.panels.begin(), skin.panels.end(), [](const Panel &p) { return Listens(p); });
 }
 
+Blend BlendOf(const Resolved &skin) {
+    for (const Panel &p : skin.panels)
+        if (p.blend != Blend::Normal) return p.blend;
+    return Blend::Normal;
+}
+
+const wchar_t *CssName(Blend blend) {
+    static const wchar_t *const kNames[] = {L"normal",      L"multiply",   L"screen",     L"overlay",    L"darken",     L"lighten",
+                                            L"color-dodge", L"color-burn", L"hard-light", L"soft-light", L"difference", L"exclusion",
+                                            L"hue",         L"saturation", L"color",      L"luminosity"};
+    return (size_t)blend < std::size(kNames) ? kNames[(size_t)blend] : kNames[0];
+}
+
 bool MovesOnItsOwn(const Panel &panel) {
     if (!panel.live.animations.empty()) return true;
     for (const Line &l : panel.lines) {

@@ -1,6 +1,7 @@
 // Wallpapers that move play in the page: a video from the wallpaper store, or a scene's frames,
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { blendOf, type Blend } from './blend';
 import { CENTRE, objectPosition } from './focus';
 import { Covered } from './covers';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
@@ -190,7 +191,8 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
 // `hidden`: not shown for now, while it goes on drawing its frames, so that it is ready the moment it
 // is shown again. `rev` numbers the theme's picture meanwhile: a newer one is asked after at once, rather
 // than when the next frame is due, and `onFrame` says which one the frame put there is as new as. `cover`: where what covers it is served, when a layer of the theme is over it
-// (covers.tsx), which covers its glass too.
+// (covers.tsx), which covers its glass too. One that blends with the wallpaper (X-Part-Blend) is blended
+// with what is under it here (blend.ts).
 export function MovingFrames({ theme, part, query, first, glass = true, hidden = false, rev, onFrame, cover }: {
   theme: string; part: string; query: string; first?: { url: string; box: number[] }; glass?: boolean; hidden?: boolean;
   rev?: number; onFrame?: (part: string, rev: number) => void; cover?: string;
@@ -204,6 +206,7 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
     if (newer) askNow.current();
   });
   const [shownGlass, setShownGlass] = useState<PictureGlass | null>(null);
+  const [blend, setBlend] = useState<Blend>();
   useEffect(() => {
     // The first frame is drawn afresh: one given last to a page that has since gone is not here to keep.
     let active = true, timer = 0, frame = 0, fails = 0, fresh = !first, placed = '', glassSaid = '', asking = false, again = false;
@@ -260,6 +263,7 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         }
         if (response.status === 200 || response.status === 204) {
           fails = 0;
+          setBlend(blendOf(response));
           wait = Number.isFinite(said) && response.headers.has('X-Live-Next') ? Math.max(0, said - (performance.now() - asked)) : 250;
           if (of !== undefined) latest.current.onFrame?.(part, of);
         } else wait = ++fails < 20 ? 250 : 2000;
@@ -307,8 +311,8 @@ export function MovingFrames({ theme, part, query, first, glass = true, hidden =
         <GlassLayer glass={shownGlass.glass} width={shownGlass.width} height={shownGlass.height} style={hidden ? { visibility: 'hidden' } : undefined}
           covers={cover ? { [part.slice(0, part.lastIndexOf('.'))]: cover } : undefined} />
       )}
-      <Covered by={cover}>
-        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', visibility: hidden ? 'hidden' : undefined }} />
+      <Covered by={cover} blend={blend}>
+        <canvas ref={canvas} aria-hidden="true" style={{ position: 'absolute', display: 'none', pointerEvents: 'none', mixBlendMode: blend, visibility: hidden ? 'hidden' : undefined }} />
       </Covered>
     </>
   );

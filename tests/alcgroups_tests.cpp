@@ -475,7 +475,7 @@ TEST(AlcTimeFormatFollowsTheClockWhereNothingIsSaid) {
 // --- a plate round what stands out beside its element ---------------------------------------------
 
 TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
-    // A green box 100 wide in the middle, holding a red one that begins at its right edge (or its left).
+    // An element 100 wide in the middle, holding a red box 40 wide that begins at its right edge (or its left).
     const auto card = [](const wchar_t *around, const wchar_t *side) {
         return Compile(std::wstring(L"<settings><backdrop opacity=\"1\" fill=\"color\" color=\"#0000FF\" shape=\"plate\" radius=\"0\" padding-x=\"0\" padding-y=\"0\" ") + around +
                        L"/></settings><div anchor=\"center\" size=\"10\" extend=\"backdrop\"><i class=\"own\"><i class=\"out\" style=\"" + side +
@@ -483,7 +483,10 @@ TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
     };
     const auto blue = [](int r, int, int b) { return b > 200 && r < 50; };
     const auto red = [](int r, int, int b) { return r > 200 && b < 50; };
-    int at[3][2]{};  // blue pixels left and right of the element's box, in each
+    struct Span {
+        int left = 640, right = 0;
+    };
+    Span plates[3], outs[3];
     const wchar_t *const ways[3][2] = {{L"", L"left: 100%"}, {L"around=\"content\"", L"left: 100%"}, {L"around=\"content\"", L"right: 100%"}};
     for (int n = 0; n < 3; ++n) {
         std::wstring why;
@@ -491,15 +494,20 @@ TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
         const auto c = card(ways[n][0], ways[n][1]);
         CHECK(c != nullptr && d.Of(c));
         if (d.bgra.empty()) return;
-        at[n][0] = d.Count(blue, 0, 268), at[n][1] = d.Count(blue, 372, 640);
-        // What stands out stays where it was.
-        CHECK(d.Count(red) == 400 && d.Count(red, n == 2 ? 230 : 370, n == 2 ? 270 : 410) == 400);
+        for (int x = 0; x < 640; ++x) {
+            if (d.Count(blue, x, x + 1)) plates[n].left = std::min(plates[n].left, x), plates[n].right = x + 1;
+            if (d.Count(red, x, x + 1)) outs[n].left = std::min(outs[n].left, x), outs[n].right = x + 1;
+        }
+        std::printf("  plate %d to %d, what stands out %d to %d\n", plates[n].left, plates[n].right, outs[n].left, outs[n].right);
     }
-    std::printf("  beside the box: %d %d, %d %d, %d %d
-", at[0][0], at[0][1], at[1][0], at[1][1], at[2][0], at[2][1]);
-    CHECK(at[0][0] == 0 && at[0][1] == 0);
-    CHECK(at[1][0] == 0 && at[1][1] > 1500);
-    CHECK(at[2][0] > 1500 && at[2][1] == 0);
+    const auto near2 = [](int a, int b) { return std::abs(a - b) <= 1; };
+    const int out = outs[0].right - outs[0].left;
+    CHECK(out > 20 && near2(outs[0].left, plates[0].right));
+    // The plate grows on the side where it stands out, as far as it does, and neither moves.
+    CHECK(outs[1].left == outs[0].left && outs[1].right == outs[0].right);
+    CHECK(plates[1].left == plates[0].left && near2(plates[1].right, plates[0].right + out));
+    CHECK(near2(plates[2].left, plates[0].left - out) && plates[2].right == plates[0].right);
+    CHECK(near2(outs[2].left, plates[2].left) && near2(outs[2].right, plates[0].left));
     CHECK(SettingsFail(L"<backdrop around=\"words\"/>", L"around"));
 }
 
@@ -507,10 +515,14 @@ TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
 
 TEST(AlcDateTimeGivesTheComponentAFormatAndALanguageOfItsOwn) {
     const std::wstring words = L"<strings lang=\"ja\"><string key=\"hello\">\u3053\u3093</string></strings>";
-    const auto c = Compile(L"<settings><datetime/></settings>" + words +
-                           L"<div><p>{Time.date}</p><p>{Time.text}</p><p>{Time.ampm}</p><p>{Time.dayname}</p><p>{t('hello')}</p><p>{Time.format()}</p><p>{Time.format('EEE')}</p></div>");
-    CHECK(c != nullptr && c->groups.size() == 1 && c->groups[0].preset == alc::Preset::DateTime && c->settings.size() == 3);
-    if (!c) return;
+    const auto c = std::make_shared<alc::Component>();
+    std::wstring why;
+    const bool parsed = alc::Parse(ToUtf8(L"<meta format=\"2\" lang=\"en\" name=\"Dates\"/><settings><datetime/></settings>" + words +
+                                          L"<div><p>{Time.date}</p><p>{Time.text}</p><p>{Time.ampm}</p><p>{Time.dayname}</p><p>{t('hello')}</p><p>{Time.format()}</p><p>{Time.format('EEE')}</p></div>"),
+                                   c.get(), &why);
+    if (!parsed) std::printf("  %s\n", ToUtf8(why).c_str());
+    CHECK(parsed && c->groups.size() == 1 && c->groups[0].preset == alc::Preset::DateTime && c->settings.size() == 3);
+    if (!parsed) return;
     auto said = [&](const Values &v) { return boxes::Words(Render(c, v)); };
     const auto plain = Compile(L"<div><p>{Time.date}</p><p>{Time.text}</p><p>{Time.ampm}</p><p>{Time.dayname}</p><p>hello</p><p>{Time.format()}</p><p>{Time.format('EEE')}</p></div>");
     CHECK(plain != nullptr && said({}) == boxes::Words(Render(plain)) && Render(c).language.empty());

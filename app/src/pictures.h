@@ -36,6 +36,8 @@ struct Bound {
     // middle (SkinView::Bound); `rect` is then all it covers.
     D2D1_RECT_F frame{};
     float rotate = 0.0f;
+    // What its instance is laid over what is under it with (skin::BlendOf).
+    animelogon::skin::Blend blend = animelogon::skin::Blend::Normal;
 };
 
 // A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the

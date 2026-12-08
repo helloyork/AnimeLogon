@@ -718,6 +718,11 @@ bool Listens(const Resolved &skin);
 // are not counted, as they move only when what the panel shows changes; nor are animated images,
 // which a picture of one moment shows at their poster (SkinView::SetPosters).
 bool MovesOnItsOwn(const Panel &panel);
+// What `skin` is laid over what is under it with: its first panel's that blends. A picture of it alone
+// over nothing has nothing to blend with: whoever lays that over a picture blends it there.
+Blend BlendOf(const Resolved &skin);
+// A blend as CSS's mix-blend-mode names it.
+const wchar_t *CssName(Blend blend);
 // How opaque what a panel draws behind its words is: format 1's backdrop; in a panel written with
 // HTML elements, the most opaque box its top-level <div> paints below its content (positioned at a
 // negative z-index), such as a plate or glow drawn by ::before.

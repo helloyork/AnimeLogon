@@ -3547,7 +3547,13 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         dc_->EndDraw();
         dc_->SetTarget(own.Get());
         dc_->BeginDraw();
+        const D2D1_RECT_F whole = D2D1::RectF(0, 0, (float)(region.right - region.left), (float)(region.bottom - region.top));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        if (visible < 1.0f)
+            dc_->PushLayer(D2D1::LayerParameters1(whole, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), visible), nullptr);
         draw(D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        if (visible < 1.0f) dc_->PopLayer();
         dc_->EndDraw();
         own->Close();
         dc_->SetTarget(target);
@@ -3556,13 +3562,14 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
         blend->SetInput(1, own.Get());     // what is laid over it
         blend->SetValue(D2D1_BLEND_PROP_MODE, parts::BlendMode(static_cast<css::BlendMode>(panel.blend)));
         dc_->SetTransform(D2D1::IdentityMatrix());
-        const D2D1_RECT_F whole = D2D1::RectF(0, 0, (float)(region.right - region.left), (float)(region.bottom - region.top));
-        const D2D1_RECT_F placed = D2D1::RectF((float)region.left, (float)region.top, (float)region.right, (float)region.bottom);
-        // The blend already holds what is under it: faded, it is mixed with that again.
-        if (visible < 1.0f)
-            dc_->PushLayer(D2D1::LayerParameters1(placed, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), visible), nullptr);
-        dc_->DrawImage(blend.Get(), D2D1::Point2F((float)region.left, (float)region.top), whole);
-        if (visible < 1.0f) dc_->PopLayer();
+        // The blend already holds what is under it, which it takes the place of: laid over that, what is
+        // translucent there -- in a picture of components alone -- would count twice. Copying is unbounded
+        // (it would clear all the target outside the image): held to the region.
+        dc_->PushAxisAlignedClip(D2D1::RectF((float)region.left, (float)region.top, (float)region.right, (float)region.bottom),
+                                 D2D1_ANTIALIAS_MODE_ALIASED);
+        dc_->DrawImage(blend.Get(), D2D1::Point2F((float)region.left, (float)region.top), whole, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                       D2D1_COMPOSITE_MODE_SOURCE_COPY);
+        dc_->PopAxisAlignedClip();
         return true;
     };
     const bool blends = panel.blend != skin::Blend::Normal;

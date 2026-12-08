@@ -1028,6 +1028,7 @@ export function Canvas() {
   const startGlass = useRef(pv.shownGlass);
   if (!moving) startGlass.current = pv.shownGlass;
   let sprite: CSSProperties | null = null, rest: CSSProperties | null = null, cut: CSSProperties | null = null, back: CSSProperties | undefined;
+  const blend = moving ? pv.blends[moving.inst] : undefined;  // the lifted component's (blend.ts)
   if (lifted && moving) {
     // Cut at the edges of the panel's own display: on a wall, what goes past them is not drawn on
     // the next one.
@@ -1136,9 +1137,9 @@ export function Canvas() {
               {lockShown && s.adding && s.addHover && pv.width > 0 && (
                 <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
               )}
-              {lockShown && pv.url && motion() && pv.moving.length > 0 && !s.lock && (
-                // The panels that move -- with the sound, or on their own -- left out of the picture and
-                // drawn from frames, not while the lock-screen preview covers the page; the one being
+              {lockShown && pv.url && pv.moving.length > 0 && !s.lock && (
+                // The panels that move -- with the sound, or on their own -- and those that blend with a
+                // wallpaper playing here, left out of the picture and drawn from frames, not while the lock-screen preview covers the page; the one being
                 // dragged with a lift moves with the pointer as part of its lifted layer instead. That
                 // one is hidden meanwhile rather than taken away, so that it is there again, with a
                 // frame of where it went, in the frame the lift goes.
@@ -1151,7 +1152,7 @@ export function Canvas() {
                 </div>
               )}
               {/* The lifted component, under the layers over it, which stay where they are (covers.tsx). */}
-              {rest && lifted && <Covered by={lifted.cover}><img className="sprite" src={lifted.only} style={rest} alt="" draggable={false} /></Covered>}
+              {rest && lifted && <Covered by={lifted.cover} blend={blend}><img className="sprite" src={lifted.only} style={{ ...rest, mixBlendMode: blend }} alt="" draggable={false} /></Covered>}
               {/* The lifted component's glass, moved with it: drawn alone over nothing, its picture
                   has nothing under its glass. Not cut at its display's edges as the picture is: a
                   clip-path round it would leave the glass nothing to see. */}
@@ -1161,7 +1162,7 @@ export function Canvas() {
                   style={{ transform: sprite.transform, transformOrigin: sprite.transformOrigin }}
                   covers={lifted?.cover ? { [moving.inst]: lifted.cover } : undefined} back={back} />
               )}
-              {sprite && lifted && <Covered by={lifted.cover}><div className="cut" style={cut ?? undefined}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div></Covered>}
+              {sprite && lifted && <Covered by={lifted.cover} blend={blend}><div className="cut" style={{ ...cut, mixBlendMode: blend }}><img className="sprite" src={lifted.only} style={sprite} alt="" draggable={false} /></div></Covered>}
               {/* The components drawn over the one moving, which stay over it. */}
               {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}
               {/* A plugin's characters, over the components, when its high character drawing is on

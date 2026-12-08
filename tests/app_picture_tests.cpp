@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -37,6 +38,7 @@
 
 #include "format1_builtins.h"
 #include "library.h"
+#include "livepanels.h"
 #include "pictures.h"
 #include "wall.h"
 
@@ -598,6 +600,69 @@ size_t PixelsDrawn(const Picture &p) {
 constexpr unsigned kReadAtOnce = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
 
 }  // namespace
+
+// A component that blends with the wallpaper, where the page plays the wallpaper: left out of the picture of
+// the components, drawn from frames of its own over nothing, and said to be laid over the wallpaper by its
+// blend. Laid so as CSS's mix-blend-mode lays it, it is what the logon screen draws.
+TEST(AppSaysHowThePageBlendsAComponentWithAWallpaperItPlays) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    constexpr UINT W = 960, H = 540;
+    const auto multiply = [](double b, double s) { return b * s; };
+    const auto screen = [](double b, double s) { return b + s - b * s; };
+    const auto hard = [=](double b, double s) { return s <= 0.5 ? multiply(b, 2 * s) : screen(b, 2 * s - 1); };
+    const auto overlay = [=](double b, double s) { return hard(s, b); };
+    const auto difference = [](double b, double s) { return std::fabs(b - s); };
+    const auto soft = [](double b, double s) {
+        const double d = b <= 0.25 ? ((16 * b - 12) * b + 4) * b : std::sqrt(b);
+        return s <= 0.5 ? b - (1 - 2 * s) * b * (1 - b) : b + (2 * s - 1) * (d - b);
+    };
+    using Lay = std::function<double(double, double)>;
+    const std::vector<std::pair<const char *, Lay>> modes = {{"overlay", overlay}, {"soft-light", soft}, {"screen", screen}, {"multiply", multiply}, {"difference", difference}};
+    for (const auto &[mode, lay] : modes) {
+        BuiltInThemeStores stores(kTheme, std::string("<theme format=\"1\" name=\"W\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                                                      "<component id=\"date\" ref=\"date_card\"><set key=\"p1.anchor\" value=\"center\"/><set key=\"card.blur\" value=\"0\"/><set key=\"reflection.edge\" value=\"left\"/><set key=\"reflection.opacity\" value=\"0.8\"/><set key=\"blend.mode\" value=\"") +
+                                              mode + "\"/></component><component id=\"plain\" ref=\"text\"/></theme>");
+        app::Library library(stores);
+        app::LivePanels live(library);
+        app::Pictures pictures(library);
+        const theme::Theme t = library.Edited(kTheme);
+        CHECK(live.Panels(t).empty() && live.Panels(t, false, true) == std::vector<std::wstring>{L"date.p1"});
+        theme::Theme alone = t;
+        alone.components.resize(1);
+        Picture whole, wallpaper, frame;
+        std::vector<app::Bound> bounds;
+        CHECK(pictures.Theme(alone, W, H, app::Draw::Everything, &whole, &bounds) && pictures.Theme(alone, W, H, app::Draw::WallpaperOnly, &wallpaper));
+        CHECK(!bounds.empty() && ToUtf8(skin::CssName(bounds.front().blend)) == mode);
+        RECT where{};
+        int next = 0;
+        bool same = false;
+        skin::Blend blend = skin::Blend::Normal;
+        CHECK(live.Frame(L"stage", t, L"date", 1, W, H, nullptr, true, &frame, &where, nullptr, &next, nullptr, nullptr, &blend) && ToUtf8(skin::CssName(blend)) == mode);
+        // Also where nothing changed, and for a component that is laid over as any.
+        blend = skin::Blend::Normal;
+        CHECK(live.Frame(L"stage", t, L"date", 1, W, H, nullptr, true, &frame, &where, &same, &next, nullptr, nullptr, &blend) && ToUtf8(skin::CssName(blend)) == mode);
+        Picture other;
+        RECT there{};
+        CHECK(live.Frame(L"stage", t, L"plain", 1, W, H, nullptr, true, &other, &there, nullptr, &next, nullptr, nullptr, &blend) && blend == skin::Blend::Normal);
+        int most = 0;
+        size_t drawn = 0;
+        for (UINT y = 0; y < frame.height; ++y)
+            for (UINT x = 0; x < frame.width; ++x) {
+                const uint8_t *s = &frame.bgra[((size_t)y * frame.width + x) * 4];
+                const size_t at = ((size_t)(where.top + y) * W + where.left + x) * 4;
+                const double a = s[3] / 255.0;
+                drawn += s[3] > 100;
+                for (int c = 0; c < 3; ++c) {
+                    const double b = wallpaper.bgra[at + c] / 255.0, own = a > 0 ? std::min(1.0, s[c] / 255.0 / a) : 0.0;
+                    const double laid = (1 - a) * b + a * lay(b, own);
+                    most = std::max(most, std::abs((int)std::lround(laid * 255) - (int)whole.bgra[at + c]));
+                }
+            }
+        std::printf("  %s: %zu pixels, at most %d levels apart\n", mode, drawn, most);
+        CHECK(drawn > 1000 && most <= 4);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
 
 // The lock-screen preview draws format 2 components -- every built-in one is -- with the data this
 // computer gives (Host::LockData), as the person's own lock screen would: a battery at 42 % and a

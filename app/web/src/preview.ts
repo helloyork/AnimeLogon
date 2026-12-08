@@ -1,6 +1,7 @@
 // The open theme's picture, drawn natively at the size the page shows it, and the edits on their
 // way to it. Edits made while a picture is being drawn wait, and only the newest of them is sent;
 // a drag or a slider sends "live" edits that redraw without saving, and its end commits them.
+import { blendedOver, type Blend } from './blend';
 import { calm } from './motion';
 import { holdCover, type Covers } from './covers';
 import { fetchPicture, ORIGIN, send } from './native';
@@ -28,6 +29,7 @@ export const pv = {
   layer: false,     // the picture is the components alone, over a video or scene playing in the page
   animated: false,  // the scene under it is the open project's, as it is edited
   moving: [] as string[],   // panels left out of it ("instance.p1"), which the page draws from frames (MovingFrames)
+  blends: {} as Record<string, Blend>,  // what the components that blend with what is under them do it by (blend.ts)
   covers: {} as Covers,     // what covers the components the page draws itself that have a layer over them (covers.tsx)
   asked: '',        // the size last asked for
   waiting: false,
@@ -87,18 +89,18 @@ export function requestPreviewAgain() {
 export function resetPreview() {
   clearTimeout(fitTimer);
   if (pv.url) URL.revokeObjectURL(pv.url);
-  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
+  Object.assign(pv, { asked: '', width: 0, height: 0, frame: { width: 0, height: 0 }, bounds: [], screens: [], layer: false, animated: false, moving: [], blends: {}, covers: {}, url: '', previous: '', shownGlass: { width: 0, height: 0, glass: [] }, wallpaper: '', pending: null, waiting: false, commit: false });
   dropLift();
   notify();
 }
 
-export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; covers?: Covers }) {
+export function onPreview(m: { rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; moving?: string[]; glass?: Glass[]; blends?: Record<string, Blend>; covers?: Covers }) {
   // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
   // its next frame replaces them, unless the picture brings some of its own; in this picture's pixels.
   const own = m.bounds || [];
   const kept = own.some(b => b.instance === 'wallpaper') ? [] : scaled(pv.bounds.filter(b => b.instance === 'wallpaper'), pv.width > 0 ? m.width / pv.width : 1);
   if (!m.reduced || !pv.frame.width) pv.frame = { width: m.width, height: m.height };
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], covers: m.covers || {}, waiting: false });
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, animated: !!m.animated, moving: m.moving || [], blends: m.blends || {}, covers: m.covers || {}, waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer, { width: m.width, height: m.height, glass: m.glass || [] });
   if (pv.pending) pump();
@@ -254,11 +256,13 @@ export const liftFor = (inst: string): Lift | null =>
   lifts.find(l => l.inst === inst && l.rev === pv.rev) ?? (held && held.inst === inst && held.rev === pv.rev ? held : null);
 // The lift of `inst` for the picture shown: at once where it is ready, otherwise fetched (or joined
 // where it is on its way) and handed to `then` as it comes, even should a newer picture have come
-// meanwhile; null if it could not be made. Whoever takes a stale one holds it (hold).
+// meanwhile; null if it could not be made, or one drawn over it blends with what is under it, which
+// only the native side draws with the one moved under it. Whoever takes a stale one holds it (hold).
 export function requestLift(inst: string, then?: (l: Lift | null) => void) {
   if (!pv.width || !pv.url) return then?.(null);
   const ready = liftFor(inst);
   if (ready) return then?.(ready);
+  if (blendedOver(inst, getState().open?.instances ?? [], pv.blends, pv.moving)) return then?.(null);
   const rev = pv.rev, key = inst + '@' + rev, gen = generation;
   const joined = coming.get(key);
   if (joined) {
