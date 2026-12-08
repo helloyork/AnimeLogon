@@ -14,6 +14,7 @@
 //   projectExport {pictures}                 its theme goes into an .altheme they name
 //   projectCatalog, projectRecent            answered by messages of those names
 //   projectHit, projectPaint                 on the stage: host_stage.cpp
+//   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
 // (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
 //
@@ -81,6 +82,10 @@ std::wstring Stem(const std::wstring &path) {
 }  // namespace
 
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
+    // A rig being made is a step of its own, before anything done after it.
+    static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent"};
+    if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo")
+        FinishRig();
     projects_.Gesture((int)m[L"gesture"].Num());
     const int seq = (int)m[L"seq"].Num();
     const std::wstring id = projects_.id();
@@ -93,6 +98,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
             ALOG(L"project: %s asked of project %s -- refused", op.c_str(), id.c_str());
             return true;
         }
+        // A slider let go of: what it moved may reach further than before.
+        if (op == L"commit") CheckRigs();
         if (library_.open() != id || (op != L"undo" && op != L"redo")) return false;
         const bool ok = op == L"undo" ? projects_.Undo(library_) : projects_.Redo(library_);
         if (ok && !projects_.Save()) Problem(i18n::Tr("project.refused.disk"));
@@ -100,6 +107,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         SendState();
         if (ok) RenderPreview();
         SendPreview(seq);
+        CheckRigs();
         return true;
     }
     std::vector<std::wstring> made;
@@ -151,6 +159,12 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         ProjectHit(m, seq);
     } else if (op == L"projectPaint") {
         ProjectPaint(m, seq);
+    } else if (op == L"projectRig") {
+        ProjectRig(m, seq);
+    } else if (op == L"projectBones") {
+        ProjectBones(m);
+    } else if (op == L"projectWeights") {
+        ProjectWeights(m, seq);
     } else if (op == L"projectBuild") {
         BuildProject(L"", true, seq);
     } else if (op == L"projectExport") {
@@ -219,6 +233,7 @@ void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, co
     ShowProject();
     SendProject();
     AnswerProject(op, seq, ok, why, made);
+    if (ok && !live) CheckRigs();
 }
 
 void Host::ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why) {
@@ -379,6 +394,7 @@ void Host::ProjectDone() {
 }
 
 void Host::StopProject() {
+    FinishRig();
     StopStage();
     // Closed while a file was brought into a new project, which is none yet.
     project::Folder::Discard(std::move(newProject_));

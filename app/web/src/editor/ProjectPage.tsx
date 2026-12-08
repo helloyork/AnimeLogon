@@ -2,12 +2,13 @@
 // the tools that work on it, and what is selected. Changes save themselves; undo and redo go through the
 // project's own steps. Building it puts its theme in the library, in place of the one built before.
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { ArrowLeft16Regular, Cursor16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
+import { ArrowLeft16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { useEffect } from 'react';
 import { t as tr } from '../i18n';
 import { buildProject, closeProject, goBack, renameProject, useStore, writeProject } from '../store';
 import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddPanel } from './AddPanel';
+import { StageTools } from './BoneView';
 import { Canvas } from './Canvas';
 import { Edge, FoldButton, useColumns } from './columns';
 import { Inspector } from './Inspector';
@@ -57,11 +58,7 @@ export function ProjectPage() {
               after them. */}
           <div className="toolstrip" data-own-keys>
             <FoldButton side="left" of={columns} />
-            <div className="tools" role="toolbar" aria-label={tr('tools.label')}>
-              <Button size="sm" variant="primary" icon={<Cursor16Regular />} aria-pressed title={tr('tools.select.tip')} aria-label={tr('tools.select')}>
-                <span className="word">{tr('tools.select')}</span>
-              </Button>
-            </div>
+            <StageTools />
             <FoldButton side="right" of={columns} />
           </div>
           <Canvas />

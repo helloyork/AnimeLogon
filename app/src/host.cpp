@@ -818,6 +818,11 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (Hold(msg)) return 0;
         ProjectDone();
         return 0;
+    case kRigDone:
+        if (Hold(msg)) return 0;
+        // One held back comes without its number.
+        if (!wp || wp == rigNumber_) FinishRig();
+        return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
         return 0;

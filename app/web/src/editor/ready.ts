@@ -94,6 +94,7 @@ const strong: [Key, Key, Key] = ['scene.light', 'scene.medium', 'scene.strong'],
 // By what an effect was added as, or else by its type.
 const STRENGTHS: Record<string, Strengths> = {
   bend: three(['scene.breeze', 'scene.wind', 'scene.gale'], { strength: 0.1, period: 5 }, { strength: 0.2, period: 4 }, { strength: 0.45, period: 2.6 }),
+  sway: three(['scene.breeze', 'scene.wind', 'scene.gale'], { strength: 6, period: 15 }, { strength: 12, period: 12 }, { strength: 22, period: 8.4 }),
   water: three(['scene.calm', 'scene.waves', 'scene.rough'], { speed: 0.04, amount: 0.004 }, { speed: 0.06, amount: 0.008 }, { speed: 0.12, amount: 0.016 }),
   wave: three(strong, { amplitude: 0.0015, period: 3.2 }, { amplitude: 0.003, period: 2.4 }, { amplitude: 0.008, period: 1.6 }),
   breathe: three(strong, { amount: 0.005 }, { amount: 0.01 }, { amount: 0.02 }),

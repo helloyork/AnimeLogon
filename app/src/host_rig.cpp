@@ -1,0 +1,248 @@
+// The bones of a layer of the open project (rigedit.h): Host's members that make the mesh and the weights
+// beside the window's thread, and hold the bones still on the stage while their joints are moved.
+//
+// One rig is made at a time. Whatever else is asked of the project waits for it first (OnProjectMessage), so
+// that the steps are in the order things were done in. The stage goes on showing the layer as the last
+// rig bends it until the next one is in the scene.
+//
+// A mesh lies over the outline of the layer's picture and mask, with room for what the layer's effects push
+// out of it. When one of these changes, the same bones get a mesh and weights anew, as part of the step that
+// changed it (CheckRigs).
+//
+// From the page:
+//   projectRig {layer, edits, gesture}   edits to a layer's bones (rigedit::Make), one step; answered by
+//                                        projectAnswer, `made` being the chains drawn
+//   projectBones {layer, rest}           the layer whose joints each frame says the places of
+//                                        (LiveStage::Places), empty for none, and whether it is at rest
+//   projectWeights {layer, chain, stroke, mesh}   how much of each vertex the chain has, or would have after a
+//                                        stroke of the weights' brush (a `weigh`), for the tint while it is
+//                                        drawn. Answered by projectWeights, with `mesh` with the mesh too
+#include "host.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+#include "animelogon/i18n.h"
+#include "animelogon/log.h"
+
+#include "rigpaint.h"
+
+using namespace animelogon;
+namespace sg = animelogon::scenegraph;
+
+namespace app {
+
+namespace {
+
+// How long bones take to come to rest, and to move again, in milliseconds.
+constexpr double kRestMs = 220;
+
+double Now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+const sg::Node *Find(const std::vector<sg::Node> &nodes, const std::wstring &id) {
+    for (const sg::Node &n : nodes) {
+        if (n.id == id) return &n;
+        if (const sg::Node *c = Find(n.children, id)) return c;
+    }
+    return nullptr;
+}
+void Rigged(const std::vector<sg::Node> &nodes, std::vector<const sg::Node *> *out) {
+    for (const sg::Node &n : nodes) {
+        if (n.Find(L"rig")) out->push_back(&n);
+        Rigged(n.children, out);
+    }
+}
+
+// The names of what a layer's rig is made from, and how far its mesh reaches.
+struct Needs {
+    std::wstring picture, mask, rig;
+    double margin = 0;
+    std::wstring key() const { return picture + L"|" + mask + L"|" + std::to_wstring(margin); }
+};
+bool NeedsOf(const sg::Document &d, const sg::Node &layer, const std::map<std::wstring, std::wstring> &pixels, Needs *out) {
+    const auto name = [&](const wchar_t *attribute) {
+        const std::wstring *id = layer.Find(attribute);
+        const auto it = id ? pixels.find(*id) : pixels.end();
+        return it == pixels.end() ? std::wstring() : it->second;
+    };
+    out->picture = name(L"source");
+    out->mask = name(L"mask");
+    out->rig = name(L"rig");
+    out->margin = rigedit::MarginOf(d, layer);
+    return layer.kind == sg::NodeKind::Layer && !out->picture.empty();
+}
+
+}  // namespace
+
+// What a job is made from and what came of it; the thread has all of it until it says it is done.
+struct Host::RigJob {
+    std::wstring layer;
+    Needs needs;
+    std::vector<json::Value> edits;
+    rigedit::From from;
+    rigedit::Made made;
+    int gesture = 0, seq = 0;
+    bool again = false;  // the bones as they are, for a picture that has changed
+    bool warm = false;   // only reads the pictures, which takes a moment the first time
+    std::thread thread;
+};
+
+void Host::StartRig(std::shared_ptr<RigJob> job) {
+    RigJob *j = job.get();
+    rigJob_ = std::move(job);
+    j->thread = std::thread([window = hwnd_, number = ++rigNumber_, j, folder = projects_.folder()] {
+        const double began = Now();
+        j->from.picture = folder->Get(j->needs.picture);
+        if (!j->needs.mask.empty()) j->from.mask = folder->Get(j->needs.mask);
+        if (const scenedraft::PixelsRef file = j->needs.rig.empty() ? nullptr : folder->Get(j->needs.rig)) {
+            auto r = std::make_shared<rig::Rig>();
+            if (rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr)) j->from.rig = std::move(r);
+        }
+        const double read = Now();
+        if (!j->warm) {
+            j->from.margin = j->needs.margin;
+            j->made = rigedit::Make(j->from, j->edits);
+            ALOG(L"project: a rig in %.0f ms, and %.0f ms to read its picture", Now() - read, read - began);
+        }
+        PostMessageW(window, kRigDone, number, 0);
+    });
+}
+
+void Host::ProjectRig(const json::Value &m, int seq) {
+    const auto refuse = [&](const char *key) { AnswerProject(L"projectRig", seq, false, i18n::Tr(key), {}); };
+    if (!projects_.open() || !projects_.now().animation) return refuse("project.refused.gone");
+    // A mask being painted counts as it is now.
+    if (!projects_.EndStroke()) return refuse("project.refused.disk");
+    const scenedraft::State &scene = projects_.now().animation->scene;
+    auto job = std::make_shared<RigJob>();
+    job->layer = m[L"layer"].Str();
+    sg::Document d;
+    const sg::Node *layer = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, job->layer) : nullptr;
+    if (!layer || !NeedsOf(d, *layer, scene.pixels, &job->needs)) return refuse("project.refused.gone");
+    job->edits = m[L"edits"].Items();
+    job->gesture = (int)m[L"gesture"].Num();
+    job->seq = seq;
+    if (job->edits.empty()) return refuse("project.refused.value");
+    StartRig(std::move(job));
+}
+
+void Host::FinishRig() {
+    if (!rigJob_) return;
+    const std::shared_ptr<RigJob> job = std::move(rigJob_);
+    job->thread.join();
+    // While the tool is in use the picture stays: read anew it would take longer than the rig.
+    if (bonesOf_ == job->layer) rigPictures_ = {job->from.picture, job->from.mask};
+    if (job->warm) return CheckRigs();  // what was asked for meanwhile
+    std::vector<std::wstring> made;
+    std::wstring why = job->made.why, file;
+    projects_.Gesture(job->gesture);
+    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why);
+    if (ok && !file.empty()) rigFor_[file] = job->needs.key();
+    if (job->again) {
+        // Without one the layer keeps the mesh it has, which is asked for no second time.
+        if (!ok) {
+            ALOG(L"project: the rig of %s stays as it was: %s", job->layer.c_str(), why.c_str());
+            rigFor_[job->needs.rig] = job->needs.key();
+        } else if (!projects_.Save()) {
+            Problem(i18n::Tr("project.refused.disk"));
+        }
+        ShowProject();
+        SendProject();
+        return CheckRigs();
+    }
+    ProjectEdited(L"projectRig", ok, false, job->seq, made, why);
+}
+
+void Host::CheckRigs() {
+    if (rigJob_ || !projects_.open() || !projects_.now().animation) return;
+    const scenedraft::State &scene = projects_.now().animation->scene;
+    if (scene.document.find("<rig") == std::string::npos) return;
+    sg::Document d;
+    if (!sg::Parse(scene.document, sg::Mode::Package, &d, nullptr)) return;
+    std::vector<const sg::Node *> layers;
+    Rigged(d.nodes, &layers);
+    for (const sg::Node *n : layers) {
+        auto job = std::make_shared<RigJob>();
+        if (!NeedsOf(d, *n, scene.pixels, &job->needs) || job->needs.rig.empty()) continue;
+        // One not seen before was saved with what it was made for.
+        if (rigFor_.try_emplace(job->needs.rig, job->needs.key()).first->second == job->needs.key()) continue;
+        job->layer = n->id;
+        job->again = true;
+        return StartRig(std::move(job));
+    }
+}
+
+void Host::ProjectWeights(const json::Value &m, int seq) {
+    rig::Rig r;
+    if (projects_.open() && projects_.now().animation) {
+        const scenedraft::State &scene = projects_.now().animation->scene;
+        sg::Document d;
+        Needs needs;
+        const sg::Node *layer = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, m[L"layer"].Str()) : nullptr;
+        const scenedraft::PixelsRef file = layer && NeedsOf(d, *layer, scene.pixels, &needs) && !needs.rig.empty() ? projects_.folder()->Get(needs.rig) : nullptr;
+        if (!file || !rig::Read(file->bytes.data(), file->bytes.size(), &r, nullptr)) r = {};
+    }
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"projectWeights").Member(L"seq", seq);
+    if (m[L"mesh"].Bool()) {
+        w.Key(L"mesh").BeginObject().Key(L"points").BeginArray();
+        for (const rig::Vertex &v : r.mesh.vertices) w.Number((double)v.x / r.mesh.width).Number((double)v.y / r.mesh.height);
+        w.EndArray().Key(L"triangles").BeginArray();
+        for (const uint16_t t : r.mesh.triangles) w.Int(t);
+        w.EndArray().EndObject();
+    }
+    const bool drawn = m[L"stroke"].size() > 0;
+    const rigedit::Stroke stroke = drawn ? rigedit::StrokeOf(m[L"stroke"]) : rigedit::Stroke{};
+    // Two digits a vertex.
+    std::wstring weights;
+    for (const double v : rigedit::TotalsOf(r, m[L"chain"].Str(), drawn ? &stroke : nullptr)) {
+        const int byte = std::clamp((int)std::lround(v * 255), 0, 255);
+        weights += L"0123456789abcdef"[byte >> 4];
+        weights += L"0123456789abcdef"[byte & 15];
+    }
+    w.Member(L"weights", weights).EndObject();
+    Send(w);
+}
+
+void Host::ProjectBones(const json::Value &m) {
+    const std::wstring layer = m[L"layer"].Str();
+    const bool other = layer != bonesOf_;
+    bonesOf_ = layer;
+    stage_.Joints(layer);
+    if (!layer.empty()) {
+        // Bones of another layer held still go on at once.
+        if (heldOf_ != layer) heldPart_ = 1;
+        heldOf_ = layer;
+    }
+    rest_ = m[L"rest"].Bool() && !layer.empty();
+    if (layer.empty()) rigPictures_ = {};
+    if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
+    sg::Document d;
+    const scenedraft::State &scene = projects_.now().animation->scene;
+    const sg::Node *n = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, layer) : nullptr;
+    auto job = std::make_shared<RigJob>();
+    if (!n || !NeedsOf(d, *n, scene.pixels, &job->needs)) return;
+    job->layer = layer;
+    job->warm = true;
+    StartRig(std::move(job));
+}
+
+scenedraft::StateRef Host::StageScene() {
+    const scenedraft::StateRef now = project::SceneOf(projects_.now().animation);
+    const double at = Now(), step = std::clamp((at - heldAt_) / kRestMs, 0.0, 0.25);
+    heldAt_ = at;
+    heldPart_ = std::clamp(heldPart_ + (rest_ ? -step : step), 0.0, 1.0);
+    if (heldPart_ >= 1 || heldOf_.empty() || !now) {
+        still_ = {};
+        return now;
+    }
+    if (still_.of != now || still_.layer != heldOf_ || still_.part != heldPart_) {
+        auto scene = std::make_shared<scenedraft::State>(*now);
+        scene->document = rigedit::Held(now->document, heldOf_, heldPart_ * heldPart_ * (3 - 2 * heldPart_));
+        still_ = {now, heldOf_, heldPart_, std::move(scene)};
+    }
+    return still_.scene;
+}
+
+}  // namespace app

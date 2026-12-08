@@ -72,6 +72,12 @@ export const particleIcon = (preset: string) => PARTICLES[preset] ?? <Sparkle16R
 export const cameraIcon = <Camera16Regular />;
 export const pictureIcon = <Image16Regular />;
 export const fillIcon = <PaintBucket16Regular />;
+// Two joints and what is between them.
+export const boneIcon = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="3.6" cy="12.4" r="1.9" /><circle cx="12.7" cy="3.3" r="1.6" /><path d="M4.6 10.6 5.2 6.9 11.3 4.2M5.4 11.4 9.1 10.8 11.8 4.7" />
+  </svg>
+);
 
 // A layer as the list shows it: its picture small, a fill's colour, or what it is.
 export function LayerPicture({ layer }: { layer: SceneLayer }) {

@@ -416,9 +416,10 @@ listen(m => {
 // are in it: `onLayers` hears of them as the frame is put on the canvas. Such frames follow one another
 // faster (X-Scene-Step), so that an edit is seen at once; where one is shown, it is fetched again after an
 // edit.
+// `stopped` stops its time, at which edits are still shown as they are made.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, lock, audio, query, paused, stopped, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -434,6 +435,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   audio?: boolean;
   query?: () => string;
   paused?: boolean;
+  stopped?: boolean;
   still?: boolean;
 }) {
   const img = useRef<HTMLImageElement>(null);
@@ -441,6 +443,12 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const kick = useRef<() => void>(() => {});
   const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front });
   callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front };
+  // How long it has been stopped, and since when it is.
+  const stop = useRef({ since: 0, past: 0 });
+  if (!!stopped !== !!stop.current.since) {
+    const now = performance.now(), { since, past } = stop.current;
+    stop.current = stopped ? { since: now, past } : { since: 0, past: past + now - since };
+  }
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -459,7 +467,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   }, []);
 
   useEffect(() => {
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, usual = 33, missed = 0;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -478,14 +486,16 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         timer = window.setTimeout(next, 500);
         return;
       }
-      const ticket = ++serial, asked = performance.now(), time = moving ? asked - started : 0;
+      const ticket = ++serial, asked = performance.now(), time = moving ? Math.max(0, (stop.current.since || asked) - stop.current.past - started) : 0;
       let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '';
         const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
-          timer = window.setTimeout(next, 8);
+          // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
+          // there may be nothing new to draw.
+          timer = window.setTimeout(next, usual < 20 && ++missed < 4 ? 1 : 8);
           return;
         }
         if (response.ok && response.headers.get('X-Scene-Shared')) {
@@ -558,7 +568,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             callbacks.current.onLayers?.(JSON.parse(layers));
             if (!moving) edited.add(again);
           }
-          step = Number(response.headers.get('X-Scene-Step')) || step;
+          missed = 0;
+          step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
