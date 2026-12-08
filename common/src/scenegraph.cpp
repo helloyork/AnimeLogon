@@ -1004,7 +1004,9 @@ struct Evaluator {
     const Values &values;
     const Inputs &in;
     uint32_t order = 0;
-    bool everything = false;  // place nodes whose condition does not hold as well
+    bool everything = false;  // place nodes whose condition does not hold as well, as if it did
+    bool all = false;         // place them, not shown
+    bool still = false;       // without motions (AtRest)
 
     double Num(const std::wstring &v) { const auto c = Components(Resolve(d, values, v)); return c.empty() ? 0 : c[0]; }
 
@@ -1014,6 +1016,12 @@ struct Evaluator {
             const Motion &m = motions[i];
             if (m.property != property) continue;
             const uint32_t seed = Hash(salt, (uint32_t)i + 1);
+            if (still) {
+                if (m.kind != MotionKind::Keys && m.kind != MotionKind::Drive) continue;
+                const auto v = Vec(Resolve(d, values, m.kind == MotionKind::Keys ? m.keys.front().value : m.from));
+                for (size_t c = 0; c < width; ++c) (*value)[c] = v[c];
+                continue;
+            }
             switch (m.kind) {
             case MotionKind::Keys: {
                 const double t = Local(in.time, m.duration, m.repeat, m.delay, m.gapMin, m.gapMax, seed);
@@ -1052,12 +1060,15 @@ struct Evaluator {
 
     bool Place(const scenegraph::Node &n, Placed *out) {
         const uint32_t salt = Hash(0x51A7E000u, ++order);
-        if (const auto *w = n.Find(L"when"); w && !everything && !Holds(d, values, in, *w)) {
+        const auto *when = n.Find(L"when");
+        const bool holds = !when || everything || Holds(d, values, in, *when);
+        if (!holds && !all) {
             for (const auto &c : n.children) Skip(c);
             return false;
         }
         Placed p;
         p.node = &n;
+        p.shown = holds;
         const Prop *own = nullptr, *ownEnd = nullptr;
         if (n.kind == NodeKind::Layer) { own = std::begin(kLayer); ownEnd = std::end(kLayer); }
         else if (n.kind == NodeKind::Fill) { own = std::begin(kFill); ownEnd = std::end(kFill); }
@@ -1271,9 +1282,9 @@ std::wstring Season(const Inputs &in) {
     return L"winter";
 }
 
-Frame Evaluate(const Document &d, const Values &values, const Inputs &in) {
+static Frame FrameOf(Evaluator ev) {
+    const Document &d = ev.d;
     Frame f;
-    Evaluator ev{d, values, in};
     std::array<float, 4> x{}, y{}, scale{1}, rotation{};
     const uint32_t salt = Hash(0xCA3E1A00u, 0);
     ev.Move(d.camera, salt, L"x", &x, 1);
@@ -1286,6 +1297,18 @@ Frame Evaluate(const Document &d, const Values &values, const Inputs &in) {
         if (ev.Place(n, &p)) f.nodes.push_back(std::move(p));
     }
     return f;
+}
+Frame Evaluate(const Document &d, const Values &values, const Inputs &in) { return FrameOf({d, values, in}); }
+Frame EvaluateAll(const Document &d, const Values &values, const Inputs &in) {
+    Evaluator ev{d, values, in};
+    ev.all = true;
+    return FrameOf(ev);
+}
+Frame AtRest(const Document &d, const Values &values) {
+    const Inputs none;
+    Evaluator ev{d, values, none};
+    ev.all = ev.still = true;
+    return FrameOf(ev);
 }
 
 Size Natural(const Placed &p, Size parent, const OwnSize &own) {
@@ -1311,7 +1334,7 @@ Size BoxOf(const Placed &p, double w, double h, Size parent, const OwnSize &own)
 Size Extent(const Placed &group, Size parent, const OwnSize &own) {
     Size e;
     for (const auto &c : group.children) {
-        if (c.full) continue;
+        if (c.full || !c.shown) continue;
         auto text = [&](const wchar_t *k) {
             const auto it = c.text.find(k);
             if (it == c.text.end()) return 0.0;

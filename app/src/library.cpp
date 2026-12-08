@@ -89,6 +89,29 @@ bool Empty(const ThemeOverrides &o) {
            !o.order && !o.wallpaperInteractive && !o.still && o.wallpaperValues.empty() && o.instances.empty();
 }
 
+// `own` as edited by `o`, its layers where they are even while another wallpaper is chosen, which shows
+// none of them: the order kept (ThemeOverrides::order) names them all the same, so that they are where the
+// person put them once the theme's own wallpaper is back.
+theme::Theme WithLayers(const theme::Theme &own, ThemeOverrides o) {
+    o.wallpaper.reset();
+    return theme::Edited(own, o);
+}
+
+// The stack of `t` with component `moved` where `ids` has it, which names the components alone, the others
+// in the order they have: the layers stay where they are, and one moved up goes directly over the component
+// now under it, one moved down directly under the one now over it.
+std::vector<std::wstring> Restacked(const theme::Theme &t, const std::vector<std::wstring> &ids, const std::wstring &moved) {
+    std::vector<std::wstring> stack = t.Stack();
+    const size_t to = (size_t)(std::find(ids.begin(), ids.end(), moved) - ids.begin());
+    size_t from = 0;
+    while (from < t.components.size() && t.components[from].id != moved) ++from;
+    if (from == to || from >= t.components.size() || to >= ids.size()) return stack;
+    const bool up = to > from;
+    stack.erase(std::find(stack.begin(), stack.end(), moved));
+    stack.insert(std::find(stack.begin(), stack.end(), ids[up ? to - 1 : to + 1]) + (up ? 1 : 0), moved);
+    return stack;
+}
+
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
 std::wstring ValueFor(const skin::Skin &skin, const skin::Values &values, const std::wstring &key) {
     if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(skin, *s, values);
@@ -538,8 +561,22 @@ void Library::Forget(const std::wstring &id) {
 void Library::Move(const std::wstring &from, const std::wstring &to) {
     const auto it = set_.themeOverrides.find(from);
     if (it != set_.themeOverrides.end()) {
-        set_.themeOverrides[to] = it->second;
+        ThemeOverrides o = it->second;
         set_.themeOverrides.erase(from);
+        // An instance the person added makes way for a layer the new theme has under its id.
+        const theme::Theme own = Own(to);
+        for (const theme::Layer &l : own.layers) {
+            const auto added = o.instances.find(l.id);
+            if (added == o.instances.end() || !added->second.ref) continue;
+            std::wstring id;
+            for (int n = 2; id.empty() || own.Find(id) || own.FindLayer(id) || o.instances.count(id); ++n)
+                id = l.id.substr(0, 13) + L"-" + std::to_wstring(n);
+            const InstanceOverrides instance = added->second;
+            o.instances.erase(added);
+            o.instances[id] = instance;
+            if (o.order) std::replace(o.order->begin(), o.order->end(), l.id, id);
+        }
+        set_.themeOverrides[to] = std::move(o);
     }
     if (set_.theme == from) set_.theme = to;
     for (auto &[monitor, theme] : set_.screens)
@@ -676,15 +713,13 @@ void Library::Tidy(const std::wstring &id) {
 
 void Library::TidyOrder(const std::wstring &id, ThemeOverrides *o) const {
     if (!o->order) return;
-    // Written out whole, as they are drawn: an instance removed since leaves it, one it did not name
-    // is put where it is drawn now, over the rest.
+    // Written out whole, as they are drawn, the theme's layers among them: an instance removed since
+    // leaves it, one it did not name is put where it is drawn now, over the rest.
     const theme::Theme own = Own(id);
-    std::vector<std::wstring> drawn, plain;
-    for (const theme::Instance &i : theme::Edited(own, *o).components) drawn.push_back(i.id);
+    std::vector<std::wstring> drawn = WithLayers(own, *o).Stack();
     ThemeOverrides without = *o;
     without.order.reset();
-    for (const theme::Instance &i : theme::Edited(own, without).components) plain.push_back(i.id);
-    if (drawn == plain) o->order.reset();
+    if (drawn == WithLayers(own, without).Stack()) o->order.reset();
     else o->order = std::move(drawn);
 }
 
@@ -744,6 +779,7 @@ std::set<std::wstring> Library::NamedFiles() const {
         const theme::Theme own = Own(e.id);
         for (const std::wstring &file : MusicFiles(own.music)) add(file);
         for (const theme::GreetingSound &s : own.greeting.sounds) add(s.ref);
+        for (const theme::Layer &l : own.layers) add(l.shape);
     }
     for (const auto &[theme, o] : set_.themeOverrides) {
         for (const auto &[instance, i] : o.instances)
@@ -1063,11 +1099,11 @@ bool Library::SetVisible(const std::wstring &instance, bool visible) {
     return true;
 }
 
-std::wstring Library::AddInstance(const std::wstring &component) {
-    return open_.empty() ? L"" : AddInstanceTo(open_, component);
+std::wstring Library::AddInstance(const std::wstring &component, std::optional<size_t> to) {
+    return open_.empty() ? L"" : AddInstanceTo(open_, component, to);
 }
 
-std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component) {
+std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component, std::optional<size_t> to) {
     skin::Skin skin;
     if (!Entry(target) || !LoadSkin(component, &skin)) return L"";
     const theme::Theme own = Own(target), edited = Edited(target);
@@ -1079,11 +1115,12 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     if (!theme::IsInstanceId(stem)) stem = L"c" + component.substr(0, 8);
     const ThemeOverrides &o = set_.OverridesFor(target);
     auto taken = [&](const std::wstring &id) {
-        return own.Find(id) || edited.Find(id) || o.instances.count(id) || id == L"wallpaper" || id == L"fit";
+        return own.Find(id) || own.FindLayer(id) || edited.Find(id) || o.instances.count(id) || id == L"wallpaper" || id == L"fit";
     };
     std::wstring id = stem;
     for (int n = 2; taken(id) && n < 100; ++n) id = stem + L"-" + std::to_wstring(n);
     if (taken(id) || !theme::IsInstanceId(id)) return L"";
+    std::vector<std::wstring> order = WithLayers(own, o).Stack();
     // On the open theme's page it is a step to undo; added to another theme, it is not.
     if (target == open_) Step(0);
     ThemeOverrides &mine = set_.themeOverrides[target];
@@ -1093,11 +1130,10 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     GetLocalTime(&today);
     for (const auto &[key, value] : StartingValues(component, today))
         if (skin::Accepts(skin, key, value)) mine.instances[id].values[key] = value;
-    // Over all the others. Tidy drops the order again where it is the one they have anyway.
-    std::vector<std::wstring> order;
-    for (const theme::Instance &i : edited.components) order.push_back(i.id);
+    // Over all the others, and the layers. Tidy drops the order again where it is the one they have anyway.
     order.push_back(id);
     mine.order = std::move(order);
+    if (to) mine.order = OrderWith(target, id, *to);
     Tidy(target);
     return id;
 }
@@ -1165,18 +1201,44 @@ bool Library::RemoveInstance(const std::wstring &instance) {
     return true;
 }
 
-bool Library::SetOrder(const std::vector<std::wstring> &ids) {
+bool Library::MoveTo(const std::wstring &item, size_t to) {
     if (open_.empty()) return false;
-    const theme::Theme edited = Edited(open_);
-    std::vector<std::wstring> now;
-    for (const theme::Instance &i : edited.components) now.push_back(i.id);
-    if (ids.size() != now.size() || ids == now) return false;
-    for (size_t n = 0; n < ids.size(); ++n)
-        if (!edited.Find(ids[n]) || std::find(ids.begin(), ids.begin() + n, ids[n]) != ids.begin() + n) return false;
+    std::vector<std::wstring> order = OrderWith(open_, item, to);
+    if (order.empty() || order == WithLayers(Own(open_), set_.OverridesFor(open_)).Stack()) return false;
     Step(0);
-    Overrides().order = ids;
+    Overrides().order = std::move(order);
     Tidy();
     return true;
+}
+
+std::vector<std::wstring> Library::OrderWith(const std::wstring &id, const std::wstring &item, size_t to) const {
+    const theme::Theme own = Own(id), edited = Edited(id);
+    std::vector<std::wstring> stack = theme::Moved(edited, item, to);
+    // Without its own wallpaper, the layers it does not show stay where they are among them.
+    if (!stack.empty() && edited.layers.empty() && !own.layers.empty()) stack = Restacked(WithLayers(own, set_.OverridesFor(id)), stack, item);
+    return stack;
+}
+
+std::vector<Library::StackItem> Library::StackOf(const theme::Theme &edited) const {
+    const std::vector<std::wstring> ids = edited.Stack();
+    std::vector<StackItem> items(ids.size());
+    std::vector<bool> drawn(ids.size());
+    for (size_t n = 0; n < ids.size(); ++n) {
+        items[n].id = ids[n];
+        items[n].layer = edited.FindLayer(ids[n]) != nullptr;
+        const theme::Instance *i = edited.Find(ids[n]);
+        skin::Skin skin;
+        drawn[n] = items[n].layer || (i && i->visible && LoadSkin(i->ref, &skin));
+        theme::MoveRange(edited, ids[n], &items[n].lowest, &items[n].highest);
+    }
+    for (size_t n = 0; n < ids.size(); ++n) {
+        size_t down = n, up = n;
+        while (down > 0 && !drawn[--down]) {}
+        while (up + 1 < ids.size() && !drawn[++up]) {}
+        items[n].backward = std::max(down, items[n].lowest);
+        items[n].forward = std::min(up, items[n].highest);
+    }
+    return items;
 }
 
 // A target's own instances (its theme.xml) cannot be removed, only hidden, and hidden ones still
@@ -1186,7 +1248,9 @@ bool Library::SetOrder(const std::vector<std::wstring> &ids) {
 // than 8, as neither side has more. An instance given another component starts without its
 // theme's values. One that keeps its component keeps them under the overrides, so a value the
 // target's theme sets and the source does not is overridden with the value the source shows.
-// They are drawn in the source's order, over the target's own that are left over and hidden.
+// They are drawn in the source's order, over the target's own that are left over and hidden. The target's
+// layers belong to its wallpaper and stay, each over the topmost of the target's own instances it lies over
+// now.
 ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vector<theme::Instance> &want) const {
     ThemeOverrides o = set_.OverridesFor(target);
     o.instances.clear();
@@ -1213,6 +1277,7 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
 
     std::set<std::wstring> ids;
     for (const theme::Instance &i : own.components) ids.insert(i.id);
+    for (const theme::Layer &l : own.layers) ids.insert(l.id);
     for (size_t w = 0; w < want.size(); ++w) {
         const theme::Instance &source = want[w];
         InstanceOverrides io;
@@ -1257,6 +1322,9 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
     }
     order.insert(order.begin(), under.begin(), under.end());
     o.order = std::move(order);
+    ThemeOverrides before;
+    before.order = set_.OverridesFor(target).order;
+    o.order = WithLayers(theme::Edited(own, before), o).Stack();
     TidyOrder(target, &o);
     return o;
 }
@@ -2448,6 +2516,32 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"wakeSeconds", (double)edited.wakeSeconds).Member(L"wakeSecondsModified", o.wakeSeconds.has_value());
     w.Member(L"ownWake", ToString(own.wake)).Member(L"ownWakeSeconds", (double)own.wakeSeconds);
     w.Member(L"room", (int)(theme::kMaxInstances - std::min(theme::kMaxInstances, edited.components.size())));
+
+    // The layers cut out of its wallpaper, and the whole stack of components and layers, both from the
+    // bottom up, with where each may be moved (MoveTo). A layer's picture is named by its shape too: a
+    // project's theme keeps its id while a layer of it is cut out anew.
+    w.Key(L"layers").BeginArray();
+    for (const theme::Layer &l : edited.layers) {
+        w.BeginObject().Member(L"id", l.id).Member(L"name", l.name);
+        w.Member(L"picture", L"shape/" + open_ + L"/" + l.id + L"/" + l.shape.substr(0, 16) + L".png").EndObject();
+    }
+    w.EndArray();
+    const std::vector<StackItem> stack = StackOf(edited);
+    w.Key(L"stack").BeginArray();
+    for (size_t n = 0; n < stack.size(); ++n) {
+        const StackItem &i = stack[n];
+        w.BeginObject().Member(L"id", i.id).Member(L"kind", i.layer ? L"layer" : L"component");
+        w.Member(L"lowest", (int)i.lowest).Member(L"highest", (int)i.highest);
+        auto step = [&](const wchar_t *key, size_t to) {
+            w.Key(key);
+            if (to == n) w.Null();
+            else w.Int((int)to);
+        };
+        step(L"backward", i.backward);
+        step(L"forward", i.forward);
+        w.EndObject();
+    }
+    w.EndArray();
 
     w.Key(L"instances").BeginArray();
     for (const theme::Instance &i : edited.components) {

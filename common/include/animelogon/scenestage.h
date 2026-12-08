@@ -1,0 +1,98 @@
+// Where a scene is on a display, and where each of its nodes is there: the geometry the renderer draws
+// by, worked out apart from drawing, so that whoever points at a scene, marks its layers or moves them
+// reckons with exactly what is seen.
+//
+// A scene's stage lies on the display as its theme's fit and focal point say, by the rule every wallpaper
+// is placed by (placement.h): a picture turned into a scene of its shape stays where it was.
+#pragma once
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "animelogon/scenegraph.h"
+#include "animelogon/settings.h"
+
+namespace animelogon::scenegraph {
+
+struct Point {
+    double x = 0, y = 0;
+};
+// x' = a x + c y + e, y' = b x + d y + f.
+struct Affine {
+    double a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+    static Affine Move(double x, double y) { return {1, 0, 0, 1, x, y}; }
+    static Affine Scale(double x, double y) { return {x, 0, 0, y, 0, 0}; }
+    static Affine Turn(double degrees);  // clockwise, as y goes down
+    Point operator()(Point p) const { return {a * p.x + c * p.y + e, b * p.x + d * p.y + f}; }
+    // Where a step leads, wherever it is taken.
+    Point Step(Point p) const { return {a * p.x + c * p.y, b * p.x + d * p.y}; }
+    // Whether it leaves nothing an area.
+    bool Flat() const;
+    // The way back. Of a flat one there is none: everything goes to (-1, -1), outside every box.
+    Affine Inverse() const;
+};
+Affine operator*(const Affine &m, const Affine &n);  // n first, then m
+
+// How a theme has its wallpaper lie on the display.
+struct Framing {
+    Scaling fit = Scaling::Fill;
+    Focus focus;
+    bool operator==(const Framing &o) const { return fit == o.fit && focus == o.focus; }
+    bool operator!=(const Framing &o) const { return !(*this == o); }
+};
+
+// The stage on a canvas: the display's pixels, or a smaller picture of it.
+struct Stage {
+    double width = 0, height = 0;  // the stage, in points
+    double canvasW = 0, canvasH = 0;
+    Affine map;       // the stage's points onto the canvas
+    double unit = 1;  // the canvas's pixels to a point of a node pinned to the display
+    // The part of the canvas the stage can be seen on: all of it, or what is between the bars. Nodes
+    // pinned to the display are seen on the bars as well.
+    double left = 0, top = 0, right = 0, bottom = 0;
+};
+Stage StageOn(const Document &document, double canvasW, double canvasH, const Framing &framing);
+
+// What a node is placed in: its parent's units on the canvas, and how large the parent is in them.
+struct Ground {
+    Affine map;
+    Size box;
+    bool screen = false;  // the display itself, where x and y are percent of its height from the anchor's corner
+};
+// For a node that is in no group: the stage as the camera shows it at the node's depth, or the display.
+Ground GroundOf(const Stage &stage, const Frame &frame, const Placed &node);
+// The point of its ground a node's anchor is held at, from its x and y; and back.
+Point AnchorAt(const Ground &ground, const Placed &node, Point xy);
+Point AnchorFrom(const Ground &ground, const Placed &node, Point at);
+// A node's box, box.w x box.h in its own units, on the canvas: placed by its anchor (or in the middle when
+// it fills its parent), then scaled and turned about its pivot.
+Affine PlaceIn(const Ground &ground, const Placed &node, Size box);
+// What a group's children are placed in, given where the group itself is.
+Ground Inside(const Ground &ground, const Placed &group, const Affine &place, Size box, const OwnSize &own);
+
+// A node where it is at a moment.
+struct Place {
+    const Placed *placed = nullptr;
+    int parent = -1;  // the group it is in, by its index in the list
+    Ground ground;
+    Size box;         // in its own units
+    Affine map;       // its box onto the canvas
+    bool sized = false;   // it has an area there; a group that holds nothing has none
+    bool hidden = false;  // it is not drawn, by its own opacity or condition or by those of a group it is in
+    Point Pivot() const;                   // the point it turns about, on the canvas
+    std::array<Point, 4> Corners() const;  // its own top left, top right, bottom right and bottom left
+};
+// Every node of `frame`, which is to outlive them, a group before what is in it, in drawing order.
+std::vector<Place> Places(const Frame &frame, const OwnSize &own, const Stage &stage);
+
+// How much of an image or a mask there is at a point of it, u and v from 0 to 1 across and down: its
+// alpha, or what it lets through.
+using Coverage = std::function<double(const std::wstring &asset, double u, double v)>;
+// The nodes that can be seen at a point of the canvas, the topmost first: pictures and fills that cover it
+// by more than a trace, with their masks and opacity and those of the groups they are in. Never groups
+// themselves, nor particles; what effects do to a picture is left out.
+std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const Stage &stage, Point at, const Coverage &coverage);
+
+}  // namespace animelogon::scenegraph

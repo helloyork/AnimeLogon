@@ -13,11 +13,12 @@
 //   it wants the room drawn again (pluginipc.h Status::prepareAgainMs): once that has passed, while
 //   somebody uses the desktop, the room queued is drawn again ("again"), not sooner than
 //   kPrepareAgainMinMs after, so that the still and the sign-in background keep up with the hour
-//   until the next screen. An advance or a keep for the theme takes its place.
-// - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, and the
-//   bake waits for it. A lock stops it; an advance it stopped is made at the next desktop. Nothing
-//   starts while an engine still has the password screen (plugins.h Tend): both use the theme's
-//   state directory.
+//   until the next screen. An advance or a keep for the theme takes its place. A lock before then
+//   comes up on the still in its older light, from which the engine may run on to now.
+// - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, is begun
+//   only with the display on (stillpace.h Display), and the bake waits for it. A lock stops it; an
+//   advance it stopped is made at the next desktop. Nothing starts while an engine still has the
+//   password screen (plugins.h Tend): both use the theme's state directory.
 // - The engine writes the still into the theme's state directory. It is checked, made canonical
 //   (bitmap.h) and written into the library (wallpaper.h PluginStillPath), then the room's revision
 //   beside it (plugin.h ReadRoom), from which the plan and the settings app name the still. A theme

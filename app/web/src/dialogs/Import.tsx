@@ -24,7 +24,7 @@ import {
 import { list, t as tr } from '../i18n';
 import { UacShield } from '../icons';
 import { send } from '../native';
-import { closeDialog, importKind, importWebFolder, useStore, type Dialog as DialogState } from '../store';
+import { closeDialog, importKind, importWebFolder, openDialog, useStore, type Dialog as DialogState } from '../store';
 import type { ImportKind } from '../types';
 import { Button, IconButton, Switch, cx } from '../ui/controls';
 
@@ -82,6 +82,12 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                   <Kind key={k} icon={ICONS[k]} name={tr(`dialog.import.${k}`)} shield detail={tr(`dialog.import.${k}.detail`)}
                     types={types(s.env.importable[k])} unavailable={busy} onChoose={() => choose(k)} />
                 ))}
+                {/* A wallpaper brought in before, under a new theme: chosen in a dialog of its own, unless that
+                    is where this was opened from. */}
+                {!asked && (
+                  <Kind icon={<ImageMultiple20Regular />} name={tr('dialog.import.library')} detail={tr('dialog.import.library.detail')}
+                    onChoose={() => { close(); openDialog({ kind: 'newTheme' }); }} />
+                )}
                 {/* Its own dialog follows, whose Import asks for the approval. */}
                 <Kind icon={<VideoClipMultiple20Regular />} name="Wallpaper Engine" detail={tr(we ? 'dialog.import.we.detail' : 'dialog.import.we.missing')}
                   types={tr('dialog.import.we.types')} unavailable={!we || busy} onChoose={() => choose('workshop')} />

@@ -11,8 +11,8 @@ interface WebView {
 }
 const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 
-// This page in the Editor, the app's second window, where themes are made and managed (host.h); the
-// first window is where they are chosen. Each has its own state; what one saves the other is told.
+// This page in the Editor, the app's second window, where an author works on projects (host.h); the
+// first window has the themes installed. Each has its own state; what one saves the other is told.
 export const EDITOR = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'editor';
 
 export function send(op: string, args?: Record<string, unknown>) {

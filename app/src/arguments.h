@@ -4,8 +4,8 @@
 // The settings app's arguments, in any order:
 //   --sandbox <dir>  a window apart from what is installed, on a copy of the data under <dir> (paths.h)
 //   --show <what>    comes up at what the icon asked for (IsShowTarget)
-//   --editor         the Editor instead: the app's second window, where themes are made and managed
-//   --theme <id>     with --editor, comes up at that theme's page
+//   --editor         the Editor instead: the app's second window, where an author works on projects (projects.h)
+//   --theme <id>     with --editor, has it make a new project of that theme
 //   --tray           the icon instead of the window, in the sandbox if one is given (tray.h)
 //   --after <pid>    waits for that process to end before it starts: the window opening itself
 //                    again with an administrator's rights, at a page only such a window opens
@@ -34,7 +34,7 @@ enum class Role {
 struct Arguments {
     bool tray = false;
     bool editor = false;
-    std::wstring theme;  // the theme the Editor comes up at
+    std::wstring theme;  // the theme the Editor makes a project of
     bool sandbox = false;
     std::wstring dir;   // the sandbox's
     std::wstring show;  // what to come up at
@@ -49,8 +49,9 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out);
 // What the settings app can be asked to show: itself as it is (empty), the switch that turns
 // AnimeLogon on and off ("switch"), the lock-screen preview of the theme in use ("lock"), the Feed
 // page ("feed"), where the components' data is filled in -- at one component's card, with the theme it
-// is in ("feed:<component>:<theme>") -- the component library ("components"), and one of the sound
-// settings ("sound", "video-sound", "greeting-sound").
+// is in ("feed:<component>:<theme>") -- the component library ("components"), one of the sound
+// settings ("sound", "video-sound", "greeting-sound"), the theme library ("library"), and a theme's
+// page ("theme:<theme>").
 bool IsShowTarget(std::wstring_view what);
 // Whether `id` can name a theme or a component: lower-case letters, digits, '-' and '_', 1 to 64 of them.
 bool IsPlainId(std::wstring_view id);

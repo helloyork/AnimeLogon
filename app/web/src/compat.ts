@@ -2,7 +2,7 @@
 // as globals and the actions a person would take. Nothing in the page uses these.
 import { liftFor, pv } from './preview';
 import { send } from './native';
-import { applyFlow, apply, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
+import { applyFlow, apply, closeProject, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
 
 export function exposeForTests() {
   const w = window as unknown as Record<string, unknown>;
@@ -13,12 +13,14 @@ export function exposeForTests() {
     UI: () => ({ view: getState().view, tab: getState().tab, sel: getState().sel, screen: getState().screen, noVideo: getState().noVideo }),
     PV: () => pv,
     FEED: () => getState().feed,
+    PROJECT: () => getState().project,
   };
   for (const [name, get] of Object.entries(getters)) Object.defineProperty(w, name, { get, configurable: true });
   Object.assign(w, {
     send,
     openTheme,
     leaveTheme: () => leaveTheme(),
+    closeProject,
     openRotation: (list?: number) => openRotation(list),
     apply,
     applyFlow,

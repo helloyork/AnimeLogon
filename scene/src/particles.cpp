@@ -54,6 +54,7 @@ bool ParticleDrawer::Open(ID3D11Device *device, std::wstring *why) {
     if (FAILED(device->CreateSamplerState(&samp, &s->sampler))) return Fail(why, L"cannot create the particle sampler");
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+    rd.ScissorEnable = TRUE;  // the rectangle is the renderer's
     if (FAILED(device->CreateRasterizerState(&rd, &s->raster))) return Fail(why, L"cannot create the particle rasterizer state");
     s_ = std::move(s);
     return true;

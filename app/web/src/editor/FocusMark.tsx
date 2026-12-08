@@ -35,7 +35,7 @@ export function FocusField() {
     <Prop id="wp-focus" label={tr('inspector.focus')} detail={tr('inspector.focus.detail')} modified={t.focusModified}
       onReset={() => writeFocus(t.ownFocus)} summary={at}>
       <span className="focus-at num ellipsis" title={full}>{at}</span>
-      <Button id="wp-focus" size="sm" data-focus-toggle aria-pressed={focusing} onClick={() => setFocusing(!focusing)}>
+      <Button id="wp-focus" size="sm" data-focus-toggle aria-pressed={focusing} title={focusing ? undefined : tr('inspector.focus.set.tip')} onClick={() => setFocusing(!focusing)}>
         {tr(focusing ? 'inspector.focus.done' : 'inspector.focus.set')}
       </Button>
     </Prop>

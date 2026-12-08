@@ -35,6 +35,7 @@ public:
     bool LoadSound(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool LoadFont(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool LoadPicture(const std::wstring &id, animelogon::data::Picture *picture, std::wstring *why) const override;
+    bool LoadShape(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
     bool HasPicture(const std::wstring &path) const override;
     bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override;
     bool LoadStill(const std::wstring &id, std::wstring *path) const override;
@@ -99,8 +100,16 @@ public:
     // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
     void Gesture(int gesture) { if (open_) open_->asked = gesture; }
     bool Animate(Library &library, std::wstring *why);
-    // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all.
-    bool Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why);
+    // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all; `canvas` is
+    // what those by the pointer are over.
+    bool Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why,
+              const scenedrag::Canvas &canvas = {});
+    // Painting on a mask: `bytes`, one a pixel, rows `area` wide, go into it. Nothing is a step, or written,
+    // before EndStroke, which anything else done to the project calls first. Returns the mask as it is now,
+    // for who shows it; null when there is none such.
+    animelogon::scenedraft::PixelsRef Paint(Library &library, const std::wstring &mask, const RECT &area, const std::vector<uint8_t> &bytes);
+    // False when what was painted could not be kept: the mask is as it was before.
+    bool EndStroke() const;
     // A picture as a new layer, or with `asset` in place of one the scene has.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                  std::vector<std::wstring> *made, std::wstring *why);
@@ -127,6 +136,11 @@ private:
         project::Moment now;
         std::vector<project::Moment> undo, redo;
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
+        struct {
+            std::wstring mask;
+            std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
+            int gesture = 0;
+        } stroke;
         std::unique_ptr<ProjectStore> store;
     };
     void Step(project::Moment next) const;

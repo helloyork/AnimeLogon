@@ -6,7 +6,8 @@
 // library (wallpaper.h WebStillPath), where the plan takes it in place of still.bmp (plan.h).
 //
 // Stills are drawn while the person at the console uses their desktop, as a scene's are, and a lock
-// stops one: it is drawn afresh the next time the desktop is in use.
+// stops one: it is drawn afresh the next time the desktop is in use. None is begun while the display
+// is dark (stillpace.h Display).
 #pragma once
 
 #include <windows.h>

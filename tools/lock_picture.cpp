@@ -11,12 +11,14 @@
 //                          picture of the wallpaper, differs from its whole picture
 //     --diff <png>         with --app: how far each pixel differs, 32 times as bright
 //     --without-layers     leaves the theme's layers out, for comparing
+//     --live               scenes as the lock screen's renderers draw them (overlay/src/scenes.h), at their
+//                          first moment, in place of their stills
 //     --time <frames>      how long the graphics card takes for a frame of the first display, with the
 //                          theme's layers and without them
 //
 // The clock says the time now; what plays and the other data are the samples previews show, and spectra
-// have settled at the sample sound's levels. A video is drawn at its first frame, a scene and a web
-// wallpaper as their stills. The sandbox's data directory is <sandbox dir>\ProgramData\AnimeLogon, which
+// have settled at the sample sound's levels. A video is drawn at its first frame, a web wallpaper as its
+// still, and a scene as well without --live. The sandbox's data directory is <sandbox dir>\ProgramData\AnimeLogon, which
 // theme_fixture and import_cli commit write.
 //
 // Exit codes: 0 done, 1 failed (the reason is printed), 2 usage.
@@ -43,6 +45,7 @@
 #include "offscreen.h"
 #include "pictures.h"
 #include "plan.h"
+#include "scenes.h"
 #include "wall.h"
 
 using namespace animelogon;
@@ -51,13 +54,35 @@ namespace {
 
 int Usage() {
     std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>]... [--app <png>]\n"
-                          L"                    [--diff <png>] [--without-layers] [--time <frames>]\n");
+                          L"                    [--diff <png>] [--without-layers] [--live] [--time <frames>]\n");
     return 2;
 }
 
 int Failed(const std::wstring &what) {
     std::fwprintf(stderr, L"lock_picture: %s\n", what.c_str());
     return 1;
+}
+
+// Puts the scenes of `plan` on `screen` as a lock would: prepared, begun, and faded in over their stills.
+bool Play(Scenes *scenes, offscreen::Screen *screen, const plan::Plan &plan) {
+    scenes->Prepare(screen->presenter(), plan);
+    scenes->Power(false, false);
+    scenes->Begin();
+    for (const ULONGLONG until = GetTickCount64() + 30000; GetTickCount64() < until; Sleep(5)) {
+        scenes->Tick({}, true, 60, kFpsDisplay);
+        bool whole = true;
+        for (size_t i = 0; i < plan.displays.size(); ++i) {
+            const plan::Display &d = plan.displays[i];
+            if (d.wallpaper.source != plan::Source::Scene) continue;
+            // Prepare reads the still again, which the frames are drawn over.
+            whole = whole && screen->presenter().ImageStatus(d.wallpaper.path) != Presenter::ImageState::Reading;
+            const Presenter::Picture p = scenes->Picture(d.wallpaper, d.canvas);
+            whole = whole && p.sceneMix >= 1;
+            screen->Show(i, p);
+        }
+        if (whole) return true;
+    }
+    return false;
 }
 
 // Says how far two pictures differ, and draws it.
@@ -87,13 +112,14 @@ int wmain(int argc, wchar_t **argv) {
     if (argc < 3) return Usage();
     std::wstring theme, appOut, diffOut;
     std::vector<SIZE> sizes;
-    bool layers = true;
+    bool layers = true, live = false;
     int frames = 0;
     for (int i = 3; i < argc; ++i) {
         const std::wstring a = argv[i];
         const bool more = i + 1 < argc;
         SIZE s{};
         if (a == L"--without-layers") layers = false;
+        else if (a == L"--live") live = true;
         else if (a == L"--theme" && more) theme = argv[++i];
         else if (a == L"--app" && more) appOut = argv[++i];
         else if (a == L"--diff" && more) diffOut = argv[++i];
@@ -137,7 +163,10 @@ int wmain(int argc, wchar_t **argv) {
     std::wstring why;
     {
         offscreen::Screen screen;
+        WallpaperHealth health;
+        Scenes scenes(health);
         if (!screen.Open(plan, settings, app::UserFormat(), &why)) return Failed(why);
+        if (live && !Play(&scenes, &screen, plan)) return Failed(L"a scene was not drawn");
         for (size_t i = 0; i < plan.displays.size(); ++i) {
             const RECT &r = plan.displays[i].rect;
             Picture one;

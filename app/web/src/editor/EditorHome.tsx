@@ -1,28 +1,22 @@
-// The Editor's first page: every theme, to open and change, with what can be done with it in its menu,
-// and new ones; in the Steam edition, beside them, what the account published to the Workshop. The Editor
-// is the app's second window (native.ts EDITOR); using themes is the library's.
-import { useRestoreFocusTarget } from '@fluentui/react-components';
-import { Add16Regular } from '@fluentui/react-icons';
+// The Editor before a project is open: what a new one can be made of, and those opened before, the last
+// first. In the Steam edition, beside them, what the account published to the Workshop. Themes are the first
+// window's (library/LibraryPage.tsx), from where a project is made of one.
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Document20Regular, FolderOpen16Regular, Image20Regular, Image24Regular, Video20Regular } from '@fluentui/react-icons';
 import { t } from '../i18n';
-import { ThemeCard, useThemeOrder } from '../library/LibraryPage';
+import { ORIGIN } from '../native';
 import { PublishedList } from '../steam/PublishedList';
 import { setEditorTab, useSteam } from '../steam/state';
-import { importFlow, openDialog, useStore } from '../store';
-import { Button, cx } from '../ui/controls';
+import { askRecent, choosesFolder, mainMonitor, newProject, openProject, setChoosesFolder, useStore } from '../store';
+import type { RecentProject } from '../types';
+import { Button, cx, Select } from '../ui/controls';
 
-const TABS = ['themes', 'published'] as const;
+const TABS = ['projects', 'published'] as const;
 
 export function EditorHome() {
   const s = useStore();
   const { editorTab } = useSteam();
-  const restoreFocus = useRestoreFocusTarget();
-  const themes = useThemeOrder();
-  const tab = s.env.steam ? editorTab : 'themes';
-  const grid = (
-    <div className="grid">
-      {themes.map(theme => <ThemeCard key={theme.id} theme={theme} />)}
-    </div>
-  );
+  const tab = s.env.steam ? editorTab : 'projects';
   return (
     <main className="scroll">
       <div className="page">
@@ -35,7 +29,7 @@ export function EditorHome() {
                   onKeyDown={e => {
                     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
                     e.preventDefault();
-                    const other = name === 'themes' ? 'published' : 'themes';
+                    const other = name === 'projects' ? 'published' : 'projects';
                     setEditorTab(other);
                     document.getElementById('ed-tab-' + other)?.focus();
                   }}>
@@ -43,18 +37,84 @@ export function EditorHome() {
                 </button>
               ))}
             </div>
-          ) : <h1 className="t-title">{t('editor.themes')}</h1>}
-          <div className="actions">
-            <Button {...restoreFocus} disabled={!!s.busy} onClick={() => importFlow()}>{t('library.import')}</Button>
-            <Button variant="primary" icon={<Add16Regular />} onClick={() => openDialog({ kind: 'newTheme' })}>{t('library.new')}</Button>
-          </div>
+          ) : <h1 className="t-title">{t('editor.projects')}</h1>}
+          {tab === 'projects' && (
+            <div className="actions">
+              <Button icon={<FolderOpen16Regular />} disabled={!!s.busy} onClick={() => openProject()}>{t('projects.open')}</Button>
+            </div>
+          )}
         </div>
         {s.env.steam ? (
           <div role="tabpanel" id={'ed-panel-' + tab} aria-labelledby={'ed-tab-' + tab}>
-            {tab === 'published' ? <PublishedList /> : grid}
+            {tab === 'published' ? <PublishedList /> : <Projects />}
           </div>
-        ) : grid}
+        ) : <Projects />}
       </div>
     </main>
+  );
+}
+
+function Projects() {
+  const { recent, busy } = useStore();
+  const [choose, setChoose] = useState(choosesFolder);
+  useEffect(() => askRecent(), []);
+  const off = !!busy;
+  return (
+    <>
+      <div className="sechead first">
+        <h2 className="t-h">{t('projects.new')}</h2>
+        <div className="new-where">
+          <label className="t-cap" htmlFor="new-where">{t('projects.where')}</label>
+          <Select id="new-where" size="sm" label={t('projects.where')} value={choose ? 'choose' : 'documents'}
+            options={[{ value: 'documents', label: t('projects.where.documents') }, { value: 'choose', label: t('projects.where.choose') }]}
+            onChange={v => { setChoosesFolder(v === 'choose'); setChoose(v === 'choose'); }} />
+        </div>
+      </div>
+      <div className="new-tiles">
+        <New icon={<Image20Regular />} name={t('projects.new.picture')} detail={t('projects.new.picture.detail')} off={off} onChoose={() => newProject('picture')} />
+        <New icon={<Video20Regular />} name={t('projects.new.video')} detail={t('projects.new.video.detail')} off={off} onChoose={() => newProject('video')} />
+        <New icon={<Document20Regular />} name={t('projects.new.empty')} detail={t('projects.new.empty.detail')} off={off} onChoose={() => newProject('empty')} />
+      </div>
+      {recent && recent.length > 0 && (
+        <>
+          <div className="sechead"><h2 className="t-h">{t('projects.recent')}</h2></div>
+          <div className="grid">{recent.map(p => <ProjectCard key={p.folder} project={p} off={off} />)}</div>
+        </>
+      )}
+    </>
+  );
+}
+
+function New({ icon, name, detail, off, onChoose }: { icon: ReactNode; name: string; detail: string; off: boolean; onChoose: () => void }) {
+  const id = useId();
+  return (
+    <button type="button" className="kind" disabled={off} aria-labelledby={id + 'n'} aria-describedby={id + 'd'} onClick={onChoose}>
+      <span className="kind-icon" aria-hidden="true">{icon}</span>
+      <span className="kind-text">
+        <span className="kind-name" id={id + 'n'}>{name}</span>
+        <span className="t-cap" id={id + 'd'}>{detail}</span>
+      </span>
+    </button>
+  );
+}
+
+// A project opened before: how it looked when it was left, its name and where it is.
+function ProjectCard({ project: p, off }: { project: RecentProject; off: boolean }) {
+  useStore();
+  const [failed, setFailed] = useState('');
+  const m = mainMonitor();
+  return (
+    <article className="tcard" style={{ '--arw': String(m.width), '--arh': String(m.height) } as React.CSSProperties}>
+      <button type="button" className="hit" disabled={off} aria-label={t('projects.open_named', { name: p.name })} onClick={() => openProject(p.folder)}>
+        <div className="thumb">
+          {p.picture && failed !== p.picture ? <img src={ORIGIN + p.picture} alt="" draggable={false} onError={() => setFailed(p.picture)} />
+            : <span className="thumb-none" aria-hidden="true"><Image24Regular /></span>}
+        </div>
+        <div className="meta">
+          <div className="nm ellipsis">{p.name}</div>
+          <div className="t-cap3 ellipsis" title={p.folder}>{p.folder}</div>
+        </div>
+      </button>
+    </article>
   );
 }

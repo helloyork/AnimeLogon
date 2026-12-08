@@ -113,8 +113,8 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 
 ## Design
 
-- **Work at the screen's shape.** The stage covers each screen and is cut at its sides on other
-  shapes; keep faces and focal points away from the stage's edges. Corner marks belong on
+- **Work at the screen's shape.** By default the stage covers each screen and is cut at its sides on
+  other shapes; keep faces and focal points away from the stage's edges. Corner marks belong on
   `space="screen"`.
 - **Gentle motion reads as alive; big motion tires.** A lock screen is looked at for seconds, often
   in the dark: keep periods long (3 to 40 seconds), amplitudes small, and leave most of the picture

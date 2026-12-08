@@ -7,7 +7,7 @@
 //
 // Stills are drawn while the person at the console uses their desktop, like the bake that waits for
 // them, and a lock stops one: the lock's own scene comes first, and the still is drawn afresh the
-// next time the desktop is in use.
+// next time the desktop is in use. None is begun while the display is dark (stillpace.h Display).
 #pragma once
 
 #include <windows.h>

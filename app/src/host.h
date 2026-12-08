@@ -24,6 +24,7 @@
 #include "frame.h"
 #include "importable.h"
 #include "json.h"
+#include "livestage.h"
 #include "library.h"
 #include "livepanels.h"
 #include "previewyield.h"
@@ -102,7 +103,7 @@ private:
     // And what a second start of the program asks: import a theme package (kAskOpen).
     bool OnAsked(const COPYDATASTRUCT &cd);
     void Reveal();
-    // Takes the Editor's page to theme `id`'s.
+    // Has the Editor's page make a new project of theme `id`.
     void Edit(const std::wstring &id);
     // Imports the theme packages given on the command line (opening_), as the library's import of a
     // theme package does, with the page at the library.
@@ -126,6 +127,11 @@ private:
     // --- the open theme
     void Edited(bool ok, bool live, int seq);
     void RenderPreview(bool live = false);
+    // Where the page gets what covers each component of theme `t` that has a layer over it (pictures.h
+    // Cover), for a picture `width` x `height` that is the wall of displays when the theme spans them
+    // (`wall`): by instance, the same address for as long as it is the same picture. Empty without layers.
+    std::map<std::wstring, std::wstring> Covers(const std::wstring &themeId, const animelogon::theme::Theme &t, UINT width, UINT height,
+                                                bool wall);
     bool Save();
     // Once settings.ini is written or read again, and with `displays` once the displays changed: with
     // another `render_gpu`, or the main display connected to another card, the previews let go of the card
@@ -445,6 +451,29 @@ private:
     void ProjectWork(const std::wstring &op, const std::wstring &label, int seq, std::function<staging::Result(const staging::Progress &)> work);
     void ProjectDone();
     void StopProject();  // the window is gone
+    // Whether a project may be made of an installed theme: one that is the person's own, not what came with
+    // AnimeLogon, with a plugin or from someone's Workshop item.
+    bool ForProject(const std::wstring &theme, const steam_workshop::Records &records) const;
+    // Draws the open project for the Editor's list of recent ones, and keeps the picture in its folder.
+    void KeepProjectPicture();
+
+    // --- its scene on the stage (host_stage.cpp)
+    // Whether `theme` is the open project, and its picture a scene.
+    bool ProjectAnimated(const std::wstring &theme) const;
+    // After anything done to the project: the stage shows its scene as it is now, or is let go of. ShowProject
+    // also draws the preview picture again where the scene has just come or gone under it.
+    void ShowStage();
+    void ShowProject();
+    void StopStage();
+    void SayStage();  // tells the page why the scene is not drawn, when that is another reason than before
+    animelogon::scenedraft::Source StagePixels() const;
+    // What the page's pointer is over.
+    scenedrag::Canvas StageCanvas() const;
+    // SceneFrame for the open project.
+    bool ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
+                      std::wstring *headers, size_t *pictureBytes);
+    void ProjectHit(const json::Value &m, int seq);
+    void ProjectPaint(const json::Value &m, int seq);
 
     // The proportions of what a theme is shown on, for its pictures (wall.h): the wall of every
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
@@ -523,6 +552,8 @@ private:
     // The stores the library is over: those on disk, and the open project (projects.h).
     Projects projects_{DiskStores()};
     std::wstring projectSent_;  // the last `project` message
+    std::vector<std::wstring> recent_;  // the folders of the recent projects as the page was last told
+    static constexpr const wchar_t *kProjectPicture = L"\\picture.png";  // in a project's folder
     // What ProjectWork is at, and the page's number for it: a new project's folder until it is one, or the
     // project as it was when it was to be built, and the import directory it is staged in. The worker
     // writes projectResult_ before it says it is done.
@@ -572,6 +603,7 @@ private:
     bool namedKnown_ = false;
     PictureBin bin_;
     std::vector<Bound> bounds_;
+    std::map<std::wstring, std::wstring> previewCovers_;  // what covers the preview's components (Covers)
     std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
@@ -605,6 +637,18 @@ private:
         bool unshared = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
+    LiveStage stage_;
+    SceneEntry stageFrames_;     // how its frames go to the page, and when one was last asked for
+    std::wstring stageSaid_;     // SayStage's last
+    bool previewAnimated_ = false;  // the preview picture lies over the project's scene
+    // SceneFrame's answer when nothing has been drawn since the frame sent last: OnResource sends 204 with
+    // this header, and the page asks again shortly (media.tsx SceneFrames).
+    static constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
+    // The page asks again though it wants only one picture.
+    static constexpr const wchar_t *kMoreFrames = L"X-Scene-More: 1";
+    // What a scene reads now, and how theme `id` has it lie on the display; false while what plays is not
+    // known yet and no frame was sent before.
+    bool SceneInputs(const std::wstring &id, double time, SceneEntry *entry, animelogon::scene::Inputs *inputs);
     // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
     // preview mode, or the theme's still where it cannot draw.
     // `asked` is the page's own size (width), which its bounds are in; the program draws at one of a

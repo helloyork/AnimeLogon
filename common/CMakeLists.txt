@@ -56,6 +56,7 @@ add_library(animelogon_common STATIC
     src/websettings.cpp
     src/sessiondata.cpp
     src/scenegraph.cpp
+    src/scenestage.cpp
     src/texture.cpp
     src/secure.cpp
     src/settings.cpp

@@ -1,17 +1,17 @@
 // The Editor's 已发布 tab, in the Steam edition: the themes and components the account published to the Workshop, the
 // last updated first, as Steam describes them now. From here a component is published (a theme is from its
-// menu), an item is updated from what it was made from, what Steam says about it is changed without
+// menu in the library), an item is updated from what it was made from, what Steam says about it is changed without
 // uploading it again, and it is deleted.
 import { useEffect, useState } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Image24Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { t, tn, type Key } from '../i18n';
-import { openDialog, openTheme, themeOf, useStore } from '../store';
+import { openDialog, openTheme, showLibrary, themeOf, useStore } from '../store';
 import { Button, IconButton, Progress } from '../ui/controls';
 import { date, exact } from './format';
 import { OwnProblem } from './OwnProblem';
 import type { OwnItem } from './publish';
-import { askOwn, deleteFlow, openDetails, openInSteam, openPublish, setEditorTab, useSteam } from './state';
+import { askOwn, deleteFlow, openDetails, openInSteam, openPublish, useSteam } from './state';
 import { tagLabel } from './tags';
 
 export function PublishedList() {
@@ -28,7 +28,7 @@ export function PublishedList() {
       <div className="shelf-empty">
         <p>{t('published.empty')}</p>
         <div className="actions">
-          <Button onClick={() => setEditorTab('themes')}>{t('published.empty.themes')}</Button>
+          <Button onClick={showLibrary}>{t('published.empty.themes')}</Button>
           {component}
         </div>
       </div>

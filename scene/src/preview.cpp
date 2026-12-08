@@ -69,7 +69,7 @@ struct Preview::State {
     // Asks for a frame when anything it shows is another than last time.
     void Request(const Inputs &input, bool running, bool videoUpdated) {
         const auto &d=input.data, &was=sentInputs.data;
-        const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning;
+        const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning || input.framing != sentInputs.framing;
         const bool request = marks || d.day != was.day ||
             d.battery != was.battery || d.progress != was.progress || d.mediaState != was.mediaState || d.wake != was.wake ||
             d.audio != was.audio || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;

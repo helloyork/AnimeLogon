@@ -5,6 +5,7 @@
 #include <wrl/client.h>
 #include "animelogon/lottiebake.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/scenestage.h"
 #include "animelogon/settings.h"
 
 namespace animelogon::scene {
@@ -16,6 +17,8 @@ struct Inputs {
     LONG videoSequence = 0;
     scenegraph::Inputs data;
     scenegraph::Values values;
+    // How the theme has the scene lie on the display: the frame is the display's picture, its bars too.
+    scenegraph::Framing framing;
 };
 // Where the automatic quality starts: what the import trial measured.
 struct Tier {
