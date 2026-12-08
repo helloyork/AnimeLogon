@@ -513,6 +513,19 @@ export interface Bound {
   rotate?: number;
 }
 
+// Where a layer of the open project's scene is in the frame shown (media.tsx SceneFrames onLayers): x and y
+// of its own top left, top right, bottom right and bottom left corner, in fractions of the frame. `now`, as
+// it is drawn in that frame; `rest`, without motions, which is what dragging it changes, and `pivot`, the
+// point it turns about then. Null for one without a size, such as a group that holds nothing. `hidden`: it
+// is not drawn, for its own opacity or that of a group it is in.
+export interface LayerPlace {
+  now: number[] | null;
+  rest: number[] | null;
+  pivot: number[] | null;
+  hidden?: boolean;
+}
+export type LayerPlaces = Record<string, LayerPlace>;  // by the layer's id, groups too
+
 export interface ScreenRect {
   left: number;
   top: number;
@@ -541,7 +554,12 @@ export interface Glass {
 export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
-  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  | { type: 'preview'; rev: number; seq: number; width: number; height: number; reduced?: boolean; layer: boolean; animated?: boolean; bounds: Bound[]; screens: ScreenRect[]; glass?: Glass[] }
+  // Answers projectHit: the layers of the project's scene that can be seen at a point of the frame shown,
+  // in fractions of it, the topmost first.
+  | { type: 'projectHit'; seq: number; x: number; y: number; layers: string[] }
+  // Why the project's scene is not drawn as it is now, in a sentence; '' once it is.
+  | { type: 'projectStage'; why: string }
   | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
   | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }

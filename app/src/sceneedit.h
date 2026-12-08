@@ -16,8 +16,9 @@
 
 #include "animelogon/scenedraft.h"
 
-#include "projectfolder.h"
 #include "json.h"
+#include "projectfolder.h"
+#include "scenedrag.h"
 
 namespace app::sceneedit {
 
@@ -86,10 +87,21 @@ Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &p
 // Takes a mask off everything it is over, or a picture with the layers that show it.
 Result RemoveAsset(const Moment &m, const std::wstring &asset);
 
-// An edit as the page sends it, an object whose `do` names it (the list is in the function). `keep` keeps
-// pixels an edit makes and returns their name, or empty when they could not be written.
+// Moves, sizes or turns layers by the pointer (scenedrag.h). The drag is reckoned from `before`, the scene as
+// it was when the pointer was pressed, and what it comes to set in `m`.
+Result Drag(const Moment &m, const Moment &before, const scenedrag::Canvas &canvas, const scenedrag::Drag &drag);
+
+// What an edit needs besides the scene. `keep` keeps pixels an edit makes and returns their name, or empty
+// when they could not be written; `before` is the scene when the gesture the edit is part of began, and
+// `canvas` what the pointer is over.
 using Keep = std::function<std::wstring(const animelogon::scenedraft::Pixels &)>;
-Result Apply(const Moment &m, const json::Value &edit, const Keep &keep);
+struct With {
+    Keep keep;
+    MomentRef before;
+    scenedrag::Canvas canvas;
+};
+// An edit as the page sends it, an object whose `do` names it (the list is in the function).
+Result Apply(const Moment &m, const json::Value &edit, const With &with);
 
 // The scene for the page, as members of the object being written: `name`, `width`, `height`; `layers`,
 // bottom to top, each with its `id`, `kind`, `name`, `attributes` as written, `effects`, `motions`,

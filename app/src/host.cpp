@@ -632,7 +632,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_SIZE:
-        if (wp == SIZE_MINIMIZED) scenePreviews_.clear();
+        if (wp == SIZE_MINIMIZED) {
+            scenePreviews_.clear();
+            stage_.Rest();
+        }
         Fit();
         return 0;
     case WM_TIMER:
@@ -721,6 +724,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             // kept a while, so that the next change does not wait for its renderer to start.
             if (GetTickCount64()-it->second.used > (it->second.still ? 30000u : 1500u)) it=scenePreviews_.erase(it); else ++it;
         }
+        if (stage_.Running() && GetTickCount64() - stageFrames_.used > (stageFrames_.still ? 30000u : 1500u)) stage_.Rest();
         // A scene theme's still with its values, drawn by the lock screen after the theme's pictures
         // were drawn from still.bmp: those pictures are fetched again.
         if (const std::vector<std::wstring> drawn = pictures_.Drawn(); !drawn.empty()) {
@@ -852,6 +856,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         CloseNow();
         return 0;
     case WM_DESTROY:
+        StopStage();
         scenePreviews_.clear(); KillTimer(hwnd_, kIdleTimer); KillTimer(hwnd_, kDisplaysTimer); KillTimer(hwnd_, kBrowserTimer);
         StopSteam();
         if (controller_) controller_->Close();
@@ -1277,7 +1282,7 @@ void Host::SendEnvironment() {
 void Host::SendPreview(int seq) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"preview").Key(L"rev").Int(previewRev_).Key(L"seq").Int(seq);
-    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_);
+    w.Member(L"width", (int)drawnW_).Member(L"height", (int)drawnH_).Member(L"layer", previewLayer_).Member(L"animated", previewAnimated_);
     // Drawn smaller than the page asked, for a live edit (RenderPreview): only this picture is.
     w.Member(L"reduced", drawnW_ < previewW_);
     // The panels left out of the picture, for the page to draw from frames (livepanels.h).
@@ -1358,6 +1363,7 @@ bool Host::FollowCard(bool displays) {
     cardDisplay_ = display;
     ChooseCardAgain();
     scenePreviews_.clear();
+    stage_.Rest();
     lock_.reset();
     lockKey_.clear();
     return true;
@@ -1392,7 +1398,7 @@ void Host::RenderPreview(bool live) {
     glasses_.clear();
     previewBytes_.clear();
     screens_.clear();
-    previewLayer_ = false;
+    previewLayer_ = previewAnimated_ = false;
     drawnW_ = previewW_;
     drawnH_ = previewH_;
     if (live && drawnW_ > kLiveWidth) {
@@ -1405,7 +1411,8 @@ void Host::RenderPreview(bool live) {
     // A video wallpaper plays in the page itself, under the components drawn here.
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
-    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
+    previewAnimated_ = ProjectAnimated(library_.open());
+    previewLayer_ = previewAnimated_ || library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
@@ -1487,6 +1494,11 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const WallpaperInfo *plugged = nullptr;
     const UINT asked = width;
     const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
+    // The open project's, whose picture has become a scene: the one being edited, not one of the library's.
+    if (ProjectAnimated(id)) {
+        *bounds = L"[]";
+        return ProjectFrame(width, height, query, time, motion, bytes, headers, pictureBytes);
+    }
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();++it) if (it->second.used < oldest->second.used) oldest=it;
@@ -1554,13 +1566,8 @@ int Numbers(const std::wstring &text, int *out, int most) {
 // A length in ten-thousandths of `whole` pixels, in pixels.
 int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
 
-// PluginFrame's answer when its program has drawn nothing since the frame it sent last: OnResource
-// sends 204 with this header, and the page asks again shortly (media.tsx SceneFrames).
-constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
 // SharedFrame's: the body is JSON saying where in the shared memory the frame is.
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
-// ScenePicture's: the page asks again though it wants only one picture.
-constexpr const wchar_t *kMoreFrames = L"X-Scene-More: 1";
 
 // The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
 // straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
@@ -1950,10 +1957,7 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     return true;
 }
 
-bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
-                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
-    entry->still = !motion;
-    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
+bool Host::SceneInputs(const std::wstring &id, double time, SceneEntry *entry, scene::Inputs *input) {
     // What plays is read anew after a while in which nothing asked; until it is known, the scene goes on
     // with what was known before, and one that has drawn nothing yet waits for it.
     bool known = false;
@@ -1961,16 +1965,26 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     snapshot.media = previewMedia_.Get(library_.settings().media, &known);
     if (known) entry->media = snapshot.media;
     else if (entry->sent) snapshot.media = entry->media;
-    else {
-        *headers = kSameFrame;
-        return true;
-    }
+    else return false;
     snapshot.battery = data::ReadBattery();
     FILETIME utc{};
     GetSystemTimeAsFileTime(&utc);
+    scene::SetData(&input->data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
+    input->data.time = time;
+    const theme::Theme t = library_.Edited(id);
+    input->framing = {t.fit, t.focus};
+    return true;
+}
+
+bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
+                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
+    entry->still = !motion;
+    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
     scene::Inputs input;
-    scene::SetData(&input.data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
-    input.data.time = time;
+    if (!SceneInputs(id, time, entry, &input)) {
+        *headers = kSameFrame;
+        return true;
+    }
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
@@ -2645,6 +2659,11 @@ void Host::OnMessage(const json::Value &m) {
         // The entry the same page's frames came from, their size taken as OnResource takes it.
         const auto id=m[L"theme"].Str();
         if (!library_.Entry(id)) return;
+        // Going on at another size, the same renderer is kept until the first frame is asked for at it.
+        if (ProjectAnimated(id)) {
+            if (!m[L"resized"].Bool()) StopStage();
+            return;
+        }
         UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);
         width = width ? std::min<UINT>(width, 3840) : 960;
         if (!height) Shape(id, width, &height);
