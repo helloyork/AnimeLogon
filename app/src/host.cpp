@@ -515,7 +515,7 @@ Host::~Host() {
         // Closed during an export: the worker stops where it can, and what it wrote goes.
         exportCancel_ = true;
         exporter_.join();
-        if (exportOk_) DeleteFileW(exportPath_.c_str());
+        DropExport();
     }
     if (previewer_.joinable()) {
         // Closed while a preview was being made: the child stops, and nothing of it is left.
@@ -1427,9 +1427,9 @@ void Host::Toast(const std::wstring &text, const std::wstring &label, const wcha
     Send(w);
 }
 
-void Host::Problem(const std::wstring &text) {
+void Host::Problem(const std::wstring &text, const std::wstring &title) {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"problem").Member(L"text", text).EndObject();
+    w.BeginObject().Member(L"type", L"problem").Member(L"text", text).Member(L"title", title).EndObject();
     Send(w);
 }
 
@@ -3117,8 +3117,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"remove") {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
-        // With `pictures` once the person has said whether the theme's pictures go with it.
-        ExportTheme(m[L"theme"].Str(), m[L"pictures"]);
+        // With `pictures` and `fonts` once the person has said whether the theme's pictures go with it, and
+        // its font files beside it.
+        ExportTheme(m[L"theme"].Str(), m[L"pictures"], m[L"fonts"].Bool());
     } else if (op == L"exportPreview") {
         ExportPreview(m[L"theme"].Str());
     } else if (op == L"switch") {
@@ -4422,9 +4423,23 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
     secure::RemoveTree(dir);
     if (code == commit::kOk) {
         Toast(i18n::Tr("msg.font_set", {{L"name", family}}));
+        // Themes may have named it before it was here, imported without the font files exported beside
+        // them: what was drawn of those in the default font is drawn again.
+        pictures_.ForgetFonts();
+        live_.Forget();
+        const std::map<std::wstring, std::vector<std::wstring>> users = library_.FileUsers();
+        if (const auto named = users.find(id); named != users.end())
+            for (const std::wstring &theme : named->second) library_.Redraw(theme);
         // The state that follows lists the new font beside the value that names it.
-        if (instance.empty()) SendState();
-        else Edited(library_.SetValue(instance, key, id, 0), false, 0);
+        if (!instance.empty()) {
+            Edited(library_.SetValue(instance, key, id, 0), false, 0);
+            return;
+        }
+        if (!library_.open().empty()) {
+            RenderPreview(false);
+            SendPreview(0);
+        }
+        SendState();
         return;
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
@@ -4753,18 +4768,22 @@ void Host::RemoveTheme(const std::wstring &id) {
     if (gone && steam_ && !steamShown_.empty()) SendSteamItems();
 }
 
-void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
+void Host::ExportTheme(const std::wstring &id, const json::Value &pictures, bool fonts) {
     if (RefuseWhileBusy()) return;
     const ThemeEntry *e = library_.Entry(id);
     // A package cannot carry a plugin, which comes only as the .alplugin file it was installed from.
     if (!e || !library_.PluginOf(id).empty()) return;
     // The pictures the person chose for its components may be their own photos, or someone else's:
     // whether they go with it is asked each time, and only when the library has any to carry. Without
-    // them their settings go empty in the package (exporter.h).
+    // them their settings go empty in the package (exporter.h). In the same dialog, whether the font
+    // files it uses are copied beside it.
+    const std::vector<files::File> used = exporter::FontsOf(id, library_.settings(), DiskStore());
     if (!pictures.IsBool()) {
-        if (const size_t kept = library_.PicturesKept(id)) {
+        const size_t kept = library_.PicturesKept(id);
+        if (kept || !used.empty()) {
             json::Writer w;
-            w.BeginObject().Member(L"type", L"pictures").Member(L"theme", id).Member(L"count", (int)kept).EndObject();
+            w.BeginObject().Member(L"type", L"export").Member(L"theme", id).Member(L"pictures", (int)kept);
+            w.Member(L"fonts", !used.empty()).EndObject();
             Send(w);
             return;
         }
@@ -4779,19 +4798,19 @@ void Host::ExportTheme(const std::wstring &id, const json::Value &pictures) {
     // says that it is under way.
     exportPath_ = path;
     exportError_.clear();
+    exportFonts_ = {};
     exportOk_ = false;
     exportCancel_ = false;
     exporting_ = true;
     Busy(i18n::Tr("busy.exporting", {{L"name", name}}), -1);
-    ALOG(L"export: %s to %s%s", id.c_str(), path.c_str(), withPictures ? L", with its pictures" : L"");
+    ALOG(L"export: %s to %s%s%s", id.c_str(), path.c_str(), withPictures ? L", with its pictures" : L"", fonts ? L", its fonts beside it" : L"");
     // The theme as it is now: the settings are copied, and the stores are only read.
-    exporter_ = std::thread([this, id, path, withPictures, settings = library_.settings()] {
+    exporter_ = std::thread([this, id, path, withPictures, fonts, used, settings = library_.settings()] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         std::wstring error;
         // A cancel stops it between gathering the files (the sound encoded into the video) and packing them.
-        bool ok = exporter::Export(id, settings, DiskStore(), path, &error, withPictures, exportCancel_);
-        // Cancelled after the archive was written: it is not left there either.
-        if (exportCancel_ && ok && DeleteFileW(path.c_str())) ok = false;
+        const bool ok = exporter::Export(id, settings, DiskStore(), path, &error, withPictures, exportCancel_);
+        if (ok && fonts) exportFonts_ = exporter::CopyFonts(used, path, exportCancel_);
         if (SUCCEEDED(co)) CoUninitialize();
         exportError_ = error;
         exportOk_ = ok;
@@ -4804,15 +4823,38 @@ void Host::FinishExport() {
     exporting_ = false;
     Busy(L"", 0);
     if (exportCancel_.load()) {
-        // Cancelled from the busy bar while the archive was being written.
-        if (exportOk_ && DeleteFileW(exportPath_.c_str())) exportOk_ = false;
+        // Cancelled from the busy bar, perhaps after the archive was written: nothing is left there.
+        DropExport();
         ALOG(L"export: cancelled");
         Toast(i18n::Tr("msg.export_cancelled"));
     } else if (exportOk_) {
-        Toast(i18n::Tr("msg.exported", {{L"path", exportPath_}}));
+        const exporter::FontsCopied &f = exportFonts_;
+        ALOG(L"export: done; fonts: %zu copied, %zu failed", f.count, f.failed.size());
+        std::wstring text = i18n::Tr("msg.exported", {{L"path", exportPath_}});
+        if (f.count) {
+            std::wstring folder = exportPath_.substr(0, exportPath_.find_last_of(L"\\/") + 1);
+            if (folder.size() > 3) folder.pop_back();  // C:\ keeps its backslash
+            text = i18n::Tr(f.count == 1 ? "msg.exported_fonts.one" : "msg.exported_fonts", {{L"n", std::to_wstring(f.count)}, {L"folder", folder}});
+        }
+        if (f.failed.empty()) {
+            Toast(text);
+            return;
+        }
+        // Files that could not be written are named in a dialog, which stays until it is read.
+        std::wstring names;
+        for (const std::wstring &n : f.failed) names += (names.empty() ? L"" : i18n::Tr("list.join")) + n;
+        Problem(text + L"\n\n" + i18n::Tr("msg.fonts_failed", {{L"names", names}}), i18n::Tr("msg.exported.title"));
     } else {
         Problem(exportError_.empty() ? i18n::Tr("export.error.failed") : exportError_);
     }
+}
+
+void Host::DropExport() {
+    if (!exportOk_) return;
+    DeleteFileW(exportPath_.c_str());
+    exporter::TakeBack(exportFonts_);
+    exportFonts_ = {};
+    exportOk_ = false;
 }
 
 void Host::ExportDiagnostics() {

@@ -86,6 +86,8 @@ public:
     // Stops listening once no spectrum has been asked for in a while, and lets go of panels no longer
     // drawn. Called every half second or so.
     void Idle();
+    // Lets go of every panel: the next frame of each starts it afresh, with the library's font files as they are.
+    void Forget() { views_.clear(); }
 
 private:
     struct Entry {

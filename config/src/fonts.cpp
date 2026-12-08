@@ -57,6 +57,50 @@ bool StartsWithNoCase(const std::wstring &s, const std::wstring &prefix) {
            CompareStringOrdinal(s.c_str(), (int)prefix.size(), prefix.c_str(), (int)prefix.size(), TRUE) == CSTR_EQUAL;
 }
 
+// A name out of a font file, to be shown as text: no control characters or slashes, a sensible length.
+std::wstring Shown(std::wstring name) {
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    std::replace_if(name.begin(), name.end(), [](wchar_t c) { return c == L'\\' || c == L'/'; }, L'-');
+    if (name.size() > 128) name.resize(128);
+    while (!name.empty() && name.back() == L' ') name.pop_back();
+    while (!name.empty() && name.front() == L' ') name.erase(name.begin());
+    return name;
+}
+
+// Calls `read` with the fonts a font file's bytes hold and the name of their first family, in English
+// where it has one. False when DirectWrite cannot read the bytes.
+template <class Read>
+bool WithFonts(const void *bytes, size_t size, Read read) {
+    // A factory of its own, so that the loader registered here is seen by nothing else.
+    ComPtr<IDWriteFactory5> write;
+    ComPtr<IDWriteInMemoryFontFileLoader> loader;
+    if (!bytes || size == 0 || size > UINT32_MAX ||
+        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory5),
+                                   reinterpret_cast<IUnknown **>(write.GetAddressOf()))) ||
+        FAILED(write->CreateInMemoryFontFileLoader(&loader)) || FAILED(write->RegisterFontFileLoader(loader.Get())))
+        return false;
+    bool ok = false;
+    {
+        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        ComPtr<IDWriteFontSet> set;
+        ComPtr<IDWriteFontCollection1> collection;
+        ComPtr<IDWriteFontFamily1> first;
+        ComPtr<IDWriteLocalizedStrings> names;
+        // The fonts grouped into families as a text format looks them up (weight, width and slope), the
+        // way the logon screen will.
+        ok = SUCCEEDED(loader->CreateInMemoryFontFileReference(write.Get(), bytes, (UINT32)size, nullptr, &file)) &&
+             SUCCEEDED(write->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(file.Get())) &&
+             SUCCEEDED(builder->CreateFontSet(&set)) && set->GetFontCount() > 0 &&
+             SUCCEEDED(write->CreateFontCollectionFromFontSet(set.Get(), &collection)) &&
+             collection->GetFontFamilyCount() > 0 && SUCCEEDED(collection->GetFontFamily(0, &first)) &&
+             SUCCEEDED(first->GetFamilyNames(&names));
+        if (ok) read(set.Get(), Shown(Name(names.Get(), L"en-us")));
+    }
+    write->UnregisterFontFileLoader(loader.Get());
+    return ok;
+}
+
 }  // namespace
 
 std::vector<Family> MachineFamilies() {
@@ -98,38 +142,26 @@ std::vector<Family> MachineFamilies() {
 }
 
 std::wstring FamilyOf(const void *bytes, size_t size) {
-    // A factory of its own, so that the loader registered here is seen by nothing else.
-    ComPtr<IDWriteFactory5> write;
-    ComPtr<IDWriteInMemoryFontFileLoader> loader;
-    if (!bytes || size == 0 || size > UINT32_MAX ||
-        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory5),
-                                   reinterpret_cast<IUnknown **>(write.GetAddressOf()))) ||
-        FAILED(write->CreateInMemoryFontFileLoader(&loader)) || FAILED(write->RegisterFontFileLoader(loader.Get())))
-        return {};
     std::wstring family;
-    ComPtr<IDWriteFontFile> file;
-    ComPtr<IDWriteFontSetBuilder1> builder;
-    ComPtr<IDWriteFontSet> set;
-    ComPtr<IDWriteFontCollection1> collection;
-    ComPtr<IDWriteFontFamily1> first;
-    ComPtr<IDWriteLocalizedStrings> names;
-    // The fonts grouped into families as a text format looks them up (weight, width and slope), the
-    // way the logon screen will.
-    if (SUCCEEDED(loader->CreateInMemoryFontFileReference(write.Get(), bytes, (UINT32)size, nullptr, &file)) &&
-        SUCCEEDED(write->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(file.Get())) &&
-        SUCCEEDED(builder->CreateFontSet(&set)) && set->GetFontCount() > 0 &&
-        SUCCEEDED(write->CreateFontCollectionFromFontSet(set.Get(), &collection)) &&
-        collection->GetFontFamilyCount() > 0 && SUCCEEDED(collection->GetFontFamily(0, &first)) &&
-        SUCCEEDED(first->GetFamilyNames(&names)))
-        family = Name(names.Get(), L"en-us");
-    write->UnregisterFontFileLoader(loader.Get());
-    // Shown as text: no control characters or slashes, a sensible length.
-    family.erase(std::remove_if(family.begin(), family.end(), [](wchar_t c) { return c < 32 || c == 127; }), family.end());
-    std::replace_if(family.begin(), family.end(), [](wchar_t c) { return c == L'\\' || c == L'/'; }, L'-');
-    if (family.size() > 128) family.resize(128);
-    while (!family.empty() && family.back() == L' ') family.pop_back();
-    while (!family.empty() && family.front() == L' ') family.erase(family.begin());
+    WithFonts(bytes, size, [&](IDWriteFontSet *, const std::wstring &name) { family = name; });
     return family;
+}
+
+FileInfo Describe(const void *bytes, size_t size) {
+    FileInfo info;
+    WithFonts(bytes, size, [&](IDWriteFontSet *set, const std::wstring &name) {
+        info.family = name;
+        for (UINT32 i = 0; i < set->GetFontCount(); ++i) {
+            ComPtr<IDWriteLocalizedStrings> names;
+            BOOL exists = FALSE;
+            std::wstring style;
+            if (SUCCEEDED(set->GetPropertyValues(i, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME, &exists, &names)) && exists)
+                style = Shown(Name(names.Get(), L"en-us"));
+            if (i == 0) info.style = style;
+            else if (info.style != style) info.style.clear();
+        }
+    });
+    return info;
 }
 
 }  // namespace fonts
