@@ -285,27 +285,41 @@ void ForTriangle(const Canvas &canvas, const double (&px)[3], const double (&py)
         }
 }
 
-void DrawLayer(Canvas &canvas, const View &view, const rig::Mesh &mesh, const std::vector<rig::Place> &places, const image::Picture &picture) {
-    for (size_t t = 0; t < mesh.triangles.size(); t += 3) {
-        double x[3], y[3], u[3], v[3];
-        for (int i = 0; i < 3; ++i) {
-            const int k = mesh.triangles[t + i];
-            const rig::Place rest = rig::RestPlace(mesh, mesh.vertices[k]);
-            x[i] = view.X(places[k].x), y[i] = view.Y(places[k].y);
-            u[i] = rest.x * (double)picture.width - 0.5, v[i] = rest.y * (double)picture.height - 0.5;
+// The mesh, then its fringe where the mesh is not, each pixel once, as the scene renderer draws a layer.
+void DrawLayer(Canvas &canvas, const View &view, const rig::Mesh &mesh, const rig::Fringe &fringe, const std::vector<rig::Place> &places,
+               const image::Picture &picture) {
+    std::vector<rig::Place> now = places, rest;
+    for (const rig::Vertex &v : mesh.vertices) rest.push_back(rig::RestPlace(mesh, v));
+    now.resize(places.size() + fringe.border.size());
+    rest.resize(now.size());
+    const double width = 2 * rig::kUnits / std::max(view.width, view.height);
+    rig::PlaceFringe(mesh, fringe, places.data(), width, now.data() + places.size(), rest.data() + places.size());
+    std::vector<uint8_t> covered((size_t)canvas.width * canvas.height, 0);
+    for (const bool outside : {false, true}) {
+        const std::vector<uint16_t> &triangles = outside ? fringe.triangles : mesh.triangles;
+        for (size_t t = 0; t < triangles.size(); t += 3) {
+            double x[3], y[3], u[3], v[3];
+            for (int i = 0; i < 3; ++i) {
+                const int k = triangles[t + i];
+                x[i] = view.X(now[k].x), y[i] = view.Y(now[k].y);
+                u[i] = rest[k].x * (double)picture.width - 0.5, v[i] = rest[k].y * (double)picture.height - 0.5;
+            }
+            ForTriangle(canvas, x, y, [&](int cx, int cy, const double *w) {
+                uint8_t &there = covered[(size_t)cy * canvas.width + cx];
+                if (outside && there) return;
+                there = 1;
+                const double pu = std::clamp(u[0] * w[0] + u[1] * w[1] + u[2] * w[2], 0.0, picture.width - 1.0);
+                const double pv = std::clamp(v[0] * w[0] + v[1] * w[1] + v[2] * w[2], 0.0, picture.height - 1.0);
+                const int iu = std::min((int)pu, std::max(0, picture.width - 2)), iv = std::min((int)pv, std::max(0, picture.height - 2));
+                const float fu = (float)(pu - iu), fv = (float)(pv - iv);
+                const uint8_t *p = &picture.bgra[((size_t)iv * picture.width + iu) * 4];
+                const size_t right = picture.width > 1 ? 4 : 0, down = picture.height > 1 ? (size_t)picture.width * 4 : 0;
+                float c[4];
+                for (int i = 0; i < 4; ++i)
+                    c[i] = (p[i] * (1 - fu) + p[i + right] * fu) * (1 - fv) + (p[i + down] * (1 - fu) + p[i + down + right] * fu) * fv;
+                canvas.Over(cx, cy, c);
+            });
         }
-        ForTriangle(canvas, x, y, [&](int cx, int cy, const double *w) {
-            const double pu = std::clamp(u[0] * w[0] + u[1] * w[1] + u[2] * w[2], 0.0, picture.width - 1.0);
-            const double pv = std::clamp(v[0] * w[0] + v[1] * w[1] + v[2] * w[2], 0.0, picture.height - 1.0);
-            const int iu = std::min((int)pu, std::max(0, picture.width - 2)), iv = std::min((int)pv, std::max(0, picture.height - 2));
-            const float fu = (float)(pu - iu), fv = (float)(pv - iv);
-            const uint8_t *p = &picture.bgra[((size_t)iv * picture.width + iu) * 4];
-            const size_t right = picture.width > 1 ? 4 : 0, down = picture.height > 1 ? (size_t)picture.width * 4 : 0;
-            float c[4];
-            for (int i = 0; i < 4; ++i)
-                c[i] = (p[i] * (1 - fu) + p[i + right] * fu) * (1 - fv) + (p[i + down] * (1 - fu) + p[i + down + right] * fu) * fv;
-            canvas.Over(cx, cy, c);
-        });
     }
 }
 
@@ -475,25 +489,26 @@ int Preview(int argc, wchar_t **argv) {
     const double side = std::max(small.width, small.height);
     View view{room * side, room * side, (double)small.width, (double)small.height};
     const int cw = (int)(small.width + 2 * room * side), ch = (int)(small.height + 2 * room * side);
+    const rig::Fringe fringe = rig::FringeOf(r.mesh);
     std::vector<rig::Place> rest(r.mesh.vertices.size());
     rig::Deform(r, rig::Solve(r, {}), rest.data());
     {
         // At rest the layer is the picture again, as far as the mesh covers it.
         Canvas c(small.width, small.height);
-        DrawLayer(c, {0, 0, (double)small.width, (double)small.height}, r.mesh, rest, small);
+        DrawLayer(c, {0, 0, (double)small.width, (double)small.height}, r.mesh, fringe, rest, small);
         size_t lost = 0;
         double worst = 0;
         for (size_t i = 3; i < c.bgra.size(); i += 4) {
             const double off = std::abs((double)c.bgra[i] - small.bgra[i]);
-            lost += off > 8;
+            lost += off > 2;
             worst = std::max(worst, off);
         }
-        std::printf("at rest %zu pixels differ from the picture by more than 8 of 255, at most by %.0f\n", lost, worst);
+        std::printf("at rest %zu pixels differ from the picture by more than 2 of 255, at most by %.0f\n", lost, worst);
     }
     {
         Canvas c(cw, ch);
         c.Fill(0x808488);
-        DrawLayer(c, view, r.mesh, rest, small);
+        DrawLayer(c, view, r.mesh, fringe, rest, small);
         for (size_t t = 0; t < r.mesh.triangles.size(); t += 3)
             for (int i = 0; i < 3; ++i) {
                 const rig::Place a = rest[r.mesh.triangles[t + i]], b = rest[r.mesh.triangles[t + (i + 1) % 3]];
@@ -558,7 +573,7 @@ int Preview(int argc, wchar_t **argv) {
             for (int f; (f = next++) <= frames;) {
                 Canvas c(cw, ch);
                 if (filled) c.Fill(background);
-                DrawLayer(c, view, r.mesh, places[f], small);
+                DrawLayer(c, view, r.mesh, fringe, places[f], small);
                 wchar_t name[32];
                 swprintf_s(name, L"\\frame-%03d.png", f);
                 if (!c.Save(folder + name)) ok = false;

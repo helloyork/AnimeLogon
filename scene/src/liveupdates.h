@@ -25,8 +25,9 @@ enum class UpdateKind : uint32_t {
     Pass = 0,  // nothing: room left at the ring's end, or an update with nothing to send
     Make = 1,  // texture `texture`, `width` x `height`, a mask when `mask`
     Fill = 2,  // the payload's rows into its x, y, width, height: 4 bytes a pixel (B G R A, straight), or 1 for a mask
-    Drop = 3,  // the texture is not needed any more
+    Drop = 3,  // the texture, or the rig, is not needed any more
     Show = 4,  // a document: `bindings` bytes naming its pictures' textures, then scene.xml
+    Rig = 5,   // the payload is a rig's file, numbered as textures are
 };
 struct UpdateRecord {
     UpdateKind kind = UpdateKind::Pass;
@@ -85,7 +86,7 @@ private:
     LONG64 taken_ = 0;
 };
 
-// A document's pictures and masks: asset id to texture number, as Show carries them.
+// A document's pictures, masks and rigs: asset id to number, as Show carries them.
 using Bindings = std::map<std::wstring, uint32_t>;
 std::string WriteBindings(const Bindings &bindings);
 bool ReadBindings(std::string_view text, Bindings *out);
@@ -96,7 +97,7 @@ bool ReadBindings(std::string_view text, Bindings *out);
 // holds to kLiveMemory: both states', and what effects, frames and pictures on their way need.
 constexpr uint64_t kMaxLiveBytes = 1ull << 30, kLiveMemory = 3ull << 30;
 uint64_t LiveBytes(int width, int height, bool mask);
-// Whether a live scene can show a document: its files are pictures and masks (a sound is not drawn).
+// Whether a live scene can show a document: its files are pictures, masks and rigs (a sound is not drawn).
 // Frame sequences, videos, Lottie animations and shaders are not part of a draft.
 bool CheckLive(const scenegraph::Document &document, std::wstring *why);
 

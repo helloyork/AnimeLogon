@@ -261,17 +261,18 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
     if (info.sceneVideo != video) return Fail(why, L"scene video and metadata disagree");
     std::vector<std::wstring> files{L"wallpaper.ini", L"scene.xml", L"still.bmp"};
     std::map<std::wstring, std::vector<std::wstring>> subdirs;
-    // Only names derived from the asset ids: textures\, lottie\, shaders\ and sounds\ hold one level of files.
+    // Only names derived from the asset ids: textures\, lottie\, shaders\, rigs\ and sounds\ hold one level of files.
     auto names = sg::LibraryFiles(d); names.push_back(L"still.bmp");
     if (info.hasAudio) names.push_back(L"audio.wav");
     uint64_t total = 0, textures = 0;
+    std::map<std::wstring, std::vector<uint8_t>> rigFiles;
     for (const auto &name : names) {
         const size_t slash = name.find(L'/');
         const auto ext = name.substr(name.find_last_of(L'.'));
         if (slash != std::wstring::npos) {
             const std::wstring sub = name.substr(0, slash);
             if ((ext == L".tex" && sub != L"textures") || ((ext == L".hlsl" || ext == L".dxbc") && sub != L"shaders") ||
-                (ext == L".json" && sub != L"lottie") || (ext == L".wav" && sub != L"sounds") || (sub == L"sounds" && ext != L".wav") ||
+                (ext == L".json" && sub != L"lottie") || (ext == L".rig") != (sub == L"rigs") || (ext == L".wav" && sub != L"sounds") || (sub == L"sounds" && ext != L".wav") ||
                 name.find(L'/', slash + 1) != std::wstring::npos) return Fail(why, L"noncanonical scene file path");
             subdirs[sub].push_back(name.substr(slash+1));
         } else if (name != L"still.bmp" && name != L"video.mp4" && name != L"audio.wav") return Fail(why, L"noncanonical scene file path");
@@ -281,7 +282,7 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
         if (!h) return false;
         const uint64_t size = SizeOf(h.get());
         const uint64_t limit = ext == L".hlsl" ? sg::kMaxShaderBytes : ext == L".dxbc" ? sg::kMaxCompiledBytes :
-            ext == L".json" ? sg::kMaxLottieBytes : sg::IsSoundFile(name) ? sg::kMaxStoredSoundBytes :
+            ext == L".json" ? sg::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : sg::IsSoundFile(name) ? sg::kMaxStoredSoundBytes :
             ext == L".mp4" || ext == L".wav" ? package::kMaxArchiveBytes : sg::kMaxBundleBytes;
         if (!size || size > limit) return Fail(why, name + L" is empty or too large");
         if (ext != L".mp4" && ext != L".wav" && (total += size) > sg::kMaxBundleBytes) return Fail(why, L"scene files are too large");
@@ -303,12 +304,18 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
         } else if (ext == L".wav") {
             if (!ReadHead(h.get(), head, kWavHeaderBytes) || !IsCanonicalWav(head, kWavHeaderBytes, size)) return Fail(why, L"invalid scene audio");
         }
+        // Read whole and kept until all of them are there: the bones the scene names are checked below.
+        if (ext == L".rig" && (!secure::ReadHandleBytes(h.get(), &rigFiles[name], rig::kMaxBytes) || !Rewind(h.get())))
+            return Fail(why, name + L" cannot be read");
         const std::string label = ToUtf8(name) + '\0';
         hash->Update(label.data(), label.size());
         hash->Update(&size, sizeof(size));
         if (!hash->UpdateFromHandle(h.get()) || !Rewind(h.get())) return Fail(why, L"scene hashing failed");
         w->sceneFiles.emplace_back(name, std::move(h));
     }
+    std::wstring reason;
+    if (!sg::ReadRigs(d, [&](const std::wstring &file, std::vector<uint8_t> *bytes) { *bytes = std::move(rigFiles[file]); return true; }, nullptr, &reason))
+        return Fail(why, L"scene rigs: " + reason);
     std::vector<std::wstring> dirs;
     for (const auto &[name, list] : subdirs) { dirs.push_back(name); if (!HoldsExactly(dir+L"\\"+name, list, {}, why)) return false; }
     if (!HoldsExactly(dir, files, dirs, why)) return false;

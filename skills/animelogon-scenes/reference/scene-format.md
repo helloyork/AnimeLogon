@@ -22,6 +22,7 @@ such as `art/sky.png`. `scene_check --pack <folder> <out.alscene>` writes one.
 | Video | MP4, MOV, MKV or WebM, transcoded as AnimeLogon's video wallpapers are. |
 | Lottie | JSON, drawn with ThorVG. Expressions are not run. |
 | Shaders | HLSL source, compiled when imported (see Shaders below). |
+| Rigs | `.rig`, a mesh over a picture with its bones and weights (see Rigs below). Kept as they are. |
 | Sounds | WAV, MP3, M4A (AAC) or FLAC, at most 30 seconds. Imported as 48 kHz stereo WAV. |
 
 When it is imported, AnimeLogon draws the scene once in its sandboxed renderer at the moment `still`
@@ -68,6 +69,7 @@ shape, at the same moment.
   <lottie id="badge" file="badge.json"/>
   <shader id="aurora" kind="layer" file="aurora.hlsl"/>
   <shader id="ripple" kind="effect" file="ripple.hlsl"/>
+  <rig id="girl-rig" file="rigs/girl.rig"/>
   <sound id="hello" file="voice/hello.mp3"/>
 </assets>
 ```
@@ -80,6 +82,7 @@ shape, at the same moment.
 - `<video>`: at most one in a scene.
 - `<lottie>`: at most four.
 - `<shader>`: `kind="layer"` draws a layer; `kind="effect"` is an effect on a node. At most eight.
+- `<rig>`: what bends a layer. At most eight.
 - `<sound>`: a short sound for the theme's greeting (below), with an optional `label`. At most 16,
   30 seconds and 32 MB each.
 
@@ -141,7 +144,8 @@ depths give parallax. A fill or overlay that covers the stage moves too unless i
 Motions sit inside a node (or the camera) and move one of its properties: an attribute whose
 **Moves** column in [attributes.md](attributes.md) says yes, an effect's attribute as
 `<effect id>.<attribute>` (`glow.strength`), a layer shader's parameter as `param.<slot>`, an
-effect shader's as `<effect id>.<slot>`, or a Lottie layer's slot as `slot.<id>`.
+effect shader's as `<effect id>.<slot>`, or a Lottie layer's slot as `slot.<id>`. Inside a `<bone>` they
+move that bone (see Rigs).
 
 | Element | Does |
 |---|---|
@@ -195,9 +199,9 @@ How effects are drawn, which matters when you design with them:
 - **Blur, glow and rays** work at a lower resolution at the user's lower qualities (half at high and
   automatic, a quarter at medium and low) and look about the same.
 
-**Bringing a character to life** needs no skeleton: `bend` with a mask over the hair or a hem,
-`breathe` with a mask over the chest, and a frame sequence with `gap` for blinking. Split large
-swinging parts into their own layers.
+**Bringing a character to life** often needs no bones: `bend` with a mask over the hair or a hem,
+`breathe` with a mask over the chest, and a frame sequence with `gap` for blinking. Long hair in
+several strands, ribbons and sleeves look better with a rig.
 
 ### Effect shaders
 
@@ -210,6 +214,48 @@ swinging parts into their own layers.
 
 `source` names a `kind="effect"` shader. `<param slot="0".."15" value>` fills `param[slot]`, a
 number, up to four numbers, or a colour; a value is either written out or a whole `$id`.
+
+## Rigs
+
+```xml
+<layer source="girl" rig="girl-rig" x="1200" y="1080" anchor="bottom" height="1000">
+  <effect type="sheen" mask="hair"/>
+  <bone id="hair-1">
+    <sway strength="$wind" period="12" swings="3" lag="0.35" phase="0.1"/>
+    <drive property="sway.lean" by="audio.bass" from="0" to="2"/>
+  </bone>
+  <bone id="breast"><wave property="scale-y" amplitude="0.01" period="4"/></bone>
+</layer>
+```
+
+A rig is a mesh over a layer's picture, bones in it, and how much each place of the mesh follows each
+bone. `rig_preview` makes one from a picture and a few lines of text. Its bones are fixed, as the mesh
+was made for them: the scene only names those it moves, and one the rig does not have is an error.
+The rig's picture is an `<image>` or `<frames>` of the scene's own (or a choice between some), of the
+shape the rig was made for; not an `<image>` setting, whose picture has another outline.
+
+- **`<bone id>`**, one for each bone that does anything: `rotation`, `x`, `y`, `scale-x` and `scale-y`
+  are how it is held, and motions inside it move them. What hangs from a bone goes with it. `x` and `y`
+  are in widths and heights of the layer's box.
+- **`<sway>`** in a bone moves it and all that hang from it as hair does in a light wind: nothing at the
+  root, most at the tip, and the tip late. It is the same however many bones there are, and repeats
+  exactly after `period`. Motions of the bone move its numbers as `sway.<attribute>`, but for `period`,
+  `swings` and `seed`.
+- **With sound**, drive `sway.strength` or `sway.lean`, and over a small range: a beat moves them within
+  a tenth of a second, and a tip that is thrown about looks wrong. `sway.phase` and `sway.lag` say where
+  in its swing the strand is, so sound makes them shake.
+- **Only what is drawn bends.** The layer's box, its anchor and its pivot stay as they are. What swings
+  out of the box is drawn.
+- **Effects and the layer's mask come first, then the bones**, so a painted area stays on the hair as it
+  moves. `glow`, `rays` and `blur` go past the outline: from the first of them on, the effects work on
+  the bent picture, and their masks are bent with it. A layer's `mask` is applied before that, so with a
+  rig its glow may spread past the mask.
+- **Effects that push the picture outward** (`bend`, `wave`, `haze` and the like) are cut off where the
+  mesh ends, 1.5% of the picture's longer side past its outline, or as far as `rig_preview --margin`
+  said. Close to each other, two strands share what is between them.
+- `opacity` and `blend` apply to the bent layer as a whole: strands do not show through each other.
+- Strands that are drawn over one another, with no gap between them, are one sheet to the mesh. Give
+  them nearly the same sway, or put them on layers of their own.
 
 ## Layer shaders and Lottie
 
@@ -355,6 +401,8 @@ Scenes often show on laptops' integrated graphics, at the lock screen, on batter
 - **What does not move costs little.** A frame where nothing changes is not drawn again, and a node
   whose effects and properties do not change keeps its result. Motions, moving effects, particles,
   video and Lottie make frames.
+- **Rigs** cost little to draw. A layer with a rig and effects keeps a picture of its own, as large as it
+  is on the screen: 33 MB for one that fills a 4K screen, twice that with a `glow`, `rays` or `blur`.
 - **Effects** each cost about one more pass over the node's area; `rays` costs the most. Large
   particles that overlap a lot cost more than many small ones.
 - The user chooses the quality, frame rates for mains, battery and energy saver, a video memory
@@ -370,3 +418,19 @@ smaller and the video memory its pictures take, with warnings for what makes a s
 `scene_preview <folder|.alscene> <out.png> [--time seconds] [--width N --height N]
 [--frames N --fps N] [--day 0-1] [--wake 0-1] [--month 1-12] [id=value ...]` imports the scene
 and draws it with AnimeLogon's own sandboxed renderer: one picture, or a folder of frames.
+
+`rig_preview <picture> <bones.txt> <folder>` makes `layer.rig` in the folder from a picture with
+transparency and a text of bones, with pictures of the mesh, the weights and the movement to judge it by.
+The text says in what size its coordinates are measured, then one thing a line:
+
+```
+size 560 640
+bone bough - 10 46 550 40 stiff
+chain b1 bough 70 65  72 153  74 242  74 330  70 418  63 507
+sway b1-1 strength=9 period=15 swings=4
+```
+
+`bone <id> <parent or -> <head> <tail>` is one bone, `stiff` for what does not bend along its length (a
+head, an arm); `chain <id> <parent or ->` is bones `<id>-1`, `<id>-2` and on through the points. What is
+to stay still needs a bone too, one that nothing moves. `sway`, `wave` and `pose` lines only move the
+preview: the scene says it again in its own way.

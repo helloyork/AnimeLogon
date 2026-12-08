@@ -86,6 +86,22 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"layer.repeat", L"How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back."},
     {L"layer.gap", L"A frame sequence rests on its first frame this long between runs, a different time from the range "
                    L"each run. `2.5-6` with `repeat=\"bounce\"` blinks an eye."},
+    {L"layer.rig", L"What bends the layer: a mesh over its picture, with bones. `<bone>`s inside the layer move them. The picture "
+                   L"is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for."},
+    {L"bone.rotation", L"Degrees clockwise about the bone's head, from how it is at rest. What hangs from the bone turns with it."},
+    {L"bone.x", L"Moved across, in widths of the layer's box, as the bone it hangs from is turned."},
+    {L"bone.y", L"Moved down, in heights of the layer's box."},
+    {L"bone.scale-x", L"Longer or shorter along the bone, with what hangs from it."},
+    {L"bone.scale-y", L"Wider or narrower across the bone, with what hangs from it."},
+    {L"sway.strength", L"How far the tip turns to either side at most, in degrees, however many bones there are. The root hardly moves."},
+    {L"sway.period", L"Seconds until everything repeats exactly."},
+    {L"sway.swings", L"Swings to and fro in one period. With several, each is a little different: `period=\"12\" swings=\"3\"` looks "
+                     L"less mechanical than `period=\"4\"`."},
+    {L"sway.lag", L"How far the tip is behind the root, in swings: the wave that runs down the strand."},
+    {L"sway.irregularity", L"0 swings evenly; 1 hardly repeats within the period."},
+    {L"sway.lean", L"How far the tip is turned all the time, in degrees, as by a steady wind."},
+    {L"sway.phase", L"A head start, in swings. Strands side by side look best 0.05 to 0.1 apart."},
+    {L"sway.seed", L"Picks another irregularity."},
     {L"fill.color", L"The fill's colour."},
     {L"fill.colors", L"A gradient instead of one colour."},
     {L"fill.gradient", L"Which way the gradient runs: top to bottom, or left to right."},
@@ -294,7 +310,7 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
 }
 
 struct Tally {
-    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0;
+    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0;
     double particles = 0;
 };
 void Count(const sg::Node &n, Tally *t) {
@@ -315,6 +331,8 @@ void Count(const sg::Node &n, Tally *t) {
     }
     for (const auto &e : n.effects) (e.source.empty() ? t->effects : t->shaderEffects) += 1;
     t->motions += (int)n.motions.size();
+    t->bones += (int)n.bones.size();
+    for (const auto &b : n.bones) t->motions += (int)b.motions.size() + b.sways;
     for (const auto &c : n.children) Count(c, t);
 }
 
@@ -424,7 +442,7 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                 ++lotties;
                 if (bytes.size() > sg::kMaxLottieBytes) problems->push_back(line + f + L" is larger than 16 MB");
                 break;
-            case sg::AssetKind::Video: break;
+            case sg::AssetKind::Video: case sg::AssetKind::Rig: break;
             case sg::AssetKind::Sound: {
                 double seconds = 0;
                 if (bytes.size() > sg::kMaxSoundBytes) problems->push_back(line + f + L" is larger than 32 MB");
@@ -435,6 +453,11 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
             }
         }
     }
+    // The rigs, and whether they have the bones the layers name. One that is missing is said already.
+    sg::Rigs rigs;
+    const bool allThere = std::all_of(d.assets.begin(), d.assets.end(), [&](const sg::Asset &a) { return a.kind != sg::AssetKind::Rig || c.files.count(a.files.front()); });
+    if (allThere && !sg::ReadRigs(d, [&](const std::wstring &file, std::vector<uint8_t> *bytes) { *bytes = c.files.at(file); return true; }, &rigs, &why))
+        problems->push_back(why);
     for (const auto &[name, bytes] : c.files)
         if (!named.count(name) && name != L"still.bmp" && name != L"poster.bmp") warnings->push_back(name + L" is not used by scene.xml and is left out when imported");
     if (textures > sg::kMaxTextureBytes)
@@ -462,6 +485,7 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     if (t.emitters) holds += Format(L" (up to %.0f particles)", t.particles);
     count(t.effects, L"effect", L"effects");
     count(t.shaderEffects, L"effect shader", L"effect shaders");
+    count(t.bones, L"moving bone", L"moving bones");
     count(t.motions, L"motion", L"motions");
     count((int)d.settings.size(), L"setting", L"settings");
     if (!d.camera.empty()) holds += L", a moving camera";
@@ -480,6 +504,8 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
         summary->push_back(Format(largest.size() == 1 ? L"%zu picture file takes %s of video memory once compressed"
                                                       : L"%zu picture files take %s of video memory once compressed",
                                   largest.size(), Megabytes(textures).c_str()) + big);
+    for (const auto &[id, r] : rigs)
+        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()));
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
     if (!sounds.empty()) {
@@ -553,7 +579,8 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
          L"value of one of the scene's settings.\n\n";
     s += L"- **Default**: the value when the attribute is not written.\n";
     s += L"- **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is "
-         L"moved as `<effect id>.<attribute>`, so the effect needs an `id`.\n";
+         L"moved as `<effect id>.<attribute>`, so the effect needs an `id`; a sway's, by a motion in its bone, as "
+         L"`sway.<attribute>`.\n";
     s += L"- Distances in effects are fractions of the node's box height unless said otherwise.\n";
     std::wstring element;
     for (const sg::AttributeInfo &a : sg::AttributeTable()) {
@@ -613,8 +640,10 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
     s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
+    s += Format(L"| Rigs | %zu, %zu bones and %zu vertices each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones, rig::kMaxVertices,
+                sg::kMaxRigVertices);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
-    s += Format(L"| Motions on one node | %zu |\n", sg::kMaxMotionsPerNode);
+    s += Format(L"| Motions on one node, or on one bone | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
     s += Format(L"| Video memory of all pictures once compressed | %zu MB (300 MB or less is best) |\n", sg::kMaxTextureBytes >> 20);
     s += L"| A picture's longer side | 8192 pixels; larger ones are scaled down when imported |\n";

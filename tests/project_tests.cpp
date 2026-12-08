@@ -92,7 +92,12 @@ TEST(ProjectPixelsAreKeptExactly) {
     color.width = 33;
     color.height = 7;
     for (int i = 0; i < 33 * 7 * 4; ++i) color.bytes.push_back((uint8_t)(i * 7919 >> 3));
-    for (const Pixels &p : {color, Mask(512, 255), Mask(1, 3)}) {
+    Pixels rig;  // the bytes of a rig's file, which pass through here unread
+    rig.format = scenedraft::Format::Rig;
+    rig.width = 100001;
+    rig.height = 1;
+    for (int i = 0; i < rig.width; ++i) rig.bytes.push_back((uint8_t)(i * i >> 7));
+    for (const Pixels &p : {color, Mask(512, 255), Mask(1, 3), rig}) {
         const std::wstring name = project::NameOf(p);
         std::vector<uint8_t> file = project::Pack(p);
         Pixels back;

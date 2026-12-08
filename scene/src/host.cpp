@@ -362,7 +362,7 @@ bool LoadFiles(const std::wstring &dir, bool trusted, Files *files, scenegraph::
         if (name == L"video.mp4" || scenegraph::IsSoundFile(name)) continue;
         const auto ext = name.substr(name.find_last_of(L'.'));
         const size_t limit = ext == L".hlsl" ? scenegraph::kMaxShaderBytes : ext == L".dxbc" ? scenegraph::kMaxCompiledBytes :
-            ext == L".json" ? scenegraph::kMaxLottieBytes : scenegraph::kMaxBundleBytes;
+            ext == L".json" ? scenegraph::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : scenegraph::kMaxBundleBytes;
         if (!read(name, limit)) return false;
         if ((total += out.back().bytes.size()) > scenegraph::kMaxBundleBytes) return Fail(why, L"scene files exceed the size limit");
     }

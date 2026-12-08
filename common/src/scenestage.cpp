@@ -133,7 +133,31 @@ std::vector<Place> Places(const Frame &frame, const OwnSize &own, const Stage &s
     return out;
 }
 
-std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const Stage &stage, Point at, const Coverage &coverage) {
+std::vector<Point> PlacesAt(const rig::Mesh &mesh, const std::vector<rig::Place> &posed, Point at) {
+    std::vector<Point> out;
+    if (posed.size() != mesh.vertices.size()) return out;
+    for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+        const uint16_t *v = &mesh.triangles[t];
+        double side[3], sum = 0;
+        for (int i = 0; i < 3; ++i) {
+            const rig::Place a = posed[v[(i + 1) % 3]], b = posed[v[(i + 2) % 3]];
+            sum += side[i] = ((double)b.x - a.x) * (at.y - a.y) - ((double)b.y - a.y) * (at.x - a.x);
+        }
+        // Either way round: a triangle can be turned over.
+        if (sum == 0 || !((side[0] >= 0 && side[1] >= 0 && side[2] >= 0) || (side[0] <= 0 && side[1] <= 0 && side[2] <= 0))) continue;
+        Point p;
+        for (int i = 0; i < 3; ++i) {
+            const rig::Place rest = rig::RestPlace(mesh, mesh.vertices[v[i]]);
+            p.x += rest.x * side[i] / sum;
+            p.y += rest.y * side[i] / sum;
+        }
+        out.push_back(p);
+    }
+    return out;
+}
+
+std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const Stage &stage, Point at, const Coverage &coverage,
+                                const Unbend &unbend) {
     const std::vector<Place> places = Places(frame, own, stage);
     const bool onStage = at.x >= stage.left && at.x < stage.right && at.y >= stage.top && at.y < stage.bottom;
     // What each node leaves to be seen there of itself and of what is in it.
@@ -149,6 +173,16 @@ std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const St
         const double u = in.x / p.box.w, v = in.y / p.box.h;
         const bool inside = u >= 0 && v >= 0 && u < 1 && v < 1;
         double seen = above * p.placed->opacity;
+        if (unbend && !p.placed->rig.empty()) {
+            // What each strand there leaves to be seen of what is below it.
+            double through = 1;
+            for (const Point &r : unbend(*p.placed, {u, v})) {
+                const double mask = p.placed->mask.empty() ? 1 : coverage(p.placed->mask, r.x, r.y);
+                through *= 1 - std::clamp(mask * coverage(p.placed->source, r.x, r.y), 0.0, 1.0);
+            }
+            if (seen * (1 - through) > kTrace) found.push_back(p.placed->node);
+            continue;
+        }
         if (!p.placed->mask.empty()) seen *= inside ? coverage(p.placed->mask, u, v) : 0;
         share[i] = seen;
         const NodeKind kind = p.placed->node->kind;

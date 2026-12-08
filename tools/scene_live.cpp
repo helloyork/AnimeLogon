@@ -33,7 +33,8 @@ const wchar_t kUsage[] =
     L"  time <seconds>           the moment shown while it does not\n"
     L"  wait <ms>\n"
     L"  run <n> at <rate>: <change>; <change>...   n times, `rate` a second, each of\n"
-    L"      set <id> <attribute> <from> [to]   on the node or effect of that id, evenly to `to`\n"
+    L"      set <id> <attribute> <from> [to]   on the node, effect or bone of that id, evenly to `to`; a bone's\n"
+    L"                            sway as sway.<attribute>\n"
     L"      mark                  the two marks of a generated draft take the colour of this turn's number\n"
     L"      paint <mask> <size>   a round dab on the mask, along a path, sent as a patch alone\n"
     L"      settle <mask>         the mask as painted so far becomes part of the draft's state\n"
@@ -222,6 +223,13 @@ private:
         for (const auto &a : d.assets)
             if (a.kind == scenegraph::AssetKind::Image || a.kind == scenegraph::AssetKind::Mask)
                 state_.pixels[a.id] = Keep(Decode(folder / a.files[0], a.kind == scenegraph::AssetKind::Mask ? sd::Format::Mask : sd::Format::Color));
+            else if (a.kind == scenegraph::AssetKind::Rig) {
+                auto p = std::make_shared<sd::Pixels>();
+                p->format = sd::Format::Rig;
+                p->bytes = ReadAll(folder / a.files[0]);
+                p->width = (int)p->bytes.size(); p->height = 1;
+                state_.pixels[a.id] = Keep(std::move(p));
+            }
     }
     // No pixel of the background or the figure is near black, so that a black part of a frame is one
     // that was not drawn.
@@ -324,8 +332,15 @@ private:
     static void Set(xml::Element *root, const std::wstring &id, const std::wstring &attribute, const std::wstring &value) {
         xml::Element *e = Find(root, id);
         if (!e) Refuse(L"the document has no " + id);
-        for (auto &[k, v] : e->attributes) if (k == attribute) { v = value; return; }
-        e->attributes.push_back({attribute, value});
+        std::wstring name = attribute;
+        if (name.rfind(L"sway.", 0) == 0) {
+            name.erase(0, 5);
+            const auto sway = std::find_if(e->children.begin(), e->children.end(), [](const xml::Element &c) { return c.name == L"sway"; });
+            if (sway == e->children.end()) Refuse(id + L" has no sway");
+            e = &*sway;
+        }
+        for (auto &[k, v] : e->attributes) if (k == name) { v = value; return; }
+        e->attributes.push_back({name, value});
     }
     bool RunChanges(std::wistringstream &in) {
         int count = 0; double rate = 0; std::wstring at, rest;
@@ -362,7 +377,12 @@ private:
         xml::Element root;
         bool read = false, update = false;
         const auto document = [&]() -> xml::Element * {
-            if (!read && !xml::Parse(state_.document, &root, &why)) Refuse(why);
+            // As deep as a scene may be: a key of a bone of a layer in groups.
+            xml::Limits limits;
+            limits.bytes = scenegraph::kMaxTextBytes;
+            limits.depth = 10;
+            limits.elements = 4096;
+            if (!read && !xml::Parse(state_.document, &root, &why, limits)) Refuse(why);
             read = update = true;
             return &root;
         };

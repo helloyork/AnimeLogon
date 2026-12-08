@@ -11,9 +11,11 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+#include "animelogon/rig.h"
 #include "animelogon/skin.h"
 #include "animelogon/xml.h"
 
@@ -25,6 +27,7 @@ constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxF
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
 constexpr size_t kMaxMotionsPerNode = 16, kMaxKeys = 64, kMaxTextBytes = 256 * 1024;
 constexpr size_t kMaxSounds = 16;
+constexpr size_t kMaxRigs = 8, kMaxRigVertices = 32768;  // the vertices of all of them together
 // A sound is short: a greeting, a chime.
 constexpr double kMaxSoundSeconds = 30;
 
@@ -32,7 +35,7 @@ constexpr double kMaxSoundSeconds = 30;
 // scene has once it is in the library (derived from the asset ids).
 enum class Mode { Package, Stored };
 
-enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader, Sound };
+enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader, Sound, Rig };
 struct Asset {
     std::wstring id;
     AssetKind kind = AssetKind::Image;
@@ -77,6 +80,17 @@ struct Effect {
     int line = 0;
 };
 
+// What moves one bone of a layer's rig. Where the bones are, and what hangs from what, is the rig's alone,
+// since the weights were made for them: a document only names them (CheckRigs).
+struct Bone {
+    std::wstring id;
+    Attributes pose;              // rotation, x, y, scale-x, scale-y: how it is held besides its motions
+    bool sways = false;           // it has a <sway>, which moves all that hangs from it too
+    Attributes sway;              // its numbers as written
+    std::vector<Motion> motions;  // of the pose's properties, and of the sway's as "sway.strength"
+    int line = 0;
+};
+
 struct Node {
     NodeKind kind = NodeKind::Layer;
     std::wstring id;
@@ -84,6 +98,7 @@ struct Node {
     std::vector<Effect> effects;
     std::vector<Motion> motions;
     std::vector<Node> children;  // groups only
+    std::vector<Bone> bones;     // layers with a rig only
     Attributes params;           // a shader layer's <param slot value>, a Lottie layer's <slot id value>
     int line = 0;
     const std::wstring *Find(std::wstring_view name) const;
@@ -168,6 +183,13 @@ struct PlacedEffect {
     std::map<std::wstring, std::array<float, 4>> values; // every parameter, defaults filled in
 };
 
+struct PlacedBone {
+    const Bone *bone = nullptr;
+    rig::BonePose pose;   // without the sway
+    bool sways = false;
+    rig::Sway sway;
+};
+
 // A node as it is at one moment. Positions are in stage points (space=stage) or percent of the
 // screen height (space=screen); mapping onto a display is the renderer's job.
 struct Placed {
@@ -186,6 +208,8 @@ struct Placed {
     std::map<std::wstring, std::wstring> text;            // every attribute as written, settings substituted
     std::map<std::wstring, std::array<float, 4>> values;  // numeric and color attributes after motions
     std::vector<PlacedEffect> effects;
+    std::wstring rig;               // the asset id of what bends a layer, empty for none
+    std::vector<PlacedBone> bones;  // those the document names
     std::vector<Placed> children;
 };
 
@@ -199,6 +223,19 @@ Frame EvaluateAll(const Document &document, const Values &values, const Inputs &
 // Every node as it is without its motions, the camera too: as it is written, except that a property set by
 // keys has the first one's value, and one driven by data the value it starts `from`.
 Frame AtRest(const Document &document, const Values &values = {});
+
+// --- Rigs ------------------------------------------------------------------------------------
+// The document's rigs by asset id, as rig::Read gave them.
+using Rigs = std::map<std::wstring, std::shared_ptr<const rig::Rig>>;
+// Whether the document's rigs are all there, no larger together than a scene may have, and have every
+// bone its layers name. `why` names the line of a bone that is missing.
+bool CheckRigs(const Document &document, const Rigs &rigs, std::wstring *why);
+// Reads every rig of the document and checks them so: whoever takes a scene's files, with or without
+// rights, reads its rigs by this alone. `bytes` gives a file by its name in the document, or false.
+bool ReadRigs(const Document &document, const std::function<bool(const std::wstring &file, std::vector<uint8_t> *bytes)> &bytes, Rigs *out,
+              std::wstring *why);
+// How the bones of a placed layer's rig are held at `time`: one a bone, in the rig's order.
+std::vector<rig::BonePose> PoseOf(const Placed &layer, const rig::Rig &rig, double time);
 
 // --- Layout ----------------------------------------------------------------------------------
 // How big a node's box is, in its parent's units: the rules the renderer draws by.
@@ -257,7 +294,7 @@ std::vector<std::wstring> EffectTypes();
 // What the reader takes, from the same tables it checks against, for the format's reference and for the
 // settings app's controls.
 struct AttributeInfo {
-    std::wstring element;  // "node" (every node), "layer", "fill", "particles", or "effect <type>"
+    std::wstring element;  // "node" (every node), "layer", "fill", "particles", "bone", "sway", or "effect <type>"
     std::wstring name;
     std::wstring values;   // the values taken, in words
     std::wstring fallback; // the value when the attribute is not written, empty for none
@@ -314,7 +351,7 @@ std::wstring ChosenName(const std::wstring &settingId);
 std::wstring CompiledName(const Asset &asset);
 // Every file a stored scene keeps in the library besides scene.xml and still.bmp, in a stable
 // order: textures (a video's first frame is one), Lottie files, shader sources with their compiled
-// forms, video.mp4 and sounds. scene.exe is handed none of the sounds.
+// forms, rigs, video.mp4 and sounds. scene.exe is handed none of the sounds.
 std::vector<std::wstring> LibraryFiles(const Document &stored);
 // Where a sound is kept in the library: sounds/<id>.wav. Only the signed-in person's own session plays
 // it; the renderer never reads it.
