@@ -57,7 +57,7 @@ std::vector<uint8_t> Write(const Rig &rig) {
                              (uint32_t)rig.bones.size(),
                              (uint32_t)rig.mesh.vertices.size(),
                              (uint32_t)(rig.mesh.triangles.size() / 3),
-                             0};
+                             (uint32_t)rig.how};
     for (uint32_t h : header) Put32(out, h);
     for (const BoundBone &b : rig.bones) {
         if (b.id.size() > kMaxId) return {};
@@ -89,7 +89,7 @@ bool Read(const uint8_t *bytes, size_t size, Rig *out, std::wstring *why) {
     if (width < 1 || height < 1 || std::max(width, height) != (uint32_t)kUnits) return Fail(why, L"bad rig size");
     if (bones < 1 || bones > kMaxBones || vertices < 3 || vertices > kMaxVertices || triangles < 1 || triangles > kMaxTriangles)
         return Fail(why, L"bad rig counts");
-    if (U32(bytes + 28) != 0) return Fail(why, L"unknown rig flags");
+    if (U32(bytes + 28) >= (uint32_t)kHows) return Fail(why, L"unknown rig weights");
     // The counts are within their limits, so this cannot overflow.
     if (size != kHeaderBytes + bones * kBoneBytes + vertices * kVertexBytes + triangles * kTriangleBytes)
         return Fail(why, L"rig length does not match");
@@ -97,6 +97,7 @@ bool Read(const uint8_t *bytes, size_t size, Rig *out, std::wstring *why) {
     Rig rig;
     rig.mesh.width = (int)width;
     rig.mesh.height = (int)height;
+    rig.how = (int)U32(bytes + 28);
     const uint8_t *p = bytes + kHeaderBytes;
     rig.bones.resize(bones);
     for (uint32_t i = 0; i < bones; ++i, p += kBoneBytes) {

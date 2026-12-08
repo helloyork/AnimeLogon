@@ -58,7 +58,6 @@ void Rigged(const std::vector<sg::Node> &nodes, std::vector<const sg::Node *> *o
 struct Needs {
     std::wstring picture, mask, rig;
     double margin = 0;
-    std::wstring key() const { return picture + L"|" + mask + L"|" + std::to_wstring(margin); }
 };
 bool NeedsOf(const sg::Document &d, const sg::Node &layer, const std::map<std::wstring, std::wstring> &pixels, Needs *out) {
     const auto name = [&](const wchar_t *attribute) {
@@ -79,6 +78,7 @@ bool NeedsOf(const sg::Document &d, const sg::Node &layer, const std::map<std::w
 struct Host::RigJob {
     std::wstring layer;
     Needs needs;
+    RigFor was;  // what the rig there is was made for
     std::vector<json::Value> edits;
     rigedit::From from;
     rigedit::Made made;
@@ -98,6 +98,11 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
         if (const scenedraft::PixelsRef file = j->needs.rig.empty() ? nullptr : folder->Get(j->needs.rig)) {
             auto r = std::make_shared<rig::Rig>();
             if (rig::Read(file->bytes.data(), file->bytes.size(), r.get(), nullptr)) j->from.rig = std::move(r);
+        }
+        // What was painted is told from the weights the rig had by itself, which follow from the picture it had.
+        if (j->from.rig && !j->was.picture.empty() && (j->was.picture != j->needs.picture || j->was.mask != j->needs.mask)) {
+            j->from.rigPicture = folder->Get(j->was.picture);
+            if (!j->was.mask.empty()) j->from.rigMask = folder->Get(j->was.mask);
         }
         const double read = Now();
         if (!j->warm) {
@@ -124,6 +129,7 @@ void Host::ProjectRig(const json::Value &m, int seq) {
     job->gesture = (int)m[L"gesture"].Num();
     job->seq = seq;
     if (job->edits.empty()) return refuse("project.refused.value");
+    if (const auto was = rigFor_.find(job->needs.rig); was != rigFor_.end()) job->was = was->second;
     StartRig(std::move(job));
 }
 
@@ -138,12 +144,13 @@ void Host::FinishRig() {
     std::wstring why = job->made.why, file;
     projects_.Gesture(job->gesture);
     const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why);
-    if (ok && !file.empty()) rigFor_[file] = job->needs.key();
+    const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin};
+    if (ok && !file.empty()) rigFor_[file] = madeFor;
     if (job->again) {
         // Without one the layer keeps the mesh it has, which is asked for no second time.
         if (!ok) {
             ALOG(L"project: the rig of %s stays as it was: %s", job->layer.c_str(), why.c_str());
-            rigFor_[job->needs.rig] = job->needs.key();
+            rigFor_[job->needs.rig] = madeFor;
         } else if (!projects_.Save()) {
             Problem(i18n::Tr("project.refused.disk"));
         }
@@ -166,7 +173,9 @@ void Host::CheckRigs() {
         auto job = std::make_shared<RigJob>();
         if (!NeedsOf(d, *n, scene.pixels, &job->needs) || job->needs.rig.empty()) continue;
         // One not seen before was saved with what it was made for.
-        if (rigFor_.try_emplace(job->needs.rig, job->needs.key()).first->second == job->needs.key()) continue;
+        const RigFor now{job->needs.picture, job->needs.mask, job->needs.margin};
+        job->was = rigFor_.try_emplace(job->needs.rig, now).first->second;
+        if (job->was == now) continue;
         job->layer = n->id;
         job->again = true;
         return StartRig(std::move(job));

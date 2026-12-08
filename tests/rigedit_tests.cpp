@@ -153,6 +153,78 @@ TEST(RigEditALineBecomesAChainAndTheRestStays) {
     CHECK(!t(LR"({"do":"joint","chain":"bone-9","at":0,"to":[0.2,0.2]})") && !t(LR"({"do":"nothing","chain":"bone-1"})"));
 }
 
+// Hair that lies on a coat and a face, all in one piece: what has the hair's colours goes with the line along it, and
+// the rest is held, however near. As soon as the person has bones of their own for it, those decide.
+TEST(RigEditHoldsWhatIsNotTheStrand) {
+    const auto dressed = [](int coat) {
+        auto p = std::make_shared<sd::Pixels>(*Figure());
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) {
+                uint8_t *to = &p->bytes[((size_t)y * kWidth + x) * 4];
+                const bool hair = x >= 130 && x < 160 && y >= 40 && y < 300, in = x >= 60 && x < 240 && y >= 20 && y < 390;
+                to[0] = hair ? 60 : 200, to[1] = hair ? 70 : 190, to[2] = hair ? 90 : (uint8_t)coat, to[3] = in ? 255 : 0;
+            }
+        return p;
+    };
+    Try t;
+    t.from.picture = dressed(210);
+    const auto painted = [&] { return !edit::PaintedOf(*t.from.rig, t.from.picture.get(), nullptr).more.empty(); };
+    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 1 && WholeWeights(*t.from.rig));
+    CHECK(Share(*t.from.rig, L"bone-1", 145, 280) > 0.95 && Share(*t.from.rig, L"bone-1", 145, 200) > 0.9);
+    for (const double y : {60., 100., 150.})
+        for (const double x : {65., 70., 220., 235.}) CHECK(Share(*t.from.rig, edit::kRest, x, y) > 0.999);
+    // Beside the tip, which goes far, it takes some way until all rests: what changes there at once would be creased.
+    double last = Share(*t.from.rig, L"bone-1", 145, 280);
+    for (double x = 155; x < 240; x += 10) {
+        const double now = Share(*t.from.rig, L"bone-1", x, 280);
+        CHECK(now < last + 0.01 && now > last - 0.25);
+        last = now;
+    }
+    CHECK(last < 0.05);
+    CHECK(!painted());
+    // A part on its own does as what is nearest to it: an end of the hair goes, a piece of the coat rests.
+    {
+        auto p = std::make_shared<sd::Pixels>(*dressed(210));
+        const auto piece = [&](int left, int top) {
+            for (int y = top; y < top + 20; ++y)
+                for (int x = left; x < left + 14; ++x) p->bytes[((size_t)y * kWidth + x) * 4 + 3] = 255;
+        };
+        for (int y = 300; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) p->bytes[((size_t)y * kWidth + x) * 4 + 3] = 0;
+        piece(138, 320), piece(270, 80);
+        Try loose;
+        loose.from.picture = p;
+        CHECK(loose(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}"));
+        CHECK(Share(*loose.from.rig, L"bone-1", 145, 330) > 0.9 && Share(*loose.from.rig, edit::kRest, 277, 90) > 0.999);
+    }
+
+    // What is painted stays through an edit to a joint, and nothing else counts as painted.
+    CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":[[0.75,0.5],[0.75,0.52]],"radius":0.05,"strength":1})") && painted());
+    const double there = Share(*t.from.rig, L"bone-1", 225, 204);
+    CHECK(there > 0.9 && t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.49,0.45]})") && std::abs(Share(*t.from.rig, L"bone-1", 225, 204) - there) < 0.1);
+    CHECK(Share(*t.from.rig, edit::kRest, 70, 204) > 0.999 && Share(*t.from.rig, edit::kRest, 235, 100) > 0.999);
+    // With another picture too, when the one it was made for is known.
+    t.from.rigPicture = t.from.picture;
+    t.from.picture = dressed(120);
+    CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.48,0.45]})") && std::abs(Share(*t.from.rig, L"bone-1", 225, 204) - there) < 0.1);
+    CHECK(Share(*t.from.rig, edit::kRest, 70, 204) > 0.999);
+    t.from.rigPicture = nullptr;
+    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 1);
+
+    // A bone of their own that only bends at its joints, or the rest changed by hand: the bones alone.
+    const auto alone = [&] {
+        std::vector<rig::Bone> bones;
+        const double w = t.from.rig->mesh.width, h = t.from.rig->mesh.height;
+        for (const rig::BoundBone &b : t.from.rig->bones) bones.push_back({b.id, b.parent, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
+        rig::Rig plain;
+        return t.from.rig->how == 0 && rig::Bind(t.from.rig->mesh, bones, &plain, nullptr) && SameWeights(plain, *t.from.rig) && !painted();
+    };
+    Try other = t;
+    CHECK(t(LR"({"do":"draw","stiff":true,"points":)" + Line(200, 350, 200, 200) + L"}") && alone());
+    t = other;
+    CHECK(t(LR"({"do":"joint","chain":"rest","at":0,"to":[0.5,0.9]})") && !t.Chain(edit::kTorso).joints.empty() && alone());
+}
+
 TEST(RigEditChangesOfAChain) {
     Try t;
     CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
@@ -202,7 +274,7 @@ TEST(RigPaintIsFoundAgainAndCarriedOver) {
     Try t;
     CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
     // Nobody has painted: nothing is found, in a rig that was written and read too.
-    CHECK(edit::PaintedOf(*t.from.rig).more.empty());
+    CHECK(edit::PaintedOf(*t.from.rig, Figure().get(), nullptr).more.empty());
     const rig::Rig plain = *t.from.rig;
     const std::wstring stroke = LR"("points":[[0.5,0.2],[0.5,0.22],[0.5,0.24],[0.5,0.26]],"radius":0.1,"strength":0.6)";
     const auto weigh = [&](const wchar_t *kind, const wchar_t *chain, const std::wstring &more = L"") {
@@ -225,7 +297,7 @@ TEST(RigPaintIsFoundAgainAndCarriedOver) {
     // Lowered, the chain it hangs from has it; smoothed, a step is less of one.
     CHECK(weigh(L"lower", L"bone-1") && weigh(L"lower", L"bone-1") && there() < 0.2 && Share(*t.from.rig, edit::kRest, 150, 92) > 0.7);
     // With the chain goes what was painted for it, and by itself is as it would have been.
-    CHECK(weigh(L"raise", L"bone-1") && t(LR"({"do":"unpaint"})") && edit::PaintedOf(*t.from.rig).more.empty() && there() < 0.05);
+    CHECK(weigh(L"raise", L"bone-1") && t(LR"({"do":"unpaint"})") && edit::PaintedOf(*t.from.rig, Figure().get(), nullptr).more.empty() && there() < 0.05);
     CHECK(weigh(L"raise", L"bone-1") && t(LR"({"do":"remove","chains":["bone-1"]})") && WholeWeights(*t.from.rig));
     // What is no stroke changes nothing.
     const rig::Rig last = *t.from.rig;

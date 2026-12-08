@@ -1,6 +1,7 @@
 #include "rigedit.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cwchar>
 #include <functional>
@@ -118,6 +119,18 @@ double Away(const Line &line, Point p) {
     return least;
 }
 
+// How much of the line lies before the place on it nearest to `p`: 0 to 1.
+double PartOf(const Line &line, Point p) {
+    double least = 1e300, gone = 0, part = 0;
+    for (size_t i = 1; i < line.size(); ++i) {
+        double along = 0;
+        const double off = Off(Nearest(line[i - 1], line[i], p, &along), p), step = Off(line[i - 1], line[i]);
+        if (off < least) least = off, part = gone + along * step;
+        gone += step;
+    }
+    return gone > 0 ? part / gone : 0;
+}
+
 // The corners of a line: what is left when everything nearer than `give` to the line between them goes.
 Line Corners(const Line &line, double give) {
     Line out{line.front()};
@@ -197,31 +210,47 @@ struct Cells {
     int w = 0, h = 0;
     double size = 1;  // of a cell, in units
     std::vector<uint8_t> in;
+    std::vector<std::array<float, 3>> color;  // in Oklab, where equal distances look about as different
     std::vector<double> room;
     size_t At(int x, int y) const { return (size_t)y * w + x; }
     Point Middle(size_t i) const { return {((double)(i % w) + 0.5) * size, ((double)(i / w) + 0.5) * size}; }
 };
 
-Cells CellsOf(const Skeleton &s, const From &from) {
-    constexpr int kAcross = 112, kSamples = 4;
+std::array<float, 3> Oklab(double r, double g, double b) {
+    const auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    r = linear(r), g = linear(g), b = linear(b);
+    const double l = std::cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459085 * b), m = std::cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b),
+                 s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return {(float)(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), (float)(1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s),
+            (float)(0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)};
+}
+
+Cells CellsOf(double width, double height, const sd::Pixels &picture, const sd::Pixels *mask) {
+    constexpr int kAcross = 160, kSamples = 4;
     Cells c;
     c.size = kSide / kAcross;
-    c.w = std::max(1, (int)std::ceil(s.width / c.size - 0.01));
-    c.h = std::max(1, (int)std::ceil(s.height / c.size - 0.01));
+    c.w = std::max(1, (int)std::ceil(width / c.size - 0.01));
+    c.h = std::max(1, (int)std::ceil(height / c.size - 0.01));
     c.in.resize((size_t)c.w * c.h);
-    const auto value = [](const sd::Pixels &p, double u, double v) {
-        const int bytes = sd::BytesPerPixel(p.format), x = std::clamp((int)(u * p.width), 0, p.width - 1), y = std::clamp((int)(v * p.height), 0, p.height - 1);
-        return (unsigned)p.bytes[((size_t)y * p.width + x) * bytes + bytes - 1];
+    c.color.resize(c.in.size());
+    const auto pixel = [](const sd::Pixels &p, double u, double v) {
+        const int x = std::clamp((int)(u * p.width), 0, p.width - 1), y = std::clamp((int)(v * p.height), 0, p.height - 1);
+        return &p.bytes[((size_t)y * p.width + x) * sd::BytesPerPixel(p.format)];
     };
+    const bool colors = picture.format == sd::Format::Color;
     for (int y = 0; y < c.h; ++y)
         for (int x = 0; x < c.w; ++x) {
-            unsigned sum = 0;
+            unsigned sum = 0, seen = 0, blue = 0, green = 0, red = 0;
             for (int j = 0; j < kSamples; ++j)
                 for (int i = 0; i < kSamples; ++i) {
-                    const double u = (x + (i + 0.5) / kSamples) * c.size / s.width, v = (y + (j + 0.5) / kSamples) * c.size / s.height;
-                    sum += value(*from.picture, u, v) * (from.mask ? value(*from.mask, u, v) : 255) / 255;
+                    const double u = (x + (i + 0.5) / kSamples) * c.size / width, v = (y + (j + 0.5) / kSamples) * c.size / height;
+                    const uint8_t *p = pixel(picture, u, v);
+                    const unsigned alpha = p[colors ? 3 : 0];
+                    sum += alpha * (mask ? *pixel(*mask, u, v) : 255) / 255;
+                    if (colors) seen += alpha, blue += p[0] * alpha, green += p[1] * alpha, red += p[2] * alpha;
                 }
             c.in[c.At(x, y)] = sum > 64 * kSamples * kSamples;
+            if (c.in[c.At(x, y)] && seen) c.color[c.At(x, y)] = Oklab(red / 255.0 / seen, green / 255.0 / seen, blue / 255.0 / seen);
         }
     return c;
 }
@@ -253,71 +282,341 @@ void Spread(double *f, int n, int step) {
     }
 }
 
-// How far each cell is from the cells with a 0 in `away`, over cells of the layer only, in units.
-void WaysTo(const Cells &c, std::vector<double> *away) {
-    using Next = std::pair<double, int>;
-    std::priority_queue<Next, std::vector<Next>, std::greater<Next>> next;
-    for (size_t i = 0; i < away->size(); ++i)
-        if (!(*away)[i]) next.emplace(0.0, (int)i);
+using Next = std::pair<double, int>;
+using Queue = std::priority_queue<Next, std::vector<Next>, std::greater<Next>>;
+
+constexpr std::pair<int, int> kBeside[]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+// Which cells are part of the strand along `line`: what looks like it and hangs together with it, a mass of hair with the
+// line drawn in it. Those beyond the outline are as the nearest inside.
+std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
+    const size_t cells = c.in.size();
+    std::vector<uint8_t> out(cells, 0);
+    // The cells it runs through, and how far along it each is.
+    const double whole = LengthOf(line);
+    std::vector<std::pair<int, double>> on;
+    const Line even = Divided(line, std::max(1, (int)(2 * whole / c.size)));
+    for (size_t i = 0; i < even.size(); ++i) {
+        const int x = (int)std::floor(even[i].x / c.size), y = (int)std::floor(even[i].y / c.size);
+        if (x < 0 || y < 0 || x >= c.w || y >= c.h) continue;
+        if (on.empty() || on.back().first != (int)c.At(x, y)) on.emplace_back((int)c.At(x, y), (double)i / (double)(even.size() - 1));
+    }
+    // Its colours: not those where it begins, which is often on what it hangs from. A colour is like them by the few of
+    // them it is nearest to, and as near as that is for themselves.
+    std::vector<std::array<float, 3>> colors;
+    for (const auto &[cell, at] : on)
+        if (at >= 0.2 && c.in[cell]) colors.push_back(c.color[cell]);
+    if (colors.empty()) return out;
+    constexpr size_t kColors = 48;
+    if (colors.size() > kColors) {
+        for (size_t i = 0; i < kColors; ++i) colors[i] = colors[i * colors.size() / kColors];
+        colors.resize(kColors);
+    }
+    const size_t some = std::max<size_t>(1, colors.size() / 6);
+    std::vector<float> off(colors.size());
+    const auto unlike = [&](const std::array<float, 3> &color, size_t of) {
+        for (size_t i = 0; i < colors.size(); ++i) {
+            const float l = color[0] - colors[i][0], a = color[1] - colors[i][1], b = color[2] - colors[i][2];
+            off[i] = l * l + a * a + b * b;
+        }
+        std::nth_element(off.begin(), off.begin() + (of - 1), off.end());
+        double sum = 0;
+        for (size_t i = 0; i < of; ++i) sum += std::sqrt(off[i]);
+        return sum / (double)of;
+    };
+    std::vector<double> own;
+    for (const auto &color : colors) own.push_back(unlike(color, std::min(colors.size(), some + 1)));
+    std::nth_element(own.begin(), own.begin() + own.size() / 2, own.end());
+    const double alike = std::clamp(2.5 * own[own.size() / 2], 0.01, 0.1);
+
+    const auto close = [&](const std::array<float, 3> &color) {  // to any of them: most are not, and that is quickly said
+        float least = 1e9f;
+        for (const auto &o : colors) {
+            const float l = color[0] - o[0], a = color[1] - o[1], b = color[2] - o[2];
+            least = std::min(least, l * l + a * a + b * b);
+        }
+        return least <= alike * alike;
+    };
+
+    // Specks of another colour in it, a highlight or an ornament, are part of it.
+    std::vector<uint8_t> other(cells, 0), seen(cells, 0);
+    for (size_t i = 0; i < cells; ++i) other[i] = c.in[i] && (!close(c.color[i]) || unlike(c.color[i], some) > alike);
+    std::vector<int> speck;
+    for (size_t i = 0; i < cells; ++i) {
+        if (!other[i] || seen[i]) continue;
+        speck.assign(1, (int)i);
+        seen[i] = 1;
+        for (size_t n = 0; n < speck.size(); ++n)
+            for (const auto &[dx, dy] : kBeside) {
+                const int x = speck[n] % c.w + dx, y = speck[n] / c.w + dy;
+                if (x < 0 || y < 0 || x >= c.w || y >= c.h || !other[c.At(x, y)] || seen[c.At(x, y)]) continue;
+                seen[c.At(x, y)] = 1, speck.push_back((int)c.At(x, y));
+            }
+        if (speck.size() * c.size * c.size < 0.0015 * kSide * kSide)
+            for (const int p : speck) other[p] = 0;
+    }
+    // In one piece with the line, no farther than a strand so long can be thought to reach, and over what is not like it or
+    // not there only a little way.
+    const double reach = 1.2 * whole;
+    std::vector<double> through(cells, reach);
+    Queue next;
+    for (const auto &[cell, at] : on)
+        if (through[cell]) through[cell] = 0, next.emplace(0.0, cell);
     while (!next.empty()) {
-        const auto [gone, i] = next.top();
+        const auto [now, i] = next.top();
         next.pop();
-        if (gone > (*away)[i]) continue;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const int x = i % c.w + dx, y = i / c.w + dy;
-                if (x < 0 || y < 0 || x >= c.w || y >= c.h || !c.in[c.At(x, y)]) continue;
-                const double to = gone + std::hypot(dx, dy) * c.size;
-                if (to < (*away)[c.At(x, y)] - 1e-6) next.emplace((*away)[c.At(x, y)] = to, (int)c.At(x, y));
+        if (now > through[i]) continue;
+        const int x0 = i % c.w, y0 = i / c.w;
+        for (int y = std::max(0, y0 - 1); y <= std::min(c.h - 1, y0 + 1); ++y)
+            for (int x = std::max(0, x0 - 1); x <= std::min(c.w - 1, x0 + 1); ++x) {
+                const int to = (int)c.At(x, y);
+                const double then = now + (other[to] ? 9 : c.in[to] ? 1 : 4) * c.size * (x != x0 && y != y0 ? 1.41421356 : 1);
+                if (to != i && then < through[to] - 1e-9) through[to] = then, next.emplace(then, to);
             }
     }
+    std::vector<uint8_t> part(cells, 0);
+    for (size_t i = 0; i < cells; ++i) part[i] = !other[i] && through[i] < reach;
+    // Without what is only a cell or two wide: the way from the hair over a cheek of its colour to the nose.
+    std::vector<uint8_t> wide(cells, 0);
+    for (int y = 0; y < c.h; ++y)
+        for (int x = 0; x < c.w; ++x) {
+            bool all = true;
+            for (int v = std::max(0, y - 1); all && v <= std::min(c.h - 1, y + 1); ++v)
+                for (int u = std::max(0, x - 1); u <= std::min(c.w - 1, x + 1); ++u) all = all && part[c.At(u, v)];
+            if (!all) continue;
+            for (int v = std::max(0, y - 1); v <= std::min(c.h - 1, y + 1); ++v)
+                for (int u = std::max(0, x - 1); u <= std::min(c.w - 1, x + 1); ++u) wide[c.At(u, v)] = 1;
+        }
+    std::vector<int> joined;
+    seen.assign(cells, 0);
+    for (const auto &[cell, at] : on) seen[cell] = 1, joined.push_back(cell);
+    for (size_t i = 0; i < joined.size(); ++i) {
+        out[joined[i]] = 1;
+        for (const auto &[dx, dy] : kBeside) {
+            const int x = joined[i] % c.w + dx, y = joined[i] / c.w + dy;
+            if (x < 0 || y < 0 || x >= c.w || y >= c.h) continue;
+            const size_t to = c.At(x, y);
+            if (!seen[to] && wide[to] && part[to]) seen[to] = 1, joined.push_back((int)to);
+        }
+    }
+    std::vector<int> nearest;
+    std::vector<uint8_t> known = c.in;
+    for (size_t i = 0; i < cells; ++i)
+        if (known[i]) nearest.push_back((int)i);
+    for (size_t n = 0; n < nearest.size(); ++n)
+        for (const auto &[dx, dy] : kBeside) {
+            const int x = nearest[n] % c.w + dx, y = nearest[n] / c.w + dy;
+            if (x < 0 || y < 0 || x >= c.w || y >= c.h || known[c.At(x, y)]) continue;
+            known[c.At(x, y)] = 1, out[c.At(x, y)] = out[nearest[n]];
+            nearest.push_back((int)c.At(x, y));
+        }
+    return out;
 }
 
-// Takes out of the cells what moves with a chain. A place behind a chain's root, seen from how the chain
-// begins, is what the chain hangs from; so is one far off to its side, and one beyond a gap: a body beside a long
-// lock of hair. Everything else goes with the chain.
-void TakeMoving(const Skeleton &s, Cells *c) {
-    std::vector<Line> lines;
-    for (const Chain &o : s.chains) lines.push_back(LineOf(s, o));
-    struct Near {
-        double least = 1e300, at = 0;
-        const Line *of = nullptr;
+// A layer's cells and what was found out about lines on it: the same is asked more than once for one edit.
+struct Told {
+    double width = 0, height = 0;
+    Cells cells;
+    std::vector<std::pair<Line, std::vector<uint8_t>>> strands;
+};
+
+// The strands along `lines`, in their order.
+using Strands = std::vector<std::vector<uint8_t>>;
+Strands StrandsOf(Told *told, double width, double height, const sd::Pixels &picture, const sd::Pixels *mask, const std::vector<Line> &lines) {
+    if (told->cells.in.empty() || told->width != width || told->height != height) *told = {width, height, CellsOf(width, height, picture, mask), {}};
+    const Cells &c = told->cells;
+    const auto same = [](const Line &a, const Line &b) { return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](Point p, Point q) { return p.x == q.x && p.y == q.y; }); };
+    const auto known = [&](const Line &line) { return std::find_if(told->strands.begin(), told->strands.end(), [&](const auto &s) { return same(s.first, line); }); };
+    std::vector<std::pair<const Line *, std::future<std::vector<uint8_t>>>> found;
+    for (const Line &line : lines)
+        if (known(line) == told->strands.end()) found.emplace_back(&line, std::async(std::launch::async, [&c, &line] { return StrandOf(c, line); }));
+    for (auto &[line, strand] : found) told->strands.emplace_back(*line, strand.get());
+    Strands out;
+    for (const Line &line : lines) out.push_back(known(line)->second);
+    return out;
+}
+
+// How much of each vertex rests while the strands move that `moving` is bound to alone: 0 to 1.
+//
+// The strands go, and skin and cloth beside them are to stay. But where a place moves far, little may change from it to
+// the next, or the picture between them would be pressed together or drawn out: all of it changes at the soonest over
+// kPassage times the way the place goes in the strongest wind. So the line goes, what is no strand goes as little as that
+// allows, and the strand as much as that allows: the passage lies in the hair as far as there is hair for it.
+std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Strands &strands, const std::vector<Line> &lines) {
+    constexpr double kPassage = 2.7, kLeast = 0.02 * kSide;
+    const rig::Mesh &mesh = moving.mesh;
+    const size_t n = mesh.vertices.size();
+    // In an order of their own: binding puts a mesh's in another, and the same weights have to come of it every time.
+    std::vector<std::array<int, 3>> triangles;
+    for (size_t t = 0; t < mesh.triangles.size(); t += 3) {
+        std::array<int, 3> v{mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2]};
+        std::rotate(v.begin(), std::min_element(v.begin(), v.end()), v.end());
+        triangles.push_back(v);
+    }
+    std::sort(triangles.begin(), triangles.end());
+    const auto at = [&](size_t v) { return Point{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y}; };
+    // Where each goes with the strands, at moments of the strongest wind there is ready-made, and how far at most.
+    constexpr int kMoments = 24;
+    struct Motion {
+        double r = 0, z = 0, dx = 0, dy = 0;  // as in rig::BoneMotion
     };
-    std::vector<Near> closest(c->in.size());
-    std::vector<double> round(c->in.size(), 1e300);
-    for (size_t i = 0; i < c->in.size(); ++i) {
-        if (!c->in[i]) continue;
-        const Point p = c->Middle(i);
-        auto &[least, at, of] = closest[i];
-        for (const Line &line : lines) {
-            double gone = 0;
-            for (size_t b = 1; b < line.size(); ++b) {
-                double t = 0;
-                const double length = Off(line[b - 1], line[b]), off = Off(Nearest(line[b - 1], line[b], p, &t), p);
-                if (off < least) least = off, at = gone + t * length, of = &line;
-                gone += length;
+    std::vector<Motion> motions(n * kMoments);
+    // Where a place is that goes only so much of it: rig::Deform, without scales and with a bone that rests for the remainder.
+    const auto placed = [&](size_t v, int m, double goes) {
+        const Motion &o = motions[v * kMoments + m];
+        const Point p = at(v);
+        const double r = 1 - goes + goes * o.r, z = goes * o.z, dx = goes * o.dx, dy = goes * o.dy, whole = r * r + z * z;
+        const double c = (r * r - z * z) / whole, t = 2 * r * z / whole;
+        return Point{c * p.x - t * p.y + 2 * (r * dx - z * dy) / whole, t * p.x + c * p.y + 2 * (r * dy + z * dx) / whole};
+    };
+    std::vector<double> most(n, 0);
+    {
+        rig::Sway sway;
+        sway.strength = 22, sway.period = 8.4, sway.swings = 3, sway.lag = 0.35, sway.irregularity = 0.35;
+        const Skeleton s = Of(moving);
+        for (int m = 0; m < kMoments; ++m) {
+            std::vector<rig::BonePose> pose(moving.bones.size());
+            int count = 0;
+            for (const Chain &chain : s.chains) {
+                if (chain.stiff) continue;
+                sway.phase = std::fmod(count * 0.13, 1), sway.seed = count;
+                ++count;
+                for (size_t b = 0; b < moving.bones.size(); ++b)
+                    if (moving.bones[b].id == chain.was.front()) rig::AddSway(moving.bones, (int)b, sway, sway.period * m / kMoments, &pose);
+            }
+            const std::vector<rig::BoneMotion> bones = rig::Solve(moving, pose);
+            for (size_t v = 0; v < n; ++v) {
+                Motion &o = motions[v * kMoments + m];
+                for (int i = 0; i < rig::kWeights; ++i) {
+                    const rig::BoneMotion &b = bones[moving.bindings[v].bone[i]];
+                    const double w = (double)moving.bindings[v].weight[i] / rig::kWholeWeight;
+                    o.r += w * b.real[0], o.z += w * b.real[1], o.dx += w * b.dual[0], o.dy += w * b.dual[1];
+                }
+                most[v] = std::max(most[v], Off(placed(v, m, 1), at(v)));
             }
         }
-        if (least <= c->size) round[i] = 0;
     }
-    WaysTo(*c, &round);
-    for (size_t i = 0; i < c->in.size(); ++i) {
-        const Point p = c->Middle(i);
-        const auto [least, at, of] = closest[i];
-        if (!of) continue;
-        const double length = LengthOf(*of);
-        const Point root = of->front(), way{(*of)[1].x - root.x, (*of)[1].y - root.y};
-        const double ahead = ((p.x - root.x) * way.x + (p.y - root.y) * way.y) / std::max(1.0, Off(p, root) * std::hypot(way.x, way.y));
-        const bool behind = at < 0.15 * length && ahead < 0.4, aside = least > std::max(0.6 * length, 0.15 * kSide) || round[i] > 1.5 * least + 4 * c->size;
-        if (!(behind && least > c->size) && !aside) c->in[i] = 0;
+    std::vector<std::vector<std::pair<int, double>>> beside(n);  // and how much may change on the way there
+    for (const auto &t : triangles)
+        for (int k = 0; k < 3; ++k) {
+            const int a = t[k], b = t[(k + 1) % 3];
+            const double step = Off(at(a), at(b)) / std::max(kLeast, kPassage * std::max(most[a], most[b]));
+            for (const auto &[from, to] : {std::pair{a, b}, {b, a}})
+                if (std::none_of(beside[from].begin(), beside[from].end(), [to = to](const auto &o) { return o.first == to; })) beside[from].emplace_back(to, step);
+        }
+    // Every one at most what its neighbours are and the step from them.
+    const auto limit = [&](std::vector<double> *so) {
+        Queue next;
+        for (size_t v = 0; v < n; ++v)
+            if ((*so)[v] < 1) next.emplace((*so)[v], (int)v);
+        while (!next.empty()) {
+            const auto [now, v] = next.top();
+            next.pop();
+            if (now > (*so)[v]) continue;
+            for (const auto &[to, step] : beside[v])
+                if (now + step < (*so)[to] - 1e-9) (*so)[to] = now + step, next.emplace(now + step, to);
+        }
+    };
+    std::vector<double> lost(n, 1), goes(n, 1);
+    std::vector<uint8_t> on(n, 0), strand(n, 0);
+    std::vector<int> nearest(n, 0);
+    for (size_t v = 0; v < n; ++v) {
+        const Point p = at(v);
+        const size_t cell = c.At(std::clamp((int)(p.x / c.size), 0, c.w - 1), std::clamp((int)(p.y / c.size), 0, c.h - 1));
+        double least = 1e300;
+        for (size_t l = 0; l < lines.size(); ++l)
+            if (const double off = Away(lines[l], p); off < least) least = off, nearest[v] = (int)l;
+        // It goes with the nearest line. Where it is part of another's strand it does so only if that would move it as well,
+        // and not at that one's root: a face between two locks is of neither.
+        for (size_t l = 0; l < lines.size() && !strand[v]; ++l) strand[v] = strands[l][cell] && ((int)l == nearest[v] || PartOf(lines[l], p) > 0.3);
+        if (least < (strand[v] ? 0.02 : 0.0095) * kSide) on[v] = 1, lost[v] = 0;
     }
+    limit(&lost);
+    for (size_t v = 0; v < n; ++v) {
+        if (!strand[v]) goes[v] = 1 - lost[v];
+        // Behind the root is what it hangs from.
+        const Line &line = lines[nearest[v]];
+        const Point p = at(v), root = line[0], next = line[1];
+        const double behind = -((p.x - root.x) * (next.x - root.x) + (p.y - root.y) * (next.y - root.y)) / std::max(1.0, Off(root, next));
+        if (behind > 0 && PartOf(line, p) == 0) goes[v] = std::min(goes[v], 1 - std::min(1.0, behind / (0.1 * LengthOf(line))));
+    }
+    limit(&goes);
+    // Nothing goes by itself: what is in the midst of others, a fringe or the tip of a nose of the hair's colour, goes as
+    // much as all between it and the line. (Parts of the mesh without a line go with another: rig::Bind.)
+    std::vector<double> out(n, 0);
+    {
+        std::priority_queue<Next> next;
+        for (size_t v = 0; v < n; ++v)
+            if (on[v]) out[v] = goes[v], next.emplace(goes[v], (int)v);
+        while (!next.empty()) {
+            const auto [now, v] = next.top();
+            next.pop();
+            if (now < out[v]) continue;
+            for (const auto &[to, step] : beside[v])
+                if (const double then = std::min(now, goes[to]); then > out[to]) out[to] = then, next.emplace(then, to);
+        }
+    }
+    // Evenly from one to the next, and more so wherever a triangle would still be pressed together: between two strands
+    // that go different ways.
+    const auto even = [&](const std::vector<uint8_t> *which) {
+        const std::vector<double> was = out;
+        for (size_t v = 0; v < n; ++v) {
+            if ((which ? !(*which)[v] : on[v]) || beside[v].empty()) continue;
+            double sum = 0, all = 0;
+            for (const auto &[to, step] : beside[v]) {
+                const double off = std::max(1.0, Off(at(v), at(to)));
+                sum += was[to] / (off * off), all += 1 / (off * off);
+            }
+            out[v] = (was[v] + 2 * sum / all) / 3;
+        }
+    };
+    for (int i = 0; i < 2; ++i) even(nullptr);
+    std::vector<uint8_t> changed(n, 1);
+    for (int round = 0; round < 24; ++round) {
+        std::vector<uint8_t> which(n, 0);
+        bool any = false;
+        for (const auto &v : triangles) {
+            if (!changed[v[0]] && !changed[v[1]] && !changed[v[2]]) continue;
+            if (std::max({out[v[0]], out[v[1]], out[v[2]]}) - std::min({out[v[0]], out[v[1]], out[v[2]]}) < 0.005) continue;
+            const Point a = at(v[0]), b = at(v[1]), d = at(v[2]);
+            const double whole = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
+            for (int m = 0; m < kMoments; ++m) {
+                const Point a1 = placed(v[0], m, out[v[0]]), b1 = placed(v[1], m, out[v[1]]), d1 = placed(v[2], m, out[v[2]]);
+                if ((b1.x - a1.x) * (d1.y - a1.y) - (b1.y - a1.y) * (d1.x - a1.x) >= 0.5 * whole) continue;
+                any = true;
+                for (const int i : v) which[i] = 1;
+                break;
+            }
+        }
+        if (!any) break;
+        // With what is round it, and more of that the longer it takes.
+        for (int ring = 0; ring <= round / 6; ++ring) {
+            const std::vector<uint8_t> was = which;
+            for (size_t v = 0; v < n; ++v)
+                if (was[v])
+                    for (const auto &[to, step] : beside[v]) which[to] = 1;
+        }
+        even(&which);
+        changed = std::move(which);
+    }
+    for (double &v : out) v = 1 - v;
+    return out;
 }
 
 // Lays the chain that holds what the others do not move: along the middle of that, upright unless it clearly
 // lies another way. Nothing when there is no such place.
-std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
-    Cells c = CellsOf(s, from);
-    TakeMoving(s, &c);
+std::optional<Chain> RestOf(const Skeleton &s, const From &from, Told *told) {
+    // To whole units, as Bound has them.
+    const double width = std::floor(s.width + 0.5), height = std::floor(s.height + 0.5);
+    std::vector<Line> lines;
+    for (const Chain &o : s.chains) {
+        lines.emplace_back();
+        for (const Point &p : o.joints) lines.back().push_back({std::floor(p.x * width + 0.5), std::floor(p.y * height + 0.5)});
+    }
+    const Strands strands = StrandsOf(told, width, height, *from.picture, from.mask.get(), lines);
+    Cells c = told->cells;
+    for (const std::vector<uint8_t> &strand : strands)
+        for (size_t i = 0; i < c.in.size(); ++i) c.in[i] = c.in[i] && !strand[i];
     constexpr double kFar = 1e12;
     c.room.assign(c.in.size(), kFar);
     for (size_t i = 0; i < c.in.size(); ++i)
@@ -329,28 +628,31 @@ std::optional<Chain> RestOf(const Skeleton &s, const From &from) {
         const double x = (double)(i % c.w), y = (double)(i / c.w);
         c.room[i] = std::min(std::sqrt(c.room[i]), 2 * (1 + std::min({x, y, c.w - 1 - x, c.h - 1 - y})));
     }
-    const int thickest = (int)(std::max_element(c.room.begin(), c.room.end()) - c.room.begin());
-    const double most = c.room[thickest];
-    if (most < 1) return std::nullopt;
-    // What the thickest place is in one piece with, by as much as is round it: an arm or a hem says little of where
-    // the middle is.
+    // The largest of the pieces it is in, each place by as much as is round it: an arm or a hem says little of where the
+    // middle is.
     std::vector<double> much(c.in.size(), 0);
-    std::vector<int> next{thickest};
-    much[thickest] = most * most;
+    std::vector<int> next;
+    for (size_t first = 0; first < c.in.size(); ++first) {
+        if (c.room[first] < 1 || much[first]) continue;
+        std::vector<int> piece{(int)first};
+        much[first] = c.room[first] * c.room[first];
+        for (size_t n = 0; n < piece.size(); ++n)
+            for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                const int x = piece[n] % c.w + dx, y = piece[n] / c.w + dy;
+                if (x < 0 || y < 0 || x >= c.w || y >= c.h) continue;
+                const int to = (int)c.At(x, y);
+                if (c.room[to] < 1 || much[to]) continue;
+                much[to] = c.room[to] * c.room[to];
+                piece.push_back(to);
+            }
+        if (piece.size() > next.size()) next = std::move(piece);
+    }
+    if (next.empty()) return std::nullopt;
+    const int thickest = *std::max_element(next.begin(), next.end(), [&](int a, int b) { return c.room[a] < c.room[b]; });
+    const double most = c.room[thickest];
     double all = 0;
     Point middle;
-    for (size_t n = 0; n < next.size(); ++n) {
-        const int i = next[n], x = i % c.w, y = i / c.w;
-        all += much[i];
-        middle.x += much[i] * x, middle.y += much[i] * y;
-        for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
-            if (x + dx < 0 || y + dy < 0 || x + dx >= c.w || y + dy >= c.h) continue;
-            const int to = (int)c.At(x + dx, y + dy);
-            if (c.room[to] < 1 || much[to]) continue;
-            much[to] = c.room[to] * c.room[to];
-            next.push_back(to);
-        }
-    }
+    for (const int i : next) all += much[i], middle.x += much[i] * (i % c.w), middle.y += much[i] * (i / c.w);
     middle = {middle.x / all, middle.y / all};
     double xx = 0, yy = 0, xy = 0;
     for (const int i : next) {
@@ -659,6 +961,41 @@ std::vector<rig::Bone> BonesOf(const Skeleton &s) {
     return bones;
 }
 
+namespace {
+bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why) {
+    // The bones' lines by chain, to whole units: a rig that was written and read has its bones so.
+    rig::Resting resting;
+    resting.bones.resize(bones.size(), 0);
+    bool rests = false, others = false;
+    std::vector<std::pair<std::wstring, Line>> lines;
+    for (size_t i = 0; i < bones.size(); ++i) {
+        const rig::Bone &b = bones[i];
+        const std::wstring chain = b.id.substr(0, b.id.rfind(L'-'));
+        if (chain == kRest && b.stiff) {
+            resting.bones[i] = 1, rests = true;
+            continue;
+        }
+        others = others || b.stiff;
+        const auto units = [](double v, int side) { return std::floor(v * side + 0.5); };
+        const Point head{units(b.headX, mesh.width), units(b.headY, mesh.height)}, tail{units(b.tailX, mesh.width), units(b.tailY, mesh.height)};
+        const auto at = std::find_if(lines.begin(), lines.end(), [&](const auto &l) { return l.first == chain; });
+        if (at == lines.end()) lines.push_back({chain, {head, tail}});
+        else at->second.push_back(tail);
+    }
+    if (how != 1 || !rests || others || lines.empty() || !picture || !sd::Valid(*picture)) return rig::Bind(mesh, bones, out, why);
+    std::vector<Line> all;
+    for (auto &l : lines) all.push_back(std::move(l.second));
+    const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all);
+    resting.much = [&](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all); };
+    return rig::Bind(mesh, bones, out, why, &resting);
+}
+}  // namespace
+
+bool Bound(const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why) {
+    Told told;
+    return BoundWith(&told, mesh, bones, picture, mask, how, out, why);
+}
+
 Made Make(const From &from, const std::vector<json::Value> &edits) {
     Editing e;
     const auto refuse = [](const char *key) {
@@ -693,6 +1030,7 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
             m.why = e.out.why;
             return m;
         }
+    Told told;
     if (e.laid) {
         auto &list = e.s.chains;
         std::vector<std::wstring> was;
@@ -702,7 +1040,7 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
         }
         for (Chain &c : list)
             if (c.on == kRest) c.on.clear(), c.bone = -1;
-        if (std::optional<Chain> rest = list.empty() ? std::nullopt : RestOf(e.s, from)) {
+        if (std::optional<Chain> rest = list.empty() ? std::nullopt : RestOf(e.s, from, &told)) {
             for (size_t i = 0; i < rest->was.size() && i < was.size(); ++i) rest->was[i] = was[i];
             list.insert(list.begin(), std::move(*rest));
         }
@@ -727,13 +1065,16 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
     }
     // What was painted is found beside the rest: it takes as long as new weights do.
     std::future<Painted> painted;
-    if (from.rig && !anew) painted = std::async(std::launch::async, [rig = from.rig] { return PaintedOf(*rig); });
+    if (from.rig && !anew)
+        painted = std::async(std::launch::async, [&from] {
+            return from.rigPicture ? PaintedOf(*from.rig, from.rigPicture.get(), from.rigMask.get()) : PaintedOf(*from.rig, from.picture.get(), from.mask.get());
+        });
     rig::MeshOptions options;
     if (from.margin > 0) options.margin = from.margin * from.picture->height;
     rig::Mesh mesh;
     auto made = std::make_shared<rig::Rig>();
     std::wstring why;
-    if (!rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why) || !rig::Bind(mesh, bones, made.get(), &why)) {
+    if (!rig::BuildMesh(*from.picture, from.mask.get(), &bones, options, &mesh, &why) || !BoundWith(&told, mesh, bones, from.picture.get(), from.mask.get(), rig::kHows - 1, made.get(), &why)) {
         ALOG(L"project: no rig: %s", why.c_str());
         return refuse("project.refused.bones_outside");
     }

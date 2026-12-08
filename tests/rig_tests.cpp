@@ -563,6 +563,10 @@ TEST(RigFilesRoundTripAndAreCheckedCompletely) {
     rig::Rig back;
     std::wstring why;
     CHECK(rig::Read(file.data(), file.size(), &back, &why));
+    rig::Rig held = r;
+    held.how = 1;
+    const std::vector<uint8_t> other = rig::Write(held);
+    CHECK(rig::Read(other.data(), other.size(), &held, &why) && held.how == 1 && back.how == 0);
     CHECK(rig::Write(back) == file && back.bones[2].id == r.bones[2].id && back.bones[0].stiff && !back.bones[1].stiff);
 
     auto refused = [&](size_t at, std::initializer_list<int> bytes) {
@@ -570,7 +574,7 @@ TEST(RigFilesRoundTripAndAreCheckedCompletely) {
         for (int b : bytes) f[at++] = (uint8_t)b;
         return !rig::Read(f.data(), f.size(), nullptr, &why);
     };
-    CHECK(refused(0, {'X'}) && refused(4, {2}) && refused(28, {1}));       // magic, version, flags
+    CHECK(refused(0, {'X'}) && refused(4, {2}) && refused(28, {2}));       // magic, version, how it was bound
     CHECK(refused(8, {0, 0}) && refused(12, {0xFF, 0xFF}));                // the box
     CHECK(refused(16, {0}) && refused(16, {65}) && refused(17, {1}));      // bones
     CHECK(refused(20, {0xFF, 0xFF, 0xFF, 0xFF}) && refused(24, {0xFF, 0xFF, 0xFF, 0xFF}));

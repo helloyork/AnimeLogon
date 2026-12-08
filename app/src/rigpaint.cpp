@@ -5,6 +5,8 @@
 #include <cmath>
 #include <numeric>
 
+#include "rigedit.h"
+
 using namespace animelogon;
 
 namespace app::rigedit {
@@ -302,13 +304,13 @@ std::vector<double> TotalsOf(const rig::Rig &r, const std::wstring &chain, const
     return out;
 }
 
-Painted PaintedOf(const rig::Rig &r) {
+Painted PaintedOf(const rig::Rig &r, const scenedraft::Pixels *picture, const scenedraft::Pixels *mask) {
     Painted out;
     std::vector<rig::Bone> bones;
     const double w = r.mesh.width, h = r.mesh.height;
     for (const rig::BoundBone &b : r.bones) bones.push_back({b.id, b.parent, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
     rig::Rig plain;
-    if (!rig::Bind(r.mesh, bones, &plain, nullptr)) return out;
+    if (!Bound(r.mesh, bones, picture, mask, r.how, &plain, nullptr)) return out;
     const Chains chains(r);
     const size_t k = chains.size();
     std::vector<float> more(r.bindings.size() * k, 0);

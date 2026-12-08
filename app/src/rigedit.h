@@ -8,8 +8,10 @@
 // change; what comes out goes into the scene in one step (sceneedit::Bend).
 //
 // Whatever no chain holds would follow the nearest one, a face the hair beside it. So until the person has
-// drawn what is to stay, a chain of its own lies through the middle of the rest of the figure ("rest"). It is
-// laid anew with every chain that is drawn, and is the person's own once they have changed it ("torso").
+// drawn what is to stay, a chain of its own lies through the middle of the rest of the figure ("rest"), and holds
+// what is told from the strands by its colours (Bound), but for a passage beside them, as wide as they swing far
+// there: skin and cloth that went from all to nothing at once would be creased. It is laid anew with every chain that is drawn, and is the person's own once they have changed it ("torso"). Then, and as soon as they
+// have drawn any bone that only bends at its joints, the bones alone decide.
 //
 // Places are in the layer's box, 0 to 1 across and down.
 #pragma once
@@ -60,6 +62,8 @@ struct From {
     std::shared_ptr<const animelogon::rig::Rig> rig;  // null for a layer that has none yet
     animelogon::scenedraft::PixelsRef picture, mask;  // the layer's, the mask null for none
     double margin = 0;                                // MarginOf
+    // Those the rig was made for, where they are others; without `rigPicture` they are the same.
+    animelogon::scenedraft::PixelsRef rigPicture, rigMask;
 };
 
 using Written = std::vector<std::pair<std::wstring, std::wstring>>;
@@ -96,6 +100,13 @@ struct Made {
 // What was painted stays through all the others, where there still is something.
 // From any thread.
 Made Make(const From &from, const std::vector<json::Value> &edits);
+
+// The mesh bound to the bones, as everything here does it: by rig::Bind, and where the chain "rest" is the only one
+// that bends at its joints alone, with all it has to hold told from the picture. `bones` are placed as a rig keeps
+// them, so a rig's own give the weights it had before anyone painted. `how` as rig::Rig has it: 1 for that, which is
+// 0 where there is no such chain; 0 for the bones alone.
+bool Bound(const animelogon::rig::Mesh &mesh, const std::vector<animelogon::rig::Bone> &bones, const animelogon::scenedraft::Pixels *picture,
+           const animelogon::scenedraft::Pixels *mask, int how, animelogon::rig::Rig *out, std::wstring *why);
 
 // How far beyond a layer's outline its mesh has to reach, in parts of the layer's height: as far as its effects
 // push the picture outwards before it is bent. It goes up in steps, so that a slider moved a little makes no

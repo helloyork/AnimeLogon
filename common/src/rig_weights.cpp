@@ -6,6 +6,8 @@
 // A matrix of the mesh is factored once and solved once a bone.
 #include <algorithm>
 #include <cmath>
+#include <future>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <vector>
@@ -363,6 +365,8 @@ std::vector<int> ChainOfBone(const std::vector<BoundBone> &bones, const std::vec
     return of;
 }
 
+bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as = nullptr);
+
 }  // namespace
 
 bool CheckBones(const std::vector<Bone> &bones, std::wstring *why) {
@@ -384,8 +388,57 @@ bool CheckBones(const std::vector<Bone> &bones, std::wstring *why) {
     return true;
 }
 
-bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why) {
+bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting) {
     if (!CheckBones(bones, why)) return false;
+    const int m = (int)bones.size();
+    if (!resting || resting->bones.size() != bones.size() || !resting->much) return BindTo(mesh, bones, std::vector<uint8_t>(m, 1), out, why);
+    // The chain that rests and the others each bound as if the other did not lie there, then mixed.
+    std::vector<uint8_t> others;
+    for (const uint8_t r : resting->bones) others.push_back(!r);
+    Rig rig, still;
+    std::vector<int> as;
+    auto held = std::async(std::launch::async, [&] { return BindTo(mesh, bones, resting->bones, &still, nullptr); });
+    const bool moved = BindTo(mesh, bones, others, &rig, why, &as);
+    // Without one of them on the layer there is nothing to tell apart.
+    if (!held.get() || !moved) return BindTo(mesh, bones, std::vector<uint8_t>(m, 1), out, why);
+    std::vector<double> rests = resting->much(rig);
+    rests.resize(rig.bindings.size(), 1.0);
+    // Each side keeps exactly its share, or the passage between them would not be as even as it was given. A place on a
+    // strand goes by three of its bones; those that rest, and go as one, have what is left of the weights.
+    std::vector<double> moves(m), holds(m);
+    std::vector<Binding> mixed(rig.bindings.size());
+    for (size_t v = 0; v < rig.bindings.size(); ++v) {
+        const double much = std::clamp(rests[v], 0.0, 1.0);
+        std::fill(moves.begin(), moves.end(), 0.0), std::fill(holds.begin(), holds.end(), 0.0);
+        for (int i = 0; i < kWeights; ++i) {
+            const Binding &a = rig.bindings[v], &b = still.bindings[v];
+            (resting->bones[a.bone[i]] ? holds : moves)[a.bone[i]] += (1 - much) * a.weight[i];
+            holds[b.bone[i]] += much * b.weight[i];
+        }
+        const int moving = (int)(std::accumulate(moves.begin(), moves.end(), 0.0) + 0.5);
+        Slots kept{};
+        if (moving) kept = Keep(moves.data(), m, moving, moving == kWholeWeight ? kWeights : kWeights - 1);
+        int used = 0;
+        while (used < kWeights && kept[used].first) ++used;
+        if (moving < kWholeWeight) {
+            const Slots rest = Keep(holds.data(), m, kWholeWeight - moving, kWeights - used);
+            for (int i = 0; used < kWeights; ++i, ++used) kept[used] = rest[i];
+        }
+        mixed[v] = InOrder(kept);
+    }
+    // A loose part rests as much as what it is bound as, and keeps its shape.
+    for (size_t v = 0; v < mixed.size(); ++v) rig.bindings[v] = mixed[as[v]];
+    rig.how = 1;
+    SortTriangles(&rig);
+    *out = std::move(rig);
+    return true;
+}
+
+namespace {
+
+// Binds the mesh to the chains of the bones `holds` says; what the first bone of one hangs from has its part at the
+// chain's start all the same. `as`, when it is wanted: by vertex, the one it is bound as, itself but in a loose part.
+bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as) {
     const int n = (int)mesh.vertices.size(), m = (int)bones.size();
     Rig rig;
     rig.mesh = mesh;
@@ -411,7 +464,7 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
         const Finder finder(mesh);
         constexpr double kApart = 16, kHold = 8;  // units; against conductances of about one an edge
         for (const Chain &chain : chains)
-            for (size_t i = 0; i + 1 < chain.joints.size(); ++i) {
+            for (size_t i = 0; holds[chain.bones[0]] && i + 1 < chain.joints.size(); ++i) {
                 const V2 a = chain.joints[i], b = chain.joints[i + 1];
                 const double length = Length(b.x - a.x, b.y - a.y);
                 const int steps = 1 + (int)(length / kApart);
@@ -487,6 +540,10 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
     // A part no bone runs through (a petal, a loose strand) keeps its shape: all of it is bound as the
     // nearest vertex of the others is. Beside a strand many are about as near; of those that are at most
     // a quarter further away than the nearest, the one nearest to the part's middle is taken.
+    if (as) {
+        as->resize(n);
+        std::iota(as->begin(), as->end(), 0);
+    }
     std::vector<std::vector<int>> loose(graph.parts);
     for (int v : without) loose[graph.part[v]].push_back(v);
     std::vector<int64_t> away(with.size());
@@ -506,19 +563,24 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
             for (int v : part) away[i] = std::min(away[i], square(mesh.vertices[v].x - o.x, mesh.vertices[v].y - o.y));
             nearest = std::min(nearest, away[i]);
         }
-        Binding binding;
+        int like = with[0];
         for (size_t i = 0; i < with.size(); ++i) {
             if (away[i] * 16 > nearest * 25) continue;  // squares of 4 and 5
             const Vertex o = mesh.vertices[with[i]];
             const int64_t off = square(2 * o.x - left - right, 2 * o.y - top - bottom);
-            if (off < best) best = off, binding = rig.bindings[with[i]];
+            if (off < best) best = off, like = with[i];
         }
-        for (int v : part) rig.bindings[v] = binding;
+        for (int v : part) {
+            rig.bindings[v] = rig.bindings[like];
+            if (as) (*as)[v] = like;
+        }
     }
     SortTriangles(&rig);
     *out = std::move(rig);
     return true;
 }
+
+}  // namespace
 
 void SortTriangles(Rig *rig) {
     const std::vector<int> chainOf = ChainOfBone(rig->bones, Chains(rig->bones));

@@ -23,8 +23,9 @@
 // The file (little-endian, no padding; exactly as long as its counts say):
 //
 //   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
-//               u32 triangles | u32 0
+//               u32 triangles | u32 how
 //               width, height: the box in units; the longer is kUnits
+//               how: how the weights were made that nobody painted (Rig::how), 0 or 1
 //   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
 //               i32 tailY | u32 1 when it is stiff, else 0
 //               parent: an earlier bone's index, or -1; head and tail at rest, in units, up to one
@@ -38,6 +39,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -94,7 +96,11 @@ struct Rig {
     Mesh mesh;
     std::vector<BoundBone> bones;
     std::vector<Binding> bindings;  // one a vertex
+    // How its weights were made, so that they can be made again and what was painted be told from them: 0 by the
+    // bones alone, 1 with a chain that holds what rests (Resting). Another way to make them takes another number.
+    int how = 0;
 };
+constexpr int kHows = 2;
 
 // Whether the bones can be bound: how many, their ids, parents before children, each with a length,
 // and none far outside the box.
@@ -133,7 +139,15 @@ bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask
 //
 // The triangles are put in drawing order: those of a later chain in front, where strands overlap.
 // Fails when CheckBones does, or when no bone touches the mesh.
-bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why);
+//
+// With `resting`, what goes with some of the bones is said from outside, however near others are: a body and the hair
+// on it. Those bones share it between them, and the others what is left.
+struct Resting {
+    std::vector<uint8_t> bones;  // by bone, whether it is one of them; whole chains
+    // By vertex, 0 to 1, given the mesh as it is bound to the others alone.
+    std::function<std::vector<double>(const Rig &moving)> much;
+};
+bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting = nullptr);
 // The triangles' drawing order again, after the weights were changed.
 void SortTriangles(Rig *rig);
 

@@ -37,7 +37,8 @@ struct Painted {
     std::vector<std::wstring> chains;
     std::vector<float> more;  // the chains of the first vertex, then those of the next; empty when nothing was painted
 };
-Painted PaintedOf(const animelogon::rig::Rig &rig);
+// `picture` and `mask` are those the rig was made for.
+Painted PaintedOf(const animelogon::rig::Rig &rig, const animelogon::scenedraft::Pixels *picture, const animelogon::scenedraft::Pixels *mask);
 // Puts it on a rig that was just bound, whose chains had the ids `chains` says (was, is).
 void Carry(const Painted &painted, const std::vector<std::pair<std::wstring, std::wstring>> &chains, animelogon::rig::Rig *rig);
 
