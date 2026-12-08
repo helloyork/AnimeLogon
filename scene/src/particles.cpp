@@ -104,8 +104,8 @@ void ParticleDrawer::Draw(const sg::Placed &p, const std::vector<ParticlePicture
     const D3D11_VIEWPORT vp{0, 0, (float)t.width, (float)t.height, 0, 1};
     s.context->RSSetViewports(1, &vp);
     s.context->RSSetState(s.raster.Get());
-    ID3D11RenderTargetView *rtv = t.target;
-    s.context->OMSetRenderTargets(1, &rtv, nullptr);
+    ID3D11RenderTargetView *targets[2]{t.target, t.light};
+    s.context->OMSetRenderTargets(t.light ? 2 : 1, targets, nullptr);
     const float factor[4]{};
     s.context->OMSetBlendState(t.blend, factor, 0xFFFFFFFF);
     s.context->IASetInputLayout(nullptr);
@@ -123,7 +123,7 @@ void ParticleDrawer::Draw(const sg::Placed &p, const std::vector<ParticlePicture
     const double fastest = num(L"speed") * 1.2 + std::abs(num(L"wind")) + (drag > 1e-4 ? std::min(pull / drag, pull * longest) : pull * longest);
     const double beyond = (largest + std::max(largest, fastest * num(L"stretch"))) / 2;
     const bool unseen = emit <= 1 ? t.across : emit <= 3 && t.down;
-    Put(c.frameNow, {0, (float)std::max(1.0, num(L"fps")), unseen ? (float)beyond : -1.f});
+    Put(c.frameNow, {0, (float)std::max(1.0, num(L"fps")), unseen ? (float)beyond : -1.f, (float)t.landing});
     const size_t draws = std::max<size_t>(1, frames.size());
     for (size_t i = 0; i < draws; ++i) {
         const ParticlePicture *art = frames.empty() ? nullptr : &frames[i];

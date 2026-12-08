@@ -383,7 +383,7 @@ struct Live::State {
             fresh = true;
             waiting = {host.ShownUpdate(), host.FrameSequence()};
         }
-        if (fresh && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host.View())) {
+        if (fresh && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host)) {
             fresh = false;
             reading = waiting;
         }
@@ -400,6 +400,7 @@ bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int
     s->device->GetImmediateContext(&s->context);
     Options options;
     options.live = true;
+    options.room = kMaxPieces;
     options.quality = quality == RenderQuality::Auto ? RenderQuality::High : quality;
     if (!s->host.Start(s->device.Get(), {}, width, height, options, why)) return false;
     s->writer = std::make_unique<ipc::UpdateWriter>(s->host.Updates());
@@ -534,7 +535,8 @@ bool Live::Frame(const Inputs &inputs, bool running, LiveFrame *frame, std::wstr
     if (Failed(why)) return false;
     State &s = *s_;
     s.Pump();
-    if (!s.gave || running != s.ran || !Same(inputs.data, s.inputs.data) || inputs.values != s.inputs.values || inputs.framing != s.inputs.framing) {
+    if (!s.gave || running != s.ran || !Same(inputs.data, s.inputs.data) || inputs.values != s.inputs.values || inputs.framing != s.inputs.framing ||
+        inputs.pieces != s.inputs.pieces) {
         s.asked = s.host.SetRunning(running, inputs, 60, true);
         s.asks.emplace_back(s.asked, inputs);
         // A renderer that shows none of them for this long is starting, or stuck.
@@ -548,7 +550,7 @@ bool Live::Frame(const Inputs &inputs, bool running, LiveFrame *frame, std::wstr
     // The one asked for before, and the next if the card has it already.
     for (int i = 0; i < 2; ++i) {
         const State::Shows was = s.reading;
-        if (s.readback.Finish(s.context.Get(), &frame->width, &frame->height, &frame->bgra)) {
+        if (s.readback.Finish(s.context.Get(), &frame->width, &frame->height, &frame->bgra, &frame->pieces)) {
             got = true;
             shows = was;
         }

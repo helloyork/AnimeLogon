@@ -14,4 +14,6 @@ cbuffer Draw : register(b0) {
     float opacity, mode, useMask, stopCount;
     float gradient, premultiplied, whole;
     float inside;                     // 1 for a mesh to draw nothing where the quad would not
+    float blend;                      // how it lands on what is below it (light.hlsli)
+    float3 unused;
 };

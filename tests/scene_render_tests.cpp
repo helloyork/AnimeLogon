@@ -7,9 +7,11 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include "animelogon/bitmap.h"
 #include "animelogon/image.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/text.h"
 #include "animelogon/texture.h"
 #include "renderer.h"
 #include "texencode.h"
@@ -72,6 +74,54 @@ struct Stage {
         d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         return SUCCEEDED(device->CreateTexture2D(&d, nullptr, &staging));
     }
+    // The scene in the pieces that begin with the nodes `cuts` (scenepieces.h): the frame, then the pieces, each
+    // as large as it. Their fourth byte is their cover.
+    std::vector<Picture> Pieces(double time, const std::vector<std::wstring> &cuts, size_t room, float scale = 1, scene::PiecesDrawn *drawn = nullptr) {
+        scene::Inputs in;
+        in.data.time = time;
+        in.pieces = cuts;
+        const scene::PieceLayout layout(width, height, room);
+        if (!parts || partsRoom != room) {
+            parts.Reset();
+            D3D11_TEXTURE2D_DESC d{};
+            output->GetDesc(&d);
+            d.Width = (UINT)layout.TextureWidth(); d.Height = (UINT)layout.TextureHeight();
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &parts))) return {};
+            // What was there before must not be taken for a piece's.
+            ComPtr<ID3D11RenderTargetView> rtv;
+            ComPtr<ID3D11DeviceContext> context;
+            device->GetImmediateContext(&context);
+            device->CreateRenderTargetView(parts.Get(), nullptr, &rtv);
+            const float odd[4]{1, 0, 1, .5f};
+            context->ClearRenderTargetView(rtv.Get(), odd);
+            partsRoom = room;
+        }
+        float ms = 0;
+        scene::PiecesDrawn made;
+        std::vector<Picture> out;
+        if (!renderer.Draw(in, nullptr, parts.Get(), scale, &ms, &why, false, room, &made)) { std::wprintf(L"    %s\n", why.c_str()); return out; }
+        if (drawn) *drawn = made;
+        ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        for (size_t i = 0; i <= made.count; ++i) {
+            const POINT at = layout.At(i);
+            const D3D11_BOX box{(UINT)at.x, (UINT)at.y, 0, (UINT)at.x + width, (UINT)at.y + height, 1};
+            context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, parts.Get(), 0, &box);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
+            Picture p;
+            p.width = width; p.height = height;
+            p.bgra.resize((size_t)width * height * 4);
+            const RECT whole{0, 0, width, height}, &r = i ? made.reach[i - 1] : whole;
+            for (int y = r.top; y < r.bottom; ++y)
+                memcpy(&p.bgra[((size_t)y * width + r.left) * 4], (uint8_t *)m.pData + (size_t)y * m.RowPitch + (size_t)r.left * 4, (size_t)(r.right - r.left) * 4);
+            context->Unmap(staging.Get(), 0);
+            out.push_back(std::move(p));
+        }
+        return out;
+    }
+    ComPtr<ID3D11Texture2D> parts;
+    size_t partsRoom = 0;
     Picture Draw(double time, const sg::Values &values = {}, float scale = 1) {
         scene::Inputs in;
         in.data.time = time;
@@ -702,4 +752,111 @@ TEST(SceneFramesAreTimedWithoutWaitingForTheCard) {
         if (ms > 0) timed = true;
     }
     CHECK(timed);
+}
+
+namespace {
+// The frame with its pieces laid over it, as the graphics card does.
+Picture Laid(const std::vector<Picture> &parts) {
+    Picture p = parts.empty() ? Picture{} : parts[0];
+    for (size_t i = 1; i < parts.size(); ++i)
+        for (size_t at = 0; at < p.bgra.size(); at += 4) {
+            const uint8_t *q = &parts[i].bgra[at];
+            for (int c = 0; c < 3; ++c) p.bgra[at + c] = (uint8_t)std::min(255.0, std::floor(q[c] + p.bgra[at + c] * (255 - q[3]) / 255.0 + .5));
+        }
+    return p;
+}
+int Furthest(const Picture &a, const Picture &b) {
+    int most = a.bgra.size() == b.bgra.size() && !a.bgra.empty() ? 0 : 255;
+    for (size_t i = 0; most < 255 && i < a.bgra.size(); ++i) if (i % 4 != 3) most = std::max(most, std::abs(a.bgra[i] - b.bgra[i]));
+    return most;
+}
+// A sky with light in it, for what is drawn over it.
+std::vector<uint8_t> Sky(ID3D11Device *device) {
+    return Painted(device, 160, 90, [](uint32_t x, uint32_t y) {
+        return 0xFF000000u | ((40 + x) << 16) | ((60 + y * 2) << 8) | (x > 100 && y < 40 ? 255u : 120u);
+    });
+}
+// A figure with soft edges.
+std::vector<uint8_t> Figure(ID3D11Device *device) {
+    return Painted(device, 160, 90, [](uint32_t x, uint32_t y) {
+        const double r = std::hypot((double)x - 80, (double)y - 45), a = std::clamp((38 - r) / 12, 0.0, 1.0);
+        return ((uint32_t)std::lround(a * 255) << 24) | (200u << 16) | (90u << 8) | (30 + x);
+    });
+}
+}  // namespace
+
+TEST(SceneInPiecesIsTheSceneAgain) {
+    Stage s;
+    const std::string assets = "<assets><image id=\"sky\" file=\"sky.tex\" exact=\"true\"/><image id=\"her\" file=\"her.tex\" exact=\"true\"/>"
+                               "<mask id=\"half\" file=\"half.tex\"/></assets>";
+    const scene::Files pictures{{L"sky.tex", Sky(s.device.Get())}, {L"her.tex", Figure(s.device.Get())}, {L"half.tex", HalfMask(s.device.Get())}};
+    const auto over = [](const char *id, const std::string &attributes, const std::string &inside) {
+        return std::string("<layer id=\"") + id + "\" source=\"her\" full=\"true\" " + attributes + ">" + inside + "</layer>";
+    };
+    struct Case { std::string name, second, third; };
+    std::vector<Case> cases{
+        {"plain", over("a", "", ""), over("b", "x=\"30\"", "")},
+        {"faint", over("a", "opacity=\"0.4\"", ""), over("b", "opacity=\"0.7\" mask=\"half\"", "")},
+        {"adds", over("a", "blend=\"add\"", ""), over("b", "", "")},
+        {"adds last", over("a", "", ""), over("b", "blend=\"add\" opacity=\"0.6\"", "")},
+        {"screens", over("a", "blend=\"screen\"", ""), over("b", "blend=\"screen\" opacity=\"0.5\"", "")},
+        {"multiplies", over("a", "blend=\"multiply\"", ""), over("b", "blend=\"multiply\" opacity=\"0.5\"", "")},
+        {"group", "<group id=\"a\">" + over("a1", "blend=\"add\"", "") + over("a2", "", "") + "</group>",
+                  "<group id=\"b\" opacity=\"0.5\">" + over("b1", "", "") + over("b2", "blend=\"add\"", "") + "</group>"},
+    };
+    for (const std::wstring &type : sg::EffectTypes()) {
+        const std::string e = "<effect type=\"" + ToUtf8(type) + "\"" + (type == L"grade" ? " brightness=\"0.3\" contrast=\"1.4\"/>" : "/>");
+        cases.push_back({ToUtf8(type), over("a", "", e), over("b", "", "")});
+        cases.push_back({ToUtf8(type) + ", adds", over("a", "", ""), over("b", "blend=\"add\"", e)});
+    }
+    std::set<std::wstring> falling;
+    for (const auto &v : sg::PresetValues()) falling.insert(v[0]);
+    for (const std::wstring &preset : falling) {
+        const std::string p = "preset=\"" + ToUtf8(preset) + "\" full=\"true\" size=\"9\" rate=\"60\"/>";
+        cases.push_back({ToUtf8(preset), "<particles id=\"a\" " + p, over("b", "", "")});
+        cases.push_back({ToUtf8(preset) + " last", over("a", "", ""), "<particles id=\"b\" " + p});
+    }
+    for (const Case &c : cases) {
+        Stage one;
+        one.device = s.device;
+        scene::Files package{{L"scene.xml", Bytes(Scene(assets + "<layer id=\"sky\" source=\"sky\" full=\"true\"/>" + c.second + c.third, 160, 90))}};
+        package.insert(package.end(), pictures.begin(), pictures.end());
+        std::printf("    %s:", c.name.c_str());
+        if (!one.Open(package, 160, 90)) { CHECK(false); continue; }
+        for (const float scale : {1.f, .6f}) {
+            const Picture whole = one.Draw(.4, {}, scale);
+            // Two cuts, then one, at each place; a cut that holds both layers must draw them as they are, too.
+            for (const std::vector<std::wstring> &cuts : {std::vector<std::wstring>{L"a", L"b"}, {L"a"}, {L"b"}}) {
+                const int off = Furthest(whole, Laid(one.Pieces(.4, cuts, 2, scale)));
+                std::printf(" %d", off);
+                CHECK(off <= 2);
+            }
+        }
+        std::printf("\n");
+    }
+}
+
+TEST(ScenePiecesCoverAndShineAsTheirLayersDo) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"red\" file=\"red.tex\" exact=\"true\"/></assets><fill color=\"#202020\"/>"
+        "<layer id=\"solid\" source=\"red\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/>"
+        "<layer id=\"light\" source=\"red\" x=\"40\" y=\"10\" width=\"20\" height=\"20\" blend=\"add\"/>"
+        "<layer id=\"gone\" source=\"red\" x=\"70\" y=\"10\" width=\"20\" height=\"20\" opacity=\"0\"/>");
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(s.device.Get(), 20, 20, 0xFFFF0000)}}, 100, 50));
+    scene::PiecesDrawn drawn;
+    const std::vector<Picture> p = s.Pieces(0, {L"solid", L"light", L"gone"}, 4, 1, &drawn);
+    if (p.size() != 4) { CHECK(false); return; }
+    const auto cover = [&](size_t part, int x, int y) { return (int)p[part].bgra[((size_t)y * 100 + x) * 4 + 3]; };
+    CHECK(Near(p[0].At(20, 20), 32, 32, 32) && Near(p[1].At(20, 20), 0, 0, 255) && cover(1, 20, 20) == 255 && cover(1, 50, 20) == 0);
+    // Light covers nothing, and a layer that shows nothing reaches nowhere.
+    CHECK(Near(p[2].At(50, 20), 0, 0, 255) && cover(2, 50, 20) == 0);
+    CHECK(drawn.reach[2].right <= drawn.reach[2].left);
+    // Only as much as the layer can reach is given.
+    CHECK(drawn.reach[0].left >= 8 && drawn.reach[0].right <= 32 && drawn.reach[0].top >= 8 && drawn.reach[0].bottom <= 32);
+    // A piece named after no node, or out of the scene's order, is nothing, and the rest of the scene stays whole.
+    const Picture whole = s.Draw(0);
+    CHECK(Furthest(whole, Laid(s.Pieces(0, {L"nobody", L"light"}, 4))) <= 2);
+    CHECK(Furthest(whole, Laid(s.Pieces(0, {L"light", L"solid"}, 4))) <= 2);
+    CHECK(Furthest(whole, Laid(s.Pieces(0, {}, 4))) == 0);
 }
