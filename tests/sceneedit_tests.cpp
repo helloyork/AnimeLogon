@@ -445,6 +445,9 @@ TEST(WhatIsChosenStaysUntilItIsCutOut) {
     sd::Pixels all{sd::Format::Mask, 320, 180, std::vector<uint8_t>(320 * 180, 255)};
     page.projects.Gesture(3);
     CHECK(page.projects.SetArea(page.library, id, &all, clicks, &page.why));
+    // The same once more is no step, and forgets no click.
+    page.projects.Gesture(5);
+    CHECK(page.projects.SetArea(page.library, id, &all, {}, &page.why));
     CHECK(page.projects.now().animation->clicks.after == AreaName(page, id) && page.Edit(LR"({"do":"add","kind":"fill"})"));
     CHECK(page.projects.now().animation->clicks.clicks.size() == 1 && Stroke(page, id, 4, 60, 60, true));
     CHECK(page.projects.now().animation->clicks.on.empty() && page.Undo() && page.projects.now().animation->clicks.clicks.size() == 1);

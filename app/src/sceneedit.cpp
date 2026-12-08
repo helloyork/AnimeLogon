@@ -884,10 +884,13 @@ Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, co
     std::wstring layer, picture, mask;
     bool shared = false;
     if (!PictureUnder(m, id, &layer, &picture)) return Refuse("project.refused.gone");
-    AreaPixels(m, id, &mask, &shared);
+    const std::wstring was = AreaPixels(m, id, &mask, &shared);
     Scene s(m);
-    s.clicks = clicks;
-    s.clicks.after = clicks.on.empty() ? std::wstring() : pixels;
+    // What changed nothing is no step to undo either: how the area was picked stays as it is, too.
+    if (pixels != was) {
+        s.clicks = clicks;
+        s.clicks.after = clicks.on.empty() ? std::wstring() : pixels;
+    }
     if (id.chosen) {
         s.chosen = pixels.empty() ? project::Chosen{} : project::Chosen{id.on, pixels};
     } else if (!mask.empty() && !shared && !pixels.empty()) {
