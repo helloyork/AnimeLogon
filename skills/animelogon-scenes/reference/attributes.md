@@ -7,7 +7,7 @@
 Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the value of one of the scene's settings.
 
 - **Default**: the value when the attribute is not written.
-- **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is moved as `<effect id>.<attribute>`, so the effect needs an `id`.
+- **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is moved as `<effect id>.<attribute>`, so the effect needs an `id`; a sway's, by a motion in its bone, as `sway.<attribute>`.
 - Distances in effects are fractions of the node's box height unless said otherwise.
 
 ## Every node
@@ -42,6 +42,7 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `fps` | number, 1 to 60 | `24` | no | Frames a second of a frame sequence. |
 | `repeat` | `once` `loop` `bounce` | `loop` | no | How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back. |
 | `gap` | seconds, `min-max` or one number | — | no | A frame sequence rests on its first frame this long between runs, a different time from the range each run. `2.5-6` with `repeat="bounce"` blinks an eye. |
+| `rig` | a `<rig>` asset's id | — | no | What bends the layer: a mesh over its picture, with bones. `<bone>`s inside the layer move them. The picture is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for. |
 
 ## `<fill>`
 
@@ -79,6 +80,29 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `sway` | number, 0 to 1000 | `0` | yes | Side-to-side drift, in points, each particle at its own pace (2 to 5 seconds a swing); half as much up and down. |
 | `twinkle` | number, 0 to 1 | `0` | yes | How far each particle's brightness rises and falls, at its own pace. |
 | `stretch` | number, 0 to 1 | `0` | no | Draws each particle as a streak along its motion, as long as it moves in this many seconds. |
+
+## `<bone>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `rotation` | number, -36000 to 36000 | `0` | yes | Degrees clockwise about the bone's head, from how it is at rest. What hangs from the bone turns with it. |
+| `x` | number, -10 to 10 | `0` | yes | Moved across, in widths of the layer's box, as the bone it hangs from is turned. |
+| `y` | number, -10 to 10 | `0` | yes | Moved down, in heights of the layer's box. |
+| `scale-x` | number, 0 to 100 | `1` | yes | Longer or shorter along the bone, with what hangs from it. |
+| `scale-y` | number, 0 to 100 | `1` | yes | Wider or narrower across the bone, with what hangs from it. |
+
+## `<sway>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `strength` | number, 0 to 180 | `12` | yes | How far the tip turns to either side at most, in degrees, however many bones there are. The root hardly moves. |
+| `period` | number, 0.1 to 3600 | `6` | no | Seconds until everything repeats exactly. |
+| `swings` | whole number, 1 to 64 | `1` | no | Swings to and fro in one period. With several, each is a little different: `period="12" swings="3"` looks less mechanical than `period="4"`. |
+| `lag` | number, 0 to 4 | `0.3` | yes | How far the tip is behind the root, in swings: the wave that runs down the strand. |
+| `irregularity` | number, 0 to 1 | `0.3` | yes | 0 swings evenly; 1 hardly repeats within the period. |
+| `lean` | number, -180 to 180 | `0` | yes | How far the tip is turned all the time, in degrees, as by a steady wind. |
+| `phase` | number, 0 to 1 | `0` | yes | A head start, in swings. Strands side by side look best 0.05 to 0.1 apart. |
+| `seed` | whole number, 0 to 1e+06 | `0` | no | Picks another irregularity. |
 
 ## Built-in effects
 
@@ -306,8 +330,9 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | Lottie animations | 4, 16 MB each |
 | Shaders | 8, 64 KB of source each |
 | Sounds | 16, 30 seconds and 32 MB each |
+| Rigs | 8, 64 bones and 8192 vertices each, 32768 vertices together |
 | Settings | 32 |
-| Motions on one node | 16 |
+| Motions on one node, or on one bone | 16 |
 | Keys in one `<keys>` | 64 |
 | Video memory of all pictures once compressed | 512 MB (300 MB or less is best) |
 | A picture's longer side | 8192 pixels; larger ones are scaled down when imported |

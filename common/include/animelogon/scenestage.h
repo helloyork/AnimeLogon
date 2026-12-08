@@ -90,9 +90,15 @@ std::vector<Place> Places(const Frame &frame, const OwnSize &own, const Stage &s
 // How much of an image or a mask there is at a point of it, u and v from 0 to 1 across and down: its
 // alpha, or what it lets through.
 using Coverage = std::function<double(const std::wstring &asset, double u, double v)>;
+// Which places of a layer with a rig, as it is at rest, are seen at a point of its box, or outside it, now
+// that it is bent: none, one, or several where strands overlap. All in fractions of the box.
+using Unbend = std::function<std::vector<Point>(const Placed &layer, Point at)>;
+std::vector<Point> PlacesAt(const rig::Mesh &mesh, const std::vector<rig::Place> &posed, Point at);
 // The nodes that can be seen at a point of the canvas, the topmost first: pictures and fills that cover it
 // by more than a trace, with their masks and opacity and those of the groups they are in. Never groups
-// themselves, nor particles; what effects do to a picture is left out.
-std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const Stage &stage, Point at, const Coverage &coverage);
+// themselves, nor particles; what effects do to a picture is left out. Without `unbend`, layers with a rig
+// are where they are at rest.
+std::vector<const Node *> Under(const Frame &frame, const OwnSize &own, const Stage &stage, Point at, const Coverage &coverage,
+                                const Unbend &unbend = nullptr);
 
 }  // namespace animelogon::scenegraph

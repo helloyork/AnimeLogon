@@ -60,6 +60,26 @@ const Prop kLayer[] = {
     {L"fps", Type::Number, 1, 60, nullptr, false, L"24"},
     {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
     {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
+    {L"rig", Type::Asset, 0, 0, nullptr, false, L""},
+};
+const Prop kBone[] = {
+    {L"rotation", Type::Number, -36000, 36000, nullptr, true, L"0"},
+    {L"x", Type::Number, -10, 10, nullptr, true, L"0"},
+    {L"y", Type::Number, -10, 10, nullptr, true, L"0"},
+    {L"scale-x", Type::Number, 0, 100, nullptr, true, L"1"},
+    {L"scale-y", Type::Number, 0, 100, nullptr, true, L"1"},
+};
+// The time since the scene began is divided by the period and multiplied by the swings, and the seed picks
+// other waves: moved by a motion, any of these would make the strand jump. The others are free to move.
+const Prop kSway[] = {
+    {L"strength", Type::Number, 0, 180, nullptr, true, L"12"},
+    {L"period", Type::Number, 0.1, 3600, nullptr, false, L"6"},
+    {L"swings", Type::Integer, 1, 64, nullptr, false, L"1"},
+    {L"lag", Type::Number, 0, 4, nullptr, true, L"0.3"},
+    {L"irregularity", Type::Number, 0, 1, nullptr, true, L"0.3"},
+    {L"lean", Type::Number, -180, 180, nullptr, true, L"0"},
+    {L"phase", Type::Number, 0, 1, nullptr, true, L"0"},
+    {L"seed", Type::Integer, 0, 1000000, nullptr, false, L"0"},
 };
 const Prop kFill[] = {
     {L"color", Type::Color, 0, 0, nullptr, true, L"#000000"},
@@ -292,6 +312,7 @@ bool PackageExtension(AssetKind kind, std::wstring_view f) {
     case AssetKind::Video: return Ends(f, L".mp4") || Ends(f, L".mov") || Ends(f, L".mkv") || Ends(f, L".webm");
     case AssetKind::Lottie: return Ends(f, L".json");
     case AssetKind::Sound: return Ends(f, L".wav") || Ends(f, L".mp3") || Ends(f, L".m4a") || Ends(f, L".flac");
+    case AssetKind::Rig: return Ends(f, L".rig");
     default: return Ends(f, L".hlsl");
     }
 }
@@ -302,6 +323,7 @@ std::wstring StoredName(const Asset &a, size_t frame) {
     case AssetKind::Video: return L"video.mp4";
     case AssetKind::Lottie: return L"lottie/" + a.id + L".json";
     case AssetKind::Sound: return L"sounds/" + a.id + L".wav";
+    case AssetKind::Rig: return L"rigs/" + a.id + L".rig";
     default: return L"shaders/" + a.id + L".hlsl";
     }
 }
@@ -499,7 +521,7 @@ public:
     }
 
     bool Assets(const xml::Element &e) {
-        size_t images = 0, videos = 0, lotties = 0, shaders = 0, sounds = 0;
+        size_t images = 0, videos = 0, lotties = 0, shaders = 0, sounds = 0, rigs = 0;
         for (const auto &a : e.children) {
             Asset asset; asset.line = a.line;
             const auto *id = a.Find(L"id");
@@ -511,6 +533,7 @@ public:
             else if (a.name == L"video") asset.kind = AssetKind::Video;
             else if (a.name == L"lottie") asset.kind = AssetKind::Lottie;
             else if (a.name == L"sound") asset.kind = AssetKind::Sound;
+            else if (a.name == L"rig") asset.kind = AssetKind::Rig;
             else if (a.name == L"shader") {
                 const auto *kind = a.Find(L"kind");
                 if (!kind || (*kind != L"layer" && *kind != L"effect")) return Fail(a, L"a shader's kind is layer or effect");
@@ -545,6 +568,7 @@ public:
             case AssetKind::Lottie: if (++lotties > kMaxLotties) return Fail(a, L"too many Lottie animations"); break;
             case AssetKind::LayerShader: case AssetKind::EffectShader: if (++shaders > kMaxShaders) return Fail(a, L"too many shaders"); break;
             case AssetKind::Sound: if (++sounds > kMaxSounds) return Fail(a, L"too many sounds"); break;
+            case AssetKind::Rig: if (++rigs > kMaxRigs) return Fail(a, L"too many rigs"); break;
             default: if (++images > kMaxImages) return Fail(a, L"too many images"); break;
             }
             d.assets.push_back(std::move(asset));
@@ -583,7 +607,18 @@ public:
         return false;
     }
 
-    bool ReadMotion(const xml::Element &e, const Node *node, std::vector<Motion> *out) {
+    // The same for a bone: its pose's numbers, and those of its sway that may move.
+    static bool Target(const Bone &b, const std::wstring &property, Prop *out) {
+        auto look = [&](const Prop *begin, const Prop *end, const std::wstring &name) {
+            for (const Prop *p = begin; p != end; ++p) if (name == p->name && p->animated) { *out = *p; return true; }
+            return false;
+        };
+        if (property.rfind(L"sway.", 0) == 0) return b.sways && look(std::begin(kSway), std::end(kSway), property.substr(5));
+        return look(std::begin(kBone), std::end(kBone), property);
+    }
+
+    // A motion of a node, of a bone, or with neither of the camera.
+    bool ReadMotion(const xml::Element &e, const Node *node, std::vector<Motion> *out, const Bone *bone = nullptr) {
         Motion m; m.line = e.line;
         if (e.name == L"keys") m.kind = MotionKind::Keys;
         else if (e.name == L"wave") m.kind = MotionKind::Wave;
@@ -593,7 +628,9 @@ public:
         if (!property) return Fail(e, L"a motion needs a property");
         m.property = *property;
         Prop target{};
-        if (node) { if (!Target(*node, m.property, &target)) return Fail(e, L"not an animated property: " + m.property); }
+        if (node || bone) {
+            if (!(bone ? Target(*bone, m.property, &target) : Target(*node, m.property, &target))) return Fail(e, L"not an animated property: " + m.property);
+        }
         else {
             if (m.property != L"x" && m.property != L"y" && m.property != L"scale" && m.property != L"rotation")
                 return Fail(e, L"the camera moves x, y, scale and rotation");
@@ -734,6 +771,71 @@ public:
         return ++effects <= kMaxEffects || Fail(e, L"too many effects");
     }
 
+    static bool IsMotion(const xml::Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
+
+    // <bone id ...>: how a bone of the layer's rig is held and moved. Whether the rig has it is known only
+    // with the rig's file (CheckRigs).
+    bool ReadBone(const xml::Element &e, Node *n) {
+        if (!n->Find(L"rig")) return Fail(e, L"a bone needs a layer with a rig");
+        Bone b; b.line = e.line;
+        const auto *id = e.Find(L"id");
+        if (!id || !IsId(*id)) return Fail(e, L"a bone needs its id");
+        b.id = *id;
+        for (const Bone &other : n->bones) if (other.id == b.id) return Fail(e, L"one <bone> for a bone: " + b.id);
+        if (n->bones.size() == rig::kMaxBones) return Fail(e, L"too many bones");
+        auto find = [](const Prop *begin, const Prop *end, const std::wstring &name) {
+            for (const Prop *p = begin; p != end; ++p) if (name == p->name) return p;
+            return (const Prop *)nullptr;
+        };
+        for (const auto &[k, v] : e.attributes) {
+            if (k == L"id") continue;
+            const Prop *p = find(std::begin(kBone), std::end(kBone), k);
+            if (!p) return Fail(e, L"bone does not take " + k);
+            if (!Value(e.line, *p, v)) return false;
+            b.pose.emplace_back(k, v);
+        }
+        for (const auto &c : e.children) {
+            if (IsMotion(c)) continue;  // read once it is known whether there is a sway to move
+            if (c.name != L"sway") return Fail(c, L"bone cannot hold " + c.name);
+            if (b.sways || !c.children.empty()) return Fail(c, L"a bone has one <sway>, with nothing in it");
+            b.sways = true;
+            for (const auto &[k, v] : c.attributes) {
+                const Prop *p = find(std::begin(kSway), std::end(kSway), k);
+                if (!p) return Fail(c, L"sway does not take " + k);
+                Prop taken = *p;
+                // A number setting may stand for a whole number: its value is rounded.
+                if (!v.empty() && v[0] == L'$' && taken.type == Type::Integer) taken.type = Type::Number;
+                if (!Value(c.line, taken, v)) return false;
+                b.sway.emplace_back(k, v);
+            }
+        }
+        for (const auto &c : e.children) {
+            if (!IsMotion(c)) continue;
+            if (b.motions.size() == kMaxMotionsPerNode) return Fail(c, L"too many motions on one bone");
+            if (!ReadMotion(c, nullptr, &b.motions, &b)) return false;
+        }
+        n->bones.push_back(std::move(b));
+        return true;
+    }
+
+    // A rig bends the picture its mesh was made over: one the author named, or chose between by a setting.
+    // A picture the person puts in has another outline.
+    bool SuitsRig(const xml::Element &e, const Node &n) {
+        const std::wstring &source = *n.Find(L"source");
+        std::vector<std::wstring> named{source};
+        if (source[0] == L'$') {
+            const Setting *s = FindSetting(source.substr(1));
+            named.clear();
+            if (s && !s->image) for (const auto &o : s->base.options) named.push_back(o.value);
+        }
+        bool suits = !named.empty();
+        for (const auto &id : named) {
+            const Asset *a = d.FindAsset(id);
+            suits = suits && a && (a->kind == AssetKind::Image || a->kind == AssetKind::Frames);
+        }
+        return suits || Fail(e, L"a rig bends a layer whose source is an <image> or <frames> of the scene's own");
+    }
+
     bool ReadNode(const xml::Element &e, size_t depth, Node *out) {
         Node n; n.line = e.line;
         if (e.name == L"layer") n.kind = NodeKind::Layer;
@@ -758,10 +860,13 @@ public:
             for (const Prop &q : kCommon) if (k == q.name) p = &q;
             for (const Prop *q = own; q && q != ownEnd; ++q) if (k == q->name) p = q;
             if (!p) return Fail(e, Format(L"%s does not take %s", e.name.c_str(), k.c_str()));
-            if (!Value(e.line, *p, v, k == L"mask" ? std::vector<AssetKind>{AssetKind::Mask} : sources)) return false;
+            if (p->type == Type::Asset && k == L"rig") {
+                if (!Literal(*p, v, {AssetKind::Rig})) return Fail(e, L"rig: not a <rig> asset: " + v);
+            } else if (!Value(e.line, *p, v, k == L"mask" ? std::vector<AssetKind>{AssetKind::Mask} : sources)) return false;
             n.attributes.emplace_back(k, v);
         }
         if (n.kind == NodeKind::Layer && !n.Find(L"source")) return Fail(e, L"a layer needs a source");
+        if (n.Find(L"rig") && !SuitsRig(e, n)) return false;
         if (n.kind == NodeKind::Particles) {
             double most = 2000;
             if (const auto *m = n.Find(L"max")) Number(*m, &most);
@@ -788,7 +893,9 @@ public:
                 const Prop vec{L"value", Type::Vector, -kBig, kBig, nullptr, true, L""};
                 if (!Value(c.line, vec, *value)) return false;
                 n.params.emplace_back(*key, *value);
-            } else if (c.name == L"keys" || c.name == L"wave" || c.name == L"wander" || c.name == L"drive") {
+            } else if (c.name == L"bone" && n.kind == NodeKind::Layer) {
+                if (!ReadBone(c, &n)) return false;
+            } else if (IsMotion(c)) {
                 continue;  // read once the effects and params they may target are known
             } else if (n.kind == NodeKind::Group) {
                 Node child;
@@ -797,7 +904,7 @@ public:
             } else return Fail(c, Format(L"%s cannot hold %s", e.name.c_str(), c.name.c_str()));
         }
         for (const auto &c : e.children)
-            if (c.name == L"keys" || c.name == L"wave" || c.name == L"wander" || c.name == L"drive") {
+            if (IsMotion(c)) {
                 if (n.motions.size() == kMaxMotionsPerNode) return Fail(c, L"too many motions on one node");
                 if (!ReadMotion(c, &n, &n.motions)) return false;
             }
@@ -875,7 +982,7 @@ public:
             if (e.name == L"camera") {
                 if (++cameras > 1 || !e.attributes.empty()) return Fail(e, L"one <camera> without attributes");
                 for (const auto &c : e.children) {
-                    if (c.name != L"keys" && c.name != L"wave" && c.name != L"wander" && c.name != L"drive") return Fail(c, L"the camera holds motions");
+                    if (!IsMotion(c)) return Fail(c, L"the camera holds motions");
                     if (!ReadMotion(c, nullptr, &d.camera)) return false;
                 }
                 continue;
@@ -1058,6 +1165,39 @@ struct Evaluator {
         }
     }
 
+    // Each bone's own numbers come from its id, not its place among them, so that naming another bone
+    // leaves the wandering of the rest as it was.
+    PlacedBone Hold(const Bone &b, uint32_t salt) {
+        uint32_t own = Hash(salt, 0xB0E5u);
+        for (wchar_t c : b.id) own = Hash(own, (uint32_t)c);
+        auto number = [&](const Prop *props, const Attributes &written, const std::wstring &prefix, const wchar_t *name) {
+            const Prop *p = props;
+            while (wcscmp(p->name, name)) ++p;
+            std::wstring text = p->fallback;
+            for (const auto &[k, v] : written) if (k == name) text = Resolve(d, values, v);
+            auto v = Vec(text);
+            if (p->animated) Move(b.motions, own, prefix + name, &v, 1);
+            return (double)v[0];
+        };
+        PlacedBone out;
+        out.bone = &b;
+        auto pose = [&](const wchar_t *name) { return number(kBone, b.pose, L"", name); };
+        out.pose = {pose(L"rotation"), pose(L"x"), pose(L"y"), pose(L"scale-x"), pose(L"scale-y")};
+        out.sways = b.sways && !still;
+        if (out.sways) {
+            auto sway = [&](const wchar_t *name) { return number(kSway, b.sway, L"sway.", name); };
+            out.sway.strength = sway(L"strength");
+            out.sway.period = std::max(0.1, sway(L"period"));
+            out.sway.swings = (int)std::lround(sway(L"swings"));
+            out.sway.lag = sway(L"lag");
+            out.sway.irregularity = sway(L"irregularity");
+            out.sway.lean = sway(L"lean");
+            out.sway.phase = sway(L"phase");
+            out.sway.seed = (uint32_t)std::lround(std::max(0.0, sway(L"seed")));
+        }
+        return out;
+    }
+
     bool Place(const scenegraph::Node &n, Placed *out) {
         const uint32_t salt = Hash(0x51A7E000u, ++order);
         const auto *when = n.Find(L"when");
@@ -1110,6 +1250,8 @@ struct Evaluator {
         p.mask = p.text[L"mask"];
         p.localTime = in.time;
         if (n.kind == NodeKind::Layer) {
+            p.rig = p.text[L"rig"];
+            for (const Bone &b : n.bones) p.bones.push_back(Hold(b, salt));
             p.source = p.text[L"source"];
             if (const Asset *a = d.FindAsset(p.source); a && a->kind == AssetKind::Frames) {
                 const double fps = std::max(1.0, (double)f(L"fps")), length = a->files.size() / fps;
@@ -1311,6 +1453,64 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
+bool CheckRigs(const Document &d, const Rigs &rigs, std::wstring *why) {
+    auto fail = [&](int line, const std::wstring &s) {
+        if (why) *why = Format(L"line %d: %s", line, s.c_str());
+        return false;
+    };
+    size_t vertices = 0;
+    for (const Asset &a : d.assets) {
+        if (a.kind != AssetKind::Rig) continue;
+        const auto it = rigs.find(a.id);
+        if (it == rigs.end() || !it->second) return fail(a.line, L"the rig is missing: " + a.id);
+        if ((vertices += it->second->mesh.vertices.size()) > kMaxRigVertices) return fail(a.line, L"the rigs have too many vertices together");
+    }
+    std::function<bool(const Node &)> named = [&](const Node &n) {
+        for (const Bone &b : n.bones) {
+            const std::wstring &id = *n.Find(L"rig");
+            const auto &bones = rigs.at(id)->bones;
+            if (std::none_of(bones.begin(), bones.end(), [&](const rig::BoundBone &bound) { return bound.id == b.id; }))
+                return fail(b.line, L"the rig " + id + L" has no bone " + b.id);
+        }
+        for (const Node &c : n.children) if (!named(c)) return false;
+        return true;
+    };
+    for (const Node &n : d.nodes) if (!named(n)) return false;
+    return true;
+}
+
+bool ReadRigs(const Document &d, const std::function<bool(const std::wstring &, std::vector<uint8_t> *)> &bytes, Rigs *out, std::wstring *why) {
+    Rigs rigs;
+    for (const Asset &a : d.assets) {
+        if (a.kind != AssetKind::Rig) continue;
+        std::vector<uint8_t> file;
+        std::wstring reason = L"missing";
+        auto r = std::make_shared<rig::Rig>();
+        if (!bytes || !bytes(a.files.front(), &file) || !rig::Read(file.data(), file.size(), r.get(), &reason)) {
+            if (why) *why = Format(L"line %d: %s: %s", a.line, a.files.front().c_str(), reason.c_str());
+            return false;
+        }
+        rigs[a.id] = std::move(r);
+    }
+    if (!CheckRigs(d, rigs, why)) return false;
+    if (out) *out = std::move(rigs);
+    return true;
+}
+
+std::vector<rig::BonePose> PoseOf(const Placed &layer, const rig::Rig &rig, double time) {
+    std::vector<rig::BonePose> pose(rig.bones.size());
+    for (const PlacedBone &b : layer.bones)
+        for (size_t i = 0; i < rig.bones.size(); ++i) {
+            if (rig.bones[i].id != b.bone->id) continue;
+            rig::BonePose &p = pose[i];
+            p.rotation += b.pose.rotation;
+            p.x = b.pose.x, p.y = b.pose.y, p.scaleX = b.pose.scaleX, p.scaleY = b.pose.scaleY;
+            if (b.sways) rig::AddSway(rig.bones, (int)i, b.sway, time, &pose);
+            break;
+        }
+    return pose;
+}
+
 Size Natural(const Placed &p, Size parent, const OwnSize &own) {
     if (p.node->kind == NodeKind::Group) return Extent(p, parent, own);
     if (p.node->kind != NodeKind::Layer) return parent;
@@ -1446,6 +1646,24 @@ bool MostScale(const Document &d, const Node &n, double *out) {
     *out = s.Most() * std::max(x.Most(), y.Most());
     return true;
 }
+// The most a layer's bones can stretch its picture. What hangs from what is not known here, so as if each
+// bone hung from all the others; and a fifth more where they move, for the outer side of a bend.
+bool MostBoneScale(const Document &d, const Node &n, double *out) {
+    *out = 1;
+    for (const Bone &b : n.bones) {
+        double most = 1;
+        for (const wchar_t *name : {L"scale-x", L"scale-y"}) {
+            std::wstring written = L"1";
+            for (const auto &[k, v] : b.pose) if (k == name) written = v;
+            Span s;
+            if (!PropertySpan(d, b.motions, written, name, &s)) return false;
+            most = std::max(most, s.Most());
+        }
+        *out *= most;
+    }
+    if (!n.bones.empty()) *out *= 1.2;
+    return true;
+}
 // Whether a node's box is as written at every moment: its size and how it fills its parent are not
 // moved by motions or chosen by settings.
 bool KeepsBox(const Node &n) {
@@ -1532,6 +1750,9 @@ struct Reckoner {
         }
         if (n.kind == NodeKind::Particles) return Unbound(n);
         if (n.kind != NodeKind::Layer) return;
+        double bones = 1;
+        if (!MostBoneScale(d, n, &bones)) return Unbound(n);
+        factor *= bones;
         for (const Asset *a : Sources(d, n)) {
             if (a->kind != AssetKind::Image && a->kind != AssetKind::Frames) continue;
             unknown = false;
@@ -1617,6 +1838,7 @@ bool ReadsSound(const Document &d) {
     if (drives(d.camera)) return true;
     std::function<bool(const Node &)> reads = [&](const Node &n) {
         if (drives(n.motions)) return true;
+        for (const Bone &b : n.bones) if (drives(b.motions)) return true;
         if (const auto *w = n.Find(L"when"); w && audio(*w)) return true;
         for (const Effect &e : n.effects) if (audio(e.when)) return true;
         for (const Node &c : n.children) if (reads(c)) return true;
@@ -1630,6 +1852,7 @@ bool Moves(const Document &d) {
     if (!d.camera.empty()) return true;
     std::function<bool(const Node &)> moves = [&](const Node &n) {
         if (!n.motions.empty() || n.kind == NodeKind::Particles) return true;
+        for (const Bone &b : n.bones) if (b.sways || !b.motions.empty()) return true;
         if (n.kind == NodeKind::Layer) {
             const auto *src = n.Find(L"source");
             const Asset *a = src ? d.FindAsset(*src) : nullptr;
@@ -1704,6 +1927,7 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Vector: return L"one to four numbers, or a colour";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
+        if (std::wstring(p.name) == L"rig") return L"a `<rig>` asset's id";
         return element == L"particles" ? L"an `<image>` or `<frames>` asset's id"
                                        : L"an `<image>`, `<frames>`, `<video>`, `<lottie>` or `kind=\"layer\"` `<shader>` asset's id";
     }
@@ -1724,6 +1948,8 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"layer", std::begin(kLayer), std::end(kLayer));
     add(L"fill", std::begin(kFill), std::end(kFill));
     add(L"particles", std::begin(kParticles), std::end(kParticles));
+    add(L"bone", std::begin(kBone), std::end(kBone));
+    add(L"sway", std::begin(kSway), std::end(kSway));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
     return out;
 }

@@ -26,6 +26,11 @@ bool Apply(Renderer *renderer, const ipc::UpdateRecord &r, const uint8_t *payloa
         if (r.x < 0 || r.y < 0 || r.width < 1 || r.height < 1 || r.x > most || r.y > most || r.width > most || r.height > most) break;
         return renderer->FillPicture(r.texture, {r.x, r.y, r.x + r.width, r.y + r.height}, payload, r.bytes, why);
     }
+    case ipc::UpdateKind::Rig: {
+        // Copied first: what is checked is what is read.
+        const std::vector<uint8_t> file(payload, payload + std::min<size_t>(r.bytes, rig::kMaxBytes + 1));
+        return renderer->KeepRig(r.texture, file.data(), file.size(), why);
+    }
     case ipc::UpdateKind::Drop: return renderer->DropPicture(r.texture, why);
     case ipc::UpdateKind::Show: {
         if (r.bindings > r.bytes) break;

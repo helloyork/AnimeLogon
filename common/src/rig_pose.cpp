@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
+#include <utility>
 #include <vector>
 
 #include "animelogon/draw.h"
@@ -89,6 +91,70 @@ void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out) 
         out[v].x = (c * ux - s * uy + 2 * (r * dx - z * dy) / n) / width;
         out[v].y = (s * ux + c * uy + 2 * (r * dy + z * dx) / n) / height;
     }
+}
+
+namespace {
+// Out from each corner of the border by the sum of its edges' outward directions, as long as keeps the seam's
+// width on either side of it, and at most twice that at a sharp one.
+template <typename At, typename To>
+void Outward(const Mesh &mesh, const Fringe &fringe, At at, To to) {
+    struct Way {
+        float x = 0, y = 0, edges = 0;
+    };
+    const float w = (float)mesh.width, h = (float)mesh.height;
+    std::vector<Way> ways(fringe.border.size());
+    for (const auto &e : fringe.edges) {
+        const Place a = at(fringe.border[e[0]]), b = at(fringe.border[e[1]]);
+        const float dx = (b.x - a.x) * w, dy = (b.y - a.y) * h, square = dx * dx + dy * dy;
+        if (!(square > 1e-6f)) continue;
+        const float part = 1 / std::sqrt(square);
+        for (uint16_t k : e) ways[k].x += dy * part, ways[k].y -= dx * part, ways[k].edges += 1;
+    }
+    for (size_t k = 0; k < ways.size(); ++k) {
+        const Way &o = ways[k];
+        const float square = o.x * o.x + o.y * o.y;
+        const float reach = square > 1e-6f ? std::min(o.edges / square, 2 / std::sqrt(square)) : 0;
+        to(k, Place{o.x * reach / w, o.y * reach / h});
+    }
+}
+}  // namespace
+
+Fringe FringeOf(const Mesh &mesh) {
+    std::set<std::pair<uint16_t, uint16_t>> sides;
+    for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3)
+        for (int i = 0; i < 3; ++i) sides.insert({mesh.triangles[t + i], mesh.triangles[t + (i + 1) % 3]});
+    Fringe out;
+    std::vector<int> place(mesh.vertices.size(), -1);
+    auto twin = [&](uint16_t v) {
+        if (place[v] < 0) {
+            place[v] = (int)out.border.size();
+            out.border.push_back(v);
+        }
+        return (uint16_t)place[v];
+    };
+    for (const auto &[a, b] : sides) {
+        if (sides.count({b, a})) continue;
+        const Vertex p = mesh.vertices[a], q = mesh.vertices[b];
+        if ((p.x == q.x && (p.x == 0 || p.x == mesh.width)) || (p.y == q.y && (p.y == 0 || p.y == mesh.height))) continue;
+        out.edges.push_back({twin(a), twin(b)});
+    }
+    for (const auto &e : out.edges) {
+        const uint16_t a = out.border[e[0]], b = out.border[e[1]];
+        const uint16_t outA = (uint16_t)(mesh.vertices.size() + e[0]), outB = (uint16_t)(mesh.vertices.size() + e[1]);
+        out.triangles.insert(out.triangles.end(), {a, outA, outB, a, outB, b});
+    }
+    out.outward.resize(out.border.size());
+    Outward(mesh, out, [&](uint16_t v) { return RestPlace(mesh, mesh.vertices[v]); }, [&](size_t k, Place way) { out.outward[k] = way; });
+    return out;
+}
+
+void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest) {
+    const float wide = (float)width;
+    Outward(mesh, fringe, [&](uint16_t v) { return posed[v]; }, [&](size_t k, Place way) {
+        const Place at = posed[fringe.border[k]], rest = RestPlace(mesh, mesh.vertices[fringe.border[k]]), still = fringe.outward[k];
+        twins[k] = {at.x + way.x * wide, at.y + way.y * wide};
+        atRest[k] = {rest.x + still.x * wide, rest.y + still.y * wide};
+    });
 }
 
 void AddSway(const std::vector<BoundBone> &bones, int root, const Sway &sway, double time, std::vector<BonePose> *pose) {
