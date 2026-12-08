@@ -348,3 +348,6 @@ target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)
 target_sources(animelogon_tests PRIVATE css_picture_tests.cpp)
 # A scene drawn while it is being made: its updates' ring, the renderer on WARP, and both in the sandbox.
 target_sources(animelogon_tests PRIVATE scenelive_tests.cpp)
+# The settings app's scene preview, in the sandbox, while its values change.
+target_sources(animelogon_tests PRIVATE scenepreview_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)

@@ -716,7 +716,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if (reread) Reread();
         }
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();) {
-            if (GetTickCount64()-it->second.used > 1500) it=scenePreviews_.erase(it); else ++it;
+            // A scene shown still is asked for nothing until something changes, and draws nothing: it is
+            // kept a while, so that the next change does not wait for its renderer to start.
+            if (GetTickCount64()-it->second.used > (it->second.still ? 30000u : 1500u)) it=scenePreviews_.erase(it); else ++it;
         }
         // A scene theme's still with its values, drawn by the lock screen after the theme's pictures
         // were drawn from still.bmp: those pictures are fetched again.
@@ -1445,9 +1447,9 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     }
     if (plugin) *plugin = plugged;
     // A plugin's program draws at one of a few widths, which the page scales to its own: one that
-    // loads its whole room is not started again for every size the window passes through. So does a
-    // web wallpaper's page.
-    if ((plugged || web) && *width) {
+    // loads its whole room is not started again for every size the window passes through. So do a
+    // web wallpaper's page and a scene's renderer.
+    if (*width) {
         static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
         UINT drawn = kWidths[std::size(kWidths) - 1];
         for (UINT w : kWidths)
@@ -1492,32 +1494,19 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
         entry.plugin.reset();
-        entry.preview=std::make_unique<scene::Preview>(); entry.signature=signature;
+        entry.preview=std::make_unique<scene::Preview>(); entry.signature=signature; entry.sent=false;
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
                                           library_.settings().render.quality);
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
     }
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
-    if (entry.failed || tooSlow || wallpaper.sceneLegacy) {
+    if (entry.failed || tooSlow || wallpaper.sceneLegacy || entry.preview->Still()) {
         Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
     }
-    scene::Inputs input;
-    entry.preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
-    bool mediaReady=false; data::Snapshot snapshot; snapshot.media=previewMedia_.Get(library_.settings().media,&mediaReady);
-    if (!mediaReady) return false;
-    snapshot.battery=data::ReadBattery();
-    FILETIME utc{}; GetSystemTimeAsFileTime(&utc);
-    scene::SetData(&input.data,snapshot,((uint64_t)utc.dwHighDateTime<<32)|utc.dwLowDateTime);
-    input.data.time=time;
-    if (!entry.preview->Frame(input,motion,bytes,&why)) {
-        if (entry.preview->Failed(&why)) { entry.failed=true; ALOG(L"preview: scene %s stopped (%s)",wallpaper.id.c_str(),why.c_str()); }
-        return false;
-    }
-    // A scene has no parts to drag: its settings are all the user changes.
-    *bounds=L"[]"; *pictureBytes = bytes->size(); return true;
+    return ScenePicture(id, query, time, motion, &entry, bytes, bounds, headers, pictureBytes);
 }
 
 namespace {
@@ -1560,6 +1549,8 @@ int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths 
 constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
 // SharedFrame's: the body is JSON saying where in the shared memory the frame is.
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
+// ScenePicture's: the page asks again though it wants only one picture.
+constexpr const wchar_t *kMoreFrames = L"X-Scene-More: 1";
 
 // The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
 // straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
@@ -1886,11 +1877,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
 
 // Tens of megabytes a second do not go well through a resource response, whose stream WebView2
 // reads at a fraction of that rate (a 2560 x 1440 frame and its front took about 70 ms), and a
-// bitmap is then decoded again on the page's side. So a plugin's frames, and a web wallpaper's, go
-// through memory the page shares, made once for the entry and handed to the page with a token; the
-// response only says where in it the frame is, and the page puts the pixels on a canvas as they
-// are. It holds the frame's pixels and after them its front's (a plugin's characters). The page reads it while it handles the response and
-// asks for the next frame only after, and this writes into it only while answering one.
+// bitmap is then decoded again on the page's side. So a plugin's frames, a web wallpaper's and a
+// scene's go through memory the page shares, made once for the entry and handed to the page with a
+// token; the response only says where in it the frame is, and the page puts the pixels on a canvas as
+// they are. It holds the frame's pixels and after them its front's (a plugin's characters). The page
+// reads it while it handles the response and asks for the next frame only after, and this writes into
+// it only while answering one.
 bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
                        std::vector<uint8_t> *bytes, std::wstring *headers) {
     if (entry->unshared || f.width <= 0 || f.height <= 0) return false;
@@ -1945,6 +1937,57 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
     const std::string utf8 = ToUtf8(json);
     bytes->assign(utf8.begin(), utf8.end());
     *headers = kSharedFrame;
+    return true;
+}
+
+bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, double time, bool motion, SceneEntry *entry,
+                        std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
+    entry->still = !motion;
+    entry->preview->SetValues(library_.settings().OverridesFor(id).wallpaperValues);
+    // What plays is read anew after a while in which nothing asked; until it is known, the scene goes on
+    // with what was known before, and one that has drawn nothing yet waits for it.
+    bool known = false;
+    data::Snapshot snapshot;
+    snapshot.media = previewMedia_.Get(library_.settings().media, &known);
+    if (known) entry->media = snapshot.media;
+    else if (entry->sent) snapshot.media = entry->media;
+    else {
+        *headers = kSameFrame;
+        return true;
+    }
+    snapshot.battery = data::ReadBattery();
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    scene::Inputs input;
+    scene::SetData(&input.data, snapshot, ((uint64_t)utc.dwHighDateTime << 32) | utc.dwLowDateTime);
+    input.data.time = time;
+    std::wstring why;
+    bool fresh = false;
+    const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
+    if (!f) {
+        if (entry->preview->Failed(&why)) {
+            entry->failed = true;
+            ALOG(L"preview: scene %s stopped (%s)", entry->wallpaper.id.c_str(), why.c_str());
+            return false;
+        }
+        // Starting: the page asks again shortly, its still showing meanwhile.
+        *headers = kSameFrame;
+        return true;
+    }
+    // One sent already is sent again only to a page that asks for a single picture and has it whole.
+    if (!fresh && entry->sent && (motion || !f->current)) {
+        *headers = kSameFrame;
+        return true;
+    }
+    entry->sent = true;
+    // A scene has no parts to drag: its settings are all the user changes.
+    *bounds = L"[]";
+    if (!SharedFrame(id, query, *f, false, entry, bytes, headers)) {
+        *bytes = bitmap::Build(f->width, f->height, f->back.data(), f->back.size());
+        *pictureBytes = bytes->size();
+    }
+    // A single picture drawn before the change it was asked for after: the next is on its way.
+    if (!motion && !f->current) *headers += (headers->empty() ? L"" : L"\r\n") + std::wstring(kMoreFrames);
     return true;
 }
 
@@ -2590,7 +2633,10 @@ void Host::OnMessage(const json::Value &m) {
         UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);
         width = width ? std::min<UINT>(width, 3840) : 960;
         if (!height) Shape(id, width, &height);
-        scenePreviews_.erase(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
+        const auto entry = scenePreviews_.find(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
+        // The page goes on at another size, which the same scene most often draws; one that no longer
+        // does is let go of once nothing has asked it for a frame in a while (WM_TIMER).
+        if (entry != scenePreviews_.end() && !(m[L"resized"].Bool() && entry->second.preview)) scenePreviews_.erase(entry);
         return;
     }
     const std::wstring op = m[L"op"].Str();

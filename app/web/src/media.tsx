@@ -296,7 +296,7 @@ function place(el: HTMLElement, box: string | number[] | null | undefined) {
   Object.assign(el.style, { inset: 'auto', left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
 }
 
-// The memory a plugin's frames come through (host.cpp SharedFrame), as WebView2 hands it over, by the
+// The memory frames come through (host.cpp SharedFrame), as WebView2 hands it over, by the
 // token the native side gave it, and how many SceneFrames read each.
 type WebView = {
   addEventListener(type: 'sharedbufferreceived', listener: (e: { additionalData?: { sceneFrames?: number }; getBuffer(): ArrayBuffer }) => void): void;
@@ -359,16 +359,17 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 }
 
 // A scene's frames at `width` x `height` (0: the theme's own shape). With `moving`, frames follow
-// one another; otherwise one frame is shown, and fetched again whenever `refresh` changes.
+// one another; otherwise one frame is shown, and fetched again whenever `refresh` changes. Frames come
+// through memory shared with the page, the response saying where in it they are, and are put on a
+// canvas; where memory cannot be shared, as bitmaps. When nothing new has been drawn, the answer is
+// 204, and the page asks again shortly; so it does when a single frame is older than what it was asked
+// for after (X-Scene-More), as while a setting is dragged.
 // A plugin's program draws them as well (host.cpp PluginFrame), which can say more:
-// - its frames come through memory shared with the page, the response saying where in it they are,
-//   and are put on a canvas; where memory cannot be shared, as bitmaps like a scene's;
 // - `front` is where its characters go again, alone, over the components, from the same frame;
 // - a frame of the sign-in screen is the characters over nothing, cut to where they are (its box);
 // - `lock` asks for the lock screen preview's own program, apart from the theme page's, with its
 //   sound when `audio`;
-// - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer;
-// - when it has drawn nothing new, the answer is 204, and the page asks again shortly.
+// - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer.
 // A web wallpaper's page is drawn by web.exe (host.cpp WebFrame), whose frames say where the page takes
 // clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere). With `audio` its sound
 // plays as well, from a page of its own.
@@ -400,9 +401,21 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
   const own = `${lock ? '&for=lock' : ''}${audio ? '&audio=1' : ''}`;
+  // What is drawn, whatever its size, and whether this is leaving the page: frames that end because the
+  // size changed go on from the same scene (host.cpp SceneKey draws at a few widths), and the memory
+  // they come through (`read`, its token) is kept for them.
+  const drawn = `${theme}${own}${moving}`;
+  const latest = useRef(drawn);
+  latest.current = drawn;
+  const leaving = useRef(false);
+  const read = useRef(0);
+  useEffect(() => {
+    leaving.current = false;
+    return () => { leaving.current = true; };
+  }, []);
 
   useEffect(() => {
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, reading = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -436,10 +449,10 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           const memory = await sharedMemory(at.token);
           if (!active || ticket !== serial) return;
           if (!memory) throw new Error('no shared memory');
-          if (reading !== at.token) {
+          if (read.current !== at.token) {
             readShared(at.token, 1);
-            if (reading) readShared(reading, -1);
-            reading = at.token;
+            if (read.current) readShared(read.current, -1);
+            read.current = at.token;
           }
           // Read at once: the native side writes the next frame there only when it is asked for it.
           if (canvas.current) {
@@ -498,7 +511,10 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
-          if (!moving) return;
+          if (!moving) {
+            if (response.headers.get('X-Scene-More')) timer = window.setTimeout(next, 8);
+            return;
+          }
         }
       } catch {
         if (++attempts > 100) return;
@@ -516,8 +532,12 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       clearTimeout(timer);
       characters(null);
       urls.forEach(u => URL.revokeObjectURL(u));
-      if (reading) readShared(reading, -1);
-      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!audio });
+      const resized = !leaving.current && latest.current === drawn;
+      if (!resized && read.current) {
+        readShared(read.current, -1);
+        read.current = 0;
+      }
+      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!audio, resized });
     };
   }, [theme, size, own, moving]);
 
