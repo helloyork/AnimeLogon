@@ -241,3 +241,22 @@ TEST(SandboxChildMadeAsideDoesNotHoldAnother) {
     CHECK(slow.Gone(5000) && quick.Gone(5000));
     CloseHandle(given);
 }
+
+// While Windows starts, what makes containers may not answer yet: that is asked again until it does, and
+// nothing else is.
+TEST(SandboxAsksAgainOnlyWhileNobodyAnswers) {
+    const HRESULT nobody = HRESULT_FROM_WIN32(EPT_S_NOT_REGISTERED);
+    int calls = 0;
+    const ULONGLONG later = GetTickCount64() + 20000;
+    CHECK(sandbox::OnceAnswered([&] { return ++calls < 4 ? nobody : S_OK; }, later) == S_OK && calls == 4);
+    calls = 0;
+    CHECK(sandbox::OnceAnswered([&] { return ++calls, E_ACCESSDENIED; }, later) == E_ACCESSDENIED && calls == 1);
+    // Long after Windows has started it is an answer like any other.
+    calls = 0;
+    CHECK(sandbox::OnceAnswered([&] { return ++calls, nobody; }, 0) == nobody && calls == 1);
+    // And nobody goes on asking for a child that is no longer wanted.
+    calls = 0;
+    std::atomic<bool> unwanted{false};
+    CHECK(sandbox::OnceAnswered([&] { unwanted = ++calls == 2; return nobody; }, later, &unwanted) == nobody && calls == 2);
+    CHECK(GetTickCount64() < later);
+}

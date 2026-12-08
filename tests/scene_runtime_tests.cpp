@@ -2,13 +2,29 @@
 // the video input, including when it was published while the renderer was still starting.
 #include "check.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/paths.h"
 #include "animelogon/scenehost.h"
+#include "heldfile.h"
 #include "texencode.h"
 #include <algorithm>
 #include <cstdio>
 
 using namespace animelogon;
 using Microsoft::WRL::ComPtr;
+
+// D3D_DRIVER_TYPE_HARDWARE can still select the Basic Render Driver on hosted runners, and scene.exe
+// needs a real display adapter for AppContainer shared textures.
+static bool Software(ID3D11Device *device) {
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter1> adapter1;
+    DXGI_ADAPTER_DESC1 description{};
+    const bool identified = SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+        SUCCEEDED(adapter.As(&adapter1)) && SUCCEEDED(adapter1->GetDesc1(&description));
+    CHECK(identified);
+    return !identified || (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+        (description.VendorId == 0x1414 && description.DeviceId == 0x8c);
+}
 
 TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
     ComPtr<ID3D11Device> device;
@@ -17,18 +33,7 @@ TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
         std::printf("  skipped: no hardware adapter for sandbox scene textures\n");
         return;
     }
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIAdapter1> adapter1;
-    DXGI_ADAPTER_DESC1 description{};
-    const bool identified = SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
-        SUCCEEDED(adapter.As(&adapter1)) && SUCCEEDED(adapter1->GetDesc1(&description));
-    CHECK(identified);
-    if (!identified) return;
-    // D3D_DRIVER_TYPE_HARDWARE can still select the Basic Render Driver on hosted runners.
-    // This test, like scene.exe, needs a real display adapter for AppContainer shared textures.
-    if ((description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
-        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+    if (Software(device.Get())) {
         std::printf("  skipped: software adapter cannot run the hardware scene texture check\n");
         return;
     }
@@ -86,4 +91,44 @@ TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
     acknowledged(publish(1, 0, 0), 255, 0, 0);
     acknowledged(publish(0, 0, 1), 0, 0, 255);
     acknowledged(publish(1, 0, 0), 255, 0, 0);
+}
+
+// Windows takes its time over scene.exe, as it may while it starts: whoever asked goes on meanwhile, also
+// when it no longer wants the scene, and the scene is drawn once scene.exe is there.
+TEST(SceneRendererStillBeingMadeHoldsNobody) {
+    std::wstring why;
+    ComPtr<ID3D11Device> device;
+    if (!scene::Device(&device, &why)) {
+        std::printf("  skipped: no graphics card\n");
+        return;
+    }
+    const std::string xml = "<scene format=\"2\" name=\"Fill\" width=\"64\" height=\"64\"><fill color=\"#FF0000\"/></scene>";
+    const scene::Files files{{L"scene.xml", {xml.begin(), xml.end()}}};
+    scene::Options options;
+    options.tier = {true, 60, 1};
+    options.aside = true;
+    scene::Host kept, dropped;
+    HeldFile held(paths::ModuleDir() + L"scene.exe");
+    CHECK(held.held());
+    ULONGLONG before = GetTickCount64();
+    CHECK(kept.Start(device.Get(), files, 64, 64, options, &why));
+    CHECK(dropped.Start(device.Get(), files, 64, 64, options, &why));
+    CHECK(GetTickCount64() - before < 5000);
+    CHECK(held.Wanted(10000));
+    CHECK(kept.Arrive(&why) == scene::Host::Arrival::Waiting);
+    CHECK(!kept.Failed(&why) && !kept.Ready() && !kept.Poll());
+    kept.SetRunning(true, {});
+    before = GetTickCount64();
+    dropped.Stop();
+    CHECK(GetTickCount64() - before < 2000);
+    CHECK(held.held());
+    CHECK(dropped.Arrive(&why) == scene::Host::Arrival::Failed);
+    held.Release();
+    auto arrival = scene::Host::Arrival::Waiting;
+    for (int i = 0; i < 2000 && arrival == scene::Host::Arrival::Waiting; ++i, Sleep(10)) arrival = kept.Arrive(&why);
+    CHECK(arrival == scene::Host::Arrival::Here && kept.ProcessId());
+    if (Software(device.Get())) return;
+    for (int i = 0; i < 2000 && !kept.Ready() && !kept.Failed(&why); ++i, Sleep(10)) kept.Poll();
+    if (!kept.Ready()) std::wprintf(L"  %s\n", why.c_str());
+    CHECK(kept.Ready());
 }

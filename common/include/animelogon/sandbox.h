@@ -24,6 +24,8 @@
 
 #include <windows.h>
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -70,6 +72,12 @@ struct Options {
 // The id of the process that made a profile of AnimeLogon's own form, AnimeLogon.<kind>.<pid>.<serial>
 // in any case (Options::profile); 0 for any other name.
 DWORD MakerOf(const std::wstring &profile);
+
+// Making and deleting a profile needs services of Windows that start with it. Until they answer,
+// Windows 11 has been seen to wait, and Windows 10 to refuse at once. This makes `call` again every tenth
+// of a second while it says nobody answers, until the tick count `until` or until `*given` is set, and
+// returns what it said last.
+HRESULT OnceAnswered(const std::function<HRESULT()> &call, ULONGLONG until, const std::atomic<bool> *given = nullptr);
 
 // Deletes the AppContainer profiles this account's processes left behind, and returns how many it
 // deleted. A Process deletes its profile when it goes, but a process ended from outside -- the

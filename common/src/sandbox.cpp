@@ -132,6 +132,14 @@ HRESULT MakeProfile(const std::wstring &name, const std::wstring &displayName, c
     return made;
 }
 
+// Until when a refusal may only mean that Windows is still starting: in its first minutes, half a minute
+// from now. Later on it means what it says.
+ULONGLONG StartsUntil() {
+    constexpr ULONGLONG kWindowsStarts = 3 * 60000, kMost = 30000;
+    const ULONGLONG now = GetTickCount64();
+    return now < kWindowsStarts ? now + kMost : 0;
+}
+
 std::atomic<unsigned> serial{0};
 // Making a desktop selects another window station for the whole process for a moment.
 std::mutex stationMutex;
@@ -177,6 +185,16 @@ DWORD MakerOf(const std::wstring &profile) {
     return pid <= 0xFFFFFFFFull ? (DWORD)pid : 0;
 }
 
+HRESULT OnceAnswered(const std::function<HRESULT()> &call, ULONGLONG until, const std::atomic<bool> *given) {
+    for (;;) {
+        const HRESULT said = call();
+        const bool nobody = said == HRESULT_FROM_WIN32(EPT_S_NOT_REGISTERED) || said == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE) ||
+                            said == HRESULT_FROM_WIN32(RPC_S_UNKNOWN_IF);
+        if (!nobody || GetTickCount64() >= until || (given && given->load())) return said;
+        Sleep(100);
+    }
+}
+
 int SweepLeftovers() {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kMappings, 0, KEY_READ, &key) != ERROR_SUCCESS) return 0;
@@ -198,7 +216,7 @@ int SweepLeftovers() {
     int deleted = 0;
     for (const std::wstring &name : left) {
         if (Runs(MakerOf(name))) continue;  // deleting takes time: the id may be a new process's by now
-        const HRESULT e = DeleteAppContainerProfile(name.c_str());
+        const HRESULT e = OnceAnswered([&] { return DeleteAppContainerProfile(name.c_str()); }, StartsUntil());
         if (SUCCEEDED(e)) ++deleted;
         else ALOG(L"sandbox: %s, left behind, could not be deleted (0x%08lX)", name.c_str(), (unsigned long)e);
     }
@@ -224,18 +242,27 @@ struct Process::Birth {
     std::vector<HANDLE> inherit;
     std::vector<BYTE> storage;
     LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    std::atomic<bool> unwanted{false};  // nobody waits for the child any more
     Making making;
 
     bool MakeContainer() {
         failed = L"creating the AppContainer profile";
-        HRESULT made = MakeProfile(profile, displayName, description);
-        // A profile of this very name can only have been left by an earlier process that had this
-        // process's id and ended without deleting it (SweepLeftovers): it goes, and this one is made.
-        if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-            ALOG(L"sandbox: %s was left behind by an earlier process with this id -- made again", profile.c_str());
-            DeleteAppContainerProfile(profile.c_str());
-            made = MakeProfile(profile, displayName, description);
-        }
+        const ULONGLONG began = GetTickCount64();
+        int tries = 0;
+        const HRESULT made = OnceAnswered([&] {
+            ++tries;
+            const HRESULT e = MakeProfile(profile, displayName, description);
+            if (e != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) return e;
+            // A profile of this very name can only have been left by an earlier process that had this
+            // process's id and ended without deleting it (SweepLeftovers), or by the try before: it
+            // goes, and this one is made.
+            if (tries == 1) ALOG(L"sandbox: %s was left behind by an earlier process with this id -- made again", profile.c_str());
+            const HRESULT gone = DeleteAppContainerProfile(profile.c_str());
+            return FAILED(gone) ? gone : MakeProfile(profile, displayName, description);
+        }, StartsUntil(), &unwanted);
+        if (tries > 1)
+            ALOG(L"sandbox: %s %s after %d tries in %llu ms, as Windows was starting", profile.c_str(), SUCCEEDED(made) ? L"made" : L"not made",
+                 tries, GetTickCount64() - began);
         if (FAILED(made)) {
             SetLastError(HRESULT_CODE(made));
             return false;
@@ -256,6 +283,7 @@ struct Process::Birth {
                                     &si.StartupInfo, made) != FALSE;
     }
     ~Birth() {
+        unwanted = true;
         making.End();  // first: it uses the rest
         if (list) DeleteProcThreadAttributeList(list);
         if (package) FreeSid(package);

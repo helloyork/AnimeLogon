@@ -7,6 +7,8 @@
 #include "wallhealth.h"
 // Renderers survive an appearance. A failure is counted once per lock, and stored (wallhealth.h) so a
 // graphics reset followed by a new overlay does not erase the consecutive-failure limit.
+// scene.exe is made aside (making.h), as while Windows starts that alone can take ten seconds: the screen
+// is covered, draws and answers meanwhile, and a scene's time counts from when scene.exe runs.
 class Scenes {
 public:
     explicit Scenes(WallpaperHealth &health) : health_(health) {}
@@ -41,6 +43,8 @@ private:
         int width = 0, height = 0, failures = 0;
         ULONGLONG last = 0, fade = 0;
         bool failed = false, active = false, everReady = false;
+        bool starting = false;  // scene.exe is still being made, since `asked`
+        ULONGLONG asked = 0;
         bool blocked = false;
         bool staticOnly = false;
         bool hears = false;  // the scene reads audio.* (scenegraph::ReadsSound)
@@ -50,6 +54,9 @@ private:
         // The video goes over whole: the renderer fits it into its node.
         animelogon::Scaling fit = animelogon::Scaling::Stretch;
     };
+    // Takes a scene.exe that has been made. True once it runs; false while it is being made, and when it
+    // could not be, which has then been counted if the scene plays this lock.
+    bool Arrived(Entry &e, ULONGLONG now);
     std::map<std::wstring, Entry> entries_;
     animelogon::RenderSettings render_;
     // The power state at the start of this lock asked for the still picture.

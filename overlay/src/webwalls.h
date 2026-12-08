@@ -35,9 +35,8 @@
 
 class WebWalls {
 public:
-    static constexpr ULONGLONG kPrepareMs = 15000;  // from its start until the page shows something
-    // The same for a run started in Windows' first minutes, when everything else starts as well.
-    static constexpr ULONGLONG kPrepareStartingMs = 60000, kWindowsStartsMs = 3 * 60000;
+    // From its start until the page shows something; while Windows starts, kPrepareStartingMs.
+    static constexpr ULONGLONG kPrepareMs = 15000;
     static constexpr ULONGLONG kFadeMs = 500;       // the page coming in over the still
     static constexpr ULONGLONG kHeartbeatMs = 2000;
     // The largest page drawn: a 4K screen, as the import draws its still. A wall of displays larger
