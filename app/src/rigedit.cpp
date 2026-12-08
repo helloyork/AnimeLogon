@@ -287,6 +287,25 @@ using Queue = std::priority_queue<Next, std::vector<Next>, std::greater<Next>>;
 
 constexpr std::pair<int, int> kBeside[]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
+// The cells that are `among`, in the pieces they hang together in.
+std::vector<std::vector<int>> PiecesOf(const Cells &c, const std::vector<uint8_t> &among) {
+    std::vector<std::vector<int>> out;
+    std::vector<uint8_t> left = among;
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (!left[i]) continue;
+        std::vector<int> piece(1, (int)i);
+        left[i] = 0;
+        for (size_t n = 0; n < piece.size(); ++n)
+            for (const auto &[dx, dy] : kBeside) {
+                const int x = piece[n] % c.w + dx, y = piece[n] / c.w + dy;
+                if (x < 0 || y < 0 || x >= c.w || y >= c.h || !left[c.At(x, y)]) continue;
+                left[c.At(x, y)] = 0, piece.push_back((int)c.At(x, y));
+            }
+        out.push_back(std::move(piece));
+    }
+    return out;
+}
+
 // Which cells are part of the strand along `line`: what looks like it and hangs together with it, a mass of hair with the
 // line drawn in it. Those beyond the outline are as the nearest inside.
 std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
@@ -339,22 +358,12 @@ std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
     };
 
     // Specks of another colour in it, a highlight or an ornament, are part of it.
-    std::vector<uint8_t> other(cells, 0), seen(cells, 0);
+    std::vector<uint8_t> other(cells, 0);
     for (size_t i = 0; i < cells; ++i) other[i] = c.in[i] && (!close(c.color[i]) || unlike(c.color[i], some) > alike);
-    std::vector<int> speck;
-    for (size_t i = 0; i < cells; ++i) {
-        if (!other[i] || seen[i]) continue;
-        speck.assign(1, (int)i);
-        seen[i] = 1;
-        for (size_t n = 0; n < speck.size(); ++n)
-            for (const auto &[dx, dy] : kBeside) {
-                const int x = speck[n] % c.w + dx, y = speck[n] / c.w + dy;
-                if (x < 0 || y < 0 || x >= c.w || y >= c.h || !other[c.At(x, y)] || seen[c.At(x, y)]) continue;
-                seen[c.At(x, y)] = 1, speck.push_back((int)c.At(x, y));
-            }
-        if (speck.size() * c.size * c.size < 0.0015 * kSide * kSide)
+    const auto smaller = [&](const std::vector<int> &piece, double than) { return (double)piece.size() * c.size * c.size < than * kSide * kSide; };
+    for (const std::vector<int> &speck : PiecesOf(c, other))
+        if (smaller(speck, 0.0015))
             for (const int p : speck) other[p] = 0;
-    }
     // In one piece with the line, no farther than a strand so long can be thought to reach, and over what is not like it or
     // not there only a little way.
     const double reach = 1.2 * whole;
@@ -388,7 +397,7 @@ std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
                 for (int u = std::max(0, x - 1); u <= std::min(c.w - 1, x + 1); ++u) wide[c.At(u, v)] = 1;
         }
     std::vector<int> joined;
-    seen.assign(cells, 0);
+    std::vector<uint8_t> seen(cells, 0);
     for (const auto &[cell, at] : on) seen[cell] = 1, joined.push_back(cell);
     for (size_t i = 0; i < joined.size(); ++i) {
         out[joined[i]] = 1;
@@ -399,6 +408,16 @@ std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
             if (!seen[to] && wide[to] && part[to]) seen[to] = 1, joined.push_back((int)to);
         }
     }
+    // And larger places of another colour that only the strand joins to the figure, in hair drawn in many colours: still,
+    // they would bend the hair round them.
+    std::vector<uint8_t> still(cells, 0);
+    for (size_t i = 0; i < cells; ++i) still[i] = c.in[i] && !out[i];
+    const std::vector<std::vector<int>> pieces = PiecesOf(c, still);
+    size_t figure = 0;
+    for (const std::vector<int> &piece : pieces) figure = std::max(figure, piece.size());
+    for (const std::vector<int> &piece : pieces)
+        if (piece.size() < figure && smaller(piece, 0.02))
+            for (const int p : piece) out[p] = 1;
     std::vector<int> nearest;
     std::vector<uint8_t> known = c.in;
     for (size_t i = 0; i < cells; ++i)

@@ -198,6 +198,24 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
         CHECK(Share(*loose.from.rig, L"bone-1", 145, 330) > 0.9 && Share(*loose.from.rig, edit::kRest, 277, 90) > 0.999);
     }
 
+    // A lighter part of the hair that only the hair joins to the figure goes with it: still, it would bend what is round it.
+    {
+        auto p = std::make_shared<sd::Pixels>(*dressed(210));
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) {
+                uint8_t *to = &p->bytes[((size_t)y * kWidth + x) * 4];
+                const bool hair = x >= 10 && x < 150 && y >= 40 && y < 330, light = hair && x < 38 && y >= 200 && y < 290, in = hair || (x >= 150 && x < 290 && y >= 20 && y < 390);
+                to[0] = light ? 170 : hair ? 60 : 200, to[1] = light ? 120 : hair ? 70 : 190, to[2] = light ? 230 : hair ? 90 : 210, to[3] = in ? 255 : 0;
+            }
+        Try light;
+        light.from.picture = p;
+        const bool drawn = light(LR"({"do":"draw","points":)" + Line(125, 60, 125, 320) + L"}");
+        CHECK(drawn);
+        if (!drawn) return;
+        std::printf("  the light part goes %.3f, the hair above it %.3f\n", Share(*light.from.rig, L"bone-1", 20, 245), Share(*light.from.rig, L"bone-1", 20, 170));
+        CHECK(Share(*light.from.rig, L"bone-1", 20, 245) > 0.95 && Share(*light.from.rig, edit::kRest, 280, 100) > 0.999);
+    }
+
     // What is painted stays through an edit to a joint, and nothing else counts as painted.
     CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":[[0.75,0.5],[0.75,0.52]],"radius":0.05,"strength":1})") && painted());
     const double there = Share(*t.from.rig, L"bone-1", 225, 204);
@@ -304,6 +322,33 @@ TEST(RigPaintIsFoundAgainAndCarriedOver) {
     CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-9","points":[[0.5,0.2]]})") && SameWeights(last, *t.from.rig));
     CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-2","points":[]})") && SameWeights(last, *t.from.rig));
     CHECK(t(LR"({"do":"weigh","kind":"raise","chain":"bone-2","points":[[-5,9],[1e99,0]],"radius":1e9,"strength":1e9})") && WholeWeights(*t.from.rig));
+}
+
+TEST(RigPaintOfHalfStrengthStaysHalf) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
+    // A place that rests has the resting chain's bones, and painted it has the other's too: more than are kept.
+    const std::wstring text = LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":[[0.5,0.3],[0.5,0.35],[0.5,0.4],[0.5,0.45],[0.5,0.5],[0.5,0.55],[0.5,0.6],[0.5,0.65],[0.5,0.7]],"radius":0.1,"strength":0.3})";
+    json::Value stroke;
+    CHECK(json::Parse(text, &stroke));
+    const edit::Stroke said = edit::StrokeOf(stroke);
+    const std::vector<double> shown = edit::TotalsOf(*t.from.rig, L"bone-1", &said);
+    CHECK(t(text) && WholeWeights(*t.from.rig));
+    // What was shown while it was drawn is what came of it.
+    const std::vector<double> is = edit::TotalsOf(*t.from.rig, L"bone-1", nullptr);
+    double most = 0;
+    for (size_t v = 0; v < is.size() && v < shown.size(); ++v) most = std::max(most, std::abs(is[v] - shown[v]));
+    CHECK(is.size() == shown.size() && most < 0.002);
+    const auto there = [&] {
+        double sum = 0;
+        for (int y = 130; y <= 270; y += 10) sum += Share(*t.from.rig, L"bone-1", 150, y) / 15;
+        return sum;
+    };
+    const double first = there();
+    CHECK(first > 0.3 && first < 0.8);
+    for (int i = 0; i < 12; ++i) CHECK(t(Format(LR"({"do":"joint","chain":"bone-2","at":3,"to":[0.8,%.3f]})", i % 2 ? 0.66 : 0.68)) && WholeWeights(*t.from.rig));
+    printf("  shown and made at most %.4f apart; %.3f painted, %.3f after twelve edits\n", most, first, there());
+    CHECK(std::abs(there() - first) < 0.03);
 }
 
 // Bones drawn, changed, painted, moved and removed in any order in a project: after each, the document, the rig and

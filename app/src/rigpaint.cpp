@@ -87,7 +87,9 @@ private:
     std::vector<One> made_;
 };
 
-// A vertex with other totals: what a chain loses it loses in proportion, what it gains goes where its bones are.
+// A vertex with other totals: what a chain loses it loses in proportion, what it gains goes where its bones are. Only so
+// many bones are kept, the largest of every chain first, and those of a chain have its whole total between them: were
+// what is left out shared among all, the paint would change a little with every edit that carries it over.
 bool Put(rig::Rig *r, const Chains &chains, size_t v, const std::vector<double> &was, const std::vector<double> &now, Alone *alone) {
     std::vector<double> row(r->bones.size(), 0);
     const rig::Binding old = r->bindings[v];
@@ -99,15 +101,35 @@ bool Put(rig::Rig *r, const Chains &chains, size_t v, const std::vector<double> 
     for (size_t c = 0; c < chains.size(); ++c)
         if (now[c] > was[c] + 1e-6) alone->Share((int)c, v, now[c] - was[c], row.data());
     std::array<std::pair<double, int>, rig::kWeights> most{};
-    double sum = 0;
-    for (int i = 0; i < rig::kWeights; ++i) {
+    std::vector<double> kept(chains.size(), 0);
+    std::vector<int> largest(chains.size(), -1);
+    for (int i = 0; i < (int)row.size(); ++i)
+        if (int &at = largest[chains.of[i]]; row[i] > 1e-4 && (at < 0 || row[i] > row[at])) at = i;
+    int n = 0;
+    const auto keep = [&](int bone) {
+        most[n++] = {row[bone], bone};
+        kept[chains.of[bone]] += row[bone];
+        row[bone] = 0;
+    };
+    while (n < rig::kWeights) {
+        int c = -1;
+        for (size_t i = 0; i < largest.size(); ++i)
+            if (largest[i] >= 0 && kept[i] == 0 && (c < 0 || now[i] > now[c])) c = (int)i;
+        if (c < 0) break;
+        keep(largest[c]);
+    }
+    while (n < rig::kWeights) {
         const auto at = std::max_element(row.begin(), row.end());
         if (*at <= 1e-4) break;
-        most[i] = {*at, (int)(at - row.begin())};
-        sum += *at;
-        *at = 0;
+        keep((int)(at - row.begin()));
+    }
+    double sum = 0;
+    for (int i = 0; i < n; ++i) {
+        const int c = chains.of[most[i].second];
+        sum += most[i].first *= now[c] / kept[c];
     }
     if (!(sum > 0)) return false;
+    std::sort(most.begin(), most.begin() + n, [](const auto &a, const auto &b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
     rig::Binding b;
     int left = rig::kWholeWeight;
     for (int i = 0; i < rig::kWeights; ++i) {

@@ -330,10 +330,11 @@ Slots Keep(const double *row, int bones, int whole, int slots) {
     int given = 0;
     for (int i = 0; i < slots && sum > 0; ++i) {
         if (top[i].bone < 0) continue;
-        kept[i] = {(int)(top[i].weight / sum * whole + 0.5), top[i].bone};
+        // Never more than is left: of a whole of one, two that are equal would each get it.
+        kept[i] = {std::min((int)(top[i].weight / sum * whole + 0.5), whole - given), top[i].bone};
         given += kept[i].first;
     }
-    if (given) kept[0].first += whole - given;  // the rounding goes to the largest
+    if (sum > 0) kept[0].first += whole - given;  // the rounding goes to the largest
     return kept;
 }
 Binding InOrder(Slots kept) {
