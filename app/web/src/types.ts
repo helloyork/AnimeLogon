@@ -181,8 +181,9 @@ export interface ComponentEntry {
   preview: boolean;     // its author gave a picture of it (<meta preview>)
   installed: number;    // when it was installed, in milliseconds since 1970; 0 for a built-in one
   // Where it came from: with AnimeLogon, installed on its own, or with a theme or a plugin's theme,
-  // which `origin` names. A built-in one and one on its own are never deleted with a theme.
-  source: 'builtin' | 'standalone' | 'theme' | 'plugin';
+  // which `origin` names. A built-in one and one on its own are never deleted with a theme. The component
+  // library's page says 'workshop' of one on its own that is a Workshop item's.
+  source: 'builtin' | 'standalone' | 'theme' | 'plugin' | 'workshop';
   origin: string;
   users: string[];      // the themes that show it
   // What it can do beyond showing things, as the confirmation before installing lists it.

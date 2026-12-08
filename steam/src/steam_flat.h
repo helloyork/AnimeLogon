@@ -162,6 +162,7 @@ constexpr int32_t kCallCreateItemResult = 3400 + 3;          // CreateItemResult
 constexpr int32_t kCallSubmitItemUpdateResult = 3400 + 4;    // SubmitItemUpdateResult_t
 constexpr int32_t kCallItemInstalled = 3400 + 5;             // ItemInstalled_t
 constexpr int32_t kCallDownloadItemResult = 3400 + 6;        // DownloadItemResult_t
+constexpr int32_t kCallDeleteItemResult = 3400 + 17;         // DeleteItemResult_t
 constexpr int32_t kCallSubscribedItemsChanged = 3400 + 18;   // UserSubscribedItemsListChanged_t
 
 // Steam's callback structures are packed to 8 bytes on Windows (VALVE_CALLBACK_PACK_LARGE), which
@@ -240,7 +241,7 @@ struct SubmitItemUpdateResult {
 };
 
 // RemoteStorageSubscribePublishedFileResult_t and RemoteStorageUnsubscribePublishedFileResult_t:
-// the call results of SubscribeItem and UnsubscribeItem.
+// the call results of SubscribeItem and UnsubscribeItem. DeleteItemResult_t, that of DeleteItem, is the same.
 struct SubscriptionResult {
     int32_t result;       // m_eResult
     PublishedFileId id;   // m_nPublishedFileId
@@ -367,7 +368,7 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
 //   SteamAPI_InitFlat (SDK 1.58 and later) says why it failed; SteamInternal_SteamAPI_Init is what
 //   SteamAPI_InitEx calls inline, given the interface versions to check ("" checks none);
 //   SteamAPI_Init is the plain one of older SDKs. At least one of the three must be there.
-//   Paging by cursor, tags one by one and content descriptors came in later SDKs.
+//   Paging by cursor, tags one by one, content descriptors and deleting an item came in later SDKs.
 //   The names of items' authors come from ISteamFriends; without it they stay unknown.
 #define STEAM_FLAT_OPTIONAL(X)                                                                                        \
     X(SteamAPI_InitFlat, int32_t(char *errMsg))                                                                        \
@@ -383,6 +384,7 @@ static_assert(offsetof(Details, owner) == 8 + 4 * 4 + kTitleMax + kDescriptionMa
       uint32_t(steam::UGC *, steam::QueryHandle, uint32_t index, int32_t *descriptors, uint32_t maxCount))             \
     X(SteamAPI_ISteamFriends_RequestUserInformation, bool(steam::Friends *, uint64_t user, bool nameOnly))             \
     X(SteamAPI_ISteamFriends_GetFriendPersonaName, const char *(steam::Friends *, uint64_t user))                      \
+    X(SteamAPI_ISteamUGC_DeleteItem, steam::APICall(steam::UGC *, steam::PublishedFileId))                             \
     X(SteamAPI_ISteamUGC_AddContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))            \
     X(SteamAPI_ISteamUGC_RemoveContentDescriptor, bool(steam::UGC *, steam::UpdateHandle, int32_t descriptor))
 

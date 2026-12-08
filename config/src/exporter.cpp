@@ -69,6 +69,24 @@ bool VideoOf(const WallpaperInfo &w, const std::wstring &workDir, std::wstring *
 
 }  // namespace
 
+bool ComponentParts(const skin::Skin &component, std::vector<package::Item> *items, std::wstring *why) {
+    items->clear();
+    std::vector<std::wstring> names;
+    if (!component.format2 || component.folder.empty() || !Format2Files(component.folder, &names, package::kMaxComponentEntries - 1))
+        return *why = L"its files cannot be listed", false;
+    std::vector<uint8_t> alcBytes;
+    if (!secure::ReadFileBytes(component.folder + L"\\component.alc", &alcBytes, alc::kMaxBytes)) return *why = L"component.alc cannot be read", false;
+    items->push_back({"component.alc", component.folder + L"\\component.alc", {}});
+    // An import refuses an .alcomp without it.
+    items->push_back({"manifest.json", L"", Bytes(alc::PackageManifest(*component.format2, std::string_view((const char *)alcBytes.data(), alcBytes.size())))});
+    for (const std::wstring &name : names) {
+        std::wstring native = name;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        items->push_back({ToUtf8(name), component.folder + L"\\" + native, {}});
+    }
+    return true;
+}
+
 bool Build(const std::wstring &themeId, const Settings &settings, const ThemeStore &store, const std::wstring &workDir,
            std::vector<package::Item> *items, std::wstring *error, bool fonts, bool pictures) {
     items->clear();
@@ -116,28 +134,11 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         }
         if (IsBuiltInComponent(i.ref) || componentFiles.count(i.ref)) continue;
         if (c.format2) {
-            // A format 2 component goes in as its own archive: component.alc with its assets and
-            // modules. The bitmaps decoded from the assets are made again when it is imported.
+            // A format 2 component goes in as its own archive.
             const std::wstring file = L"components/" + i.ref + L".alcomp";
-            std::vector<std::wstring> names;
-            if (c.folder.empty() || !Format2Files(c.folder, &names, package::kMaxComponentEntries - 1))
-                return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": its files cannot be listed");
-            std::vector<package::Item> parts{{"component.alc", c.folder + L"\\component.alc", {}}};
-            // What the component says of itself, as packing it writes it (an import refuses an
-            // .alcomp without it).
-            std::vector<uint8_t> alcBytes;
-            if (!secure::ReadFileBytes(c.folder + L"\\component.alc", &alcBytes, alc::kMaxBytes))
-                return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": component.alc cannot be read");
-            const std::string manifest =
-                alc::PackageManifest(*c.format2, std::string_view((const char *)alcBytes.data(), alcBytes.size()));
-            parts.push_back({"manifest.json", L"", Bytes(manifest)});
-            for (const std::wstring &name : names) {
-                std::wstring native = name;
-                std::replace(native.begin(), native.end(), L'/', L'\\');
-                parts.push_back({ToUtf8(name), c.folder + L"\\" + native, {}});
-            }
+            std::vector<package::Item> parts;
             package::Item packed{ToUtf8(file), L"", {}};
-            if (!package::WriteToMemory(parts, &packed.bytes, &why))
+            if (!ComponentParts(c, &parts, &why) || !package::WriteToMemory(parts, &packed.bytes, &why))
                 return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": " + why);
             componentFiles[i.ref] = file;
             components.push_back(std::move(packed));

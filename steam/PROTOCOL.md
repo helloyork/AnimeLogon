@@ -56,7 +56,7 @@ animelogon-steam.exe [--appid <n>]
 | `call_failed` | Steam could not complete or would not start the request (no connection, a refused field...). |
 | `timeout` | Steam did not answer within 60 seconds (publishing has no time limit). |
 | `not_found` | `details`: no such item, or it is hidden from this account. |
-| `unsupported` | This `steam_api64.dll` is too old for the request (paging by cursor, content descriptors). |
+| `unsupported` | This `steam_api64.dll` is too old for the request (paging by cursor, content descriptors, deleting an item). |
 
 Every operation but `status` and `quit` checks its parameters, then fails with `missing_dll`,
 `no_appid`, `not_running`, `init_failed` or `not_owned` when that is the state, before asking Steam.
@@ -230,7 +230,7 @@ Creates a Workshop item, or updates one, and uploads a folder to it.
 | Parameter | |
 |---|---|
 | `itemId` | The item to update; without it a new item is created. |
-| `folder` | Required. Full path of the folder whose files become the item's content. |
+| `folder` | Full path of the folder whose files become the item's content. Required for a new item; without it an item keeps the files it has, and only its other fields change. |
 | `preview` | Full path of the preview picture. Steam limits its size: a JPEG under 1 MB is safe. |
 | `title` | Required for a new item; 1 to 128 bytes of UTF-8. |
 | `description` | Up to 7999 bytes of UTF-8. |
@@ -248,6 +248,16 @@ Creates a Workshop item, or updates one, and uploads a folder to it.
   settings app can record the item and retry the upload on it instead of creating another.
 - `progress` events (`op: "publish"`, `request` = this request's id) come while Steam prepares and
   uploads; there is no time limit on the answer.
+
+### delete
+
+```
+→ {"id":10,"op":"delete","itemId":"3100000100"}
+← {"id":10,"ok":true}
+```
+
+Deletes an item of this account's from the Workshop, for good. Steam refuses one of someone else's
+(`steam_error`). The helper asks nothing first: the settings app does.
 
 ### quit
 
@@ -312,7 +322,7 @@ change its items in memory only.
   "uploadMs": 600,          // how long an upload takes
   "downloadMs": 400,        // how long a download takes
   "nextItemId": "4000000000",  // the id of the next item created
-  "fail": {"query": 2, "details": 2, "subscribe": 2, "unsubscribe": 2, "download": 54, "create": 25, "submit": 2},
+  "fail": {"query": 2, "details": 2, "subscribe": 2, "unsubscribe": 2, "download": 54, "create": 25, "submit": 2, "delete": 2},
   "people": {"76561198000000101": "Hana"},  // accounts' names; an account not listed has none
   "items": [{
     "id": "3100000001", "title": "...", "description": "...", "owner": "76561198000000101",
@@ -329,7 +339,8 @@ change its items in memory only.
 (The comments are for this page only: the fixture is strict JSON.)
 
 - `fail` makes an operation fail with that `EResult`: Steam's answer to the query, the details query,
-  subscribing, unsubscribing, creating an item or submitting an upload, or the end of a download.
+  subscribing, unsubscribing, creating an item, submitting an upload or deleting an item, or the end of a
+  download.
 - Rankings: `trend` sorts by the item's `trend` (default: its `subscriptions`), `recent` by
   `timeCreated`, `subscribed` by `subscriptions`, `rating` by `score`. Pages hold 50 items; cursors
   are `o<offset>`. `text` matches titles, descriptions and tags without regard to ASCII case, and so
@@ -337,7 +348,8 @@ change its items in memory only.
 - `descriptors` are numbers (1 to 5) or the names above. `folder` is relative to the fixture's
   folder unless it is a full path; an installed item without one is in `content\<id>` there.
 - A publish applies the update's fields to the item when the upload ends, and fails with
-  `FileNotFound` when the content folder does not exist.
+  `FileNotFound` when the content folder does not exist. Deleting an item of another account fails with
+  `AccessDenied`.
 - The account signed in is `76561198000000000`: an item with it as `owner` is one `published` lists, and
   `query` finds only items whose `visibility` is 0 (public).
 - Tags in `steam/dev/fixture.json` are those of `tags.json`.

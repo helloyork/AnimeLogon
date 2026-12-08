@@ -145,8 +145,9 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // each image decoded into the canonical bitmap the logon screen reads (alc::ImageFile) under
 // dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused
 // when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
-// under dir\lib\. Needs COM on the calling thread.
-Result Component(const std::wstring &source, const std::wstring &dir);
+// under dir\lib\. `replacing` is the installed component it is to take the place of, if any, whose
+// namespace it may keep. Needs COM on the calling thread.
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing = L"");
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with

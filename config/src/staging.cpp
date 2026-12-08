@@ -244,7 +244,7 @@ std::wstring RealPath(const std::wstring &dir) {
 
 // A format 2 component a theme package carries as its own archive, staged into `dir` the way
 // Component stages an .alcomp; defined with that below.
-Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing = L"");
 
 constexpr UINT kFrameWidth = 960;
 
@@ -994,16 +994,16 @@ bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes,
 Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest = nullptr,
                       const std::wstring &replacing = L"");
 
-Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir) {
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir, const std::wstring &replacing) {
     std::vector<uint8_t> alcBytes;
     Files files;
     std::string manifest;
     std::wstring why;
     if (!FromArchive(archive, &alcBytes, &files, &manifest, &why)) return Error(why);
-    return WriteFormatTwo(alcBytes, files, dir, &manifest);
+    return WriteFormatTwo(alcBytes, files, dir, &manifest, replacing);
 }
 
-Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
+Result FormatTwo(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing) {
     std::vector<uint8_t> alcBytes;
     Files files;
     std::wstring why;
@@ -1015,7 +1015,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
             ALOG(L"import: %s %s", source.c_str(), why.c_str());
             return Error(archive.Compressed() ? animelogon::i18n::Tr("component.error.compressed") : animelogon::i18n::Tr("component.error.archive"));
         }
-        return PackedFormatTwo(archive, dir);
+        return PackedFormatTwo(archive, dir, replacing);
     }
     // A component.alc stands for its folder.
     const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
@@ -1024,7 +1024,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
     if (!GatherImports(folder, &files, &total, &why) || !Gather(folder, L"assets", IsAsset, &files, &total, &why) ||
         !Gather(folder, L"lib", IsModule, &files, &total, &why))
         return Error(why);
-    return WriteFormatTwo(alcBytes, files, dir);
+    return WriteFormatTwo(alcBytes, files, dir, nullptr, replacing);
 }
 
 // The component as --commit-component takes it: component.alc, the files it imports, its assets and
@@ -1130,9 +1130,9 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
 
 }  // namespace
 
-Result Component(const std::wstring &source, const std::wstring &dir) {
+Result Component(const std::wstring &source, const std::wstring &dir, const std::wstring &replacing) {
     const std::wstring ext = Extension(source);
-    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir);
+    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir, replacing);
     std::vector<uint8_t> bytes;
     skin::Skin parsed;
     std::wstring why;

@@ -15,6 +15,7 @@ import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
 import { CapabilitiesDialog } from './Capabilities';
+import { PublishComponentDialog } from '../steam/PublishComponentDialog';
 import { PublishDialog } from '../steam/PublishDialog';
 
 export function Dialogs() {
@@ -87,6 +88,8 @@ function One({ d }: { d: DialogState }) {
       return <PicturesDialog d={d} />;
     case 'age':
       return <AgeDialog d={d} />;
+    case 'publishComponent':
+      return <PublishComponentDialog d={d} />;
     case 'publish':
       return <PublishDialog d={d} />;
     case 'componentLog':

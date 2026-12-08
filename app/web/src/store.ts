@@ -35,8 +35,10 @@ export type Dialog = { id: number } & (
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
   | { kind: 'pictures'; theme: string; count: number }  // whether a theme's pictures are exported with it
-  // A theme of the person's, to the Steam Workshop; `form` and `error` after an upload that failed.
-  | { kind: 'publish'; theme: string; form?: PublishForm; error?: string }
+  // A theme or component of the person's, to the Steam Workshop, or with '' an item's details; `form` and
+  // `error` after an upload that failed.
+  | { kind: 'publish'; source: string; form?: PublishForm; error?: string }
+  | { kind: 'publishComponent' }  // which component to publish
   | { kind: 'age' }  // the date of birth, before mature Workshop items are shown
   | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );

@@ -86,6 +86,7 @@ private:
     void Download(long long request, const json::Value &args);
     void Publish(long long request, const json::Value &args);
     void Update(const std::shared_ptr<PublishJob> &job);
+    void Delete(long long request, const json::Value &args);
 
     Item ReadItem(steam::QueryHandle query, uint32_t index, bool full);
     void WriteItem(json::Writer &w, const Item &item, bool full);
