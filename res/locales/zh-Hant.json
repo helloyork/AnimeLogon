@@ -1740,7 +1740,7 @@
   "setup.location.drive.local": "本機磁碟",
   "setup.location.drive.system": "Windows 所在磁碟",
   "setup.location.none": "請選擇一個可用的磁碟。",
-  "setup.location.refused": "不能安裝到：{list}",
+  "setup.location.refused": "不能使用：{list}",
   "setup.location.refused.item": "{drive}（{why}）",
   "setup.location.space": "{drive} 需要 {need}，可用 {free}",
   "setup.location.subtitle": "選擇存放主題、桌布和元件的磁碟。",

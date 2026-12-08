@@ -1740,7 +1740,7 @@
   "setup.location.drive.local": "本地磁盘",
   "setup.location.drive.system": "Windows 所在磁盘",
   "setup.location.none": "请选择一块可用的磁盘。",
-  "setup.location.refused": "不能安装到：{list}",
+  "setup.location.refused": "不能使用：{list}",
   "setup.location.refused.item": "{drive}（{why}）",
   "setup.location.space": "{drive} 需要 {need}，可用 {free}",
   "setup.location.subtitle": "选择存放主题、壁纸和组件的磁盘。",
