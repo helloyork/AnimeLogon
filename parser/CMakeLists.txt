@@ -14,6 +14,8 @@ set(parser_examples ${PROJECT_SOURCE_DIR}/skills/animelogon-components/examples)
 set(parser_templates
     "minimal|format2-minimal"
     "clock|format2-clock"
+    "adjustable-clock|format2-adjustable-clock"
+    "picture-ring|format2-picture-ring"
     "todo|format2-todo-backend"
     "weather|format2-weather-sources"
     "theme|theme")
