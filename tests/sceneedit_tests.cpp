@@ -1,0 +1,421 @@
+// The edits to a project's scene (app/src/sceneedit.h): what each does, what each refuses, and that
+// whatever is done in whatever order leaves a scene the importer reads.
+#include "check.h"
+
+#include <functional>
+#include <random>
+#include <set>
+
+#include "animelogon/scenegraph.h"
+#include "animelogon/text.h"
+#include "json.h"
+#include "project_box.h"
+#include "sceneedit.h"
+
+using namespace animelogon;
+using app::sceneedit::Moment;
+using app::sceneedit::MomentRef;
+namespace edit = app::sceneedit;
+namespace sg = animelogon::scenegraph;
+
+namespace {
+
+std::wstring Pixels(int n) { return Format(L"%064x", n); }
+
+MomentRef Start() { return edit::FromPicture(L"Sea", Pixels(1), 3840, 2160).moment; }
+
+sg::Document Read(const MomentRef &m) {
+    sg::Document d;
+    std::wstring why;
+    if (!m || !sg::Parse(m->scene.document, sg::Mode::Package, &d, &why)) {
+        std::printf("  does not read: %ls\n", why.c_str());
+        CHECK(false);
+    }
+    return d;
+}
+
+edit::Result Do(const Moment &m, const std::wstring &text) {
+    json::Value v;
+    CHECK(json::Parse(text, &v));
+    static int made = 1000;
+    return edit::Apply(m, v, [](const scenedraft::Pixels &) { return Pixels(++made); });
+}
+MomentRef Done(const MomentRef &m, const std::wstring &text) {
+    const edit::Result r = Do(*m, text);
+    if (!r) std::printf("  refused: %ls: %ls\n", text.c_str(), r.why.c_str());
+    CHECK(r);
+    return r ? r.moment : m;
+}
+bool Refused(const MomentRef &m, const std::wstring &text) {
+    const edit::Result r = Do(*m, text);
+    return !r && !r.why.empty() && r.why.find(L"project.") == std::wstring::npos;
+}
+std::wstring Order(const std::vector<sg::Node> &nodes) {
+    std::wstring s;
+    for (const sg::Node &n : nodes) {
+        s += (s.empty() ? L"" : L" ") + n.id;
+        if (n.kind == sg::NodeKind::Group) s += L"(" + Order(n.children) + L")";
+    }
+    return s;
+}
+std::wstring Order(const MomentRef &m) { return Order(Read(m).nodes); }
+
+// Every picture and mask has pixels, every one is used, and nothing else has any.
+bool Whole(const Moment &m) {
+    sg::Document d;
+    if (!sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr) || sg::Write(d) != m.scene.document) return false;
+    std::set<std::wstring> used, there;
+    const std::function<void(const sg::Node &)> walk = [&](const sg::Node &n) {
+        for (const wchar_t *name : {L"source", L"mask"})
+            if (const std::wstring *v = n.Find(name)) used.insert(*v);
+        for (const sg::Effect &e : n.effects)
+            if (!e.mask.empty()) used.insert(e.mask);
+        for (const sg::Node &c : n.children) walk(c);
+    };
+    for (const sg::Node &n : d.nodes) walk(n);
+    for (const sg::Asset &a : d.assets) there.insert(a.id);
+    std::set<std::wstring> pixels;
+    for (const auto &[id, name] : m.scene.pixels) pixels.insert(id);
+    return used == there && there == pixels;
+}
+
+}  // namespace
+
+TEST(SceneEditFromAPicture) {
+    const MomentRef m = Start();
+    const sg::Document d = Read(m);
+    CHECK(d.name == L"Sea" && d.width == 1920 && d.height == 1080);
+    CHECK(d.nodes.size() == 1 && d.nodes[0].id == L"layer-1" && *d.nodes[0].Find(L"full") == L"true" && *d.nodes[0].Find(L"source") == L"image-1");
+    CHECK(m->scene.pixels == (std::map<std::wstring, std::wstring>{{L"image-1", Pixels(1)}}));
+    // A stage of the picture's own shape, however it lies, and of any size the format takes.
+    const sg::Document tall = Read(edit::FromPicture(L"", Pixels(1), 1000, 3000).moment), strip = Read(edit::FromPicture(L"x", Pixels(1), 7680, 1).moment);
+    CHECK(tall.width == 1080 && tall.height == 3240 && !tall.name.empty());
+    CHECK(strip.width == 16384 && strip.height == 16);
+}
+
+TEST(SceneEditLayers) {
+    MomentRef m = Start();
+    m = Done(m, LR"({"do":"add","kind":"fill","color":"#102030","at":0})");
+    m = Done(m, LR"({"do":"add","kind":"particles","preset":"petals"})");
+    m = Done(m, LR"({"do":"add","kind":"group"})");
+    CHECK(Order(m) == L"fill-1 layer-1 particles-1 group-1()");
+    m = Done(m, LR"({"do":"move","ids":["particles-1"],"parent":"group-1"})");
+    CHECK(Order(m) == L"fill-1 layer-1 group-1(particles-1)");
+    // Over what is under the place asked for, wherever they come from, in the order they are drawn in.
+    m = Done(m, LR"({"do":"move","ids":["particles-1","fill-1"],"at":2})");
+    CHECK(Order(m) == L"layer-1 fill-1 particles-1 group-1()");
+    m = Done(m, LR"({"do":"move","ids":["fill-1","layer-1"],"at":3})");
+    CHECK(Order(m) == L"particles-1 layer-1 fill-1 group-1()");
+    CHECK(Refused(m, LR"({"do":"move","ids":["group-1"],"parent":"group-1"})"));
+    CHECK(Refused(m, LR"({"do":"move","ids":["fill-1"],"parent":"layer-1"})"));
+    m = Done(m, LR"({"do":"set","id":"fill-1","values":{"opacity":0.25,"blend":"screen","x":12.50001}})");
+    const sg::Document d = Read(m);
+    CHECK(*d.nodes[2].Find(L"opacity") == L"0.25" && *d.nodes[2].Find(L"blend") == L"screen" && *d.nodes[2].Find(L"x") == L"12.5");
+    m = Done(m, LR"({"do":"set","id":"fill-1","values":{"opacity":null}})");
+    CHECK(!Read(m).nodes[2].Find(L"opacity"));
+    CHECK(Refused(m, LR"({"do":"set","id":"fill-1","values":{"opacity":2}})") && Refused(m, LR"({"do":"set","id":"fill-1","values":{"id":"me"}})"));
+    CHECK(Refused(m, LR"({"do":"set","id":"nobody","values":{"opacity":1}})") && Refused(m, LR"({"do":"dance"})") && Refused(m, L"{}"));
+    // Names are the person's, in any language; the ids stay.
+    m = Done(m, L"{\"do\":\"rename\",\"id\":\"layer-1\",\"name\":\" 头发 \"}");
+    CHECK(m->names.at(L"layer-1") == L"头发" && Order(m) == L"particles-1 layer-1 fill-1 group-1()");
+    m = Done(m, LR"({"do":"rename","name":"Harbour"})");
+    CHECK(Read(m).name == L"Harbour" && Refused(m, LR"({"do":"rename","name":" "})"));
+    m = Done(m, LR"({"do":"remove","ids":["particles-1","fill-1","group-1"]})");
+    CHECK(Order(m) == L"layer-1" && Refused(m, LR"({"do":"remove","ids":["layer-1"]})") && Refused(m, LR"({"do":"remove","ids":["fill-1"]})"));
+}
+
+TEST(SceneEditGroups) {
+    MomentRef m = Start();
+    m = Done(m, LR"({"do":"add","kind":"particles","preset":"snow"})");
+    m = Done(m, LR"({"do":"add","kind":"fill","color":"#FFFFFF"})");
+    m = Done(m, LR"({"do":"set","id":"fill-1","values":{"width":200,"height":100,"x":40,"y":50}})");
+    m = Done(m, LR"({"do":"duplicate","id":"fill-1"})");
+    CHECK(Order(m) == L"layer-1 particles-1 fill-1 fill-2");
+    // What fills the stage with what does; what has a size of its own with what has.
+    CHECK(Refused(m, LR"({"do":"group","ids":["layer-1","fill-1"]})"));
+    m = Done(m, LR"({"do":"group","ids":["particles-1","layer-1"]})");
+    m = Done(m, LR"({"do":"group","ids":["fill-2","fill-1"]})");
+    CHECK(Order(m) == L"group-1(layer-1 particles-1) group-2(fill-1 fill-2)");
+    // A group put somewhere leaves its layers where they are seen.
+    m = Done(m, LR"({"do":"set","id":"group-2","values":{"x":10,"depth":0.5}})");
+    const MomentRef apart = Done(m, LR"({"do":"ungroup","id":"group-2"})");
+    const sg::Document d = Read(apart);
+    CHECK(Order(apart) == L"group-1(layer-1 particles-1) fill-1 fill-2" && *d.nodes[1].Find(L"x") == L"50" && *d.nodes[1].Find(L"y") == L"50");
+    CHECK(*d.nodes[1].Find(L"depth") == L"0.5");
+    CHECK(Refused(Done(m, LR"({"do":"set","id":"group-2","values":{"rotation":10}})"), LR"({"do":"ungroup","id":"group-2"})"));
+    CHECK(Refused(Done(m, LR"({"do":"effectAdd","id":"group-2","type":"glow"})"), LR"({"do":"ungroup","id":"group-2"})"));
+}
+
+TEST(SceneEditEffectsMotionsAndMasks) {
+    MomentRef m = Start();
+    m = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"bend","values":{"strength":0.2}})");
+    m = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"glow"})");
+    m = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"bend","at":1})");
+    auto effects = [&] {
+        std::wstring s;
+        const sg::Document d = Read(m);
+        for (const sg::Effect &e : d.nodes[0].effects) s += e.id + L" ";
+        return s;
+    };
+    CHECK(effects() == L"bend-1 bend-2 glow-1 ");
+    m = Done(m, LR"({"do":"effectMove","effect":"glow-1","at":0})");
+    CHECK(effects() == L"glow-1 bend-1 bend-2 ");
+    m = Done(m, LR"({"do":"effectSet","effect":"bend-1","values":{"root":"bottom","strength":null}})");
+    CHECK(Read(m).nodes[0].effects[1].params == (sg::Attributes{{L"root", L"bottom"}}));
+    CHECK(Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"radius":1}})") && Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"type":"glow"}})"));
+    CHECK(Refused(m, LR"({"do":"effectAdd","id":"layer-1","type":"sparkle"})"));
+
+    m = Done(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"bend-1.strength","amplitude":0.1,"period":4}})");
+    m = Done(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"keys","property":"opacity","duration":2,"keys":[{"at":0,"value":0},{"at":2,"value":1,"ease":"smooth"}]}})");
+    m = Done(m, LR"({"do":"motionAdd","motion":{"kind":"drive","property":"scale","by":"wake","from":1,"to":1.1}})");
+    CHECK(Read(m).nodes[0].motions.size() == 2 && Read(m).nodes[0].motions[1].keys.size() == 2 && Read(m).camera.size() == 1);
+    CHECK(Refused(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"drive","property":"opacity","by":"wake","from":1,"to":0}})"));
+    CHECK(Refused(m, LR"({"do":"motionSet","id":"layer-1","at":2,"motion":{"kind":"wave","property":"x","amplitude":1,"period":4}})"));
+    m = Done(m, LR"({"do":"motionSet","id":"layer-1","at":1,"motion":{"kind":"wander","property":"x","amplitude":9,"period":4}})");
+    CHECK(Read(m).nodes[0].motions[1].kind == sg::MotionKind::Wander);
+    m = Done(m, LR"({"do":"motionRemove","at":0})");
+    CHECK(Read(m).camera.empty() && m->scene.document.find("camera") == std::string::npos);
+
+    // A copy has effects of its own, and its motions move those; its pictures are the same.
+    m = Done(m, LR"({"do":"maskAdd","id":"bend-1","width":8,"height":8,"fill":0})");
+    CHECK(Read(m).nodes[0].effects[1].mask == L"mask-1" && m->scene.pixels.size() == 2);
+    const MomentRef two = Done(m, LR"({"do":"duplicate","id":"layer-1"})");
+    const sg::Node copy = Read(two).nodes[1];
+    CHECK(copy.id == L"layer-2" && copy.effects[1].id == L"bend-3" && copy.motions[0].property == L"bend-3.strength" && copy.effects[1].mask == L"mask-1");
+    CHECK(two->scene.pixels == m->scene.pixels);
+    // A mask goes with the last it was over, a picture with the last layer that showed it, and an effect
+    // takes what moved it.
+    const MomentRef one = Done(two, LR"({"do":"effectRemove","effect":"bend-1"})");
+    CHECK(one->scene.pixels.size() == 2 && Read(one).nodes[0].motions.size() == 1);
+    CHECK(Done(one, LR"({"do":"effectRemove","effect":"bend-3"})")->scene.pixels.size() == 1);
+    CHECK(Done(two, LR"({"do":"assetRemove","asset":"mask-1"})")->scene.pixels.size() == 1);
+    CHECK(Refused(two, LR"({"do":"assetRemove","asset":"image-1"})"));  // no layer would stay
+    const MomentRef filled = Done(two, LR"({"do":"maskFill","asset":"mask-1","width":8,"height":8,"fill":9})");
+    CHECK(filled->scene.document == two->scene.document && filled->scene.pixels != two->scene.pixels);
+    CHECK(Refused(two, LR"({"do":"maskFill","asset":"image-1","width":8,"height":8})"));
+    const edit::Result more = edit::AddPicture(*two, Pixels(7), {});
+    CHECK(more && more.made == std::vector<std::wstring>{L"layer-3"} && more.moment->scene.pixels.at(L"image-2") == Pixels(7) && Whole(*more.moment));
+}
+
+TEST(SceneEditSaysWhichLimitIsReached) {
+    auto until = [](MomentRef m, const std::wstring &text, size_t most) {
+        size_t n = 0;
+        std::wstring why;
+        for (; n <= most; ++n) {
+            const edit::Result r = Do(*m, text);
+            if (!r) {
+                why = r.why;
+                break;
+            }
+            m = r.moment;
+        }
+        CHECK(n == most && why.find(std::to_wstring(0)) != 0 && !why.empty());
+        return why;
+    };
+    std::set<std::wstring> reasons;
+    reasons.insert(until(Start(), LR"({"do":"add","kind":"fill"})", sg::kMaxNodes - 1));
+    reasons.insert(until(Start(), LR"({"do":"add","kind":"particles","preset":"rain"})", sg::kMaxEmitters));
+    reasons.insert(until(Start(), LR"({"do":"effectAdd","id":"layer-1","type":"blur"})", sg::kMaxEffectsPerNode));
+    reasons.insert(until(Start(), LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"x","amplitude":1,"period":1}})", sg::kMaxMotionsPerNode));
+    MomentRef deep = Start();
+    for (size_t i = 0; i < sg::kMaxNesting; ++i) deep = Done(deep, LR"({"do":"add","kind":"group","parent":")" + (i ? L"group-" + std::to_wstring(i) : L"") + LR"("})");
+    const edit::Result deeper = Do(*deep, LR"({"do":"add","kind":"group","parent":"group-4"})");
+    CHECK(!deeper && deeper.why.find(L"4") != std::wstring::npos);
+    reasons.insert(deeper.why);
+    // Each its own reason.
+    CHECK(reasons.size() == 5);
+}
+
+TEST(SceneEditWritesWhatThePageNeeds) {
+    MomentRef m = Start();
+    m = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"bend","values":{"strength":0.2}})");
+    m = Done(m, LR"({"do":"maskAdd","id":"bend-1","width":8,"height":4})");
+    m = Done(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"keys","property":"opacity","duration":2,"keys":[{"at":0,"value":0},{"at":2,"value":1}]}})");
+    m = Done(m, LR"({"do":"add","kind":"particles","preset":"petals"})");
+    m = Done(m, LR"({"do":"rename","id":"particles-1","name":"Petals"})");
+    json::Writer w;
+    w.BeginObject();
+    edit::Write(w, *m, [](const std::wstring &, int *width, int *height) { return *width = 8, *height = 4, true; });
+    w.EndObject();
+    if (const char *print = std::getenv("ANIMELOGON_PRINT"); print && *print) std::printf("%s\n", ToUtf8(w.text()).c_str());
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    const json::Value &layers = v[L"layers"];
+    CHECK(layers.size() == 2 && layers[0][L"id"].Str() == L"layer-1" && layers[0][L"kind"].Str() == L"layer" && layers[1][L"name"].Str() == L"Petals");
+    CHECK(!layers[0][L"named"].Bool() && layers[1][L"named"].Bool() && layers[0][L"attributes"][L"full"].Str() == L"true");
+    CHECK(layers[0][L"effects"][0][L"params"][L"strength"].Str() == L"0.2" && layers[0][L"effects"][0][L"mask"].Str() == L"mask-1");
+    CHECK(layers[0][L"motions"][0][L"keys"][1][L"value"].Str() == L"1" && v[L"assets"].size() == 2 && v[L"assets"][1][L"height"].Num() == 4);
+
+    json::Writer c;
+    c.BeginObject();
+    edit::WriteCatalog(c);
+    c.EndObject();
+    CHECK(json::Parse(c.text(), &v));
+    CHECK(v[L"effects"].size() == sg::EffectTypes().size() && v[L"presets"][L"petals"][L"sway"].Str() == L"45");
+    const json::Value &strength = v[L"effects"][0][L"params"][0];
+    CHECK(v[L"effects"][0][L"type"].Str() == L"bend" && v[L"effects"][0][L"moves"].Bool() && strength[L"name"].Str() == L"strength");
+    CHECK(strength[L"type"].Str() == L"number" && strength[L"min"].Num() == 0 && strength[L"max"].Num() == 1 && strength[L"step"].Num() == 0.01);
+    CHECK(strength[L"default"].Str() == L"0.5" && strength[L"moves"].Bool() && v[L"effects"][0][L"params"][2][L"words"].size() == 4);
+    // Every attribute says what it is, and every default is one it takes.
+    size_t n = 0;
+    for (const sg::AttributeInfo &a : sg::AttributeTable()) {
+        ++n;
+        CHECK(!a.type.empty() && (a.type == L"enum") == !a.words.empty());
+        double d = 0;
+        if ((a.type == L"number" || a.type == L"integer") && !a.fallback.empty()) CHECK((d = wcstod(a.fallback.c_str(), nullptr)) >= a.low && d <= a.high);
+        if (a.type == L"enum" && !a.fallback.empty()) CHECK(std::find(a.words.begin(), a.words.end(), a.fallback) != a.words.end());
+    }
+    CHECK(n > 80);
+}
+
+// Anything in any order. Each edit comes out a scene that reads, with just the pixels it names, or is
+// refused with a reason; what went in is never touched; and the project takes a whole run back to the
+// first moment and forward to the last.
+TEST(SceneEditStandsAnyEdits) {
+    std::mt19937 random(20261207);
+    auto below = [&](int n) { return n > 0 ? (int)(random() % (unsigned)n) : 0; };
+    // The edits are one run of a project's page, thirty to a gesture, so that undoing reaches the first.
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate() && page.library.Open(page.projects.id()));
+    const std::wstring dir = page.projects.folder()->dir();
+    page.Close();
+    CHECK(page.Open(dir));
+    MomentRef m = page.projects.now().animation;
+    const std::string start = page.Now();
+    const std::vector<sg::AttributeInfo> table = sg::AttributeTable();
+    const std::vector<std::wstring> types = sg::EffectTypes();
+    const wchar_t *const presets[] = {L"rain", L"snow", L"petals", L"fireflies", L"stars", L"dust"};
+    // A value an attribute takes, now and then one it does not.
+    auto value = [&](const sg::AttributeInfo &a) -> std::wstring {
+        if (!below(12)) return L"\"nonsense\"";
+        if (!below(6)) return L"null";
+        if (a.type == L"enum") return L"\"" + a.words[below((int)a.words.size())] + L"\"";
+        if (a.type == L"bool") return below(2) ? L"true" : L"false";
+        if (a.type == L"color") return Format(L"\"#%06X\"", below(0x1000000));
+        if (a.type == L"colors") return L"\"#000000 0%, #FFFFFF 100%\"";
+        if (a.type == L"pair") return Format(L"\"%.2f %.2f\"", below(101) / 100.0, below(101) / 100.0);
+        if (a.type == L"range") return L"\"2-5\"";
+        if (a.type == L"asset") return below(3) ? L"null" : Format(L"\"%s-%d\"", a.name == L"mask" ? L"mask" : L"image", 1 + below(6));
+        const double low = std::max(a.low, -500.0), high = std::min(a.high, 2000.0), v = low + (high - low) * below(1001) / 1000;
+        return Format(L"%.3f", a.type == L"integer" ? std::floor(v) : v);
+    };
+    std::vector<std::string> steps;  // the file each step would have written, the one it began with
+    int stepped = 0;
+    size_t done = 0, refused = 0;
+    constexpr size_t kEdits = 5400, kTogether = 30;
+    std::map<std::wstring, size_t> kinds;
+    for (int i = 0; done < kEdits && i < 50000; ++i) {
+        const sg::Document d = Read(m);
+        std::vector<const sg::Node *> layers;
+        std::vector<std::pair<const sg::Node *, const sg::Effect *>> effects;
+        const std::function<void(const std::vector<sg::Node> &)> walk = [&](const std::vector<sg::Node> &nodes) {
+            for (const sg::Node &n : nodes) {
+                layers.push_back(&n);
+                for (const sg::Effect &e : n.effects) effects.emplace_back(&n, &e);
+                walk(n.children);
+            }
+        };
+        walk(d.nodes);
+        const sg::Node &layer = *layers[below((int)layers.size())];
+        auto id = [&] { return L"\"" + layers[below((int)layers.size())]->id + L"\""; };
+        auto parent = [&] { return below(2) ? std::wstring(L"\"\"") : id(); };
+        auto pick = [&](const std::wstring &element) -> const sg::AttributeInfo & {
+            for (;;)
+                if (const auto &a = table[below((int)table.size())]; a.element == element || (a.element == L"node" && element.rfind(L"effect", 0) != 0)) return a;
+        };
+        const wchar_t *kind = layer.kind == sg::NodeKind::Layer ? L"layer" : layer.kind == sg::NodeKind::Fill ? L"fill" : layer.kind == sg::NodeKind::Particles ? L"particles" : L"node";
+        auto motion = [&]() -> std::wstring {
+            std::wstring property = L"opacity";
+            if (!effects.empty() && below(2)) {
+                const auto &[n, e] = effects[below((int)effects.size())];
+                property = e->id + L"." + pick(L"effect " + e->type).name;
+            } else {
+                property = pick(kind).name;
+            }
+            switch (below(4)) {
+            case 0: return LR"({"kind":"wave","property":")" + property + Format(LR"(","amplitude":0.1,"period":%d})", 1 + below(9));
+            case 1: return LR"({"kind":"wander","property":")" + property + LR"(","amplitude":0.1,"period":3})";
+            case 2: return LR"({"kind":"drive","property":")" + property + LR"(","by":"audio.bass","from":0.1,"to":0.2})";
+            default: return LR"({"kind":"keys","property":")" + property + LR"(","duration":3,"keys":[{"at":0,"value":0.1},{"at":3,"value":0.2}]})";
+            }
+        };
+        std::wstring e;
+        const int at = below(6) - 1;
+        // Fewer removals than additions, so that the limits are met as well.
+        switch (below(24)) {
+        case 0: e = L"{\"do\":\"add\",\"kind\":\"fill\",\"color\":\"#123456\",\"parent\":" + parent() + Format(L",\"at\":%d}", at); break;
+        case 1: e = L"{\"do\":\"add\",\"kind\":\"group\",\"parent\":" + parent() + L"}"; break;
+        case 2: e = Format(L"{\"do\":\"add\",\"kind\":\"particles\",\"preset\":\"%s\",\"parent\":", presets[below(6)]) + parent() + L"}"; break;
+        case 3: case 4: e = L"picture"; break;
+        case 5: e = L"{\"do\":\"remove\",\"ids\":[" + id() + L"," + id() + L"]}"; break;
+        case 6: e = L"{\"do\":\"duplicate\",\"id\":" + id() + L"}"; break;
+        case 7: case 8: e = L"{\"do\":\"move\",\"ids\":[" + id() + L"," + id() + L"],\"parent\":" + parent() + Format(L",\"at\":%d}", at); break;
+        case 9: e = L"{\"do\":\"group\",\"ids\":[" + id() + L"," + id() + L"]}"; break;
+        case 10: e = L"{\"do\":\"ungroup\",\"id\":" + id() + L"}"; break;
+        case 11: case 12: case 13: {
+            const sg::AttributeInfo &a = pick(kind);
+            e = L"{\"do\":\"set\",\"id\":\"" + layer.id + L"\",\"values\":{\"" + a.name + L"\":" + value(a) + L"}}";
+            break;
+        }
+        case 14: e = L"{\"do\":\"rename\",\"id\":" + id() + Format(L",\"name\":\"n%d\"}", below(100)); break;
+        case 15: case 16: e = L"{\"do\":\"effectAdd\",\"id\":" + id() + L",\"type\":\"" + types[below((int)types.size())] + Format(L"\",\"at\":%d}", at); break;
+        case 17: if (!effects.empty()) e = L"{\"do\":\"effectRemove\",\"effect\":\"" + effects[below((int)effects.size())].second->id + L"\"}"; break;
+        case 18: if (!effects.empty()) e = L"{\"do\":\"effectMove\",\"effect\":\"" + effects[below((int)effects.size())].second->id + Format(L"\",\"at\":%d}", at); break;
+        case 19: if (!effects.empty()) {
+            const sg::Effect &fx = *effects[below((int)effects.size())].second;
+            const sg::AttributeInfo &a = pick(L"effect " + fx.type);
+            e = L"{\"do\":\"effectSet\",\"effect\":\"" + fx.id + L"\",\"values\":{\"" + a.name + L"\":" + value(a) + L"}}";
+        } break;
+        case 20: e = L"{\"do\":\"motionAdd\",\"id\":\"" + (below(8) ? layer.id : std::wstring()) + L"\",\"motion\":" + motion() + L"}"; break;
+        case 21: e = L"{\"do\":\"motionSet\",\"id\":\"" + layer.id + L"\",\"at\":0,\"motion\":" + motion() + L"}"; break;
+        case 22: e = L"{\"do\":\"motionRemove\",\"id\":\"" + (below(8) ? layer.id : std::wstring()) + L"\",\"at\":0}"; break;
+        default:
+            if (below(5)) e = L"{\"do\":\"maskAdd\",\"id\":" + (effects.empty() || below(2) ? id() : L"\"" + effects[below((int)effects.size())].second->id + L"\"") + L",\"width\":4,\"height\":4}";
+            else if (!d.assets.empty()) e = L"{\"do\":\"assetRemove\",\"asset\":\"" + d.assets[below((int)d.assets.size())].id + L"\"}";
+        }
+        if (e.empty()) continue;
+        const std::string before = m->scene.document;
+        const int gesture = (int)(done / kTogether) + 1;
+        page.projects.Gesture(gesture);
+        page.made.clear();
+        page.why.clear();
+        json::Value v;
+        scenedraft::Pixels p;
+        p.width = p.height = 2;
+        p.bytes.assign(16, (uint8_t)i);
+        const std::string was = page.Now();
+        const bool ok = e == L"picture" ? page.projects.Picture(page.library, p, {below(2) ? L"" : layer.id, at}, L"", &page.made, &page.why)
+                                        : json::Parse(L"[" + e + L"]", &v) && page.projects.Edit(page.library, v.Items(), &page.made, &page.why);
+        CHECK(m->scene.document == before);
+        if (ok) {
+            ++done;
+            const size_t from = e.find(L":\"") + 2;
+            ++kinds[e == L"picture" ? e : e.substr(from, e.find(L'"', from) - from)];
+            m = page.projects.now().animation;
+            if (!Whole(*m)) {
+                std::printf("  not whole after %ls\n", e.c_str());
+                CHECK(false);
+                return;
+            }
+            // The first of a gesture that changes anything is the step.
+            if (gesture != stepped && page.Now() != was) {
+                steps.push_back(was);
+                stepped = gesture;
+            }
+        } else {
+            ++refused;
+            CHECK(!page.why.empty() && page.why.find(L"project.") == std::wstring::npos && page.Now() == was);
+        }
+    }
+    CHECK(done == kEdits && refused > 100 && kinds.size() >= 17);
+    const std::string last = page.Now();
+    CHECK(steps.size() > 150);
+    for (size_t i = steps.size(); i-- > 0;) CHECK(page.projects.Undo(page.library) && page.Now() == steps[i]);
+    CHECK(!page.projects.CanUndo() && page.Now() == start);
+    for (size_t i = 1; i < steps.size(); ++i) CHECK(page.projects.Redo(page.library) && page.Now() == steps[i]);
+    CHECK(page.projects.Redo(page.library) && page.Now() == last && !page.projects.CanRedo());
+    // And what is on disk in the end is the last.
+    CHECK(page.projects.Save() && app::project::Serialize(app::project::Folder::Open(dir)->state()) == last);
+    std::printf("  %zu edits done, %zu refused, %zu bytes in the end\n", done, refused, m->scene.document.size());
+}

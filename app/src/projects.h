@@ -1,0 +1,143 @@
+// The project open in a window (projectfolder.h), as the window's library sees it: one more theme, which is in
+// no store. Everything a theme's page can do (library.h) then works on the project as it does on an
+// installed theme, with nothing written twice: Projects stands between the library and the stores on
+// disk, gives it the project's theme and the author's changes among settings.ini's, and, when the library
+// saves, keeps the project's part for the project and passes settings.ini only the rest -- nothing at all
+// when the rest has not changed. With no project open it passes everything straight through.
+//
+// The project has an undo of its own. A step is the whole project (project::Moment), so that changes to
+// its components and to its scene are undone in the order they were made; the library's own steps, which
+// an installed theme is undone by, hold nothing of it.
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "animelogon/resolve.h"
+#include "animelogon/settings.h"
+
+#include "json.h"
+#include "library.h"
+#include "projectfolder.h"
+#include "sceneedit.h"
+
+namespace app {
+
+// The stores on disk with one project's theme among the themes, and what the project keeps for itself
+// beside what the library has. Nothing it holds changes, so a thread building the project may have its own.
+class ProjectStore : public animelogon::ThemeStore {
+public:
+    ProjectStore(std::wstring dir, const project::Info &info, std::shared_ptr<const std::string> theme);
+    bool LoadTheme(const std::wstring &id, animelogon::theme::Theme *theme, std::wstring *why) const override;
+    bool LoadWallpaper(const std::wstring &id, animelogon::WallpaperInfo *info, std::wstring *why) const override;
+    bool LoadComponent(const std::wstring &id, animelogon::skin::Skin *component, std::wstring *why) const override;
+    bool LoadSound(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
+    bool LoadFont(const std::wstring &id, animelogon::files::File *file, std::wstring *why) const override;
+    bool LoadPicture(const std::wstring &id, animelogon::data::Picture *picture, std::wstring *why) const override;
+    bool HasPicture(const std::wstring &path) const override;
+    bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override;
+    bool LoadStill(const std::wstring &id, std::wstring *path) const override;
+
+    // The wallpapers and components only the project has, and what it says of a file of its own.
+    std::vector<animelogon::WallpaperInfo> Wallpapers() const;
+    std::vector<animelogon::ComponentEntry> Components() const;
+    bool OwnFile(const std::wstring &id, animelogon::files::Kind kind, animelogon::files::File *out) const;
+
+private:
+    std::wstring dir_, id_, name_;
+    std::shared_ptr<const std::string> theme_;
+};
+
+// A person's or an author's changes to a theme as a project holds them (project::Moment::edits), and back.
+std::string EditsOf(const animelogon::ThemeOverrides &overrides);
+animelogon::ThemeOverrides OverridesOf(const std::string &edits);
+
+class Projects : public Stores {
+public:
+    explicit Projects(const Stores &disk) : disk_(disk) {}
+    ~Projects() override { Close(); }
+
+    // --- as the library's stores
+    const animelogon::ThemeStore &Store() const override;
+    std::vector<animelogon::ThemeEntry> Themes() const override;
+    std::vector<animelogon::WallpaperInfo> Wallpapers() const override;
+    std::vector<animelogon::ComponentEntry> Components() const override;
+    animelogon::Settings ReadSettings() const override;
+    bool TryReadSettings(animelogon::Settings *out, std::wstring *why) const override;
+    bool WriteSettings(const std::wstring &text) const override;
+    uint64_t SettingsStamp() const override { return disk_.SettingsStamp(); }
+    animelogon::rotation::State ReadRotation() const override { return disk_.ReadRotation(); }
+    bool LoadFile(const std::wstring &id, animelogon::files::File *out) const override;
+    bool LoadFont(const std::wstring &id, animelogon::files::File *out) const override;
+    bool LoadMedia(const std::wstring &id, animelogon::files::File *out) const override { return disk_.LoadMedia(id, out); }
+    bool LoadPicture(const std::wstring &id, animelogon::files::File *out) const override;
+    std::vector<animelogon::files::File> Fonts() const override { return disk_.Fonts(); }
+    std::map<std::wstring, animelogon::plugin::Run> PluginRuns() const override { return disk_.PluginRuns(); }
+    std::map<std::wstring, animelogon::wallhealth::Entry> WallpaperHealth() const override { return disk_.WallpaperHealth(); }
+
+    // --- the project open here: one at a time. The library is to Reload after each of these.
+    // Each returns false, with a sentence for the person, when it cannot; a project open stays open then.
+    bool Open(const std::wstring &dir, std::wstring *why);
+    // Makes a project in `folder` (project::Folder::New) and opens it: of `moment`, Plain or FromTheme; or
+    // of a picture or a video, once staging::Media has put it in the folder's new\.
+    bool Begin(std::unique_ptr<project::Folder> folder, const project::Moment &moment, const std::wstring &name, std::wstring *why);
+    bool BeginStaged(std::unique_ptr<project::Folder> folder, const std::wstring &name, std::wstring *why);
+    static project::Moment Plain();  // a clock over nothing
+    static project::Moment FromTheme(const Library &library, const std::wstring &id);
+    void Close();
+    bool Rename(const std::wstring &name, std::wstring *why);
+
+    bool open() const { return open_ != nullptr; }
+    // Its id, which is its theme's in the library; empty when none is open.
+    std::wstring id() const { return open_ ? open_->folder->info().id : std::wstring(); }
+    project::Folder *folder() const { return open_ ? open_->folder.get() : nullptr; }
+    const project::Moment &now() const { return open_->now; }
+
+    // --- editing it. `library` is the one over these stores: what it holds that was not saved yet (a
+    // slider still moving) is taken first, so that the order is the order things were done in.
+    // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
+    void Gesture(int gesture) { if (open_) open_->asked = gesture; }
+    bool Animate(Library &library, std::wstring *why);
+    // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all.
+    bool Edit(Library &library, const std::vector<json::Value> &edits, std::vector<std::wstring> *made, std::wstring *why);
+    // A picture as a new layer, or with `asset` in place of one the scene has.
+    bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
+                 std::vector<std::wstring> *made, std::wstring *why);
+    bool Undo(Library &library) { return Go(library, open_ ? &open_->undo : nullptr, open_ ? &open_->redo : nullptr); }
+    bool Redo(Library &library) { return Go(library, open_ ? &open_->redo : nullptr, open_ ? &open_->undo : nullptr); }
+    bool CanUndo() const { return open_ && !open_->undo.empty(); }
+    bool CanRedo() const { return open_ && !open_->redo.empty(); }
+    // Writes the project as it is. False when it could not: it stays as it was on disk, and as it is here.
+    bool Save() const;
+
+    // The project for the page: an object, or null.
+    void Write(json::Writer &w) const;
+
+    // --- projects the person had open lately, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt
+    static std::vector<std::wstring> Recent();
+    static void Remember(const std::wstring &dir);
+    // Where a new project called `name` goes when the person does not say: Documents\AnimeLogon\Projects\
+    // <name>, or with a number when that is taken.
+    static std::wstring NewDir(const std::wstring &name);
+
+private:
+    struct Opened {
+        std::unique_ptr<project::Folder> folder;
+        project::Moment now;
+        std::vector<project::Moment> undo, redo;
+        int gesture = 0, asked = 0;  // the last step's, and the message's being answered
+        std::unique_ptr<ProjectStore> store;
+    };
+    void Step(project::Moment next) const;
+    void Take(const std::string &edits) const;
+    void Take(const Library &library) const;
+    bool Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to);
+    bool Set(const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why);
+
+    const Stores &disk_;
+    std::unique_ptr<Opened> open_;
+    mutable std::wstring written_;  // settings.ini as it was last read or written, without the project
+};
+
+}  // namespace app

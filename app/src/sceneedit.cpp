@@ -1,0 +1,895 @@
+#include "sceneedit.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cwchar>
+#include <set>
+
+#include "animelogon/i18n.h"
+#include "animelogon/log.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/text.h"
+#include "animelogon/xml.h"
+
+using namespace animelogon;
+namespace sg = animelogon::scenegraph;
+using xml::Element;
+
+namespace app::sceneedit {
+namespace {
+
+// The stage's shorter side, in points.
+constexpr double kStageSide = 1080;
+
+bool IsLayer(const Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; }
+bool IsMotion(const Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
+bool IsEffect(const Element &e) { return e.name == L"effect"; }
+
+std::wstring Get(const Element &e, const wchar_t *name) {
+    const std::wstring *v = e.Find(name);
+    return v ? *v : std::wstring();
+}
+void Put(Element *e, const std::wstring &name, const std::optional<std::wstring> &value) {
+    auto &list = e->attributes;
+    const auto it = std::find_if(list.begin(), list.end(), [&](const auto &a) { return a.first == name; });
+    if (!value) {
+        if (it != list.end()) list.erase(it);
+    } else if (it != list.end()) {
+        it->second = *value;
+    } else {
+        list.emplace_back(name, *value);
+    }
+}
+
+// A number as the document writes it: at most four decimals, and no more than it needs.
+std::wstring Text(double v) {
+    std::wstring s = Format(L"%.4f", v);
+    s.erase(s.find_last_not_of(L'0') + 1);
+    if (!s.empty() && s.back() == L'.') s.pop_back();
+    return s == L"-0" ? L"0" : s;
+}
+bool Number(const std::wstring &s, double *out) {
+    wchar_t *end = nullptr;
+    *out = wcstod(s.c_str(), &end);
+    return !s.empty() && end == s.c_str() + s.size() && std::isfinite(*out);
+}
+
+// `fn` for every element under `e`, `e` too.
+template <class E, class F> void Each(E &e, const F &fn) {
+    fn(e);
+    for (auto &c : e.children) Each(c, fn);
+}
+
+Result Refuse(const char *key) { return {nullptr, i18n::Tr(key), {}}; }
+Result Refuse(const char *key, size_t n) { return {nullptr, i18n::Tr(key, {{L"n", std::to_wstring(n)}}), {}}; }
+
+// A scene being edited: the document's elements, which an edit changes as it likes, and what makes a
+// moment of them again (Done).
+class Scene {
+public:
+    explicit Scene(const Moment &m) : names_(m.names), pixels_(m.scene.pixels) {
+        sg::Document d;
+        std::wstring why;
+        ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
+        if (ok_) root = std::move(d.xml);
+        else ALOG(L"project: the scene does not read: %s", why.c_str());
+    }
+    explicit Scene(Element made) : root(std::move(made)), ok_(true) {}
+
+    Element root;
+    std::vector<std::wstring> made;
+
+    struct At {
+        Element *parent = nullptr;
+        size_t index = 0;
+        Element *operator->() const { return &parent->children[index]; }
+        Element &operator*() const { return parent->children[index]; }
+        explicit operator bool() const { return parent != nullptr; }
+    };
+    At Layer(const std::wstring &id) { return Find(&root, id, IsLayer); }
+    At Effect(const std::wstring &id) { return Find(&root, id, IsEffect); }
+    // Where layers go: the scene itself for an empty id, else a group; null for anything else.
+    Element *Parent(const std::wstring &id) {
+        if (id.empty()) return &root;
+        const At at = Layer(id);
+        return at && at->name == L"group" ? &*at : nullptr;
+    }
+    // The element a motion goes in: the camera for an empty id, made when `make`.
+    Element *Mover(const std::wstring &id, bool make) {
+        if (!id.empty()) {
+            const At at = Layer(id);
+            return at ? &*at : nullptr;
+        }
+        for (Element &c : root.children)
+            if (c.name == L"camera") return &c;
+        if (!make) return nullptr;
+        root.children.push_back({L"camera", {}, {}, 0});
+        return &root.children.back();
+    }
+
+    // An id nothing in the scene has: `stem` and the number after the highest in use.
+    std::wstring NewId(const std::wstring &stem) const {
+        long long most = 0;
+        Each(root, [&](const Element &e) {
+            const std::wstring id = Get(e, L"id");
+            long long n = 0;
+            if (id.size() > stem.size() + 1 && id.compare(0, stem.size(), stem) == 0 && id[stem.size()] == L'-' &&
+                ParseInt(std::wstring_view(id).substr(stem.size() + 1), &n))
+                most = std::max(most, n);
+        });
+        return stem + L"-" + std::to_wstring(most + 1);
+    }
+
+    std::wstring AddAsset(const wchar_t *kind, const wchar_t *folder, const std::wstring &pixels) {
+        Element *assets = nullptr;
+        for (Element &c : root.children)
+            if (c.name == L"assets") assets = &c;
+        if (!assets) assets = &*root.children.insert(root.children.begin(), Element{L"assets", {}, {}, 0});
+        const std::wstring id = NewId(kind);
+        assets->children.push_back({kind, {{L"id", id}, {L"file", std::wstring(folder) + L"/" + id + L".png"}}, {}, 0});
+        pixels_[id] = pixels;
+        return id;
+    }
+    bool HasAsset(const std::wstring &id) const { return pixels_.count(id) > 0; }
+    void SetPixels(const std::wstring &asset, const std::wstring &pixels) { pixels_[asset] = pixels; }
+    void Name(const std::wstring &id, const std::wstring &name) {
+        if (name.empty()) names_.erase(id);
+        else names_[id] = name;
+    }
+    std::wstring NameOf(const std::wstring &id) const {
+        const auto it = names_.find(id);
+        return it == names_.end() ? std::wstring() : it->second;
+    }
+
+    static void Insert(Element *parent, int at, Element e) {
+        int seen = 0;
+        size_t i = 0, after = parent->children.size();
+        for (; i < parent->children.size(); ++i)
+            if (IsLayer(parent->children[i])) {
+                if (at >= 0 && seen++ == at) break;
+                after = i + 1;
+            }
+        parent->children.insert(parent->children.begin() + (i < parent->children.size() ? i : after), std::move(e));
+    }
+
+    Result Broken() const { return Refuse("project.refused.unreadable"); }
+    bool ok() const { return ok_; }
+
+    Result Done() {
+        DropUnused();
+        if (Result over = Over(); !over.why.empty()) return over;
+        auto m = std::make_shared<Moment>();
+        m->scene.document = xml::Write(root);
+        if (m->scene.document.size() > sg::kMaxTextBytes) return Refuse("project.refused.size");
+        sg::Document d;
+        std::wstring why;
+        if (!sg::Parse(m->scene.document, sg::Mode::Package, &d, &why)) {
+            ALOG(L"project: refused: %s", why.c_str());
+            return Refuse(why.find(L"only one keys or drive") != std::wstring::npos ? "project.refused.moved" : "project.refused.value");
+        }
+        m->scene.pixels = std::move(pixels_);
+        // A layer that has gone takes its name with it.
+        std::set<std::wstring> layers;
+        Each(root, [&](const Element &e) {
+            if (IsLayer(e)) layers.insert(Get(e, L"id"));
+        });
+        for (const auto &[id, name] : names_)
+            if (layers.count(id)) m->names[id] = name;
+        return {std::move(m), L"", std::move(made)};
+    }
+
+private:
+    template <class Is> static At Find(Element *in, const std::wstring &id, const Is &is) {
+        if (id.empty()) return {};
+        for (size_t i = 0; i < in->children.size(); ++i) {
+            if (is(in->children[i]) && Get(in->children[i], L"id") == id) return {in, i};
+            if (IsLayer(in->children[i]))
+                if (const At at = Find(&in->children[i], id, is)) return at;
+        }
+        return {};
+    }
+
+    // Takes out the pictures and masks nothing names any more.
+    void DropUnused() {
+        std::set<std::wstring> used;
+        Each(root, [&](const Element &e) {
+            for (const wchar_t *name : {L"source", L"mask"})
+                if (const std::wstring *v = e.Find(name)) used.insert(*v);
+        });
+        for (size_t i = 0; i < root.children.size(); ++i) {
+            if (root.children[i].name != L"assets") continue;
+            auto &list = root.children[i].children;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &a) { return !used.count(Get(a, L"id")); }), list.end());
+            if (list.empty()) root.children.erase(root.children.begin() + i);
+            break;
+        }
+        for (auto it = pixels_.begin(); it != pixels_.end();) it = used.count(it->first) ? std::next(it) : pixels_.erase(it);
+    }
+
+    // What there is too much of, or too little, which the reader says only in words for an author.
+    Result Over() const {
+        size_t layers = 0, effects = 0, emitters = 0, deepest = 0;
+        double particles = 0;
+        Result over;
+        auto refuse = [&](const char *key, size_t n) {
+            if (over.why.empty()) over = Refuse(key, n);
+        };
+        const std::function<void(const Element &, size_t)> walk = [&](const Element &in, size_t depth) {
+            size_t own = 0, motions = 0;
+            for (const Element &c : in.children) {
+                own += IsEffect(c);
+                motions += IsMotion(c);
+                if (c.name == L"keys" && c.children.size() > sg::kMaxKeys) refuse("project.refused.keys", sg::kMaxKeys);
+                if (!IsLayer(c)) continue;
+                ++layers;
+                if (c.name == L"particles") {
+                    ++emitters;
+                    double most = 0;
+                    particles += Number(Get(c, L"max"), &most) ? most : 2000;
+                }
+                if (c.name == L"group") deepest = std::max(deepest, depth + 1);
+                walk(c, depth + 1);
+            }
+            effects += own;
+            if (own > sg::kMaxEffectsPerNode) refuse("project.refused.layer_effects", sg::kMaxEffectsPerNode);
+            if (motions > sg::kMaxMotionsPerNode) refuse("project.refused.motions", sg::kMaxMotionsPerNode);
+        };
+        walk(root, 0);
+        if (!layers) refuse("project.refused.last", 0);
+        if (layers > sg::kMaxNodes) refuse("project.refused.layers", sg::kMaxNodes);
+        if (deepest > sg::kMaxNesting) refuse("project.refused.nesting", sg::kMaxNesting);
+        if (effects > sg::kMaxEffects) refuse("project.refused.effects", sg::kMaxEffects);
+        if (emitters > sg::kMaxEmitters) refuse("project.refused.emitters", sg::kMaxEmitters);
+        if (particles > (double)sg::kMaxParticles) refuse("project.refused.particles", sg::kMaxParticles);
+        if (pixels_.size() > sg::kMaxImages) refuse("project.refused.pictures", sg::kMaxImages);
+        return over;
+    }
+
+    std::map<std::wstring, std::wstring> names_, pixels_;
+    bool ok_ = false;
+};
+
+// Adds a layer and answers with it.
+Result AddLayer(Scene &s, Element e, const Place &place) {
+    Element *parent = s.Parent(place.parent);
+    if (!parent) return Refuse("project.refused.gone");
+    const std::wstring id = Get(e, L"id");
+    Scene::Insert(parent, place.at, std::move(e));
+    s.made.push_back(id);
+    return s.Done();
+}
+
+// Whether a layer's box is the box it is in: one that fills it, or a fill or particles without a size.
+bool TakesBox(const Element &e) {
+    if (Get(e, L"full") == L"true") return true;
+    return (e.name == L"fill" || e.name == L"particles") && (!e.Find(L"width") || !e.Find(L"height"));
+}
+// Whether layers are drawn the same in a group without a size as outside it. Such a group's box is what
+// holds its layers: only layers that all have boxes of their own, or that all take the box they are in
+// and lie just over it, are unchanged by it. What is placed by the screen is so only at the top level.
+bool SameInGroup(const std::vector<const Element *> &layers) {
+    size_t taking = 0;
+    for (const Element *e : layers) {
+        if (Get(*e, L"space") == L"screen") return false;
+        if (!TakesBox(*e)) continue;
+        ++taking;
+        for (const wchar_t *name : {L"x", L"y", L"width", L"height", L"anchor"})
+            if (Get(*e, L"full") != L"true" && e->Find(name)) return false;
+    }
+    return taking == 0 || taking == layers.size();
+}
+
+void Change(Element *e, const Values &values) {
+    for (const auto &[name, value] : values) Put(e, name, value);
+}
+// Ids are the scene's to give, and what an effect is stays.
+bool Fixed(const Values &values, bool effect) {
+    return std::any_of(values.begin(), values.end(), [effect](const auto &v) {
+        return v.first == L"id" || (effect && (v.first == L"type" || v.first == L"source"));
+    });
+}
+
+Element MotionElement(const Motion &m) {
+    Element e{m.kind, m.attributes, {}, 0};
+    for (const auto &key : m.keys) e.children.push_back({L"key", key, {}, 0});
+    return e;
+}
+Scene::At MotionAt(Element *in, int at) {
+    for (size_t i = 0; in && i < in->children.size(); ++i)
+        if (IsMotion(in->children[i]) && at-- == 0) return {in, i};
+    return {};
+}
+
+// The name of a layer the person has not named: what it is, and its number.
+std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
+    const size_t dash = id.rfind(L'-');
+    long long n = 0;
+    if (dash == std::wstring::npos || id.substr(0, dash) != kind || !ParseInt(std::wstring_view(id).substr(dash + 1), &n)) return id;
+    return i18n::Tr("project.layer." + ToUtf8(kind), {{L"n", std::to_wstring(n)}});
+}
+
+}  // namespace
+
+Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height) {
+    if (width <= 0 || height <= 0 || pixels.empty()) return Refuse("project.refused.value");
+    const double unit = std::min(kStageSide / std::min(width, height), 16384.0 / std::max(width, height));
+    auto side = [unit](int v) { return std::to_wstring(std::clamp((int)std::lround(v * unit), 16, 16384)); };
+    std::wstring called(Trim(name.substr(0, 64)));
+    if (called.empty()) called = i18n::Tr("project.unnamed");
+    Scene s(Element{L"scene", {{L"format", L"2"}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
+    const std::wstring image = s.AddAsset(L"image", L"pictures", pixels);
+    return AddLayer(s, {L"layer", {{L"id", s.NewId(L"layer")}, {L"source", image}, {L"full", L"true"}}, {}, 0}, {});
+}
+
+Result AddPicture(const Moment &m, const std::wstring &pixels, const Place &place) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const std::wstring image = s.AddAsset(L"image", L"pictures", pixels);
+    // In the middle, as large as it can be without being cut.
+    return AddLayer(s, {L"layer", {{L"id", s.NewId(L"layer")}, {L"source", image}, {L"full", L"true"}, {L"fit", L"contain"}}, {}, 0}, place);
+}
+
+Result AddFill(const Moment &m, const std::wstring &color, const Place &place) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    return AddLayer(s, {L"fill", {{L"id", s.NewId(L"fill")}, {L"color", color.empty() ? L"#000000" : color}}, {}, 0}, place);
+}
+
+Result AddGroup(const Moment &m, const Place &place) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    return AddLayer(s, {L"group", {{L"id", s.NewId(L"group")}}, {}, 0}, place);
+}
+
+Result AddParticles(const Moment &m, const std::wstring &preset, const Place &place) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    return AddLayer(s, {L"particles", {{L"id", s.NewId(L"particles")}, {L"preset", preset}}, {}, 0}, place);
+}
+
+Result Remove(const Moment &m, const std::vector<std::wstring> &ids) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (ids.empty()) return Refuse("project.refused.gone");
+    for (const std::wstring &id : ids) {
+        // One in a group removed before it has gone with that group.
+        if (const Scene::At at = s.Layer(id)) at.parent->children.erase(at.parent->children.begin() + at.index);
+        else if (Scene fresh(m); !fresh.Layer(id)) return Refuse("project.refused.gone");
+    }
+    return s.Done();
+}
+
+Result Duplicate(const Moment &m, const std::wstring &id) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(id);
+    if (!at) return Refuse("project.refused.gone");
+    Element *parent = at.parent;
+    const size_t next = at.index + 1;
+    parent->children.insert(parent->children.begin() + next, Element(*at));
+    // Each layer and effect of the copy gets an id of its own, in place, so that the next one sees it; an
+    // effect's motions name it by its id.
+    const std::function<void(Element *)> fresh = [&](Element *e) {
+        const std::wstring old = Get(*e, L"id"), given = s.NewId(e->name);
+        Put(e, L"id", given);
+        s.Name(given, s.NameOf(old));
+        for (Element &c : e->children)
+            if (IsEffect(c)) {
+                const std::wstring was = Get(c, L"id"), now = s.NewId(Get(c, L"type"));
+                Put(&c, L"id", now);
+                for (Element &motion : e->children)
+                    if (const std::wstring p = Get(motion, L"property"); IsMotion(motion) && p.compare(0, was.size() + 1, was + L".") == 0)
+                        Put(&motion, L"property", now + p.substr(was.size()));
+            }
+        for (Element &c : e->children)
+            if (IsLayer(c)) fresh(&c);
+    };
+    fresh(&parent->children[next]);
+    s.made.push_back(Get(parent->children[next], L"id"));
+    return s.Done();
+}
+
+Result Move(const Moment &m, const std::vector<std::wstring> &ids, const Place &place) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const std::set<std::wstring> moving(ids.begin(), ids.end());
+    if (moving.empty()) return Refuse("project.refused.gone");
+    for (const std::wstring &id : moving) {
+        const Scene::At at = s.Layer(id);
+        if (!at) return Refuse("project.refused.gone");
+        bool inside = id == place.parent;
+        if (!place.parent.empty()) Each(*at, [&](const Element &e) { inside = inside || (IsLayer(e) && Get(e, L"id") == place.parent); });
+        if (inside) return Refuse("project.refused.into_itself");
+    }
+    // The layer they go under: the first at `at` or over it that stays.
+    std::wstring under;
+    {
+        const Element *parent = s.Parent(place.parent);
+        if (!parent) return Refuse("project.refused.gone");
+        int seen = 0;
+        for (const Element &c : parent->children)
+            if (IsLayer(c) && seen++ >= place.at && place.at >= 0 && !moving.count(Get(c, L"id")) && under.empty()) under = Get(c, L"id");
+    }
+    // Out of wherever they are, from the bottom up; what is in a group that moves goes with it.
+    std::vector<Element> taken;
+    const std::function<void(Element *)> take = [&](Element *in) {
+        for (size_t i = 0; i < in->children.size();) {
+            Element &c = in->children[i];
+            if (IsLayer(c) && moving.count(Get(c, L"id"))) {
+                taken.push_back(std::move(c));
+                in->children.erase(in->children.begin() + i);
+                continue;
+            }
+            if (c.name == L"group") take(&c);
+            ++i;
+        }
+    };
+    take(&s.root);
+    for (Element &e : taken) {
+        Element *parent = s.Parent(place.parent);
+        if (const Scene::At at = s.Layer(under)) at.parent->children.insert(at.parent->children.begin() + at.index, std::move(e));
+        else Scene::Insert(parent, -1, std::move(e));
+    }
+    return s.Done();
+}
+
+Result Group(const Moment &m, const std::vector<std::wstring> &ids) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const std::set<std::wstring> in(ids.begin(), ids.end());
+    const Scene::At first = in.empty() ? Scene::At{} : s.Layer(*in.begin());
+    if (!first) return Refuse("project.refused.gone");
+    Element *parent = first.parent;
+    std::vector<const Element *> layers;
+    size_t top = 0;
+    for (size_t i = 0; i < parent->children.size(); ++i)
+        if (IsLayer(parent->children[i]) && in.count(Get(parent->children[i], L"id"))) {
+            layers.push_back(&parent->children[i]);
+            top = i;
+        }
+    // The camera moves a group as one, by the group's depth.
+    const std::wstring *depth = layers.empty() ? nullptr : layers.front()->Find(L"depth");
+    const bool alike = std::all_of(layers.begin(), layers.end(), [&](const Element *e) { return Get(*e, L"depth") == (depth ? *depth : L""); });
+    if (layers.size() != in.size() || !alike || !SameInGroup(layers)) return Refuse("project.refused.group_mixed");
+    Element group{L"group", {{L"id", s.NewId(L"group")}}, {}, 0};
+    if (depth) Put(&group, L"depth", *depth);
+    for (const Element *e : layers) group.children.push_back(*e);
+    s.made.push_back(Get(group, L"id"));
+    parent->children.insert(parent->children.begin() + top + 1, std::move(group));
+    for (size_t i = top + 1; i-- > 0;)
+        if (IsLayer(parent->children[i]) && in.count(Get(parent->children[i], L"id"))) parent->children.erase(parent->children.begin() + i);
+    return s.Done();
+}
+
+Result Ungroup(const Moment &m, const std::wstring &id) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(id);
+    if (!at || at->name != L"group") return Refuse("project.refused.gone");
+    const Element group = *at;
+    std::vector<Element> layers;
+    std::vector<const Element *> in;
+    bool plain = true;
+    for (const Element &c : group.children) {
+        if (IsLayer(c)) layers.push_back(c);
+        else plain = false;  // an effect or a motion of the group's own
+    }
+    for (const Element &c : layers) in.push_back(&c);
+    double x = 0, y = 0;
+    for (const auto &[name, value] : group.attributes) {
+        if (name == L"x") plain = plain && Number(value, &x);
+        else if (name == L"y") plain = plain && Number(value, &y);
+        else if (name != L"id" && name != L"depth") plain = false;
+    }
+    if (!plain || !SameInGroup(in)) return Refuse("project.refused.ungroup");
+    for (Element &c : layers) {
+        if (at.parent == &s.root) Put(&c, L"depth", group.Find(L"depth") ? std::optional(*group.Find(L"depth")) : std::nullopt);
+        if (x == 0 && y == 0) continue;
+        // Where the group was is where its layers are measured from.
+        double cx = 0, cy = 0;
+        bool movable = !TakesBox(c) && (!c.Find(L"x") || Number(Get(c, L"x"), &cx)) && (!c.Find(L"y") || Number(Get(c, L"y"), &cy));
+        // Keys and drive set a place rather than add to it.
+        for (const Element &motion : c.children)
+            if ((motion.name == L"keys" || motion.name == L"drive") && (Get(motion, L"property") == L"x" || Get(motion, L"property") == L"y")) movable = false;
+        if (!movable) return Refuse("project.refused.ungroup");
+        if (x != 0) Put(&c, L"x", Text(cx + x));
+        if (y != 0) Put(&c, L"y", Text(cy + y));
+    }
+    for (const Element &c : layers) s.made.push_back(Get(c, L"id"));
+    auto &list = at.parent->children;
+    list.erase(list.begin() + at.index);
+    list.insert(list.begin() + at.index, layers.begin(), layers.end());
+    return s.Done();
+}
+
+Result Set(const Moment &m, const std::wstring &id, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(id);
+    if (!at) return Refuse("project.refused.gone");
+    if (Fixed(values, false)) return Refuse("project.refused.value");
+    Change(&*at, values);
+    return s.Done();
+}
+
+Result Rename(const Moment &m, const std::wstring &id, const std::wstring &name) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const std::wstring called(Trim(name));
+    const bool writable = called.size() <= 64 && std::none_of(called.begin(), called.end(), [](wchar_t c) { return c < 32 || c == 127; });
+    if (!writable || (id.empty() && called.empty())) return Refuse("project.refused.name");
+    if (id.empty()) {
+        Put(&s.root, L"name", called);
+    } else {
+        if (!s.Layer(id)) return Refuse("project.refused.gone");
+        s.Name(id, called);
+    }
+    return s.Done();
+}
+
+Result AddEffect(const Moment &m, const std::wstring &id, const std::wstring &type, int at, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At layer = s.Layer(id);
+    if (!layer) return Refuse("project.refused.gone");
+    const auto types = sg::EffectTypes();
+    if (std::find(types.begin(), types.end(), type) == types.end() || Fixed(values, true)) return Refuse("project.refused.value");
+    Element e{L"effect", {{L"id", s.NewId(type)}, {L"type", type}}, {}, 0};
+    Change(&e, values);
+    s.made.push_back(Get(e, L"id"));
+    // Among the effects; the others of a layer's children have no order with them.
+    auto &list = layer->children;
+    size_t to = 0;
+    int seen = 0;
+    for (size_t i = 0; i < list.size(); ++i)
+        if (IsEffect(list[i])) {
+            if (at >= 0 && seen++ == at) break;
+            to = i + 1;
+        }
+    list.insert(list.begin() + to, std::move(e));
+    return s.Done();
+}
+
+Result RemoveEffect(const Moment &m, const std::wstring &effect) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Effect(effect);
+    if (!at) return Refuse("project.refused.gone");
+    auto &list = at.parent->children;
+    list.erase(list.begin() + at.index);
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &e) {
+                   return IsMotion(e) && Get(e, L"property").compare(0, effect.size() + 1, effect + L".") == 0;
+               }), list.end());
+    return s.Done();
+}
+
+Result MoveEffect(const Moment &m, const std::wstring &effect, int at) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At from = s.Effect(effect);
+    if (!from) return Refuse("project.refused.gone");
+    auto &list = from.parent->children;
+    std::vector<size_t> slots;
+    for (size_t i = 0; i < list.size(); ++i)
+        if (IsEffect(list[i])) slots.push_back(i);
+    std::vector<Element> order;
+    size_t was = 0;
+    for (size_t i = 0; i < slots.size(); ++i) {
+        if (slots[i] == from.index) was = i;
+        order.push_back(list[slots[i]]);
+    }
+    const size_t to = at < 0 ? slots.size() - 1 : std::min<size_t>((size_t)at, slots.size() - 1);
+    Element moved = order[was];
+    order.erase(order.begin() + was);
+    order.insert(order.begin() + to, std::move(moved));
+    for (size_t i = 0; i < slots.size(); ++i) list[slots[i]] = std::move(order[i]);
+    return s.Done();
+}
+
+Result SetEffect(const Moment &m, const std::wstring &effect, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Effect(effect);
+    if (!at) return Refuse("project.refused.gone");
+    if (Fixed(values, true)) return Refuse("project.refused.value");
+    Change(&*at, values);
+    return s.Done();
+}
+
+Result AddMotion(const Moment &m, const std::wstring &id, const Motion &motion) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element e = MotionElement(motion);
+    if (!IsMotion(e)) return Refuse("project.refused.value");
+    Element *in = s.Mover(id, true);
+    if (!in) return Refuse("project.refused.gone");
+    in->children.push_back(std::move(e));
+    return s.Done();
+}
+
+Result SetMotion(const Moment &m, const std::wstring &id, int at, const Motion &motion) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    Element e = MotionElement(motion);
+    const Scene::At old = at < 0 ? Scene::At{} : MotionAt(s.Mover(id, false), at);
+    if (!old) return Refuse("project.refused.gone");
+    if (!IsMotion(e)) return Refuse("project.refused.value");
+    *old = std::move(e);
+    return s.Done();
+}
+
+Result RemoveMotion(const Moment &m, const std::wstring &id, int at) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At old = at < 0 ? Scene::At{} : MotionAt(s.Mover(id, false), at);
+    if (!old) return Refuse("project.refused.gone");
+    old.parent->children.erase(old.parent->children.begin() + old.index);
+    // A camera that does not move is not written.
+    auto &list = s.root.children;
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &e) { return e.name == L"camera" && e.children.empty(); }), list.end());
+    return s.Done();
+}
+
+Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!s.Layer(id) && !s.Effect(id)) return Refuse("project.refused.gone");
+    const std::wstring mask = s.AddAsset(L"mask", L"masks", pixels);
+    // Found after the asset is in: that may have moved the layers along.
+    const Scene::At layer = s.Layer(id), at = layer ? layer : s.Effect(id);
+    Put(&*at, L"mask", mask);
+    s.made.push_back(mask);
+    return s.Done();
+}
+
+Result Replace(const Moment &m, const std::wstring &asset, const std::wstring &pixels) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!s.HasAsset(asset)) return Refuse("project.refused.gone");
+    s.SetPixels(asset, pixels);
+    return s.Done();
+}
+
+Result RemoveAsset(const Moment &m, const std::wstring &asset) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!s.HasAsset(asset)) return Refuse("project.refused.gone");
+    Each(s.root, [&](Element &e) {
+        auto &list = e.children;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Element &c) { return c.name == L"layer" && Get(c, L"source") == asset; }), list.end());
+        // Particles that wear it go back to their own shape.
+        if (Get(e, L"source") == asset) Put(&e, L"source", std::nullopt);
+        if (Get(e, L"mask") == asset) Put(&e, L"mask", std::nullopt);
+    });
+    return s.Done();
+}
+
+// --- the page ------------------------------------------------------------------------------------
+
+namespace {
+
+// A value as the page sends it: words, a number or a switch.
+std::optional<std::wstring> ValueOf(const json::Value &v) {
+    if (v.IsNumber()) return Text(v.Num());
+    if (v.IsBool()) return std::wstring(v.Bool() ? L"true" : L"false");
+    if (v.IsString()) return v.Str();
+    return std::nullopt;
+}
+Values ValuesOf(const json::Value &v) {
+    Values out;
+    for (const auto &[name, value] : v.Members()) out.emplace_back(name, ValueOf(value));
+    return out;
+}
+std::vector<std::pair<std::wstring, std::wstring>> Written(const json::Value &v) {
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    for (const auto &[name, value] : v.Members())
+        if (const auto text = ValueOf(value)) out.emplace_back(name, *text);
+    return out;
+}
+Motion MotionOf(const json::Value &v) {
+    Motion m;
+    m.kind = v[L"kind"].Str();
+    m.attributes = Written(v);
+    m.attributes.erase(std::remove_if(m.attributes.begin(), m.attributes.end(), [](const auto &a) { return a.first == L"kind"; }), m.attributes.end());
+    for (const json::Value &k : v[L"keys"].Items()) m.keys.push_back(Written(k));
+    return m;
+}
+std::vector<std::wstring> Ids(const json::Value &v) {
+    std::vector<std::wstring> out;
+    for (const json::Value &id : v.Items()) out.push_back(id.Str());
+    return out;
+}
+int IndexOf(const json::Value &v) { return v.IsNumber() && v.Num() >= 0 && v.Num() < 1e6 ? (int)v.Num() : -1; }
+// A mask that lets the same through everywhere.
+std::wstring Flat(const json::Value &v, const Keep &keep) {
+    scenedraft::Pixels p;
+    p.format = scenedraft::Format::Mask;
+    p.width = (int)std::clamp(v[L"width"].Num(), 1.0, (double)scenedraft::kMaxSide);
+    p.height = (int)std::clamp(v[L"height"].Num(), 1.0, (double)scenedraft::kMaxSide);
+    p.bytes.assign((size_t)p.width * p.height, (uint8_t)std::clamp(v[L"fill"].Num(255), 0.0, 255.0));
+    return keep(p);
+}
+
+void WriteMotions(json::Writer &w, const Element &in) {
+    w.Key(L"motions").BeginArray();
+    for (const Element &e : in.children) {
+        if (!IsMotion(e)) continue;
+        w.BeginObject().Member(L"kind", e.name);
+        for (const auto &[name, value] : e.attributes) w.Member(name, value);
+        if (e.name == L"keys") {
+            w.Key(L"keys").BeginArray();
+            for (const Element &k : e.children) {
+                w.BeginObject();
+                for (const auto &[name, value] : k.attributes) w.Member(name, value);
+                w.EndObject();
+            }
+            w.EndArray();
+        }
+        w.EndObject();
+    }
+    w.EndArray();
+}
+
+void WriteLayers(json::Writer &w, const Element &in, const Moment &m) {
+    w.Key(L"layers").BeginArray();
+    for (const Element &e : in.children) {
+        if (!IsLayer(e)) continue;
+        const std::wstring id = Get(e, L"id");
+        const auto named = m.names.find(id);
+        w.BeginObject().Member(L"id", id).Member(L"kind", e.name);
+        w.Member(L"name", named == m.names.end() ? DefaultName(id, e.name) : named->second).Member(L"named", named != m.names.end());
+        w.Key(L"attributes").BeginObject();
+        for (const auto &[name, value] : e.attributes)
+            if (name != L"id") w.Member(name, value);
+        w.EndObject();
+        w.Member(L"mask", Get(e, L"mask"));
+        w.Key(L"effects").BeginArray();
+        for (const Element &fx : e.children) {
+            if (!IsEffect(fx)) continue;
+            w.BeginObject().Member(L"id", Get(fx, L"id")).Member(L"type", Get(fx, L"type")).Member(L"mask", Get(fx, L"mask"));
+            w.Key(L"params").BeginObject();
+            for (const auto &[name, value] : fx.attributes)
+                if (name != L"id" && name != L"type" && name != L"mask") w.Member(name, value);
+            w.EndObject().EndObject();
+        }
+        w.EndArray();
+        WriteMotions(w, e);
+        if (e.name == L"group") WriteLayers(w, e, m);
+        w.EndObject();
+    }
+    w.EndArray();
+}
+
+// A step for a control over `low` to `high`: 1, 2 or 5 of some power of ten, a hundred or so to the range.
+double StepOf(const sg::AttributeInfo &a) {
+    if (a.type == L"integer" || a.high - a.low >= 1e4) return 1;
+    if (a.high <= a.low) return 0;
+    const double raw = (a.high - a.low) / 100, ten = std::pow(10, std::floor(std::log10(raw) + 1e-9));
+    const double n = raw / ten;
+    return ten * (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10);
+}
+
+void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, const std::wstring &element) {
+    w.BeginArray();
+    for (const sg::AttributeInfo &a : table) {
+        if (a.element != element) continue;
+        w.BeginObject().Member(L"name", a.name).Member(L"type", a.type);
+        if (a.high > a.low) w.Member(L"min", a.low).Member(L"max", a.high).Member(L"step", StepOf(a));
+        if (!a.words.empty()) {
+            w.Key(L"words").BeginArray();
+            for (const std::wstring &word : a.words) w.String(word);
+            w.EndArray();
+        }
+        w.Member(L"default", a.fallback).Member(L"moves", a.animated).EndObject();
+    }
+    w.EndArray();
+}
+
+}  // namespace
+
+// add {kind: fill|group|particles, parent, at} with {color} or {preset}; remove {ids}; duplicate {id}; move {ids, parent, at}; group {ids}; ungroup {id}; set {id, values}; rename {id, name};
+// effectAdd {id, type, at, values}; effectRemove {effect}; effectMove {effect, at}; effectSet {effect,
+// values}; motionAdd {id, motion}; motionSet {id, at, motion}; motionRemove {id, at}; maskAdd {id, width,
+// height, fill}; maskFill {asset, width, height, fill}; assetRemove {asset}. In `values` null puts a value
+// back to what it is unwritten. A motion is {kind, property, ...its attributes, keys: [{at, value, ease}]};
+// without an `id` it is the camera's, and a name is the scene's.
+Result Apply(const Moment &m, const json::Value &v, const Keep &keep) {
+    const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
+    const int at = IndexOf(v[L"at"]);
+    const Place place{v[L"parent"].Str(), at};
+    if (what == L"add") {
+        const std::wstring kind = v[L"kind"].Str();
+        if (kind == L"fill") return AddFill(m, v[L"color"].Str(), place);
+        if (kind == L"group") return AddGroup(m, place);
+        if (kind == L"particles") return AddParticles(m, v[L"preset"].Str(), place);
+    }
+    if (what == L"remove") return Remove(m, Ids(v[L"ids"]));
+    if (what == L"duplicate") return Duplicate(m, id);
+    if (what == L"move") return Move(m, Ids(v[L"ids"]), place);
+    if (what == L"group") return Group(m, Ids(v[L"ids"]));
+    if (what == L"ungroup") return Ungroup(m, id);
+    if (what == L"set") return Set(m, id, ValuesOf(v[L"values"]));
+    if (what == L"rename") return Rename(m, id, v[L"name"].Str());
+    if (what == L"effectAdd") return AddEffect(m, id, v[L"type"].Str(), at, ValuesOf(v[L"values"]));
+    if (what == L"effectRemove") return RemoveEffect(m, effect);
+    if (what == L"effectMove") return MoveEffect(m, effect, at);
+    if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
+    if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
+    if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
+    if (what == L"motionRemove") return RemoveMotion(m, id, at);
+    if (what == L"maskAdd" || what == L"maskFill") {
+        const bool add = what == L"maskAdd";
+        // Only a mask is filled: a picture has other pixels.
+        if (!add && asset.compare(0, 5, L"mask-") != 0) return Refuse("project.refused.gone");
+        const std::wstring pixels = Flat(v, keep);
+        if (pixels.empty()) return Refuse("project.refused.disk");
+        return add ? AddMask(m, id, pixels) : Replace(m, asset, pixels);
+    }
+    if (what == L"assetRemove") return RemoveAsset(m, asset);
+    ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());
+    return Refuse("project.refused.value");
+}
+
+void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
+    sg::Document d;
+    if (!sg::Parse(m.scene.document, sg::Mode::Package, &d, nullptr)) return;
+    w.Member(L"name", d.name).Member(L"width", d.width).Member(L"height", d.height);
+    WriteLayers(w, d.xml, m);
+    w.Key(L"camera").BeginObject();
+    const auto camera = std::find_if(d.xml.children.begin(), d.xml.children.end(), [](const Element &e) { return e.name == L"camera"; });
+    WriteMotions(w, camera == d.xml.children.end() ? Element{} : *camera);
+    w.EndObject();
+    w.Key(L"assets").BeginArray();
+    for (const sg::Asset &a : d.assets) {
+        const auto pixels = m.scene.pixels.find(a.id);
+        int width = 0, height = 0;
+        if (pixels != m.scene.pixels.end() && size) size(pixels->second, &width, &height);
+        w.BeginObject().Member(L"id", a.id).Member(L"kind", a.kind == sg::AssetKind::Mask ? L"mask" : L"image");
+        w.Member(L"pixels", pixels == m.scene.pixels.end() ? std::wstring() : pixels->second).Member(L"width", width).Member(L"height", height).EndObject();
+    }
+    w.EndArray();
+}
+
+void WriteCatalog(json::Writer &w) {
+    const auto table = sg::AttributeTable();
+    w.Key(L"layers").BeginObject();
+    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles"}) {
+        w.Key(element);
+        WriteTable(w, table, element);
+    }
+    w.EndObject();
+    w.Key(L"effects").BeginArray();
+    for (const std::wstring &type : sg::EffectTypes()) {
+        sg::Effect e;
+        e.type = type;
+        w.BeginObject().Member(L"type", type).Member(L"moves", sg::EffectMoves(e)).Key(L"params");
+        WriteTable(w, table, L"effect " + type);
+        w.EndObject();
+    }
+    w.EndArray();
+    w.Key(L"presets").BeginObject();
+    std::wstring open;
+    for (const auto &[preset, name, value] : sg::PresetValues()) {
+        if (preset != open) {
+            if (!open.empty()) w.EndObject();
+            w.Key(preset).BeginObject();
+            open = preset;
+        }
+        w.Member(name, value);
+    }
+    if (!open.empty()) w.EndObject();
+    w.EndObject();
+    w.Key(L"data").BeginArray();
+    for (const sg::DataInfo &d : sg::DataNames()) {
+        w.BeginObject().Member(L"name", d.name).Key(L"words").BeginArray();
+        for (const std::wstring &word : d.words) w.String(word);
+        w.EndArray().EndObject();
+    }
+    w.EndArray();
+    w.Key(L"most").BeginObject();
+    w.Member(L"layers", (int)sg::kMaxNodes).Member(L"nesting", (int)sg::kMaxNesting).Member(L"layerEffects", (int)sg::kMaxEffectsPerNode);
+    w.Member(L"effects", (int)sg::kMaxEffects).Member(L"particleLayers", (int)sg::kMaxEmitters).Member(L"pictures", (int)sg::kMaxImages);
+    w.Member(L"motions", (int)sg::kMaxMotionsPerNode).Member(L"keys", (int)sg::kMaxKeys).EndObject();
+}
+
+}  // namespace app::sceneedit

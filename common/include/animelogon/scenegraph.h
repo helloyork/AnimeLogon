@@ -247,13 +247,20 @@ std::vector<float> Components(const std::wstring &literal);
 // The names of the built-in effects, in documentation order.
 std::vector<std::wstring> EffectTypes();
 
-// What the reader takes, from the same tables it checks against, for the format's reference.
+// What the reader takes, from the same tables it checks against, for the format's reference and for the
+// settings app's controls.
 struct AttributeInfo {
     std::wstring element;  // "node" (every node), "layer", "fill", "particles", or "effect <type>"
     std::wstring name;
     std::wstring values;   // the values taken, in words
     std::wstring fallback; // the value when the attribute is not written, empty for none
     bool animated = false; // whether a motion can move it
+    // `values` for a program: "number", "integer", "bool", "enum" (one of `words`), "color", "colors",
+    // "pair", "range", "asset" or "vector"; and the lowest and highest a number, or each of a pair's or a
+    // range's, may be (both 0 for the rest).
+    std::wstring type;
+    double low = 0, high = 0;
+    std::vector<std::wstring> words;
 };
 std::vector<AttributeInfo> AttributeTable();
 struct DataInfo {
