@@ -272,6 +272,39 @@ TEST(RigPartsWithoutABoneFollowTheNearest) {
     CHECK(!rig::Bind(m, {{L"away", -1, 0.0, 0.9, 0.05, 0.95}}, &none, &why));  // no bone touches anything
 }
 
+TEST(RigPartsWithoutABoneKeepTheirShape) {
+    // A crumb between two strands that swing apart, as near to the one as to the other, and one in a corner.
+    auto crumb = [](double x, double y) { return Box(x, y, 132, 250, 168, 300); };
+    const auto p = Shape(300, 400, [&](double x, double y) {
+        return Box(x, y, 40, 20, 260, 100) || Box(x, y, 80, 90, 125, 380) || Box(x, y, 175, 90, 220, 380) || crumb(x, y) || Disc(x, y, 280, 380, 12);
+    });
+    const rig::Rig r = Bound(p, StrandBones());
+    CHECK(PartsLessHoles(r.mesh) == 3);
+    CHECK(rig::Write(r) == rig::Write(Bound(p, StrandBones())) && !rig::Write(r).empty());
+    auto loose = [&](int v) {
+        const double x = r.mesh.vertices[v].x * 300. / r.mesh.width, y = r.mesh.vertices[v].y * 400. / r.mesh.height;
+        return Box(x, y, 128.5, 246, 171.5, 304) || Disc(x, y, 280, 380, 18);
+    };
+    std::vector<rig::BonePose> pose(r.bones.size());
+    for (int b = 1; b < 9; ++b) pose[b].rotation = b < 5 ? 12 : -12;
+    const auto places = Posed(r, pose);
+    auto length = [&](const rig::Place &a, const rig::Place &b) { return std::hypot(((double)a.x - b.x) * r.mesh.width, ((double)a.y - b.y) * r.mesh.height); };
+    size_t edges = 0;
+    for (size_t t = 0; t < r.mesh.triangles.size(); ++t) {
+        const int a = r.mesh.triangles[t], b = r.mesh.triangles[t % 3 == 2 ? t - 2 : t + 1];
+        if (!loose(a) || !loose(b)) continue;
+        ++edges;
+        const rig::Place ra = rig::RestPlace(r.mesh, r.mesh.vertices[a]), rb = rig::RestPlace(r.mesh, r.mesh.vertices[b]);
+        CHECK(std::abs(length(places[a], places[b]) / length(ra, rb) - 1) < 0.001);
+        CHECK(r.bindings[a].bone == r.bindings[b].bone && r.bindings[a].weight == r.bindings[b].weight);
+        CHECK(length(places[a], ra) > 5 * r.mesh.width / 300.);  // it did move
+    }
+    CHECK(edges > 100);
+    // A brush paints on it as on anything else.
+    rig::Rig painted = r;
+    CHECK(rig::Brush(&painted, {rig::BrushKind::Raise, 0, 0.5, 275 / 400., 0.04, 1}, {}) > 3 && !rig::Write(painted).empty());
+}
+
 TEST(RigAtRestIsThePicture) {
     const rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones());
     for (const auto &pose : {std::vector<rig::BonePose>{}, std::vector<rig::BonePose>(r.bones.size())}) {

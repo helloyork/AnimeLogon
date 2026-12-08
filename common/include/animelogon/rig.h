@@ -127,8 +127,9 @@ bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask
 // B-spline whose knots are the joints, so that the chain's turns give a curve without corners; from
 // the bones, the weights spread through the mesh as heat does, so around a gap and never across it,
 // and square to the outline of a strand. Between two chains the nearer takes over entirely, so that
-// what lies at one is not moved at all by the other. A separate part without a bone of its own
-// follows what is nearest to it.
+// what lies at one is not moved at all by the other. A separate part no bone touches
+// keeps its shape: all its vertices have one and the same binding, that of the nearest place which is
+// bound, so it moves and turns as a whole with what is beside it.
 //
 // The triangles are put in drawing order: those of a later chain in front, where strands overlap.
 // Fails when CheckBones does, or when no bone touches the mesh.

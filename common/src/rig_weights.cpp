@@ -481,29 +481,40 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
     for (int v : with)
         for (int b = 0; b < m; ++b) row(v)[b] = std::max(0.0, row(v)[b] - 0.004);
 
-    // A part no bone runs through (a loose strand) goes with the nearest of the others, evened out along
-    // it so that it is not torn between two of them.
-    if (!without.empty()) {
-        std::vector<double> loose(n, 0);
-        for (int v : without) {
-            const Vertex p = mesh.vertices[v];
-            int nearest = with.front();
-            int64_t best = INT64_MAX;
-            for (int o : with) {
-                const int64_t dx = mesh.vertices[o].x - p.x, dy = mesh.vertices[o].y - p.y, d = dx * dx + dy * dy;
-                if (d < best) best = d, nearest = o;
-            }
-            constexpr double kLoose = 0.05;
-            loose[v] = kLoose;
-            double sum = 0;
-            for (int b = 0; b < m; ++b) sum += row(nearest)[b];
-            for (int b = 0; b < m; ++b) row(v)[b] = row(nearest)[b] / sum * kLoose;
-        }
-        Spreader spreader(plain, without, loose);
-        for (int b = 0; b < m; ++b) spreader.Solve([&](int v) -> double & { return weights[(size_t)v * m + b]; });
-    }
     rig.bindings.resize(n);
-    for (int v = 0; v < n; ++v) rig.bindings[v] = InOrder(Keep(row(v), m, kWholeWeight, kWeights));
+    for (int v : with) rig.bindings[v] = InOrder(Keep(row(v), m, kWholeWeight, kWeights));
+
+    // A part no bone runs through (a petal, a loose strand) keeps its shape: all of it is bound as the
+    // nearest vertex of the others is. Beside a strand many are about as near; of those that are at most
+    // a quarter further away than the nearest, the one nearest to the part's middle is taken.
+    std::vector<std::vector<int>> loose(graph.parts);
+    for (int v : without) loose[graph.part[v]].push_back(v);
+    std::vector<int64_t> away(with.size());
+    for (const std::vector<int> &part : loose) {
+        if (part.empty()) continue;
+        auto square = [](int64_t x, int64_t y) { return x * x + y * y; };
+        int left = kUnits, right = 0, top = kUnits, bottom = 0;
+        for (int v : part) {
+            const Vertex p = mesh.vertices[v];
+            left = std::min<int>(left, p.x), right = std::max<int>(right, p.x);
+            top = std::min<int>(top, p.y), bottom = std::max<int>(bottom, p.y);
+        }
+        int64_t nearest = INT64_MAX, best = INT64_MAX;
+        for (size_t i = 0; i < with.size(); ++i) {
+            const Vertex o = mesh.vertices[with[i]];
+            away[i] = INT64_MAX;
+            for (int v : part) away[i] = std::min(away[i], square(mesh.vertices[v].x - o.x, mesh.vertices[v].y - o.y));
+            nearest = std::min(nearest, away[i]);
+        }
+        Binding binding;
+        for (size_t i = 0; i < with.size(); ++i) {
+            if (away[i] * 16 > nearest * 25) continue;  // squares of 4 and 5
+            const Vertex o = mesh.vertices[with[i]];
+            const int64_t off = square(2 * o.x - left - right, 2 * o.y - top - bottom);
+            if (off < best) best = off, binding = rig.bindings[with[i]];
+        }
+        for (int v : part) rig.bindings[v] = binding;
+    }
     SortTriangles(&rig);
     *out = std::move(rig);
     return true;
