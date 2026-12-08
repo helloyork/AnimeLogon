@@ -59,6 +59,10 @@ target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 # A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.
 target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie ole32)
 
+# A picture bent by bones (animelogon/rig.h), drawn on the processor; also times it and fuzzes its reader.
+add_executable(rig_preview rig_preview.cpp)
+target_link_libraries(rig_preview PRIVATE animelogon_common ole32)
+
 # The components' own data through the AnimeLogon service, as the Feed page reads and writes it.
 add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/app/src/feeddata.cpp)
 target_include_directories(feed_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
