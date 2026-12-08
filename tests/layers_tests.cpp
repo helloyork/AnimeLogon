@@ -1316,7 +1316,9 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
                 }
                 std::printf("    %ux%u on %zu, fit %d, brightness %g, blur %g, %s: %d beside the rings, %d between; rings %d\n", got.width, got.height, c.monitors->size(),
                             (int)c.fit, c.brightness, c.blur, scene2 ? "a scene's still" : "a picture", beside, between, Apart(got, untouched));
-                CHECK(beside <= 2 && between <= 2 && Apart(got, untouched) > 40);
+                // Beside the rings the three parts, the sky and two layers, stand for one picture. Each is placed, and blurred, by
+                // itself and may be rounded by 1: without a graphics card that adds up to 3 in one of these cases.
+                CHECK(beside <= 3 && between <= 2 && Apart(got, untouched) > 40);
                 // The settings app's picture of it: the logon screen's where a pixel is a pixel, as the two enlarge a
                 // picture differently, and everywhere the whole picture where no ring is.
                 const auto drawn = [&](theme::Theme t, bool parts) {
