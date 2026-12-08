@@ -1526,9 +1526,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
         w.Null();
     } else {
         w.BeginObject().Member(L"on", m.clicks.on).Member(L"chosen", m.clicks.chosen).Key(L"at").BeginArray();
-        // As the person meant them: where they take away, what is inside to the picking is outside.
-        for (const project::Clicks::Click &c : m.clicks.clicks)
-            w.BeginObject().Member(L"x", c.x).Member(L"y", c.y).Member(L"inside", c.inside != m.clicks.takes).EndObject();
+        for (const project::Clicks::Click &c : m.clicks.clicks) w.BeginObject().Member(L"x", c.x).Member(L"y", c.y).Member(L"inside", c.inside).EndObject();
         w.EndArray().EndObject();
     }
     w.Key(L"settings").BeginArray();

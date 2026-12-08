@@ -52,8 +52,8 @@ struct Chosen {
     std::wstring layer, pixels;
     bool operator==(const Chosen &o) const { return layer == o.layer && pixels == o.pixels; }
 };
-// The clicks an area was picked with last, for the next one to go on from: until it is changed in another way.
-// They are not written to the disk.
+// The clicks an area was picked with last, which tell the next one what it does not mean: until the area is
+// changed in another way. They are not written to the disk.
 struct Clicks {
     struct Click {
         double x = 0, y = 0;  // 0 to 1 across and down the picture
@@ -62,14 +62,9 @@ struct Clicks {
     };
     std::wstring on;      // the layer or the effect whose area it is
     bool chosen = false;  // it is the layer's Chosen one, not its mask
-    std::wstring before;  // the area as it was before the first of them, or empty for none
-    std::wstring after;   // and as they made it: once it is another, they are over
-    bool takes = false;   // what they mean is taken out of it, not added
+    std::wstring after;   // the area as they made it: once it is another, they are over
     std::vector<Click> clicks;
-    std::array<double, 4> box{};  // left, top, right, bottom of what they are within; all 0 for none
-    bool operator==(const Clicks &o) const {
-        return on == o.on && chosen == o.chosen && before == o.before && after == o.after && takes == o.takes && clicks == o.clicks && box == o.box;
-    }
+    bool operator==(const Clicks &o) const { return on == o.on && chosen == o.chosen && after == o.after && clicks == o.clicks; }
 };
 
 // The scene a project's picture has become. The names the person gave its layers are beside it, as the

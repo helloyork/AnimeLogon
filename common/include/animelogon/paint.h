@@ -103,6 +103,11 @@ struct Picks {
 // box, what lies along the picture's border, farthest from the clicks, is taken to be outside. False when
 // nothing was said to be inside.
 bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads = kThreads);
+// One click more on an area, however that was made: what the last of the clicks points at is put on the side it says,
+// as far as it hangs together with it, and all else stays as it is to the byte. The clicks before it say what it does
+// not mean, where the area still agrees with them. The first click on an empty area picks what it is on; one
+// outside, all but that.
+bool PickMore(const Guide &guide, const std::vector<Click> &clicks, scenedraft::Pixels *mask, int threads = kThreads);
 
 // The edge of an area drawn roughly, laid onto the picture's own: within `reach` pixels of it the mask is
 // worked out again from the colours on either side, soft where hair is.

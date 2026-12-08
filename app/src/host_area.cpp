@@ -95,6 +95,7 @@ struct Host::AreaJob {
     std::wstring picture, area, own;  // names of pixels: the layer's picture, the area as it is, the layer's mask
     int width = 0, height = 0;        // of an area that is not there yet
     project::Clicks clicks;
+    double box[4] = {};               // left, top, right, bottom of what is picked in it; all 0 for a click
     std::wstring how;
     double by = 0;
     bool fill = true;
@@ -128,15 +129,17 @@ void Host::StartArea(std::shared_ptr<AreaJob> job) {
         }
         const double ready = Now();
         if (j->kind == AreaJob::Kind::Pick && j->guide) {
-            paint::Picks picks;
-            for (const project::Clicks::Click &c : j->clicks.clicks) picks.clicks.push_back({c.x * w, c.y * h, c.inside});
-            const auto &b = j->clicks.box;
-            picks.box = {(LONG)std::floor(b[0] * w), (LONG)std::floor(b[1] * h), (LONG)std::ceil(b[2] * w), (LONG)std::ceil(b[3] * h)};
-            scenedraft::Pixels picked = Flat(w, h, 0);
-            j->ok = paint::Pick(*j->guide, picks, &picked);
-            const PixelsRef before = get(j->clicks.before);
-            j->made = before && before->width == w && before->height == h ? *before : Flat(w, h, 0);
-            j->ok = j->ok && paint::Join(picked, j->clicks.takes ? paint::Joining::Remove : paint::Joining::Add, &j->made);
+            j->made = area ? *area : Flat(w, h, 0);
+            const double *b = j->box;
+            if (b[2] > b[0]) {
+                scenedraft::Pixels picked = Flat(w, h, 0);
+                j->ok = paint::Pick(*j->guide, {{}, {(LONG)std::floor(b[0] * w), (LONG)std::floor(b[1] * h), (LONG)std::ceil(b[2] * w), (LONG)std::ceil(b[3] * h)}}, &picked) &&
+                        paint::Join(picked, paint::Joining::Add, &j->made);
+            } else {
+                std::vector<paint::Click> clicks;
+                for (const project::Clicks::Click &c : j->clicks.clicks) clicks.push_back({c.x * w, c.y * h, c.inside});
+                j->ok = paint::PickMore(*j->guide, clicks, &j->made);
+            }
         } else if (j->kind == AreaJob::Kind::Shape && w > 0 && h > 0) {
             j->made = area ? *area : Flat(w, h, 0);
             const double by = j->by * std::max(w, h);
@@ -352,16 +355,15 @@ void Host::ProjectPick(const json::Value &m, int seq) {
     job->gesture = (int)m[L"gesture"].Num();
     job->seq = seq;
     const project::Clicks &was = projects_.now().animation->clicks;
-    // The first click says whether what it and the next ones mean is added or taken away; a box is a new beginning.
-    if (!box && was.on == job->id.on && was.chosen == job->id.chosen && was.after == job->area) job->clicks = was;
-    else job->clicks = {job->id.on, job->id.chosen, job->area, L"", !box && !inside && !job->area.empty(), {}, {}};
+    if (was.on == job->id.on && was.chosen == job->id.chosen && was.after == job->area) job->clicks = was;
+    else job->clicks = {job->id.on, job->id.chosen, L"", {}};
     if (box) {
         double b[4];
         for (size_t i = 0; i < 4; ++i) b[i] = PartOf(m[L"box"][i]);
-        job->clicks.box = {std::min(b[0], b[2]), std::min(b[1], b[3]), std::max(b[0], b[2]), std::max(b[1], b[3])};
-        if (job->clicks.box[2] - job->clicks.box[0] < 0.002 || job->clicks.box[3] - job->clicks.box[1] < 0.002) return refuse("project.refused.value");
+        for (size_t i = 0; i < 2; ++i) job->box[i] = std::min(b[i], b[i + 2]), job->box[i + 2] = std::max(b[i], b[i + 2]);
+        if (job->box[2] - job->box[0] < 0.002 || job->box[3] - job->box[1] < 0.002) return refuse("project.refused.value");
     } else {
-        job->clicks.clicks.push_back({PartOf(m[L"x"]), PartOf(m[L"y"]), inside != job->clicks.takes});
+        job->clicks.clicks.push_back({PartOf(m[L"x"]), PartOf(m[L"y"]), inside});
     }
     StartArea(std::move(job));
 }

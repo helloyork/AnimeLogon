@@ -25,6 +25,7 @@ struct Cells {
     std::vector<Color> colors;
     std::vector<uint8_t> seen;
     std::vector<float> busy;
+    bool part = false;  // only the cells of one side are there (Only)
     Cells(const Guide::Level &level, int threads) : w(level.width), h(level.height), colors((size_t)w * h), seen((size_t)w * h) {
         Share(threads, h, 32, [&](int top, int bottom) {
             for (int y = top; y < bottom; ++y) {
@@ -36,6 +37,11 @@ struct Cells {
             }
         });
         Busy(threads);
+    }
+    // Leaves the cells that are on this side, as if the others could not be seen.
+    void Only(const std::vector<uint8_t> &sides, uint8_t side) {
+        part = true;
+        for (size_t i = 0; i < seen.size(); ++i) seen[i] = seen[i] && sides[i] == side;
     }
 
 private:
@@ -326,11 +332,62 @@ void ToPixels(const Guide &guide, int shift, const std::vector<uint8_t> &side, i
     });
 }
 
+// The sides of a level's cells in a mask: that which most of a cell is on.
+std::vector<uint8_t> SidesOf(const Guide &guide, int shift, const scenedraft::Pixels &mask) {
+    const Guide::Level &level = guide.levels[(size_t)shift];
+    std::vector<uint8_t> side((size_t)level.width * level.height);
+    const int cell = 1 << shift;
+    for (int y = 0; y < level.height; ++y)
+        for (int x = 0; x < level.width; ++x) {
+            int sum = 0, count = 0;
+            for (int py = y * cell; py < std::min(mask.height, (y + 1) * cell); ++py)
+                for (int px = x * cell; px < std::min(mask.width, (x + 1) * cell); ++px) sum += mask.bytes[(size_t)py * mask.width + px], ++count;
+            side[(size_t)y * level.width + x] = sum * 2 > count * 255;
+        }
+    return side;
+}
+
+// The cells in `changed` put on the one side or the other of a mask, which stays as it is away from them: what is
+// added to it or taken from it is the difference between the sides brought to the pixels before and after.
+void Change(const Guide &guide, int shift, const std::vector<uint8_t> &changed, bool in, int radius, scenedraft::Pixels *mask, int threads) {
+    const Guide::Level &level = guide.levels[(size_t)shift];
+    const int w = level.width, h = level.height;
+    const std::vector<uint8_t> before = SidesOf(guide, shift, *mask);
+    constexpr int kBlock = 48;
+    const int margin = 2 * radius + 2, across = (w + kBlock - 1) / kBlock, down = (h + kBlock - 1) / kBlock;
+    Share(threads, across * down, 4, [&](int begin, int end) {
+        std::vector<float> from, to, row((size_t)kBlock << shift), other((size_t)kBlock << shift);
+        for (int i = begin; i < end; ++i) {
+            const int left = (i % across) * kBlock, top = (i / across) * kBlock, right = std::min(w, left + kBlock), bottom = std::min(h, top + kBlock);
+            const RECT box{std::max(0, left - margin), std::max(0, top - margin), std::min(w, right + margin), std::min(h, bottom + margin)};
+            from.clear();
+            to.clear();
+            for (LONG y = box.top; y < box.bottom; ++y)
+                for (LONG x = box.left; x < box.right; ++x) {
+                    const size_t at = (size_t)y * w + x;
+                    from.push_back(before[at]);
+                    to.push_back(changed[at] ? (float)in : (float)before[at]);
+                }
+            if (from == to) continue;
+            const Fitted was(guide, shift, box, from, radius, 2e-4f), is(guide, shift, box, to, radius, 2e-4f);
+            const int x0 = left << shift, x1 = std::min(guide.width(), right << shift), y0 = top << shift, y1 = std::min(guide.height(), bottom << shift);
+            for (int y = y0; y < y1; ++y) {
+                was.Row(x0, y, x1 - x0, other.data());
+                is.Row(x0, y, x1 - x0, row.data());
+                for (int x = x0; x < x1; ++x) {
+                    uint8_t &v = mask->bytes[(size_t)y * guide.width() + x];
+                    v = (uint8_t)std::clamp((int)std::lround((float)v + (row[(size_t)(x - x0)] - other[(size_t)(x - x0)]) * 255), 0, 255);
+                }
+            }
+        }
+    });
+}
+
 // What the clicks say about a level's cells.
 struct Said {
     enum : uint8_t { kOpen, kOut, kIn };
     std::vector<uint8_t> known;
-    std::vector<int> clicked[2];
+    std::vector<int> clicked[2], centres[2];
     bool boxed = false;
     // How near each cell is to the sides, from -1, surely outside, to 1: along the colours, by the
     // steepest step on the way there, and as the crow flies.
@@ -338,7 +395,9 @@ struct Said {
     std::vector<int> cells;         // those that are seen
     std::vector<int> open, which;   // of these, those nothing was said about, and each one's number
 
-    Said(const Cells &c, double cell, const Picks &picks) {
+    // With `border`, part of the picture's border is taken to be outside even where clicks say what is; with
+    // `reached`, not what lies on it and is one with what was clicked on.
+    Said(const Cells &c, double cell, const Picks &picks, bool border, bool reached) {
         const int w = c.w, h = c.h;
         const size_t n = (size_t)w * h;
         known.assign(n, kOpen);
@@ -355,7 +414,9 @@ struct Said {
         for (const Click &click : picks.clicks) {
             if (!std::isfinite(click.x) || !std::isfinite(click.y)) continue;
             const int cx = (int)std::clamp(click.x / cell, 0.0, w - 1.0), cy = (int)std::clamp(click.y / cell, 0.0, h - 1.0);
+            if (c.part && !c.seen[(size_t)cy * w + cx]) continue;
             places[click.inside].push_back({cx, cy});
+            centres[click.inside].push_back(cy * w + cx);
             for (int y = std::max(0, cy - 1); y <= std::min(h - 1, cy + 1); ++y)
                 for (int x = std::max(0, cx - 1); x <= std::min(w - 1, cx + 1); ++x) {
                     const size_t at = (size_t)y * w + x;
@@ -374,14 +435,24 @@ struct Said {
         }
         std::vector<float> steep[2] = {away[0], away[1]};
         if (!clicked[1].empty()) Spread(c, false, &away[1]);
-        if (clicked[0].empty() && !boxed) {
-            // Nothing was said to be outside: the half of the border that is the farthest is.
-            std::vector<int> border;
+        if ((clicked[0].empty() && !boxed) || border) {
+            // The half of the border that is the farthest is outside.
+            std::vector<int> rim;
             for (int i : cells)
-                if (i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1) border.push_back(i);
-            std::sort(border.begin(), border.end(), [&](int a, int b) { return away[1][(size_t)a] != away[1][(size_t)b] ? away[1][(size_t)a] > away[1][(size_t)b] : a < b; });
-            border.resize(border.size() / 2);
-            for (int i : border) away[0][(size_t)i] = steep[0][(size_t)i] = 0;
+                if (i % w == 0 || i % w == w - 1 || i / w == 0 || i / w == h - 1) rim.push_back(i);
+            if (rim.empty() && !border)  // of a part that does not reach it, the part's own
+                for (int i : cells)
+                    if (!c.seen[(size_t)i - 1] || !c.seen[(size_t)i + 1] || !c.seen[(size_t)i - w] || !c.seen[(size_t)i + w]) rim.push_back(i);
+            std::sort(rim.begin(), rim.end(), [&](int a, int b) { return away[1][(size_t)a] != away[1][(size_t)b] ? away[1][(size_t)a] > away[1][(size_t)b] : a < b; });
+            rim.resize(rim.size() / 2);
+            if (reached && !rim.empty()) {
+                // But for what the click reaches without a step in the colours: a sky may be most of the border.
+                Spread(c, true, &steep[1]);
+                float most = 0;
+                for (int i : rim) most = std::max(most, steep[1][(size_t)i]);
+                rim.erase(std::remove_if(rim.begin(), rim.end(), [&](int i) { return steep[1][(size_t)i] < 0.2f * most; }), rim.end());
+            }
+            for (int i : rim) away[0][(size_t)i] = steep[0][(size_t)i] = 0;
         }
         Spread(c, false, &away[0]);
         Spread(c, true, &steep[0]);
@@ -424,7 +495,7 @@ constexpr Reading kReadings[] = {{1, 0, 1, -1}, {1, 0, 1, 0}, {1, 0, 1, 1}, {0, 
 
 // How much of the cells' nearer surroundings a clicked cell's side hangs together over, up to 1.
 float Around(const Cells &c, int from, const std::vector<uint8_t> &side) {
-    const int most = std::max(16, (int)(side.size() / 400));
+    const int most = std::max(16, (int)(side.size() / (c.part ? 4000 : 400)));
     std::vector<int> open{from};
     std::vector<uint8_t> met(side.size());
     met[(size_t)from] = 1;
@@ -487,7 +558,7 @@ float Read(const Cells &c, const Said &said, const Reading &r, std::vector<uint8
             const size_t p = i + (size_t)step;
             if ((step == 1 && at % c.w == c.w - 1) || p >= n || !c.seen[p] || (*side)[p] == (*side)[i]) continue;
             // The box's own side is no edge of the division.
-            if (said.known[i] != said.known[p] && said.boxed) continue;
+            if (said.known[i] != said.known[p] && said.boxed && !c.part) continue;
             clear += 1 - std::exp(-Apart2(c.colors[i], c.colors[p]) / (c.busy[i] + c.busy[p]));
             ++edge;
         }
@@ -495,44 +566,71 @@ float Read(const Cells &c, const Said &said, const Reading &r, std::vector<uint8
     // A click that is left as a dot of its own was not understood.
     float enough = 1;
     for (int s = 0; s < 2; ++s)
-        for (size_t k = 0; k < said.clicked[s].size(); k += 5) enough = std::min(enough, Around(c, said.clicked[s][k], *side));
-    const double share = (double)inside / std::max<size_t>(1, said.cells.size());
-    enough *= (float)std::min({1.0, share / 0.01, (1 - share) / 0.01});
+        for (int at : said.centres[s]) enough = std::min(enough, Around(c, at, *side));
+    const double share = (double)inside / std::max<size_t>(1, said.cells.size()), least = c.part ? 0.001 : 0.01;
+    enough *= (float)std::min({1.0, share / least, (1 - share) / least});
     return enough * ((edge ? (float)(clear / (double)edge) : 0) + 1 - shared);
 }
 
-}  // namespace
-
-bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads) {
-    if (!mask) return false;
+// What the picks mean, as the sides of the cells of level `at`. With `on`, among what is on the side `from` of it only.
+std::vector<uint8_t> Found(const Guide &guide, const Picks &picks, const scenedraft::Pixels *on, uint8_t from, int *at, int threads) {
+    const bool beside = on && std::any_of(on->bytes.begin(), on->bytes.end(), [&](uint8_t v) { return v != (from ? 255 : 0); });
+    const auto cellsOf = [&](int shift) {
+        Cells c(guide.levels[(size_t)shift], threads);
+        if (beside) c.Only(SidesOf(guide, shift, *on), from);
+        return c;
+    };
+    int &shift = *at;
     const auto side = [&](int shift) { return std::max(guide.levels[(size_t)shift].width, guide.levels[(size_t)shift].height); };
-    int shift = 0;
+    shift = 0;
     while (side(shift) > 400 && shift + 1 < (int)guide.levels.size()) ++shift;
     std::vector<uint8_t> best;
     {
-        const Cells c(guide.levels[(size_t)shift], threads);
-        const Said said(c, 1 << shift, picks);
-        if (said.clicked[1].empty() && !said.boxed) return false;
+        const Cells c = cellsOf(shift);
+        std::vector<Said> all;
+        all.emplace_back(c, 1 << shift, picks, beside && !from, on && from);
+        if (all[0].clicked[1].empty() && !all[0].boxed) return {};
+        // Beside an area, what is clicked on may be small and would be taken for the large thing it lies on: it is also
+        // looked for close to the click.
+        if (beside)
+            for (const double part : {0.12, 0.045}) {
+                Picks close = picks;
+                const Click &click = picks.clicks.back();
+                const double r = part * std::max(guide.width(), guide.height());
+                close.box = {(LONG)std::max(0.0, click.x - r), (LONG)std::max(0.0, click.y - r), (LONG)(click.x + r), (LONG)(click.y + r)};
+                all.emplace_back(c, 1 << shift, close, false, false);
+            }
         constexpr int kAll = (int)std::size(kReadings);
         int count = 0;
-        while (count < kAll && (said.boxed || !kReadings[count].box)) ++count;
-        std::vector<uint8_t> sides[kAll];
-        float good[kAll] = {};
+        while (count < kAll && ((all[0].boxed && !beside) || !kReadings[count].box)) ++count;
+        std::vector<std::vector<uint8_t>> sides((size_t)count * all.size());
+        std::vector<float> good(sides.size());
         // Some take much longer than others: whoever is done takes the next.
         std::atomic<int> next{0};
-        Share(threads, count, 1, [&](int, int) {
-            for (int i; (i = next++) < count;) good[i] = Read(c, said, kReadings[i], &sides[i]);
+        Share(threads, (int)sides.size(), 1, [&](int, int) {
+            for (int i; (i = next++) < (int)sides.size();) good[(size_t)i] = Read(c, all[(size_t)(i / count)], kReadings[i % count], &sides[(size_t)i]);
         });
         // Of several good ones, that which most of the others come close to.
-        float close[kAll] = {};
-        for (int i = 0; i < count; ++i)
-            for (int j = 0; j < count; ++j) {
+        std::vector<float> liked(sides.size());
+        for (size_t i = 0; i < sides.size(); ++i) {
+            float close = 0;
+            for (size_t j = i / count * count, end = j + count; j < end; ++j) {
                 size_t both = 0, either = 0;
                 for (size_t k = 0; k < sides[i].size(); ++k) both += sides[i][k] & sides[j][k], either += sides[i][k] | sides[j][k];
-                close[i] += (either ? (float)both / (float)either : 1) / (float)count;
+                close += (either ? (float)both / (float)either : 1) / (float)count;
             }
-        for (int i = 0; i < count; ++i) good[i] += 0.7f * close[i];
-        best = std::move(sides[std::max_element(good, good + count) - good]);
+            liked[i] = good[i] + 0.7f * close;
+        }
+        // Between the large and the small, which are never close, the better one; when in doubt the small one, which is
+        // the lesser mistake.
+        size_t chosen = 0;
+        for (size_t k = 0; k < all.size(); ++k) {
+            const auto set = liked.begin() + (ptrdiff_t)(k * count);
+            const size_t first = (size_t)(std::max_element(set, set + count) - liked.begin());
+            if (!k || good[first] + 0.1f > good[chosen]) chosen = first;
+        }
+        const Said &said = all[chosen / count];
+        best = std::move(sides[chosen]);
         // Holes and islands of a few cells are noise,
         scenedraft::Pixels rough{scenedraft::Format::Mask, c.w, c.h, best};
         for (uint8_t &v : rough.bytes) v = v ? 255 : 0;
@@ -546,9 +644,37 @@ bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int 
     while (shift > 0 && side(shift) < 1400) {
         const int width = guide.levels[(size_t)shift].width;
         best = Finer(best, width, guide.levels[(size_t)--shift]);
-        Recut(Cells(guide.levels[(size_t)shift], threads), 4, picks.clicks, 1 << shift, &best, threads);
+        const Cells c = cellsOf(shift);
+        for (size_t i = 0; on && i < best.size(); ++i) best[i] = best[i] && c.seen[i];
+        Recut(c, 4, picks.clicks, 1 << shift, &best, threads);
     }
-    ToPixels(guide, shift, best, 2, mask, threads);
+    return best;
+}
+
+}  // namespace
+
+bool Pick(const Guide &guide, const Picks &picks, scenedraft::Pixels *mask, int threads) {
+    if (!mask) return false;
+    int shift = 0;
+    const std::vector<uint8_t> found = Found(guide, picks, nullptr, 0, &shift, threads);
+    if (found.empty()) return false;
+    ToPixels(guide, shift, found, 2, mask, threads);
+    return true;
+}
+
+bool PickMore(const Guide &guide, const std::vector<Click> &clicks, scenedraft::Pixels *mask, int threads) {
+    if (!IsMask(mask) || mask->width != guide.width() || mask->height != guide.height() || clicks.empty()) return false;
+    const Click &last = clicks.back();
+    if (!std::isfinite(last.x) || !std::isfinite(last.y)) return false;
+    if (!last.inside && std::all_of(mask->bytes.begin(), mask->bytes.end(), [](uint8_t v) { return v == 0; })) std::fill(mask->bytes.begin(), mask->bytes.end(), (uint8_t)255);
+    // What is to change sides is picked among what is on the other side: the last click is in it, those before are not.
+    Picks picks;
+    for (size_t i = 0; i + 1 < clicks.size(); ++i)
+        if (clicks[i].inside != last.inside) picks.clicks.push_back({clicks[i].x, clicks[i].y, false});
+    picks.clicks.push_back({last.x, last.y, true});
+    int shift = 0;
+    const std::vector<uint8_t> changed = Found(guide, picks, mask, last.inside ? 0 : 1, &shift, threads);
+    if (!changed.empty()) Change(guide, shift, changed, last.inside, 2, mask, threads);
     return true;
 }
 
@@ -556,17 +682,9 @@ bool Refine(const Guide &guide, double reach, scenedraft::Pixels *mask, int thre
     if (!IsMask(mask) || mask->width != guide.width() || mask->height != guide.height() || !(reach > 0)) return false;
     int shift = 0;
     while (reach / (1 << shift) > 12 && shift + 1 < (int)guide.levels.size()) ++shift;
-    const Guide::Level &level = guide.levels[(size_t)shift];
-    std::vector<uint8_t> side((size_t)level.width * level.height);
     const int cell = 1 << shift;
-    for (int y = 0; y < level.height; ++y)
-        for (int x = 0; x < level.width; ++x) {
-            int sum = 0, count = 0;
-            for (int py = y * cell; py < std::min(mask->height, (y + 1) * cell); ++py)
-                for (int px = x * cell; px < std::min(mask->width, (x + 1) * cell); ++px) sum += mask->bytes[(size_t)py * mask->width + px], ++count;
-            side[(size_t)y * level.width + x] = sum * 2 > count * 255;
-        }
-    Recut(Cells(level, threads), std::max(2, (int)std::lround(std::min(reach, 4096.0) / cell)), {}, cell, &side, threads);
+    std::vector<uint8_t> side = SidesOf(guide, shift, *mask);
+    Recut(Cells(guide.levels[(size_t)shift], threads), std::max(2, (int)std::lround(std::min(reach, 4096.0) / cell)), {}, cell, &side, threads);
     ToPixels(guide, shift, side, 2, mask, threads);
     return true;
 }

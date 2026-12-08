@@ -21,6 +21,7 @@
 //     in x y | out x y | box left top right bottom     for the next picks; `forget` drops them
 //     pick [replace|add|remove|both]       picks, and joins it with the mask as it was when the first
 //                                  of these clicks was made
+//     more-in x y | more-out x y   one click more on the mask as it is
 //     refine length | grow length | shrink length | feather length    in the mask's pixels when followed by px
 //     holes pixels | specks pixels | invert | clear
 //     load mask.png                a mask made elsewhere, white where the area is
@@ -300,6 +301,11 @@ int Run(const std::wstring &picturePath, const std::wstring &textPath, const std
             mask = beforePicks;
             if (!paint::Join(area, how == "add" ? paint::Joining::Add : how == "remove" ? paint::Joining::Remove : how == "both" ? paint::Joining::Both : paint::Joining::Replace, &mask))
                 return Fail(wrong);
+        } else if ((what == "more-in" || what == "more-out") && numbers.size() == 2) {
+            picks.clicks.push_back({numbers[0] * unitX, numbers[1] * unitY, what == "more-in"});
+            if (!paint::PickMore(*guide, picks.clicks, &mask, o.threads)) return Fail(wrong);
+            took(what);
+            asked.picks = picks;
         } else if ((what == "refine" || what == "grow" || what == "shrink" || what == "feather") && !numbers.empty()) {
             const double by = length(numbers[0]);
             if (what == "refine") paint::Refine(*guide, by, &mask, o.threads);

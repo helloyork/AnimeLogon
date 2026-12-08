@@ -324,6 +324,52 @@ TEST(PaintPicksWhatTheClicksMean) {
     CHECK(!paint::Pick(*guide, {{{100, 100, false}}, {}}, &m));
 }
 
+TEST(PaintChangesOnlyWhatOneClickMorePointsAt) {
+    // A ring of hair round a face, a coat beside it, a small bow, and a sky.
+    const auto face = [](double x, double y) { return std::hypot(x - 300, y - 200) < 60; };
+    const auto hair = [&](double x, double y) { return std::hypot(x - 300, y - 200) < 110 && !face(x, y); };
+    const auto coat = [&](double x, double y) { return std::abs(x - 300) < 160 && y > 300 && !hair(x, y); };
+    const auto bow = [](double x, double y) { return std::hypot(x - 420, y - 130) < 16; };
+    const auto picture = Picture(900, 560, [&](double x, double y) {
+        return face(x, y) ? Rgb{250, 220, 200} : hair(x, y) ? kHair : coat(x, y) ? Rgb{180, 40, 50} : bow(x, y) ? Rgb{240, 200, 40} : Rgb{(int)(60 + y / 40), (int)(110 + y / 40), 220};
+    }, 6);
+    const paint::GuideRef guide = paint::MakeGuide(picture, 900, 560);
+    std::vector<paint::Click> clicks;
+    // An area made by hand: the coat and the hair.
+    Pixels m = Mask(900, 560);
+    for (int y = 0; y < 560; ++y)
+        for (int x = 0; x < 900; ++x) m.bytes[(size_t)y * 900 + x] = coat(x + 0.5, y + 0.5) || hair(x + 0.5, y + 0.5) ? 255 : 0;
+    const auto click = [&](double x, double y, bool inside) {
+        clicks.push_back({x, y, inside});
+        return paint::PickMore(*guide, clicks, &m);
+    };
+    CHECK(click(300, 200, true) && Overlap(m, [&](double x, double y) { return coat(x, y) || hair(x, y) || face(x, y); }) > 0.97);
+    // What lies away from it keeps every byte, painted by hand as it may be.
+    m.bytes[(size_t)500 * 900 + 300] = 77;
+    const Pixels before = m;
+    CHECK(click(420, 130, true) && At(m, 420, 130) == 255 && At(m, 460, 130) == 0 && At(m, 300, 500) == 77);
+    size_t other = 0;
+    for (int y = 0; y < 560; ++y)
+        for (int x = 0; x < 900; ++x) other += std::hypot(x - 420, y - 130) > 40 && At(m, x, y) != At(before, x, y);
+    CHECK(other == 0);
+    CHECK(click(300, 200, false) && At(m, 300, 200) == 0 && At(m, 300, 110) == 255 && At(m, 300, 450) == 255 && At(m, 420, 130) == 255);
+    // Where it already is as the click says, nothing changes.
+    const Pixels same = m;
+    CHECK(click(300, 450, true) && m.bytes == same.bytes && click(800, 100, false) && m.bytes == same.bytes);
+    // Nothing yet, and a click on the sky with the other button: all but the sky. On any number of threads the same.
+    const std::vector<paint::Click> sky{{800, 100, false}};
+    Pixels all = Mask(900, 560);
+    CHECK(paint::PickMore(*guide, sky, &all) && At(all, 800, 100) == 0 && At(all, 300, 450) == 255 && At(all, 300, 200) == 255);
+    CHECK(Overlap(all, [&](double x, double y) { return coat(x, y) || hair(x, y) || face(x, y) || bow(x, y); }) > 0.96);
+    for (int threads : {1, 3, 8}) {
+        Pixels again = Mask(900, 560);
+        CHECK(paint::PickMore(*guide, sky, &again, threads) && again.bytes == all.bytes);
+    }
+    CHECK(!paint::PickMore(*guide, {}, &all));
+    Pixels little = Mask(90, 56);
+    CHECK(!paint::PickMore(*guide, sky, &little));
+}
+
 TEST(PaintAnEdgeDrawnRoughlyIsLaidOntoThePictures) {
     const auto disc = [](double x, double y) { return std::hypot(x - 200, y - 150) < 80; };
     const auto picture = Picture(400, 300, [&](double x, double y) { return disc(x, y) ? kHair : kSky; });
@@ -523,6 +569,8 @@ TEST(PaintTakesWhateverNumbersComeIn) {
         Painted(Mask(60, 40), brush, {{bad, 10, bad}, {20, bad, 1}, {30, 20, 1}, {-1e6, 1e6, 2}, {25, 20, -1}}, guide);
         Pixels m;
         paint::Pick(*guide, {{{bad, bad, true}, {10, 10, true}, {50, bad, false}}, {-5, -5, 100, 100}}, &m);
+        paint::PickMore(*guide, {{bad, bad, false}, {10, bad, true}}, &m);
+        paint::PickMore(*guide, {{bad, bad, false}, {10, 10, true}}, &m);
         m = Mask(60, 40, 200);
         paint::Grow(&m, bad);
         paint::Shrink(&m, bad);

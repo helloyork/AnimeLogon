@@ -441,7 +441,6 @@ TEST(WhatIsChosenStaysUntilItIsCutOut) {
     project::Clicks clicks;
     clicks.on = L"layer-1";
     clicks.chosen = true;
-    clicks.before = chosen;
     clicks.clicks.push_back({.5, .5, true});
     sd::Pixels all{sd::Format::Mask, 320, 180, std::vector<uint8_t>(320 * 180, 255)};
     page.projects.Gesture(3);
