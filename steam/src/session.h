@@ -83,6 +83,10 @@ private:
     void Subscribed(long long request);
     void SubscribedDetails(const std::shared_ptr<SubscribedJob> &job);
     void Published(long long request, const json::Value &args);
+    void Vote(long long request, const json::Value &args);
+    void Voted(long long request, const json::Value &args);
+    void Favorite(long long request, const json::Value &args);
+    void Favorites(long long request, uint32_t page, const std::shared_ptr<std::vector<steam::PublishedFileId>> &ids);
     void Download(long long request, const json::Value &args);
     void Publish(long long request, const json::Value &args);
     void Update(const std::shared_ptr<PublishJob> &job);

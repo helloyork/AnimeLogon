@@ -23,7 +23,8 @@ An item is one of the two and stays it. There are no items for:
 - **scenes**: the importer does not take them.
 
 An update of a component takes the place of the version installed before it, so the themes that show that
-one show it; what the old version kept (its data, its keys) is not carried over.
+one show it, and it keeps that one's data: what was filled in for it, its keys, what its scripts keep. A
+value that the new version does not take is left out.
 
 ## Files
 

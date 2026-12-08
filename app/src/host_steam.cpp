@@ -147,6 +147,10 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
             Tags(w, L"requiredTags", m[L"requiredTags"]);
             Tags(w, L"excludedTags", m[L"excludedTags"]);
             w.Member(L"matchAnyTag", m[L"matchAnyTag"].Bool());
+            // One account's: the person's favourites, or an author's.
+            const std::wstring list = m[L"list"].Str(), owner = m[L"owner"].Str();
+            if (list == L"favorites") w.Member(L"list", list);
+            if (list == L"author" && steam::IsItemId(owner)) w.Member(L"list", list).Member(L"owner", owner);
             Ratings(w, m[L"ratings"]);
             w.Member(L"page", (int)std::clamp(m[L"page"].Num(1), 1.0, 100000.0));
             w.Member(L"perPage", (int)std::clamp(m[L"perPage"].Num(50), 1.0, 50.0));
@@ -156,6 +160,16 @@ bool Host::OnSteamMessage(const std::wstring &op, const json::Value &m) {
     } else if (op == L"steamSubscribe") {
         const bool on = m[L"on"].Bool();
         if (named) SteamAsk({on ? L"subscribe" : L"unsubscribe", 0, item, on}, [&item](json::Writer &w) { w.Member(L"itemId", item); });
+    } else if (op == L"steamVote") {
+        const bool up = m[L"up"].Bool();
+        if (named) SteamAsk({L"vote", 0, item, up}, [&](json::Writer &w) { w.Member(L"itemId", item).Member(L"up", up); });
+    } else if (op == L"steamVoted") {
+        if (named) SteamAsk({L"voted", 0, item}, [&](json::Writer &w) { w.Member(L"itemId", item); });
+    } else if (op == L"steamFavorite") {
+        const bool on = m[L"on"].Bool();
+        if (named) SteamAsk({L"favorite", 0, item, on}, [&](json::Writer &w) { w.Member(L"itemId", item).Member(L"on", on); });
+    } else if (op == L"steamFavorites") {
+        SteamAsk({L"favorites"});
     } else if (op == L"steamDownload") {
         if (named) {
             steamProblems_.erase(item);
@@ -297,6 +311,15 @@ void Host::SteamAnswered(const SteamRequest &r, const json::Value &v) {
             SteamDownload(r.item, true);
         }
         if (ok) AskSubscribed();
+    } else if (r.kind == L"vote" || r.kind == L"voted" || r.kind == L"favorite" || r.kind == L"favorites") {
+        json::Writer w;
+        w.BeginObject().Member(L"type", r.kind == L"vote" ? L"steamVote" : r.kind == L"voted" ? L"steamVoted" : r.kind == L"favorite" ? L"steamFavorite" : L"steamFavorites");
+        w.Member(L"itemId", r.item).Member(L"on", r.on);
+        failed(w);
+        w.Member(L"vote", v[L"vote"].Str()).Key(L"ids").BeginArray();
+        for (const json::Value &id : v[L"ids"].Items()) w.String(id.Str());
+        w.EndArray().EndObject();
+        Send(w);
     } else if (r.kind == L"download") {
         if (ok) {
             steamDownloads_.emplace(r.item, std::make_pair(0.0, 0.0));
@@ -440,7 +463,10 @@ void Host::SendSteamItems() {
         // The theme or component of the library it is.
         const bool component = s.kind == steam_workshop::Kind::Component;
         const std::wstring made = s.recorded && there(s.record) ? s.record.id : L"";
-        w.BeginObject().Member(L"id", s.item.id).Member(L"title", title).Member(L"preview", s.item.preview);
+        w.BeginObject().Member(L"id", s.item.id).Member(L"title", title);
+        // Steam's, or without Steam the one that came with the files (host.cpp "workshop/").
+        w.Member(L"preview", !s.item.preview.empty() || s.folder.preview.empty() ? s.item.preview
+                                                                                : L"workshop/" + s.item.id + L"?r=" + std::to_wstring(s.folder.time));
         w.Member(L"state", steam_workshop::NameOf(state)).Member(L"problem", problem);
         w.Member(L"kind", workshop_item::NameOf(s.kind)).Member(L"theme", component ? L"" : made).Member(L"component", component ? made : L"");
         w.Member(L"subscribed", s.item.subscribed);
@@ -477,6 +503,8 @@ void Host::InstallFromSteam(const json::Value &ids) {
         job.updated = it->item.timeUpdated;
         job.fileTime = it->folder.time;
         if (it->state == steam_workshop::State::Update) job.replaces = it->record.id;
+        // Nor is a component's data let go of when the component itself does not read: its folder is there.
+        if (job.component && it->recorded && GetFileAttributesW(ComponentDir(it->record.id).c_str()) != INVALID_FILE_ATTRIBUTES) job.replaces = it->record.id;
         steamProblems_.erase(id);
         jobs.push_back(std::move(job));
     }
@@ -520,10 +548,9 @@ void Host::InstallComponents(const std::vector<size_t> &which, const std::vector
     std::vector<std::wstring> groups, ids;
     for (size_t k : which) {
         const ImportJob &j = importJobs_[k];
-        const bool update = !j.replaces.empty() && Component(j.replaces);
+        const bool update = !j.replaces.empty() && GetFileAttributesW(ComponentDir(j.replaces).c_str()) != INVALID_FILE_ATTRIBUTES;
         ids.push_back(update ? j.replaces : NewComponentId());
-        groups.push_back((update ? L"--remove-component " + ids.back() + L" " : std::wstring()) + L"--commit-component " + ids.back() + L" " +
-                         commit::Quote(j.dir));
+        groups.push_back((update ? L"--update-component " : L"--commit-component ") + ids.back() + L" " + commit::Quote(j.dir));
     }
     const int code = RunGroups(groups);
     library_.Reload();

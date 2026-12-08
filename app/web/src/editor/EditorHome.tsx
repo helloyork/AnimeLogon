@@ -81,7 +81,6 @@ function Projects() {
           <div className="grid">{recent.map(p => <ProjectCard key={p.folder} project={p} off={off} />)}</div>
         </>
       )}
-      <p className="t-cap projects-note">{t('projects.from_theme')}</p>
     </>
   );
 }

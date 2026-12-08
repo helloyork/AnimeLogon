@@ -110,7 +110,6 @@
 .pub-wait .progress { width: 200px; }
 .pub-components { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); padding: 4px; }
 .pub-rated { display: flex; align-items: baseline; gap: var(--s2); }
-.pub-pictures { display: flex; flex-direction: column; gap: var(--s1); }
 .pub-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: var(--h-sm); }
 .pub-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
 .pub-hint { color: var(--danger); font-size: 12px; line-height: 16px; }

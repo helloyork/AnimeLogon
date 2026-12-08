@@ -270,8 +270,8 @@
 .pcolor-row { display: flex; align-items: center; gap: var(--s1); }
 .pcolor-row > .field { flex: 1; min-width: 0; }
 .chip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .45); cursor: pointer; }
-.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
-.swatches button { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
+.swatches { display: flex; gap: 6px; }
+.swatches button { flex: 0 1 20px; min-width: 0; aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }
 .swatches button[aria-checked=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 /* Fluent's colour area is at least 300 px wide; the layer holds it with its padding. */
 .picker { display: flex; flex-direction: column; gap: var(--s3); width: 332px; }
@@ -311,7 +311,7 @@
 .gedit > .field.mono { flex: 1 0 calc(9ch + 16px + var(--s1) + 20px); min-width: 0; }
 /* The presets share the row's width, so all of them fit on one row in every language. */
 .gpresets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
-.gpresets button { width: auto; height: 16px; border-radius: var(--r-xs); }
+.gpresets button { aspect-ratio: auto; width: auto; height: 16px; border-radius: var(--r-xs); }
 .gpresets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 
 /* Lists: components, parts, a scene's layers; their highlight reaches nearer the card's edges. */

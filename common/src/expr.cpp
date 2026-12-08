@@ -1,4 +1,4 @@
-#include "animelogon/expr.h"
+#include "animelogon/exprtree.h"
 
 #include <windows.h>
 
@@ -109,29 +109,7 @@ std::wstring ToText(const Value &value) {
     }
 }
 
-// --- the compiled form ----------------------------------------------------------------------
-
-enum class Op : unsigned char {
-    Const, Name, Index, Call, UserCall, Table,
-    Neg, Not, Len,
-    Add, Sub, Mul, Div, IDiv, Mod, Pow, Concat,
-    Eq, Ne, Lt, Le, Gt, Ge, And, Or,
-};
-
-enum class Builtin {
-    Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate, TimeAt,
-};
-
-struct Node {
-    Op op = Op::Const;
-    int a = -1, b = -1;               // operands; Index: object and key
-    Value constant;                   // Const
-    std::wstring name;                // Name; UserCall: the callee
-    std::vector<int> items;           // Call, UserCall: arguments; Table: values
-    std::vector<std::wstring> keys;   // Table: a field's name, or empty for the next list item
-    Builtin builtin = Builtin::Floor;  // Call
-};
+// --- the compiled form (exprtree.h) -----------------------------------------------------------
 
 Expression::Expression() = default;
 Expression::~Expression() = default;
@@ -348,7 +326,8 @@ private:
             if (token_.text.empty()) {
                 if (!wcschr(L"+-*/%^#<>()[]{}.,=:", c)) {
                     token_.text = std::wstring(1, c);
-                    Fail(L"unexpected character '" + token_.text + L"'");
+                    const std::wstring instead = Instead(source_.substr(i));
+                    Fail(instead.empty() ? L"unexpected character '" + token_.text + L"'" : instead);
                     return false;
                 }
                 token_.text = std::wstring(1, c);
@@ -362,6 +341,25 @@ private:
         }
         position_ = i;
         return true;
+    }
+
+    // What to write for the operators of JavaScript and C that an expression, being Lua's, spells
+    // otherwise; empty for any other character.
+    static std::wstring Instead(std::wstring_view rest) {
+        static const struct {
+            const wchar_t *written, *instead;
+        } kOperators[] = {
+            {L"!=", L"\"not equal\" is written ~=, not '!=': a ~= b"},
+            {L"&&", L"\"and\" is written out, not '&&': a and b"},
+            {L"||", L"\"or\" is written out, not '||': a or b"},
+            {L"??", L"\"or\" is written out, not '\?\?': a or b"},
+            {L"!", L"\"not\" is written out, not '!': not a"},
+            {L"?", L"a choice between two values is written with and and or, not '?': condition and a or b"},
+            {L"`", L"words are in \"...\" or '...', joined with ..: \"a \" .. b"},
+        };
+        for (const auto &o : kOperators)
+            if (rest.substr(0, wcslen(o.written)) == o.written) return o.instead;
+        return {};
     }
 
     bool ReadString(size_t *at, std::wstring *out) {
@@ -811,7 +809,7 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
         } else if (StaticPath(e.nodes_, root, &path)) {
             e.callee_ = path;  // a function named without arguments: on:press={finish}
         } else {
-            return fail(L"an event handler must call a function, e.g. finish(t) or service.finish(t.id)");
+            return fail(L"an event handler must call a function, e.g. finish(t) or Service.finish(t.id)");
         }
         if (top.op == Op::UserCall ? ContainsOp(e.nodes_, root, Op::UserCall, root) : false)
             return fail(L"an event handler calls one function; its arguments may only use the built-in ones");

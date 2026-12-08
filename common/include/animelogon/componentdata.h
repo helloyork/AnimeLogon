@@ -13,7 +13,8 @@
 // The AnimeLogon service is the only writer: it takes each write -- whose it is, the Feed page's, the
 // backend's or a frontend script's, and the keys it sets or removes -- checks it against the limits and
 // the component's Feed modules (Apply), and keeps each block in the component's folder in the
-// library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes. A
+// library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes, and
+// stays when an update takes its place (kDataNames). A
 // built-in component's data goes the same ways into a folder of its own (components.h ComponentDir),
 // made when it is first written (MakeDataFolder). The
 // lock screen reads the store file itself; the settings app reads and writes through the service's
@@ -100,6 +101,10 @@ bool Apply(const alc::Component &component, const expr::Value &current, const Wr
 // <the component's folder>\store.data and \private.data (components.h ComponentDir).
 std::wstring StorePath(const std::wstring &component);
 std::wstring PrivatePath(const std::wstring &component);
+// What a component's folder holds of its data, beside the files it was installed with: the two blocks,
+// its secrets, what its scripts keep (frontend/src/fronthost.cpp) and its pictures. Each is kept when an
+// update takes the component's place (config/src/store.cpp UpdateComponent).
+constexpr const wchar_t *kDataNames[] = {L"store.data", L"private.data", L"secret.data", L"keep.data", L"pictures"};
 // SYSTEM alone may read or change a block's file; it is made by the service, which is SYSTEM.
 constexpr const wchar_t *kFileSddl = L"O:SYD:P(A;;FA;;;SY)";
 
@@ -113,6 +118,12 @@ DWORD MakeDataFolder(const std::wstring &component, bool systemOnly);
 // The block kept in `file`: an empty block when there is no file. False, with `why`, when the file
 // is there but could not be read, is not administrators' (secure::IsTrusted), or is not a block.
 bool ReadBlock(const std::wstring &file, expr::Value *out, std::wstring *why = nullptr);
+// `block`, a component's store kept by an earlier version of it, as `component` takes it now: without the
+// keys it does not declare and the values that are no longer ones they take (alc::FittingValue). One that
+// this version wrote comes back as it is.
+expr::Value Fitting(const alc::Component &component, const expr::Value &block);
+// The store kept for the installed component `component`, as its version installed now takes it.
+bool ReadStore(const std::wstring &component, expr::Value *out, std::wstring *why = nullptr);
 // Keeps `block` in `file`, replacing it whole; an empty block removes the file. `systemOnly`: the
 // service's own file (kFileSddl); otherwise a plain file, for a sandbox and tests.
 DWORD WriteBlock(const std::wstring &file, const expr::Value &block, bool systemOnly);

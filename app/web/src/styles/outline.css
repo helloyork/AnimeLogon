@@ -159,4 +159,3 @@
 .new-where .select { min-width: 240px; }
 .tcard .thumb-none { position: absolute; inset: 0; display: grid; place-items: center; background: var(--surface-3); color: var(--text-3); }
 .tcard .hit:disabled { opacity: .5; cursor: default; }
-.projects-note { margin-top: var(--s8); color: var(--text-3); }

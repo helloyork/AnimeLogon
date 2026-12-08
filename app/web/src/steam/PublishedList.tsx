@@ -79,9 +79,7 @@ function Row({ item: i }: { item: OwnItem }) {
       <div className="own-acts">
         {source
           ? <Button size="sm" disabled={off} onClick={() => openPublish(i.kind, source.id, i.id)}>{t('published.update')}</Button>
-          : i.kind === 'component'
-            ? <span className="t-cap3 own-away" title={t('published.away_component.detail')}>{t('published.away_component')}</span>
-            : <span className="t-cap3 own-away" title={t('published.away.detail')}>{t('published.away')}</span>}
+          : <span className="t-cap3 own-away">{t(i.kind === 'component' ? 'published.away_component' : 'published.away')}</span>}
         <Button size="sm" disabled={off} onClick={() => openDetails(i.id)}>{t('published.details')}</Button>
         <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
           <MenuTrigger disableButtonEnhancement>
