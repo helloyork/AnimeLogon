@@ -38,6 +38,7 @@
 #include "lua.h"
 
 #include "boxes.h"
+#include "checker.h"
 #include "format1_builtins.h"
 
 using namespace animelogon;
@@ -1327,6 +1328,57 @@ static std::vector<skin::Panel> PanelsOf(const std::shared_ptr<const alc::Compon
     m.store = store;
     m.pictures = pictures;
     return alc::Instance(c, values).Render(m).panels;
+}
+
+// A built-in component rewritten in one of its languages (parser builtin <id> --lang en) is a component with
+// nothing to warn of, has no table in another language, and draws what the component itself draws in that
+// language, at any time of day and with every state of its data.
+TEST(BuiltInsInOneLanguageDrawAsTheyDoInIt) {
+    const data::Snapshot sample = data::Sample(134070000000000000ull), none;
+    const std::vector<FeedState> feeds = FeedStates();
+    size_t compared = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        std::string source;
+        skin::Skin s;
+        CHECK(BuiltInSource(id, &source) && BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        for (const auto &[tag, locale] : {std::pair(L"en", L"en-US"), std::pair(L"ja", L"ja-JP"), std::pair(L"zh-Hant", L"zh-TW"), std::pair(L"zh-CN", L"zh-CN")}) {
+            std::string one;
+            std::wstring why;
+            const auto c = std::make_shared<alc::Component>();
+            if (!checker::InOneLanguage(source, tag, &one, &why) || !alc::Parse(one, c.get(), &why)) {
+                std::printf("  %ls in %ls: %s\n", id.c_str(), tag, ToUtf8(why).c_str());
+                CHECK(false);
+                continue;
+            }
+            CHECK(c->lang == tag && c->strings.size() <= 1 && (c->strings.empty() || c->strings[0].lang == tag));
+            CHECK(c->settings.size() == s.format2->settings.size());
+            const auto same = [&](const skin::Values &values, const data::Snapshot &data, const SYSTEMTIME &when, const expr::Value *store) {
+                const std::vector<skin::Panel> a = PanelsOf(s.format2, values, data, when, locale, store), b = PanelsOf(c, values, data, when, locale, store);
+                bool is = a.size() == b.size();
+                for (size_t i = 0; is && i < a.size(); ++i) is = !a[i].root == !b[i].root && (!a[i].root || *a[i].root == *b[i].root);
+                if (!is) std::printf("  %ls in %ls differs at %d:%02d\n", id.c_str(), tag, when.wHour, when.wMinute);
+                ++compared;
+                return is;
+            };
+            for (int hour : {0, 4, 7, 11, 12, 15, 18, 22}) {
+                SYSTEMTIME when = Day(2026, (WORD)(1 + hour / 2), (WORD)(1 + hour));
+                when.wHour = (WORD)hour;
+                when.wMinute = (WORD)(hour * 2);
+                CHECK(same({}, sample, when, nullptr));
+                CHECK(same({}, none, when, nullptr));
+            }
+            for (const FeedState &f : feeds)
+                if (f.id == id) CHECK(same(f.values, sample, Day(2026, 11, 27), &f.store));
+        }
+    }
+    CHECK(compared > 42 * 4 * 16);
+    std::string one;
+    std::wstring why;
+    std::string source;
+    CHECK(BuiltInSource(L"clock", &source) && !checker::InOneLanguage(source, L"fr", &one, &why) && why.find(L"zh-CN, en, ja, zh-Hant") != std::wstring::npos);
+    // en-GB reads the en table.
+    CHECK(checker::InOneLanguage(source, L"en-GB", &one, &why) && one.find("name=\"Clock\"") != std::string::npos);
 }
 
 // The ring's middle shows the picture the person chose, and the plain circle until they choose one; the song

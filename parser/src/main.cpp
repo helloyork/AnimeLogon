@@ -16,7 +16,7 @@
 //   parser files <plugin folder>
 //       The <files> element of the folder's plugin.xml: every file but plugin.xml, each with its
 //       size and SHA-256, to paste in.
-//   parser builtin [<id> | --check]
+//   parser builtin [<id> [--lang <tag>] | --check]
 //       Lists the built-in components, prints one's component.alc to start from, or checks them all.
 //   parser schema
 //       What an editor needs to know of the formats, as JSON.
@@ -47,6 +47,7 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -114,7 +115,7 @@ int Usage() {
                   L"       parser check <path>...\n"
                   L"       parser pack <folder> <out.alcomp | out.altheme | out.alplugin>\n"
                   L"       parser files <plugin folder>\n"
-                  L"       parser builtin [<id> | --check]\n"
+                  L"       parser builtin [<id> [--lang <tag>] | --check]\n"
                   L"       parser schema\n"
                   L"       parser reference [--css] [--check] <file>\n"
                   L"       parser templates\n"
@@ -270,7 +271,15 @@ int FilesCommand(const Options &o) {
     return ok ? protocol::kExitOk : protocol::kExitRefused;
 }
 
-int BuiltinCommand(const Options &o) {
+int BuiltinCommand(Options o) {
+    // --lang <tag>: its words in one language alone.
+    std::wstring language;
+    if (const auto at = std::find(o.args.begin(), o.args.end(), L"--lang"); at != o.args.end()) {
+        if (at + 1 == o.args.end()) return Usage();
+        language = at[1];
+        o.args.erase(at, at + 2);
+        if (o.args.size() != 1 || o.args[0] == L"--check") return Usage();
+    }
     if (o.args.size() > 1) return Usage();
     if (o.args.empty()) {
         if (o.json) {
@@ -308,11 +317,22 @@ int BuiltinCommand(const Options &o) {
         std::fwprintf(stderr, L"there is no built-in component \"%s\" (parser builtin lists them)\n", o.args[0].c_str());
         return protocol::kExitUsage;
     }
+    if (!language.empty()) {
+        std::string one;
+        std::wstring why;
+        if (!InOneLanguage(source, language, &one, &why)) {
+            std::fwprintf(stderr, L"%s: %s\n", o.args[0].c_str(), why.c_str());
+            return protocol::kExitUsage;
+        }
+        source = std::move(one);
+    }
     if (o.json) {
         json::Writer w;
         w.BeginObject().Member(L"id", o.args[0]).Member(L"source", FromUtf8(source)).EndObject();
         PrintJson(w);
     } else {
+        // Standard output ends its lines itself, as Windows does: the source's own '\r' would be a second.
+        source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
         std::fwprintf(stdout, L"%s", FromUtf8(source).c_str());
     }
     return protocol::kExitOk;

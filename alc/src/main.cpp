@@ -124,7 +124,9 @@ const Help kHelp[] = {
      L"ended, then saves what it shows (.alc\\build\\shot.png by default)."},
     {L"app", L"alc app [<path>] [--app <animelogon.exe>]",
      L"Packs the project and opens it in the AnimeLogon app's sandbox (.alc\\app), as a person would import it."},
-    {L"builtin", L"alc builtin [<id>]", L"Lists the built-in components, or prints one's component.alc to start from."},
+    {L"builtin", L"alc builtin [<id> [--lang <tag>]]",
+     L"Lists the built-in components, or prints one's component.alc to start from: with --lang (en, ja, zh-Hant), its words in that "
+     L"language alone."},
     {L"schema", L"alc schema", L"Prints, as JSON, what the installed AnimeLogon's formats take, for editors."},
     {L"lsp", L"alc lsp",
      L"Runs the installed AnimeLogon's language server on stdin and stdout, for an editor: problems as you type, completion, "

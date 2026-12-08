@@ -15,6 +15,7 @@ Changes merged into the develop branch for the next release.
 - **Cover card**: the cover can be on the right of the words. Set **Layout** to **Horizontal, cover on the right**.
 - **Clock**: the digits can crossfade as they change. Set **Effect** to **Crossfade** under Transition animation; **Duration** says how long it takes.
 - For component authors, `alc check` and the editor warn of what is accepted and then not shown, and say what to write instead: a value without its unit in a style (`font-size: {Settings.size}`), an expression in a `style="..."` that can have no value or be true or false, a font's name without quotes, a field that does not exist (`{Time.txt}`), a picture that is not in `assets`, and a `<number>` whose slider cannot be put back to its default. Such a component is still accepted. For `!=`, `&&`, `||`, `!` and `?` in an expression, and for a setting's id with capitals, the error now says how it is written.
+- For component authors, `alc builtin clock --lang en` prints a built-in component with its words in one language alone (`en`, `ja`, `zh-Hant`, `zh-CN`), about half as long as before. Without `--lang` it prints all languages as it did; saved to a file, its lines no longer end twice.
 
 ### Changed
 
