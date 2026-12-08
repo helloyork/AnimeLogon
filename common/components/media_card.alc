@@ -1,6 +1,6 @@
 <meta format="2" lang="zh-CN" description="以卡片显示正在播放的封面、标题、艺术家和进度。" name="封面卡" author="AnimeLogon" category="media"/>
-<!-- What is playing in the signed-in person's session, as a card: the cover, and beside it (or under
-     it) the title, the artist and, if switched on, the album, over a thin line of how far it has
+<!-- What is playing in the signed-in person's session, as a card: the cover, and beside it (on either
+     side, or under it) the title, the artist and, if switched on, the album, over a thin line of how far it has
      played and the time played and left. When nothing plays, nothing -- unless the hint is switched
      on. All of it is the signed-in person's: on the sign-in screen at startup nothing plays.
 
@@ -39,6 +39,7 @@
   <group id="layout" label="排版">
     <choice id="direction" label="布局" default="row">
       <option value="row" label="横向"/>
+      <option value="reverse" label="横向，封面在右"/>
       <option value="column" label="纵向"/>
     </choice>
     <choice id="align" label="文字对齐" detail="纵向布局时各行文字的对齐方式。" default="auto">
@@ -206,6 +207,7 @@
      extend="animation texteffects shadow reflection"
      class="panel"
      class:column={column}
+     class:reverse={Settings.layout.direction == "reverse"}
      style="opacity: {Settings.opacity}; text-align: {align}; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --radius: {Settings.backdrop.radius}rem; --space: {Settings.cover.space}rem">
     <!-- The card, behind everything, as far out as its padding: acrylic, the cover, or a colour. -->
     {#if Settings.plate}
@@ -276,13 +278,16 @@
 {/if}
 
 <style>
-  /* The cover and, beside it, the words, in the middle of it top to bottom; or the words under it. */
+  /* The cover and, beside it, the words, in the middle of it top to bottom -- after it, or before it
+     where the cover is on the right; or the words under it. */
   .panel { display: flex; align-items: center; }
+  .panel.reverse { flex-direction: row-reverse; }
   .panel.column { flex-direction: column; align-items: stretch; }
   .cover { flex: none; object-fit: cover; }
   .blank { display: flex; align-items: center; justify-content: center; }
   .note { font-family: "Segoe Fluent Icons"; }
   .words { display: flex; flex-direction: column; align-items: flex-start; min-width: 7rem; margin-left: var(--space); }
+  .reverse > .words { margin-left: 0; margin-right: var(--space); }
   .column > .words { margin-left: 0; margin-top: var(--space); }
   .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
   /* Each text is an inline-block of its own style, its box from the top of its capitals to its
@@ -345,6 +350,7 @@
   <string key="排版">Layout</string>
   <string key="布局">Layout</string>
   <string key="横向">Horizontal</string>
+  <string key="横向，封面在右">Horizontal, cover on the right</string>
   <string key="纵向">Vertical</string>
   <string key="文字对齐">Text alignment</string>
   <string key="纵向布局时各行文字的对齐方式。">How the lines of text align in the vertical layout.</string>
@@ -452,6 +458,7 @@
   <string key="排版">レイアウト</string>
   <string key="布局">レイアウト</string>
   <string key="横向">横向き</string>
+  <string key="横向，封面在右">横向き、カバー画像は右</string>
   <string key="纵向">縦向き</string>
   <string key="文字对齐">文字の配置</string>
   <string key="纵向布局时各行文字的对齐方式。">縦向きのレイアウトでの各行の配置です。</string>
@@ -559,6 +566,7 @@
   <string key="排版">版面配置</string>
   <string key="布局">版面配置</string>
   <string key="横向">橫向</string>
+  <string key="横向，封面在右">橫向，封面在右</string>
   <string key="纵向">縱向</string>
   <string key="文字对齐">文字對齊</string>
   <string key="纵向布局时各行文字的对齐方式。">縱向版面配置時各行文字的對齊方式。</string>

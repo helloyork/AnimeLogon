@@ -141,6 +141,9 @@ public:
     // Action: its arguments, as nodes (Arguments evaluates them).
     const std::vector<int> &args() const { return args_; }
     Mode mode() const { return mode_; }
+    // The compiled form (exprtree.h), and where in it a value's expression starts.
+    const std::vector<Node> &nodes() const { return nodes_; }
+    int root() const { return root_; }
 
 private:
     friend bool Compile(std::wstring_view, Mode, Expression *, std::wstring *);

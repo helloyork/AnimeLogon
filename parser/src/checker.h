@@ -109,6 +109,12 @@ std::wstring FilesElement(const std::vector<PluginFile> &files);
 std::vector<Result> CheckBuiltIns();
 bool BuiltInIsClean(const Result &result);
 
+// `source`, a component.alc that imports no files, with its words in `language` (a BCP 47 tag) where they
+// are written and without its <strings> tables, but for the plural forms of that language
+// (onelanguage.cpp): what it draws in that language is the same. False, with `why`, for a language it
+// has no words in.
+bool InOneLanguage(const std::string &source, const std::wstring &language, std::string *out, std::wstring *why);
+
 // The attribute reference of format 1 components (skills/animelogon-components/reference/
 // attributes.md) and the CSS reference of format 2 components (css.md), generated from the readers.
 // False, with what has no description in `missing`, when one falls behind its reader.
