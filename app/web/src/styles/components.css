@@ -72,6 +72,18 @@
 .ctile.on .cpic,
 .ctile:focus-visible .cpic { outline-color: var(--accent); }
 .ctile:focus-visible { outline: none; }
+/* With no room for all of it on one line, what is done goes under the title. */
+.complib-page .pagehead { flex-wrap: wrap; row-gap: var(--s3); }
+.complib-page .pagehead > :is(h1, .t-cap) { white-space: nowrap; }
+.ctile.still { cursor: default; }
+.ctile.still:hover .cpic { outline-color: transparent; }
+/* One of the Workshop's, with the box it is chosen to be installed with. */
+.ccell { position: relative; display: flex; min-width: 0; }
+.ccell > .ctile { flex: 1; }
+.ccell > .shelf-pick { position: absolute; top: var(--s2); right: var(--s2); }
+.ccell:hover > .shelf-pick, .ccell:focus-within > .shelf-pick { opacity: 1; }
+.ctile .by.shelf-problem { color: var(--warn); overflow-wrap: anywhere; }
+.cdetails-steam { display: block; }
 .ctile .nm { margin-top: var(--s2); font-size: 14px; line-height: 20px; }
 .ctile .by { color: var(--text-3); font-size: 12px; line-height: 18px; }
 /* Its description, cut after four lines: the most a built-in component's takes, in English and

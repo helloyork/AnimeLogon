@@ -1,5 +1,5 @@
 // What the person published to the Steam Workshop, in the Steam edition only: the list of it, publishing
-// a theme of theirs or updating the item it became, changing what Steam says about an item, and deleting
+// a theme or component of theirs or updating the item it became, changing what Steam says about an item, and deleting
 // one. These are Host's members for the Editor's list and the page's publish dialog. The dialog is opened from here
 // once the theme may be published; its preview picture is drawn in a child process while the person
 // fills it in (themepreview.h). Then the item's folder is made on `publisher_` (workshop_publish.h) and
@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <ctime>
 
+#include "animelogon/alctext.h"
+#include "animelogon/bitmap.h"
+#include "animelogon/components.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/resolve.h"
@@ -30,13 +33,16 @@ namespace {
 // Steam lists what an account published 50 items at a time; no author is expected to have more.
 constexpr int kMostPages = 20;
 
-const char *RefusalKey(steam_workshop::Refusal refusal) {
+const char *RefusalKey(steam_workshop::Kind kind, steam_workshop::Refusal refusal) {
+    const bool component = kind == steam_workshop::Kind::Component;
     switch (refusal) {
-    case steam_workshop::Refusal::BuiltIn: return "publish.refused.built_in";
-    case steam_workshop::Refusal::Plugin: return "publish.refused.plugin";
+    case steam_workshop::Refusal::BuiltIn: return component ? "publish.refused.built_in_component" : "publish.refused.built_in";
+    case steam_workshop::Refusal::Plugin: return component ? "publish.refused.plugin_component" : "publish.refused.plugin";
     case steam_workshop::Refusal::Scene: return "publish.refused.scene";
-    case steam_workshop::Refusal::Subscribed: return "publish.refused.subscribed";
+    case steam_workshop::Refusal::Subscribed: return component ? "publish.refused.subscribed_component" : "publish.refused.subscribed";
     case steam_workshop::Refusal::Credited: return "publish.refused.credited";
+    case steam_workshop::Refusal::Brought: return "publish.refused.brought";
+    case steam_workshop::Refusal::OldFormat: return "publish.refused.old_format";
     case steam_workshop::Refusal::None: break;
     }
     return "";
@@ -62,11 +68,41 @@ std::wstring WhyNot(const json::Value &answer) {
     return message.empty() ? error : message;
 }
 
+std::vector<std::wstring> TagsOf(const json::Value &item) {
+    std::vector<std::wstring> tags;
+    for (const json::Value &t : item[L"tags"].Items())
+        if (t.IsString()) tags.push_back(t.Str());
+    return tags;
+}
+
+// What an item of Steam's list is, by its tags. One whose first upload failed has none yet: it is what it
+// was to be made from.
+steam_workshop::Kind KindOf(const json::Value &item, const steam_workshop::Records &records) {
+    steam_workshop::Kind kind = steam_workshop::Kind::Theme;
+    if (workshop_item::KindOf(TagsOf(item), &kind)) return kind;
+    const auto known = records.published.find(item[L"id"].Str());
+    return known == records.published.end() ? steam_workshop::Kind::Theme : known->second.kind;
+}
+
 void Strings(json::Writer &w, const wchar_t *key, const json::Value &list) {
     w.Key(key).BeginArray();
     for (const json::Value &v : list.Items())
         if (v.IsString()) w.String(v.Str());
     w.EndArray();
+}
+
+// Where a picture of something over nothing has anything in it.
+RECT Covered(const Picture &p) {
+    RECT box{(LONG)p.width, (LONG)p.height, 0, 0};
+    for (LONG y = 0; y < (LONG)p.height; ++y)
+        for (LONG x = 0; x < (LONG)p.width; ++x)
+            if (p.bgra[((size_t)y * p.width + x) * 4 + 3]) {
+                box.left = std::min(box.left, x);
+                box.right = std::max(box.right, x + 1);
+                box.top = std::min(box.top, y);
+                box.bottom = y + 1;
+            }
+    return box;
 }
 
 // The fields of a `publish` request that Steam shows; without `descriptors` the item keeps those it has.
@@ -84,7 +120,19 @@ void PutDetails(json::Writer &w, const std::wstring &title, const std::wstring &
 
 }  // namespace
 
-steam_workshop::Refusal Host::PublishRefusal(const std::wstring &id) const {
+const ComponentEntry *Host::Component(const std::wstring &id) const {
+    const std::vector<ComponentEntry> &all = library_.components();
+    const auto it = std::find_if(all.begin(), all.end(), [&id](const ComponentEntry &c) { return c.id == id; });
+    return it == all.end() ? nullptr : &*it;
+}
+
+steam_workshop::Refusal Host::PublishRefusal(steam_workshop::Kind kind, const std::wstring &id) const {
+    const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
+    if (kind == steam_workshop::Kind::Component) {
+        const ComponentEntry *c = Component(id);
+        if (!c) return steam_workshop::Refusal::BuiltIn;
+        return steam_workshop::RefusalFor({id, c->builtIn, !c->builtIn && library_.CameWithPlugin(id), !library_.BroughtBy(id).empty(), !!c->format2}, records);
+    }
     const ThemeEntry *e = library_.Entry(id);
     if (!e) return steam_workshop::Refusal::BuiltIn;
     steam_workshop::ThemeSource source;
@@ -95,31 +143,35 @@ steam_workshop::Refusal Host::PublishRefusal(const std::wstring &id) const {
         source.scene = themepreview::RefusalFor(library_.settings(), id, DiskStore()) == themepreview::Refusal::Scene;
         source.workshop = library_.Own(id).credit.workshop;
     }
-    return steam_workshop::RefusalFor(source, steam_workshop::LoadRecords(steam_workshop::RecordsPath()));
+    return steam_workshop::RefusalFor(source, records);
 }
 
-bool Host::StartDialog(const std::wstring &theme, const std::wstring &name) {
+bool Host::StartDialog(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &name) {
     ClosePublish();
     publishDir_ = exporter::NewWorkDir();
     if (publishDir_.empty()) return Problem(i18n::Tr("error.temp_dir")), false;
-    publishTheme_ = theme;
+    publishKind_ = kind;
+    publishId_ = id;
     publishName_ = name;
     return true;
 }
 
-void Host::OpenPublish(const std::wstring &id, const std::wstring &item) {
-    const ThemeEntry *e = library_.Entry(id);
-    if (!e || RefuseWhileBusy()) return;
-    if (const steam_workshop::Refusal refusal = PublishRefusal(id); refusal != steam_workshop::Refusal::None)
-        return Problem(i18n::Tr(RefusalKey(refusal)));
-    if (!StartDialog(id, e->name)) return;
+void Host::OpenPublish(steam_workshop::Kind kind, const std::wstring &id, const std::wstring &item) {
+    const bool component = kind == steam_workshop::Kind::Component;
+    const ThemeEntry *e = component ? nullptr : library_.Entry(id);
+    const ComponentEntry *c = component ? Component(id) : nullptr;
+    if ((!e && !c) || RefuseWhileBusy()) return;
+    if (const steam_workshop::Refusal refusal = PublishRefusal(kind, id); refusal != steam_workshop::Refusal::None)
+        return Problem(i18n::Tr(RefusalKey(kind, refusal)));
+    if (!StartDialog(kind, id, e ? e->name : alc::InterfaceText(*c->format2, c->name))) return;
     const steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
     const auto known = records.published.find(item);
-    const bool named = known != records.published.end() && known->second.kind == steam_workshop::Kind::Theme && known->second.id == id;
+    const bool named = known != records.published.end() && known->second.kind == kind && known->second.id == id;
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"theme", id).Member(L"name", e->name);
-    w.Member(L"pictures", (int)library_.PicturesKept(id));
-    w.Member(L"item", named ? item : records.ItemOf(steam_workshop::Kind::Theme, id)).EndObject();
+    w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(kind)).Member(L"source", id);
+    w.Member(L"name", publishName_).Member(L"pictures", component ? 0 : (int)library_.PicturesKept(id));
+    w.Member(L"description", c ? alc::InterfaceText(*c->format2, c->format2->description) : L"");
+    w.Member(L"item", named ? item : records.ItemOf(kind, id)).EndObject();
     Send(w);
     std::wstring error;
     if (ownPreviewFrom_.first == id && !ownPreviewFrom_.second.empty() && TakePreview(ownPreviewFrom_.second, &error)) SendPreviewPicture();
@@ -128,10 +180,11 @@ void Host::OpenPublish(const std::wstring &id, const std::wstring &item) {
 
 void Host::OpenDetails(const std::wstring &item) {
     const json::Value *own = OwnItem(item);
-    if (!own || RefuseWhileBusy() || !StartDialog(L"", (*own)[L"title"].Str())) return;
+    if (!own || RefuseWhileBusy() || !StartDialog(KindOf(*own, steam_workshop::LoadRecords(steam_workshop::RecordsPath())), L"", (*own)[L"title"].Str()))
+        return;
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"theme", L"").Member(L"name", publishName_);
-    w.Member(L"pictures", 0).Member(L"item", item).EndObject();
+    w.BeginObject().Member(L"type", L"steamPublishDraft").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", L"");
+    w.Member(L"name", publishName_).Member(L"pictures", 0).Member(L"description", L"").Member(L"item", item).EndObject();
     Send(w);
     std::wstring error;
     if (ownPreviewFrom_.first.empty() && !ownPreviewFrom_.second.empty() && TakePreview(ownPreviewFrom_.second, &error)) SendPreviewPicture();
@@ -147,7 +200,7 @@ void Host::ClosePublish() {
     }
     secure::RemoveTree(publishDir_);
     publishDir_.clear();
-    publishTheme_.clear();
+    publishId_.clear();
     covers_[0] = covers_[1] = Cover::None;
     ownPreview_.clear();
 }
@@ -162,14 +215,8 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
     if (r.seq != ownSeq_) return;
     const bool ok = v[L"ok"].Bool();
     if (ok) {
-        for (const json::Value &item : v[L"items"].Items()) {
-            std::vector<std::wstring> tags;
-            for (const json::Value &t : item[L"tags"].Items()) tags.push_back(t.Str());
-            // An item stays what it is: a component's does not become a theme's.
-            steam_workshop::Kind kind = steam_workshop::Kind::Theme;
-            if (workshop_item::KindOf(tags, &kind) && kind != steam_workshop::Kind::Theme) continue;
+        for (const json::Value &item : v[L"items"].Items())
             if (steam::IsItemId(item[L"id"].Str())) ownComing_.push_back(item);
-        }
         if (v[L"next"].IsNumber() && ownPage_ < kMostPages) {
             const int page = ++ownPage_;
             SteamAsk({L"published", r.seq}, [page](json::Writer &w) { w.Member(L"page", page); });
@@ -191,11 +238,16 @@ void Host::PublishedAnswered(const SteamRequest &r, const json::Value &v) {
             Strings(w, L"descriptors", item[L"descriptors"]);
             w.Member(L"subscriptions", item[L"subscriptions"].Num()).Member(L"votesUp", item[L"votesUp"].Num());
             w.Member(L"timeUpdated", item[L"timeUpdated"].Num());
-            // The theme it was made from, when that is in this library.
+            // The theme or component it was made from, when that is in this library.
+            const steam_workshop::Kind kind = KindOf(item, records);
             const auto made = records.published.find(item[L"id"].Str());
-            const bool here = made != records.published.end() && made->second.kind == steam_workshop::Kind::Theme && library_.Entry(made->second.id);
-            w.Member(L"theme", here ? made->second.id : std::wstring()).EndObject();
+            const bool here = made != records.published.end() && made->second.kind == kind &&
+                              (kind == steam_workshop::Kind::Component ? Component(made->second.id) != nullptr : library_.Entry(made->second.id) != nullptr);
+            w.Member(L"kind", workshop_item::NameOf(kind)).Member(L"source", here ? made->second.id : std::wstring()).EndObject();
         }
+    w.EndArray().Key(L"components").BeginArray();
+    for (const ComponentEntry &c : library_.components())
+        if (PublishRefusal(steam_workshop::Kind::Component, c.id) == steam_workshop::Refusal::None) w.String(c.id);
     w.EndArray().EndObject();
     Send(w);
 }
@@ -233,15 +285,20 @@ std::wstring Host::CoverPath(bool pictures) const {
 }
 
 void Host::MakeCover(bool pictures) {
-    if (publishTheme_.empty() || publishing_) return;
+    if (publishId_.empty() || publishing_) return;
     if (covers_[pictures] == Cover::Made) return SendCover(pictures, L"");
+    if (publishKind_ == steam_workshop::Kind::Component) {
+        ++coverSeq_;
+        covers_[pictures] = DrawComponentCover(publishId_, CoverPath(pictures)) ? Cover::Made : Cover::None;
+        return SendCover(pictures, covers_[pictures] == Cover::Made ? L"" : i18n::Tr("preview.error.failed"));
+    }
     if (covers_[pictures] == Cover::Drawing) return;
     covers_[pictures] = Cover::Wanted;
     // One at a time: the other is drawn after it (CoverDone).
     if (coverer_.joinable()) return;
     covers_[pictures] = Cover::Drawing;
     coverCancel_ = false;
-    coverer_ = std::thread([this, pictures, id = publishTheme_, path = CoverPath(pictures), settings = library_.settings(), seq = ++coverSeq_] {
+    coverer_ = std::thread([this, pictures, id = publishId_, path = CoverPath(pictures), settings = library_.settings(), seq = ++coverSeq_] {
         const themepreview::Made made = themepreview::MakeApart(pictures ? settings : WithoutPictures(settings, id, DiskStore()), id, path, L"",
                                                                 coverCancel_, {});
         coverError_ = made.ok ? std::wstring() : made.error.empty() ? i18n::Tr("preview.error.failed") : made.error;
@@ -249,9 +306,46 @@ void Host::MakeCover(bool pictures) {
     });
 }
 
+bool Host::DrawComponentCover(const std::wstring &id, const std::wstring &path) {
+    const ComponentEntry *c = Component(id);
+    if (!c) return false;
+    // What its author gave it, in its own proportions.
+    if (!c->preview.empty() && themepreview::FitCover(alc::ImageFile(ComponentDir(id), c->preview), path)) return true;
+    // Drawn for the display on which what it shows fills most of the square: its sizes follow the
+    // display's, so it is drawn at the size it is shown, not made larger after.
+    constexpr LONG kSide = (LONG)themepreview::kSide, kRoom = kSide * 4 / 5;
+    constexpr UINT kMostHigh = 3240;
+    Picture drawn;
+    RECT box{};
+    UINT high = kSide;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!pictures_.Component(id, high * 16 / 9, high, &drawn)) return false;
+        box = Covered(drawn);
+        if (IsRectEmpty(&box)) return false;
+        if (pass) break;
+        const double scale = std::min((double)kRoom / (box.right - box.left), (double)kRoom / (box.bottom - box.top));
+        high = (UINT)std::clamp(high * scale, 64.0, (double)kMostHigh);
+    }
+    Picture cover;
+    if (!pictures_.Wallpaper(kDefaultWallpaper, Scaling::Fill, kSide, kSide, &cover)) return false;
+    const LONG width = std::min(box.right - box.left, kSide), height = std::min(box.bottom - box.top, kSide);
+    const LONG left = (kSide - width) / 2, top = (kSide - height) / 2;
+    for (LONG y = 0; y < height; ++y) {
+        const uint8_t *from = drawn.bgra.data() + ((size_t)(box.top + y) * drawn.width + box.left) * 4;
+        uint8_t *to = cover.bgra.data() + ((size_t)(top + y) * kSide + left) * 4;
+        for (LONG x = 0; x < width * 4; ++x) to[x] = (uint8_t)std::min(255, from[x] + to[x] * (255 - from[x | 3]) / 255);
+    }
+    for (size_t i = 3; i < cover.bgra.size(); i += 4) cover.bgra[i] = 255;
+    const std::vector<uint8_t> bmp = bitmap::Build(kSide, kSide, cover.bgra.data(), cover.bgra.size());
+    const std::wstring whole = path + L".bmp";
+    const bool made = !bmp.empty() && scratch::WriteFileBytes(whole, bmp.data(), bmp.size()) && themepreview::FitCover(whole, path);
+    DeleteFileW(whole.c_str());
+    return made;
+}
+
 void Host::CoverDone(bool pictures, int seq) {
     // One whose dialog was closed was joined then.
-    if (seq != coverSeq_ || !coverer_.joinable() || publishTheme_.empty()) return;
+    if (seq != coverSeq_ || !coverer_.joinable() || publishId_.empty()) return;
     coverer_.join();
     covers_[pictures] = coverError_.empty() ? Cover::Made : Cover::None;
     SendCover(pictures, coverError_);
@@ -260,7 +354,7 @@ void Host::CoverDone(bool pictures, int seq) {
 
 void Host::SendCover(bool pictures, const std::wstring &error) {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublishCover").Member(L"theme", publishTheme_).Member(L"pictures", pictures);
+    w.BeginObject().Member(L"type", L"steamPublishCover").Member(L"source", publishId_).Member(L"pictures", pictures);
     w.Member(L"rev", coverSeq_).Member(L"error", error).EndObject();
     Send(w);
 }
@@ -271,7 +365,7 @@ void Host::PickPreview() {
     if (source.empty()) return;
     std::wstring error;
     if (!TakePreview(source, &error)) return Problem(error);
-    ownPreviewFrom_ = {publishTheme_, source};
+    ownPreviewFrom_ = {publishId_, source};
     SendPreviewPicture();
 }
 
@@ -299,25 +393,30 @@ bool Host::TakePreview(const std::wstring &source, std::wstring *error) {
 
 void Host::SendPreviewPicture() {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublishPicture").Member(L"theme", publishTheme_).Member(L"rev", ownPreviewRev_).EndObject();
+    w.BeginObject().Member(L"type", L"steamPublishPicture").Member(L"source", publishId_).Member(L"rev", ownPreviewRev_).EndObject();
     Send(w);
 }
 
 void Host::Publish(const json::Value &m) {
-    const std::wstring id = m[L"theme"].Str();
-    if (publishDir_.empty() || id != publishTheme_ || publishing_) return;
+    const std::wstring id = m[L"source"].Str();
+    if (publishDir_.empty() || id != publishId_ || publishing_) return;
     workshop_publish::Form form;
-    // Without a theme, an item's details: it keeps its files.
-    const bool details = id.empty(), whole = details ? workshop_publish::ParseDetails(m, &form) : workshop_publish::ParseForm(m, &form);
-    if (form.pictures && !library_.PicturesKept(id)) form.pictures = false;
-    // An update is of an item Steam listed as this account's.
+    const bool component = publishKind_ == steam_workshop::Kind::Component;
+    // Without a theme or component, an item's details: it keeps its files.
+    const bool details = id.empty(),
+               whole = details ? workshop_publish::ParseDetails(m, &form, publishKind_) : workshop_publish::ParseForm(m, &form, publishKind_);
+    if (form.pictures && (component || !library_.PicturesKept(id))) form.pictures = false;
+    // An update is of an item Steam listed as this account's, and an item stays what it is.
     const json::Value *own = OwnItem(form.item);
+    if (own && KindOf(*own, steam_workshop::LoadRecords(steam_workshop::RecordsPath())) != publishKind_) own = nullptr;
     // The page asks for none of these; what it sends is checked all the same.
     const std::wstring cover = form.preview == workshop_publish::Preview::Drawn ? covers_[form.pictures] == Cover::Made ? CoverPath(form.pictures) : L""
                                : form.preview == workshop_publish::Preview::Own ? ownPreview_
                                                                                 : L"";
     if (!whole || (!own && !form.item.empty()) || (cover.empty() && form.preview != workshop_publish::Preview::Kept)) return PublishFailed(i18n::Tr("publish.error.form"));
-    if (!details && PublishRefusal(id) != steam_workshop::Refusal::None) return PublishFailed(i18n::Tr(RefusalKey(PublishRefusal(id))));
+    if (const steam_workshop::Refusal refusal = details ? steam_workshop::Refusal::None : PublishRefusal(publishKind_, id);
+        refusal != steam_workshop::Refusal::None)
+        return PublishFailed(i18n::Tr(RefusalKey(publishKind_, refusal)));
     // Something opened meanwhile from outside the window (a double click on a package) may be coming in.
     if (importing_ || exporting_ || !pendingPlugins_.empty() || !pendingComponent_.dir.empty())
         return PublishFailed(i18n::Tr(exporting_ ? "msg.export_busy" : "msg.import_busy"));
@@ -330,8 +429,7 @@ void Host::Publish(const json::Value &m) {
     if (details) {
         Busy(i18n::Tr("busy.updating_item", {{L"name", publishName_}}), -1, false);
         ALOG(L"publish: the details of item %s", form.item.c_str());
-        std::vector<std::wstring> tags;
-        for (const json::Value &t : (*own)[L"tags"].Items()) tags.push_back(t.Str());
+        const std::vector<std::wstring> tags = TagsOf(*own);
         const steam_workshop::Rated rated = steam_workshop::RatingFor(form.sexual, form.violence);
         SteamAsk({L"publish", 0, form.item}, [&](json::Writer &w) {
             w.Member(L"itemId", form.item);
@@ -346,7 +444,9 @@ void Host::Publish(const json::Value &m) {
     // The theme as it is now: the settings are copied, and the stores are only read.
     publisher_ = std::thread([this, id, form, settings = library_.settings(), cover, dir = publishDir_] {
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        publishMade_ = workshop_publish::MakeFolder(id, form, settings, DiskStore(), cover, dir, exportCancel_);
+        publishMade_ = form.kind == steam_workshop::Kind::Component
+                           ? workshop_publish::MakeComponentFolder(id, form, DiskStore(), cover, dir)
+                           : workshop_publish::MakeFolder(id, form, settings, DiskStore(), cover, dir, exportCancel_);
         if (SUCCEEDED(co)) CoUninitialize();
         PostMessageW(hwnd_, kPublishPacked, 0, 0);
     });
@@ -379,10 +479,10 @@ void Host::PublishPacked() {
 void Host::PublishItem(const std::wstring &item) {
     if (!steam::IsItemId(item)) return;
     publishItem_ = item;
-    // An item whose details were changed stays the theme's it was.
-    if (publishTheme_.empty()) return;
+    // An item whose details were changed stays that of the theme or component it was.
+    if (publishId_.empty()) return;
     steam_workshop::Records records = steam_workshop::LoadRecords(steam_workshop::RecordsPath());
-    records.published[item] = {publishTheme_, (long long)std::time(nullptr), steam_workshop::Kind::Theme};
+    records.published[item] = {publishId_, (long long)std::time(nullptr), publishKind_};
     if (!steam_workshop::SaveRecords(steam_workshop::RecordsPath(), records))
         ALOG(L"publish: %s could not be written", steam_workshop::RecordsPath().c_str());
 }
@@ -394,7 +494,7 @@ void Host::PublishProgress(const json::Value &v) {
     if (const std::wstring item = v[L"itemId"].Str(); item != publishItem_) PublishItem(item);
     const double done = v[L"done"].Num(), total = v[L"total"].Num();
     const bool counted = v[L"stage"].Str() == L"uploadingContent" && total > 0;
-    Busy(i18n::Tr(publishTheme_.empty() ? "busy.updating_item" : "busy.uploading", {{L"name", publishName_}}), counted ? (int)(std::clamp(done / total, 0.0, 1.0) * 100) : -1, false);
+    Busy(i18n::Tr(publishId_.empty() ? "busy.updating_item" : "busy.uploading", {{L"name", publishName_}}), counted ? (int)(std::clamp(done / total, 0.0, 1.0) * 100) : -1, false);
 }
 
 void Host::PublishAnswered(const json::Value &v) {
@@ -404,9 +504,9 @@ void Host::PublishAnswered(const json::Value &v) {
         ALOG(L"publish: failed: %s %s", v[L"error"].Str().c_str(), v[L"message"].Str().c_str());
         return PublishFailed(WhyNot(v));
     }
-    ALOG(L"publish: %s is item %s", publishTheme_.empty() ? L"changed" : publishTheme_.c_str(), publishItem_.c_str());
+    ALOG(L"publish: %s is item %s", publishId_.empty() ? L"changed" : publishId_.c_str(), publishItem_.c_str());
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublished").Member(L"theme", publishTheme_).Member(L"name", publishForm_.title).Member(L"ok", true);
+    w.BeginObject().Member(L"type", L"steamPublished").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", publishId_).Member(L"name", publishForm_.title).Member(L"ok", true);
     w.Member(L"itemId", publishItem_).Member(L"updated", !v[L"created"].Bool());
     w.Member(L"needsLegalAgreement", v[L"needsLegalAgreement"].Bool()).EndObject();
     publishedLast_ = publishItem_;
@@ -417,7 +517,7 @@ void Host::PublishAnswered(const json::Value &v) {
 
 void Host::PublishFailed(const std::wstring &why) {
     json::Writer w;
-    w.BeginObject().Member(L"type", L"steamPublished").Member(L"theme", publishTheme_).Member(L"name", publishName_).Member(L"ok", false);
+    w.BeginObject().Member(L"type", L"steamPublished").Member(L"kind", workshop_item::NameOf(publishKind_)).Member(L"source", publishId_).Member(L"name", publishName_).Member(L"ok", false);
     w.Member(L"itemId", publishItem_).Member(L"why", why).EndObject();
     EndPublish();
     Send(w);

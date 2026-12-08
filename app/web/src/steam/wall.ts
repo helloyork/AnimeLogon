@@ -40,3 +40,10 @@ export function isAtLeast(years: number, born: string, today: Date): boolean | n
   if (year < 1900 || date.getMonth() !== month - 1 || date.getDate() !== day || date > today) return null;
   return new Date(year + years, month - 1, day) <= today;
 }
+
+// The age ratings of `shown` with `rating` turned on or off, in the order of `all`. One is always shown:
+// with the last turned off, the first is, Everyone.
+export function withRating(all: string[], shown: string[], rating: string, on: boolean): string[] {
+  const next = all.filter(r => (r === rating ? on : shown.includes(r)));
+  return next.length ? next : all.slice(0, 1);
+}

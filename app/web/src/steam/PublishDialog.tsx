@@ -1,4 +1,4 @@
-// Publishing a theme to the Steam Workshop, as a new item or as an update of one of the account's, or
+// Publishing a theme or component to the Steam Workshop, as a new item or as an update of one of the account's, or
 // changing what Steam says about an item that keeps its files (its details, opened from the Editor's list), the
 // way Wallpaper Engine's own dialog does it: what the Workshop shows (its preview picture, title,
 // description, genre), who sees it, and two questions its age rating follows from. The native side
@@ -6,20 +6,21 @@
 // the upload is, and an upload that fails opens the dialog again as it was, saying why.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
-import { Image24Regular, Warning16Regular } from '@fluentui/react-icons';
+import { Warning16Regular } from '@fluentui/react-icons';
 import { t, tn, type Key } from '../i18n';
 import { coverUrl, ownPreviewUrl } from '../native';
 import { closeDialog, toast, type Dialog as DialogState } from '../store';
 import { Button, cx, Progress, Segmented, Select, Switch, TextInput } from '../ui/controls';
+import { Preview as Picture } from './DiscoverPage';
 import { OwnProblem } from './OwnProblem';
-import { formOf, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type Preview, type PublishForm, type Wrong } from './publish';
+import { formOf, itemFor, newForm, ratingOf, SEXUAL, VIOLENCE, VISIBILITIES, wrongIn, type Preview, type PublishForm, type Wrong } from './publish';
 import { askCover, closePublish, GENRE_TAGS, openInSteam, pickPreview, publish, useSteam } from './state';
 import { tagLabel } from './tags';
 
 export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish' }> }) {
   const s = useSteam();
   const p = s.publish;
-  const details = !d.theme;
+  const details = !d.source;
   const own = s.own.asking || s.own.error ? null : s.own.items;
   const [form, setForm] = useState<PublishForm | null>(null);
   const [tried, setTried] = useState(false);
@@ -49,8 +50,8 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
       setForm({ ...d.form, item: item ? item.id : '', preview: (preview === 'own' && !p.picture) || (preview === 'kept' && !item?.preview) ? 'drawn' : preview });
     }
     else {
-      const item = known(p.item);
-      setForm(item ? formOf(item, p.name) : newForm(p.name));
+      const item = itemFor(own, p.kind, p.item, p.name);
+      setForm(item ? formOf(item, p.name) : newForm(p.name, p.description));
     }
   }, [form, p, own, d.form]);
 
@@ -69,7 +70,7 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
     if (p && !details && !cover) askCover(pictures);
   }, [pictures]);
 
-  const wrong = form ? wrongIn(form, details) : {};
+  const wrong = form ? wrongIn(form, details, p?.kind) : {};
   const go = () => {
     if (!form) return;
     setTried(true);
@@ -79,7 +80,7 @@ export function PublishDialog({ d }: { d: Extract<DialogState, { kind: 'publish'
       return;
     }
     closeDialog(d.id);
-    publish(d.theme, form);
+    publish(d.source, form);
   };
   return (
     <Dialog open modalType="alert" onOpenChange={(_, data) => !data.open && cancel()}>
@@ -128,8 +129,9 @@ function Form({ form: f, set, replace, wrong, error }: {
 }) {
   const s = useSteam();
   const p = s.publish!;
-  const details = !p.theme;
-  const own = s.own.items ?? [];
+  const details = !p.source;
+  // An item stays what it is: a component's is updated with a component.
+  const own = (s.own.items ?? []).filter(i => i.kind === p.kind);
   const id = useId();
   const choose = { value: '', label: t('publish.choose') };
   const options = (values: readonly string[], key: string) => values.map(v => ({ value: v, label: t(`publish.${key}.${v}` as Key) }));
@@ -139,7 +141,7 @@ function Form({ form: f, set, replace, wrong, error }: {
   // Another item, or a new one: the form starts again from that, but for what is not the item's.
   const target = (item: string) => {
     const chosen = own.find(i => i.id === item);
-    const next = chosen ? formOf(chosen, p.name) : newForm(p.name);
+    const next = chosen ? formOf(chosen, p.name) : newForm(p.name, p.description);
     replace({ ...next, preview: f.preview === 'own' ? 'own' : next.preview, pictures: f.pictures, rights: f.rights });
   };
   const previews: Preview[] = details ? ['kept', 'own'] : item?.preview ? ['kept', 'drawn', 'own'] : ['drawn', 'own'];
@@ -149,7 +151,7 @@ function Form({ form: f, set, replace, wrong, error }: {
       <div className="pub-side">
         <div className="pub-cover" aria-busy={(f.preview === 'drawn' && !cover) || undefined}>
           {f.preview === 'own' ? <img src={ownPreviewUrl(p.picture)} alt={t('publish.cover')} draggable={false} />
-            : f.preview === 'kept' ? item?.preview ? <img src={item.preview} alt={t('publish.cover')} draggable={false} referrerPolicy="no-referrer" /> : <span className="dpic-none" aria-hidden="true"><Image24Regular /></span>
+            : f.preview === 'kept' ? <Picture key={item?.preview} url={item?.preview ?? ''} alt={t('publish.cover')} />
             : cover && !cover.error ? <img src={coverUrl(f.pictures, cover.rev)} alt={t('publish.cover')} draggable={false} />
             : cover ? (
               <div className="pub-wait">
@@ -193,10 +195,12 @@ function Form({ form: f, set, replace, wrong, error }: {
           </Field>
         )}
         <div className="pub-pair">
-          <Field label={t('discover.genre')} htmlFor={id + 'genre'} wrong={wrong.genre}>
-            <Select id={id + 'genre'} label={t('discover.genre')} value={f.genre} onChange={genre => set({ genre })}
-              options={[choose, ...GENRE_TAGS.map(g => ({ value: g, label: tagLabel(g) }))]} />
-          </Field>
+          {p.kind === 'theme' && (
+            <Field label={t('discover.genre')} htmlFor={id + 'genre'} wrong={wrong.genre}>
+              <Select id={id + 'genre'} label={t('discover.genre')} value={f.genre} onChange={genre => set({ genre })}
+                options={[choose, ...GENRE_TAGS.map(g => ({ value: g, label: tagLabel(g) }))]} />
+            </Field>
+          )}
           <Field label={t('publish.visibility')} htmlFor={id + 'visibility'}>
             <Select id={id + 'visibility'} label={t('publish.visibility')} value={f.visibility} onChange={visibility => set({ visibility })}
               options={options(VISIBILITIES, 'visibility')} />

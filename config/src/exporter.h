@@ -31,6 +31,7 @@
 #include "animelogon/package.h"
 #include "animelogon/resolve.h"
 #include "animelogon/settings.h"
+#include "animelogon/skin.h"
 
 namespace exporter {
 
@@ -40,6 +41,11 @@ namespace exporter {
 bool Build(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
            const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error,
            bool fonts = false, bool pictures = false);
+
+// What goes into the archive (.alcomp) of `component`, an installed format 2 component as LoadComponent
+// gives it: component.alc with its assets and modules, and what it says of itself, as packing it writes
+// it. The bitmaps decoded from the assets are made again when it is imported. `why` is for the log.
+bool ComponentParts(const animelogon::skin::Skin &component, std::vector<animelogon::package::Item> *items, std::wstring *why);
 
 // A new, empty directory for Build, %TEMP%\AnimeLogon-export-<12 hex digits>; empty if it cannot
 // be made.
