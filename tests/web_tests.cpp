@@ -79,6 +79,16 @@ bool ReadsAsPack(const std::wstring &path) {
 
 }  // namespace
 
+TEST(WebRuntimeIsBesideTheProgramOrOnTheLibrarysDrive) {
+    const std::wstring installed = L"C:\\Program Files\\AnimeLogon";
+    // The library in ProgramData: the runtime is with the programs.
+    CHECK(web::ProgramFor(installed + L"\\", installed, L"") == installed + L"\\web\\web.exe");
+    // On a drive of its own: the runtime is there, for the installed programs only.
+    CHECK(web::ProgramFor(L"c:\\program files\\animelogon\\", installed, L"D:\\AnimeLogon") == L"D:\\AnimeLogon\\web\\web.exe");
+    CHECK(web::ProgramFor(L"E:\\build\\", installed, L"D:\\AnimeLogon") == L"E:\\build\\web\\web.exe");
+    CHECK(web::ProgramFor(L"E:\\build\\", L"", L"") == L"E:\\build\\web\\web.exe");
+}
+
 TEST(WebPakPathsAreOnlyWhatWindowsKeepsAsFiles) {
     CHECK(webpak::IsPath("index.html"));
     CHECK(webpak::IsPath("js/lib/spine-webgl.js"));
@@ -452,6 +462,43 @@ addEventListener('load', function () {
     size_t left = 0;
     for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
     CHECK(left == 0);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// Runs started one right after another, as for a wallpaper on each display: each has a directory of its
+// own, which goes with it and leaves the others theirs. Made aside and never let run, web.exe is quick.
+TEST(WebRunsStartedTogetherHaveDirectoriesOfTheirOwn) {
+    ComPtr<ID3D11Device> device;
+    if (!SandboxReady(&device)) return;
+    const std::wstring dir = TempDir(L"webdirs");
+    Put(dir + L"\\page\\index.html", "<!doctype html><html><body></body></html>");
+    std::wstring why;
+    CHECK(webpak::Pack(dir + L"\\page", dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir + L"\\runs";
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.aside = true;
+    auto runs = [&] {
+        size_t n = 0;
+        std::error_code ignored;
+        for (const auto &e : std::filesystem::directory_iterator(options.scratch, ignored)) n += e.is_directory();
+        return n;
+    };
+    web::Host hosts[6];
+    for (web::Host &h : hosts) {
+        why.clear();
+        CHECK(h.Start(device.Get(), options, &why));
+        if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    }
+    CHECK(runs() == std::size(hosts));
+    for (size_t i = 0; i < std::size(hosts); ++i) {
+        hosts[i].Stop();
+        CHECK(runs() == std::size(hosts) - 1 - i);
+    }
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }

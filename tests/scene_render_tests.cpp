@@ -864,3 +864,163 @@ TEST(ScenePiecesCoverAndShineAsTheirLayersDo) {
     CHECK(Furthest(whole, Laid(s.Pieces(0, {L"light", L"solid"}, 4))) <= 2);
     CHECK(Furthest(whole, Laid(s.Pieces(0, {}, 4))) == 0);
 }
+
+// What pushes the picture keeps it at the sides of the stage, where there is nothing beyond it to push into view.
+TEST(SceneEffectsLeaveNoGapWhereThePictureEnds) {
+    ComPtr<ID3D11Device> device = Warp();
+    const int w = 160, h = 90;
+    // Brighter from left to right and from top to bottom, so that pixels drawn out into streaks are alike.
+    const auto ramp = Painted(device.Get(), w, h, [](uint32_t x, uint32_t y) { return 0xFF000000u | (255u << 16) | ((60 + y * 2) << 8) | (60 + x); });
+    const auto draw = [&](const std::string &place, const std::string &effect, double time) {
+        Stage s;
+        s.device = device;
+        const std::string xml = Scene("<assets><image id=\"p\" file=\"p.tex\" exact=\"true\"/></assets><fill color=\"#000000\"/><layer source=\"p\" " + place + ">" + effect + "</layer>", w, h);
+        CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"p.tex", ramp}}, w, h));
+        return s.Draw(time);
+    };
+    const std::string whole = "x=\"0\" y=\"0\" width=\"160\" height=\"90\"";
+    for (const char *effect : {"<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"bottom\" waves=\"0\"/>", "<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"left\" waves=\"0\"/>",
+                               "<effect type=\"wave\" amplitude=\"0.08\" length=\"0.9\" period=\"4\"/>", "<effect type=\"flow\" amount=\"0.1\"/>", "<effect type=\"rings\" amplitude=\"0.06\"/>",
+                               "<effect type=\"jitter\" amount=\"0.08\"/>", "<effect type=\"haze\" amount=\"0.05\"/>", "<effect type=\"water\" horizon=\"-0.2 -0.2\" strength=\"1\" glints=\"0\"/>"})
+        for (const std::string &place : {std::string("full=\"true\""), whole}) {
+            bool moved = false;
+            for (const double time : {1.0, 3.0}) {
+                const Picture p = draw(place, effect, time);
+                if (p.width != w) { CHECK(false); continue; }
+                int gaps = 0, streaks = 0;
+                for (int y = 0; y < h; ++y) {
+                    gaps += (p.At(0, y)[2] < 245) + (p.At(w - 1, y)[2] < 245);
+                    streaks += (p.At(6, y)[0] - p.At(1, y)[0] < 2) + (p.At(w - 2, y)[0] - p.At(w - 7, y)[0] < 2);
+                }
+                for (int x = 0; x < w; ++x) {
+                    gaps += (p.At(x, 0)[2] < 245) + (p.At(x, h - 1)[2] < 245);
+                    streaks += (p.At(x, 6)[1] - p.At(x, 1)[1] < 4) + (p.At(x, h - 2)[1] - p.At(x, h - 7)[1] < 4);
+                }
+                // The effect of `water` on the tones is not a push.
+                if (std::string(effect).find("water") != std::string::npos) streaks = 0;
+                if (gaps || streaks) std::printf("    %s %s at %.0f: %d gaps, %d streaks\n", effect, place.c_str(), time, gaps, streaks);
+                CHECK(gaps == 0 && streaks == 0);
+                for (int y = 20; y < 70; ++y) moved = moved || std::abs(p.At(80, y)[0] - 140) > 2 || std::abs(p.At(80, y)[1] - (60 + y * 2)) > 2;
+            }
+            CHECK(moved);
+        }
+    // One that is not at an edge of the stage moves whole, its sides too; one that goes on past it moves in by that.
+    const std::string wind = "<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"bottom\" waves=\"0\"/>";
+    const Picture apart = draw("x=\"20\" y=\"10\" width=\"120\" height=\"70\"", wind, 1);
+    CHECK(apart.width == w && Near(apart.At(22, 12), 0, 0, 0) && apart.At(144, 12)[2] > 245);
+    const Picture past = draw("x=\"-20\" y=\"0\" width=\"200\" height=\"90\"", wind, 1), still = draw("x=\"-20\" y=\"0\" width=\"200\" height=\"90\"", "", 1);
+    CHECK(past.width == w && past.At(0, 1)[2] > 245 && still.At(0, 1)[0] - past.At(0, 1)[0] >= 6);
+}
+
+// A picture none of which reaches an end is moved as if there were none.
+TEST(SceneEffectsMoveWhatReachesNoEdgeAsBefore) {
+    ComPtr<ID3D11Device> device = Warp();
+    const auto figure = Figure(device.Get());
+    for (const char *effect : {"<effect type=\"bend\" strength=\"0.5\" root=\"bottom\"/>", "<effect type=\"wave\"/>", "<effect type=\"flow\"/>", "<effect type=\"haze\"/>"}) {
+        const auto draw = [&](int round) {
+            Stage s;
+            s.device = device;
+            const std::string xml = Scene("<assets><image id=\"p\" file=\"p.tex\" exact=\"true\"/></assets><fill color=\"#000000\"/><layer source=\"p\" x=\"" + std::to_string(round) + "\" y=\"" + std::to_string(round) +
+                                              "\" width=\"160\" height=\"90\">" + effect + "</layer>", 160 + 2 * round, 90 + 2 * round);
+            CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"p.tex", figure}}, 160 + 2 * round, 90 + 2 * round));
+            return s.Draw(.7);
+        };
+        const Picture at = draw(0), apart = draw(30);
+        if (at.width != 160 || apart.width != 220) { CHECK(false); continue; }
+        int most = 0;
+        for (int y = 0; y < 90; ++y)
+            for (int x = 0; x < 160; ++x)
+                for (int c = 0; c < 3; ++c) most = std::max(most, std::abs(at.At(x, y)[c] - apart.At(x + 30, y + 30)[c]));
+        if (most) std::printf("    %s: %d\n", effect, most);
+        CHECK(most == 0);
+    }
+}
+
+namespace {
+constexpr int kLakeWidth = 480, kLakeHeight = 270;
+// Upright stripes, dark to the left and bright to the right, with a round hole in them.
+std::vector<uint8_t> Lake(ID3D11Device *device) {
+    return Painted(device, kLakeWidth, kLakeHeight, [](uint32_t x, uint32_t y) {
+        if (std::hypot((double)x - 240, (double)y - 190) < 30) return 0u;
+        const uint32_t v = (x / 12 % 2 ? 90u : 50u) + (x > 240 ? 120u : 0u);
+        return 0xFF000000u | (v << 16) | (v << 8) | v;
+    });
+}
+std::string LakeScene(const std::string &effect, const std::string &over = "") {
+    return Scene("<assets><image id=\"lake\" file=\"lake.tex\" exact=\"true\"/><image id=\"her\" file=\"her.tex\" exact=\"true\"/><mask id=\"half\" file=\"half.tex\"/></assets>"
+                 "<fill color=\"#203040\"/><layer id=\"lake\" source=\"lake\" full=\"true\">" + effect + "</layer>" + over, kLakeWidth, kLakeHeight);
+}
+}  // namespace
+
+TEST(SceneWaterRipplesBelowItsHorizonInsideItsLayer) {
+    ComPtr<ID3D11Device> device = Warp();
+    const scene::Files pictures{{L"lake.tex", Lake(device.Get())}, {L"her.tex", Figure(device.Get())}, {L"half.tex", HalfMask(device.Get())}};
+    const auto draw = [&](const std::string &attributes, double time = 5) {
+        Stage s;
+        s.device = device;
+        scene::Files package{{L"scene.xml", Bytes(LakeScene(attributes.empty() ? "" : "<effect type=\"water\" " + attributes + "/>"))}};
+        package.insert(package.end(), pictures.begin(), pictures.end());
+        CHECK(s.Open(package, kLakeWidth, kLakeHeight));
+        return s.Draw(time);
+    };
+    // How many pixels of a part differ by more than `by`.
+    const auto differ = [](const Picture &a, const Picture &b, int x0, int y0, int x1, int y1, int by) {
+        int n = 0;
+        if (a.bgra.empty() || a.bgra.size() != b.bgra.size()) return -1;
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) n += std::abs(a.At(x, y)[0] - b.At(x, y)[0]) > by;
+        return n;
+    };
+    const Picture still = draw(""), water = draw("horizon=\"0.4 0.4\" strength=\"0.8\" glints=\"1\""), later = draw("horizon=\"0.4 0.4\" strength=\"0.8\" glints=\"1\"", 6);
+    if (still.width != kLakeWidth || water.width != kLakeWidth) { CHECK(false); return; }
+    const int line = kLakeHeight * 4 / 10;
+    CHECK(differ(still, water, 0, 0, kLakeWidth, line, 0) == 0);
+    CHECK(differ(still, water, 0, line + 30, kLakeWidth, kLakeHeight, 10) > 5000 && differ(water, later, 0, line + 30, kLakeWidth, kLakeHeight, 10) > 3000);
+    // It starts softly: next to the horizon it has hardly begun.
+    CHECK(differ(still, water, 0, line, kLakeWidth, line + 8, 12) == 0);
+    // What shows through the hole is as it was.
+    CHECK(differ(still, water, 215, 165, 265, 215, 0) >= 0 && Near(water.At(240, 190), 0x40, 0x30, 0x20, 0) && Near(water.At(225, 180), 0x40, 0x30, 0x20, 0));
+    // Glints are light, and come where the picture is bright.
+    const Picture dull = draw("horizon=\"0.4 0.4\" strength=\"0.8\" glints=\"0\"");
+    int darker = 0, left = 0, right = 0;
+    for (int y = line; y < kLakeHeight; ++y)
+        for (int x = 0; x < kLakeWidth; ++x) {
+            const int by = water.At(x, y)[0] - dull.At(x, y)[0];
+            darker += by < -1;
+            (x < 200 ? left : right) += by > 12;
+        }
+    std::printf("    glints: %d to the left, %d to the right\n", left, right);
+    CHECK(darker == 0 && right > 200 && left * 10 < right);
+    // A mask, a horizon that is tilted, one below the layer and one above it.
+    const Picture half = draw("horizon=\"0.4 0.4\" strength=\"0.8\" mask=\"half\"");
+    CHECK(differ(still, half, 260, 0, kLakeWidth, kLakeHeight, 0) == 0 && differ(still, half, 0, line + 30, 220, kLakeHeight, 10) > 1500);
+    const Picture tilted = draw("horizon=\"0.2 0.9\" strength=\"0.8\"");
+    CHECK(differ(still, tilted, 360, 0, kLakeWidth, kLakeHeight * 7 / 10, 0) == 0 && differ(still, tilted, 0, kLakeHeight / 2, 120, kLakeHeight, 10) > 1000);
+    CHECK(differ(still, draw("horizon=\"1.5 1.5\""), 0, 0, kLakeWidth, kLakeHeight, 0) == 0);
+    CHECK(differ(still, draw("horizon=\"-1 -1\" strength=\"0.8\""), 0, 0, kLakeWidth, 60, 10) > 500);
+    // After days it ripples as finely as at first.
+    const Picture days = draw("horizon=\"0.4 0.4\" strength=\"0.8\"", 700000), next = draw("horizon=\"0.4 0.4\" strength=\"0.8\"", 700000 + 1 / 30.0);
+    const int steps = differ(days, next, 0, line, kLakeWidth, kLakeHeight, 2);
+    CHECK(steps > 500 && differ(days, next, 0, line, kLakeWidth, kLakeHeight, 60) < steps / 20);
+}
+
+// A component between the water and who stands in front of it.
+TEST(SceneWaterInPiecesIsTheSceneAgain) {
+    Stage s;
+    const std::string her = "<layer id=\"her\" source=\"her\" full=\"true\"/>";
+    scene::Files package{{L"scene.xml", Bytes(LakeScene("<effect type=\"water\" horizon=\"0.2 0.3\" strength=\"0.9\" glints=\"1\"/>", her))},
+                         {L"lake.tex", Lake(s.device.Get())}, {L"her.tex", Figure(s.device.Get())}, {L"half.tex", HalfMask(s.device.Get())}};
+    if (!s.Open(package, kLakeWidth, kLakeHeight)) { CHECK(false); return; }
+    const Picture whole = s.Draw(5);
+    for (const std::vector<std::wstring> &cuts : {std::vector<std::wstring>{L"lake", L"her"}, {L"lake"}, {L"her"}}) {
+        const std::vector<Picture> parts = s.Pieces(5, cuts, 2);
+        const int off = Furthest(whole, Laid(parts));
+        std::printf("    %d", off);
+        CHECK(off <= 1);
+        // The water covers what is under it as its layer does, glints and all, and nothing shines out of the hole.
+        if (cuts[0] != L"lake" || parts.size() < 2) continue;
+        const auto cover = [&](int x, int y) { return (int)parts[1].bgra[((size_t)y * kLakeWidth + x) * 4 + 3]; };
+        CHECK(cover(400, 240) == 255 && cover(20, 10) == 255);
+        if (cuts.size() == 2) CHECK(cover(240, 190) == 0 && Near(parts[1].At(240, 190), 0, 0, 0, 0));
+    }
+    std::printf("\n");
+}

@@ -192,12 +192,30 @@ How effects are drawn, which matters when you design with them:
   what its effects move or spread outward; then the effects run in the node's own frame (a turned
   node's bend still hangs from its own top) and the result is composited. A group with effects is
   drawn whole into that picture: children outside its box and margin are cut.
-- **A `full` node repeats its edges** outward instead of reading transparency there, so blurring or
-  waving a backdrop never shows what is below at the screen's edges.
+- **A `full` node repeats its edges** outward instead of reading transparency there, so blurring a
+  backdrop never shows what is below at the screen's edges.
+- **At the picture's end nothing is pushed away from it.** Where a node's picture reaches the side of a
+  `full` node, or a side of its box that lies along the edge of the stage, `bend`, `wave`, `rings`,
+  `flow`, `water`, `jitter`, `haze`, `split` and a rig's bones ease out towards that side, so that a
+  figure cut off there shows no gap and no streaks. Along the side it moves as everywhere. A box that
+  goes on past the edge of the stage may move in by as much. Anywhere else a node moves whole.
 - **Masks on moving effects** scale the movement, so edges blend instead of tearing. What moves
   outside the mask is cut off: paint the mask over what moves and over where it moves to.
 - **Blur, glow and rays** work at a lower resolution at the user's lower qualities (half at high and
   automatic, a quarter at medium and low) and look about the same.
+
+**Water** is `water` with the horizon where the picture has it, even if something stands in front of
+it, and a mask that leaves out the shore and whoever is in the water:
+
+```xml
+<layer source="lake" full="true">
+  <effect id="lake" type="water" horizon="0.42 0.42" strength="0.5" glints="0.5" mask="surface"/>
+  <drive property="lake.glints" by="audio.level" from="0.3" to="0.8"/>
+</layer>
+```
+
+It stays inside the node's own outline. Only `strength` and `glints` can be moved by motions: the
+others lay out the ripples, and would make them jump.
 
 **Bringing a character to life** often needs no bones: `bend` with a mask over the hair or a hem,
 `breathe` with a mask over the chest, and a frame sequence with `gap` for blinking. Long hair in

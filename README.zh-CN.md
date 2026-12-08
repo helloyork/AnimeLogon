@@ -58,8 +58,8 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 - **关闭 Windows 锁屏。** 这是显示视频的必要条件。安装期间，Windows 聚焦和锁屏小组件不可用。
 - **登录界面背景由 AnimeLogon 设置。** 已登录账户的锁屏图片会被设为当前主题的画面，该账户的 Windows 聚焦随之关闭；在 Windows 设置中更改的锁屏图片会被替换。关闭「启用 AnimeLogon」或卸载时，所有账户的锁屏图片和 Windows 聚焦都会恢复原状：已登录的账户立即恢复，其他账户在下次登录时恢复。
 - **删除隐藏登录界面背景的策略。** 如果开启了 Windows 策略 `DisableLogonBackgroundImage`（登录界面显示纯色而不显示背景），AnimeLogon 会记录它的值并将其删除。关闭「启用 AnimeLogon」或卸载时恢复。
-- **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。装在其他磁盘时，导入中的网页壁纸和主题包也在该磁盘上准备，位于 `<盘符>:\AnimeLogon\Import\` 中各账户自己的文件夹里。
-- **网页壁纸在锁屏和登录界面上运行网页。** 网页壁纸的网页可能来自互联网（Wallpaper Engine 的网页壁纸就是这样），它在 `web.exe` 中运行，处在锁屏为它启动的沙盒里：一个不能联网、除自己的文件外不能读写文件的应用容器，有自己的桌面，最多使用 3 GB 内存和一半的处理器。安装程序把绘制网页的 `web.exe` 和 Chromium Embedded Framework 运行库（约 355 MB）放在安装文件夹的 `web\` 中，并允许应用容器读取；卸载时删除。
+- **导入的视频、图片和主题保存在安装时选择的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。程序始终位于 `C:\Program Files\AnimeLogon`，这样 Windows 启动后锁屏能立即就绪。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装并选择该磁盘。卸载时保留的主题会留在原来的磁盘上。选择其他磁盘时，导入中的网页壁纸和主题包也在该磁盘上准备，位于 `<盘符>:\AnimeLogon\Import\` 中各账户自己的文件夹里。
+- **网页壁纸在锁屏和登录界面上运行网页。** 网页壁纸的网页可能来自互联网（Wallpaper Engine 的网页壁纸就是这样），它在 `web.exe` 中运行，处在锁屏为它启动的沙盒里：一个不能联网、除自己的文件外不能读写文件的应用容器，有自己的桌面，最多使用 3 GB 内存和一半的处理器。安装程序把绘制网页的 `web.exe` 和 Chromium Embedded Framework 运行库（约 355 MB）放在安装文件夹的 `web\` 中（安装时选择了其他磁盘的，放在 `<盘符>:\AnimeLogon\web\` 中），并允许应用容器读取；卸载时删除。
 - **重启后先显示登录界面。** 「设置 › 常规 › 重启后显示登录界面」默认开启：因 Windows 更新等原因重启后，Windows 不再自动登录并锁定。这项设置写入 Windows 策略 `DisableAutomaticRestartSignOn`，关闭该设置时恢复原来的值。
 - **可能会安装 Microsoft Edge WebView2 运行时。** 如果 Windows 中没有该运行时，安装程序会从 `go.microsoft.com` 下载 Microsoft 的安装程序，确认它由 Microsoft 签名后运行。其他应用也会使用该运行时，因此卸载 AnimeLogon 时不会删除它。
 - **登录时运行系统托盘图标。** 安装程序添加一个对所有账户生效的启动项，卸载时删除。也可以在任务管理器的「启动应用」中禁用。
@@ -124,8 +124,8 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 |---|---|
 | `--quiet` | 不显示向导，结果输出到命令行。脚本中请用 `start /wait` 等待它结束。 |
 | `--lang <语言>` | 界面语言：`zh-Hans`、`zh-Hant`、`en` 或 `ja`。 |
-| `--dir <路径>` | 安装到指定路径：`C:\Program Files` 中的文件夹，或其他本地磁盘上的 `<盘符>:\AnimeLogon`。未指定时，新安装位于 `C:\Program Files\AnimeLogon`，更新安装在已安装的位置。 |
-| `--drive <盘符>` | 安装到指定磁盘：Windows 所在磁盘装到 `C:\Program Files\AnimeLogon`，其他磁盘装到 `<盘符>:\AnimeLogon`。可移动磁盘、网络驱动器、FAT32 和 exFAT 磁盘，以及开机时 BitLocker 不会自动解锁的磁盘不能使用。更新安装不会换磁盘。 |
+| `--dir <路径>` | `C:\Program Files` 中用来安装程序的文件夹，或其他本地磁盘上用来存放主题的 `<盘符>:\AnimeLogon`（此时程序安装到 `C:\Program Files\AnimeLogon`）。未指定时，新安装位于 `C:\Program Files\AnimeLogon`，更新安装不改变两者的位置。 |
+| `--drive <盘符>` | 存放主题、壁纸、组件和网页壁纸运行库的磁盘：不是 Windows 所在磁盘时，位于 `<盘符>:\AnimeLogon`。程序都安装到 `C:\Program Files\AnimeLogon`。可移动磁盘、网络驱动器、FAT32 和 exFAT 磁盘，以及开机时 BitLocker 不会自动解锁的磁盘不能使用。更新安装时，主题留在原来的磁盘上。 |
 | `--setup-in-app` | 与 `--quiet` 一起使用：只安装，不启用。首次打开 AnimeLogon 时由向导启用。 |
 
 退出代码：`0` 安装成功，`1` 失败，`1223` 已取消。
@@ -177,14 +177,15 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\AnimeLogon\`，装在其他磁盘时为 `<盘符>:\AnimeLogon\` | 程序、`uninstall.exe` 和第三方许可证（`licenses\`）。装在其他磁盘时，这个文件夹由安装程序建在磁盘根目录下，只有管理员可以修改，主题也放在里面（`Library\`）。 |
-| 安装文件夹中的 `web\` | 绘制网页壁纸的 `web.exe` 及其旁边的 Chromium Embedded Framework 运行库，约 355 MB。`web.exe` 在应用容器中运行，所以所有应用容器都可以读取这个文件夹。 |
-| `<盘符>:\AnimeLogon\Import\`（装在其他磁盘时） | 导入网页壁纸和主题包时准备内容的地方，每个账户一个自己的文件夹，其他账户不能打开或列出。每次安装都会清空。装在 Windows 所在磁盘时，这个位置是 `%LOCALAPPDATA%\AnimeLogon\import\`。 |
-| `%ProgramData%\AnimeLogon\web-runs\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\web-runs\`） | 网页壁纸的 `web.exe` 在锁屏上运行时写入的内容，每次运行一个文件夹，运行结束时删除。 |
+| `C:\Program Files\AnimeLogon\` | 程序、`uninstall.exe` 和第三方许可证（`licenses\`）。1.2.1 及更早的版本在选择其他磁盘时把程序放在 `<盘符>:\AnimeLogon\`，更新时会移过来。 |
+| `<盘符>:\AnimeLogon\`（选择其他磁盘时） | 主题（`Library\`）、网页壁纸运行库（`web\`）和准备中的导入内容（`Import\`）。这个文件夹由安装程序建在磁盘根目录下，只有管理员可以修改。 |
+| `C:\Program Files\AnimeLogon\web\`（选择其他磁盘时为 `<盘符>:\AnimeLogon\web\`） | 绘制网页壁纸的 `web.exe` 及其旁边的 Chromium Embedded Framework 运行库，约 355 MB。`web.exe` 在应用容器中运行，所以所有应用容器都可以读取这个文件夹。 |
+| `<盘符>:\AnimeLogon\Import\`（选择其他磁盘时） | 导入网页壁纸和主题包时准备内容的地方，每个账户一个自己的文件夹，其他账户不能打开或列出。每次安装都会清空。选择 Windows 所在磁盘时，这个位置是 `%LOCALAPPDATA%\AnimeLogon\import\`。 |
+| `%ProgramData%\AnimeLogon\web-runs\`（选择其他磁盘时为 `<盘符>:\AnimeLogon\Library\web-runs\`） | 网页壁纸的 `web.exe` 在锁屏上运行时写入的内容，每次运行一个文件夹，运行结束时删除。 |
 | `%ProgramData%\AnimeLogon\settings.ini` | 全机设置：当前主题、多显示器、时钟、声音，以及对各主题的修改。每行一个 `键 = 值`，只含 id、枚举和带类型的值，不含路径或自由文本。键的说明见 [settings.h](common/include/animelogon/settings.h)。 |
-| `%ProgramData%\AnimeLogon\themes\`、`components\`、`wallpapers\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\…`） | 已导入的主题、组件和壁纸，以及安装程序写入的默认主题壁纸。只有管理员可以写入，内容由 AnimeLogon 规范化后写入。 |
-| `%ProgramData%\AnimeLogon\files\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\files\`） | 在设置程序中为背景音乐、问候语、文字和网页壁纸的文件设置选择的声音、字体、图片和视频文件，每个文件按其内容的 SHA-256 只保存一份（`<sha256>.wav`；字体按原文件为 `.ttf`、`.otf` 或 `.ttc`；图片和视频按原文件为 `.png`、`.jpg`、`.gif`、`.webp`、`.bmp`、`.mp4` 或 `.webm`），旁边的 `<sha256>.ini` 描述它。字体设置和网页壁纸的文件设置用这个 SHA-256 指定文件；其中的图片和视频只有网页壁纸的网页会打开。不再有主题使用的声音、图片和视频文件会被删除；字体文件会一直保留供所有主题使用，直到在「设置 › 字体」中删除，用过它的主题改用默认字体。只有管理员可以写入。 |
-| `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景或网页壁纸设置的主题各有一张按这些设置渲染的静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景或网页开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
+| `%ProgramData%\AnimeLogon\themes\`、`components\`、`wallpapers\`（选择其他磁盘时为 `<盘符>:\AnimeLogon\Library\…`） | 已导入的主题、组件和壁纸，以及安装程序写入的默认主题壁纸。只有管理员可以写入，内容由 AnimeLogon 规范化后写入。 |
+| `%ProgramData%\AnimeLogon\files\`（选择其他磁盘时为 `<盘符>:\AnimeLogon\Library\files\`） | 在设置程序中为背景音乐、问候语、文字和网页壁纸的文件设置选择的声音、字体、图片和视频文件，每个文件按其内容的 SHA-256 只保存一份（`<sha256>.wav`；字体按原文件为 `.ttf`、`.otf` 或 `.ttc`；图片和视频按原文件为 `.png`、`.jpg`、`.gif`、`.webp`、`.bmp`、`.mp4` 或 `.webm`），旁边的 `<sha256>.ini` 描述它。字体设置和网页壁纸的文件设置用这个 SHA-256 指定文件；其中的图片和视频只有网页壁纸的网页会打开。不再有主题使用的声音、图片和视频文件会被删除；字体文件会一直保留供所有主题使用，直到在「设置 › 字体」中删除，用过它的主题改用默认字体。只有管理员可以写入。 |
+| `%ProgramData%\AnimeLogon\stills\`（选择其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景或网页壁纸设置的主题各有一张按这些设置渲染的静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景或网页开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
 | `%ProgramData%\AnimeLogon\plugins\`、`%ProgramData%\AnimeLogon\plugin-runs.ini` | 各已安装插件的程序在两次锁屏之间保存的内容，每个对应主题一个文件夹（`plugins\<插件 id>\<主题 id>\`），以及各插件的程序上次在锁屏界面上如何结束。只由锁屏程序写入。 |
 | `%ProgramData%\AnimeLogon\scene-health.ini` | 各场景和网页壁纸在锁屏上的情况，`<壁纸 id>=<连续失败的锁屏次数>,<自上次有人在桌面以来失败过为 1，否则为 0>,<最后一次失败的时间>,<原因>`。失败过的壁纸在有人回到桌面之前只显示静止画面；连续 3 次后，直到别的壁纸显示过一次、或在主题页选择「重试」之前都只显示静止画面。由锁屏写入；「重试」删去该壁纸的一行。 |
 | `%ProgramData%\AnimeLogon\gpu-preference` | 最后一个登录的人在 Windows 显示卡设置里给 AnimeLogon 选的显卡（`none`、`power_saving` 或 `high_performance`）。设置程序「性能」里的「显卡」（`render_gpu`）为「自动（跟随 Windows）」时，开机登录界面用这块显卡，锁屏用被锁账户自己选的那块；没有选（`none`）时用主显示器连接的显卡。由锁屏写入。 |

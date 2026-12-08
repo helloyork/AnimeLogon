@@ -6,6 +6,10 @@
 //   the installed plugin again and starts its engine on this desktop, beneath our windows. Its
 //   frames take over from the still with a crossfade once they come; until then the still stays, up
 //   to kFirstFrameMs -- a cold machine's first run has been seen to take 44 s.
+// - The engine's process is made aside (making.h): while Windows starts, that alone has taken ten
+//   seconds for a library on another drive. The screen draws and answers meanwhile, and no time limit
+//   counts until the engine runs. A screen that is woken or ends first lets go of it: it never runs,
+//   and that is no failure.
 // - A failure leaves the still for the rest of the lock: the engine exits or says it failed, or no
 //   new frame for kStallMs while its desktop is on the glass. It is not while the display is dark, nor
 //   while another desktop is in front: where Windows' own lock screen is not turned off, it comes up on
@@ -141,6 +145,9 @@ private:
         bool primary = false;
         int width = 0, height = 0;
     };
+    // The engine's process once it has been made: lets it run, or fails the lock when it could not be
+    // made. False while there is none to look at.
+    bool Arrived(ULONGLONG now);
     // `how` is a plugin::Run's; empty records nothing, for an end that is not the plugin's doing.
     void Fail(const wchar_t *how, const std::wstring &why, bool counted);
     void Record(const wchar_t *how, const std::wstring &what);
@@ -163,6 +170,7 @@ private:
     std::optional<Chosen> chosen_;
     animelogon::plugin::Engine engine_;
     bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
+    bool starting_ = false;  // the engine's process is being made
     bool away_ = false;  // another desktop was in front at the latest tick
     bool leftAway_ = false;  // the engine left by itself with another desktop in front: End judges it
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;

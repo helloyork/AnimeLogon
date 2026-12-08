@@ -12,13 +12,14 @@ import { AddMotion } from './AddMenu';
 import { takeArea } from './areatool';
 import { ChoiceField, Prop } from './fields';
 import { LayerItems } from './ItemMenu';
-import { AMOUNTS, AREAS, maskSize, strengthAt, strengthsOf, type Strengths } from './ready';
+import { AREAS, maskSize } from './ready';
 import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
 import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
 import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
+import { AMOUNTS, strengthAt, strengthsOf, type Strengths } from './strengths';
 
 export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (

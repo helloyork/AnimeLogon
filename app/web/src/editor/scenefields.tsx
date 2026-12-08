@@ -120,7 +120,7 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} write={write} /></>;
   if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;
   if (a.type === 'bool') return <ToggleField id={id} label={label} detail={detail} value={value === 'true'} {...reset} write={v => write(v)} />;
-  if (a.type === 'pair') return <>{mark}<PairField id={id} label={label} detail={detail} value={value} {...reset} write={v => write(v)} /></>;
+  if (a.type === 'pair') return <>{mark}<PairField parts={a.name === 'horizon' ? ENDS : POINT} min={(a.min ?? 0) * 100} max={(a.max ?? 1) * 100} id={id} label={label} detail={detail} value={value} {...reset} write={v => write(v)} /></>;
   if (a.type === 'colors') {
     return (
       <>
@@ -132,15 +132,17 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   return null;
 }
 
-// A point of the layer, in percent across and down it. The stage has a mark to drag it by.
-function PairField({ id, label, detail, value, modified, onReset, write }: { id: string; label: string; detail?: string; value: string; modified: boolean; onReset: () => void; write: (v: string) => void }) {
+// A point of the layer, in percent across and down it; or how far down a line across it is at either side. The stage
+// has marks to drag it by.
+const POINT: [Key, Key] = ['scene.across', 'scene.down'], ENDS: [Key, Key] = ['word.left', 'word.right'];
+function PairField({ id, label, detail, value, modified, onReset, write, parts, min, max }: { parts: [Key, Key]; min: number; max: number; id: string; label: string; detail?: string; value: string; modified: boolean; onReset: () => void; write: (v: string) => void }) {
   const [x, y] = value.split(' ').map(Number);
   const part = (n: number, name: Key, of: (v: number) => string) => (
-    <NumberInput label={`${label} ${tr(name)}`} value={+(n * 100).toFixed(1)} min={0} max={100} step={0.5} digits={1} unit="%" onCommit={v => write(of(+(v / 100).toFixed(4)))} />
+    <NumberInput label={`${label} ${tr(name)}`} value={+(n * 100).toFixed(1)} min={min} max={max} step={0.5} digits={1} unit="%" onCommit={v => write(of(+(v / 100).toFixed(4)))} />
   );
   return (
     <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
-      <div className="pair">{part(x, 'scene.across', v => `${v} ${y}`)}{part(y, 'scene.down', v => `${x} ${v}`)}</div>
+      <div className="pair">{part(x, parts[0], v => `${v} ${y}`)}{part(y, parts[1], v => `${x} ${v}`)}</div>
     </Prop>
   );
 }

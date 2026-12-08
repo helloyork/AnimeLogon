@@ -2,6 +2,7 @@
 
 #include <cwctype>
 
+#include "animelogon/library.h"
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
 #include "animelogon/settings.h"
@@ -100,17 +101,16 @@ Preference WindowsPreference(HKEY hive) {
     // The programs a person would pick there: the lock screen's, and the settings app, which is the
     // one the Start menu shows. Registry value names ignore case, as Windows' paths do. An entry that
     // keeps only other settings (HDR, say) says nothing about the card.
-    std::vector<std::wstring> dirs;
-    for (std::wstring dir : {machine::InstallDir(), paths::ModuleDir()}) {
-        while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
-        if (!dir.empty()) dirs.push_back(dir);
-    }
+    const std::vector<std::wstring> now{machine::InstallDir(), paths::ModuleDir()}, before{library::Folder()};
     Preference found = Preference::None;
     bool done = false;
-    for (const wchar_t *program : {L"overlay.exe", L"animelogon.exe"}) {
-        for (const std::wstring &dir : dirs) {
-            std::wstring data;
-            if (!done && ReadEntry(key, dir + L"\\" + program, &data)) done = FindPreference(data, &found);
+    for (const std::vector<std::wstring> &dirs : {now, before}) {
+        for (const wchar_t *program : {L"overlay.exe", L"animelogon.exe"}) {
+            for (std::wstring dir : dirs) {
+                while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+                std::wstring data;
+                if (!done && !dir.empty() && ReadEntry(key, dir + L"\\" + program, &data)) done = FindPreference(data, &found);
+            }
         }
     }
     RegCloseKey(key);

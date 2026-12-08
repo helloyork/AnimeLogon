@@ -131,7 +131,7 @@ Grows a little about a point and back: breathing. Use a mask over the chest.
 
 ### `wave`
 
-A sine wave travelling across or down it: a flag, a water surface.
+A sine wave travelling across or down it: a flag.
 
 | Attribute | Value | Default | Moves | Description |
 |---|---|---|---|---|
@@ -160,6 +160,19 @@ Streaks of disturbance running along a direction: a waterfall, drifting cloud.
 | `direction` | number, -360 to 360 | `90` | no | Direction of the flow in degrees: 0 right, 90 down. |
 | `speed` | number, 0 to 10 | `0.2` | yes | How fast the streaks run, in box heights a second. |
 | `amount` | number, 0 to 0.2 | `0.02` | yes | How far the streaks disturb the picture. |
+
+### `water`
+
+The surface of water below a horizon: ripples in perspective that break what is mirrored in it into rows, with glints where it is bright. Mask out the shore and whoever stands in it.
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `horizon` | two numbers, -1 to 2 | `0.5 0.5` | no | How far down the box the horizon is at its left side and at its right side, as fractions of its height. Nothing above that line is moved. It may be above the box, for water seen from higher up. |
+| `strength` | number, 0 to 1 | `0.5` | yes | How much the surface ripples: 0.1 is calm water or a wet street, 0.9 rough. |
+| `size` | number, 0.1 to 10 | `1` | no | The size of the ripples, 1 being the usual one. They are in perspective: the nearer to the horizon the smaller. |
+| `speed` | number, 0 to 10 | `1` | no | How fast they move, 1 being the usual pace. 0 stands still. |
+| `direction` | number, -360 to 360 | `60` | no | Where they move to, in degrees: 0 right, 90 towards the viewer. |
+| `glints` | number, 0 to 1 | `0.5` | yes | How strongly light glints on the ripples where the picture is bright (0 to 1). |
 
 ### `pan`
 

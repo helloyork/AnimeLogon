@@ -4,7 +4,7 @@
 import { newGesture } from '../preview';
 import { getState, select, toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
-import { strengthsOf } from './ready';
+import { strengthsOf } from './strengths';
 import { ask, chainPart, chainsOf, edit, findLayer, groundOf, scene, type Edit, type Values } from './scene';
 
 /* --- what there is --- */

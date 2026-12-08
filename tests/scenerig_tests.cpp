@@ -371,6 +371,42 @@ TEST(SceneLayerIsBentByItsBones) {
     CHECK(Furthest(dark, over) <= 3);
 }
 
+// Hair that the picture's side cuts off does not come away from there.
+TEST(SceneBentLayerStaysAtTheSideThatCutsItOff) {
+    Stage s;
+    sd::Pixels pixels{sd::Format::Color, kWidth, kHeight, std::vector<uint8_t>((size_t)kWidth * kHeight * 4)};
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < 60; ++x) memset(&pixels.bytes[((size_t)y * kWidth + x) * 4], 255, 4);
+    const std::vector<rig::Bone> bones{{L"top", -1, .2, 0, .2, .1, true}, {L"lock", 0, .2, .1, .2, .5}, {L"end", 1, .2, .5, .2, .95}};
+    rig::MeshOptions options;
+    options.spacing = 1.0 / 30;
+    rig::Mesh mesh;
+    rig::Rig r;
+    std::wstring why;
+    CHECK(rig::BuildMesh(pixels, nullptr, &bones, options, &mesh, &why) && rig::Bind(mesh, bones, &r, &why));
+    std::vector<uint8_t> tex;
+    CHECK(scene::EncodeTexture(s.device.Get(), pixels.bytes.data(), kWidth, kHeight, kWidth * 4, scene::TextureKind::Exact, &tex, &why));
+    s.Put(L"hair.tex", tex);
+    s.Put(L"rigs/hair.rig", rig::Write(r));
+    const std::string black = "<fill color=\"#000000\"/>", blown = "<bone id=\"lock\" rotation=\"-25\"/>";
+    // The last pixel may let a little through where the mesh is pressed together.
+    const auto gaps = [](const Shot &p, int x) {
+        int n = 0;
+        for (int y = 0; y < p.height; ++y) n += p.At(x, y)[0] < 215;
+        return n;
+    };
+    for (const std::string &more : {std::string(), std::string("<effect type=\"grade\"/>"), std::string("<effect type=\"glow\" strength=\"0\"/>")})
+        for (const std::string &place : {std::string(" full=\"true\""), std::string(" x=\"0\" y=\"0\"")}) {
+            const Shot p = s.Draw(Scene(black + Layer(blown + more, place)));
+            CHECK(p.width == kWidth && gaps(p, 0) == 0 && gaps(p, 2) == 0);
+            // Its other side has swung out.
+            CHECK(p.width == kWidth && p.At(75, 120)[0] > 250 && p.At(75, 10)[0] == 0);
+        }
+    // In the middle of the stage it swings whole.
+    const Shot apart = s.Draw(Scene(black + Layer(blown, " x=\"60\" y=\"0\""), "", kAssets, kWidth * 2, kHeight), kWidth * 2, kHeight);
+    CHECK(apart.width == kWidth * 2 && gaps(apart, 62) > 60);
+}
+
 TEST(SceneEffectsGoWithTheBentLayer) {
     Stage s;
     const auto wide = [&](const std::string &inside) {

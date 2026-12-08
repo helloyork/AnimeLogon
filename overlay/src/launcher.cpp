@@ -11,7 +11,10 @@
 #include <wtsapi32.h>
 
 #include <atomic>
+#include <mutex>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include "animelogon/instance.h"
@@ -245,7 +248,19 @@ HANDLE SpawnOverlay(DWORD session, bool dismissed, bool hadUser) {
 // leaves those of its components' and wallpapers' sandboxes. Profiles of processes still running
 // (this service's own backends, a new overlay) stay.
 void SweepSandboxes(const wchar_t *when) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> hold(one);
     if (const int n = animelogon::sandbox::SweepLeftovers()) ALOG(L"launcher: %d sandbox profiles left behind deleted %s", n, when);
+}
+
+// The same without waiting: while Windows starts, deleting one profile has been seen to take twenty
+// seconds, which no overlay may wait for.
+void SweepSandboxesAside(const wchar_t *when) {
+    try {
+        std::thread(SweepSandboxes, when).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: the next sweep finds them.
+    }
 }
 
 // Keeps one overlay alive in the console session. Returns when the stop event is set.
@@ -256,7 +271,7 @@ void Supervise() {
         return;
     }
     LogStart();
-    SweepSandboxes(L"at start");
+    SweepSandboxesAside(L"at start");
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
     ULONGLONG nextTry = 0;
@@ -404,7 +419,7 @@ void Supervise() {
             CloseHandle(child);
             child = nullptr;
             nextTry = 0;
-            SweepSandboxes(L"after the overlay of the session left behind was ended");
+            SweepSandboxesAside(L"after the overlay of the session left behind was ended");
         }
         if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
             const ULONGLONG lived = now - spawnedAt;
@@ -419,7 +434,7 @@ void Supervise() {
                  overlayexit::Describe(verdict));
             CloseHandle(child);
             child = nullptr;
-            SweepSandboxes(L"after the overlay exited");
+            SweepSandboxesAside(L"after the overlay exited");
             // A child that exits quickly and repeatedly is a broken build: back off.
             backoff = lived < 3000 ? (backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 1000) : 0;
             nextTry = now + backoff;

@@ -44,6 +44,9 @@ struct Options {
     int particles = kParticlesMax;
     // The most pieces the scene is ever asked for in (Inputs::pieces): at most PiecesFor the canvas.
     size_t room = 0;
+    // scene.exe is made on a thread of its own (making.h), and Host::Arrive says when it is there: for a
+    // parent that must not wait.
+    bool aside = false;
 };
 class Host {
 public:
@@ -51,7 +54,13 @@ public:
     ~Host();
     Host(const Host &) = delete;
     Host &operator=(const Host &) = delete;
+    // With Options::aside, true means only that scene.exe is being made: until it has arrived it draws
+    // nothing and has not failed.
     bool Start(ID3D11Device *device, const Files &files, int width, int height, const Options &options, std::wstring *why);
+    // Nonblocking. A scene.exe made aside does not run until this has said once that it is here.
+    enum class Arrival { Waiting, Here, Failed };
+    Arrival Arrive(std::wstring *why);
+    // One still being made is left to a thread, which waits for it and ends it.
     void Stop();
     // `fps` is the frame rate cap for now (settings.h FrameRateNow, with `display` made the
     // display's own rate).

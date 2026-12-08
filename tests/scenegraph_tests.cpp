@@ -287,7 +287,7 @@ TEST(SceneGraphKnowsWhenNothingMoves) {
     CHECK(sg::Moves(d));
     CHECK(sg::Parse(Scene(kAssets + "<layer source=\"birds\"/>"), sg::Mode::Package, &d, &why));
     CHECK(sg::Moves(d));
-    CHECK(sg::EffectTypes().size() == 17);
+    CHECK(sg::EffectTypes().size() == 18);
     // The sound is listened to only for a scene that follows it, or has a shader that could.
     CHECK(sg::ReadsSound(d));  // kAssets has a shader
     const std::string sky = "<assets><image id=\"sky\" file=\"sky.png\"/></assets>";

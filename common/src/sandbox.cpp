@@ -9,6 +9,7 @@
 #include <mutex>
 
 #include "animelogon/log.h"
+#include "animelogon/making.h"
 #include "animelogon/text.h"
 
 namespace animelogon::sandbox {
@@ -124,8 +125,19 @@ bool Runs(DWORD pid) {
 // whose Moniker value is the profile's name.
 constexpr const wchar_t *kMappings = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
 
-HRESULT MakeProfile(const std::wstring &name, const Options &options, PSID *sid) {
-    return CreateAppContainerProfile(name.c_str(), options.displayName.c_str(), options.description.c_str(), nullptr, 0, sid);
+HRESULT MakeProfile(const std::wstring &name, const std::wstring &displayName, const std::wstring &description) {
+    PSID sid = nullptr;  // what DeriveAppContainerSidFromAppContainerName gives for the name
+    const HRESULT made = CreateAppContainerProfile(name.c_str(), displayName.c_str(), description.c_str(), nullptr, 0, &sid);
+    if (sid) FreeSid(sid);
+    return made;
+}
+
+// Until when a refusal may only mean that Windows is still starting: in its first minutes, half a minute
+// from now. Later on it means what it says.
+ULONGLONG StartsUntil() {
+    constexpr ULONGLONG kWindowsStarts = 3 * 60000, kMost = 30000;
+    const ULONGLONG now = GetTickCount64();
+    return now < kWindowsStarts ? now + kMost : 0;
 }
 
 std::atomic<unsigned> serial{0};
@@ -173,6 +185,16 @@ DWORD MakerOf(const std::wstring &profile) {
     return pid <= 0xFFFFFFFFull ? (DWORD)pid : 0;
 }
 
+HRESULT OnceAnswered(const std::function<HRESULT()> &call, ULONGLONG until, const std::atomic<bool> *given) {
+    for (;;) {
+        const HRESULT said = call();
+        const bool nobody = said == HRESULT_FROM_WIN32(EPT_S_NOT_REGISTERED) || said == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE) ||
+                            said == HRESULT_FROM_WIN32(RPC_S_UNKNOWN_IF);
+        if (!nobody || GetTickCount64() >= until || (given && given->load())) return said;
+        Sleep(100);
+    }
+}
+
 int SweepLeftovers() {
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kMappings, 0, KEY_READ, &key) != ERROR_SUCCESS) return 0;
@@ -193,12 +215,84 @@ int SweepLeftovers() {
     RegCloseKey(key);
     int deleted = 0;
     for (const std::wstring &name : left) {
-        const HRESULT e = DeleteAppContainerProfile(name.c_str());
+        if (Runs(MakerOf(name))) continue;  // deleting takes time: the id may be a new process's by now
+        const HRESULT e = OnceAnswered([&] { return DeleteAppContainerProfile(name.c_str()); }, StartsUntil());
         if (SUCCEEDED(e)) ++deleted;
         else ALOG(L"sandbox: %s, left behind, could not be deleted (0x%08lX)", name.c_str(), (unsigned long)e);
     }
     return deleted;
 }
+
+// The attribute list points at what stands beside it here, so all of it stays put until the child has
+// been made. What may take its time is done in Make: while Windows starts, not only making the process
+// has been seen to take seconds, but also making the container's profile, which waits for services that
+// are still starting.
+struct Process::Birth {
+    std::wstring program, line, desktop, environment;
+    std::wstring profile, displayName, description;  // the container's, if it has one
+    std::vector<std::wstring> writable;
+    const wchar_t *failed = nullptr;  // the stage Make failed at, if not at the process itself
+    wchar_t directory[MAX_PATH]{};
+    DWORD flags = 0;
+    HANDLE token = nullptr, job = nullptr;
+    PSID package = nullptr;
+    std::vector<PSID> capabilitySids;
+    std::vector<SID_AND_ATTRIBUTES> capabilities;
+    SECURITY_CAPABILITIES caps{};
+    std::vector<HANDLE> inherit;
+    std::vector<BYTE> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
+    std::atomic<bool> unwanted{false};  // nobody waits for the child any more
+    Making making;
+
+    bool MakeContainer() {
+        failed = L"creating the AppContainer profile";
+        const ULONGLONG began = GetTickCount64();
+        int tries = 0;
+        const HRESULT made = OnceAnswered([&] {
+            ++tries;
+            const HRESULT e = MakeProfile(profile, displayName, description);
+            if (e != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) return e;
+            // A profile of this very name can only have been left by an earlier process that had this
+            // process's id and ended without deleting it (SweepLeftovers), or by the try before: it
+            // goes, and this one is made.
+            if (tries == 1) ALOG(L"sandbox: %s was left behind by an earlier process with this id -- made again", profile.c_str());
+            const HRESULT gone = DeleteAppContainerProfile(profile.c_str());
+            return FAILED(gone) ? gone : MakeProfile(profile, displayName, description);
+        }, StartsUntil(), &unwanted);
+        if (tries > 1)
+            ALOG(L"sandbox: %s %s after %d tries in %llu ms, as Windows was starting", profile.c_str(), SUCCEEDED(made) ? L"made" : L"not made",
+                 tries, GetTickCount64() - began);
+        if (FAILED(made)) {
+            SetLastError(HRESULT_CODE(made));
+            return false;
+        }
+        failed = L"letting the container write in its directory";
+        for (const std::wstring &dir : writable)
+            if (!GrantWriting(dir, package)) return false;
+        failed = nullptr;
+        return true;
+    }
+    bool Make(PROCESS_INFORMATION *made) {
+        if (package && !MakeContainer()) return false;
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.lpDesktop = desktop.data();
+        si.lpAttributeList = list;
+        return CreateProcessAsUserW(token, program.c_str(), line.data(), nullptr, nullptr, TRUE, flags, environment.data(), directory,
+                                    &si.StartupInfo, made) != FALSE;
+    }
+    ~Birth() {
+        unwanted = true;
+        making.End();  // first: it uses the rest
+        if (list) DeleteProcThreadAttributeList(list);
+        if (package) FreeSid(package);
+        for (PSID sid : capabilitySids) LocalFree(sid);
+        if (token) CloseHandle(token);
+    }
+};
+
+Process::Process() = default;
 
 Process::~Process() {
     End(0);
@@ -208,6 +302,7 @@ Process::~Process() {
 }
 
 void Process::End(DWORD ms) {
+    birth_.reset();
     if (process_ && WaitForSingleObject(process_, ms) != WAIT_OBJECT_0) TerminateProcess(process_, 0);
     if (process_) WaitForSingleObject(process_, 1000);
     // The processes the child started go with the job (it kills them when it closes); waiting for
@@ -292,13 +387,15 @@ bool Process::Start(const Options &options, std::wstring *why) {
         return false;
     }
     started_ = true;
-    std::lock_guard<std::mutex> stationLock(stationMutex);
+    auto birth = std::make_unique<Birth>();
     std::wstring failure;
     auto record = [&](bool ok, const wchar_t *stage) {
         if (!ok && failure.empty()) failure = Format(L"%s (%lu)", stage, GetLastError());
     };
-    HANDLE own = nullptr, token = nullptr;
-    PSID package = nullptr, low = nullptr;
+    HANDLE own = nullptr;
+    HANDLE &token = birth->token;
+    PSID &package = birth->package;
+    PSID low = nullptr;
     BYTE admin[SECURITY_MAX_SID_SIZE];
     DWORD n = sizeof(admin);
     CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &n);
@@ -333,26 +430,18 @@ bool Process::Start(const Options &options, std::wstring *why) {
     const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
     if (options.container) profile_ = options.profile + L"." + unique;
     if (ok && options.container) {
-        HRESULT made = MakeProfile(profile_, options, &package);
-        // A profile of this very name can only have been left by an earlier process that had this
-        // process's id and ended without deleting it (SweepLeftovers): it goes, and this one is made.
-        if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-            ALOG(L"sandbox: %s was left behind by an earlier process with this id -- made again", profile_.c_str());
-            DeleteAppContainerProfile(profile_.c_str());
-            made = MakeProfile(profile_, options, &package);
-        }
-        ok = SUCCEEDED(made);
-        if (!ok) SetLastError(HRESULT_CODE(made));
-    }
-    record(ok, L"creating the AppContainer profile");
-    for (const std::wstring &dir : options.writable) {
-        if (!ok || !options.container) break;
-        ok = GrantWriting(dir, package);
-        record(ok, L"letting the container write in its directory");
+        // The container's SID comes from its name alone; its profile is made with the child.
+        const HRESULT named = DeriveAppContainerSidFromAppContainerName(profile_.c_str(), &package);
+        ok = SUCCEEDED(named);
+        if (!ok) SetLastError(HRESULT_CODE(named));
+        record(ok, L"naming the AppContainer");
+        birth->profile = profile_;
+        birth->displayName = options.displayName;
+        birth->description = options.description;
+        birth->writable = options.writable;
     }
     // The capabilities it is given, if any.
-    std::vector<PSID> capabilitySids;
-    std::vector<SID_AND_ATTRIBUTES> capabilities;
+    std::vector<SID_AND_ATTRIBUTES> &capabilities = birth->capabilities;
     for (const std::wstring &text : options.container ? options.capabilities : std::vector<std::wstring>{}) {
         PSID sid = nullptr;
         if (!ConvertStringSidToSidW(text.c_str(), &sid)) {
@@ -360,21 +449,22 @@ bool Process::Start(const Options &options, std::wstring *why) {
             record(false, L"reading a capability");
             break;
         }
-        capabilitySids.push_back(sid);
+        birth->capabilitySids.push_back(sid);
         capabilities.push_back({sid, SE_GROUP_ENABLED});
     }
-    SECURITY_CAPABILITIES caps{};
+    SECURITY_CAPABILITIES &caps = birth->caps;
     caps.AppContainerSid = package;
     caps.Capabilities = capabilities.empty() ? nullptr : capabilities.data();
     caps.CapabilityCount = (DWORD)capabilities.size();
     SIZE_T size = 0;
-    const DWORD attributes = options.container ? 2 : 1;
+    const DWORD attributes = options.container ? 3 : 2;
     InitializeProcThreadAttributeList(nullptr, attributes, 0, &size);
-    std::vector<BYTE> storage(size);
-    auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-    const bool initialized = InitializeProcThreadAttributeList(list, attributes, 0, &size) != FALSE;
-    std::vector<HANDLE> inherit = options.inherit;
-    ok = ok && initialized && !inherit.empty() &&
+    birth->storage.resize(size);
+    auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(birth->storage.data());
+    if (InitializeProcThreadAttributeList(list, attributes, 0, &size)) birth->list = list;
+    std::vector<HANDLE> &inherit = birth->inherit;
+    inherit = options.inherit;
+    ok = ok && birth->list && !inherit.empty() &&
          UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(), inherit.size() * sizeof(HANDLE), nullptr,
                                    nullptr) &&
          (!options.container ||
@@ -393,6 +483,11 @@ bool Process::Start(const Options &options, std::wstring *why) {
     }
     ok = ok && job_ && SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
     record(ok, L"setting the job limits");
+    // In its job from the moment it is made: a parent that goes while a child is being made aside takes
+    // it along, rather than leaving it suspended for good.
+    birth->job = job_;
+    ok = ok && UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &birth->job, sizeof(HANDLE), nullptr, nullptr);
+    record(ok, L"putting the child in its job");
     if (ok && options.processes > 1) {
         // A job of several processes says when one of them crashes or a limit is reached.
         port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
@@ -417,6 +512,7 @@ bool Process::Start(const Options &options, std::wstring *why) {
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
     std::wstring stationName = options.stationPrefix + unique;
     const std::wstring desktopName = options.desktopPrefix + unique;
+    std::unique_lock<std::mutex> stationLock(stationMutex);
     HWINSTA original = GetProcessWindowStation();
     BOOL adminMember = FALSE;
     CheckTokenMembership(nullptr, admin, &adminMember);
@@ -437,20 +533,21 @@ bool Process::Start(const Options &options, std::wstring *why) {
     } else {
         record(false, L"selecting the private window station");
     }
+    stationLock.unlock();
     if (sd) LocalFree(sd);
     ok = ok && desktop_;
     record(ok, L"creating a private window station and desktop");
-    STARTUPINFOEXW si{};
-    si.StartupInfo.cb = sizeof(si);
-    si.lpAttributeList = list;
-    std::wstring desktopPath = stationName + L"\\" + desktopName;
-    si.StartupInfo.lpDesktop = desktopPath.data();
-    std::wstring cmd = L"\"" + options.program + L"\"";
-    if (!options.arguments.empty()) cmd += L" " + options.arguments;
-    PROCESS_INFORMATION pi{};
-    wchar_t system[MAX_PATH]{};
+    if (!ok) {
+        if (why) *why = failure.empty() ? Format(L"the isolated renderer could not start (%lu)", GetLastError()) : failure;
+        return false;
+    }
+    birth->desktop = stationName + L"\\" + desktopName;
+    birth->program = options.program;
+    birth->line = L"\"" + options.program + L"\"";
+    if (!options.arguments.empty()) birth->line += L" " + options.arguments;
+    wchar_t *const system = birth->directory;
     GetWindowsDirectoryW(system, MAX_PATH);
-    std::wstring environment;
+    std::wstring &environment = birth->environment;
     // The LowBox launcher expands the standard profile directories. No application environment,
     // credentials or custom PATH entries are inherited.
     for (const wchar_t *name : {L"ALLUSERSPROFILE", L"APPDATA", L"LOCALAPPDATA", L"PATH", L"ProgramData", L"PUBLIC", L"SystemDrive",
@@ -464,31 +561,34 @@ bool Process::Start(const Options &options, std::wstring *why) {
         environment += L'\0';
     }
     environment += L'\0';
-    if (ok)
-        ok = CreateProcessAsUserW(token, options.program.c_str(), cmd.data(), nullptr, nullptr, TRUE,
-                                  EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
-                                      options.priorityClass,
-                                  environment.data(), system, &si.StartupInfo, &pi) != FALSE;
-    const DWORD error = GetLastError();
-    const std::wstring file = options.program.substr(options.program.find_last_of(L"\\/") + 1);
-    record(ok, (L"starting " + file).c_str());
-    if (ok) {
-        process_ = pi.hProcess;
-        id_ = pi.dwProcessId;
-        ok = AssignProcessToJobObject(job_, process_) != FALSE;
-        if (ok) ok = ResumeThread(pi.hThread) != (DWORD)-1;
-        if (!ok) TerminateProcess(process_, 0);
-        CloseHandle(pi.hThread);
+    birth->flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | options.priorityClass;
+    birth_ = std::move(birth);
+    birth_->making.Begin([b = birth_.get()](PROCESS_INFORMATION *made) { return b->Make(made); }, options.aside);
+    return options.aside || Arrive(why) == Arrival::Here;
+}
+
+Process::Arrival Process::Arrive(std::wstring *why) {
+    if (!birth_) return process_ ? Arrival::Here : Arrival::Failed;
+    if (birth_->making.Pending()) return Arrival::Waiting;
+    PROCESS_INFORMATION made{};
+    DWORD error = 0;
+    const bool there = birth_->making.Take(&made, &error);
+    const std::wstring stage =
+        birth_->failed ? birth_->failed : L"starting " + birth_->program.substr(birth_->program.find_last_of(L"\\/") + 1);
+    birth_.reset();
+    if (!there) {
+        if (why) *why = Format(L"%s (%lu)", stage.c_str(), error);
+        return Arrival::Failed;
     }
-    if (initialized) DeleteProcThreadAttributeList(list);
-    if (package) FreeSid(package);
-    for (PSID sid : capabilitySids) LocalFree(sid);
-    if (token) CloseHandle(token);
-    if (!ok) {
-        if (why) *why = failure.empty() ? Format(L"the isolated renderer could not start (%lu)", error) : failure;
-        return false;
+    process_ = made.hProcess;
+    id_ = made.dwProcessId;
+    const bool runs = ResumeThread(made.hThread) != (DWORD)-1;
+    if (!runs) {
+        if (why) *why = Format(L"the isolated renderer could not start (%lu)", GetLastError());
+        TerminateProcess(process_, 0);
     }
-    return true;
+    CloseHandle(made.hThread);
+    return runs ? Arrival::Here : Arrival::Failed;
 }
 
 }  // namespace animelogon::sandbox

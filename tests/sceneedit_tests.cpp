@@ -171,6 +171,12 @@ TEST(SceneEditEffectsMotionsAndMasks) {
     CHECK(Read(m).nodes[0].effects[1].params == (sg::Attributes{{L"root", L"bottom"}}));
     CHECK(Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"radius":1}})") && Refused(m, LR"({"do":"effectSet","effect":"bend-1","values":{"type":"glow"}})"));
     CHECK(Refused(m, LR"({"do":"effectAdd","id":"layer-1","type":"sparkle"})"));
+    // A horizon is a line, and may be out of the layer. What lays out the ripples is not moved, but can be a setting.
+    const MomentRef water = Done(m, LR"({"do":"effectAdd","id":"layer-1","type":"water","values":{"horizon":"0.58 0.6"}})");
+    CHECK(Read(Done(water, LR"({"do":"effectSet","effect":"water-1","values":{"horizon":"-0.2 1.4"}})")).nodes[0].effects.back().params == (sg::Attributes{{L"horizon", L"-0.2 1.4"}}));
+    CHECK(Refused(water, LR"({"do":"effectSet","effect":"water-1","values":{"horizon":"0.5 2.5"}})"));
+    CHECK(Done(water, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"water-1.glints","amplitude":0.1,"period":4}})"));
+    CHECK(Refused(water, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"water-1.speed","amplitude":0.1,"period":4}})"));
 
     m = Done(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"wave","property":"bend-1.strength","amplitude":0.1,"period":4}})");
     m = Done(m, LR"({"do":"motionAdd","id":"layer-1","motion":{"kind":"keys","property":"opacity","duration":2,"keys":[{"at":0,"value":0},{"at":2,"value":1,"ease":"smooth"}]}})");

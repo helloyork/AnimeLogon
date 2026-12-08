@@ -3,6 +3,7 @@
 #pragma once
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
@@ -26,7 +27,7 @@ struct Surface {
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
     int width = 0, height = 0;  // the texture's size
     // At least w x h; grown in steps of 64 pixels when `room`, otherwise exactly w x h.
-    bool Fit(ID3D11Device *device, int w, int h, bool room = true);
+    bool Fit(ID3D11Device *device, int w, int h, bool room = true, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM);
 };
 
 // A mask texture and the part of it the picture uses.
@@ -36,12 +37,23 @@ struct MaskView {
     bool padded = false;  // it lies over the node's whole picture, margin included, and not over its box
 };
 
+// How far a picture goes on out of sight beyond the left, top, right and bottom side of its box, in parts of the
+// box: 0 where the side is the end of what there is to see, kFree where it is not and may be anywhere.
+struct Room {
+    static constexpr float kFree = 1e6f;
+    std::array<float, 4> sides{kFree, kFree, kFree, kFree};
+    // Whether a side is so near the end that what is pushed must be kept from coming away from it.
+    bool Tight() const { return *std::min_element(sides.begin(), sides.end()) < 1; }
+};
+
 // Where a node's picture is: `width` x `height` pixels with the box `margin` pixels in from each
 // edge. `extend` repeats the box's edge pixels outward instead of reading transparency there, for
 // pictures meant to cover the screen.
 struct EffectBox {
     int width = 0, height = 0, margin = 0;
     bool extend = false;
+    Room room;
+    const MaskView *over = nullptr;  // the node's own mask, which it is seen through
     int Used(bool across) const { return (across ? width : height) + 2 * margin; }
 };
 
@@ -59,6 +71,13 @@ public:
     static int Margin(const std::vector<scenegraph::PlacedEffect> &effects, int width, int height, double reach);
     // Whether an effect spreads the picture past its own outline, as light and blur do.
     static bool Spreads(const scenegraph::Effect &effect);
+    // Whether an effect moves the picture from its place, so that it can come away from a side.
+    static bool Pushes(const scenegraph::Effect &effect);
+    // What of a picture reaches the sides that hold it: the top-left `width` x `height` of a texture whose size is
+    // textureWidth x textureHeight, `crop` of the box (x, y, width, height as parts of it). Null when it cannot be made.
+    // It is as it was made until the next call, or the next Run with such a box.
+    ID3D11ShaderResourceView *Sides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
+                                    const std::array<double, 4> &crop, const MaskView *over);
     // Runs `effects` in order over the picture in `a`; `b` is a scratch surface at least as large.
     // `soft` (1, 2 or 4) is the coarsest resolution divisor blurs, glows and rays may work at.
     // `*result` is set to whichever of a and b holds the outcome.

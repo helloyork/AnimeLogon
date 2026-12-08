@@ -46,6 +46,7 @@ struct DrawConstants {
     float opacity = 1, mode = 0, useMask = 0, stopCount = 0;
     float gradient = 0, premultiplied = 1, whole = 0, inside = 0;
     float blend = 0, unused[3]{};
+    float room[4]{Room::kFree, Room::kFree, Room::kFree, Room::kFree};
 };
 // A point of a bent layer, both places in fractions of its box.
 struct MeshPoint {
@@ -134,6 +135,7 @@ struct Renderer::State {
     ComPtr<ID3D11RasterizerState> raster;
     // The part of the canvas what is being drawn can be seen on (scenestage.h Stage).
     RECT seen{};
+    bool onCanvas = true;  // what is drawn now lies as it does on the canvas, not in the own picture of a group
     std::map<std::wstring, Texture> pictures;               // images, masks and video first frames by asset id
     std::map<std::wstring, std::vector<Texture>> sequences;  // frame sequences
     std::map<std::wstring, Texture> chosen;                  // pictures the user chose, by <image> setting id
@@ -181,9 +183,19 @@ struct Renderer::State {
     const Inputs *in = nullptr;
     // What bends layers, by asset id, and each one's triangles on the card.
     sg::Rigs rigs;
+    struct Span { float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f; };  // in fractions of the box
+    static Span SpanOf(const std::vector<rig::Place> &places) {
+        Span s;
+        for (const rig::Place &v : places) {
+            s.left = std::min(s.left, v.x); s.right = std::max(s.right, v.x);
+            s.top = std::min(s.top, v.y); s.bottom = std::max(s.bottom, v.y);
+        }
+        return s;
+    }
     struct Skin {
         std::shared_ptr<const rig::Rig> rig;
         std::vector<rig::Place> rest;  // the mesh's vertices
+        Span span;
         rig::Fringe fringe;
         ComPtr<ID3D11Buffer> indices;  // the mesh's, then the fringe's
     };
@@ -193,10 +205,10 @@ struct Renderer::State {
         const rig::Rig *rig = nullptr;
         std::vector<rig::BonePose> pose;
         std::vector<rig::Place> places;
-        float left = 0, top = 0, right = 1, bottom = 1;  // what they span, in fractions of the box
+        Span span;
         // How far it is outside a box of w x h at most.
         double Reach(double w, double h) const {
-            return std::max({0.0, -left * w, -top * h, (right - 1.0) * w, (bottom - 1.0) * h});
+            return std::max({0.0, -span.left * w, -span.top * h, (span.right - 1.0) * w, (span.bottom - 1.0) * h});
         }
     };
     std::map<const sg::Node *, Posed> posed;
@@ -697,6 +709,7 @@ struct Renderer::State {
         s.fringe = rig::FringeOf(r->mesh);
         s.rest.clear();
         for (const rig::Vertex &v : r->mesh.vertices) s.rest.push_back(rig::RestPlace(r->mesh, v));
+        s.span = SpanOf(s.rest);
         std::vector<uint16_t> all = r->mesh.triangles;
         all.insert(all.end(), s.fringe.triangles.begin(), s.fringe.triangles.end());
         D3D11_BUFFER_DESC desc{};
@@ -738,11 +751,7 @@ struct Renderer::State {
             at.pose = std::move(pose);
             at.places.resize(rig.mesh.vertices.size());
             rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data());
-            at.left = at.top = 1e9f; at.right = at.bottom = -1e9f;
-            for (const rig::Place &v : at.places) {
-                at.left = std::min(at.left, v.x); at.right = std::max(at.right, v.x);
-                at.top = std::min(at.top, v.y); at.bottom = std::max(at.bottom, v.y);
-            }
+            at.span = SpanOf(at.places);
         }
     }
     // How far the bent layers in a group are outside their boxes at most, in the units `ground` maps onto.
@@ -757,6 +766,37 @@ struct Renderer::State {
                 most = std::max(most, at->second.Reach(box.w, box.h) * std::max(std::hypot(m.a, m.b), std::hypot(m.c, m.d)));
         }
         return most;
+    }
+
+    // What there is beyond the sides of a layer's box, which `q` carries onto the target. One that fills the screen
+    // ends with its box. Any other may be anywhere, and sways whole, unless a side is along an edge of what can be
+    // seen, as that of a figure is which the picture cuts off; a little inside it, it is free again.
+    Room RoomFor(const sg::Placed &p, const Affine &q) const {
+        Room room;
+        if (p.full) room.sides = {};
+        if (p.full || !onCanvas) return room;
+        const double within = std::max(1e-9, .005 * (seen.bottom - seen.top));
+        const sg::Point corners[]{q({0, 1}), q({0, 0}), q({1, 0}), q({1, 1})};
+        const double lengths[]{std::hypot(q.a, q.b), std::hypot(q.c, q.d)};
+        for (int i = 0; i < 4; ++i) {
+            const sg::Point a = corners[i], b = corners[(i + 1) % 4];
+            const double out = std::max({std::min(seen.left - a.x, seen.left - b.x), std::min(seen.top - a.y, seen.top - b.y),
+                                         std::min(a.x - seen.right, b.x - seen.right), std::min(a.y - seen.bottom, b.y - seen.bottom)});
+            const double inset = std::max(0.0, -out) / within;
+            if (inset < 1) room.sides[i] = (float)std::min<double>(Room::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));
+        }
+        return room;
+    }
+    // What a bent layer spans. Held at its sides, a point is somewhere between where it rests and where its bones
+    // take it.
+    Span Spans(const Posed &at, bool held) const {
+        if (!held) return at.span;
+        const Span &s = at.span, &rest = skins.at(at.rig).span;
+        return {std::min(s.left, rest.left), std::min(s.top, rest.top), std::max(s.right, rest.right), std::max(s.bottom, rest.bottom)};
+    }
+    const MaskView *MaskOf(const std::wstring &id) const {
+        const auto it = id.empty() ? masks.end() : masks.find(id);
+        return it == masks.end() ? nullptr : &it->second;
     }
 
     // A stencil for a target: it must have the target's very size.
@@ -780,8 +820,9 @@ struct Renderer::State {
     // layer's box onto the target, and `texel` is a pixel of the picture in the rig's units. Each triangle goes
     // over those before it, so that where strands overlap the later one covers the earlier; what the target
     // gets is the same as if the layer had been put together on its own first.
+    // `sides` says where the layer reaches those of its box, when `c` has any of them hold it.
     bool Bend(const Texture &target, const Affine &q, DrawConstants c, const Posed &at, double texel, ID3D11ShaderResourceView *picture,
-              ID3D11ShaderResourceView *mask, std::wstring *why) {
+              ID3D11ShaderResourceView *mask, ID3D11ShaderResourceView *sides, std::wstring *why) {
         const rig::Mesh &mesh = at.rig->mesh;
         const Skin &skin = skins.at(at.rig);
         const double unit = std::min(std::hypot(q.a, q.b) / mesh.width, std::hypot(q.c, q.d) / mesh.height);  // pixels
@@ -818,7 +859,8 @@ struct Renderer::State {
         // The fringe is as wide as a seam, beyond what the mesh spans.
         const double beyond = seam * unit + 2;
         double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
-        for (const sg::Point corner : {sg::Point{at.left, at.top}, sg::Point{at.right, at.top}, sg::Point{at.left, at.bottom}, sg::Point{at.right, at.bottom}}) {
+        const Span span = Spans(at, sides != nullptr);
+        for (const sg::Point corner : {sg::Point{span.left, span.top}, sg::Point{span.right, span.top}, sg::Point{span.left, span.bottom}, sg::Point{span.right, span.bottom}}) {
             const sg::Point p = q(corner);
             x0 = std::min(x0, p.x); y0 = std::min(y0, p.y); x1 = std::max(x1, p.x); y1 = std::max(y1, p.y);
         }
@@ -838,6 +880,8 @@ struct Renderer::State {
         context->PSSetSamplers(0, 1, &s);
         ID3D11ShaderResourceView *views[2]{picture, mask};
         context->PSSetShaderResources(0, 2, views);
+        context->VSSetSamplers(0, 1, &s);
+        context->VSSetShaderResources(0, 1, &sides);
         const float factor[4]{};
         context->OMSetBlendState(Blended(target, sg::Blend::Normal), factor, 0xFFFFFFFF);
         context->OMSetDepthStencilState(marks.Get(), 1);
@@ -847,6 +891,7 @@ struct Renderer::State {
         context->OMSetDepthStencilState(nullptr, 0);
         ID3D11ShaderResourceView *none[2]{};
         context->PSSetShaderResources(0, 2, none);
+        context->VSSetShaderResources(0, 1, none);
         ID3D11Buffer *noBuffer = nullptr;
         const UINT zero = 0;
         context->IASetVertexBuffers(0, 1, &noBuffer, &zero, &zero);
@@ -999,7 +1044,7 @@ struct Renderer::State {
         const double mx = (double)e.margin / W, my = (double)e.margin / H;
         const Affine padded = Padded(m, box, mx, my);
         if (!Visible(padded, target)) return true;
-        if (!RestPicture(p, p.effects, W, H, box, parentBox, depth, &e, why)) return false;
+        if (!RestPicture(p, p.effects, RoomFor(p, m * Scale(box.w, box.h)), W, H, box, parentBox, depth, &e, why)) return false;
         DrawConstants c;
         Corners(&c, padded, target);
         c.opacity = p.opacity;
@@ -1030,12 +1075,13 @@ struct Renderer::State {
     }
     // The node's content with `effects` run over it, in its own picture: drawn again only when something it
     // depends on has changed.
-    bool RestPicture(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, int W, int H, Size box, Size parentBox, size_t depth,
-                     Effected *kept, std::wstring *why) {
+    bool RestPicture(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, const Room &room, int W, int H, Size box, Size parentBox,
+                     size_t depth, Effected *kept, std::wstring *why) {
         Effected &e = *kept;
         const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
         std::string key;
         LocalKey(p, effects, W, H, M, &key);
+        if (std::any_of(effects.begin(), effects.end(), [](const auto &effect) { return EffectChain::Pushes(*effect.effect); })) RoomKey(p, room, &key);
         if (key != e.key || !e.picture.texture) {
             e.key.clear();
             // One handed on by a much larger node is not kept for a smaller one.
@@ -1045,9 +1091,13 @@ struct Renderer::State {
             const Texture picture = View(e.picture, w, h);
             const float clear[4]{};
             context->ClearRenderTargetView(picture.target.Get(), clear);
-            if (!DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why)) return false;
+            const bool outside = onCanvas;
+            onCanvas = false;
+            const bool drew = DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why);
+            onCanvas = outside;
+            if (!drew) return false;
             Surface *result = nullptr;
-            if (!chain.Run(effects, {W, H, M, p.full}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;
+            if (!chain.Run(effects, {W, H, M, p.full, room, MaskOf(p.mask)}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;
             if (result != &e.picture) {
                 const D3D11_BOX all{0, 0, 0, (UINT)w, (UINT)h, 1};
                 context->CopySubresourceRegion(e.picture.texture.Get(), 0, 0, 0, 0, result->texture.Get(), 0, &all);
@@ -1073,20 +1123,26 @@ struct Renderer::State {
         // Where it can be seen: what the mesh spans, and what spreads from there.
         const double spread = after.empty() || p.full ? 0 : EffectChain::Margin(after, W, H);
         const double ex = (spread + 3) / W, ey = (spread + 3) / H;
-        const Affine spans = q * Move(at.left - ex, at.top - ey) * Scale(at.right - at.left + 2 * ex, at.bottom - at.top + 2 * ey);
+        const Room room = RoomFor(p, q);
+        const Span span = Spans(at, room.Tight());
+        const Affine spans = q * Move(span.left - ex, span.top - ey) * Scale(span.right - span.left + 2 * ex, span.bottom - span.top + 2 * ey);
         if (!Visible(spans, target)) return true;
 
         DrawConstants c;
-        ID3D11ShaderResourceView *picture = nullptr, *mask = nullptr;
+        ID3D11ShaderResourceView *picture = nullptr, *mask = nullptr, *sides = nullptr;
         double texel = 0;
         Mask(&c, p.mask, &mask);
         Effected *e = p.effects.empty() ? nullptr : &effected[p.node];
         if (e) Widen(e, before.empty() || p.full ? 0 : EffectChain::Margin(before, W, H), W, H);
         if (!before.empty()) {
-            if (!RestPicture(p, before, W, H, box, parentBox, depth, e, why)) return false;
+            if (!RestPicture(p, before, room, W, H, box, parentBox, depth, e, why)) return false;
             Show(&c, e->picture, W, H, e->margin);
             picture = e->picture.view.Get();
             texel = (double)at.rig->mesh.width / W;
+            const double mx = (double)e->margin / W, my = (double)e->margin / H;
+            if (room.Tight())
+                sides = chain.Sides(picture, W + 2.0 * e->margin, H + 2.0 * e->margin, e->picture.width, e->picture.height,
+                                    {-mx, -my, 1 + 2 * mx, 1 + 2 * my}, MaskOf(p.mask));
         } else {
             const Texture *t = nullptr;
             if (!LayerPicture(p, q, target, &t, why)) return false;
@@ -1098,16 +1154,20 @@ struct Renderer::State {
             std::copy(map, map + 4, c.maskMap);
             picture = t->view.Get();
             texel = at.rig->mesh.width * (double)t->crop[2] / std::max(1.0, (double)t->width * t->u);
+            if (room.Tight())
+                sides = chain.Sides(picture, (double)t->width * t->u, (double)t->height * t->v, t->width, t->height,
+                                    {t->crop[0], t->crop[1], t->crop[2], t->crop[3]}, MaskOf(p.mask));
         }
+        if (sides) std::copy(room.sides.begin(), room.sides.end(), c.room);
         if (after.empty()) {
-            if (p.opacity >= 1 && p.blend == sg::Blend::Normal) return Bend(target, q, c, at, texel, picture, mask, why);
+            if (p.opacity >= 1 && p.blend == sg::Blend::Normal) return Bend(target, q, c, at, texel, picture, mask, sides, why);
             // Put together on its own first, so that strands do not show through each other.
             if (depth >= layers.size()) return Fail(why, L"groups are nested too deeply");
             if (!layers[depth].Fit(device.Get(), target.width, target.height)) return Fail(why, L"cannot allocate a layer");
             const Texture layer = View(layers[depth], target.width, target.height);
             const float clear[4]{};
             context->ClearRenderTargetView(layer.target.Get(), clear);
-            if (!Bend(layer, q, c, at, texel, picture, mask, why)) return false;
+            if (!Bend(layer, q, c, at, texel, picture, mask, sides, why)) return false;
             DrawConstants over;
             Corners(&over, spans, target);
             over.mode = kLayer; over.opacity = p.opacity;
@@ -1124,6 +1184,7 @@ struct Renderer::State {
         key.append(ToUtf8(p.mask)); key.push_back(0);
         Edition(p.mask, &key);
         key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
+        key.append((const char *)room.sides.data(), sizeof(room.sides));
         EffectsKey(after, &key);
         if (key != e->bentKey || !e->bent.texture) {
             e->bentKey.clear();
@@ -1132,7 +1193,7 @@ struct Renderer::State {
             const float clear[4]{};
             const Texture bent = View(e->bent, w, h);
             context->ClearRenderTargetView(bent.target.Get(), clear);
-            if (!Bend(bent, inside, c, at, texel, picture, mask, why)) return false;
+            if (!Bend(bent, inside, c, at, texel, picture, mask, sides, why)) return false;
             std::map<std::wstring, MaskView> moved;
             size_t used = 0;
             for (const auto &effect : after) {
@@ -1146,11 +1207,12 @@ struct Renderer::State {
                 DrawConstants mc;
                 mc.mode = kTexture;
                 mc.sourceRect[0] = from->second.u; mc.sourceRect[1] = from->second.v;
-                if (!Bend(over, inside, mc, at, texel, from->second.view, nullptr, why)) return false;
+                std::copy(std::begin(c.room), std::end(c.room), mc.room);
+                if (!Bend(over, inside, mc, at, texel, from->second.view, nullptr, sides, why)) return false;
                 moved[effect.mask] = {s.view.Get(), (float)w / s.width, (float)h / s.height, true};
             }
             Surface *result = nullptr;
-            if (!chain.Run(after, {W, H, M, p.full}, &e->bent, &scratch, moved, shaders, in->data, soft, &result, why)) return false;
+            if (!chain.Run(after, {W, H, M, p.full, room}, &e->bent, &scratch, moved, shaders, in->data, soft, &result, why)) return false;
             if (result != &e->bent) {
                 const D3D11_BOX all{0, 0, 0, (UINT)w, (UINT)h, 1};
                 context->CopySubresourceRegion(e->bent.texture.Get(), 0, 0, 0, 0, result->texture.Get(), 0, &all);
@@ -1188,6 +1250,13 @@ struct Renderer::State {
         ParticlesKey(p, key);
         EffectsKey(effects, key);
         for (const auto &c : p.children) Key(c, key);
+    }
+    // What holding a node's picture at its sides depends on.
+    void RoomKey(const sg::Placed &p, const Room &room, std::string *key) const {
+        key->append((const char *)room.sides.data(), sizeof(room.sides));
+        if (!room.Tight()) return;
+        key->append(ToUtf8(p.mask)); key->push_back(0);
+        Edition(p.mask, key);
     }
     // Particles move all the time, and how many there are follows the density setting.
     void ParticlesKey(const sg::Placed &p, std::string *key) const {

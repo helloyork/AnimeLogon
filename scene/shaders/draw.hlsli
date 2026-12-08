@@ -16,4 +16,5 @@ cbuffer Draw : register(b0) {
     float inside;                     // 1 for a mesh to draw nothing where the quad would not
     float blend;                      // how it lands on what is below it (light.hlsli)
     float3 unused;
+    float4 room;                      // as in effects.hlsl, for a mesh: in parts of its box
 };
