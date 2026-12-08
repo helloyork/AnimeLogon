@@ -117,7 +117,7 @@ function Field({ label, htmlFor, wrong, children }: { label: string; htmlFor?: s
 }
 
 function Area({ id, value, rows, onChange }: { id: string; value: string; rows: number; onChange: (v: string) => void }) {
-  return <label className="field area"><textarea id={id} rows={rows} value={value} spellCheck={false} onChange={e => onChange(e.currentTarget.value)} /></label>;
+  return <label className="field multiline"><textarea id={id} rows={rows} value={value} spellCheck={false} onChange={e => onChange(e.currentTarget.value)} /></label>;
 }
 
 function Form({ form: f, set, replace, wrong, error }: {
