@@ -100,9 +100,10 @@ struct Setting {
 };
 
 // A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/>, <backdrop/>,
-// <texteffects/> or <textstyle/>. None for a <group> the author writes, whose settings mean what the
-// author makes of them.
-enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle };
+// <texteffects/>, <textstyle/>, <blend/> (how a panel is laid over what is under it) or <datetime/> (the date's
+// format and the language of the whole component, in place of the clock settings'; no element names it in extend).
+// None for a <group> the author writes, whose settings mean what the author makes of them.
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop, TextEffects, TextStyle, Blend, DateTime };
 
 struct Group {
     std::wstring id;
@@ -111,7 +112,7 @@ struct Group {
     bool properties = false;  // written in <properties>: a row of the Properties card
     std::wstring toggle;      // toggle={Settings...}: the key of the switch its row or card carries; empty for none
     // A ready-made group's fields the person is not offered: those its `without` names that the tag gives a
-    // value, and what only the author sets (a backdrop's recolors, glow-reach and sheen). Each has the value
+    // value, and what only the author sets (a backdrop's recolors, glow-reach, sheen and around). Each has the value
     // written, or follows the setting whose key is `follows`.
     struct Fixed {
         std::wstring field, value, follows;
@@ -940,11 +941,14 @@ Imports ImportsFrom(const std::wstring &dir, bool trusted);
 
 // Where component.alc went wrong, for an editor to mark: the file (empty for component.alc itself,
 // "feed.alc" for a file it imports), the line and the column there (from 1; the column counts UTF-16
-// code units, as editors do; 0 when not known), and what went wrong, without the place.
+// code units, as editors do; 0 when not known), and what went wrong, without the place. `unknown`
+// when it is an element, attribute, setting, function or property this version does not know, which a
+// later one may: the component is then perhaps not wrong but newer.
 struct ParseFailure {
     std::wstring file;
     int line = 0, column = 0;
     std::wstring message;
+    bool unknown = false;
 };
 
 // Where something is written: `file` empty for component.alc itself, or one it imports; line and

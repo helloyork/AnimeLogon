@@ -26,6 +26,10 @@ Changes merged into the develop branch for the next release.
 - For component authors, two more templates for `alc new`: `adjustable-clock`, a clock and date with a font, a weight, the date's place and text effects to choose, and `picture-ring`, a picture the person chooses with a spectrum around it.
 - For component authors, ready-made text styles: `<textstyle id="title" label="Title"/>` in `<settings>` gives a text its font, weight, size, color, opacity, letter spacing, most width and the rest, and `extend="title"` on an element draws it that way, without settings or CSS of your own. `show` gives the text a switch, `without` leaves settings out, and settings written inside are added or take the place of the ready-made ones. `extend` now works on any element that holds text, and `extend:id={condition}` applies a group while the condition holds.
 - The background plate of components that use the ready-made `<backdrop/>` can be filled with acrylic, clear glass, light acrylic, a gradient or a picture you choose, and have an outline with a color, a thickness and a glow, and a shadow. The ready-made text effects (`<texteffects/>`) can fill the text with a gradient. Both are on the component's page, under Properties. Until you change them, such components look as before.
+- Every built-in component can blend with the wallpaper: set **Blend mode** on the component's page to **Overlay**, **Soft light**, **Screen**, **Multiply** or **Difference**. The whole component blends, its plate and its reflection too. Other components have it when they write the ready-made `<blend/>`.
+- For component authors, `Time.format(pattern, language, zone)` writes the date and time by a pattern: `Time.format("MM.dd")` gives 12.07, and `Time.format("EEEE", "en")` gives Monday on a Chinese lock screen too. What is left out follows the clock settings. `alc check` warns of letters in a pattern that are no field.
+- Clocks can write the date in another format and in a language of their own, whatever the clock settings say: set **Date format** and **Language** on the component's page. **Clock**, **Analog clock**, **Compact clock** and **Stacked clock** have both, with **Custom** for a format you write, such as `MM.dd EEE`; **Calendar**, **Date card**, **Flip clock**, **Word clock** and **World clock** have the language.
+- For component authors, the ready-made `<datetime/>` gives a component **Date format** and **Language**: `Time.date`, the names of months and weekdays, AM/PM and the component's own translations follow them, with nothing more to write. `<backdrop around="content">` makes the plate take in what stands out beside the element, such as a unit placed past its edge.
 
 ### Changed
 
@@ -34,6 +38,7 @@ Changes merged into the develop branch for the next release.
 - Creating a theme from a wallpaper that is already in your library is now under **Import… › Theme › Wallpaper in your library**.
 - While the display is off and the PC is not locked, as on a laptop with its lid closed, AnimeLogon no longer starts a plug-in, a scene or a web page to draw the still picture the next lock screen comes up on, so the graphics card is left alone. The picture is drawn 20 seconds after the display is back on. A lock before that comes up on the picture there was, and a plug-in whose light follows the time of day runs on from that light to the present one. For plug-in authors, the engine reference says when prepare mode runs.
 - For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
+- When a component can't be imported because it uses something this version of AnimeLogon doesn't have, the message says it may need a newer version. Before, it only said that the component's markup had an error.
 
 ### Fixed
 
@@ -48,6 +53,9 @@ Changes merged into the develop branch for the next release.
 - In a component's styles, lengths in `em` go by the element's own font size also when its `style` sets another font size than the sheet. Before, what the sheet wrote in `em`, such as letter spacing, went by the sheet's font size.
 - Components with a background plate and a reflection both turned on: the reflection begins at the plate's lower edge. Before, in the built-in components it began under the text and lay over the plate.
 - **Word clock**: with the plate filled with **Light acrylic**, the time takes the **Light card text color** as the part of the day did. Before, it stayed white and could hardly be read.
+- **Clock** with a background plate: the plate takes in AM/PM. Before, AM/PM stood partly outside it when the time was about as wide as the date.
+- On the theme page, a component that moves, such as a spectrum, keeps its glass while you drag it, and a component you drag stays under the moving ones over it. Before, its glass was gone until you let go, and it lay over all of them.
+- **Now playing** with **Icon before title** turned on: the background plate takes in the icon. Before, the icon stood partly outside it.
 
 ## 1.2.1
 

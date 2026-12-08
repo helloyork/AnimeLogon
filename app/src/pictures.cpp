@@ -797,6 +797,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                             }
                             placedAt.frame = D2D1::RectF(b.frame.left + r.left, b.frame.top + r.top, b.frame.right + r.left, b.frame.bottom + r.top);
                             placedAt.rotate = b.rotate;
+                            placedAt.blend = skin::BlendOf(resolved);
                             bounds->push_back(placedAt);
                         }
                 }

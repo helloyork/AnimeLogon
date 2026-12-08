@@ -4,6 +4,10 @@ import type { Group, Setting } from '../types';
 
 const nameOf = (g: Group, st: Setting) => st.id.slice(g.id.length + 1);
 
+// Whether a ready-made group's settings are rows of the Appearance card, after the component's own, instead of a
+// card or a page: how it blends, and the format and language of its dates.
+export const inLook = (g: Group) => g.preset === 'blend' || g.preset === 'datetime';
+
 // A ready-made group's setting in the units the same value has on a format 1 panel: a shadow's and a
 // backdrop's lengths in em, an animation's times in seconds.
 export function presetViewKey(g: Group, st: Setting) {

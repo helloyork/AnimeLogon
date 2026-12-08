@@ -443,6 +443,12 @@ void WriteCovers(json::Writer &w, const std::map<std::wstring, std::wstring> &co
     w.EndObject();
 }
 
+// What a picture of one component over nothing is to be laid over the page's wallpaper with, as a header
+// (X-Part-Blend: CSS's mix-blend-mode), where that is not as any picture is.
+std::wstring BlendHeader(skin::Blend blend) {
+    return blend == skin::Blend::Normal ? L"" : std::wstring(L"\r\nX-Part-Blend: ") + skin::CssName(blend);
+}
+
 // A picture's glass as a header for the page (X-Part-Glass): the picture's size and the glass, as JSON,
 // and what covers the glass that is under a layer.
 std::wstring GlassHeader(const std::vector<Glass> &glasses, UINT width, UINT height, const std::map<std::wstring, std::wstring> &covers = {}) {
@@ -1387,6 +1393,13 @@ void Host::SendPreview(int seq) {
     w.Key(L"glass").BeginArray();
     for (const Glass &g : glasses_) WriteGlass(w, g);
     w.EndArray();
+    // The components that blend with what is under them, and how (CSS's mix-blend-mode): the page blends one
+    // it moves itself.
+    w.Key(L"blends").BeginObject();
+    std::set<std::wstring> blending;
+    for (const Bound &b : bounds_)
+        if (b.blend != skin::Blend::Normal && blending.insert(b.instance).second) w.Member(b.instance, skin::CssName(b.blend));
+    w.EndObject();
     // What covers the components it draws itself, the glass included (Covers).
     WriteCovers(w, previewCovers_);
     // Several only when spanning: the displays, in the picture's pixels.
@@ -1493,8 +1506,9 @@ void Host::RenderPreview(bool live) {
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum or move on their own are left
     // out of the picture and the page draws them from frames, as the logon screen draws them
-    // (livepanels.h). Not on a wall of displays, where one component can be drawn on several of them.
-    if (previewMotion_ && screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t);
+    // (livepanels.h); and over a wallpaper the page plays, those that blend with it. Not on a wall of
+    // displays, where one component can be drawn on several of them.
+    if (screens_.empty() && library_.settings().components) previewMoving_ = live_.Panels(t, previewMotion_, previewLayer_);
     Picture p;
     // The stage: a <picture> with none chosen shows the sample picture.
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
@@ -1503,6 +1517,11 @@ void Host::RenderPreview(bool live) {
     // As large as the stage, whatever this picture is reduced to: the page keeps them from one to the next.
     if (library_.settings().components) previewCovers_ = Covers(library_.open(), t, previewW_, previewH_, true);
     ++previewRev_;
+}
+
+std::vector<std::wstring> Host::LivePanelsAsked(const theme::Theme &t, const std::wstring &query) const {
+    const bool moving = Param(query, L"moving") == L"1", blending = Param(query, L"blending") == L"1";
+    return moving || blending ? live_.Panels(t, moving, blending) : std::vector<std::wstring>();
 }
 
 std::map<std::wstring, std::wstring> Host::Covers(const std::wstring &themeId, const theme::Theme &t, UINT width, UINT height, bool wall) {
@@ -2391,9 +2410,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             Shape(id, w, &h);
             const std::vector<Screen> wall = Wall(w, h);
             const theme::Theme t = library_.Edited(id);
-            // With moving=1, without the panels the page draws from frames over it (moving/<theme>.json).
+            // With moving=1 or blending=1, without the panels the page draws from frames over it
+            // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
-            if (Param(query, L"moving") == L"1" && wall.empty() && library_.settings().components) unseen = live_.Panels(t);
+            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
             if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
                                 &wall, L"", nullptr, id, &unseen))
                 body = Bmp(p);
@@ -2409,9 +2429,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
-            // With moving=1, as thumb/ leaves them out.
+            // With moving=1 or blending=1, as thumb/ leaves them out.
             std::vector<std::wstring> unseen;
-            if (Param(query, L"moving") == L"1" && wall.empty()) unseen = live_.Panels(t);
+            if (wall.empty()) unseen = LivePanelsAsked(t, query);
             std::vector<Glass> glasses;
             if (pictures_.Theme(t, w, h, Draw::ComponentsOnly, &p, nullptr, &wall, L"", nullptr, L"", &unseen, &glasses)) {
                 body = Png(p);
@@ -2624,6 +2644,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now, L"", nullptr, &glasses)) {
                 body = Png(p);
                 glassHeader = GlassHeader(glasses, w, h);
+                if (!placed.empty()) liveHeaders = BlendHeader(placed.front().blend);
                 for (const Bound &b : placed)
                     if (b.holds) {
                         wchar_t box[96];
@@ -2655,7 +2676,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             bool same = false, moving = false;
             int rate = kFpsDisplay;
             std::vector<SkinView::Glass> glass;
-            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass)) {
+            skin::Blend blend = skin::Blend::Normal;
+            if (session->Frame(instance, &p, &where, &same, &moving, &rate, &glass, &blend)) {
+                liveHeaders += BlendHeader(blend);
                 liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
                 // A step of its cap while it moves; the page asks again sooner after an input.
                 if (moving) liveHeaders += L"\r\nX-Live-Next: " + std::to_wstring(rate > 0 ? std::max(1, 1000 / rate) : 0);
@@ -2673,8 +2696,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         }
         type = L"image/bmp";
     } else if (path.rfind(L"moving/", 0) == 0 && EndsWith(path, L".json")) {
-        // The panels of a theme the page draws from frames over a picture that leaves them out
-        // (moving/<theme>.json, the pictures asked for with moving=1): {"panels": ["<instance>.p<n>"]}.
+        // The panels of a theme the page draws from frames over a picture that leaves them out: with
+        // moving=1 those that move, with blending=1 those that blend with the wallpaper, for one the page
+        // plays (moving/<theme>.json, the pictures asked for with the same): {"panels": ["<instance>.p<n>"]}.
         // None on a wall of displays, nor where components are not shown. `covers`: what covers those that
         // have a layer over them (Covers).
         const std::wstring id = path.substr(7, path.size() - 7 - 5);
@@ -2687,7 +2711,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             Shape(id, width, &height);
             if (Wall(width, height).empty()) {
                 const theme::Theme t = library_.Edited(id);
-                const std::vector<std::wstring> panels = live_.Panels(t);
+                const std::vector<std::wstring> panels = LivePanelsAsked(t, query);
                 for (const std::wstring &part : panels) w.String(part);
                 if (!panels.empty()) covers = Covers(id, t, width, height, false);
             }
@@ -2706,6 +2730,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // (`library=1`). X-Live-Next: in how many milliseconds the next frame is worth asking for. 204
         // when it is as last sent, unless `fresh=1` (a page's first frame of it), and while the window
         // is minimized, when it is not drawn at all. X-Part-Glass: its glass, which the page draws under it.
+        // X-Part-Blend: what it is laid over the wallpaper with, also with a 204.
         // X-Part-Patch: "left,top,right,bottom" in the frame's pixels, when the picture is only the part
         // of the frame that changed since the last one sent, to be put there over it.
         const size_t slash = path.find(L'/', 7);
@@ -2735,10 +2760,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 int next = kLiveIdleMs;
                 std::vector<SkinView::Glass> glass;
                 RECT patch{};
+                skin::Blend blend = skin::Blend::Normal;
                 if (h >= 16 && live_.Frame(lock ? L"lock" : library ? L"library" : L"stage", library_.Edited(id), instance, panel, w, h,
                                            moment ? &*moment : nullptr, !lock && !library, &p, &where,
-                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch)) {
-                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next);
+                                           Param(query, L"fresh") == L"1" ? nullptr : &same, &next, &glass, &patch, &blend)) {
+                    liveHeaders = L"\r\nX-Live-Next: " + std::to_wstring(next) + BlendHeader(blend);
                     liveSame = same;
                     // Only the part that changed, where it goes in the frame given last.
                     if (!same && !IsRectEmpty(&patch))

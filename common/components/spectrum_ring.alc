@@ -37,6 +37,7 @@
             default="1" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  <blend/>
 
   <group id="content" label="显示内容">
     <choice id="center" label="中心" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。" default="cover">
@@ -97,7 +98,7 @@
 <div anchor="center"
      size="12"
      margin="4.5"
-     extend="animation shadow backdrop reflection"
+     extend="animation shadow backdrop reflection blend"
      style="opacity: {Settings.opacity}">
   <div class="ring" style="width: {D}rem; height: {D}rem">
     <spectrum mode="ring"

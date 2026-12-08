@@ -1,7 +1,7 @@
 // Which settings of a ready-made group its page shows (src/editor/readymade.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { shownIn } from '../src/editor/readymade.ts';
+import { inLook, shownIn } from '../src/editor/readymade.ts';
 
 const plate = {
   opacity: '1', shape: 'plate', fill: 'acrylic', tint: '0.4', color: '#000000', radius: '0.3', padding_x: '0.6', padding_y: '0.4',
@@ -23,6 +23,10 @@ test('a plate shows what its fill uses', () => {
   assert.ok(!of({ blur: '0' }).includes('saturation'));
   // A fill of the component's own is drawn with the color.
   assert.ok(of({ fill: 'cover' }).includes('color') && of({ fill: 'cover' }).includes('blur'));
+});
+
+test('blending, and the date and its language, are rows of the Appearance card', () => {
+  assert.deepEqual(['blend', 'datetime', 'backdrop', 'textstyle', undefined].filter(preset => inLook({ id: 'g', preset })), ['blend', 'datetime']);
 });
 
 test('settings left off the page hide nothing', () => {

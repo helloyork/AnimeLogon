@@ -45,8 +45,11 @@ public:
     // The panels of `theme`'s visible instances that hold a spectrum or move on their own, as
     // "<instance>.p<n>" (a format 2 one by its place among its markup's panels): the still pictures
     // leave them unseen (Pictures::Theme), in their places, and the page lays the moving ones over
-    // them.
-    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme) const;
+    // them. With `blending`, for a picture of the components alone over a wallpaper the page plays,
+    // those that blend with the wallpaper too (skin::Panel::blend): in that picture they would have
+    // nothing to blend with, so the page blends each from frames of its own. Without `moving`, where
+    // nothing is to move, only those of them that are still.
+    std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme, bool moving = true, bool blending = false) const;
 
     // Panel `panel` (from 1) of instance `instance` of `theme`, as a display of `width` x `height`
     // shows it: the part of the picture it can touch, premultiplied, and where that is (`where`; an
@@ -62,10 +65,12 @@ public:
     // theme's, or cannot be drawn. `glasses`, if given, gets the glass of a frame drawn, in the
     // picture's pixels (SkinView::Glasses), which shows nothing drawn over nothing: the page draws it.
     // `patch`, if given (with `same`): only the part of the frame that changed since the last one
-    // given, where it lies in the frame (LivePreview::Draw); empty for the whole frame.
+    // given, where it lies in the frame (LivePreview::Draw); empty for the whole frame. `blend`, if given:
+    // what the page is to lay it over what is under it with, also where nothing else changed.
     bool Frame(const std::wstring &stream, const animelogon::theme::Theme &theme, const std::wstring &instance, size_t panel,
                UINT width, UINT height, const LockMoment *lock, bool samples, animelogon::Picture *out, RECT *where, bool *same,
-               int *next, std::vector<animelogon::SkinView::Glass> *glasses = nullptr, RECT *patch = nullptr);
+               int *next, std::vector<animelogon::SkinView::Glass> *glasses = nullptr, RECT *patch = nullptr,
+               animelogon::skin::Blend *blend = nullptr);
 
     // The power the machine is on, which picks the components' frame rate cap; on mains power, not
     // saving energy, until told.

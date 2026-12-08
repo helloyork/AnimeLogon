@@ -427,6 +427,151 @@ TEST(AlcGroupsABackdropShowsThePictureChosen) {
     CHECK(d.Count(isBlue) == 0 && std::abs(d.Count(isGreen) - 144 * 72) < 1400);
 }
 
+// --- blending -------------------------------------------------------------------------------------
+
+TEST(AlcGroupsAPanelBlendsWithWhatIsUnderIt) {
+    const auto c = Compile(L"<settings><blend/><reflection gap=\"0\" opacity=\"1\" length=\"1\"/></settings>"
+                           L"<div anchor=\"center\" size=\"10\" extend=\"blend reflection\" class=\"own\" style=\"width: 2rem; height: 1rem; background: #FFFFFF\"></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(Fallback(*c, L"blend.mode") == L"normal" && Render(c).panels[0].blend == skin::Blend::Normal);
+    CHECK(Render(c, {{L"blend.mode", L"soft-light"}}).panels[0].blend == skin::Blend::SoftLight);
+    // White over black: shown by a screen, nothing by a multiply, and its reflection goes the same way.
+    auto white = [](int r, int g, int b) { return r > 200 && g > 200 && b > 200; };
+    auto any = [](int r, int g, int b) { return r + g + b > 30; };
+    Drawn d;
+    CHECK(d.Of(c, {{L"blend.mode", L"screen"}, {L"reflection.edge", L"bottom"}}) && std::abs(d.Count(white) - 72 * 36) < 900 && d.Count(any) > 72 * 45);
+    CHECK(d.Of(c, {{L"blend.mode", L"multiply"}, {L"reflection.edge", L"bottom"}}) && d.Count(any) == 0);
+    CHECK(d.Of(c, {{L"reflection.edge", L"bottom"}}) && d.Count(any) > 72 * 45);
+    // The component's own rule wins; only a panel blends with the wallpaper.
+    const auto own = Compile(L"<settings><blend mode=\"multiply\"/></settings><div extend=\"blend\" class=\"own\">a</div><style>.own { mix-blend-mode: screen; }</style>");
+    CHECK(own && Render(own).panels[0].blend == skin::Blend::Screen);
+    CHECK(Fails(L"<settings><blend/></settings><div><p extend=\"blend\">a</p></div>", L"is a panel's"));
+    CHECK(SettingsFail(L"<blend mode=\"dissolve\"/>", L"is not a value for mode"));
+}
+
+// --- Time.format ----------------------------------------------------------------------------------
+
+TEST(AlcTimeFormatFollowsTheClockWhereNothingIsSaid) {
+    const auto c = Compile(L"<div><p>{Time.format()}</p><p>{Time.date}</p><p>{Time.format('MM.dd')}</p><p>{Time.format('EEEE', 'zh-Hans')}</p><p>{Time.format(nil, 'ja')}</p>"
+                           L"<p>{Time.format('EEE HH:mm', nil, 'Nowhere') or 'no zone'}</p><p>{Time.format('', '') == Time.date}</p></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::wstring words = boxes::Words(Render(c));
+    std::printf("  %s\n", ToUtf8(words).c_str());
+    const size_t bar = words.find(L'|');
+    CHECK(bar != std::wstring::npos && words.compare(bar + 1, bar, words, 0, bar) == 0);
+    CHECK(words.find(L"|12.07|星期一|") != std::wstring::npos && words.find(L"|12月7日") != std::wstring::npos && words.find(L"|no zone|true") != std::wstring::npos);
+    // It is read again with the seconds only where it writes them.
+    alc::Reads read;
+    alc::Instance(c, {}).Render(At(), &read);
+    CHECK(!read.seconds);
+    const auto seconds = Compile(L"<div>{Time.format('ss')}</div>");
+    CHECK(seconds != nullptr);
+    if (seconds) alc::Instance(seconds, {}).Render(At(), &read);
+    CHECK(read.seconds);
+}
+
+// --- a plate round what stands out beside its element ---------------------------------------------
+
+TEST(AlcGroupsAPlateTakesInWhatStandsOutBesideItsElement) {
+    // An element 100 wide in the middle, holding a red box 40 wide that begins at its right edge (or its left).
+    const auto card = [](const wchar_t *around, const wchar_t *side) {
+        return Compile(std::wstring(L"<settings><backdrop opacity=\"1\" fill=\"color\" color=\"#0000FF\" shape=\"plate\" radius=\"0\" padding-x=\"0\" padding-y=\"0\" ") + around +
+                       L"/></settings><div anchor=\"center\" size=\"10\" extend=\"backdrop\"><i class=\"own\"><i class=\"out\" style=\"" + side +
+                       L"\"></i></i></div><style>.own { position: relative; display: block; width: 100px; height: 60px; } .out { position: absolute; top: 20px; width: 40px; height: 10px; background: #FF0000; }</style>");
+    };
+    const auto blue = [](int r, int, int b) { return b > 200 && r < 50; };
+    const auto red = [](int r, int, int b) { return r > 200 && b < 50; };
+    struct Span {
+        int left = 640, right = 0;
+    };
+    Span plates[3], outs[3];
+    const wchar_t *const ways[3][2] = {{L"", L"left: 100%"}, {L"around=\"content\"", L"left: 100%"}, {L"around=\"content\"", L"right: 100%"}};
+    for (int n = 0; n < 3; ++n) {
+        std::wstring why;
+        Drawn d;
+        const auto c = card(ways[n][0], ways[n][1]);
+        CHECK(c != nullptr && d.Of(c));
+        if (d.bgra.empty()) return;
+        for (int x = 0; x < 640; ++x) {
+            if (d.Count(blue, x, x + 1)) plates[n].left = std::min(plates[n].left, x), plates[n].right = x + 1;
+            if (d.Count(red, x, x + 1)) outs[n].left = std::min(outs[n].left, x), outs[n].right = x + 1;
+        }
+        std::printf("  plate %d to %d, what stands out %d to %d\n", plates[n].left, plates[n].right, outs[n].left, outs[n].right);
+    }
+    const auto near2 = [](int a, int b) { return std::abs(a - b) <= 1; };
+    const int out = outs[0].right - outs[0].left;
+    CHECK(out > 20 && near2(outs[0].left, plates[0].right));
+    // The plate grows on the side where it stands out, as far as it does, and neither moves.
+    CHECK(outs[1].left == outs[0].left && outs[1].right == outs[0].right);
+    CHECK(plates[1].left == plates[0].left && near2(plates[1].right, plates[0].right + out));
+    CHECK(near2(plates[2].left, plates[0].left - out) && plates[2].right == plates[0].right);
+    CHECK(near2(outs[2].left, plates[2].left) && near2(outs[2].right, plates[0].left));
+    CHECK(SettingsFail(L"<backdrop around=\"words\"/>", L"around"));
+}
+
+// --- <datetime/> --------------------------------------------------------------------------------
+
+TEST(AlcDateTimeGivesTheComponentAFormatAndALanguageOfItsOwn) {
+    const std::wstring words = L"<strings lang=\"ja\"><string key=\"hello\">\u3053\u3093</string></strings>";
+    const auto c = std::make_shared<alc::Component>();
+    std::wstring why;
+    const bool parsed = alc::Parse(ToUtf8(L"<meta format=\"2\" lang=\"en\" name=\"Dates\"/><settings><datetime/></settings>" + words +
+                                          L"<div><p>{Time.date}</p><p>{Time.text}</p><p>{Time.ampm}</p><p>{Time.dayname}</p><p>{t('hello')}</p><p>{Time.format()}</p><p>{Time.format('EEE')}</p></div>"),
+                                   c.get(), &why);
+    if (!parsed) std::printf("  %s\n", ToUtf8(why).c_str());
+    CHECK(parsed && c->groups.size() == 1 && c->groups[0].preset == alc::Preset::DateTime && c->settings.size() == 3);
+    if (!parsed) return;
+    auto said = [&](const Values &v) { return boxes::Words(Render(c, v)); };
+    const auto plain = Compile(L"<div><p>{Time.date}</p><p>{Time.text}</p><p>{Time.ampm}</p><p>{Time.dayname}</p><p>hello</p><p>{Time.format()}</p><p>{Time.format('EEE')}</p></div>");
+    CHECK(plain != nullptr && said({}) == boxes::Words(Render(plain)) && Render(c).language.empty());
+    // The date in a ready-made format and in one of the person's own; with nothing in it, as the clock settings say.
+    CHECK(said({{L"datetime.format", L"MM.dd"}}).find(L"12.07|") == 0);
+    CHECK(said({{L"datetime.format", L"custom"}, {L"datetime.pattern", L"d MMM 'at home'"}}).find(L"7 Dec at home|") == 0);
+    CHECK(said({{L"datetime.format", L"custom"}, {L"datetime.pattern", L""}}) == said({}));
+    CHECK(said({{L"datetime.pattern", L"yyyy"}}) == said({}));
+    // Another language: the date, the names, the marker, the component's words; the hours as they were.
+    const Values ja = {{L"datetime.language", L"ja"}, {L"datetime.format", L"EEEE"}};
+    std::printf("  %s\n  %s\n", ToUtf8(said({})).c_str(), ToUtf8(said(ja)).c_str());
+    CHECK(said(ja) == L"月曜日|9:05|午後|月曜日|\u3053\u3093|月曜日|月" && Render(c, ja).language == L"ja-JP");
+    // Read each second only where the format writes them.
+    alc::Reads read;
+    alc::Instance(c, ja).Render(At(), &read);
+    CHECK(!read.seconds);
+    alc::Instance(c, {{L"datetime.format", L"custom"}, {L"datetime.pattern", L"HH:mm:ss"}}).Render(At(), &read);
+    CHECK(read.seconds);
+    // The author's defaults, and the fields left out; once, and for no element.
+    const auto fixed = Compile(L"<settings><datetime format=\"M/d\" without=\"format pattern\" language=\"zh-Hant\"/></settings><div>{Time.date} {Time.dayname}</div>");
+    CHECK(fixed != nullptr && fixed->settings.size() == 1 && boxes::Words(Render(fixed)) == L"12/7 星期一");
+    CHECK(SettingsFail(L"<datetime/><datetime id=\"b\"/>", L"written once"));
+    CHECK(SettingsFail(L"<datetime without=\"zone\"/>", L"no field zone") && SettingsFail(L"<datetime language=\"fr\"/>", L"not a value"));
+    CHECK(Fails(L"<settings><datetime/></settings><div extend=\"datetime\">a</div>", L"no element names it"));
+}
+
+// --- what this version does not know ------------------------------------------------------------
+
+TEST(AlcSaysWhetherWhatItRefusesIsUnknownOrWrong) {
+    auto unknown = [](const std::wstring &text, bool is) {
+        alc::Component c;
+        std::wstring why;
+        alc::ParseFailure failure;
+        if (alc::Parse(ToUtf8(text), &c, &why, {}, nullptr, &failure)) return std::printf("  accepted: %s\n", ToUtf8(text).c_str()), false;
+        if (failure.unknown == is) return true;
+        return std::printf("  %s: %s\n", is ? "not unknown" : "unknown", ToUtf8(why).c_str()), false;
+    };
+    for (const wchar_t *text : {L"<settings><sparkle/></settings><div>a</div>", L"<settings><blend depth=\"2\"/></settings><div>a</div>", L"<settings><choice id=\"a\" label=\"A\" default=\"b\" icons=\"1\"/></settings><div>a</div>",
+                                L"<div><marquee>a</marquee></div>", L"<div sparkle=\"1\">a</div>", L"<div style=\"text-sparkle: 1\">a</div>", L"<div style:text-sparkle={1}>a</div>", L"<div use:drag={1}>a</div>",
+                                L"<style>div { text-sparkle: 1 }</style><div>a</div>", L"<div>{Time.sparkle(1)}</div>", L"<div>{Weather.now}</div>", L"<div>{#sparkle a}b{/sparkle}</div>",
+                                L"<permissions><camera description=\"x\"/></permissions><div>a</div>", L"<feed><sparkle id=\"a\"/></feed><div>a</div>"})
+        CHECK(unknown(kMeta + text, true));
+    CHECK(unknown(L"<meta format=\"3\" name=\"a\"/><div>a</div>", true));
+    for (const wchar_t *text : {L"<div>a", L"<div>{weather}</div>", L"<div>{upper()}</div>", L"<div style=\"color: 1\">a</div>", L"<div style=\"float: left\">a</div>", L"<p size=\"1\">a</p>", L"<div><p size=\"1\">a</p></div>",
+                                L"<settings><number id=\"a\" label=\"A\" default=\"9\" min=\"0\" max=\"1\"/></settings><div>a</div>", L"<settings><blend mode=\"sparkle\"/></settings><div>a</div>", L"<div>{Settings.nothing}</div>"})
+        CHECK(unknown(kMeta + text, false));
+    CHECK(unknown(L"<meta name=\"a\"/><div>a</div>", false));
+}
+
 // --- the words' gradient --------------------------------------------------------------------------
 
 TEST(AlcGroupsTheWordsTakeAGradient) {

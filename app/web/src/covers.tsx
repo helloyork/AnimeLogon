@@ -13,6 +13,7 @@
 // Masks refer to pictures kept in the page (an <svg> that shows nothing), loaded and decoded: an element
 // given one is covered in its very first frame.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { Blend } from './blend';
 import { fetchPicture, ORIGIN } from './native';
 
 // What covers each component that has a layer over it, by instance: where the native side serves it.
@@ -130,10 +131,11 @@ export function useCover(address: string | undefined): Cover | null | undefined 
 }
 
 // Holds what is drawn of a component over a whole picture, covered by what is served at `by`. Where nothing
-// covers it, it is as if this were not there.
-export function Covered({ by, children }: { by: string | undefined; children: ReactNode }) {
+// covers it, it is as if this were not there. `blend`: what it is blended with the wallpaper by (blend.ts),
+// which what it holds has as well: a masked element is blended as a whole, or not at all.
+export function Covered({ by, blend, children }: { by: string | undefined; blend?: Blend; children: ReactNode }) {
   const cover = useCover(by);
   const style: CSSProperties = cover === undefined ? { display: 'contents' }
-    : { position: 'absolute', inset: 0, pointerEvents: 'none', ...(cover ? { mask: `url(#${cover.mask})` } : { visibility: 'hidden' }) };
+    : { position: 'absolute', inset: 0, pointerEvents: 'none', mixBlendMode: blend, ...(cover ? { mask: `url(#${cover.mask})` } : { visibility: 'hidden' }) };
   return <div style={style}>{children}</div>;
 }

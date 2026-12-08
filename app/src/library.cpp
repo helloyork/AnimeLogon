@@ -227,6 +227,8 @@ std::wstring PresetLabel(alc::Preset preset) {
     case alc::Preset::Reflection: return i18n::Label(L"倒影");
     case alc::Preset::Backdrop: return i18n::Label(L"背景底板");
     case alc::Preset::TextEffects: return i18n::Label(L"文字效果");
+    case alc::Preset::Blend: return i18n::Label(L"混合模式");
+    case alc::Preset::DateTime: return i18n::Label(L"日期与语言");
     default: return L"";
     }
 }
@@ -253,6 +255,7 @@ const wchar_t *ControlName(skin::Control control) {
     case skin::Control::Toggle: return L"toggle";
     case skin::Control::Colors: return L"colors";
     case skin::Control::Picture: return L"picture";
+    case skin::Control::Text: return L"text";
     default: return L"slider";
     }
 }
