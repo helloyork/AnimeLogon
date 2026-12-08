@@ -37,6 +37,8 @@
 .btn.xs > svg { width: 14px; height: 14px; }
 .btn > .shield { width: 14px; height: 14px; }
 .btn:disabled { opacity: .4; cursor: default; pointer-events: none; }
+/* One that still says why when it is pointed at. */
+.btn[aria-disabled=true] { opacity: .4; cursor: default; }
 .btn.ghost.quiet { color: var(--text-2); }
 .btn.ghost.quiet:hover { color: var(--text-1); }
 

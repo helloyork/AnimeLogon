@@ -5,7 +5,7 @@
 // itself, apart from store.ts, and is read with useSteam.
 import { useSyncExternalStore } from 'react';
 import { listen, send } from '../native';
-import { openDialog, setTab, toast } from '../store';
+import { getState, openDialog, publishProject, setTab, toast } from '../store';
 import { list, t } from '../i18n';
 import type { Kind, OwnItem, PublishForm } from './publish';
 import { TAGS } from './tags';
@@ -122,11 +122,12 @@ export interface Own {
 // The theme or component in the publish dialog (PublishDialog.tsx), or an item whose details are changed there.
 export interface Publishing {
   kind: Kind;
-  source: string;     // the theme or component; empty for an item's details
+  source: string;     // the theme, component or project; empty for an item's details
   description: string;  // what a component says it is
   name: string;
   pictures: number;   // how many pictures the person chose for its components
   item: string;       // the item it was published as, as this computer remembers, or empty; the item whose details they are
+  copied?: boolean;   // `item` is that of the project this one was copied from
   // Its preview picture without the person's pictures and with them, once drawn; `error` when it could not be.
   covers: [Cover?, Cover?];
   picture: number;    // the author's own picture for it, a number that changes with it; 0 for none
@@ -380,7 +381,7 @@ export function unsubscribeFlow(chosen: ShelfItem[]) {
 }
 
 /* --- publishing --- */
-// What was filled in for a theme or component whose upload was started, or with '' for an item's details, until Steam
+// What was filled in for a theme, component or project whose upload was started, or with '' for an item's details, until Steam
 // has it or the person gives up: an upload that fails opens the dialog with it again.
 const filled = new Map<string, { form: PublishForm; error: string }>();
 
@@ -437,13 +438,13 @@ type SteamMessage =
   | { type: 'steamProgress'; id: string; done: number; total: number }
   | { type: 'steamInstalled'; id: string }
   | ({ type: 'steamItems' } & Shelf)
-  | { type: 'steamPublishDraft'; kind: Kind; source: string; name: string; description: string; pictures: number; item: string }
+  | { type: 'steamPublishDraft'; kind: Kind; source: string; name: string; description: string; pictures: number; item: string; copied?: boolean }
   | { type: 'steamOwn'; ok: boolean; error: string; message: string; items: OwnItem[]; components: string[] }
   | { type: 'steamDeleted'; itemId: string; ok: boolean; why: string }
   | { type: 'steamPublishCover'; source: string; pictures: boolean; rev: number; error: string }
   | { type: 'steamPublishPicture'; source: string; rev: number }
   | { type: 'steamPublished'; kind: Kind; source: string; name: string; ok: true; itemId: string; updated: boolean; needsLegalAgreement: boolean }
-  | { type: 'steamPublished'; kind: Kind; source: string; name: string; ok: false; itemId: string; why: string };
+  | { type: 'steamPublished'; kind: Kind; source: string; project: boolean; name: string; ok: false; itemId: string; why: string };
 
 // An item's subscription in what is shown of it.
 function marked(id: string, subscribed: boolean): Partial<SteamState> {
@@ -586,8 +587,11 @@ function receive(m: SteamMessage) {
         const was = filled.get(m.source);
         const item = m.itemId || was?.form.item || '';
         if (was) filled.set(m.source, { form: { ...was.form, item }, error: m.why });
-        if (m.source) openPublish(m.kind, m.source);
-        else openDetails(item);
+        if (!m.source) openDetails(item);
+        else if (!m.project) openPublish(m.kind, m.source);
+        else if (getState().project?.id === m.source) publishProject();
+        // Closed meanwhile: it starts from what was filled in when it is published next.
+        else openDialog({ kind: 'problem', text: t('publish.failed', { why: m.why }) });
         break;
       }
       filled.delete(m.source);

@@ -1,7 +1,7 @@
 // The publish dialog's form (src/steam/publish.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formOf, itemFor, newForm, ratingOf, wrongIn } from '../src/steam/publish.ts';
+import { formOf, itemFor, newForm, ratingOf, startForm, wrongIn } from '../src/steam/publish.ts';
 
 const item = (patch = {}) => ({
   id: '700', kind: 'theme', title: 'Night', description: 'Rain.', visibility: 'unlisted', rating: 'Everyone',
@@ -43,6 +43,17 @@ test('a component has no genre, and its new version goes to the item with its na
   assert.equal(itemFor(own, 'component', '2', 'Other'), undefined);
   assert.equal(itemFor(own, 'theme', '', 'Dial'), undefined);
   assert.equal(itemFor([...own, item({ id: '4', kind: 'component', title: 'Dial' })], 'component', '', 'Dial'), undefined);
+});
+
+test('a copied project is asked once whether it is another item', () => {
+  const own = [item()], p = { kind: 'theme', item: '700', name: 'Dusk', description: '' };
+  assert.equal(startForm(own, p).item, '700');
+  assert.equal(startForm(own, p).undecided, undefined);
+  const asked = startForm(own, { ...p, copied: true });
+  assert.deepEqual([asked.item, asked.title, asked.undecided], ['', 'Dusk', true]);
+  assert.equal(wrongIn({ ...asked, genre: 'Anime', sexual: 'none', violence: 'none', rights: true }).item, 'required');
+  assert.equal(startForm([], { ...p, copied: true }).undecided, undefined);
+  assert.equal(startForm([item({ id: '9' })], { ...p, copied: true }).undecided, undefined);
 });
 
 test('only the answers Steam keeps are read back from a rating', () => {
