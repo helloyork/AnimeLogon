@@ -92,7 +92,7 @@ bool ReadBindings(std::string_view text, Bindings *out) {
             if (c < '0' || c > '9') return false;
             n = n * 10 + (uint64_t)(c - '0');
         }
-        if (n > UINT32_MAX || out->size() >= scenegraph::kMaxImages || !out->emplace(FromUtf8(text.substr(0, eq)), (uint32_t)n).second) return false;
+        if (n > UINT32_MAX || out->size() >= scenegraph::kMaxImages + scenegraph::kMaxRigs || !out->emplace(FromUtf8(text.substr(0, eq)), (uint32_t)n).second) return false;
         text.remove_prefix(end + 1);
     }
     return true;
@@ -110,7 +110,7 @@ bool CheckLive(const scenegraph::Document &document, std::wstring *why) {
     for (const auto &a : document.assets) {
         const wchar_t *what = nullptr;
         switch (a.kind) {
-        case scenegraph::AssetKind::Image: case scenegraph::AssetKind::Mask: case scenegraph::AssetKind::Sound: break;
+        case scenegraph::AssetKind::Image: case scenegraph::AssetKind::Mask: case scenegraph::AssetKind::Sound: case scenegraph::AssetKind::Rig: break;
         case scenegraph::AssetKind::Frames: what = L"a frame sequence"; break;
         case scenegraph::AssetKind::Video: what = L"a video"; break;
         case scenegraph::AssetKind::Lottie: what = L"a Lottie animation"; break;

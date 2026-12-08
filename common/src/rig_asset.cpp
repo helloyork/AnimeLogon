@@ -7,6 +7,7 @@
 #include "animelogon/rig.h"
 
 namespace animelogon::rig {
+static_assert(kMaxBytes == scenedraft::kMaxRigBytes);
 namespace {
 
 void Put16(std::vector<uint8_t> &out, uint32_t n) {

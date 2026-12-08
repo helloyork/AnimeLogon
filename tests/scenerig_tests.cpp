@@ -1,0 +1,647 @@
+// Layers of a scene bent by bones: what the format takes and refuses, the rigs checked against the document,
+// and bent layers drawn by the renderer scene.exe runs, here on WARP, and while a scene is being made.
+#include "check.h"
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include "animelogon/rig.h"
+#include "animelogon/scenegraph.h"
+#include "animelogon/scenelive.h"
+#include "animelogon/scenestage.h"
+#include "animelogon/text.h"
+#include "renderer.h"
+#include "texencode.h"
+using namespace animelogon;
+using Microsoft::WRL::ComPtr;
+namespace sg = animelogon::scenegraph;
+namespace sd = animelogon::scenedraft;
+namespace {
+
+// --- A head of hair: a grey cap and, three pixels apart, a red and a blue strand, their edges soft. ---
+
+constexpr int kWidth = 120, kHeight = 160;
+double Soft(double x, double y, double l, double t, double r, double b) {
+    return std::clamp(std::min({x - l, r - x, y - t, b - y}) + 0.5, 0.0, 1.0);
+}
+uint32_t Hair(double x, double y) {
+    const double cap = Soft(x, y, 10, 8, 110, 50), red = Soft(x, y, 16, 40, 58, 150), blue = Soft(x, y, 61, 40, 104, 150);
+    const uint32_t colour = y < 48 ? 0x808080 : x < 59.5 ? 0xE02010 : 0x1030E0;
+    return (uint32_t)std::lround(255 * std::max({cap, red, blue})) << 24 | colour;
+}
+std::vector<uint8_t> HairPixels(int scale = 1) {
+    std::vector<uint8_t> bgra((size_t)kWidth * kHeight * scale * scale * 4);
+    for (int y = 0; y < kHeight * scale; ++y)
+        for (int x = 0; x < kWidth * scale; ++x) {
+            const uint32_t c = Hair((x + 0.5) / scale, (y + 0.5) / scale);
+            uint8_t *p = &bgra[((size_t)y * kWidth * scale + x) * 4];
+            p[0] = (uint8_t)c, p[1] = (uint8_t)(c >> 8), p[2] = (uint8_t)(c >> 16), p[3] = (uint8_t)(c >> 24);
+        }
+    return bgra;
+}
+std::vector<rig::Bone> HairBones() {
+    std::vector<rig::Bone> b{{L"cap", -1, 20. / kWidth, 24. / kHeight, 100. / kWidth, 24. / kHeight, true}};
+    for (int s = 0; s < 2; ++s)
+        for (int i = 0; i < 4; ++i)
+            b.push_back({(s ? L"blue-" : L"red-") + std::to_wstring(i + 1), i ? (int)b.size() - 1 : 0, (s ? 82. : 37.) / kWidth, (50. + i * 25) / kHeight,
+                         (s ? 82. : 37.) / kWidth, (75. + i * 25) / kHeight});
+    return b;
+}
+const std::vector<uint8_t> &HairRig() {
+    static const std::vector<uint8_t> file = [] {
+        sd::Pixels p{sd::Format::Color, kWidth, kHeight, HairPixels()};
+        const auto bones = HairBones();
+        rig::MeshOptions options;
+        options.spacing = 1.0 / 30;
+        rig::Mesh mesh;
+        rig::Rig r;
+        std::wstring why;
+        CHECK(rig::BuildMesh(p, nullptr, &bones, options, &mesh, &why) && rig::Bind(mesh, bones, &r, &why));
+        return rig::Write(r);
+    }();
+    return file;
+}
+
+// --- Reading ---
+
+const std::string kAssets =
+    "<image id=\"hair\" file=\"hair.tex\"/><image id=\"other\" file=\"other.tex\"/><frames id=\"blink\"><frame file=\"hair.tex\"/></frames>"
+    "<mask id=\"tip\" file=\"tip.tex\"/><rig id=\"bones\" file=\"rigs/hair.rig\"/>";
+std::string Scene(const std::string &body, const std::string &settings = "", const std::string &assets = kAssets, int w = kWidth, int h = kHeight) {
+    return "<scene format=\"2\" name=\"t\" width=\"" + std::to_string(w) + "\" height=\"" + std::to_string(h) + "\">" +
+           (settings.empty() ? "" : "<settings>" + settings + "</settings>") + "<assets>" + assets + "</assets>" + body + "</scene>";
+}
+std::string Layer(const std::string &inside, const std::string &attributes = "") {
+    return "<layer id=\"l\" source=\"hair\" rig=\"bones\"" + attributes + ">" + inside + "</layer>";
+}
+bool Parses(const std::string &text, sg::Document *d = nullptr, std::wstring *why = nullptr) {
+    sg::Document own;
+    std::wstring reason;
+    const bool ok = sg::Parse(text, sg::Mode::Package, d ? d : &own, &reason);
+    if (why) *why = reason;
+    return ok;
+}
+
+// --- Drawing ---
+
+struct Picture {
+    int width = 0, height = 0;
+    std::vector<uint8_t> bgra;
+    // Red, green, blue.
+    std::array<int, 3> At(double x, double y) const {
+        const uint8_t *p = &bgra[((size_t)y * width + (size_t)x) * 4];
+        return {p[2], p[1], p[0]};
+    }
+};
+int Furthest(const Picture &a, const Picture &b) {
+    if (a.bgra.size() != b.bgra.size() || a.bgra.empty()) return 999;
+    int most = 0;
+    for (size_t i = 0; i < a.bgra.size(); ++i) most = std::max(most, std::abs(a.bgra[i] - b.bgra[i]));
+    return most;
+}
+struct Stage {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    scene::Files files;
+    Stage() {
+        D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context);
+        Hair(1, false);
+        files.push_back({L"rigs/hair.rig", HairRig()});
+        // Lets through the red strand's lower end.
+        Mask(L"tip.tex", [](int x, int y) { return x < 60 && y >= 110; });
+    }
+    void Put(const std::wstring &name, std::vector<uint8_t> bytes) {
+        for (auto &f : files) if (f.name == name) { f.bytes = std::move(bytes); return; }
+        files.push_back({name, std::move(bytes)});
+    }
+    // The picture `scale` times as large; with `cut`, without its empty margins.
+    void Hair(int scale, bool cut) {
+        const auto bgra = HairPixels(scale);
+        const uint32_t w = kWidth * scale, h = kHeight * scale;
+        scene::PictureRegion region{w, h, 8u * scale, 4u * scale, 104u * scale, 148u * scale};
+        std::vector<uint8_t> tex;
+        std::wstring why;
+        if (!cut) CHECK(scene::EncodeTexture(device.Get(), bgra.data(), w, h, (size_t)w * 4, scene::TextureKind::Exact, &tex, &why));
+        else CHECK(scene::EncodeTexture(device.Get(), bgra.data() + ((size_t)region.y * w + region.x) * 4, region.width, region.height, (size_t)w * 4,
+                                        scene::TextureKind::Exact, &tex, &why, &region));
+        Put(L"hair.tex", tex);
+        Put(L"other.tex", tex);
+    }
+    void Mask(const std::wstring &name, const std::function<bool(int, int)> &white) {
+        std::vector<uint8_t> bgra((size_t)kWidth * kHeight * 4, 255), tex;
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x)
+                if (!white(x, y)) memset(&bgra[((size_t)y * kWidth + x) * 4], 0, 3);
+        std::wstring why;
+        CHECK(scene::EncodeTexture(device.Get(), bgra.data(), kWidth, kHeight, kWidth * 4, scene::TextureKind::Mask, &tex, &why));
+        Put(name, tex);
+    }
+    bool Import(const std::string &xml, scene::Files *library, std::wstring *why) {
+        scene::Files package = files;
+        package.push_back({L"scene.xml", {xml.begin(), xml.end()}});
+        return scene::Import(device.Get(), package, library, why);
+    }
+    ComPtr<ID3D11Texture2D> Output(int w, int h, bool read) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+        if (read) d.Usage = D3D11_USAGE_STAGING, d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        else d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> t;
+        device->CreateTexture2D(&d, nullptr, &t);
+        return t;
+    }
+    Picture Frame(scene::Renderer &renderer, int w, int h, double time, const sg::Values &values = {}, float scale = 1) {
+        const auto output = Output(w, h, false), staging = Output(w, h, true);
+        scene::Inputs in;
+        in.data.time = time;
+        in.values = values;
+        float ms = 0;
+        std::wstring why;
+        Picture p;
+        if (!renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why)) { std::wprintf(L"    %s\n", why.c_str()); return p; }
+        context->CopyResource(staging.Get(), output.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return p;
+        p.width = w, p.height = h;
+        p.bgra.resize((size_t)w * h * 4);
+        for (int y = 0; y < h; ++y) memcpy(&p.bgra[(size_t)y * w * 4], (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)w * 4);
+        context->Unmap(staging.Get(), 0);
+        return p;
+    }
+    Picture Draw(const std::string &xml, int w = kWidth, int h = kHeight, double time = 0, int videoMemory = 0, uint32_t *reduced = nullptr) {
+        scene::Files library;
+        scene::Renderer renderer;
+        std::wstring why;
+        if (!Import(xml, &library, &why) || !renderer.Open(device.Get(), library, w, h, videoMemory, &why)) {
+            std::wprintf(L"    %s\n", why.c_str());
+            return {};
+        }
+        if (reduced) *reduced = renderer.ReducedLevels();
+        return Frame(renderer, w, h, time);
+    }
+};
+// The same scene without its rig.
+std::string Stiff(std::string xml) {
+    const size_t at = xml.find(" rig=\"bones\"");
+    return xml.erase(at, 12);
+}
+const std::string kBack = "<fill color=\"#204028\"/>";
+}  // namespace
+
+TEST(SceneRigsAreRead) {
+    sg::Document d;
+    std::wstring why;
+    const std::string settings = "<number id=\"wind\" label=\"Wind\" min=\"0\" max=\"40\" step=\"1\" default=\"20\"/>"
+                                 "<number id=\"times\" label=\"Swings\" min=\"1\" max=\"5\" step=\"1\" default=\"3\"/>";
+    const std::string text = Scene(
+        Layer("<bone id=\"red-1\" rotation=\"4\" scale-x=\"1.5\"><sway strength=\"$wind\" period=\"12\" swings=\"$times\" lag=\"0.2\" seed=\"7\"/>"
+              "<wave property=\"rotation\" amplitude=\"3\" period=\"4\"/><drive property=\"sway.lean\" by=\"audio.bass\" from=\"0\" to=\"10\"/></bone>"
+              "<bone id=\"blue-1\" x=\"0.1\"><drive property=\"scale-y\" by=\"audio.level\" from=\"1\" to=\"2\"/></bone>"),
+        settings);
+    CHECK(Parses(text, &d, &why));
+    CHECK(sg::Write(d) == xml::Write(d.xml) && Parses(sg::Write(d)));
+    // As deep as anything can be.
+    CHECK(Parses(Scene("<group><group><group><group>" + Layer("<bone id=\"a\"><keys property=\"rotation\" duration=\"1\"><key at=\"0\" value=\"1\"/></keys></bone>") +
+                       "</group></group></group></group>")));
+    const sg::Node &n = d.nodes[0];
+    CHECK(n.bones.size() == 2 && n.bones[0].sways && n.bones[0].motions.size() == 2 && !n.bones[1].sways);
+    CHECK(sg::Moves(d) && sg::ReadsSound(d));
+    // As the library names it.
+    sg::Document stored;
+    CHECK(sg::Stored(d, &stored, &why) && stored.FindAsset(L"bones")->files[0] == L"rigs/bones.rig");
+    const auto files = sg::LibraryFiles(stored);
+    CHECK(std::count(files.begin(), files.end(), L"rigs/bones.rig") == 1);
+    // At a moment: settings, motions and sound go in.
+    sg::Inputs in;
+    in.time = 1;
+    in.audio = {0.5, 0.2, 0, 0};
+    const sg::Frame f = sg::Evaluate(d, {{L"wind", L"30"}}, in);
+    CHECK(f.nodes[0].rig == L"bones" && f.nodes[0].bones.size() == 2);
+    const sg::PlacedBone &red = f.nodes[0].bones[0], &blue = f.nodes[0].bones[1];
+    CHECK(std::abs(red.pose.rotation - 7) < 1e-4 && red.pose.scaleX == 1.5 && red.pose.scaleY == 1);
+    CHECK(red.sways && red.sway.strength == 30 && red.sway.swings == 3 && std::abs(red.sway.lean - 2) < 1e-5 && red.sway.seed == 7);
+    CHECK(std::abs(blue.pose.x - 0.1) < 1e-6 && std::abs(blue.pose.scaleY - 1.5) < 1e-6 && !blue.sways);
+    // At rest: held as written, and nothing sways.
+    const sg::Frame rest = sg::AtRest(d);
+    CHECK(rest.nodes[0].bones[0].pose.rotation == 4 && !rest.nodes[0].bones[0].sways && rest.nodes[0].bones[1].pose.scaleY == 1);
+    // The pose of every bone, in the rig's order, the sway on what hangs from its bone.
+    rig::Rig r;
+    CHECK(rig::Read(HairRig().data(), HairRig().size(), &r, &why));
+    const auto pose = sg::PoseOf(f.nodes[0], r, in.time);
+    std::vector<rig::BonePose> sway;
+    rig::AddSway(r.bones, 1, red.sway, in.time, &sway);
+    CHECK(pose.size() == 9 && pose[0].rotation == 0 && std::abs(pose[1].rotation - red.pose.rotation - sway[1].rotation) < 1e-12);
+    CHECK(pose[4].rotation == sway[4].rotation && pose[4].rotation != 0 && pose[5].x == blue.pose.x && pose[6].rotation == 0);
+    // A scene whose bones are only held does not move. One that draws them larger keeps more of the picture.
+    CHECK(Parses(Scene(Layer("<bone id=\"red-1\" rotation=\"4\"/>")), &d) && !sg::Moves(d) && !sg::ReadsSound(d));
+    const auto most = [&](const std::string &inside) {
+        CHECK(Parses(Scene(Layer(inside)), &d));
+        return sg::MostScreenPixels(d, [](const std::wstring &) { return sg::Size{1200, 1600}; }, {{kWidth * 4., kHeight * 4.}})[L"hair.tex"];
+    };
+    const double plain = most("");
+    CHECK(plain > 0 && most("<bone id=\"red-1\" scale-x=\"2\"/><bone id=\"red-2\" scale-y=\"3\"/>") > plain * 5.9);
+    CHECK(most("<bone id=\"red-1\"><wave property=\"scale-x\" amplitude=\"0.5\" period=\"2\"/></bone>") > plain * 1.4);
+}
+
+TEST(SceneRigsAreRefusedWhereTheyCannotBe) {
+    const auto refused = [](const std::string &body, const wchar_t *says, const std::string &settings = "", const std::string &assets = kAssets) {
+        std::wstring why;
+        const bool ok = !Parses(Scene(body, settings, assets), nullptr, &why) && why.find(says) != std::wstring::npos;
+        if (!ok) std::wprintf(L"    said: %s\n", why.c_str());
+        return ok;
+    };
+    CHECK(refused("<layer source=\"hair\" rig=\"hair\"/>", L"not a <rig>") && refused("<layer source=\"hair\" rig=\"none\"/>", L"not a <rig>"));
+    CHECK(refused("<layer source=\"hair\"><bone id=\"red-1\"/></layer>", L"with a rig") && refused("<fill rig=\"bones\"/>", L"does not take rig"));
+    CHECK(refused(Layer("<bone/>"), L"its id") && refused(Layer("<bone id=\"a\"/><bone id=\"a\"/>"), L"one <bone>"));
+    CHECK(refused(Layer("<bone id=\"a\" opacity=\"1\"/>"), L"does not take opacity") && refused(Layer("<bone id=\"a\" scale-x=\"-1\"/>"), L"invalid value"));
+    CHECK(refused(Layer("<bone id=\"a\"><effect type=\"blur\"/></bone>"), L"cannot hold effect"));
+    CHECK(refused(Layer("<bone id=\"a\"><sway/><sway/></bone>"), L"one <sway>") && refused(Layer("<bone id=\"a\"><sway swings=\"1.5\"/></bone>"), L"invalid value"));
+    CHECK(refused(Layer("<bone id=\"a\"><sway speed=\"1\"/></bone>"), L"does not take speed"));
+    CHECK(refused(Layer("<bone id=\"a\"><wave property=\"sway.strength\" amplitude=\"1\" period=\"1\"/></bone>"), L"not an animated"));
+    CHECK(refused(Layer("<bone id=\"a\"><sway/><wave property=\"sway.period\" amplitude=\"1\" period=\"1\"/></bone>"), L"not an animated"));
+    CHECK(refused(Layer("<wave property=\"red-1.rotation\" amplitude=\"1\" period=\"1\"/>"), L"not an animated"));
+    // The picture is one the rig can have been made over: the author's, not the person's.
+    CHECK(refused("<layer source=\"$own\" rig=\"bones\"/>", L"scene's own", "<image id=\"own\" label=\"Yours\" default=\"hair\"/>"));
+    CHECK(refused("<layer source=\"film\" rig=\"bones\"/>", L"scene's own", "", kAssets + "<video id=\"film\" file=\"a.mp4\"/>"));
+    CHECK(Parses(Scene("<layer source=\"blink\" rig=\"bones\"/>")));
+    CHECK(Parses(Scene("<layer source=\"$which\" rig=\"bones\"/>", "<choice id=\"which\" label=\"Dress\" default=\"hair\"><option value=\"hair\" label=\"A\"/>"
+                                                                  "<option value=\"other\" label=\"B\"/></choice>")));
+    std::string many;
+    for (int i = 0; i < 9; ++i) many += "<rig id=\"r" + std::to_string(i) + "\" file=\"r" + std::to_string(i) + ".rig\"/>";
+    CHECK(refused("<fill/>", L"too many rigs", "", many) && refused("<fill/>", L"invalid file name", "", "<rig id=\"a\" file=\"a.png\"/>"));
+}
+
+TEST(SceneRigsMustHaveTheBonesTheirLayersName) {
+    sg::Document d;
+    std::wstring why;
+    CHECK(Parses(Scene("\n\n" + Layer("\n<bone id=\"red-1\"/>\n<bone id=\"green-1\"/>")), &d));
+    std::vector<uint8_t> file = HairRig();
+    const auto read = [&](const std::wstring &name, std::vector<uint8_t> *bytes) {
+        CHECK(name == L"rigs/hair.rig");
+        *bytes = file;
+        return !file.empty();
+    };
+    sg::Rigs rigs;
+    CHECK(!sg::ReadRigs(d, read, &rigs, &why) && why.find(L"line 5") == 0 && why.find(L"green-1") != std::wstring::npos && rigs.empty());
+    CHECK(Parses(Scene("<group>" + Layer("<bone id=\"red-1\"/><bone id=\"blue-4\"/>") + "</group>"), &d));
+    CHECK(sg::ReadRigs(d, read, &rigs, &why) && rigs.at(L"bones")->bones.size() == 9);
+    file[0] ^= 1;
+    CHECK(!sg::ReadRigs(d, read, &rigs, &why) && why.find(L"not a rig") != std::wstring::npos);
+    file.clear();
+    CHECK(!sg::ReadRigs(d, read, &rigs, &why) && why.find(L"missing") != std::wstring::npos && !sg::CheckRigs(d, {}, &why));
+    // So many vertices together, however few each has.
+    std::string assets;
+    sg::Rigs large;
+    auto r = std::make_shared<rig::Rig>();
+    r->mesh.vertices.resize(rig::kMaxVertices);
+    for (int i = 0; i < 5; ++i) {
+        const std::string id = "r" + std::to_string(i);
+        assets += "<rig id=\"" + id + "\" file=\"" + id + ".rig\"/>";
+        large[FromUtf8(id)] = r;
+    }
+    CHECK(Parses(Scene("<fill/>", "", assets), &d) && !sg::CheckRigs(d, large, &why) && why.find(L"too many vertices") != std::wstring::npos);
+}
+
+TEST(SceneLayerWithARigAtRestLooksAsWithout) {
+    Stage s;
+    const auto same = [&](const char *what, const std::string &xml, int w = kWidth, int h = kHeight, int memory = 0, uint32_t *reduced = nullptr) {
+        const Picture bent = s.Draw(xml, w, h, 0.3, memory, reduced), plain = s.Draw(Stiff(xml), w, h, 0.3, memory);
+        const int off = Furthest(bent, plain);
+        if (off > 2) std::printf("    %s: %d\n", what, off);
+        return off <= 2;
+    };
+    const std::string layer = Layer("");
+    for (int scale : {1, 4})
+        for (bool cut : {false, true}) {
+            s.Hair(scale, cut);
+            CHECK(same("as it is", Scene(kBack + layer)));
+            CHECK(same("larger", Scene(kBack + layer), kWidth * 3, kHeight * 3));
+            CHECK(same("smaller", Scene(kBack + layer), 41, 55));
+            CHECK(same("turned", Scene(kBack + Layer("", " x=\"20\" y=\"10\" width=\"70\" rotation=\"33\" scale-x=\"1.2\""))));
+            CHECK(same("half there", Scene(kBack + Layer("", " opacity=\"0.5\""))));
+            CHECK(same("as light", Scene(kBack + Layer("", " blend=\"add\" opacity=\"0.7\""))));
+            CHECK(same("masked", Scene(kBack + Layer("", " mask=\"tip\""))));
+            CHECK(same("coloured", Scene(kBack + Layer("<effect type=\"tint\" color=\"#00FF00\" mask=\"tip\"/>"))));
+            CHECK(same("glowing", Scene(kBack + Layer("<effect type=\"grade\" brightness=\"0.2\"/><effect type=\"glow\" threshold=\"0\" radius=\"0.1\" mask=\"tip\"/>"
+                                                      "<effect type=\"tint\" color=\"#FFFF00\" amount=\"0.5\"/>"))));
+            CHECK(same("blurred", Scene(kBack + Layer("<effect type=\"blur\" radius=\"0.03\"/>", " opacity=\"0.8\""))));
+            CHECK(same("filling", Scene(Layer("<effect type=\"blur\" radius=\"0.03\"/>", " full=\"true\"")), 200, 100));
+            CHECK(same("in a group", Scene(kBack + "<group opacity=\"0.6\" rotation=\"10\"><effect type=\"grade\" saturation=\"0\"/>" + layer + "</group>")));
+        }
+    // With less of the picture in video memory than it has.
+    uint32_t reduced = 0;
+    s.Hair(8, true);
+    CHECK(same("reduced", Scene(kBack + layer), kWidth * 4, kHeight * 4, 10, &reduced) && reduced > 0);
+}
+
+TEST(SceneLayerIsBentByItsBones) {
+    Stage s;
+    const std::string stage = "<fill color=\"#000000\"/>";
+    // The blue strand bent out to the right, past the layer's box, on a stage twice as wide.
+    const auto wide = [&](const std::string &inside, const std::string &attributes = "", const std::string &behind = "<fill color=\"#000000\"/>") {
+        return Scene(behind + Layer(inside, attributes), "", kAssets, kWidth * 2, kHeight);
+    };
+    const std::string out = "<bone id=\"blue-1\" rotation=\"-60\"/>", across = "<bone id=\"blue-1\" rotation=\"50\"/>";
+    const Picture p = s.Draw(wide(out), kWidth * 2, kHeight);
+    CHECK(p.At(140, 90)[2] > 200 && p.At(140, 90)[0] < 40);               // outside the box, and drawn
+    CHECK(p.At(82, 140) == (std::array<int, 3>{0, 0, 0}));               // where it was
+    CHECK(p.At(37, 100)[0] > 200 && p.At(60, 20)[0] == 128);             // the red strand and the cap stay
+    // Over the red strand, at half its opacity, it does not let that through.
+    const Picture crossed = s.Draw(wide(across), kWidth * 2, kHeight), faint = s.Draw(wide(across, " opacity=\"0.5\""), kWidth * 2, kHeight);
+    int compared = 0;
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth * 2; ++x) {
+            const auto a = crossed.At(x, y), b = faint.At(x, y);
+            for (int c = 0; c < 3; ++c) CHECK(std::abs(a[c] - 2 * b[c]) <= 3);
+            compared += x < 55 && a[2] > 200;
+        }
+    CHECK(compared > 200);
+    // Multiplied into white by the whole of it, and not once for each strand.
+    const Picture dark = s.Draw(wide(across, " blend=\"multiply\"", "<fill color=\"#FFFFFF\"/>"), kWidth * 2, kHeight);
+    const Picture over = s.Draw(wide(across, "", "<fill color=\"#FFFFFF\"/>"), kWidth * 2, kHeight);
+    CHECK(Furthest(dark, over) <= 3);
+}
+
+TEST(SceneEffectsGoWithTheBentLayer) {
+    Stage s;
+    const auto wide = [&](const std::string &inside) {
+        return s.Draw(Scene("<fill color=\"#000000\"/>" + Layer(inside, " x=\"60\""), "", kAssets, kWidth * 2, kHeight), kWidth * 2, kHeight);
+    };
+    const std::string bend = "<bone id=\"red-1\" rotation=\"50\"/>";  // the red strand, out to the left
+    const std::string green = "<effect type=\"tint\" color=\"#00FF00\" mask=\"tip\"/>";
+    const std::string glow = "<effect type=\"glow\" threshold=\"0\" radius=\"0.3\" strength=\"3\" mask=\"tip\"/>";
+    const auto greenest = [](const Picture &p) {
+        double x = 0, y = 0, sum = 0;
+        for (int py = 0; py < p.height; ++py)
+            for (int px = 0; px < p.width; ++px) {
+                const auto c = p.At(px, py);
+                const double g = std::max(0, c[1] - std::max(c[0], c[2]) - 10);
+                x += g * px, y += g * py, sum += g;
+            }
+        return sum > 0 ? std::make_pair(x / sum, y / sum) : std::make_pair(-1.0, -1.0);
+    };
+    // What is painted on the strand's end is at its end, wherever that is.
+    const auto tip = [&] {
+        rig::Rig r;
+        CHECK(rig::Read(HairRig().data(), HairRig().size(), &r, nullptr));
+        std::vector<rig::BonePose> pose(r.bones.size());
+        pose[1].rotation = 50;
+        std::vector<rig::Place> places(r.mesh.vertices.size());
+        rig::Deform(r, rig::Solve(r, pose), places.data());
+        double x = 0, y = 0, n = 0;
+        for (size_t v = 0; v < places.size(); ++v)
+            if (r.mesh.vertices[v].y * 160. / r.mesh.height > 112 && r.mesh.vertices[v].x * 120. / r.mesh.width < 59) x += places[v].x * 120 + 60, y += places[v].y * 160, ++n;
+        return std::make_pair(x / n, y / n);
+    }();
+    const auto at = greenest(wide(bend + green)), rest = greenest(wide(green));
+    CHECK(std::abs(at.first - tip.first) < 5 && std::abs(at.second - tip.second) < 5 && std::abs(rest.first - 97) < 3 && std::abs(rest.second - 130) < 3);
+    // Light comes from there too, and goes past the strand's outline into the black around it.
+    const Picture lit = wide(bend + glow), dull = wide(bend);
+    double lightX = 0, lightY = 0, light = 0;
+    int around = 0;
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth * 2; ++x) {
+            if (dull.At(x, y) != std::array<int, 3>{0, 0, 0}) continue;
+            const double v = lit.At(x, y)[0];
+            lightX += v * x, lightY += v * y, light += v, around += v > 25;
+        }
+    CHECK(around > 500 && std::abs(lightX / light - tip.first) < 15 && std::abs(lightY / light - tip.second) < 15);
+    // A group with an effect has room for what swings out of it.
+    const std::string group = "<group x=\"60\"><effect type=\"grade\" brightness=\"0\"/>" + Layer(bend) + "</group>";
+    const Picture grouped = s.Draw(Scene("<fill color=\"#000000\"/>" + group, "", kAssets, kWidth * 2, kHeight), kWidth * 2, kHeight);
+    CHECK(Furthest(grouped, dull) <= 3 && dull.At(30, 110)[0] > 100);
+}
+
+TEST(SceneBentLayerIsAFunctionOfTheMoment) {
+    Stage s;
+    const std::string xml = Scene(kBack + Layer("<effect type=\"grade\" brightness=\"0.1\"/><effect id=\"g\" type=\"glow\" threshold=\"0.2\"/>"
+                                                "<bone id=\"red-1\"><sway strength=\"$wind\" period=\"3\"/></bone>",
+                                                " opacity=\"0.9\""),
+                                  "<number id=\"wind\" label=\"Wind\" min=\"0\" max=\"40\" step=\"1\" default=\"20\"/>");
+    scene::Files library;
+    scene::Renderer one, other;
+    std::wstring why;
+    CHECK(s.Import(xml, &library, &why) && one.Open(s.device.Get(), library, kWidth, kHeight, 0, &why) && other.Open(s.device.Get(), library, kWidth, kHeight, 0, &why));
+    const Picture first = s.Frame(one, kWidth, kHeight, 0.4);
+    const Picture later = s.Frame(one, kWidth, kHeight, 1.1), again = s.Frame(one, kWidth, kHeight, 0.4);
+    CHECK(Furthest(first, later) > 20 && Furthest(first, again) == 0);
+    // Whatever was let go of in between, or drawn at another resolution, or with other values, is made again.
+    one.Trim();
+    CHECK(Furthest(s.Frame(one, kWidth, kHeight, 1.1), later) == 0);
+    s.Frame(one, kWidth, kHeight, 1.1, {}, 0.5f);
+    CHECK(Furthest(s.Frame(one, kWidth, kHeight, 0.4), first) == 0);
+    CHECK(Furthest(s.Frame(one, kWidth, kHeight, 0.4, {{L"wind", L"0"}}), first) > 10);
+    CHECK(Furthest(s.Frame(one, kWidth, kHeight, 0.4), first) == 0 && Furthest(s.Frame(other, kWidth, kHeight, 1.1), later) == 0);
+    // The end of the period is its beginning.
+    CHECK(Furthest(s.Frame(one, kWidth, kHeight, 3), s.Frame(other, kWidth, kHeight, 0)) == 0);
+}
+
+TEST(SceneRigsAreImportedAndImportedAgain) {
+    Stage s;
+    const std::string xml = Scene(Layer("<bone id=\"red-1\"><sway/></bone>"));
+    scene::Files library, second;
+    std::wstring why;
+    CHECK(s.Import(xml, &library, &why));
+    const auto *r = sg::Find(library, L"rigs/bones.rig");
+    CHECK(r && r->bytes == HairRig());
+    CHECK(scene::Import(s.device.Get(), library, &second, &why) && second.size() == library.size());
+    for (size_t i = 0; i < library.size() && i < second.size(); ++i) CHECK(library[i].name == second[i].name && library[i].bytes == second[i].bytes);
+    // Refused, saying why: a bone the rig does not have, a rig that is none, one for another shape.
+    CHECK(!s.Import(Scene(Layer("<bone id=\"tail\"/>")), &library, &why) && why.find(L"tail") != std::wstring::npos);
+    const std::string square = "<image id=\"hair\" file=\"square.tex\"/><rig id=\"bones\" file=\"rigs/hair.rig\"/>";
+    std::vector<uint8_t> grey(64 * 64 * 4, 128), tex;
+    CHECK(scene::EncodeTexture(s.device.Get(), grey.data(), 64, 64, 64 * 4, scene::TextureKind::Exact, &tex, &why));
+    s.Put(L"square.tex", tex);
+    CHECK(!s.Import(Scene(Layer(""), "", square), &library, &why) && why.find(L"another shape") != std::wstring::npos);
+    auto broken = HairRig();
+    broken.pop_back();
+    s.Put(L"rigs/hair.rig", broken);
+    CHECK(!s.Import(xml, &library, &why) && why.find(L"rigs/hair.rig") != std::wstring::npos);
+    s.files.erase(std::find_if(s.files.begin(), s.files.end(), [](const scene::File &f) { return f.name == L"rigs/hair.rig"; }));
+    CHECK(!s.Import(xml, &library, &why) && why.find(L"missing") != std::wstring::npos);
+    // The renderer does not rely on the importer.
+    scene::Renderer renderer;
+    const std::string stored = "<scene format=\"2\" name=\"t\"><assets><rig id=\"bones\" file=\"rigs/bones.rig\"/></assets><fill/></scene>";
+    CHECK(!renderer.Open(s.device.Get(), {{L"scene.xml", {stored.begin(), stored.end()}}, {L"rigs/bones.rig", broken}}, 64, 64, 0, &why));
+}
+
+TEST(SceneBentLayerIsPickedWhereItIs) {
+    sg::Document d;
+    CHECK(Parses(Scene("<fill id=\"back\" color=\"#102030\"/>" + Layer("<bone id=\"blue-1\" rotation=\"-60\"/>"), "", kAssets, kWidth * 2, kHeight), &d));
+    rig::Rig r;
+    CHECK(rig::Read(HairRig().data(), HairRig().size(), &r, nullptr));
+    const sg::Frame frame = sg::Evaluate(d, {}, {});
+    const sg::OwnSize own = [](const sg::Placed &) { return sg::Size{kWidth, kHeight}; };
+    const sg::Coverage coverage = [](const std::wstring &, double u, double v) {
+        return u < 0 || v < 0 || u >= 1 || v >= 1 ? 0.0 : (Hair(u * kWidth, v * kHeight) >> 24) / 255.0;
+    };
+    const sg::Unbend unbend = [&](const sg::Placed &layer, sg::Point at) {
+        std::vector<rig::Place> posed(r.mesh.vertices.size());
+        rig::Deform(r, rig::Solve(r, sg::PoseOf(layer, r, 0)), posed.data());
+        return sg::PlacesAt(r.mesh, posed, at);
+    };
+    const auto at = [&](double x, double y, const sg::Unbend &how) {
+        std::wstring ids;
+        for (const sg::Node *n : sg::Under(frame, own, sg::StageOn(d, kWidth * 2, kHeight, {}), {x, y}, coverage, how)) ids += (ids.empty() ? L"" : L" ") + n->id;
+        return ids;
+    };
+    CHECK(at(140, 90, unbend) == L"l back" && at(82, 140, unbend) == L"back" && at(37, 100, unbend) == L"l back" && at(230, 10, unbend) == L"back");
+    CHECK(at(140, 90, nullptr) == L"back" && at(82, 140, nullptr) == L"l back");
+}
+
+// With ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', what a 4K frame of each costs on
+// this machine's card, and whether opening them over and over leaves anything behind.
+TEST(SceneCostsOnThisMachine) {
+    wchar_t list[4096];
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_SCENES", list, 4096)) return;
+    ComPtr<ID3D11Device> device;
+    std::wstring why;
+    CHECK(scene::Device(&device, &why));
+    if (!device) return;
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter3> adapter3;
+    device.As(&dxgi);
+    dxgi->GetAdapter(&adapter);
+    adapter.As(&adapter3);
+    const auto used = [&] {
+        context->ClearState();
+        context->Flush();
+        ComPtr<IDXGIDevice3> trim;
+        if (SUCCEEDED(device.As(&trim))) trim->Trim();
+        Sleep(300);
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+        return info.CurrentUsage / 1048576.0;
+    };
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = 3840; d.Height = 2160; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> output;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &output)));
+    const double before = used();
+    double after = 0;
+    for (int round = 0; round < 10; ++round) {
+        std::wstring rest = list;
+        while (!rest.empty()) {
+            const size_t end = std::min(rest.find(L';'), rest.size());
+            const std::wstring dir = rest.substr(0, end);
+            rest.erase(0, end + 1);
+            scene::Files files;
+            sg::Document document;
+            scene::Renderer renderer;
+            if (!scene::LoadFiles(dir, false, &files, &document, &why) || !renderer.Open(device.Get(), files, 3840, 2160, 0, &why)) {
+                std::wprintf(L"    %s: %s\n", dir.c_str(), why.c_str());
+                CHECK(false);
+                return;
+            }
+            // The moments differ, as they do on a lock screen; the first frames make what is kept.
+            const int frames = round ? 5 : 400;
+            double cpu = 0;
+            std::vector<float> gpu;
+            for (int i = 0; i < frames; ++i) {
+                scene::Inputs in;
+                in.data.time = 1 + i / 60.0;
+                float ms = 0;
+                LARGE_INTEGER f, a, b;
+                QueryPerformanceFrequency(&f);
+                // By turns: the processor's time without waiting for the card, and the card's with.
+                const bool wait = i % 2 == 0;
+                QueryPerformanceCounter(&a);
+                CHECK(renderer.Draw(in, nullptr, output.Get(), 1, &ms, &why, wait));
+                QueryPerformanceCounter(&b);
+                if (i < 40) continue;
+                if (wait) gpu.push_back(renderer.CardMilliseconds());
+                else cpu += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
+            }
+            if (round) continue;
+            std::sort(gpu.begin(), gpu.end());
+            std::wprintf(L"    %s: card %.3f ms, processor %.3f ms, %.0f MB\n", dir.c_str(), gpu[gpu.size() / 2], cpu / (frames / 2 - 20), used() - before);
+        }
+        if (round == 0) after = used();
+    }
+    std::printf("    video memory: %.0f MB before, %.0f after the first round, %.0f after ten\n", before, after, used());
+}
+
+TEST(LiveSceneTakesAnotherRigWithoutStartingAgain) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC card{};
+    if (!scene::Device(&device, nullptr) || FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&card)) ||
+        (card.VendorId == 0x1414 && card.DeviceId == 0x8c)) {
+        std::printf("  skipped: no hardware adapter for the sandboxed renderer\n");
+        return;
+    }
+    std::map<std::wstring, sd::PixelsRef> store;
+    int asked = 0;
+    const sd::Source source = [&](const std::wstring &name) {
+        ++asked;
+        const auto it = store.find(name);
+        return it == store.end() ? nullptr : it->second;
+    };
+    const auto file = [](std::vector<uint8_t> bytes) {
+        const int n = (int)bytes.size();
+        return std::make_shared<const sd::Pixels>(sd::Pixels{sd::Format::Rig, n, 1, std::move(bytes)});
+    };
+    store[L"hair"] = std::make_shared<const sd::Pixels>(sd::Pixels{sd::Format::Color, kWidth, kHeight, HairPixels()});
+    store[L"rig"] = file(HairRig());
+    // The same mesh, all of it held by the cap.
+    rig::Rig r;
+    CHECK(rig::Read(HairRig().data(), HairRig().size(), &r, nullptr));
+    for (auto &b : r.bindings) b = {{0, 0, 0, 0}, {rig::kWholeWeight, 0, 0, 0}};
+    store[L"stiff"] = file(rig::Write(r));
+    store[L"broken"] = file({1, 2, 3});
+    const std::string assets = "<image id=\"hair\" file=\"hair.png\"/><rig id=\"bones\" file=\"hair.rig\"/>";
+    const auto scene = [&](double turn) {
+        return Scene("<fill color=\"#000000\"/>" + Layer("<bone id=\"blue-1\" rotation=\"" + std::to_string(turn) + "\"/>"), "", assets, kWidth * 2, kHeight);
+    };
+    sd::State state{scene(0), {{L"hair", L"hair"}, {L"bones", L"rig"}}};
+    scene::Live live;
+    std::wstring why;
+    if (!live.Open(state, source, kWidth * 2, kHeight, &why)) { std::wprintf(L"    %s\n", why.c_str()); CHECK(false); return; }
+    const DWORD process = live.ProcessId();
+    // Whether the blue strand hangs down, or stands out, in the first frame that shows the newest change.
+    enum { kNone, kDown, kOut };
+    const auto strand = [&] {
+        scene::LiveFrame f;
+        for (const ULONGLONG end = GetTickCount64() + 40000; GetTickCount64() < end; Sleep(1)) {
+            if (!live.Frame({}, false, &f, &why) || !f.current) continue;
+            const auto blue = [&](int x, int y) { return f.bgra[((size_t)y * f.width + x) * 4] > 200; };
+            return blue(82, 140) && !blue(140, 90) ? kDown : !blue(82, 140) && blue(140, 90) ? kOut : kNone;
+        }
+        return kNone;
+    };
+    CHECK(strand() == kDown && asked == 2);
+    // Other bones' motions: the rig is there already.
+    asked = 0;
+    for (int i = 1; i <= 60; ++i) {
+        state.document = scene(-i);
+        CHECK(live.Update(state, source, &why));
+    }
+    CHECK(strand() == kOut && asked == 0);
+    // Another rig, and back.
+    state.pixels[L"bones"] = L"stiff";
+    CHECK(live.Update(state, source, &why) && asked == 1 && strand() == kDown);
+    state.pixels[L"bones"] = L"rig";
+    CHECK(live.Update(state, source, &why) && strand() == kOut);
+    // Refused, and the picture stands.
+    sd::State bad = state;
+    bad.pixels[L"bones"] = L"broken";
+    CHECK(!live.Update(bad, source, &why) && why.find(L"bones") != std::wstring::npos);
+    bad.pixels.erase(L"bones");
+    CHECK(!live.Update(bad, source, &why) && why.find(L"missing") != std::wstring::npos);
+    bad = state;
+    bad.document = Scene(Layer("<bone id=\"tail\"/>"), "", assets);
+    CHECK(!live.Update(bad, source, &why) && why.find(L"tail") != std::wstring::npos);
+    state.document = scene(-59);
+    CHECK(live.Update(state, source, &why) && strand() == kOut && live.ProcessId() == process && live.Refused().empty());
+}

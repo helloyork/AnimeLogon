@@ -11,6 +11,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
 #include "animelogon/gpu.h"
+#include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -20,6 +21,19 @@
 #include "transcode.h"
 
 using namespace animelogon;
+
+// The service starts with an early group only from the drive Windows is on (machine.h).
+TEST(ServiceGroupOnlyOnTheWindowsDrive) {
+    wchar_t windows[MAX_PATH]{};
+    CHECK(GetSystemWindowsDirectoryW(windows, MAX_PATH) > 0);
+    const std::wstring own(1, windows[0]), other = towupper(windows[0]) == L'D' ? L"E" : L"D";
+    const std::wstring lower(1, (wchar_t)towlower(windows[0]));
+    CHECK(std::wstring(machine::ServiceGroup(own + L":\\Program Files\\AnimeLogon\\launcher.exe")) == L"ProfSvc_Group");
+    CHECK(std::wstring(machine::ServiceGroup(lower + L":\\AnimeLogon\\launcher.exe")) == L"ProfSvc_Group");
+    CHECK(std::wstring(machine::ServiceGroup(other + L":\\AnimeLogon\\launcher.exe")).empty());
+    CHECK(std::wstring(machine::ServiceGroup(L"\\\\server\\share\\launcher.exe")).empty());
+    CHECK(std::wstring(machine::ServiceGroup(L"")).empty());
+}
 
 TEST(ParseIntRejectsGarbage) {
     long long v = 0;

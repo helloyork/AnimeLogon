@@ -4,6 +4,7 @@ Texture2D<float4> maskPicture : register(t1);
 SamplerState linearClamp : register(s0);
 float4 main(float2 box : TEXCOORD0, float4 position : SV_Position) : SV_Target {
     float2 uv = whole > .5 ? float2(dot(fromCanvas0.xyz, float3(position.xy, 1)), dot(fromCanvas1.xyz, float3(position.xy, 1))) : box * maskMap.xy + maskMap.zw;
+    if (inside > .5 && (any(box < 0) || any(box > 1))) return 0;
     float4 c;
     if (mode < .5) c = picture.Sample(linearClamp, box * sourceRect.xy + sourceRect.zw);
     else if (mode < 1.5) c = color;

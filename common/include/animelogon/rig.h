@@ -107,11 +107,11 @@ struct MeshOptions {
     // picture as closely as that allows. A mesh that would have more than kMaxVertices is made with
     // points further apart, and in the end without the gaps.
     double spacing = 1.0 / 64;
-    // How far past the picture's visible pixels the outline runs, in its pixels; 0 for a margin that
-    // suits the spacing. Between two parts of the picture closer than twice the margin it stays on
+    // How far past the picture's visible pixels the outline runs, in its pixels; 0 for 1.5% of the longer
+    // side. Whatever effects move further outward than this before the layer is bent is cut off. Between two parts of the picture closer than twice the margin it stays on
     // each one's own side, so that they remain apart.
     double margin = 0;
-    int visible = 8;  // a pixel counts from this much alpha, of 255
+    int visible = 3;  // a pixel counts from this much alpha, of 255: what is left out is never seen
 };
 
 // A mesh over every visible pixel of `picture`: its alpha, or the values of a mask. With `mask`, only
@@ -189,6 +189,25 @@ void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out);
 inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
     return {(float)v.x / (float)mesh.width, (float)v.y / (float)mesh.height};
 }
+
+// --- The fringe ---
+
+// The mesh ends where its picture does, and between two strands close together, where it leaves the one for
+// the other, even at pixels both have a part in. A triangle has no soft edge, so drawn smaller than it is
+// the picture would lose a little there. A fringe is a narrow seam of triangles around the mesh, a pixel or
+// two wide: drawn after the mesh, each pixel once and only where neither has been drawn, it makes the layer
+// at rest the whole picture again, and keeps the edges of strands that move apart as soft as they are.
+struct Fringe {
+    std::vector<uint16_t> border;     // the mesh's vertices that have a twin further out, numbered after the mesh's own
+    std::vector<uint16_t> triangles;  // three vertices each, of the mesh and of the twins
+    std::vector<std::array<uint16_t, 2>> edges;  // the border's edges, clockwise as seen, by their places in `border`
+    std::vector<Place> outward;       // the way from each vertex in `border` to its twin, at rest, for a width of one unit
+};
+// Nothing is added along the sides of the box, where the picture itself ends.
+Fringe FringeOf(const Mesh &mesh);
+// Where the twins are, `width` units out from the mesh as it is posed, and which places at rest they show: one
+// each for every vertex in `border`.
+void PlaceFringe(const Mesh &mesh, const Fringe &fringe, const Place *posed, double width, Place *twins, Place *atRest);
 
 // --- The sway ---
 

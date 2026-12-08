@@ -1,6 +1,6 @@
 ---
 name: animelogon-scenes
-description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="2">) with its pictures, masks, frame sequences, particles, effects, Lottie animations, HLSL shaders and greeting sounds, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), add a welcome voice played at the desktop, write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
+description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="2">) with its pictures, masks, frame sequences, particles, effects, rigs of bones, Lottie animations, HLSL shaders and greeting sounds, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), add a welcome voice played at the desktop, write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
 license: MIT. See LICENSE in this folder.
 ---
 
@@ -52,7 +52,7 @@ Read these as you need them:
 | `examples/ripple/` | An effect shader reading the node's picture, with a setting in a parameter slot. |
 
 The examples draw only fills, particles and shaders so they carry no pictures; real scenes are
-usually built from pictures.
+usually built from pictures. A picture bent by bones is written out under Rigs in `scene-format.md`.
 
 ## Skeleton
 
@@ -102,11 +102,13 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - A motion's `property` must be one that moves (`attributes.md`, **Moves**), and one `<keys>` or
   `<drive>` at most sets each property. An effect's properties move as `<effect id>.<name>`, so
   give it an `id`.
+- A `rig` goes on a layer whose source is an image or frames of the scene's own, and `<bone>`s inside that
+  layer, one for each bone, with ids the rig has.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name other settings.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
-  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 16 sounds, 32 settings, 512 MB
-  of textures.
+  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 8 rigs, 16 sounds, 32 settings,
+  512 MB of textures.
 - At most one `<greeting sounds="a b" volume="0.8"/>`: literal `<sound>` ids and a volume, no `$id`
   and no `when`. It only suggests the theme's greeting, which the user changes on the theme's page.
   It is not a node: a scene still draws at least one node.
@@ -121,7 +123,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   still.
 - **Characters:** `bend` with a mask over the hair or hem, `breathe` with a mask over the chest,
   blinking as a frame sequence with `gap`. Paint masks soft, over what moves and where it moves to.
-  Split widely swinging parts into their own layers.
+  Long hair, ribbons and sleeves: a rig with a chain of bones down each strand and a `<sway>` on its
+  first bone, strands side by side 0.05 to 0.1 apart in `phase`. Put bones that nothing moves in what
+  stays still.
 - **Depth:** give far layers a low `depth` and near ones a high one, and move the camera slowly.
   Overlays that cover the screen say `depth="0"`.
 - **Give the user settings** for what they will want to change: weather on or off and how much,
@@ -140,7 +144,7 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 ## Checking and previewing
 
 With a build of AnimeLogon (`cmake --preset x64`, then
-`cmake --build --preset x64-release --target scene_check scene_preview scene`; the programs are in
+`cmake --build --preset x64-release --target scene_check scene_preview rig_preview scene`; the programs are in
 `build\x64\bin\Release\`):
 
 ```powershell

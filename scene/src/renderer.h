@@ -26,9 +26,11 @@ public:
     bool MakePicture(uint32_t number, bool mask, int width, int height, std::wstring *why);
     // `size` bytes for the pixels of `area`, row after row: B G R A with straight alpha, or one byte of a mask.
     bool FillPicture(uint32_t number, const RECT &area, const uint8_t *bytes, size_t size, std::wstring *why);
+    // A rig's file, numbered along with the pictures and dropped like one.
+    bool KeepRig(uint32_t number, const uint8_t *bytes, size_t size, std::wstring *why);
     bool DropPicture(uint32_t number, std::wstring *why);
-    // Shows `document` (scene.xml as a package has it) from the next frame on, its images and masks
-    // being the pictures `named` gives by asset id.
+    // Shows `document` (scene.xml as a package has it) from the next frame on, its images, masks and rigs
+    // being those `named` gives by asset id.
     bool Show(std::string_view document, const std::map<std::wstring, uint32_t> &named, std::wstring *why);
     // Lets go of the textures effects work in, which are made again when needed.
     void Trim();
@@ -49,6 +51,8 @@ public:
     float TrialSeconds() const;
     uint64_t TextureBytes() const;
     uint32_t ReducedLevels() const;
+    // The graphics card's own time for the newest frame it has finished, 0 when it gives none.
+    float CardMilliseconds() const;
 private:
     struct State;
     std::unique_ptr<State> s_;

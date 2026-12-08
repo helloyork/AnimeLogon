@@ -79,6 +79,12 @@ struct Live::State {
         Texture texture;
         sd::PixelsRef pixels;  // until they are sent
     };
+    // What bends layers. The renderer gets a rig with the first document that names it, in one group.
+    struct RigFile {
+        uint32_t number = 0;
+        sd::PixelsRef file;  // until it is sent
+        std::shared_ptr<const rig::Rig> rig;
+    };
     struct MaskPixels {
         std::wstring name;
         sd::PixelsRef pixels;          // what `name` holds
@@ -101,6 +107,8 @@ struct Live::State {
         std::map<std::wstring, std::wstring> images;
         std::map<std::wstring, sd::PixelsRef> pictures;  // by name; null for one State::pictures has
         std::map<std::wstring, MaskPixels> masks;
+        std::map<std::wstring, std::wstring> rigged;  // rig assets to their files' names
+        std::map<std::wstring, RigFile> rigs;         // by name
         LONG revision = 0;
     };
 
@@ -114,6 +122,8 @@ struct Live::State {
     std::map<std::wstring, std::wstring> images;  // image assets to their pixels' names
     std::map<std::wstring, Picture> pictures;     // by name
     std::map<std::wstring, Mask> masks;           // by asset id
+    std::map<std::wstring, std::wstring> rigged;  // rig assets to their files' names
+    std::map<std::wstring, RigFile> rigs;         // by name
     std::vector<uint32_t> gone;                   // textures made and no longer wanted
     uint32_t numbers = 0;
     bool show = false;  // the document, or which textures it names, is to be sent
@@ -202,6 +212,7 @@ struct Live::State {
     bool Group() {
         uint64_t payload = document.size() + 8192;
         for (const auto &[asset, m] : masks) payload += Area(m.changed);
+        for (const auto &[name, f] : rigs) if (f.file) payload += f.file->bytes.size();
         if (!writer->Room((size_t)payload)) return false;
         ipc::UpdateRecord r;
         for (auto &[asset, m] : masks) {
@@ -220,8 +231,20 @@ struct Live::State {
                 y += rows;
             }
         }
+        for (auto &[name, f] : rigs) {
+            if (!f.file) continue;
+            if (!f.number) f.number = ++numbers;
+            r = {};
+            r.kind = ipc::UpdateKind::Rig;
+            r.texture = f.number;
+            r.bytes = (uint32_t)f.file->bytes.size();
+            uint8_t *to = writer->Add(r);
+            if (!to) return false;
+            std::memcpy(to, f.file->bytes.data(), r.bytes);
+        }
         if (show) {
             ipc::Bindings named;
+            for (const auto &[asset, name] : rigged) named[asset] = rigs.at(name).number;
             for (const auto &[asset, name] : images) named[asset] = pictures.at(name).texture.number;
             for (const auto &[asset, m] : masks) named[asset] = m.texture.number;
             const std::string text = ipc::WriteBindings(named);
@@ -241,6 +264,7 @@ struct Live::State {
         if (!writer->Add(r)) return false;
         writer->Publish();
         for (auto &[asset, m] : masks) m.changed = {};
+        for (auto &[name, f] : rigs) f.file.reset();
         show = false;
         sent = own;
         return true;
@@ -250,7 +274,7 @@ struct Live::State {
     void Adopt() {
         const std::unique_ptr<Next> n = std::move(next);
         // A state like one the renderer refused may be one it takes now.
-        if (n->document != document || n->images != images || resend) show = true;
+        if (n->document != document || n->images != images || n->rigged != rigged || resend) show = true;
         resend = false;
         document = std::move(n->document);
         images = std::move(n->images);
@@ -292,6 +316,15 @@ struct Live::State {
             show = true;
         }
         masks = std::move(stay);
+        rigged = std::move(n->rigged);
+        std::map<std::wstring, RigFile> bending;
+        for (auto &[name, f] : n->rigs) {
+            const auto held = rigs.find(name);
+            bending[name] = held == rigs.end() ? std::move(f) : std::move(held->second);
+            if (held != rigs.end()) rigs.erase(held);
+        }
+        for (const auto &[name, f] : rigs) if (f.number && !f.file) gone.push_back(f.number);
+        rigs = std::move(bending);
         own = n->revision;
     }
 
@@ -402,7 +435,28 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
         *out = ref;
         return true;
     };
+    scenegraph::Rigs rigs;
     for (const auto &a : document.assets) {
+        if (a.kind == scenegraph::AssetKind::Rig) {
+            const auto named = state.pixels.find(a.id);
+            const std::wstring name = named == state.pixels.end() ? L"" : named->second;
+            State::RigFile &f = next->rigs[name];
+            if (!f.rig)
+                for (const auto *known : {&s.rigs, s.next ? &s.next->rigs : nullptr})
+                    if (known) if (const auto it = known->find(name); it != known->end()) f = it->second;
+            if (!f.rig) {
+                sd::PixelsRef ref = pixels && !name.empty() ? pixels(name) : nullptr;
+                auto r = std::make_shared<rig::Rig>();
+                std::wstring reason = L"not a rig";
+                if (!ref || ref->format != sd::Format::Rig || !sd::Valid(*ref) || !rig::Read(ref->bytes.data(), ref->bytes.size(), r.get(), &reason))
+                    return Fail(why, L"the rig " + a.id + L" cannot be used: " + (ref ? reason : L"it is missing"));
+                f.file = std::move(ref);
+                f.rig = std::move(r);
+            }
+            next->rigged[a.id] = name;
+            rigs[a.id] = f.rig;
+            continue;
+        }
         if (a.kind != scenegraph::AssetKind::Image && a.kind != scenegraph::AssetKind::Mask) continue;
         const auto named = state.pixels.find(a.id);
         if (named == state.pixels.end() || named->second.empty()) return Fail(why, L"there are no pixels for " + a.id);
@@ -432,6 +486,7 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
             bytes += ipc::LiveBytes(m.pixels->width, m.pixels->height, true);
         }
     }
+    if (!scenegraph::CheckRigs(document, rigs, why)) return false;
     if (bytes > ipc::kMaxLiveBytes)
         return Fail(why, Format(L"the scene's pictures take %llu MB of video memory, more than %llu MB", bytes >> 20, ipc::kMaxLiveBytes >> 20));
     next->document = state.document;

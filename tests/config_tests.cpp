@@ -1077,6 +1077,49 @@ TEST(CommitSceneTakesItsSounds) {
     secure::RemoveTree(root);
 }
 
+// A scene's rigs go into the library under rigs\ once they have been read whole on this side too, with the
+// bones the scene names.
+TEST(CommitSceneChecksItsRigs) {
+    const auto root = ScratchDir(), dir = ImportDir(root);
+    const auto wallpaper = dir + L"\\wallpaper";
+    CHECK(paths::CreateDirectories(wallpaper+L"\\rigs") && paths::CreateDirectories(wallpaper+L"\\textures"));
+    const auto scene = [](const std::string &bone) {
+        return "<scene format=\"2\" name=\"bent\"><assets><image id=\"a\" file=\"textures/a.tex\"/><rig id=\"r\" file=\"rigs/r.rig\"/></assets>"
+               "<layer source=\"a\" rig=\"r\"><bone id=\"" + bone + "\"><sway/></bone></layer></scene>";
+    };
+    texture::Info ti; ti.format = texture::Format::Bc7; ti.width = ti.height = ti.usedWidth = ti.usedHeight = 4;
+    ti.levels = 1; ti.premultiplied = true;
+    std::vector<uint8_t> tex = texture::Header(ti);
+    tex.resize(texture::Layout(ti).back().offset + texture::Layout(ti).back().bytes, 0x5A);
+    CHECK(WriteAll(wallpaper+L"\\textures\\a.tex",tex) && WriteAll(wallpaper+L"\\scene.xml",scene("hair")));
+    rig::Rig r;
+    r.mesh = {rig::kUnits,rig::kUnits,{{0,0},{9000,0},{0,9000}},{0,1,2}};
+    r.bones = {{L"hair",-1,0,0,100,100}};
+    r.bindings.resize(3);
+    for (auto &b : r.bindings) b.weight[0] = rig::kWholeWeight;
+    const std::vector<uint8_t> file = rig::Write(r);
+    CHECK(!file.empty() && WriteAll(wallpaper+L"\\rigs\\r.rig",file));
+    const std::vector<uint8_t> pixels(2*2*4,255);
+    CHECK(WriteAll(wallpaper+L"\\still.bmp",bitmap::Build(2,2,pixels.data(),pixels.size())));
+    WallpaperInfo info; info.kind = WallpaperKind::Scene; info.name = L"bent"; info.width = info.height = 2;
+    CHECK(WriteAll(wallpaper+L"\\wallpaper.ini",ToUtf8(SerializeWallpaperInfo(info))));
+    theme::Theme t; t.name = L"bent"; t.wallpaper = L"wallpaper.alscene";
+    CHECK(WriteAll(dir+L"\\theme.xml",theme::Normalize(t)));
+    scratch::PlainTarget target(root+L"\\store"); store::PackageResult result;
+    CHECK(store::CommitPackage(target,dir,&result) == commit::kOk);
+    CHECK(ReadAll(store::In(target,WallpaperDir(result.wallpaperId))+L"\\rigs\\r.rig") == file);
+    // A bone the rig does not have; a rig cut short, changed, missing; a file nobody names.
+    CHECK(WriteAll(wallpaper+L"\\scene.xml",scene("tail")) && store::CommitPackage(target,dir) == commit::kFailed);
+    CHECK(WriteAll(wallpaper+L"\\scene.xml",scene("hair")));
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",std::vector<uint8_t>(file.begin(),file.end()-1)) && store::CommitPackage(target,dir) == commit::kFailed);
+    std::vector<uint8_t> other = file; other.back() = 0xFF;
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",other) && store::CommitPackage(target,dir) == commit::kFailed);
+    DeleteFileW((wallpaper+L"\\rigs\\r.rig").c_str());
+    CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    CHECK(WriteAll(wallpaper+L"\\rigs\\r.rig",file) && WriteAll(wallpaper+L"\\rigs\\more.rig",file) && store::CommitPackage(target,dir) == commit::kFailed);
+    secure::RemoveTree(root);
+}
+
 // A sound the user picks goes into the library's files\ under the SHA-256 of its bytes, once however
 // often it comes; files settings.ini no longer names are removed later, but not young ones, and not
 // at all when settings.ini has a line that could not be read.

@@ -6,7 +6,7 @@
 // where it is, so a copied or moved one opens as it was:
 //   project.ini    what it is (Info). Written last when a project is made: a folder without one is none.
 //   state          the project as it is now (Moment)
-//   pixels\        the pictures and masks of its scene, each named by what it holds (NameOf)
+//   pixels\        the pictures, masks and rigs of its scene, each named by what it holds (NameOf)
 //   wallpapers\, components\, files\
 //                  what its theme names of those, laid out as the library has them: the picture or video
 //                  it was made from, and copies of what it took from the library (Folder::Gather), so
@@ -92,7 +92,7 @@ bool ParseInfo(std::string_view text, Info *out);
 // What the folder says it is, without opening it; false when it is no project this program reads.
 bool ReadInfo(const std::wstring &dir, Info *out);
 
-// What pixels are named by: the SHA-256 of their format (0 colour, 1 mask), width and height, each four
+// What pixels are named by: the SHA-256 of their format (0 colour, 1 mask, 2 a rig's file), width and height, each four
 // bytes, little-endian, and their bytes. Empty when they are not Valid.
 std::wstring NameOf(const animelogon::scenedraft::Pixels &pixels);
 // Pixels as a file of pixels\, and back (checked against `name`).
