@@ -44,6 +44,7 @@
   "bones.add": "追加",
   "bones.adjust": "調整",
   "bones.bone": "ボーン",
+  "bones.head": "頭の揺れ",
   "bones.join": "関節を削除",
   "bones.joint": "{name}、関節 {n}",
   "bones.kind": "曲がり方",

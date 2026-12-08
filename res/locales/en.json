@@ -44,6 +44,7 @@
   "bones.add": "Add",
   "bones.adjust": "Adjust",
   "bones.bone": "Bone",
+  "bones.head": "Head sway",
   "bones.join": "Delete joint",
   "bones.joint": "{name}, joint {n}",
   "bones.kind": "Bending",

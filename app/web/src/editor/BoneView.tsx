@@ -9,13 +9,13 @@ import { Button, Segmented, Select } from '../ui/controls';
 import { joinBones, splitBone } from './bonepointer';
 import { leaveBones, setBoneTool, takeBones, useBoneTool, type BoneMode } from './bonetool';
 import { ChoiceField } from './fields';
-import { bend, beside, boneId, boneLayer, boneOf, hang, holds, parentsFor, removeChain, startSway, stopSway, swayBeside, WINDS } from './rig';
+import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
 import { askCatalog, canAnimate, chainOf, edit, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
 import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
 import { Head, StrengthRow } from './SceneView';
 import { layerName, valueDetail, valueName } from './scenewords';
-import { Section, useSections } from './sections';
+import { Section, useSections, type Sections } from './sections';
 
 const MOST = 12;  // bones in a chain (app/src/rigedit.cpp kMostParts)
 
@@ -67,7 +67,7 @@ const kinds = () => [{ value: 'soft', label: tr('bones.soft') }, { value: 'stiff
 export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChain }) {
   useStore();
   askCatalog();
-  const sections = useSections('bone', ['sway', 'bone']), list = theCatalog()?.layers.sway ?? [], bone = boneOf(layer, chain.id), id = boneId(layer, chain.id);
+  const sections = useSections('bone', ['sway', 'breath', 'head', 'bone']), list = theCatalog()?.layers.sway ?? [], bone = boneOf(layer, chain.id), id = boneId(layer, chain.id);
   const values = Object.fromEntries(Object.entries(bone.values).filter(([k]) => k.startsWith('sway.')).map(([k, v]) => [k.slice(5), v]));
   const o: Owner = { layer, of: 'sway', bone: { id, name: chain.name, values, motions: bone.motions, before: 'sway.' } };
   const find = (name: string) => list.find(a => a.name === name), set = (v: Values) => edit([{ do: 'boneSet', id, values: Object.fromEntries(Object.entries(v).map(([k, x]) => ['sway.' + k, x])) }]);
@@ -77,6 +77,8 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
   return (
     <>
       <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />
+      {isBody(chain) && <BodySection layer={layer} chain={chain} m={BREATH} value="breath" title={tr('ready.breathing')} sections={sections} scale={range(0.001, 0.04, 100, 1, '%', { max: 0.1 })} />}
+      {isBody(chain) && <BodySection layer={layer} chain={chain} m={HEAD} value="head" title={tr('bones.head')} sections={sections} scale={range(0.1, 8, 1, 1, '\u00b0', { max: 30 })} />}
       <Section value="sway" title={tr('bones.sway')} sections={sections} turn={{ on: bone.sways, set: on => void (on ? startSway(layer, chain.id) : stopSway(layer, chain.id)) }}>
         {bone.sways && period && (
           <>
@@ -98,11 +100,29 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
           <ChoiceField id="bone-kind" label={tr('bones.kind')} value={chain.stiff ? 'stiff' : 'soft'} modified={false} onReset={() => {}} options={kinds()} write={v => void bend(layer.id, [{ do: 'stiff', chain: chain.id, on: v === 'stiff' }])} />
           <ChoiceField id="bone-parts" label={tr('bones.parts')} value={String(chain.joints.length - 1)} modified={false} onReset={() => {}}
             options={Array.from({ length: Math.max(MOST, chain.joints.length - 1) }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))} write={v => void bend(layer.id, [{ do: 'parts', chain: chain.id, parts: +v }])} />
-          <ChoiceField id="bone-parent" label={tr('bones.parent')} value={chain.on} modified={false} onReset={() => {}}
-            options={[{ value: '', label: tr('unit.none') }, ...parents.map(c => ({ value: c.id, label: c.name }))]} write={on => void hang(layer, chain, on)} />
+          {parents.length > 0 && (
+            <ChoiceField id="bone-parent" label={tr('bones.parent')} value={chain.on} modified={false} onReset={() => {}}
+              options={[{ value: '', label: tr('unit.none') }, ...parents.map(c => ({ value: c.id, label: c.name }))]} write={on => void hang(layer, chain, on)} />
+          )}
         </div>
       </Section>
     </>
+  );
+}
+
+function BodySection({ layer, chain, m, value, title, sections, scale }: { layer: SceneLayer; chain: BoneChain; m: BodyMotion; value: string; title: string; sections: Sections; scale: ReturnType<typeof range> }) {
+  const now = bodyMotion(layer, chain, m);
+  return (
+    <Section value={value} title={title} sections={sections} turn={{ on: !!now, set: on => void turnBodyMotion(layer, chain, m, on) }}>
+      {now && (
+        <div className="props scene-props">
+          <span />
+          <SceneNumber id={`${value}-amplitude`} label={valueName('sway', 'strength')} value={now.amplitude} scale={scale} change={amplitude => setBodyMotion(layer, chain, m, { amplitude })} />
+          <span />
+          <SceneNumber id={`${value}-period`} label={valueName('sway', 'period')} value={now.period} scale={range(1, 12, 1, 1, tr('unit.seconds'), { min: 0.5, max: 60 })} change={period => setBodyMotion(layer, chain, m, { period })} />
+        </div>
+      )}
+    </Section>
   );
 }
 

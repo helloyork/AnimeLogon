@@ -44,6 +44,7 @@
   "bones.add": "新增",
   "bones.adjust": "調整",
   "bones.bone": "骨骼",
+  "bones.head": "頭部擺動",
   "bones.join": "刪除關節",
   "bones.joint": "{name}，關節 {n}",
   "bones.kind": "彎曲方式",

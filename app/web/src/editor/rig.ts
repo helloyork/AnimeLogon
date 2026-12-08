@@ -72,6 +72,37 @@ export function swayBeside(layer: SceneLayer, chain: BoneChain) {
 }
 const middle = (c: BoneChain) => c.joints.reduce((sum, j) => sum + j[0], 0) / c.joints.length;
 
+/* --- a body --- */
+// What a chain that bends only at its joints does by itself, drawn from below upwards: the last bone is the head, the one
+// before it the chest. A breath widens and lifts the chest, and the head takes back what it would grow by; the
+// head sways on the neck. `amount` is the amplitude a motion has when the body's is 1.
+interface Part { bone: 'head' | 'chest'; property: string; amount: number }
+export interface BodyMotion { parts: Part[]; kind: 'wave' | 'wander'; amplitude: number; period: number }
+export const BREATH: BodyMotion = {
+  kind: 'wave', amplitude: 0.012, period: 4.5,
+  parts: [{ bone: 'chest', property: 'scale-x', amount: 1 }, { bone: 'chest', property: 'scale-y', amount: 1 }, { bone: 'head', property: 'scale-x', amount: -1 }, { bone: 'head', property: 'scale-y', amount: -1 }],
+};
+export const HEAD: BodyMotion = { kind: 'wander', amplitude: 1.5, period: 6, parts: [{ bone: 'head', property: 'rotation', amount: 1 }] };
+export const isBody = (chain: BoneChain) => chain.stiff && chain.joints.length > 2;
+
+// Where its motions are: they stay with their bones when the chain gets other ones, so they are looked for.
+const bonesOf = (layer: SceneLayer, chain: BoneChain) => (layer.bones ?? []).filter(b => b.id.replace(/-\d+$/, '') === chain.id);
+const belongs = (m: BodyMotion, x: SceneMotion) => x.kind === m.kind && m.parts.some(p => p.property === x.property);
+export function bodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion): { amplitude: number; period: number } | null {
+  const all = bonesOf(layer, chain).flatMap(b => b.motions).filter(x => belongs(m, x));
+  return all.length ? { amplitude: Math.max(...all.map(x => Math.abs(+x.amplitude!))), period: +all[0].period! } : null;
+}
+export function setBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion, to: { amplitude?: number; period?: number }): Edit[] {
+  return bonesOf(layer, chain).flatMap(b => b.motions.flatMap((x, at) => (belongs(m, x)
+    ? [{ do: 'motionSet', id: `${layer.id}/${b.id}`, at, motion: { ...x, amplitude: to.amplitude === undefined ? x.amplitude : +x.amplitude! < 0 ? -to.amplitude : to.amplitude, period: to.period ?? x.period } }] : [])));
+}
+export function turnBodyMotion(layer: SceneLayer, chain: BoneChain, m: BodyMotion, on: boolean) {
+  const n = chain.joints.length - 1;
+  return edit(on
+    ? m.parts.map(p => ({ do: 'motionAdd', id: `${layer.id}/${chain.id}-${p.bone === 'head' ? n : n - 1}`, motion: { kind: m.kind, property: p.property, amplitude: p.amount * m.amplitude, period: m.period } }))
+    : bonesOf(layer, chain).flatMap(b => b.motions.map((x, at) => ({ x, at })).filter(({ x }) => belongs(m, x)).reverse().map(({ at }) => ({ do: 'motionRemove', id: `${layer.id}/${b.id}`, at }))));
+}
+
 /* --- edits --- */
 // One step to undo. The answer comes once the weights are made and the scene has them.
 export async function bend(layer: string, edits: Edit[], gesture = newGesture()): Promise<ProjectAnswer> {
