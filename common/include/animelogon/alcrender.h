@@ -195,6 +195,8 @@ public:
 // The canonical bitmaps in an imported component's folder (ImageFile), administrators-only files.
 std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir);
 
+struct BackdropBoxes;  // a ready-made backdrop as boxes (common/src/alcgroups.h)
+
 // One placement of a component: the component and the values its settings have there.
 class Instance {
 public:
@@ -223,11 +225,18 @@ public:
     // theme page's stage show the sample in (Moment::samples).
     bool unchosen() const { return unchosen_; }
 
-    // A ready-made group as this placement has it: what it is, and each of its settings' values in
-    // effect by the attribute it is drawn as (PresetAttribute).
+    // A ready-made group as this placement has it: what it is, each of its values in effect by the
+    // attribute it is drawn as (ReadyMadeValues), and what of it is drawn, made once (alcgroups.h).
     struct ReadyMade {
         Preset preset = Preset::None;
         skin::Evaluated attributes;
+        // A text style whose own switch is off (Group::shows): what extends it is not there at all.
+        bool hidden = false;
+        std::vector<css::Declaration> css;  // text style, text effects: below the sheet's rules
+        bool cutsShort = false;             // a text style with a width its words are cut short at
+        std::shared_ptr<const css::Gradient> letters;  // text effects: the gradient of the words; null for none
+        bool across = false;                           // one for all of them
+        std::shared_ptr<const BackdropBoxes> backdrop;  // null while its switch is off
     };
     // The user's values for the panels (IsPlacement), which win over what the markup writes; and
     // the ready-made groups by id, which a panel's extend names.

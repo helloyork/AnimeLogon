@@ -4,6 +4,8 @@
 #include <cwctype>
 #include <iterator>
 
+#include "animelogon/alc.h"
+
 namespace animelogon::lsp {
 
 namespace {
@@ -494,10 +496,13 @@ void Settings(const Element &e, const std::wstring &prefix, std::vector<Declared
             Settings(*file, prefix, out, imported, depth + 1);
             continue;
         }
-        const std::wstring id = child->Get(L"id");
-        if (child->name == L"group") {
+        std::wstring id = child->Get(L"id");
+        // A ready-made group goes by its own name unless it is given an id, and holds settings as a group does.
+        const bool readyMade = alc::IsReadyMade(child->name);
+        if (id.empty() && readyMade) id = child->name;
+        if (child->name == L"group" || readyMade) {
             if (id.empty()) continue;
-            out->push_back({L"group", id, child->Get(L"label"), L"Settings." + prefix + id, child.get()});
+            out->push_back({child->name, id, child->Get(L"label"), L"Settings." + prefix + id, child.get()});
             Settings(*child, prefix + id + L".", out, imported, depth);
             continue;
         }
@@ -813,12 +818,15 @@ void Chains(const std::wstring &t, size_t from, size_t to, const std::vector<std
 
 void MentionsIn(const std::wstring &t, const Element &e, const std::vector<std::wstring> &parts, bool extend, std::vector<Mention> *out) {
     for (const Attribute &a : e.attributes) {
+        // extend:<id>={...}
+        if (extend && a.name.compare(0, 7, L"extend:") == 0 && a.name.compare(7, std::wstring::npos, parts.back()) == 0)
+            out->push_back({a.nameStart + 7, a.nameStart + a.name.size()});
         if (a.braced) {
             Chains(t, a.valueStart, a.valueEnd, parts, false, out);
             continue;
         }
-        if (extend && a.name == L"extend" && e.name == L"div") {
-            // The ready-made groups a panel draws with, by their ids.
+        if (extend && a.name == L"extend") {
+            // The ready-made groups the element is drawn with, by their ids.
             for (size_t i = a.valueStart; i < a.valueEnd;) {
                 while (i < a.valueEnd && Space(t[i])) ++i;
                 const size_t s = i;

@@ -270,6 +270,10 @@ struct Style {
 
     // Text (inherited)
     Color color = Color::Rgba(1, 1, 1);  // white on the wallpaper, as every component starts
+    // Its words take the gradient of the text effects around them (skin::Box::letters) in place of
+    // `color`: inherited with it, until a rule or a style of the component's own gives a colour
+    // (Sources::ink).
+    bool inked = false;
     std::vector<std::wstring> fontFamily;  // names as written; generic families as their keyword
     Length fontSize = Length::Rem(1);      // never a percentage once computed
     int fontWeight = 400;
@@ -528,6 +532,11 @@ struct Sources {
     // them). One written out in the sheet is never among them, so a component draws only the
     // pictures from data its expressions read; none: no picture from data.
     const std::set<std::wstring> *pictures = nullptr;
+    // Its words take a gradient (Style::inked) in place of their colour. Unless: not where the sheet or its
+    // own style gives them one; Over: there too, as the colour is all that says how they look, but not where
+    // that colour is transparent, letters drawn some other way.
+    enum class Ink : uint8_t { None, Unless, Over };
+    Ink ink = Ink::None;
 };
 
 // The most characters a value may hold once its var() are filled in, and the most var() filling one

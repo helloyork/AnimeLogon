@@ -314,6 +314,9 @@ private:
         bool plate = false;
         D2D1_ELLIPSE backdropArea{};
         D2D1_ROUNDED_RECT plateArea{};
+        // A plate the panel's reflection is mirrored beyond: plateArea's, or that of its boxes that is one
+        // (skin::Box::mirrors), before `turn`.
+        std::optional<D2D1_RECT_F> mirrored;
         // A box panel turned (skin::Panel::rotate): how its backdrop is turned about the middle of the
         // panel's box, in the target's pixels before the panel is moved. Identity otherwise.
         D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();

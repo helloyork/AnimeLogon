@@ -52,6 +52,16 @@ std::wstring AtTop(const std::wstring &declaration) { return kMeta + declaration
 
 // --- the markup ------------------------------------------------------------------------------------
 
+// The ready-made groups an element in a panel may extend, for the tests of those that do.
+const std::wstring kLooks = L"<settings>\n<textstyle id=\"title\" label=\"Title\"/>\n<texteffects/>\n<backdrop/>\n</settings>\n";
+
+// extend, on the elements that hold words: `sample` is the element with '@' in it, in a panel.
+std::vector<AttributeWord> Extend(const std::wstring &sample) {
+    return {In(Several(L"extend", L"Ready-made groups of <settings> the element is drawn with, by their ids, apart by spaces: a text style, text effects, a backdrop.",
+                       {L"title", L"texteffects", L"backdrop"}),
+               InPanel(sample, kLooks))};
+}
+
 // What every element in a panel takes but a <sound>.
 std::vector<AttributeWord> Common() {
     return {W(L"class", L"The classes the style sheet's rules select it by, apart by spaces.", L"row"),
@@ -107,7 +117,8 @@ void AddMarkup(std::vector<ElementWord> *out) {
                   {L"s", L"Words struck through."},
                   {L"small", L"Smaller words."}};
     for (const auto &w : kWords)
-        out->push_back(Markup(w.name, w.about, box, InPanel(L"<" + std::wstring(w.name) + L"@>x</" + w.name + L">")));
+        out->push_back(Markup(w.name, w.about, Join({box, Extend(L"<" + std::wstring(w.name) + L"@>x</" + w.name + L">")}),
+                              InPanel(L"<" + std::wstring(w.name) + L"@>x</" + w.name + L">")));
     out->push_back(Markup(L"br", L"A line break.", Common(), InPanel(L"x<br@/>y")));
     out->push_back(Markup(L"img", L"An image or an animation from assets/, or a picture from data; sized and fitted by CSS.",
                           Join({{Must(W(L"src", L"A file in assets/, such as assets/sun.png, or a picture from data such as {Media.cover}.",
@@ -131,7 +142,8 @@ void AddMarkup(std::vector<ElementWord> *out) {
         for (size_t i = 1; i < own.size(); ++i) own[i].sample = InPanel(L"<button on:click={f()}@>x</button>");
         std::vector<AttributeWord> rest = box;
         for (AttributeWord &a : rest) a.sample = InPanel(L"<button on:click={f()}@>x</button>");
-        out->push_back(Markup(L"button", L"Something to press, with no system look of its own.", Join({own, rest}), InPanel(L"<button@>x</button>")));
+        out->push_back(Markup(L"button", L"Something to press, with no system look of its own.",
+                              Join({own, rest, Extend(L"<button on:click={f()}@>x</button>")}), InPanel(L"<button@>x</button>")));
     }
     out->push_back(Markup(L"input", L"With type=\"range\", a slider to drag, bound to a value AnimeLogon or the interface script sets.",
                           Join({{Must(Choose(L"type", L"range: a slider.", {L"range"})),
@@ -303,7 +315,8 @@ void AddTop(std::vector<ElementWord> *out) {
     out->push_back({L"", L"style", L"The style sheet: CSS rules for the markup, at the end of the file.", {},
                     kMeta + L"<div class=\"a\">x</div>\n<style@>\n.a { color: #FFFFFF; }\n</style>\n"});
     // A <div> at the top of the markup is a panel: what the person drags and resizes.
-    const std::wstring groups = L"<settings>\n<animation/>\n<shadow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n</settings>\n";
+    const std::wstring groups =
+        L"<settings>\n<animation/>\n<shadow/>\n<reflection/>\n<backdrop/>\n<texteffects/>\n<textstyle id=\"title\" label=\"Title\"/>\n</settings>\n";
     std::vector<AttributeWord> panel = {
         Choose(L"anchor", L"Where on the screen the panel is placed.",
                {L"top", L"top-left", L"top-right", L"left", L"center", L"right", L"bottom-left", L"bottom", L"bottom-right"}),
@@ -319,8 +332,8 @@ void AddTop(std::vector<ElementWord> *out) {
         In(W(L"width", L"With resize=\"free\", the width of the box the person resizes, in em.", L"6"), kMeta + L"<div resize=\"free\"@>x</div>\n"),
         In(W(L"height", L"With resize=\"free\", the height of the box the person resizes, in em.", L"3"), kMeta + L"<div resize=\"free\"@>x</div>\n"),
         W(L"label", L"The panel's name in the theme editor, 1 to 40 characters.", L"Clock"),
-        In(Several(L"extend", L"Ready-made groups of <settings> the panel is drawn with, apart by spaces.",
-                   {L"animation", L"shadow", L"reflection", L"backdrop", L"texteffects"}),
+        In(Several(L"extend", L"Ready-made groups of <settings> the panel is drawn with, by their ids, apart by spaces.",
+                   {L"animation", L"shadow", L"reflection", L"backdrop", L"texteffects", L"title"}),
            kMeta + groups + L"<div@>x</div>\n")};
     out->push_back({L"", L"div", L"A panel: what the person drags and resizes in the theme editor.", Join({panel, Common(), Pointer()}),
                     kMeta + kInterfaceScript + L"<div@>x</div>\n"});
@@ -396,11 +409,34 @@ void AddSettings(std::vector<ElementWord> *out) {
     } kReady[] = {{L"animation", L"The Entrance card: how a panel that names it in extend comes in."},
                   {L"shadow", L"A shadow of all a panel that names it draws."},
                   {L"reflection", L"A panel that names it, mirrored beyond one edge."},
-                  {L"backdrop", L"A glow behind what a panel that names it holds, or a plate round it."},
-                  {L"texteffects", L"Effects on the words of a panel that names it."}};
+                  {L"backdrop", L"A glow behind an element that names it in extend, or a plate round it: acrylic, glass, a color, a gradient or a picture, with an edge and a shadow."},
+                  {L"texteffects", L"An outline, a glow and a gradient for the words of an element that names it in extend."},
+                  {L"textstyle", L"How one text looks: its font, weight, size, color and the rest, for the elements that name it in extend."}};
     for (const auto &r : kReady) {
+        const bool style = std::wstring(r.name) == L"textstyle", backdrop = std::wstring(r.name) == L"backdrop";
+        const std::wstring tag = L"<" + std::wstring(r.name);
         std::vector<AttributeWord> words = {W(L"id", L"Its id, read as Settings.<id>.<setting>; the element's name by default.", L"look"),
                                             W(L"label", L"Its card's title.", L"Look")};
+        if (style) {
+            words = {Must(W(L"id", L"Its id, which extend names and Settings.<id>.<setting> reads.", L"look")), Must(W(L"label", L"The text's name on the page.", L"Look")),
+                     Choose(L"show", L"Gives the text a switch on the page, on or off until the person turns it. While it is off, the elements that extend it are not there.", kBoolean)};
+        }
+        if (style || backdrop) {
+            const std::wstring on = L"<toggle id=\"on\" label=\"On\" default=\"true\"/>\n";
+            words.push_back(In(W(L"toggle", backdrop ? L"The <toggle> its row shows as its switch; there is no backdrop while it is off." : L"The <toggle> its row shows as its switch.",
+                                 L"{Settings.on}"),
+                               InSettings(on + tag + L"@/>")));
+            words.push_back(Several(L"without", L"Fields left off the page, apart by spaces. Each keeps the value its attribute gives.",
+                                    style ? std::vector<std::wstring>{L"rise", L"max", L"figures", L"style", L"case", L"tracking", L"opacity"}
+                                          : std::vector<std::wstring>{L"opacity", L"shape", L"saturation", L"outline-glow"}));
+        }
+        if (backdrop) {
+            words.push_back(In(W(L"recolors", L"The <color> that reads as the ink color while the plate is light, and with it every color setting that has the same value.",
+                                 L"{Settings.ink}"),
+                               InSettings(L"<color id=\"ink\" label=\"Ink\" default=\"#FFFFFF\"/>\n" + tag + L"@/>")));
+            words.push_back(W(L"glow-reach", L"How far a glow goes past the element: a share of its height, a share of its width, and em.", L"0.4 0.3 1.5"));
+            words.push_back(W(L"sheen", L"How strong the light from the top of the plate is, 0 to 1; by default as the fill has it.", L"0.07"));
+        }
         for (const skin::PresetField &f : skin::PresetFields(r.name)) {
             std::wstring name = f.id;
             std::replace(name.begin(), name.end(), L'_', L'-');
@@ -409,9 +445,16 @@ void AddSettings(std::vector<ElementWord> *out) {
             if (about.back() != L'.') about += L'.';
             AttributeWord a{name, about, {}, false, false, f.fallback, L""};
             for (const skin::Option &o : f.options) a.values.push_back(o.value);
+            // A picture is the person's to choose: it follows another <picture>, or has none to begin with.
+            if (f.control == skin::Control::Picture) {
+                a.example = L"{Settings.photo}";
+                a.sample = InSettings(L"<picture id=\"photo\" label=\"Photo\"/>\n" + tag + L"@/>");
+            }
+            if (f.control == skin::Control::Font) a.example = L"Segoe UI";
+            if (f.control == skin::Control::Toggle) a.values = kBoolean;
             words.push_back(a);
         }
-        out->push_back({L"settings", r.name, r.about, words, InSettings(L"<" + std::wstring(r.name) + L"@/>")});
+        out->push_back({L"settings", r.name, r.about, words, InSettings(tag + L"@/>")});
     }
 }
 

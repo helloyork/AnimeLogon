@@ -1,0 +1,471 @@
+// The ready-made groups of a format 2 component: text styles (<textstyle/>), the backdrop's fills, edge and
+// shadow (<backdrop/>), the gradient of the text effects (<texteffects/>), and extend on any element that
+// holds words. What is read and refused, what each gives the elements that name it, and what is drawn.
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
+#include "animelogon/alctext.h"
+#include "animelogon/skinpreview.h"
+#include "animelogon/text.h"
+#include "boxes.h"
+#include "check.h"
+
+using namespace animelogon;
+
+namespace {
+
+const std::wstring kMeta = L"<meta format=\"2\" name=\"Groups\"/>\n";
+const RegionalFormat kUs{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+using Values = std::map<std::wstring, std::wstring>;
+
+std::shared_ptr<const alc::Component> Compile(const std::wstring &text, std::wstring *error = nullptr) {
+    auto c = std::make_shared<alc::Component>();
+    std::wstring why;
+    if (!alc::Parse(ToUtf8(kMeta + text), c.get(), &why)) {
+        if (error) *error = why;
+        else std::printf("  %s\n", ToUtf8(why).c_str());
+        return nullptr;
+    }
+    return c;
+}
+
+// Whether `text` is refused with `words` in the reason.
+bool Fails(const std::wstring &text, const std::wstring &words) {
+    std::wstring why;
+    if (Compile(text, &why)) return std::printf("  accepted: %s\n", ToUtf8(text).c_str()), false;
+    if (why.find(words) != std::wstring::npos) return true;
+    return std::printf("  refused otherwise: %s\n", ToUtf8(why).c_str()), false;
+}
+bool SettingsFail(const std::wstring &settings, const std::wstring &words) {
+    return Fails(L"<settings>" + settings + L"</settings><div>a</div>", words);
+}
+
+alc::Moment At() {
+    alc::Moment m;
+    m.local.wYear = 2026, m.local.wMonth = 12, m.local.wDay = 7, m.local.wDayOfWeek = 1, m.local.wHour = 21, m.local.wMinute = 5;
+    m.format = kUs;
+    m.locked = true;
+    return m;
+}
+
+skin::Resolved Render(const std::shared_ptr<const alc::Component> &c, const Values &values = {}) { return alc::Instance(c, values).Render(At()); }
+
+bool Near(float a, float b) { return std::fabs(a - b) < 0.0005f; }
+std::wstring Fallback(const alc::Component &c, const std::wstring &key) {
+    const alc::Setting *s = c.FindSetting(key);
+    return s ? s->fallback : L"(no setting)";
+}
+
+// What is drawn of `c` over a black 640 by 360 picture.
+struct Drawn {
+    std::vector<uint8_t> bgra;
+    bool Of(const std::shared_ptr<const alc::Component> &c, const Values &values = {}, std::shared_ptr<std::map<std::wstring, data::Picture>> pictures = nullptr) {
+        Picture background, out;
+        background.width = 640;
+        background.height = 360;
+        background.bgra.assign((size_t)640 * 360 * 4, 0);
+        for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+        SkinPreview preview;
+        if (pictures) preview.SetPictures(pictures);
+        if (!preview.Render(background, std::make_shared<alc::Instance>(c, values), true, ClockStyle{}, kUs, At().local, &out, nullptr, false, nullptr)) return false;
+        bgra = std::move(out.bgra);
+        return bgra.size() == (size_t)640 * 360 * 4;
+    }
+    const uint8_t *Px(int x, int y) const { return bgra.data() + ((size_t)y * 640 + x) * 4; }
+    // The pixels whose colour `is` takes (red, green, blue).
+    template <class Is>
+    int Count(Is is, int left = 0, int right = 640) const {
+        int n = 0;
+        for (int y = 0; y < 360; ++y)
+            for (int x = left; x < right; ++x) n += is(Px(x, y)[2], Px(x, y)[1], Px(x, y)[0]);
+        return n;
+    }
+};
+
+}  // namespace
+
+// --- text styles ----------------------------------------------------------------------------------
+
+TEST(AlcGroupsATextStyleIsSettingsAndTheirCss) {
+    const auto c = Compile(LR"(<settings>
+  <font id="font" label="Font" default="Georgia"/>
+  <color id="color" label="Colour" default="#102030"/>
+  <properties>
+    <textstyle id="title" label="Title" font={Settings.font} color={Settings.color} weight="600" size="0.5" tracking="0.1" max="8" case="upper" figures="tabular"/>
+    <textstyle id="note" label="Note" size="0.4" opacity="0.5" without="font max rise case style figures"/>
+  </properties>
+</settings>
+<div>
+  <p extend="title">a</p>
+  <span extend="note">b</span>
+  <p class="own" extend="title" style="letter-spacing: 0">c</p>
+</div>
+<style>.own { font-weight: 300; color: #FF0000; }</style>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Group *title = c->FindGroup(L"title");
+    CHECK(title && title->preset == alc::Preset::TextStyle && title->properties && title->toggle.empty());
+    // Its fields are settings, with the attributes their defaults; those it goes without are not.
+    size_t fields = 0;
+    for (const alc::Setting &s : c->settings) fields += s.group == L"title";
+    CHECK(fields == 11);
+    CHECK(Fallback(*c, L"title.weight") == L"600" && c->FindSetting(L"title.font")->follows == L"font" && Fallback(*c, L"title.case") == L"upper");
+    CHECK(c->FindSetting(L"note.size") && c->FindSetting(L"note.color") && !c->FindSetting(L"note.max") && !c->FindSetting(L"note.font"));
+
+    const skin::Resolved r = Render(c);
+    const std::vector<const skin::Box *> ps = boxes::All(r, L"p");
+    const skin::Box *span = boxes::First(r, L"span");
+    CHECK(ps.size() == 2 && span);
+    if (ps.size() != 2 || !span) return;
+    const css::Style &s = ps[0]->style;
+    CHECK(s.fontFamily == std::vector<std::wstring>{L"Georgia"} && s.fontWeight == 600 && Near(s.fontSize.rem, 0.5f));
+    CHECK(Near(s.letterSpacing.rem, 0.05f) && Near(s.maxWidth.rem, 8.0f) && s.textTransform == css::TextTransform::Uppercase);
+    CHECK(s.overflowX == css::Overflow::Clip && s.textOverflow == css::TextOverflow::Ellipsis && !s.numericFeatures.empty());
+    CHECK(Near(s.color.r, 0x10 / 255.0f) && Near(s.color.b, 0x30 / 255.0f));
+    // What a style goes without, it does not say: the element keeps what it has.
+    CHECK(Near(span->style.opacity, 0.5f) && Near(span->style.fontSize.rem, 0.4f) && span->style.fontFamily.empty() && span->style.maxWidth.kind != css::Length::Kind::Value);
+    // The component's own rules and styles win.
+    CHECK(ps[1]->style.fontWeight == 300 && ps[1]->style.color.r > 0.99f && ps[1]->style.letterSpacing.IsZero() && Near(ps[1]->style.fontSize.rem, 0.5f));
+
+    // The person's values; a width of 0 is none.
+    const skin::Resolved set = Render(c, {{L"title.size", L"1.2"}, {L"title.max", L"0"}, {L"color", L"#FFFFFF"}, {L"title.rise", L"0.1"}});
+    const css::Style &t = boxes::First(set, L"p")->style;
+    CHECK(Near(t.fontSize.rem, 1.2f) && t.maxWidth.kind != css::Length::Kind::Value && t.overflowX == css::Overflow::Visible && Near(t.color.r, 1.0f));
+}
+
+TEST(AlcGroupsATextStyleCanBeSwitchedOff) {
+    const auto c = Compile(LR"(<settings>
+  <toggle id="seconds" label="Seconds" default="true"/>
+  <textstyle id="date" label="Date" show="false"/>
+  <textstyle id="time" label="Time" toggle={Settings.seconds}/>
+</settings>
+<div>
+  <p extend="date">date</p>
+  <p extend="time">time</p>
+  <button extend="date" on:click={Screen.wake()}>wake</button>
+</div>
+<div extend="date">panel</div>
+<style>p:first-child { color: #00FF00; }</style>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(c->FindGroup(L"date")->toggle == L"date.show" && Fallback(*c, L"date.show") == L"false");
+    // Off, what extends it is not there: not an element the sheet counts, nor a button, nor a panel.
+    skin::Resolved r = Render(c);
+    CHECK(boxes::Words(r) == L"time" && r.panels.size() == 1 && r.buttons.empty());
+    CHECK(boxes::First(r, L"p")->style.color.g > 0.99f && boxes::First(r, L"p")->style.color.r < 0.01f);
+    r = Render(c, {{L"date.show", L"on"}});
+    CHECK(r.panels.size() == 2 && r.buttons.size() == 1 && boxes::All(r, L"p").size() == 2);
+    // A toggle the style names is its row's switch on the page, which the markup reads.
+    CHECK(c->FindGroup(L"time")->toggle == L"seconds" && boxes::All(Render(c, {{L"seconds", L"off"}}), L"p").size() == 1);
+}
+
+TEST(AlcGroupsHoldFieldsWrittenAgainAndTheComponentsOwn) {
+    const auto c = Compile(LR"(<settings>
+  <textstyle id="quote" label="Quote" weight="300">
+    <number id="size" label="How large" default="3" min="0.1" max="8" step="0.1" unit="times"/>
+    <number id="gap" label="Space above" default="0.2" min="0" max="1" step="0.01" unit="em"/>
+  </textstyle>
+  <backdrop opacity="0.5" shape="plate">
+    <choice id="fill" label="Fill" default="cover"><option value="cover" label="The cover"><number id="wash" label="Wash" default="1"/></option><option value="gradient" label="Gradient"/></choice>
+  </backdrop>
+</settings>
+<div extend="backdrop"><p extend="quote" style="margin-top: {Settings.quote.gap}rem">a</p></div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    // In the field's own place, the rest after the fields.
+    std::vector<std::wstring> names;
+    for (const alc::Setting &s : c->settings)
+        if (s.group == L"quote") names.push_back(s.name);
+    CHECK(names.size() == 12 && names[2] == L"size" && names.back() == L"gap");
+    CHECK(c->FindSetting(L"quote.size")->max == 8 && !c->FindSetting(L"quote.size")->readyMade && c->FindSetting(L"quote.weight")->readyMade);
+    CHECK(Near(boxes::First(Render(c, {{L"quote.size", L"6"}}), L"p")->style.fontSize.rem, 6.0f));
+    // The fields of an option its own list has not are not there, and one it does not know is drawn as a colour.
+    CHECK(c->FindSetting(L"backdrop.colors") && c->FindSetting(L"backdrop.colors")->whileOption == L"gradient" && c->FindSetting(L"backdrop.wash"));
+    CHECK(!c->FindSetting(L"backdrop.tint") && !c->FindSetting(L"backdrop.picture") && c->FindGroup(L"backdrop")->filled);
+    const skin::Box *plate = boxes::First(Render(c), L"::backdrop");
+    CHECK(plate && plate->style.backgroundColor.a > 0.99f && Near(plate->style.opacity, 0.5f));
+    // The component's own words are its to translate; AnimeLogon's are not.
+    const std::vector<std::wstring> texts = alc::Texts(*c);
+    auto says = [&](const wchar_t *t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
+    CHECK(says(L"How large") && says(L"Space above") && says(L"The cover") && says(L"Quote") && !says(c->FindSetting(L"quote.weight")->label.c_str()));
+}
+
+TEST(AlcGroupsRefuseWhatTheyCannotTake) {
+    const std::wstring title = L"<textstyle id=\"title\" label=\"T\"/>";
+    CHECK(SettingsFail(L"<textstyle/>", L"says which text it is for"));
+    CHECK(SettingsFail(L"<textstyle id=\"title\"/>", L"says which text it is for"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" colour=\"#FFFFFF\"/>", L"has no attribute colour"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" size=\"9\"/>", L"is not a value for size"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" without=\"sise\"/>", L"it has no field sise"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" size=\"9\" without=\"size\"/>", L"is not a value for size"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" show=\"yes\"/>", L"show is true or false"));
+    CHECK(SettingsFail(L"<toggle id=\"on\" label=\"On\" default=\"true\"/><textstyle id=\"t\" label=\"T\" show=\"true\" toggle={Settings.on}/>", L"not both"));
+    CHECK(SettingsFail(L"<color id=\"c\" label=\"C\"/><textstyle id=\"t\" label=\"T\" toggle={Settings.c}/>", L"not a <toggle>"));
+    CHECK(SettingsFail(L"<color id=\"c\" label=\"C\"/><textstyle id=\"t\" label=\"T\" size={Settings.c}/>", L"a setting of another kind"));
+    CHECK(SettingsFail(L"<color id=\"c\" label=\"C\"/><textstyle id=\"t\" label=\"T\" size={Settings.c} without=\"size\"/>", L"size"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\" size=\"1\"><number id=\"size\" label=\"S\" default=\"1\"/></textstyle>", L"write its default there"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\"><text id=\"size\" label=\"S\" default=\"1\"/></textstyle>", L"is of another kind than <text>"));
+    CHECK(SettingsFail(L"<textstyle id=\"t\" label=\"T\"><group id=\"g\" label=\"G\"><toggle id=\"x\" label=\"X\" default=\"true\"/></group></textstyle>", L"not <group>"));
+    CHECK(SettingsFail(L"<shadow><number id=\"n\" label=\"N\"/></shadow>", L"<shadow> holds nothing"));
+    CHECK(SettingsFail(L"<backdrop fill=\"glass\"/>", L"is not a value for fill"));
+    CHECK(SettingsFail(L"<backdrop picture=\"assets/a.png\"/>", L"a picture is the person's to choose"));
+    CHECK(SettingsFail(L"<backdrop recolors=\"color\"/>", L"recolors={Settings.color}"));
+    CHECK(SettingsFail(L"<number id=\"n\" label=\"N\"/><backdrop recolors={Settings.n}/>", L"recolors"));
+    CHECK(SettingsFail(L"<backdrop glow-reach=\"1 2\"/>", L"glow-reach"));
+    CHECK(SettingsFail(L"<backdrop sheen=\"2\"/>", L"sheen"));
+    auto extendFails = [&](const std::wstring &markup, const wchar_t *words) {
+        return Fails(L"<settings>" + title + L"<textstyle id=\"other\" label=\"O\"/><shadow/><animation/></settings>" + markup, words);
+    };
+    CHECK(extendFails(L"<div><p extend=\"shadow\">a</p></div>", L"is a panel's"));
+    CHECK(extendFails(L"<div><p extend=\"title other\">a</p></div>", L"an element has one text style"));
+    CHECK(extendFails(L"<div><p extend=\"title\" extend:title={true}>a</p></div>", L"names title twice"));
+    CHECK(extendFails(L"<div><img src=\"assets/a.png\" extend=\"title\"/></div>", L"extend works on an element that holds words"));
+    CHECK(extendFails(L"<div><p extend=\"titel\">a</p></div>", L"has no ready-made group titel"));
+    CHECK(extendFails(L"<div><p extend={Settings.title}>a</p></div>", L"extend"));
+    CHECK(extendFails(L"<div><p>{Settings.title.max2}</p></div>", L"max2"));
+    // A component has room for the fields the ready-made groups gained.
+    std::wstring many;
+    for (int i = 0; i < 320; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\" default=\"true\"/>";
+    CHECK(Compile(L"<settings>" + many + L"</settings><div>a</div>") != nullptr);
+    CHECK(SettingsFail(many + L"<toggle id=\"more\" label=\"T\" default=\"true\"/>", L"320"));
+}
+
+TEST(AlcGroupsExtendOnACondition) {
+    const auto c = Compile(LR"(<settings>
+  <toggle id="big" label="Big" default="false"/>
+  <textstyle id="small" label="Small" size="0.5"/>
+  <backdrop opacity="1" shape="plate" fill="color"/>
+</settings>
+<div extend:backdrop={Settings.big}>
+  {#each {1, 2} as n}<p extend:small={n == 2}>{n}</p>{/each}
+</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    skin::Resolved r = Render(c);
+    const std::vector<const skin::Box *> ps = boxes::All(r, L"p");
+    CHECK(ps.size() == 2 && Near(ps[0]->style.fontSize.rem, 1.0f) && Near(ps[1]->style.fontSize.rem, 0.5f));
+    CHECK(boxes::All(r, L"::backdrop").empty());
+    r = Render(c, {{L"big", L"on"}});
+    CHECK(boxes::All(r, L"::backdrop").size() == 1);
+}
+
+// --- backdrops ------------------------------------------------------------------------------------
+
+TEST(AlcGroupsABackdropAsPublishedIsThePanelsOwn) {
+    // One that writes no fill, its new settings as they come: what the panel drew before there were any.
+    const auto c = Compile(L"<settings><backdrop opacity=\"0.4\" shape=\"plate\" color=\"#203040\"/></settings><div extend=\"backdrop\">a</div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    skin::Resolved r = Render(c, {{L"backdrop.blur", L"0.5"}});
+    CHECK(boxes::All(r, L"::backdrop").empty() && Near(r.panels[0].backdrop, 0.4f) && Near(r.panels[0].glass, 0.5f) && r.panels[0].backdropColor == 0xFF203040);
+    // With one of them set it is boxes, which look as the panel's own did: a blur shows however faint the plate.
+    r = Render(c, {{L"backdrop.blur", L"0.5"}, {L"backdrop.outline", L"1"}});
+    const skin::Box *plate = boxes::First(r, L"::backdrop");
+    CHECK(plate && plate->behind && r.panels[0].backdrop == 0.0f && r.panels[0].glass == 0.0f);
+    if (!plate) return;
+    CHECK(Near(plate->style.opacity, 1.0f) && Near(plate->style.backgroundColor.a, 0.4f) && plate->style.backdropFilter.size() == 2);
+    CHECK(Near(plate->style.backdropFilter[0].radius.rem, 0.25f) && Near(plate->style.backdropFilter[1].amount, 1.0f));
+    CHECK(Near(plate->style.borderWidth[0].rem, 0.0625f) && plate->style.borderStyle[0] == css::BorderStyle::Solid);
+    CHECK(boxes::First(Render(c, {{L"backdrop.opacity", L"0"}, {L"backdrop.outline", L"1"}}), L"::backdrop") == nullptr);
+    CHECK(boxes::First(Render(c, {{L"backdrop.opacity", L"0"}, {L"backdrop.outline", L"1"}, {L"backdrop.blur", L"0.5"}}), L"::backdrop") != nullptr);
+}
+
+TEST(AlcGroupsABackdropsFillsEdgeAndShadow) {
+    const auto c = Compile(LR"(<settings>
+  <toggle id="plate" label="Plate" default="true"/>
+  <number id="strength" label="Strength" default="0.8" min="0" max="1"/>
+  <backdrop toggle={Settings.plate} opacity={Settings.strength} without="opacity" shape="plate" fill="acrylic" color="#101218" blur="1" outline="0.2" drop="0.3"/>
+</settings>
+<div extend="backdrop">a</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(!c->FindSetting(L"backdrop.opacity") && c->FindGroup(L"backdrop")->toggle == L"plate" && c->FindGroup(L"backdrop")->filled);
+    auto plate = [&](const Values &v) {
+        const skin::Resolved r = Render(c, v);
+        const skin::Box *b = boxes::First(r, L"::backdrop");
+        return b ? std::optional<css::Style>(b->style) : std::nullopt;
+    };
+    const auto acrylic = plate({}), clear = plate({{L"backdrop.fill", L"clear"}}), light = plate({{L"backdrop.fill", L"light"}}),
+               gradient = plate({{L"backdrop.fill", L"gradient"}}), color = plate({{L"backdrop.fill", L"color"}});
+    CHECK(acrylic && clear && light && gradient && color);
+    if (!acrylic || !clear || !light || !gradient || !color) return;
+    CHECK(Near(acrylic->opacity, 0.8f) && Near(acrylic->backgroundColor.a, 0.4f) && Near(acrylic->backdropFilter[1].amount, 1.6f) && acrylic->boxShadow.size() == 1);
+    CHECK(Near(acrylic->borderColor[0].a, 0.2f) && Near(clear->borderColor[0].a, 0.48f) && Near(light->borderColor[0].a, 0.86f));
+    CHECK(Near(clear->backgroundColor.a, 0.1f) && Near(light->backgroundColor.a, 0.8f) && Near(color->backgroundColor.a, 1.0f));
+    CHECK(gradient->backgroundImage.size() == 1 && gradient->backgroundImage[0].gradient.stops.size() == 3 && Near(gradient->backgroundImage[0].gradient.angle, 135.0f));
+    // Its light from above goes with the fill; a colour and a gradient have none.
+    CHECK(boxes::All(Render(c), L"::sheen").size() == 1 && boxes::All(Render(c, {{L"backdrop.fill", L"color"}}), L"::sheen").empty());
+    // An edge that glows; the switch and the strength turn all of it off.
+    const auto neon = plate({{L"backdrop.outline", L"1"}, {L"backdrop.outline_color", L"#FF00FF"}, {L"backdrop.outline_glow", L"0.5"}});
+    CHECK(neon && neon->boxShadow.size() == 2 && Near(neon->boxShadow[0].blur.rem, 0.5f) && neon->boxShadow[0].color.g < 0.01f);
+    CHECK(!plate({{L"plate", L"off"}}) && !plate({{L"strength", L"0"}}));
+    CHECK(Near(plate({{L"strength", L"0.5"}})->opacity, 0.5f));
+}
+
+TEST(AlcGroupsALightPlateRecolorsTheWords) {
+    const auto c = Compile(LR"(<settings>
+  <color id="color" label="Colour" default="#FFFFFF"/>
+  <color id="accent" label="Accent" default="#FF0000"/>
+  <group id="bar" label="Bar"><color id="track" label="Track" default={Settings.color}/></group>
+  <textstyle id="title" label="Title" color={Settings.color}/>
+  <textstyle id="fixed" label="Fixed" color={Settings.color} without="color"/>
+  <texteffects/>
+  <backdrop opacity="1" shape="plate" fill="acrylic" recolors={Settings.color}/>
+</settings>
+<div extend="backdrop texteffects">
+  <p extend="title">{Settings.color} {Settings.accent} {Settings.bar.track} {Settings.texteffects.glow_color}</p>
+  <p extend="fixed">b</p>
+</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(boxes::Words(Render(c)).find(L"#FFFFFF #FF0000 #FFFFFF #FFFFFF") == 0);
+    const Values light = {{L"backdrop.fill", L"light"}, {L"backdrop.ink", L"#101010"}};
+    const skin::Resolved r = Render(c, light);
+    CHECK(boxes::Words(r).find(L"#101010 #FF0000 #101010 #FFFFFF") == 0);
+    CHECK(Near(boxes::All(r, L"p")[0]->style.color.r, 16 / 255.0f) && Near(boxes::All(r, L"p")[1]->style.color.r, 16 / 255.0f));
+    // A text given another colour keeps it; a glow is no light plate. What the settings app shows is the setting.
+    Values own = light;
+    own[L"title.color"] = L"#00FF00";
+    CHECK(Near(boxes::All(Render(c, own), L"p")[0]->style.color.g, 1.0f));
+    Values glow = light;
+    glow[L"backdrop.shape"] = L"glow";
+    CHECK(boxes::Words(Render(c, glow)).find(L"#FFFFFF") == 0);
+    CHECK(alc::EffectiveText(*c, light, *c->FindSetting(L"color")) == L"#FFFFFF" && alc::Recolored(*c, light).size() == 3);
+}
+
+TEST(AlcGroupsABackdropIsDrawnBehindTheElement) {
+    // Behind the panel's own background and not cut by what it clips; round an element within it, which keeps
+    // its room in the line.
+    const auto c = Compile(LR"(<settings>
+  <backdrop id="plate" opacity="1" shape="plate" fill="color" color="#FF0000" padding-x="1" padding-y="1" radius="0"/>
+  <backdrop id="chip" opacity="1" shape="plate" fill="color" color="#0000FF" padding-x="0" padding-y="0" radius="0"/>
+</settings>
+<div anchor="center" size="10" extend="plate" style="width: 4rem; height: 2rem; background: #00FF00; overflow: hidden">
+  <span extend="chip" style="width: 1rem; height: 1rem"></span>
+</div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    Drawn d;
+    CHECK(d.Of(c));
+    if (d.bgra.empty()) return;
+    const int em = 36;
+    const int red = d.Count([](int r, int g, int b) { return r > 250 && g < 5 && b < 5; }), green = d.Count([](int r, int g, int b) { return g > 250 && r < 5 && b < 5; }),
+              blue = d.Count([](int r, int g, int b) { return b > 250 && g < 5 && r < 5; });
+    CHECK(std::abs(red - (6 * 4 - 4 * 2) * em * em) < 600);
+    CHECK(std::abs(green - (4 * 2 - 1) * em * em) < 600 && std::abs(blue - em * em) < 200);
+}
+
+TEST(AlcGroupsABackdropShowsThePictureChosen) {
+    const auto c = Compile(LR"(<settings>
+  <backdrop opacity="1" shape="plate" fill="picture" color="#00FF00" padding-x="0" padding-y="0" radius="0" outline="1" outline-color="#FF0000"/>
+</settings>
+<div anchor="center" size="10" extend="backdrop" style="width: 4rem; height: 2rem"></div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::wstring id(64, L'c');
+    const alc::Instance chosen(c, {{L"backdrop.picture", id}}), none(c, {}), other(c, {{L"backdrop.fill", L"color"}});
+    CHECK(chosen.pictures() == std::vector<std::wstring>{id} && !chosen.unchosen() && none.unchosen() && !other.unchosen());
+    data::Picture blue;
+    blue.width = blue.height = 8;
+    std::vector<uint8_t> px(8 * 8 * 4);
+    for (size_t i = 0; i < px.size(); i += 4) px[i] = 255, px[i + 3] = 255;
+    blue.id = data::PictureId(8, 8, px.data(), px.size());
+    blue.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(px));
+    auto pictures = std::make_shared<std::map<std::wstring, data::Picture>>();
+    (*pictures)[alc::PictureValue(id)] = blue;
+    Drawn d;
+    CHECK(d.Of(c, {{L"backdrop.picture", id}}, pictures));
+    if (d.bgra.empty()) return;
+    auto isBlue = [](int r, int g, int b) { return b > 250 && g < 5 && r < 5; };
+    auto isRed = [](int r, int g, int b) { return r > 250 && g < 5 && b < 5; };
+    auto isGreen = [](int r, int g, int b) { return g > 250 && r < 5 && b < 5; };
+    // The picture over all of it, the edge over the picture; without one, the colour.
+    const int blues = d.Count(isBlue), reds = d.Count(isRed), greens = d.Count(isGreen);
+    CHECK(d.Of(c));
+    std::printf("  with a picture %d blue, %d red, %d green; without %d blue, %d green\n", blues, reds, greens, d.Count(isBlue), d.Count(isGreen));
+    CHECK(std::abs(blues - 144 * 72) < 1400 && reds > 400 && greens == 0);
+    CHECK(d.Count(isBlue) == 0 && std::abs(d.Count(isGreen) - 144 * 72) < 1400);
+}
+
+// --- the words' gradient --------------------------------------------------------------------------
+
+TEST(AlcGroupsTheWordsTakeAGradient) {
+    const auto c = Compile(LR"(<settings>
+  <textstyle id="title" label="Title" color="#FFFFFF"/>
+  <texteffects/>
+</settings>
+<div extend="texteffects" style="color: #FFFFFF">
+  <p extend="title">a <b>b</b> <i class="own">c</i></p>
+  <div><span>d</span></div>
+  <div class="row"><div style="border: 1px solid">e</div></div>
+  <p class="own">f <b class="alarm">g</b></p>
+  <p style="color: transparent; -webkit-text-stroke: 1px #FFFFFF">h</p>
+  <p extend="title" class="own">i</p>
+</div>
+<style>.own { color: #00FF00; } .alarm { color: #FF0000; }</style>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(c->FindSetting(L"texteffects.gradient") && c->FindSetting(L"texteffects.gradient_colors")->parent == L"texteffects.gradient");
+    skin::Resolved r = Render(c);
+    for (const skin::Box *b : boxes::All(r)) CHECK(!b->letters && !b->style.inked);
+
+    // Each text has its own: the element with the text style, else the one that holds the words. An element
+    // given a colour of its own keeps it, and what is drawn in the words' colour besides them does too.
+    r = Render(c, {{L"texteffects.gradient", L"on"}});
+    const skin::Box *p = boxes::First(r, L"p"), *b = boxes::First(r, L"b"), *i = boxes::First(r, L"i"), *span = boxes::First(r, L"span");
+    const std::vector<const skin::Box *> divs = boxes::All(r, L"div");
+    CHECK(p && b && i && span && divs.size() == 4);
+    if (!p || !b || !i || !span || divs.size() != 4) return;
+    CHECK(p->letters && p->style.inked && p->letters->stops.size() == 3 && Near(p->letters->angle, 90.0f));
+    CHECK(!b->letters && b->style.inked && !i->style.inked);
+    CHECK(divs[1]->letters && divs[1]->style.inked && !span->letters && span->style.inked);
+    CHECK(!divs[0]->letters && !divs[0]->style.inked && !divs[2]->letters && divs[3]->letters && Near(divs[3]->style.color.r, 1.0f));
+    // Without a text style, the colour CSS gives the text is the one the gradient takes the place of, but for
+    // a part of it given another; with one, it is the component's own. Hollow letters stay hollow.
+    const std::vector<const skin::Box *> ps = boxes::All(r, L"p"), bs = boxes::All(r, L"b");
+    CHECK(ps.size() == 4 && bs.size() == 2 && ps[1]->style.inked && ps[1]->letters && !bs[1]->style.inked && !ps[2]->style.inked && !ps[3]->style.inked);
+    // One for all of them is the panel's.
+    r = Render(c, {{L"texteffects.gradient", L"on"}, {L"texteffects.gradient_span", L"panel"}, {L"texteffects.gradient_colors", L"#FF0000 0%"}});
+    size_t filled = 0;
+    for (const skin::Box *x : boxes::All(r)) filled += x->letters != nullptr;
+    CHECK(filled == 1 && r.panels[0].root->letters && boxes::First(r, L"p")->style.inked && !r.panels[0].root->style.inked);
+}
+
+TEST(AlcGroupsAGradientFillsEveryLetter) {
+    // From red on the left to blue on the right, over the text's own box: in a block, in an inline element, in
+    // words placed over others, below the line too, and words faded keep their fading.
+    const std::wstring settings = L"<settings><textstyle id=\"t\" label=\"T\"/>"
+                                  L"<texteffects gradient=\"true\" gradient-colors=\"#FF0000 0%, #FF0000 50%, #0000FF 50%, #0000FF 100%\"/></settings>";
+    const wchar_t *const kTexts[] = {
+        L"<p extend=\"t\">gggggggg</p>",
+        L"<p><span extend=\"t\">gggggggg</span></p>",
+        L"<div extend=\"t\" style=\"position: relative; width: 5rem; height: 1rem\"><div style=\"position: absolute; left: 0; top: 0\">gggggggg</div></div>",
+        L"<p extend=\"t\" style=\"text-box: trim-both cap alphabetic\">gggggggg</p>",
+    };
+    for (const wchar_t *text : kTexts) {
+        const auto c = Compile(settings + L"<div anchor=\"center\" size=\"20\" extend=\"texteffects\">" + text + L"</div>");
+        CHECK(c != nullptr);
+        Drawn d;
+        if (!c || !d.Of(c)) {
+            CHECK(false);
+            continue;
+        }
+        const int red = d.Count([](int r, int g, int b) { return r > 200 && g < 10 && b < 60; }), blue = d.Count([](int r, int g, int b) { return b > 200 && g < 10 && r < 60; }),
+                  other = d.Count([](int, int g, int) { return g > 10; });
+        if (!(red > 1500 && blue > 1500 && other == 0)) std::printf("  %s: %d red, %d blue, %d other\n", ToUtf8(text).c_str(), red, blue, other);
+        CHECK(red > 1500 && blue > 1500 && other == 0);
+    }
+    const auto faded = Compile(settings + L"<div anchor=\"center\" size=\"20\" extend=\"texteffects\"><p><span extend=\"t\" style=\"opacity: 0.5\">gggggggg</span></p></div>");
+    Drawn d;
+    CHECK(faded && d.Of(faded));
+    if (!faded || d.bgra.empty()) return;
+    CHECK(d.Count([](int r, int, int) { return r > 140; }) == 0 && d.Count([](int r, int g, int) { return r > 110 && g < 10; }) > 1000);
+}

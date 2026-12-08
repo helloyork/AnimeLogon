@@ -144,7 +144,7 @@ bool IsSettingId(const std::wstring &id);
 // element's name and the attribute's, as in p1.l1.t1.weight, and wins over the skin's own
 // value for that attribute.
 
-enum class Control { Slider, Choice, Color, Font, Toggle, Colors };
+enum class Control { Slider, Choice, Color, Font, Toggle, Colors, Picture };
 
 struct Adjustment {
     std::wstring key;  // e.g. p1.l1.t1.weight
@@ -185,9 +185,12 @@ struct PresetField {
     // unit the same value has on a format 1 panel.
     std::wstring unit;
     bool zeroNone = false;
+    // The field it is shown under: a switch, while it is on, or a choice, while `option` is chosen; empty for
+    // one shown on its own.
+    std::wstring parent, option;
 };
-// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop or
-// texteffects -- in the order offered; empty for any other word.
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop, texteffects or
+// textstyle -- in the order offered, one shown under another after it; empty for any other word.
 std::vector<PresetField> PresetFields(const std::wstring &preset);
 
 // --- a component's reflection ------------------------------------------------------------
@@ -515,7 +518,8 @@ struct Box {
     enum class Kind : uint8_t { Element, Text, Break };
     Kind kind = Kind::Element;
     // Element: div, p, span, b, strong, i, em, s, small, img, button, input, svg, spectrum, chart;
-    // ::before and ::after for the boxes those make.
+    // ::before and ::after for the boxes those make; ::backdrop, ::edge and ::sheen for those of a
+    // ready-made backdrop.
     std::wstring tag;
     // Element: its computed style. Text and Break: their parent's.
     css::Style style;
@@ -529,6 +533,14 @@ struct Box {
     std::shared_ptr<const Svg> svg;
     // input type="range": how full it is, 0..1; negative while the value is not known.
     float fraction = -1.0f;
+    // A part of a ready-made backdrop: painted before its holder's own background, and not cut by what
+    // the holder clips.
+    bool behind = false;
+    // Of those, a plate the panel's reflection is mirrored beyond, as it is beyond the panel's own.
+    bool mirrors = false;
+    // The gradient that fills the words in it which take one (css::Style::inked), over its border box,
+    // its end colours going on past it. Words take that of the nearest box that has one.
+    std::shared_ptr<const css::Gradient> letters;
     // What it carries besides its look: its key, the attributes that ease, its way in and out.
     Live live;
     // Its <button> or <input>, by its place in Resolved::buttons; -1 for none. An element with

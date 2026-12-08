@@ -568,6 +568,16 @@ TEST(LspCompletesAttributesAndTheirValues) {
         CHECK(Has(e.Labels(), L"bottom-left") && Has(e.Labels(), L"center"));
         Editor s(kTop + L"<settings>\n<shadow/>\n<backdrop/>\n</settings>\n<div extend=\"shadow |\"></div>\n");
         CHECK(Has(s.Labels(), L"backdrop") && !Has(s.Labels(), L"shadow"));
+        // The ready-made groups <settings> declares, by their ids: an element in a panel takes those for any element.
+        const std::wstring looks = kTop + L"<settings>\n<textstyle id=\"title\" label=\"Title\" without=\"max\">\n<number id=\"gap\" label=\"Gap\"/>\n</textstyle>\n"
+                                          L"<shadow/>\n</settings>\n";
+        Editor p(looks + L"<div>\n<p extend=\"|\">x</p>\n</div>\n");
+        CHECK(Has(p.Labels(), L"title") && !Has(p.Labels(), L"shadow") && !Has(p.Labels(), L"backdrop"));
+        // The fields one has, without those it leaves out, and the component's own in it.
+        Editor f(looks + L"<div>\n<p>{Settings.title.|}</p>\n</div>\n");
+        CHECK(Has(f.Labels(), L"weight") && Has(f.Labels(), L"gap") && !Has(f.Labels(), L"max"));
+        Editor o(looks + L"<div>\n<p>{Settings.shadow.|}</p>\n</div>\n");
+        CHECK(Has(o.Labels(), L"blur"));
     }
     {
         // A setting's attributes, and their values.
@@ -779,12 +789,12 @@ TEST(LspFindsAndRenamesWhatAComponentDeclares) {
                                           L"    <color id=\"color\" label=\"Colour\" default=\"#FFFFFF\"/>\n"
                                           L"  </group>\n"
                                           L"  <properties>\n"
-                                          L"    <shadow id=\"near\" label=\"Near\" blur=\"0.04\" opacity=\"0.5\"/>\n"
+                                          L"    <shadow id=\"near\" label=\"Near\" blur=\"0.04\" opacity=\"0.5\"/><backdrop id=\"plate\"/>\n"
                                           L"  </properties>\n"
                                           L"</settings>\n"
                                           L"<import file=\"feed.alc\"/>\n"
                                           L"<store>\n  <number id=\"left\" default=\"0\"/>\n</store>\n"
-                                          L"<div anchor=\"top-left\" extend=\"near\" style:color={Settings.date.color}>\n"
+                                          L"<div anchor=\"top-left\" extend=\"near\" extend:plate={true} style:color={Settings.date.color}>\n"
                                           L"  <p style=\"color: {Settings.date.color}\">{Settings.time.color} {Feed.city} Settings.date.color</p>\n"
                                           L"  <p>{Store.left}</p>\n"
                                           L"</div>\n"
@@ -831,6 +841,9 @@ TEST(LspFindsAndRenamesWhatAComponentDeclares) {
     CHECK(SaysJust(places(shadow), {L"component.alc:9", L"component.alc:16"}));
     files = Renamed(e, rename(shadow, L"close")[L"result"]);
     CHECK(Count(files[L"component.alc"], L"near") == 0 && Count(files[L"component.alc"], L"close") == 2);
+    const size_t plate = e.text.find(L"extend:plate") + 8;
+    CHECK(SaysJust(places(plate), {L"component.alc:9", L"component.alc:16"}));
+    CHECK(Count(Renamed(e, rename(plate, L"card")[L"result"])[L"component.alc"], L"extend:card={true}") == 1);
     // A Feed module declared in a file imported, and a Store key the scripts and lib\ read.
     const size_t city = e.text.find(L"{Feed.city}") + 7;
     CHECK(SaysJust(places(city), {L"feed.alc:1", L"component.alc:17"}));

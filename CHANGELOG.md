@@ -18,10 +18,13 @@ Changes merged into the develop branch for the next release.
 - For component authors, `alc check` and the editor warn of what is accepted and then not shown, and say what to write instead: a value without its unit in a style (`font-size: {Settings.size}`), an expression in a `style="..."` that can have no value or be true or false, a font's name without quotes, a field that does not exist (`{Time.txt}`), a picture that is not in `assets`, and a `<number>` whose slider cannot be put back to its default. Such a component is still accepted. For `!=`, `&&`, `||`, `!` and `?` in an expression, and for a setting's id with capitals, the error now says how it is written.
 - For component authors, `alc builtin clock --lang en` prints a built-in component with its words in one language alone (`en`, `ja`, `zh-Hant`, `zh-CN`), about half as long as before. Without `--lang` it prints all languages as it did; saved to a file, its lines no longer end twice.
 - For component authors, two more templates for `alc new`: `adjustable-clock`, a clock and date with a font, a weight, the date's place and text effects to choose, and `picture-ring`, a picture the person chooses with a spectrum around it.
+- For component authors, ready-made text styles: `<textstyle id="title" label="Title"/>` in `<settings>` gives a text its font, weight, size, color, opacity, letter spacing, most width and the rest, and `extend="title"` on an element draws it that way, without settings or CSS of your own. `show` gives the text a switch, `without` leaves settings out, and settings written inside are added or take the place of the ready-made ones. `extend` now works on any element that holds text, and `extend:id={condition}` applies a group while the condition holds.
+- The background plate of components that use the ready-made `<backdrop/>` can be filled with acrylic, clear glass, light acrylic, a gradient or a picture you choose, and have an outline with a color, a thickness and a glow, and a shadow. The ready-made text effects (`<texteffects/>`) can fill the text with a gradient. Both are on the component's page, under Properties. Until you change them, such components look as before.
 
 ### Changed
 
 - Themes are made and managed in a window of their own, the Editor. **Create themes** in the theme library opens it, and **Customize** opens a theme in it. Creating, copying, renaming, crediting, resetting and exporting themes are now there instead of in the theme library. Choosing, importing and deleting themes, favorites and the rotation stay in the theme library.
+- For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
 
 ### Fixed
 

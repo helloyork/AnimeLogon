@@ -202,7 +202,7 @@ std::wstring PresetLabel(alc::Preset preset) {
     case alc::Preset::Animation: return i18n::Tr("inspector.enter");
     case alc::Preset::Shadow: return i18n::Label(L"阴影");
     case alc::Preset::Reflection: return i18n::Label(L"倒影");
-    case alc::Preset::Backdrop: return i18n::Label(L"背景遮罩");
+    case alc::Preset::Backdrop: return i18n::Label(L"背景底板");
     case alc::Preset::TextEffects: return i18n::Label(L"文字效果");
     default: return L"";
     }
@@ -229,6 +229,7 @@ const wchar_t *ControlName(skin::Control control) {
     case skin::Control::Font: return L"font";
     case skin::Control::Toggle: return L"toggle";
     case skin::Control::Colors: return L"colors";
+    case skin::Control::Picture: return L"picture";
     default: return L"slider";
     }
 }

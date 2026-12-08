@@ -50,8 +50,21 @@ const wchar_t *PresetName(Preset preset) {
         case Preset::Reflection: return L"reflection";
         case Preset::Backdrop: return L"backdrop";
         case Preset::TextEffects: return L"texteffects";
+        case Preset::TextStyle: return L"textstyle";
         default: return L"";
     }
+}
+
+bool ForAnyElement(const std::wstring &tag) {
+    for (const Preset p : {Preset::Backdrop, Preset::TextEffects, Preset::TextStyle})
+        if (tag == PresetName(p)) return true;
+    return false;
+}
+
+bool IsReadyMade(const std::wstring &tag) {
+    for (const Preset p : {Preset::Animation, Preset::Shadow, Preset::Reflection})
+        if (tag == PresetName(p)) return true;
+    return ForAnyElement(tag);
 }
 
 std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
@@ -61,7 +74,7 @@ std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
         if (field == L"duration") return L"enter-duration";
     }
     // Written as the element's attributes are: padding-x for padding_x, outline-color for outline_color.
-    if (preset == Preset::Backdrop || preset == Preset::TextEffects) {
+    if (preset == Preset::Backdrop || preset == Preset::TextEffects || preset == Preset::TextStyle) {
         std::wstring attribute = field;
         std::replace(attribute.begin(), attribute.end(), L'_', L'-');
         return attribute;
@@ -82,14 +95,73 @@ std::wstring EffectiveText(const Component &component, const std::map<std::wstri
     return setting.fallback;
 }
 
+bool ReadyMadeOn(const Component &component, const std::map<std::wstring, std::wstring> &values, const Group &group) {
+    const Setting *s = group.toggle.empty() ? nullptr : component.FindSetting(group.toggle);
+    if (!s) return true;
+    const std::wstring text = EffectiveText(component, values, *s);
+    return text == L"true" || text == L"on";
+}
+
+namespace {
+
+// ReadyMadeValues, the colours `recolored` holds read as it says.
+std::vector<std::pair<std::wstring, std::wstring>> ValuesOf(const Component &component, const std::map<std::wstring, std::wstring> &values,
+                                                            const Group &group, const std::map<std::wstring, std::wstring> &recolored) {
+    auto text = [&](const Setting &s) {
+        const auto ink = recolored.find(s.id);
+        return ink != recolored.end() ? ink->second : EffectiveText(component, values, s);
+    };
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    for (const Setting &s : component.settings)
+        if (s.group == group.id) out.emplace_back(PresetAttribute(group.preset, s.name), text(s));
+    for (const Group::Fixed &f : group.fixed) {
+        const Setting *follows = f.follows.empty() ? nullptr : component.FindSetting(f.follows);
+        out.emplace_back(PresetAttribute(group.preset, f.field), follows ? text(*follows) : f.value);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::map<std::wstring, std::wstring> Recolored(const Component &component, const std::map<std::wstring, std::wstring> &values) {
+    std::map<std::wstring, std::wstring> out;
+    for (const Group &g : component.groups) {
+        if (g.preset != Preset::Backdrop) continue;
+        const auto named = std::find_if(g.fixed.begin(), g.fixed.end(), [](const Group::Fixed &f) { return f.field == L"recolors"; });
+        const Setting *of = named != g.fixed.end() ? component.FindSetting(named->follows) : nullptr;
+        if (!of || !ReadyMadeOn(component, values, g)) continue;
+        std::wstring shape, fill, ink;
+        for (const auto &[name, value] : ValuesOf(component, values, g, {})) {
+            if (name == L"shape") shape = value;
+            else if (name == L"fill") fill = value;
+            else if (name == L"ink") ink = value;
+        }
+        if (shape != L"plate" || fill != L"light" || ink.empty()) continue;
+        const std::wstring color = EffectiveText(component, values, *of);
+        for (const Setting &s : component.settings) {
+            if (s.kind != SettingKind::Color || EffectiveText(component, values, s) != color) continue;
+            const Group *in = s.group.empty() ? nullptr : component.FindGroup(s.group);
+            if (!in || in->preset == Preset::None || in->preset == Preset::TextStyle) out.emplace(s.id, ink);
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> ReadyMadeValues(const Component &component, const std::map<std::wstring, std::wstring> &values,
+                                                                   const Group &group) {
+    return ValuesOf(component, values, group, Recolored(component, values));
+}
+
 expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values) {
+    const std::map<std::wstring, std::wstring> recolored = Recolored(component, values);
     auto settings = std::make_shared<expr::Table>();
     std::map<std::wstring, std::shared_ptr<expr::Table>> groups;
     for (const Group &g : component.groups) {
         groups[g.id] = std::make_shared<expr::Table>();
     }
     for (const Setting &s : component.settings) {
-        const std::wstring text = EffectiveText(component, values, s);
+        const auto ink = recolored.find(s.id);
+        const std::wstring text = ink != recolored.end() ? ink->second : EffectiveText(component, values, s);
         const expr::Value v = ValueOf(s, &text);
         if (s.group.empty()) settings->fields[s.name] = v;
         else if (const auto g = groups.find(s.group); g != groups.end()) g->second->fields[s.name] = v;
@@ -1615,6 +1687,8 @@ const wchar_t *const kSvgShapes[] = {L"path", L"circle", L"ellipse", L"rect", L"
 // and the parts of an SVG drawing are pressed as the drawing.
 const wchar_t *const kPointerTags[] = {L"div", L"p",   L"span",   L"b",       L"strong",   L"i",    L"em",
                                        L"s",   L"small", L"img",  L"button",  L"svg",      L"spectrum", L"chart"};
+// The elements that may extend a ready-made group: those that hold words, or boxes that do.
+const wchar_t *const kExtendTags[] = {L"div", L"p", L"span", L"b", L"strong", L"i", L"em", L"s", L"small", L"button"};
 const wchar_t *const kPointerEvents[] = {L"pointerdown", L"pointerup", L"pointerenter", L"pointerleave"};
 const wchar_t *const kPhrasing[] = {L"span", L"b",     L"strong", L"i",     L"em",     L"s",      L"small", L"br",
                                     L"img",  L"svg",   L"spectrum", L"chart", L"sound", L"button", L"input"};
@@ -2501,6 +2575,14 @@ private:
         std::wstring from, to;  // the key or group id naming, and the key named
     };
     std::vector<Named> follows_, toggles_;
+    // A field of a ready-made group that the person is not offered and that follows a setting (Group::Fixed),
+    // and the kind that must be.
+    struct FixedRef {
+        size_t at;
+        std::wstring what, to;
+        SettingKind kind;
+    };
+    std::vector<FixedRef> fixedRefs_;
     bool propertiesSeen_ = false;
 
     bool Settings(const xml::Element &section, size_t at) {
@@ -2516,6 +2598,7 @@ private:
                : tag == L"reflection" ? Preset::Reflection
                : tag == L"backdrop"   ? Preset::Backdrop
                : tag == L"texteffects" ? Preset::TextEffects
+               : tag == L"textstyle"  ? Preset::TextStyle
                                       : Preset::None;
     }
 
@@ -2564,7 +2647,7 @@ private:
     }
 
     bool AddSetting(Setting s, size_t at) {
-        if (out_->settings.size() >= kMaxSettings) return Fail(at, L"a component has at most 256 settings, those in its groups included");
+        if (out_->settings.size() >= kMaxSettings) return Fail(at, L"a component has at most 320 settings, those in its groups included");
         out_->settings.push_back(std::move(s));
         return true;
     }
@@ -2600,68 +2683,211 @@ private:
         return true;
     }
 
-    // A ready-made group: <animation/>, <shadow/>, <reflection/>, <backdrop/> or <texteffects/>, its settings fixed
-    // (skin::PresetFields), its attributes their defaults: written out, or a setting it follows.
+    // Words of a list written in an attribute, apart by spaces.
+    static std::vector<std::wstring> WordsOf(const std::wstring &list) {
+        std::vector<std::wstring> out;
+        for (size_t i = 0; i < list.size();) {
+            while (i < list.size() && IsSpace(list[i])) ++i;
+            size_t end = i;
+            while (end < list.size() && !IsSpace(list[end])) ++end;
+            if (end > i) out.push_back(list.substr(i, end - i));
+            i = end;
+        }
+        return out;
+    }
+
+    static SettingKind KindOf(skin::Control control) {
+        switch (control) {
+            case skin::Control::Choice: return SettingKind::Choice;
+            case skin::Control::Color: return SettingKind::Color;
+            case skin::Control::Font: return SettingKind::Font;
+            case skin::Control::Toggle: return SettingKind::Toggle;
+            case skin::Control::Colors: return SettingKind::Colors;
+            case skin::Control::Picture: return SettingKind::Picture;
+            default: return SettingKind::Number;
+        }
+    }
+
+    // A field of a ready-made group as a setting, without its group.
+    static Setting FieldSetting(const skin::PresetField &f) {
+        Setting s;
+        s.readyMade = true;
+        s.name = f.id;
+        s.label = f.label;
+        s.detail = f.detail;
+        s.fallback = f.fallback;
+        s.kind = KindOf(f.control);
+        for (const skin::Option &o : f.options) s.options.push_back({o.value, o.label});
+        if (s.kind == SettingKind::Number) s.min = f.min, s.max = f.max, s.step = f.step, s.unit = f.unit, s.zeroNone = f.zeroNone;
+        return s;
+    }
+
+    // What only the author of a <backdrop/> sets: recolors={Settings...}, the colour a light plate's ink
+    // takes the place of; glow-reach="0.4 0.3 1.5", how far a glow goes past what it is behind, in shares of
+    // its height and its width and in em; sheen="0.07", how strong the light from the plate's top is.
+    bool AuthorsOwn(const xml::Element &e, size_t at, Group *g) {
+        if (const std::wstring *v = e.Find(L"recolors")) {
+            std::wstring key;
+            if (v->empty() || (*v)[0] != kReference || !SettingPath(v->substr(1), &key))
+                return Fail(at, L"<backdrop recolors> names the colour that the light fill's text color takes the place of: recolors={Settings.color}");
+            g->fixed.push_back({L"recolors", L"", key});
+            fixedRefs_.push_back({at, L"<backdrop recolors>", key, SettingKind::Color});
+        }
+        if (const std::wstring *v = e.Find(L"glow-reach")) {
+            const std::vector<std::wstring> parts = WordsOf(*v);
+            double n = 0;
+            if (parts.size() != 3 || std::any_of(parts.begin(), parts.end(), [&](const std::wstring &p) { return !ParseNumber(p, &n) || n < 0 || n > 5; }))
+                return Fail(at, L"<backdrop glow-reach> is how far the glow goes past what it is behind: a share of its height, a share of its width, "
+                                L"and em, such as \"0.4 0.3 1.5\"");
+            g->fixed.push_back({L"glow-reach", *v, L""});
+        }
+        if (const std::wstring *v = e.Find(L"sheen")) {
+            double n = 0;
+            if (!ParseNumber(*v, &n) || n < 0 || n > 1) return Fail(at, L"<backdrop sheen> is how strong the light from the plate's top is, 0 to 1");
+            g->fixed.push_back({L"sheen", *v, L""});
+        }
+        return true;
+    }
+
+    // A ready-made group (Preset): a group whose settings are AnimeLogon's (skin::PresetFields), its
+    // attributes their defaults, written out or following a setting. A <textstyle> and a <backdrop> also
+    // take `without`, the fields the person is not offered; `toggle`, as a <group> does; and settings inside:
+    // one with a field's id stands in its place, any other is the component's own, after the fields.
     bool ReadyMade(const xml::Element &e, const Place &place, Preset preset) {
         const size_t eat = starts_[e.line - 1];
         const std::wstring tag = PresetName(preset);
+        const bool style = preset == Preset::TextStyle, backdrop = preset == Preset::Backdrop, open = style || backdrop;
         if (!place.group.empty() || !place.parent.empty())
             return Fail(eat, L"<" + tag + L"/> is written in <settings> or in <properties>, not in a group or a toggle");
-        if (!e.children.empty()) return Fail(eat, L"<" + tag + L"> holds nothing: write <" + tag + L" .../>");
+        if (!open && !e.children.empty()) return Fail(eat, L"<" + tag + L"> holds nothing: write <" + tag + L" .../>");
         const std::vector<skin::PresetField> fields = skin::PresetFields(tag);
         // Its attributes are written as the element's are in the markup: padding-x for padding_x.
         auto written = [](std::wstring id) {
             std::replace(id.begin(), id.end(), L'_', L'-');
             return id;
         };
+        auto isField = [&](const std::wstring &name) {
+            return std::any_of(fields.begin(), fields.end(), [&](const skin::PresetField &f) { return written(f.id) == name; });
+        };
+        auto fieldNames = [&] {
+            std::wstring names;
+            for (const skin::PresetField &f : fields) names += (names.empty() ? L"" : L", ") + written(f.id);
+            return names;
+        };
         for (const auto &[name, value] : e.attributes) {
-            if (name == L"id" || name == L"label") {
+            if (name == L"id" || name == L"label" || (open && name == L"without") || (style && name == L"show") || (backdrop && (name == L"glow-reach" || name == L"sheen"))) {
                 if (!value.empty() && value[0] == kReference) return Fail(eat, L"<" + tag + L" " + name + L"> is written out, not computed");
                 continue;
             }
-            if (std::none_of(fields.begin(), fields.end(), [&](const skin::PresetField &f) { return written(f.id) == name; })) {
-                std::wstring names;
-                for (const skin::PresetField &f : fields) names += (names.empty() ? L"" : L", ") + written(f.id);
-                return Fail(eat, L"<" + tag + L"> has no attribute " + name + L": it takes id, label, " + names);
-            }
+            if ((open && name == L"toggle") || (backdrop && name == L"recolors")) continue;
+            if (!isField(name))
+                return Fail(eat, L"<" + tag + L"> has no attribute " + name + L": it takes id, label, " + (open ? L"toggle, without, " : L"") +
+                                     (style ? L"show, " : L"") + (backdrop ? L"recolors, glow-reach, sheen, " : L"") + fieldNames());
         }
+        const std::vector<std::wstring> without = WordsOf(Get(e, L"without"));
+        for (const std::wstring &name : without)
+            if (!isField(name)) return Fail(eat, L"<" + tag + L" without> names fields of it to leave out, and it has no field " + name + L": " + fieldNames());
         Group g;
         g.id = e.Find(L"id") ? Get(e, L"id") : tag;
         g.label = Get(e, L"label");
         g.preset = preset;
         g.properties = place.properties;
-        if (!IsSettingId(g.id)) return Fail(eat, L"<" + tag + L" id> is lowercase letters, digits and _");
+        g.filled = e.Find(L"fill") || std::any_of(e.children.begin(), e.children.end(), [](const xml::Element &c) { return Get(c, L"id") == L"fill"; });
+        if (!IsSettingId(g.id)) return Fail(eat, L"<" + tag + L" id> is lowercase letters, digits and _" + LowercaseId(g.id));
+        // Each text of a component has a name of its own on the page; the other groups have one for all.
+        if (style && (!e.Find(L"id") || g.label.empty()))
+            return Fail(eat, L"a <textstyle> says which text it is for: <textstyle id=\"time\" label=\"Time\"/>, and extend=\"time\" on the element");
         if (!TakeName(g.id, eat)) return false;
         if (g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the label of " + g.id + L" is too long");
-        const std::wstring id = g.id;
-        if (!AddGroup(std::move(g), eat)) return false;
+        if (e.Find(L"toggle")) {
+            if (e.Find(L"show")) return Fail(eat, L"<" + tag + L"> has a switch of its own (show) or names another (toggle), not both");
+            std::wstring path;
+            if (!Reference(e, L"toggle", &path) || !SettingPath(path, &g.toggle))
+                return Fail(eat, L"toggle names the switch the group's row shows: toggle={Settings.<id>} or {Settings.<group>.<id>}");
+            toggles_.push_back({eat, g.id, g.toggle});
+        }
+        if (const std::wstring *show = e.Find(L"show")) {
+            if (*show != L"true" && *show != L"false") return Fail(eat, L"show is true or false: whether the text is shown until the person says otherwise");
+            g.shows = true;
+            g.toggle = g.id + L".show";
+        }
+        if (backdrop && !AuthorsOwn(e, eat, &g)) return false;
+        // The fields left out: a value the tag gives, or a backdrop's own default; a text style without one says
+        // nothing of it, and the element keeps what its CSS gives.
+        auto left = [&](const skin::PresetField &f) { return std::find(without.begin(), without.end(), written(f.id)) != without.end(); };
         for (const skin::PresetField &f : fields) {
+            if (!left(f)) continue;
+            const std::wstring *v = e.Find(written(f.id).c_str());
+            const std::wstring what = L"<" + tag + L" " + written(f.id) + L">";
+            if (!v) {
+                if (!style) g.fixed.push_back({f.id, f.fallback, L""});
+                continue;
+            }
+            std::wstring key;
+            if (!v->empty() && (*v)[0] == kReference) {
+                if (!SettingPath(v->substr(1), &key)) return Fail(eat, what + L" follows a setting: {Settings.<id>} or {Settings.<group>.<id>}");
+                g.fixed.push_back({f.id, f.fallback, key});
+                fixedRefs_.push_back({eat, what, key, KindOf(f.control)});
+            } else if (!IsValue(FieldSetting(f), *v)) {
+                return Fail(eat, L"\"" + *v + L"\" is not a value for " + written(f.id) + L" on <" + tag + L">");
+            } else {
+                g.fixed.push_back({f.id, *v, L""});
+            }
+        }
+        const std::wstring id = g.id;
+        const bool shows = g.shows;
+        if (!AddGroup(std::move(g), eat)) return false;
+        Place inside;
+        inside.group = id;
+        inside.properties = place.properties;
+        if (shows) {
             Setting s;
-            s.name = f.id;
+            s.kind = SettingKind::Toggle;
+            s.readyMade = true;
+            s.name = L"show";
+            s.id = id + L".show";
+            s.group = id;
+            s.label = L"显示";
+            s.detail = L"关闭后不显示该文字，也不占位。";
+            s.fallback = Get(e, L"show");
+            if (!AddSetting(std::move(s), eat)) return false;
+        }
+        std::set<const xml::Element *> taken;
+        for (const skin::PresetField &f : fields) {
+            if (left(f)) continue;
+            const std::wstring *v = e.Find(written(f.id).c_str());
+            const auto own = std::find_if(e.children.begin(), e.children.end(), [&](const xml::Element &c) { return Get(c, L"id") == f.id; });
+            if (own != e.children.end()) {
+                const size_t at = starts_[own->line - 1];
+                if (v) return Fail(at, L"the field " + f.id + L" of <" + tag + L" id=\"" + id + L"\"> is declared inside it: write its default there");
+                taken.insert(&*own);
+                if (!SettingOf(*own, inside)) return false;
+                if (const Setting *s = out_->FindSetting(id + L"." + f.id); s && s->kind != KindOf(f.control))
+                    return Fail(at, L"the field " + f.id + L" of <" + tag + L"> is of another kind than <" + own->name + L">: what is drawn with it would not know it");
+                continue;
+            }
+            Setting s = FieldSetting(f);
             s.id = id + L"." + f.id;
             s.group = id;
-            s.label = f.label;
-            s.detail = f.detail;
-            s.fallback = f.fallback;
-            switch (f.control) {
-                case skin::Control::Choice:
-                    s.kind = SettingKind::Choice;
-                    for (const skin::Option &o : f.options) s.options.push_back({o.value, o.label});
-                    break;
-                case skin::Control::Color: s.kind = SettingKind::Color; break;
-                default:
-                    s.kind = SettingKind::Number;
-                    s.min = f.min, s.max = f.max, s.step = f.step;
-                    s.unit = f.unit;
-                    s.zeroNone = f.zeroNone;
-                    break;
+            // Shown under another: while that is on, or its option chosen. Where the component's own list of
+            // options has not that one, the field is not there.
+            if (!f.parent.empty()) {
+                const Setting *under = out_->FindSetting(id + L"." + f.parent);
+                if (under && !f.option.empty() &&
+                    std::none_of(under->options.begin(), under->options.end(), [&](const Option &o) { return o.value == f.option; })) {
+                    if (v) return Fail(eat, L"<" + tag + L" " + written(f.id) + L"> is for the " + f.parent + L" " + f.option + L", which is not among this one's options");
+                    continue;
+                }
+                if (under) s.parent = under->id, s.whileOption = f.option;
             }
-            if (const std::wstring *v = e.Find(written(f.id).c_str())) {
+            if (v) {
                 std::wstring key;
                 if (!v->empty() && (*v)[0] == kReference) {
                     if (!SettingPath(v->substr(1), &key))
                         return Fail(eat, L"<" + tag + L" " + written(f.id) + L"> follows a setting: {Settings.<id>} or {Settings.<group>.<id>}");
                     follows_.push_back({eat, s.id, key});
+                } else if (s.kind == SettingKind::Picture) {
+                    return Fail(eat, L"a picture is the person's to choose: <" + tag + L" " + written(f.id) + L"> takes no default");
                 } else if (!IsValue(s, *v)) {
                     return Fail(eat, L"\"" + *v + L"\" is not a value for " + written(f.id) + L" on <" + tag + L">");
                 } else {
@@ -2669,6 +2895,13 @@ private:
                 }
             }
             if (!AddSetting(std::move(s), eat)) return false;
+        }
+        // The component's own settings among them.
+        for (const xml::Element &c : e.children) {
+            if (taken.count(&c)) continue;
+            if (c.name == L"group" || c.name == L"properties" || PresetOf(c.name) != Preset::None)
+                return Fail(starts_[c.line - 1], L"<" + tag + L"> holds settings, not <" + c.name + L">");
+            if (!SettingOf(c, inside)) return false;
         }
         return true;
     }
@@ -2832,6 +3065,11 @@ private:
                 if (at && at->id == n.from) return Fail(n.at, L"the defaults of " + n.from + L" and the settings it follows go round in a loop");
                 if (hops > out_->settings.size()) break;
             }
+        }
+        for (const FixedRef &f : fixedRefs_) {
+            const Setting *to = out_->FindSetting(f.to);
+            if (!to) return Fail(f.at, f.what + L" follows Settings." + f.to + L", which is not a setting");
+            if (to->kind != f.kind) return Fail(f.at, f.what + L" follows Settings." + f.to + L", a setting of another kind");
         }
         for (const Named &n : toggles_) {
             const Setting *to = out_->FindSetting(n.to);
@@ -4016,7 +4254,8 @@ private:
                                    {L"hover", Directive::Kind::Hover},   {L"pressed", Directive::Kind::Pressed},
                                    {L"pending", Directive::Kind::Pending}, {L"transition", Directive::Kind::Transition},
                                    {L"in", Directive::Kind::In},         {L"out", Directive::Kind::Out},
-                                   {L"class", Directive::Kind::Class},   {L"style", Directive::Kind::Style}};
+                                   {L"class", Directive::Kind::Class},   {L"style", Directive::Kind::Style},
+                                   {L"extend", Directive::Kind::Extend}};
                 const std::wstring prefix = name.substr(0, colon);
                 bool known = false;
                 for (const auto &d : kDirectives)
@@ -4213,12 +4452,19 @@ private:
                 if (!CheckStyle(a, at, panel)) return false;
                 continue;
             }
+            if (n == L"extend" && !panel) {
+                if (!OneOf(tag, kExtendTags)) return Fail(at, L"extend works on an element that holds words, not on <" + tag + L">");
+                if (!literal) return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"time\"; extend:time={...} while something holds");
+                continue;
+            }
             if (OneOf(n, kPanelAttributes) && (panel || n != L"rotate")) {
                 if (!panel) {
                     if (!(drawing && n == L"x")) return Fail(at, n + L" is a panel's: write it on a <div> at the top of the markup");
                 }
                 if (n == L"extend") {
-                    if (!literal) return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"animation shadow\"");
+                    if (!literal)
+                        return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"animation shadow\"; "
+                                        L"extend:shadow={...} while something holds");
                 } else if (n == L"label") {
                     if (!literal) return Fail(at, L"a panel's label is written as words");
                 } else if (n == L"resize") {
@@ -4342,6 +4588,11 @@ private:
                     break;
                 case Directive::Kind::Class:
                     if (!IsClassName(name)) return Fail(at, L"class:" + name + L" is not a class name");
+                    break;
+                case Directive::Kind::Extend:
+                    if (!OneOf(tag, kExtendTags)) return Fail(at, L"extend works on an element that holds words, not on <" + tag + L">");
+                    if (!d.hasValue || d.value.kind == Attribute::Kind::Template)
+                        return Fail(at, L"extend:" + name + L" needs {an expression}: the element is drawn with " + name + L" while it holds");
                     break;
                 case Directive::Kind::Style: {
                     std::wstring why;
@@ -4581,33 +4832,39 @@ private:
         return true;
     }
 
-    // A panel's extend: the ids of ready-made groups <settings> declares, apart by spaces, each once,
-    // at most one <animation/> (a panel comes in one way), at most 8 in all.
-    bool CheckExtend(const Attribute &a, const Node &node) {
+    // What an element extends: the ids of ready-made groups <settings> declares, in extend="..." apart by
+    // spaces, or each in an extend:id={condition}; each once, at most 8 in all. A panel takes them all, with at
+    // most one <animation/> (it comes in one way); any other element that holds words takes text styles, text
+    // effects and backdrops. One text style each: two would say the same things of it.
+    bool CheckExtend(const Node &node, bool panel) {
         const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
         std::vector<std::wstring> ids;
-        for (size_t i = 0; i < a.literal.size();) {
-            while (i < a.literal.size() && IsSpace(a.literal[i])) ++i;
-            size_t end = i;
-            while (end < a.literal.size() && !IsSpace(a.literal[end])) ++end;
-            if (end > i) ids.push_back(a.literal.substr(i, end - i));
-            i = end;
+        if (const Attribute *a = node.Find(L"extend")) {
+            ids = WordsOf(a->literal);
+            if (ids.empty()) return Fail(at, L"extend names the ready-made groups the element is drawn with: extend=\"animation shadow\"");
         }
-        if (ids.empty()) return Fail(at, L"extend names the ready-made groups the panel is drawn with: extend=\"animation shadow\"");
+        for (const Directive &d : node.directives)
+            if (d.kind == Directive::Kind::Extend) ids.push_back(d.value.name);
         if (ids.size() > 8) return Fail(at, L"extend names at most 8 ready-made groups");
-        bool animation = false;
+        bool animation = false, style = false;
         for (size_t i = 0; i < ids.size(); ++i) {
             const std::wstring &id = ids[i];
             if (std::find(ids.begin(), ids.begin() + i, id) != ids.begin() + i) return Fail(at, L"extend names " + id + L" twice");
             const Group *g = out_->FindGroup(id);
             if (!g)
                 return Fail(at, L"extend=\"" + id + L"\": <settings> has no ready-made group " + id +
-                                    L" -- an <animation/>, <shadow/>, <reflection/> or <backdrop/> whose id is " + id);
+                                    L" -- a <textstyle/>, <texteffects/>, <animation/>, <shadow/>, <reflection/> or <backdrop/> whose id is " + id);
             if (g->preset == Preset::None)
                 return Fail(at, L"extend=\"" + id + L"\": " + id + L" is a <group> of the component's own, which only it reads; extend takes ready-made groups");
+            if (!panel && (g->preset == Preset::Animation || g->preset == Preset::Shadow || g->preset == Preset::Reflection))
+                return Fail(at, L"extend=\"" + id + L"\": an <" + std::wstring(PresetName(g->preset)) + L"/> is a panel's: name it on a <div> at the top of the markup");
             if (g->preset == Preset::Animation) {
                 if (animation) return Fail(at, L"a panel comes in one way: its extend names one <animation/>");
                 animation = true;
+            }
+            if (g->preset == Preset::TextStyle) {
+                if (style) return Fail(at, L"an element has one text style: its extend names one <textstyle/>");
+                style = true;
             }
         }
         return true;
@@ -4631,7 +4888,10 @@ private:
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
                 {
                     const bool panel = node.name == L"div" && elementDepth_ == 0;
-                    if (const Attribute *x = panel ? node.Find(L"extend") : nullptr; x && !CheckExtend(*x, node)) return false;
+                    if ((node.Find(L"extend") || std::any_of(node.directives.begin(), node.directives.end(),
+                                                             [](const Directive &d) { return d.kind == Directive::Kind::Extend; })) &&
+                        !CheckExtend(node, panel))
+                        return false;
                     // What a panel holds reads its box as Panel.width and Panel.height, and where the
                     // pointer is over it as Pointer.x and Pointer.y (nil while it is elsewhere).
                     if (panel) locals->push_back(L"Panel"), locals->push_back(L"Pointer");
