@@ -55,7 +55,7 @@ staging::Result Stage(const Snapshot &project, const std::wstring &dir, const st
 enum class Outcome {
     Done,
     Declined,  // at the administrator's prompt
-    Failed,    // nothing went into the library
+    Failed,    // nothing went into the library, or what did cannot be told from another theme that did
     NotSaved,  // settings.ini could not be written: what went into the library was taken out again
 };
 struct Window {

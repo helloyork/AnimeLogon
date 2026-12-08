@@ -363,6 +363,16 @@ TEST(ProjectBuiltIntoTheLibrary) {
     secure::RemoveTree(ThemeDir(second));
     page.library.Reload();
     CHECK(page.Build() == Outcome::Done && Built(L"Quay").size() == 1 && Built(L"Harbour").empty());
+
+    // Another window imports a theme of the same name meanwhile: which is which cannot be told, so the
+    // project keeps the one it had, and no theme is removed, then or at the next building.
+    const std::wstring had = page.projects.folder()->info().built, stranger = L"00000000000000c1";
+    page.meanwhile = [&] {
+        CHECK(paths::CreateDirectories(ThemeDir(stranger)) && CopyFileW(ThemeFilePath(had).c_str(), ThemeFilePath(stranger).c_str(), FALSE));
+        page.meanwhile = nullptr;
+    };
+    CHECK(page.Build() == Outcome::Failed && page.projects.folder()->info().built == had && Built(L"Quay").size() == 3);
+    CHECK(page.Build() == Outcome::Done && Built(L"Quay").size() == 3 && LoadTheme(stranger, &t, nullptr) && !LoadTheme(had, &t, nullptr));
 }
 
 TEST(ProjectWithASceneBuiltAndWritten) {

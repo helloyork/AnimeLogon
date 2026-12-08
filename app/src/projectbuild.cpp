@@ -270,9 +270,15 @@ Outcome Commit(Library &library, project::Folder &folder, const std::wstring &di
     // What other windows saved while the prompt was up is read before anything is changed.
     library.Reload();
     std::wstring made;
+    size_t alike = 0;
     for (const ThemeEntry &e : library.themes())
-        if (!before.count(e.id) && e.name == folder.info().name) made = e.id;
-    if (made.empty()) return Outcome::Failed;
+        if (!before.count(e.id) && e.name == folder.info().name) made = e.id, ++alike;
+    // Another window may have imported a theme of the same name meanwhile. Taking that one for the project's
+    // would remove it at the next building, so neither is taken: both stay in the library for the person.
+    if (alike != 1) {
+        ALOG(L"project: %zu new themes are called %s -- none is taken for the one built", alike, folder.info().name.c_str());
+        return Outcome::Failed;
+    }
     // A theme, and what no other theme uses of what it does.
     auto removal = [&library](const std::wstring &id) {
         std::vector<std::wstring> wallpapers, components;

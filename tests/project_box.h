@@ -5,6 +5,7 @@
 #include <objbase.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -90,6 +91,7 @@ struct Page {
     std::wstring why;
     std::vector<std::wstring> made, asked;
     int answer = -1;  // what the elevated side says instead of doing what it is asked, or -1
+    std::function<void()> meanwhile;  // what another window does while the elevated side is at work
 
     ~Page() {
         projects.Close();
@@ -135,6 +137,7 @@ struct Page {
         app::projectbuild::Window w;
         w.elevated = [this](const std::wstring &args) {
             asked.push_back(args);
+            if (meanwhile) meanwhile();
             return answer >= 0 ? answer : commit::RunLine(args, scratch::PlainTarget(paths::DataDir()));
         };
         w.save = [this] { return library.Save(); };
