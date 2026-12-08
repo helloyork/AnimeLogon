@@ -460,7 +460,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   }, []);
 
   useEffect(() => {
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, usual = 33, missed = 0;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -486,7 +486,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
-          timer = window.setTimeout(next, 8);
+          // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
+          // there may be nothing new to draw.
+          timer = window.setTimeout(next, usual < 20 && ++missed < 4 ? 1 : 8);
           return;
         }
         if (response.ok && response.headers.get('X-Scene-Shared')) {
@@ -559,7 +561,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             callbacks.current.onLayers?.(JSON.parse(layers));
             if (!moving) edited.add(again);
           }
-          step = Number(response.headers.get('X-Scene-Step')) || step;
+          missed = 0;
+          step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
