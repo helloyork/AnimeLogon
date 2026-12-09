@@ -18,9 +18,13 @@ export function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
     // Whether something was open over the page as the key was pressed: one that closes it by the time it gets here
-    // is not the page's.
-    let covered = false;
-    const look = () => { covered = !!document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]'); };
+    // is not the page's. A popover of the panel's (.pop: how a value changes, a color) covers it for every key
+    // but undo and redo, which go on with what was changed in it.
+    let covered = false, popped = false;
+    const look = () => {
+      covered = !!document.querySelector('[role="menu"], [role="dialog"]:not(.pop), [role="listbox"]');
+      popped = !!document.querySelector('.pop[role="dialog"]');
+    };
     const key = (e: KeyboardEvent) => {
       const s = getState();
       if (s.view !== 'theme' || !s.open || s.dialogs.length || s.lock || covered) return;
@@ -32,6 +36,7 @@ export function useKeys() {
       if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); }
       if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
+      if (popped) return;
       // Ctrl+] and Ctrl+[ draw the selected component or layer one further up or down, with Shift as far as
       // it may go; anywhere but in a text box, as undo is.
       const how = typing ? null : restackFor(e);

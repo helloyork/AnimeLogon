@@ -346,17 +346,23 @@ export function ColorField({ id, label, detail, value, modified, write, onReset,
     const v = hex.trim().toUpperCase();
     if (/^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(v)) { if (v !== v0) write(v); } else setHex(v0);
   };
+  // Each drag or key press in the picker is a step of its own, as on a slider, so that Ctrl+Z there takes it back.
+  const settle = () => {
+    if (!gesture.current) return;
+    gesture.current = 0;
+    endGesture();
+  };
   return (
     <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top summary={v0}>
       <div className="pcolor">
         <div className="pcolor-row">
           <div className="field sm mono">
             <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
-              onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
+              onOpenChange={(_, d) => { if (!d.open) settle(); }}>
               <PopoverTrigger disableButtonEnhancement>
                 <button type="button" className="chip" style={{ background: v0 }} aria-label={t('color.custom')} />
               </PopoverTrigger>
-              <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
+              <PopoverSurface className="pop picker" aria-label={t('color.custom')} onPointerUp={settle} onKeyUp={settle}>
                 <ColorPicker color={hsv} onColorChange={(_, d) => {
                   setHsv(d.color);
                   const next = hsvToHex(d.color);
@@ -501,6 +507,11 @@ export function GradientField({ id, label, detail, value, modified, write, onRes
     const v = hex.trim().toUpperCase();
     if (/^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(v)) { if (v !== chosen.color) change(chosen.key, { color: v }); } else setHex(chosen.color);
   };
+  const settle = () => {
+    if (!gesture.current) return;
+    gesture.current = 0;
+    endGesture();
+  };
   const current = formatStops(stops);
   return (
     <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top>
@@ -537,11 +548,12 @@ export function GradientField({ id, label, detail, value, modified, write, onRes
         <div className="gedit">
           <div className="field sm mono">
             <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
-              onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
+              onOpenChange={(_, d) => { if (!d.open) settle(); }}>
               <PopoverTrigger disableButtonEnhancement>
                 <button type="button" className="chip" style={{ background: chosen.color }} aria-label={t('color.custom')} />
               </PopoverTrigger>
-              <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
+              {/* Each drag or key press in the picker is a step of its own, as in a color row's. */}
+              <PopoverSurface className="pop picker" aria-label={t('color.custom')} onPointerUp={settle} onKeyUp={settle}>
                 <ColorPicker color={hsv} onColorChange={(_, d) => {
                   setHsv(d.color);
                   if (!gesture.current) gesture.current = newGesture();
