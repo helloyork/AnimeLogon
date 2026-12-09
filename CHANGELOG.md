@@ -70,6 +70,7 @@ Changes merged into the develop branch for the next release.
 - Importing a font file that a theme was missing shows the theme in that font at once. Before, AnimeLogon's window went on showing the theme in the default font until it was closed and opened again.
 - Under the stage of a theme or project, an upright display is called by its own proportions, such as 9:16. Before, every upright display was called 4:3.
 - With **Span across displays**, the blurred wallpaper that the other displays show while you enter your password is blurred equally on all of them, whatever their height, and runs on past their edges. Before, each was blurred by itself, stronger on a taller one.
+- With **Span across displays**, the lock screen shows every moment of a wallpaper that moves on all the displays at once. Before, now and then one display showed the next frame a moment before the other, so the picture was briefly cut where they meet.
 
 ## 1.2.1
 

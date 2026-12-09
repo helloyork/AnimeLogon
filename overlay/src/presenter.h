@@ -1,5 +1,6 @@
 // The windows the wallpaper is drawn in: one per display, composed with DirectComposition
-// above everything else on the Winlogon desktop.
+// above everything else on the Winlogon desktop. A swap chain per window; when one picture spans
+// the displays, one swap chain for them all, so that every display shows the same frame.
 #pragma once
 
 #include <windows.h>
@@ -187,7 +188,13 @@ private:
         HWND hwnd = nullptr;
         size_t shows = 0;  // the index of the target it shows, in targets_
         UINT width = 0, height = 0;
+        // Its own swap chain, or when spanning (layout::Wall) the one all the windows share, which
+        // its visual shows moved by `at` and clipped to its display's part.
         Microsoft::WRL::ComPtr<IDXGISwapChain1> swapChain;
+        // Spanning: the display's picture, drawn here as it would be into a chain of its own, then
+        // copied into the shared chain at `at`, where its display lies in the box around them all.
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> own;
+        POINT at{};
         Microsoft::WRL::ComPtr<IDCompositionTarget> target;
         Microsoft::WRL::ComPtr<IDCompositionVisual> visual;
         Microsoft::WRL::ComPtr<IDCompositionEffectGroup> effect;

@@ -54,6 +54,37 @@ inline std::vector<size_t> WithArea(const std::vector<RECT> &rects) {
     return out;
 }
 
+// Whether the windows over several displays are drawn into one swap chain, and how large it is: the
+// box around the displays, in desktop pixels. Each window then shows its display's part of that one
+// chain, and as the compositor takes every display's part of a frame from one Present, it never puts
+// two displays on different frames (with a chain per window it sometimes composed between their
+// Presents). Only when the windows show one picture fitted to all of them -- spanning, every
+// `canvases` the same and larger than its display -- and only when it is worth it: none for one
+// display, for displays that overlap (mirrored), for a box wider or taller than `maxSide` (the
+// device's largest texture), or for a box more than half of which no display shows (its pixels are
+// held in video memory twice over, for nothing). `rects` are the displays that get a window.
+inline bool Wall(const std::vector<RECT> &rects, const std::vector<RECT> &canvases, LONG maxSide, RECT *box) {
+    if (rects.size() < 2 || canvases.size() != rects.size()) return false;
+    RECT all = rects.front();
+    double shown = 0.0;
+    bool larger = false;
+    for (size_t i = 0; i < rects.size(); ++i) {
+        const RECT &r = rects[i];
+        if (r.right <= r.left || r.bottom <= r.top || !EqualRect(&canvases[i], &canvases.front())) return false;
+        for (size_t k = 0; k < i; ++k) {
+            RECT both{};
+            if (IntersectRect(&both, &r, &rects[k])) return false;
+        }
+        larger = larger || !EqualRect(&canvases[i], &r);
+        UnionRect(&all, &all, &r);
+        shown += (double)(r.right - r.left) * (double)(r.bottom - r.top);
+    }
+    const LONG w = all.right - all.left, h = all.bottom - all.top;
+    if (!larger || w > maxSide || h > maxSide || (double)w * (double)h > 2.0 * shown) return false;
+    *box = all;
+    return true;
+}
+
 // How a window's content moves on its way out when woken, in the window's own pixels: grown by
 // `scale` about the middle of the canvas, and moved up by `rise` of the canvas's height (-1 is the
 // whole canvas up). The canvas is the display itself, or when spanning the whole wall: then every

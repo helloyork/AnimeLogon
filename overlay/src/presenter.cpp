@@ -497,7 +497,41 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
     targets_ = targets;
     std::vector<RECT> rects;
     for (const Target &t : targets_) rects.push_back(t.rect);
-    for (const size_t index : layout::WithArea(rects)) {
+    const std::vector<size_t> shown = layout::WithArea(rects);
+    const auto makeChain = [&](UINT width, UINT height, ComPtr<IDXGISwapChain1> *chain) {
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = width;
+        d.Height = height;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        d.BufferCount = 2;
+        d.Scaling = DXGI_SCALING_STRETCH;
+        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        return factory_->CreateSwapChainForComposition(device_.Get(), &d, nullptr, chain->ReleaseAndGetAddressOf());
+    };
+    // Spanning: one swap chain for the box around the displays, which every window shows its part of.
+    RECT box{};
+    ComPtr<IDXGISwapChain1> wall;
+    {
+        std::vector<RECT> windowed, canvases;
+        for (const size_t index : shown) windowed.push_back(targets_[index].rect), canvases.push_back(targets_[index].canvas);
+        const LONG maxSide = device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_0 ? D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+                                                                                 : D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        if (layout::Wall(windowed, canvases, maxSide, &box)) {
+            const HRESULT hr = makeChain((UINT)(box.right - box.left), (UINT)(box.bottom - box.top), &wall);
+            if (FAILED(hr)) {
+                ALOG(L"present: no swap chain for the %ldx%ld box around the displays (0x%08X) -- one for each display",
+                     box.right - box.left, box.bottom - box.top, hr);
+                if (IsLost(hr)) lost_ = true;
+                wall.Reset();
+            } else {
+                ALOG(L"present: one swap chain of %ldx%ld for the %zu displays", box.right - box.left, box.bottom - box.top, shown.size());
+            }
+        }
+    }
+    for (const size_t index : shown) {
         const Target &t = targets_[index];
         Window w;
         w.shows = index;
@@ -511,21 +545,36 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
             DestroyWindows();
             return false;
         }
-        DXGI_SWAP_CHAIN_DESC1 d{};
-        d.Width = w.width;
-        d.Height = w.height;
-        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        d.SampleDesc.Count = 1;
-        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = 2;
-        d.Scaling = DXGI_SCALING_STRETCH;
-        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-        d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-        HRESULT hr = factory_->CreateSwapChainForComposition(device_.Get(), &d, nullptr, &w.swapChain);
+        HRESULT hr = S_OK;
+        if (wall) {
+            w.swapChain = wall;
+            w.at = {t.rect.left - box.left, t.rect.top - box.top};
+            // Displays of one size draw into the same texture in turn.
+            for (const Window &before : windows_)
+                if (before.width == w.width && before.height == w.height) w.own = before.own;
+            if (!w.own) {
+                D3D11_TEXTURE2D_DESC d{};
+                d.Width = w.width;
+                d.Height = w.height;
+                d.MipLevels = 1;
+                d.ArraySize = 1;
+                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                d.SampleDesc.Count = 1;
+                d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+                hr = device_->CreateTexture2D(&d, nullptr, &w.own);
+            }
+        } else {
+            hr = makeChain(w.width, w.height, &w.swapChain);
+        }
         if (SUCCEEDED(hr)) hr = dcomp_->CreateTargetForHwnd(w.hwnd, TRUE, &w.target);
         if (SUCCEEDED(hr)) hr = dcomp_->CreateVisual(&w.visual);
         if (SUCCEEDED(hr)) hr = dcomp_->CreateEffectGroup(&w.effect);
         if (SUCCEEDED(hr)) hr = w.visual->SetContent(w.swapChain.Get());
+        // The shared chain's pixel (x, y) lies at (x - at.x, y - at.y) in the window; only the display's own part of it
+        // is shown, in the chain's pixels, so that moved on its way out it shows what its own chain would have.
+        if (SUCCEEDED(hr) && wall) hr = w.visual->SetTransform(D2D1::Matrix3x2F::Translation((float)-w.at.x, (float)-w.at.y));
+        if (SUCCEEDED(hr) && wall)
+            hr = w.visual->SetClip(D2D1::RectF((float)w.at.x, (float)w.at.y, (float)w.at.x + w.width, (float)w.at.y + w.height));
         if (SUCCEEDED(hr)) hr = w.effect->SetOpacity(1.0f);
         if (SUCCEEDED(hr)) hr = w.visual->SetEffect(w.effect.Get());
         if (SUCCEEDED(hr)) hr = w.target->SetRoot(w.visual.Get());
@@ -565,6 +614,7 @@ template <class Windows> void Release(Windows &windows) {
         w.visual.Reset();
         w.target.Reset();
         w.swapChain.Reset();
+        w.own.Reset();
         if (w.hwnd) DestroyWindow(w.hwnd);
     }
     windows.clear();
@@ -1097,7 +1147,29 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
 
 bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float opacity) {
     if (!device_ || lost_) return false;
+    if (!windows_.empty() && windows_.front().own) {
+        // One swap chain for every display: each display's picture drawn as into a chain of its own, copied to where the
+        // display lies in it, and presented once, so that the compositor takes all of them from the same frame.
+        ComPtr<ID3D11Texture2D> back;
+        HRESULT hr = windows_.front().swapChain->GetBuffer(0, IID_PPV_ARGS(&back));
+        if (FAILED(hr)) {
+            if (IsLost(hr) || DeviceLost()) lost_ = true;
+            return false;
+        }
+        for (Window &w : windows_) {
+            const size_t i = w.shows;
+            if (i >= targets_.size()) continue;
+            if (!Draw(i, i < pictures.size() ? pictures[i] : Picture{}, dim, w.own.Get())) return false;
+            context_->CopySubresourceRegion(back.Get(), 0, (UINT)w.at.x, (UINT)w.at.y, 0, w.own.Get(), 0, nullptr);
+        }
+        hr = windows_.front().swapChain->Present(0, 0);
+        if (FAILED(hr)) {
+            if (IsLost(hr)) lost_ = true;
+            return false;
+        }
+    }
     for (Window &w : windows_) {
+        if (w.own) break;
         // Everything a window is drawn with is its own target's, found by the index it keeps.
         const size_t i = w.shows;
         if (i >= targets_.size()) continue;
@@ -1122,7 +1194,9 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
             if (w.shows >= targets_.size()) continue;
             const Target &t = targets_[w.shows];
             const layout::Leave l = layout::LeaveOf(t.rect, t.canvas, leaveScale_, leaveRise_);
-            w.visual->SetTransform(D2D1::Matrix3x2F::Scale(l.scale, l.scale, D2D1::Point2F(l.centreX, l.centreY)) *
+            // A shared chain is first moved to the window (CreateWindows), then moved as a chain of its own would be.
+            w.visual->SetTransform(D2D1::Matrix3x2F::Translation((float)-w.at.x, (float)-w.at.y) *
+                                   D2D1::Matrix3x2F::Scale(l.scale, l.scale, D2D1::Point2F(l.centreX, l.centreY)) *
                                    D2D1::Matrix3x2F::Translation(0.0f, l.dy));
         }
     }
