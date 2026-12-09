@@ -524,3 +524,45 @@ TEST(ProjectStandsAnyEditsOfBones) {
         CHECK(a.size() == b.size() && most < 1e-5);
     }
 }
+
+// What a chain has by itself, which a stroke of the weights' brush takes long to find, is kept for the strokes after it
+// on the same mesh: they come sooner, and are what they would be if it were found anew.
+TEST(RigPaintKeepsWhatAChainHasByItselfForTheNextStroke) {
+    Try t;
+    CHECK(t(Lock(false)) && t(Lock(true)) && t.from.rig);
+    if (!t.from.rig) return;
+    const auto now = [] {
+        LARGE_INTEGER c, f;
+        QueryPerformanceCounter(&c);
+        QueryPerformanceFrequency(&f);
+        return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+    };
+    // Over the body, which the lock on the left takes some of.
+    const std::wstring stroke = LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":)" + Line(150, 100, 150, 300) + LR"(,"radius":0.08,"strength":0.5})";
+    const edit::From from = t.from;
+    edit::Made found, kept;
+    double finding = 1e300, keeping = 1e300;
+    for (int i = 0; i < 3; ++i) {
+        edit::ForgetBound();
+        double at = now();
+        found = edit::Make(from, Edits(stroke));
+        finding = std::min(finding, now() - at);
+        at = now();
+        kept = edit::Make(from, Edits(stroke));
+        keeping = std::min(keeping, now() - at);
+    }
+    std::printf("  a stroke: %.2f ms finding what the chain has by itself, %.2f ms with it kept\n", finding, keeping);
+    CHECK(found.why.empty() && found.rig && kept.rig && !SameWeights(*found.rig, *from.rig) && SameWeights(*found.rig, *kept.rig));
+    CHECK(keeping < finding * 0.6);
+    // The next stroke: the first one put the triangles in another order, and what was kept is still taken, as found anew.
+    edit::From next = from;
+    next.rig = found.rig;
+    const std::wstring again = LR"({"do":"weigh","kind":"raise","chain":"bone-1","points":)" + Line(130, 120, 170, 280) + LR"(,"radius":0.06,"strength":0.4})";
+    double at = now();
+    const edit::Made after = edit::Make(next, Edits(again));
+    const double taking = now() - at;
+    edit::ForgetBound();
+    const edit::Made anew = edit::Make(next, Edits(again));
+    CHECK(after.rig && anew.rig && !SameWeights(*after.rig, *found.rig) && SameWeights(*after.rig, *anew.rig));
+    CHECK(taking < finding * 0.6);
+}

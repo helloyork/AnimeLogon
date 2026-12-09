@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
+#include <mutex>
 #include <numeric>
 
 #include "rigedit.h"
@@ -37,6 +39,24 @@ struct Chains {
 void AddTotals(const rig::Binding &b, const Chains &chains, double *out) {
     for (int i = 0; i < rig::kWeights; ++i)
         if (b.weight[i]) out[chains.of[b.bone[i]]] += (double)b.weight[i] / rig::kWholeWeight;
+}
+
+// A chain's bones bound by themselves (Alone::Bound), and what to.
+using Triangle = std::array<uint16_t, 3>;
+struct Kept {
+    int width = 0, height = 0;
+    std::vector<rig::Vertex> vertices;
+    std::vector<Triangle> triangles;
+    std::vector<rig::Bone> bones;
+    rig::Rig rig;
+};
+std::mutex &BoundLock() {
+    static std::mutex m;
+    return m;
+}
+std::deque<Kept> &BoundKept() {
+    static std::deque<Kept> kept;
+    return kept;
 }
 
 // Which bones of a chain a place follows that follows no other chain.
@@ -80,7 +100,45 @@ private:
             bones.push_back({b.id, (int)bones.size() - 1, b.headX / w, b.headY / h, b.tailX / w, b.tailY / h, b.stiff});
             one->bones.push_back((int)i);
         }
-        if (!rig::Bind(rig_.mesh, bones, &one->rig, nullptr)) one->rig = {};
+        one->rig = Bound(rig_.mesh, bones);
+    }
+    // Binding a chain's bones by themselves takes far longer than the rest of a stroke, and the strokes after it bind
+    // the same bones to the same mesh: the last few are kept, as rig::Bind gives them, so nothing else changes. Each
+    // stroke puts the triangles in another order (rig::SortTriangles), which Bind does not depend on: they are
+    // compared as a set.
+    static rig::Rig Bound(const rig::Mesh &mesh, const std::vector<rig::Bone> &bones) {
+        std::mutex &m = BoundLock();
+        std::deque<Kept> &kept = BoundKept();
+        constexpr size_t kKept = 8;
+        // Each turned to begin at its least vertex, as seen the same way round, and all of them in order.
+        std::vector<Triangle> triangles;
+        triangles.reserve(mesh.triangles.size() / 3);
+        for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+            const uint16_t *c = &mesh.triangles[t];
+            const int first = c[0] <= c[1] && c[0] <= c[2] ? 0 : c[1] <= c[2] ? 1 : 2;
+            triangles.push_back({c[first], c[(first + 1) % 3], c[(first + 2) % 3]});
+        }
+        std::sort(triangles.begin(), triangles.end());
+        const auto same = [&](const Kept &k) {
+            const auto bone = [](const rig::Bone &a, const rig::Bone &b) {
+                return a.id == b.id && a.parent == b.parent && a.headX == b.headX && a.headY == b.headY && a.tailX == b.tailX && a.tailY == b.tailY && a.stiff == b.stiff;
+            };
+            return k.width == mesh.width && k.height == mesh.height && k.triangles == triangles &&
+                   std::equal(k.vertices.begin(), k.vertices.end(), mesh.vertices.begin(), mesh.vertices.end(),
+                              [](const rig::Vertex &a, const rig::Vertex &b) { return a.x == b.x && a.y == b.y; }) &&
+                   std::equal(k.bones.begin(), k.bones.end(), bones.begin(), bones.end(), bone);
+        };
+        {
+            std::lock_guard<std::mutex> l(m);
+            for (const Kept &k : kept)
+                if (same(k)) return k.rig;
+        }
+        rig::Rig out;
+        if (!rig::Bind(mesh, bones, &out, nullptr)) out = {};
+        std::lock_guard<std::mutex> l(m);
+        kept.push_front({mesh.width, mesh.height, mesh.vertices, std::move(triangles), bones, out});
+        if (kept.size() > kKept) kept.pop_back();
+        return out;
     }
     const rig::Rig &rig_;
     const Chains &chains_;
@@ -307,6 +365,11 @@ size_t Paint(rig::Rig *r, const Stroke &s) {
     }
     if (changed) rig::SortTriangles(r);
     return changed;
+}
+
+void ForgetBound() {
+    std::lock_guard<std::mutex> l(BoundLock());
+    BoundKept().clear();
 }
 
 std::vector<double> TotalsOf(const rig::Rig &r, const std::wstring &chain, const Stroke *stroke) {

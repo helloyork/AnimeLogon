@@ -25,7 +25,10 @@ struct Stroke {
 // As the page sends it: rigedit.h Make, weigh.
 Stroke StrokeOf(const json::Value &edit);
 // As rig::Brush, for a chain. What nothing else holds goes to the chain it hangs from. Returns how many vertices changed.
+// The weights a chain gets by itself, which it takes long to find, are kept for the strokes after it on the same mesh.
 size_t Paint(animelogon::rig::Rig *rig, const Stroke &stroke);
+// Forgets what Paint kept, so that the next stroke finds it anew. For tests.
+void ForgetBound();
 
 // How much of each vertex a chain has, 0 to 1, or would have after `stroke`, which is told sooner than it is
 // painted; nothing for a chain there is not.
