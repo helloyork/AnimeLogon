@@ -260,7 +260,7 @@ export function CameraView() {
               )}
               {(m.kind === 'wander' || m.kind === 'wave') && (
                 <>
-                  <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={m.property === 'rotation' ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side} scale={m.property === 'rotation' ? turn : shift(m.property === 'x' ? 'unit.screen_width' : 'unit.screen_height')}
+                  <SceneNumber id={id + '-amplitude'} label={tr('moves.amplitude')} value={m.property === 'rotation' ? +(m.amplitude ?? 0) : +(m.amplitude ?? 0) / side} scale={m.property === 'rotation' ? turn : shift(m.property === 'x' ? 'unit.picture_width' : 'unit.picture_height')}
                     change={v => set(at, m, { amplitude: m.property === 'rotation' ? v : +(v * side).toFixed(2) })} />
                   <SceneNumber id={id + '-period'} label={tr('moves.period')} value={+(m.period ?? 1)} scale={seconds} change={v => set(at, m, { period: v })} />
                 </>

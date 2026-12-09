@@ -21,6 +21,7 @@ import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, Wall
 import { calm } from '../motion';
 import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
+import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
 import { Button, cx } from '../ui/controls';
 
@@ -418,8 +419,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const characters = useRef<HTMLCanvasElement>(null);
   const t = themeOf(id);
   const shape = shapeOf(id);
-  const w = Math.min(2560, Math.round(screen.width * (window.devicePixelRatio || 1)));
-  const aspect = ratio || shape.width / shape.height, h = Math.round(w / aspect);
+  const dpr = window.devicePixelRatio || 1, aspect = ratio || shape.width / shape.height;
+  const [w, h] = fitted(aspect, screen.width * dpr, ratio ? screen.height * dpr : Infinity);
   // Spanning, the preview is the whole wall (unless shown as one display of another shape).
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;

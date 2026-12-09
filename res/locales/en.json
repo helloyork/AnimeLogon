@@ -2444,6 +2444,8 @@
   "unit.none": "None",
   "unit.screen_height": "% height",
   "unit.screen_width": "% width",
+  "unit.picture_height": "% height",
+  "unit.picture_width": "% width",
   "unit.seconds": "s",
   "unit.short_side": "% short side",
   "unit.times": "×",

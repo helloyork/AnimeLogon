@@ -100,7 +100,7 @@ function shownAs(of: string, name: string, stage: { width: number; height: numbe
   const unit = unitOf(of, name);
   const factor = ['share', 'part', 'flow'].includes(unit) ? 100 : unit === 'width' ? 100 / stage.width : ['height', 'speed', 'pull'].includes(unit) ? 100 / stage.height : 1;
   const said: Record<Unit, string> = {
-    share: '%', part: t(whole ? 'unit.screen_height' : 'unit.percent_height'), width: t('unit.screen_width'), height: t('unit.screen_height'), speed: t('unit.percent_second'), pull: t('unit.percent_second2'),
+    share: '%', part: t(whole ? 'unit.picture_height' : 'unit.percent_height'), width: t('unit.picture_width'), height: t('unit.picture_height'), speed: t('unit.percent_second'), pull: t('unit.percent_second2'),
     seconds: t('unit.seconds'), degrees: '°', spin: t('unit.degrees_second'), rate: t('unit.per_second'), flow: t(whole ? 'unit.percent_second' : 'unit.layer_second'), births: t('unit.births'),
     pieces: t('unit.pieces'), each: t('unit.each_second'), pixels: t('unit.pixels'), plain: '',
   };

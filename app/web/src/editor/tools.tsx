@@ -3,10 +3,9 @@ import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/re
 import { ArrowRedo16Regular, ArrowUndo16Regular, ChevronDown12Regular, Play16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { edit } from '../preview';
+import { SHAPES } from '../ratio';
 import { setState } from '../store';
 import { Button, IconButton } from '../ui/controls';
-
-const RATIOS = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3]];
 
 // `of` is what is undone: the open theme, or the project it is the theme of.
 export function UndoRedo({ of }: { of: { canUndo: boolean; canRedo: boolean } }) {
@@ -30,7 +29,7 @@ export function LockPreviewButton({ theme }: { theme: string }) {
         </MenuTrigger>
         <MenuPopover className="menu">
           <MenuList>
-            {RATIOS.map(([a, b]) => (
+            {SHAPES.map(([a, b]) => (
               <MenuItem key={a + ':' + b} onClick={() => setState({ lock: { theme, ratio: a / b } })}>{tr('theme.preview_ratio', { ratio: `${a}:${b}` })}</MenuItem>
             ))}
           </MenuList>
