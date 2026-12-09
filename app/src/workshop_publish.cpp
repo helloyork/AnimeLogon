@@ -125,6 +125,7 @@ steam_workshop::ThemeFacts FactsOf(const std::wstring &id, const Settings &setti
                                  websettings::Parse(std::string_view((const char *)xml.data(), xml.size()), &d, nullptr) && !d.settings.empty();
         }
         if (w.kind == WallpaperKind::Scene) {
+            facts.wallpaper = steam_workshop::Wallpaper::Scene;
             scenegraph::Document d;
             std::wstring why;
             facts.customizable = scenegraph::Parse(scratch::ReadText(w.scenePath, scenegraph::kMaxTextBytes), scenegraph::Mode::Stored, &d, &why) && !d.settings.empty();

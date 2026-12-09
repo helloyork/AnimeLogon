@@ -126,10 +126,10 @@ tags without their groups, so no tag is in two.
 | Group | For | Which |
 |---|---|---|
 | `kind` | all | Exactly one. |
-| `type` | themes | The wallpaper: `Video`, `Picture` or `Web`. None for a theme without a wallpaper. |
+| `type` | themes | The wallpaper: `Video`, `Picture`, `Web` or `Scene`. None for a theme without a wallpaper. Discover offers `Scene` only while the settings app takes scenes. |
 | `genre` | themes | Exactly one, chosen by the author. |
 | `category` | components | Exactly one, by the component's `<meta category>`; `Uncategorized` without one. |
-| `resolution` | themes | By a video's or picture's shorter side: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high, `Portrait` when it is higher than wide. A web wallpaper is `Dynamic resolution`. |
+| `resolution` | themes | By a video's or picture's shorter side: `1080p` from 1080 pixels, `1440p` from 1440, `4K` from 2160; none below 1080. `Ultrawide` as well when it is at least 2.2 times as wide as it is high, `Portrait` when it is higher than wide. A scene, drawn at the display's resolution, has only `Ultrawide` or `Portrait`, by its stage. A web wallpaper is `Dynamic resolution`. |
 | `content` | themes | `Sound`: it plays sound on the logon screen, its wallpaper's or music; a web wallpaper's own sound, which cannot be told beforehand, does not count. `Greeting`: it brings a greeting. `Components`: it shows components. `Custom components`: its package carries components of its own, not only the built-in ones. `Customizable`: its web wallpaper or scene has settings. |
 | `rating` | all | Exactly one. See "Age rating". |
 

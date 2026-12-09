@@ -1,6 +1,6 @@
 {
   "kind": ["Theme", "Component"],
-  "type": ["Video", "Picture", "Web"],
+  "type": ["Video", "Picture", "Web", "Scene"],
   "genre": ["Abstract", "Animals", "Anime", "Cartoon", "Cyberpunk", "Fantasy", "Film and television", "Game", "Landscape", "Minimal",
             "Music", "People", "Pixel art", "Relaxing", "Retro", "Science fiction", "Sports", "Technology", "Vehicles", "Other"],
   "category": ["Time and date", "Weather", "Media and music", "Schedule and tasks", "System status", "Text and greetings",

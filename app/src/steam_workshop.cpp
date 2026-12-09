@@ -413,10 +413,14 @@ std::vector<std::wstring> TagsFor(const ThemeFacts &facts) {
     if (facts.wallpaper == Wallpaper::Video) tags.push_back(L"Video");
     if (facts.wallpaper == Wallpaper::Picture) tags.push_back(L"Picture");
     if (facts.wallpaper == Wallpaper::Web) tags.push_back(L"Web");
+    if (facts.wallpaper == Wallpaper::Scene) tags.push_back(L"Scene");
     if (IsGenre(facts.genre)) tags.push_back(facts.genre);
-    if ((facts.wallpaper == Wallpaper::Video || facts.wallpaper == Wallpaper::Picture) && facts.width > 0 && facts.height > 0) {
+    // A scene is drawn at the display's own resolution, so only its stage's shape counts: it is laid
+    // on the display by the theme's fit, as a picture is.
+    const bool sized = facts.wallpaper == Wallpaper::Video || facts.wallpaper == Wallpaper::Picture || facts.wallpaper == Wallpaper::Scene;
+    if (sized && facts.width > 0 && facts.height > 0) {
         // By the shorter side, so that a wallpaper for an upright display counts as it would lying.
-        const int shorter = std::min(facts.width, facts.height);
+        const int shorter = facts.wallpaper == Wallpaper::Scene ? 0 : std::min(facts.width, facts.height);
         if (shorter >= 2160) tags.push_back(L"4K");
         else if (shorter >= 1440) tags.push_back(L"1440p");
         else if (shorter >= 1080) tags.push_back(L"1080p");

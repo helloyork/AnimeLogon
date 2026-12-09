@@ -615,7 +615,8 @@ export const shelfItem = (id: string) => state.shelf?.items.find(i => i.id === i
 
 // Every tag group's names, for the filters and the publish dialog.
 export const KIND_TAGS: string[] = TAGS.kind;
-export const TYPE_TAGS: string[] = TAGS.type;
+// Scene themes only while this build takes scenes (env.scenes): nobody could install one otherwise.
+export const typeTags = (scenes: boolean): string[] => TAGS.type.filter(tag => scenes || tag !== 'Scene');
 export const GENRE_TAGS: string[] = TAGS.genre;
 export const RESOLUTION_TAGS: string[] = TAGS.resolution;
 export const RATING_TAGS: string[] = TAGS.rating;
