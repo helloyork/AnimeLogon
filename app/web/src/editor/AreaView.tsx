@@ -41,7 +41,6 @@ export function AreaStrip() {
   const tool = useAreaTool(), there = useSome();
   return (
     <>
-      <span className="vsep" />
       <Segmented label={tr('area.way')} value={tool.way} onChange={v => setAreaTool({ way: v as AreaWay })}
         options={[{ value: 'pick', label: tr('area.pick') }, { value: 'paint', label: tr('area.paint') }, { value: 'erase', label: tr('area.erase') }]} />
       <IconButton size="sm" label={tr(tool.shown ? 'area.hide' : 'area.show')} icon={tool.shown ? <Eye16Regular /> : <EyeOff16Regular />} onClick={() => setAreaTool({ shown: !tool.shown })} />

@@ -1,11 +1,12 @@
 // The bones of a layer of the project's picture outside the stage: the tool's settings in the strip over it, and in
 // the right column the chain that is selected.
-import { MenuItem } from '@fluentui/react-components';
-import { Add16Regular, Cursor16Regular, Subtract16Regular } from '@fluentui/react-icons';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { MenuItem, Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
+import { Add16Regular, Cursor16Regular, MoreHorizontal16Regular, Subtract16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
-import { Button, Segmented, Select } from '../ui/controls';
+import { Button, IconButton, Segmented, Select } from '../ui/controls';
 import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
 import { leaveArea, useAreaTool } from './areatool';
 import { joinBones, splitBone } from './bonepointer';
@@ -23,10 +24,72 @@ import { Section, useSections, type Sections } from './sections';
 const MOST = 12;  // bones in a chain (app/src/rigedit.cpp kMostParts)
 
 /* --- the strip over the stage --- */
+// How much of the strip gives way so that it fits the stage's width, in this order: nothing; the words of the
+// buttons (their icons stay, the words are in their tooltips); what the chosen tool is set to, which goes into a
+// menu at the strip's end; and then the tools other than the chosen one, which go into that menu too. Measured
+// rather than set by the window's width, since how long the words are depends on the language and on which tool
+// is chosen.
+const FOLDED = 2, LAST = 3;
+function useFit(strip: RefObject<HTMLDivElement | null>) {
+  const [fit, setFit] = useState(0);
+  const measure = useCallback(() => {
+    const el = strip.current;
+    if (!el) return;
+    let k = 0;
+    for (; k < LAST; k++) {
+      el.dataset.fit = String(k);
+      if (el.scrollWidth <= el.clientWidth + 1) break;
+    }
+    el.dataset.fit = String(k);
+    setFit(k);
+  }, [strip]);
+  // Again after every change of what the strip holds, and whenever the stage's column changes width.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const parent = strip.current?.parentElement;
+    if (!parent) return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(parent);
+    return () => watch.disconnect();
+  }, [measure, strip]);
+  return fit;
+}
+
 export function StageTools() {
-  const area = useAreaTool().on, s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  useStore();
+  const area = useAreaTool().on, tool = useBoneTool(), strip = useRef<HTMLDivElement>(null), fit = useFit(strip);
+  const options = area ? <AreaStrip /> : tool.on ? <BoneOptions /> : null;
   return (
-    <div className="tools" role="toolbar" aria-label={tr('tools.label')}>
+    <div ref={strip} className="tools" role="toolbar" aria-label={tr('tools.label')} data-fit={fit}>
+      <Takers />
+      {options && (
+        <>
+          <span className="vsep" />
+          {/* In the strip while it fits, otherwise in the menu; the strip keeps them to be measured. */}
+          <div className="tool-options">{options}</div>
+        </>
+      )}
+      {/* Kept in the strip, hidden while nothing is folded, so that it is measured with the rest. */}
+      {(options || fit === LAST) && (
+        <Popover positioning={{ position: 'below', align: 'end', offset: 6 }} trapFocus>
+          <PopoverTrigger disableButtonEnhancement>
+            <IconButton size="sm" className="tool-more" label={tr('common.more')} icon={<MoreHorizontal16Regular />} />
+          </PopoverTrigger>
+          <PopoverSurface className="pop tools-pop" aria-label={tr('tools.label')}>
+            {fit === LAST && <div className="tool-row"><Takers /></div>}
+            {fit >= FOLDED && options && <div className="tool-row wraps">{options}</div>}
+          </PopoverSurface>
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+function Takers() {
+  useStore();
+  const area = useAreaTool().on, tool = useBoneTool();
+  return (
+    <>
       <Button size="sm" variant={tool.on || area ? 'ghost' : 'primary'} icon={<Cursor16Regular />} aria-pressed={!tool.on && !area} title={tr('tools.select.tip')} aria-label={tr('tools.select')} onClick={() => { leaveBones(); leaveArea(); }}>
         <span className="word">{tr('tools.select')}</span>
       </Button>
@@ -35,10 +98,15 @@ export function StageTools() {
         <span className="word">{tr('tools.bones')}</span>
       </Button>
       <BrushTaker />
-      {area && <AreaStrip />}
-      {tool.on && (
+    </>
+  );
+}
+
+// What the bones tool is set to, after the tools.
+function BoneOptions() {
+  const s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  return (
         <>
-          <span className="vsep" />
           <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
             options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, ...(chainsOf(layer).length ? [{ value: 'weights', label: tr('bones.weights') }] : [])]} />
           {tool.mode === 'weights' && (
@@ -67,8 +135,6 @@ export function StageTools() {
             </>
           )}
         </>
-      )}
-    </div>
   );
 }
 const kinds = () => [{ value: 'soft', label: tr('bones.soft') }, { value: 'stiff', label: tr('bones.stiff') }];
