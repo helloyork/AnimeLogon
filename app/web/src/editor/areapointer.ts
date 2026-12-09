@@ -2,7 +2,7 @@
 // erase. The native side has the area and changes it (app/src/host_area.cpp); it says which part of it is another,
 // and that part is fetched, one at a time, for the marks (AreaMarks.tsx) to show.
 import { ORIGIN, send } from '../native';
-import { newGesture } from '../preview';
+import { cancelGesture, newGesture } from '../preview';
 import { toast } from '../store';
 import { AREA_SIZES, areaRef, areaSize, areaTool, setAreaTool, working, type AreaRef } from './areatool';
 import { endAt, endedAt, followPen, pressSize } from './brush';
@@ -127,12 +127,20 @@ function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
   const how = { on: ref.on, chosen: ref.chosen, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep ? 0.6 : 0, ...areaSize(ref) };
   // On the stage while the layer's place there is not known, and in the layer from then on.
   type At = { p: Point; q: Quad | null; pressure: number };
-  let points: At[] = [], over = false, begun = false, wake: (() => void) | null = null;
+  let points: At[] = [], over = false, cancelled = false, begun = false, wake: (() => void) | null = null;
   const run = async () => {
+    const was = endedAt(name);
+    await paint();
+    if (!cancelled) return;
+    endAt(name, was);
+    if (begun) cancelGesture(gesture);
+  };
+  const paint = async () => {
     const first = await placed(ref.layer.id, size);
     if (!first) return;
     for (let live = true; live;) {
       if (!points.length && !over) await new Promise<void>(go => { wake = go; });
+      if (cancelled) return;
       const now: number[] = [];
       for (const { p, q, pressure } of points) {
         const u = within(q ?? first, p);
@@ -158,8 +166,9 @@ function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
       points.push({ p, q: boxOf(ref.layer.id, size, true), pressure });
       go();
     },
-    end() {
+    end(gone = false) {
       over = true;
+      cancelled = gone;
       go();
     },
   };
@@ -168,7 +177,7 @@ const pressureOf = (e: PointerEvent) => (e.pointerType === 'pen' ? Math.max(0.02
 function pressStroke(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
   const other = event.button === 2, s = stroke(ref, size, (areaTool().way === 'erase') !== other, event.shiftKey);
   s.add(p, pressureOf(event));
-  followPen(p, event, other, (to, e) => s.add(to, pressureOf(e)), () => s.end());
+  followPen(p, event, other, (to, e) => s.add(to, pressureOf(e)), s.end);
 }
 // One dab by the keyboard.
 export function dabArea(ref: AreaRef, p: Point, size: Size, erase: boolean) {

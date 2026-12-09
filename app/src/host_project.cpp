@@ -88,7 +88,7 @@ std::wstring Stem(const std::wstring &path) {
 bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
     // An area or a rig being made is a step of its own, before anything done after it.
     static constexpr const wchar_t *kAsks[] = {L"projectHit", L"projectBones", L"projectCatalog", L"projectRecent"};
-    if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo") {
+    if ((op.rfind(L"project", 0) == 0 && std::none_of(std::begin(kAsks), std::end(kAsks), [&](const wchar_t *k) { return op == k; })) || op == L"undo" || op == L"redo" || op == L"cancel") {
         if (op != L"projectBrush") EndBrush();
         FinishArea();
         FinishRig();
@@ -107,8 +107,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         }
         // A slider let go of: what it moved may reach further than before.
         if (op == L"commit") CheckRigs();
-        if (library_.open() != id || (op != L"undo" && op != L"redo")) return false;
-        const bool ok = op == L"undo" ? projects_.Undo(library_) : projects_.Redo(library_);
+        if (library_.open() != id || (op != L"undo" && op != L"redo" && op != L"cancel")) return false;
+        const bool ok = op == L"undo" ? projects_.Undo(library_) : op == L"redo" ? projects_.Redo(library_) : projects_.Cancel(library_, (int)m[L"gesture"].Num());
         if (ok && !projects_.Save()) Problem(i18n::Tr("project.refused.disk"));
         ShowStage();
         SendState();

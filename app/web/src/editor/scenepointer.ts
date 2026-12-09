@@ -156,7 +156,7 @@ const others = (ids: string[], size: Size): Span[] => {
 // Follows the pointer from a press until it is let go or Esc puts everything back. `start` is called once it has
 // moved far enough to be a drag; a press that never does ends in `click`.
 function follow(event: PointerEvent, p: Point, start: () => Promise<((to: Point, e: PointerEvent) => void) | null> | ((to: Point, e: PointerEvent) => void) | null, end: (cancelled: boolean) => void, click: () => void) {
-  let moved = false, over = false, step: ((to: Point, e: PointerEvent) => void) | null = null, last: [Point, PointerEvent] | null = null;
+  let moved = false, over = false, dropped = false, step: ((to: Point, e: PointerEvent) => void) | null = null, last: [Point, PointerEvent] | null = null;
   const move = (e: PointerEvent) => {
     const to = { x: p.x + e.clientX - event.clientX, y: p.y + e.clientY - event.clientY };
     last = [to, e];
@@ -164,6 +164,7 @@ function follow(event: PointerEvent, p: Point, start: () => Promise<((to: Point,
       if (Math.hypot(to.x - p.x, to.y - p.y) < START) return;
       moved = true;
       Promise.resolve(start()).then(f => {
+        if (dropped) return;
         step = f;
         if (f && last) f(...last);
         if (over) finish(false);
@@ -184,9 +185,10 @@ function follow(event: PointerEvent, p: Point, start: () => Promise<((to: Point,
     window.removeEventListener('pointercancel', up);
     window.removeEventListener('keydown', up, true);
     over = true;
+    dropped = e.type !== 'pointerup';
     if (!moved) {
-      if (e.type === 'pointerup') click();
-    } else if (step || e.type !== 'pointerup') finish(e.type !== 'pointerup');
+      if (!dropped) click();
+    } else if (step || dropped) finish(dropped);
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
@@ -195,10 +197,10 @@ function follow(event: PointerEvent, p: Point, start: () => Promise<((to: Point,
 }
 
 const fraction = (p: Point, size: Size) => [+(p.x / size.width).toFixed(6), +(p.y / size.height).toFixed(6)];
-// A gesture's edits, with what refuses them said at the pointer. Cancelled, the last of them puts it back.
+// A gesture's edits, with what refuses them said at the pointer.
 function gesture() {
   const live = liveEdits(why => { if (doing) say({ ...doing, why }); });
-  return { step: live.step, end: (back: Edit[] | null) => { if (back) live.step(back); live.end(); } };
+  return { step: live.step, end: (cancelled: boolean) => void (cancelled ? live.cancel() : live.end()) };
 }
 
 function dragLayers(which: string[] | Promise<string[]>, p: Point, size: Size, event: PointerEvent, click: () => void) {
@@ -223,7 +225,7 @@ function dragLayers(which: string[] | Promise<string[]>, p: Point, size: Size, e
       say({ lines: snap.lines, why: doing?.why ?? '', at: to });
       g!.step(edit(end));
     };
-  }, cancelled => g?.end(cancelled ? edit(p) : null), click);
+  }, cancelled => g?.end(cancelled), click);
 }
 
 // A handle of the box round the one layer selected: a side, a corner, or the one that turns it.
@@ -236,12 +238,12 @@ export function pressHandle(handle: string, p: Point, size: Size, event: Pointer
     follow(event, p, () => (to, e) => {
       say({ lines: [], why: doing?.why ?? '', at: to });
       g.step(turn(to, e.shiftKey ? 15 : 0));
-    }, cancelled => g.end(cancelled ? turn(p, 0) : null), () => {});
+    }, g.end, () => {});
     return;
   }
   // Corners keep its shape, with Shift they do not; with Alt its middle stays.
   const corner = handle.length === 2, lines = others([id], size);
-  const size_ = (to: Point, e?: PointerEvent): Edit[] => [{ do: 'size', id, handle, from: fraction(p, size), to: fraction(to, size), keep: corner && !e?.shiftKey, middle: !!e?.altKey }];
+  const size_ = (to: Point, e: PointerEvent): Edit[] => [{ do: 'size', id, handle, from: fraction(p, size), to: fraction(to, size), keep: corner && !e.shiftKey, middle: e.altKey }];
   const held = handlePoint(q, handle);
   follow(event, p, () => (to, e) => {
     const off = { x: to.x - p.x, y: to.y - p.y }, h = { x: held.x + off.x, y: held.y + off.y };
@@ -249,7 +251,7 @@ export function pressHandle(handle: string, p: Point, size: Size, event: Pointer
     const snap = upright && !e.ctrlKey ? snapPoint(h, /[ew]/.test(handle), /[ns]/.test(handle) && !keep, lines, REACH) : { dx: 0, dy: 0, lines: [] };
     say({ lines: snap.lines, why: doing?.why ?? '', at: to });
     g.step(size_({ x: to.x + snap.dx, y: to.y + snap.dy }, e));
-  }, cancelled => g.end(cancelled ? size_(p) : null), () => {});
+  }, g.end, () => {});
 }
 export const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 export function handlePoint(q: Quad, handle: string): Point {
@@ -259,23 +261,23 @@ export function handlePoint(q: Quad, handle: string): Point {
 }
 
 // A value dragged on the stage from `p`: `at` says what it is with the pointer somewhere, null for no change, and
-// `put` how it is written. `was` is what it goes back to with Esc.
-export function dragValue(p: Point, event: PointerEvent, put: (value: string | null) => Edit[], was: string | null, at: (to: Point, e: PointerEvent) => string | null, done = () => {}) {
+// `put` how it is written.
+export function dragValue(p: Point, event: PointerEvent, put: (value: string) => Edit[], at: (to: Point, e: PointerEvent) => string | null, done = () => {}) {
   const g = gesture();
   follow(event, p, () => (to, e) => {
     const value = at(to, e);
     if (value !== null) g.step(put(value));
   }, cancelled => {
-    g.end(cancelled ? put(was) : null);
+    g.end(cancelled);
     done();
   }, done);
 }
 // The point an effect starts from, dragged in its layer's box.
 export function pressPoint(layer: string, effect: string, name: string, p: Point, size: Size, event: PointerEvent) {
-  const q = boxOf(layer, size, true), was = findLayer(layer)?.layer.effects.find(e => e.id === effect)?.params[name] ?? null;
+  const q = boxOf(layer, size, true);
   if (!q) return;
   const one = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-  dragValue(p, event, value => [{ do: 'effectSet', effect, values: { [name]: value } }], was, to => {
+  dragValue(p, event, value => [{ do: 'effectSet', effect, values: { [name]: value } }], to => {
     const at = within(q, to);
     return at && `${one(at.x)} ${one(at.y)}`;
   });
@@ -301,7 +303,7 @@ export function nudgeLayers(dx: number, dy: number): boolean {
 export function endNudge() {
   if (!nudge) return;
   clearTimeout(nudge.timer);
-  nudge.g.end(null);
+  nudge.g.end(false);
   nudge = null;
   say(null);
 }

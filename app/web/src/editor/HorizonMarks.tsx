@@ -48,7 +48,7 @@ export function HorizonMarks({ layer, effect, name, value, width, height }: { la
   };
   useEffect(() => endKeys, [effect.id]);
 
-  const edits = (v: string | null) => [{ do: 'effectSet' as const, effect: effect.id, values: { [name]: v } }];
+  const edits = (v: string) => [{ do: 'effectSet' as const, effect: effect.id, values: { [name]: v } }];
   // `which` is a handle, or null for the line itself.
   const press = (which: 0 | 1 | null) => (e: PointerEvent) => {
     const size = { width, height }, q = boxOf(layer.id, size, true), at = root.current?.getBoundingClientRect();
@@ -61,7 +61,7 @@ export function HorizonMarks({ layer, effect, name, value, width, height }: { la
     const tall = Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y) || 1;
     if (!from) return;
     held.current = grips;
-    dragValue(p, e.nativeEvent, edits, effect.params[name] ?? null, (to, now) => {
+    dragValue(p, e.nativeEvent, edits, (to, now) => {
       const by = within(q, to)!.y - from.y;
       return writeHorizon(which === null ? shifted(was, by) : tilted(was, grips, which, by, now.shiftKey ? Infinity : now.ctrlKey ? 0 : LEVEL / tall));
     }, () => {

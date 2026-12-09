@@ -195,6 +195,11 @@ function pump() {
 export function dropLive(gesture: number) {
   if (pv.pending && pv.pending.gesture === gesture) pv.pending = null;
 }
+// A gesture given up, with Esc: the native side puts back what it did, and there is no step of it to undo.
+export function cancelGesture(gesture: number) {
+  dropLive(gesture);
+  send('cancel', { gesture, seq: ++pv.seq });
+}
 export function endGesture() {
   pv.commit = true;
   if (!pv.waiting && !pv.pending) {

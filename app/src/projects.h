@@ -119,6 +119,8 @@ public:
     // slider still moving) is taken first, so that the order is the order things were done in.
     // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
     void Gesture(int gesture) { if (open_) open_->asked = gesture; }
+    // Library::Cancel for whatever was changed in a gesture, a stroke that is not ended included.
+    bool Cancel(Library &library, int gesture);
     // Its picture becomes a scene, and layers cut out of it become layers of that.
     bool Animate(Library &library, std::wstring *why);
     // Edits to the scene as the page sends them (sceneedit::Apply), made together or not at all; `canvas` is
@@ -174,6 +176,7 @@ private:
         std::unique_ptr<project::Folder> folder;
         project::Moment now;
         std::vector<project::Moment> undo, redo;
+        std::vector<project::Moment> dropped;  // what could be redone before the last step
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
         struct {
             sceneedit::AreaId on;

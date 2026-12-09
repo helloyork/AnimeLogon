@@ -33,6 +33,7 @@ import { Desktop16Regular, Pause16Regular, Play16Regular } from '@fluentui/react
 import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
+  cancelGesture,
   dropLive,
   endGesture,
   forgetPrevious,
@@ -782,8 +783,8 @@ export function Canvas() {
   // A gesture's steps, from its first move of 3 pixels or more. Each step is shown where the pointer
   // is about to be (ahead): what the page draws reaches the screen a frame or two after the pointer,
   // which Windows draws at once. Where the pointer rests, and where it is let go, the step is shown
-  // where it is, which is what the gesture sets.
-  function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean) => void, x0: number, y0: number) {
+  // where it is, which is what the gesture sets. Esc gives it up, and does nothing else.
+  function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean, cancelled: boolean) => void, x0: number, y0: number) {
     let moved = false, rest = 0, last: PointerEvent | null = null, early = false;
     // The step at the pointer itself, where one ahead of it was shown.
     const settleStep = () => {
@@ -802,16 +803,29 @@ export function Canvas() {
       onMoveTo(p.x - x0, p.y - y0, ev);
       if (early) rest = window.setTimeout(settleStep, REST_MS);
     };
-    const up = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      window.removeEventListener('keydown', key, true);
+    };
+    const up = () => {
+      stop();
       settleStep();
-      onEnd(moved);
+      onEnd(moved, false);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      stop();
+      clearTimeout(rest);
+      onEnd(moved, true);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    window.addEventListener('keydown', key, true);
   }
 
   // The other panels on the same display, which a dragged one snaps to.
@@ -824,9 +838,13 @@ export function Canvas() {
 
   // The end of a drag or resize: what it set is written, and the stage keeps showing the moved
   // component (or, where its lift never came, its marks) until the picture drawn with it arrives.
-  // Steps drawn live are kept as they are.
-  const finish = (inst: string, last: Record<string, string> | null, lf: Lifting | null, gesture: number) => {
+  // Steps drawn live are kept as they are. Given up, it is shown where it was, and what was drawn live is put back.
+  const finish = (inst: string, last: Record<string, string> | null, lf: Lifting | null, gesture: number, cancelled: boolean) => {
     lf?.end();
+    if (cancelled) {
+      if (!lf || lf.live) cancelGesture(gesture);
+      return settle();
+    }
     if (last && lf && (lf.lift || !lf.live)) {
       dropLive(gesture);
       const seq = setValues(inst, last, gesture);
@@ -864,17 +882,21 @@ export function Canvas() {
       lf.step(last);
     };
     const lf = lifting(inst, !from && canLift(inst, pk, g), gesture, () => latest && show(...latest), from?.lift);
-    track((dx, dy, ev) => show(dx, dy, ev.shiftKey, ev.ctrlKey), moved => {
+    track((dx, dy, ev) => show(dx, dy, ev.shiftKey, ev.ctrlKey), (moved, cancelled) => {
+      // Back to waiting for the picture it was let go for.
+      if (from && (!moved || cancelled)) {
+        lf.end();
+        return setDrag(from);
+      }
       if (!moved) {
         lf.end();
-        // Back to waiting for the picture it was let go for.
-        if (from) return setDrag(from);
         settle();
+        if (cancelled) return;
         if (instead) pick(instead);
         else if (partOnClick) select(inst, partOnClick);
         return;
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
@@ -920,12 +942,12 @@ export function Canvas() {
       lf.step(last);
     };
     const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(...latest));
-    track((dx, dy) => show(e.clientX + dx, e.clientY + dy), moved => {
+    track((dx, dy) => show(e.clientX + dx, e.clientY + dy), (moved, cancelled) => {
       if (!moved) {
         lf.end();
         return settle();
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
@@ -975,9 +997,9 @@ export function Canvas() {
       setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(2) }), view: viewKey });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
-    }, moved => {
+    }, (moved, cancelled) => {
       if (!moved) return settle();
-      finish(inst, last, null, gesture);
+      finish(inst, last, null, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 
@@ -1016,12 +1038,12 @@ export function Canvas() {
       lf.step(last);
     };
     const lf = lifting(inst, canLift(inst, pk, g), gesture, () => latest && show(...latest));
-    track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), moved => {
+    track((dx, dy, ev) => show(e.clientX + dx, e.clientY + dy, ev), (moved, cancelled) => {
       if (!moved) {
         lf.end();
         return settle();
       }
-      finish(inst, last, lf, gesture);
+      finish(inst, last, lf, gesture, cancelled);
     }, e.clientX, e.clientY);
   }
 

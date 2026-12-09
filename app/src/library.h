@@ -344,6 +344,9 @@ public:
     bool Reset();
     bool Undo();
     bool Redo();
+    // Puts back what the edits of a gesture did, when they were the last: there is then no step of it, and what
+    // could be redone before it still can. False when it did nothing.
+    bool Cancel(int gesture);
     bool CanUndo() const { return !undo_.empty(); }
     bool CanRedo() const { return !redo_.empty(); }
 
@@ -410,6 +413,7 @@ private:
 
     std::wstring open_;
     std::vector<animelogon::ThemeOverrides> undo_, redo_;
+    std::vector<animelogon::ThemeOverrides> dropped_;  // what could be redone before the last step
     int gesture_ = 0;
 };
 

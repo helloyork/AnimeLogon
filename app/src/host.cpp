@@ -3218,6 +3218,9 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.Undo(), false, seq);
     } else if (op == L"redo") {
         Edited(library_.Redo(), false, seq);
+    } else if (op == L"cancel") {
+        library_.Cancel((int)m[L"gesture"].Num());
+        Edited(true, false, seq);
     } else if (op == L"commit") {
         Edited(true, false, seq);
     } else if (op == L"global") {

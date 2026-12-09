@@ -610,6 +610,9 @@ TEST(StrokesAreOneStepAndEndWhenAnythingElseIsDone) {
     CHECK(page.Now() == start && mask()->bytes[8 * 64] == 0);
     CHECK(page.projects.EndStroke() && mask()->bytes[8 * 64 + 59] == 200 && mask()->bytes[8 * 64 + 60] == 0 && mask()->bytes[16 * 64] == 0);
     CHECK(page.Undo() && page.Now() == start && page.Redo() && page.Undo());
+    // Given up, it is as if it had not been.
+    CHECK(paint({0, 0, 8, 8}, 100, 9) && page.projects.Cancel(page.library, 9) && page.Now() == start && mask()->bytes[0] == 0);
+    CHECK(page.Redo() && mask()->bytes[8 * 64] == 200 && page.Undo() && page.Now() == start);
     // Another edit while one lasts comes after it.
     CHECK(paint({0, 0, 8, 8}, 100, 6) && page.Edit(LR"({"do":"add","kind":"fill"})") && mask()->bytes[0] == 100);
     CHECK(page.Undo() && mask()->bytes[0] == 100 && page.Undo() && page.Now() == start);

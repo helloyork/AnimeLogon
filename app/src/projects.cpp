@@ -558,7 +558,7 @@ void Projects::Step(project::Moment next) const {
     if (!open_->asked || open_->asked != open_->gesture) {
         open_->undo.push_back(open_->now);
         if (open_->undo.size() > kMostSteps) open_->undo.erase(open_->undo.begin());
-        open_->redo.clear();
+        open_->dropped = std::exchange(open_->redo, {});
         open_->gesture = open_->asked;
     }
     open_->now = std::move(next);
@@ -592,6 +592,16 @@ bool Projects::Go(Library &library, std::vector<project::Moment> *from, std::vec
     Stand();
     library.RereadSettings();
     library.Redraw(id());
+    return true;
+}
+
+bool Projects::Cancel(Library &library, int gesture) {
+    if (!open_ || !gesture) return false;
+    open_->asked = gesture;
+    EndStroke();
+    Take(library);
+    if (open_->gesture != gesture || !Go(library, &open_->undo, &open_->redo)) return false;
+    open_->redo = std::exchange(open_->dropped, {});
     return true;
 }
 

@@ -77,4 +77,4 @@ export function pressSize(p: Point, event: PointerEvent, from: { size: number; s
 // `on` names what was painted, `place` is in the layer.
 let ended: { on: string; place: number[] } | null = null;
 export const endedAt = (on: string) => (ended?.on === on ? ended.place : null);
-export const endAt = (on: string, place: number[]) => { ended = { on, place }; };
+export const endAt = (on: string, place: number[] | null) => { ended = place && { on, place }; };

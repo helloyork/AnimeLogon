@@ -1013,6 +1013,19 @@ TEST(AppStartsWhatEndsAgainThreeTimesAMinute) {
     for (uint64_t now = 0; now < 3600000; now += 20000) CHECK(seldom.Again(now));
 }
 
+TEST(AppLibraryLeavesNoStepOfAGestureGivenUp) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    l.Open(kThemeT);
+    CHECK(l.SetValue(L"clock", L"p1.offset-x", L"1") && l.SetValue(L"clock", L"p1.offset-x", L"2") && l.Undo());
+    for (const wchar_t *x : {L"5", L"6", L"7"}) CHECK(l.SetValue(L"clock", L"p1.offset-x", x, 7));
+    CHECK(!l.CanRedo() && !l.Cancel(8) && !l.Cancel(0) && l.Cancel(7) && !l.Cancel(7));
+    CHECK(Own(l, kThemeT, L"clock").at(L"p1.offset-x") == L"1");
+    // What could be redone before it still can, and before it there is the step there was.
+    CHECK(l.Redo() && Own(l, kThemeT, L"clock").at(L"p1.offset-x") == L"2" && !l.CanRedo());
+    CHECK(l.Undo() && l.Undo() && !l.CanUndo());
+}
+
 TEST(AppLibraryAddsHidesAndRemovesInstances) {
     FakeStores s = Stores();
     app::Library l(s);

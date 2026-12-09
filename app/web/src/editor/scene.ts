@@ -2,7 +2,7 @@
 // side sends them (types.ts ProjectScene), and the edits sent back (app/src/sceneedit.cpp Apply). Nothing
 // here knows what an effect is or which values it takes: that is the catalogue's to say.
 import { send } from '../native';
-import { newGesture, pv } from '../preview';
+import { cancelGesture, newGesture, pv } from '../preview';
 import { duringSteps, getState, onProjectAnswer, placeFor, restack, select, setState, stackItem, toast, type Restack } from '../store';
 import type { BoneChain, CatalogAttribute, FromNative, ProjectAnswer, ProjectScene, SceneCatalog, SceneEffect, SceneLayer, SceneMotion } from '../types';
 
@@ -176,7 +176,7 @@ export async function edit(edits: Edit[], { gesture = 0, live = false, quiet = f
 let told = 0;
 
 // The edits of a gesture: while it lasts the latest is made, the next once that is answered, so that none waits
-// in line behind others that are out of date; and the last one is written. With `refused` it is told why one is,
+// in line behind others that are out of date; and the last one is written, or with `cancel` all of them put back. With `refused` it is told why one is,
 // or that the latest was not, instead of the person.
 export function liveEdits(refused?: (why: string) => void) {
   const gesture = newGesture();
@@ -200,6 +200,12 @@ export function liveEdits(refused?: (why: string) => void) {
       last = next = null;
       if (on) duringSteps(on = false);
       return written ? make(written, false) : null;
+    },
+    cancel() {
+      const begun = !!last;
+      last = next = null;
+      if (on) duringSteps(on = false);
+      if (begun) cancelGesture(gesture);
     },
   };
 }
@@ -276,7 +282,7 @@ export async function addPicture() {
   }
   if (a.why) toast(a.why);
   // None was picked: nothing was done.
-  if (fresh) send('undo', { seq: ++pv.seq });
+  if (fresh) cancelGesture(gesture);
   return null;
 }
 

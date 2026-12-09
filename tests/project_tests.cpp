@@ -299,6 +299,18 @@ TEST(ProjectUndoesEverythingInOrder) {
     CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"strength":0.9}})") && page.Undo() && page.Now() == was[5]);
     for (const wchar_t *x : {L"1", L"2", L"3"}) CHECK(page.Clock(x, 78));
     CHECK(page.Undo() && page.Now() == was[5]);
+    // One given up leaves none, and what could be redone before it still can: of the scene, and of a component as
+    // it is moved, not saved yet.
+    CHECK(page.Undo() && page.projects.CanRedo());
+    const std::string standing = page.Now();
+    const std::wstring where = clock();
+    for (int i = 1; i <= 3; ++i) CHECK(page.Edit(Format(LR"({"do":"add","kind":"fill","color":"#00000%d"})", i), 80));
+    CHECK(page.Now() != standing && !page.projects.CanRedo() && !page.projects.Cancel(page.library, 81));
+    CHECK(page.projects.Cancel(page.library, 80) && page.Now() == standing && page.projects.CanRedo() && !page.projects.Cancel(page.library, 80));
+    page.projects.Gesture(82);
+    CHECK(page.library.SetValue(L"clock", L"p1.offset-x", L"17", 82) && page.projects.Cancel(page.library, 82) && page.Now() == standing);
+    CHECK(clock() == where);
+    CHECK(page.Redo() && page.Now() == was[5]);
     // A slider let go of nowhere is taken with the next thing done, as a step before it.
     page.projects.Gesture(79);
     CHECK(page.library.SetValue(L"clock", L"p1.offset-x", L"7", 79) && page.Now() == was[5]);

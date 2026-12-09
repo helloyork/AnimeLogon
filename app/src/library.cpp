@@ -699,7 +699,7 @@ void Library::Step(int gesture) {
     gesture_ = gesture;
     undo_.push_back(set_.OverridesFor(open_));
     if (undo_.size() > 200) undo_.erase(undo_.begin());
-    redo_.clear();
+    dropped_ = std::exchange(redo_, {});
 }
 
 void Library::Tidy() { Tidy(open_); }
@@ -1677,6 +1677,13 @@ bool Library::Undo() {
     else set_.themeOverrides[open_] = back;
     gesture_ = 0;
     Touched(open_);
+    return true;
+}
+
+bool Library::Cancel(int gesture) {
+    if (open_.empty() || undo_.empty() || !gesture || gesture != gesture_) return false;
+    Undo();
+    redo_ = std::exchange(dropped_, {});
     return true;
 }
 

@@ -13,7 +13,7 @@ import { useStore } from '../store';
 import type { Focus, OpenTheme } from '../types';
 import { Button } from '../ui/controls';
 import { Prop } from './fields';
-import { setFocusing, useFocusing, writeFocus } from './focusmode';
+import { setFocusing, useFocusing, whileDragged, writeFocus } from './focusmode';
 
 const percent = (v: number) => (v * 100).toFixed(1);
 
@@ -86,16 +86,24 @@ export function FocusMark({ width, height }: { width: number; height: number }) 
       last = pointAt(ev, r, on);
       setDraft({ focus: last, placed: on, seq: 0 });
     };
-    const up = () => {
+    const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      whileDragged(null);
+    };
+    const up = () => {
+      stop();
       if (sameFocus(last, t.focus)) return setDraft(null);
       setDraft({ focus: last, placed: on, seq: writeFocus(last) });
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
+    whileDragged(() => {
+      stop();
+      setDraft(null);
+    });
   };
   return (
     <div className="focus-veil" data-focus-veil aria-label={tr('canvas.focus_hint')} title={tr('canvas.focus_hint')} onPointerDown={onDown}>
