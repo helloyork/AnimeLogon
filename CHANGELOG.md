@@ -71,6 +71,8 @@ Changes merged into the develop branch for the next release.
 - Under the stage of a theme or project, an upright display is called by its own proportions, such as 9:16. Before, every upright display was called 4:3.
 - With **Span across displays**, the blurred wallpaper that the other displays show while you enter your password is blurred equally on all of them, whatever their height, and runs on past their edges. Before, each was blurred by itself, stronger on a taller one.
 - On a theme's page, Ctrl+Z and Ctrl+Y undo and redo also while the color picker is open, and each drag or key press in it is a step of its own, as on a slider. Before, they did nothing there, and everything changed in the picker was one step.
+- Resizing AnimeLogon's window no longer starts a plug-in or a web wallpaper over again in the preview: it goes on where it was.
+
 ## 1.2.1
 
 Released 2026-12-07 · [Release page](https://github.com/helloyork/AnimeLogon/releases/tag/v1.2.1)

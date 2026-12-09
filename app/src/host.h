@@ -587,8 +587,9 @@ private:
     // The scenePreviews_ entry that draws theme `id`'s frames for the page at `width` x `height`, and
     // the size it draws them at: each draws at one of a few widths. The lock screen
     // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
+    // `family` is the key without its size, for a plugin's or a web wallpaper's; empty for a scene's.
     std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
-                          const animelogon::WallpaperInfo **plugin = nullptr);
+                          const animelogon::WallpaperInfo **plugin = nullptr, std::wstring *family = nullptr);
     // What the lock-screen preview draws components with, format 1 and format 2 alike, as this
     // person's own lock screen would: the battery now; what is playing in this session, with its
     // cover, if settings.ini's `media` allows it; Caps Lock and the input language; their account
@@ -721,6 +722,11 @@ private:
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
+        // A plugin's or a web wallpaper's: SceneKey's `family`, and the size its program was started at,
+        // which it goes on drawing at when the page that shows it is resized (SceneFrame `was`), for the
+        // page to scale.
+        std::wstring family;
+        UINT width = 0, height = 0;
         bool failed = false;
         bool still = false;    // a scene's: the page shows single frames of it, not one after another
         animelogon::data::Media media;  // a scene's: what played when that was last known

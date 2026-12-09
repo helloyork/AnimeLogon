@@ -508,6 +508,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   latest.current = drawn;
   const leaving = useRef(false);
   const read = useRef(0);
+  // The size frames were asked at before the page was resized, for the first frame at the new one to say: a
+  // plugin's program or a web wallpaper's page goes on from there rather than starting again (host.cpp SceneFrame).
+  const was = useRef('');
   useEffect(() => {
     leaving.current = false;
     return () => { leaving.current = true; };
@@ -515,7 +518,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
 
   useEffect(() => {
     // `fresh`: the first is sent whatever a page before this one was given.
-    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, fresh = true, usual = 33, missed = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, fresh = true, usual = 33, missed = 0, askedHere = false;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -537,8 +540,10 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       const ticket = ++serial, asked = performance.now(), time = moving ? Math.max(0, (stop.current.since || asked) - stop.current.past - started) : 0;
       let step = 33;
       try {
-        const more = callbacks.current.query?.() ?? '';
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${fresh ? '&fresh=1' : ''}${more}`, { cache: 'no-store' });
+        const more = callbacks.current.query?.() ?? '', from = was.current ? `&was=${was.current}` : '';
+        was.current = '';
+        askedHere = true;
+        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${fresh ? '&fresh=1' : ''}${from}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
           // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
@@ -654,6 +659,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       characters(null);
       urls.forEach(u => URL.revokeObjectURL(u));
       const resized = !leaving.current && latest.current === drawn;
+      // Resized again before a frame was asked for at this size: what drew before this goes on.
+      if (!resized) was.current = '';
+      else if (askedHere) was.current = `${width},${height || 0}`;
       // Of another size, they stay with the frame under them until the next.
       if (!resized) paintPieces(callbacks.current.slots?.current ?? [], null, 0, 0, []);
       if (!resized && read.current) {
