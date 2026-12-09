@@ -65,6 +65,7 @@ Changes merged into the develop branch for the next release.
 - On the theme page, a component that moves, such as a spectrum, keeps its glass while you drag it, and a component you drag stays under the moving ones over it. Before, its glass was gone until you let go, and it lay over all of them.
 - **Now playing** with **Icon before title** turned on: the background plate takes in the icon. Before, the icon stood partly outside it.
 - Importing a font file that a theme was missing shows the theme in that font at once. Before, AnimeLogon's window went on showing the theme in the default font until it was closed and opened again.
+- Under the stage of a theme or project, an upright display is called by its own proportions, such as 9:16. Before, every upright display was called 4:3.
 
 ## 1.2.1
 

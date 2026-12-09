@@ -52,7 +52,8 @@ import {
   wantLifts,
   type Lift,
 } from '../preview';
-import { addComponent, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
+import { ratioLabel } from '../ratio';
+import { addComponent, displayName, getState, instOf, layerOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl, lockUrl } from '../native';
 import { Covered } from '../covers';
 import { GlassLayer, type PictureGlass } from '../glass';

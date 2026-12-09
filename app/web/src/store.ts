@@ -258,11 +258,6 @@ const KINDS: Record<string, Parameters<typeof t>[0]> = {
   scene: 'kind.scene', video: 'kind.video', image: 'kind.image', plugin: 'kind.plugin', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
 };
 export const kindName = (k: string) => (KINDS[k] ? t(KINDS[k]) : '');
-export function ratioLabel(w: number, h: number) {
-  const known = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3], [3, 2]], r = w / h;
-  const best = known.reduce((a, b) => (Math.abs(b[0] / b[1] - r) < Math.abs(a[0] / a[1] - r) ? b : a));
-  return best[0] + ':' + best[1];
-}
 
 /* --- the open theme --- */
 export function instOf(id: string | null): Instance | SceneControls | undefined {
