@@ -58,7 +58,8 @@ std::pair<int,int> TrialSize() {
     return largest;
 }
 using Picture = image::Picture;
-bool FirstFrame(const std::wstring &path, Picture *out) {
+// The first picture of the video.mp4 just staged, which is `width` x `height`.
+bool FirstFrame(const std::wstring &path, int width, int height, Picture *out) {
     if (!MediaFoundation()) return false;
     ComPtr<IMFAttributes> attributes;
     ComPtr<IMFSourceReader> reader;
@@ -80,20 +81,21 @@ bool FirstFrame(const std::wstring &path, Picture *out) {
             return false;
         if (!sample) continue;
         ComPtr<IMFMediaType> type;
-        UINT32 width = 0, height = 0;
+        UINT32 decodedWidth = 0, decodedHeight = 0;
         if (FAILED(reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)) ||
-            FAILED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height)) || !width || !height)
+            FAILED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &decodedWidth, &decodedHeight)) || !decodedWidth || !decodedHeight)
             return false;
         // The picture may be smaller than the decoded frame, which is padded to whole macroblocks.
         MFVideoArea area{};
-        UINT32 left = 0, top = 0, w = width, h = height;
+        UINT32 left = 0, top = 0, w = std::min(decodedWidth, (UINT32)width), h = std::min(decodedHeight, (UINT32)height);
         if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr))) {
-            left = (UINT32)std::clamp((int)area.OffsetX.value, 0, (int)width-1);
-            top = (UINT32)std::clamp((int)area.OffsetY.value, 0, (int)height-1);
+            left = (UINT32)std::clamp((int)area.OffsetX.value, 0, (int)decodedWidth-1);
+            top = (UINT32)std::clamp((int)area.OffsetY.value, 0, (int)decodedHeight-1);
             if (area.Area.cx <= 0 || area.Area.cy <= 0) return false;
-            w = std::min<UINT32>((UINT32)area.Area.cx, width - left);
-            h = std::min<UINT32>((UINT32)area.Area.cy, height - top);
+            w = std::min<UINT32>((UINT32)area.Area.cx, decodedWidth - left);
+            h = std::min<UINT32>((UINT32)area.Area.cy, decodedHeight - top);
         }
+        if (w != (UINT32)width || h != (UINT32)height) return false;
         // The video processor's buffer may be a 2-D one, which knows its pitch, or a plain one,
         // whose rows are as the media type's stride says: negative when they run bottom up.
         ComPtr<IMFMediaBuffer> buffer;
@@ -105,16 +107,16 @@ bool FirstFrame(const std::wstring &path, Picture *out) {
             if (FAILED(twoD->Lock2D(&scan0, &pitch))) return false;
         } else {
             UINT32 stride = 0;
-            pitch = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)(INT32)stride : (LONG)(width * 4);
+            pitch = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)(INT32)stride : (LONG)(decodedWidth * 4);
             BYTE *base = nullptr;
             DWORD length = 0;
             if (FAILED(buffer->Lock(&base, nullptr, &length))) return false;
             const size_t span = (size_t)std::abs(pitch);
-            if (span < (size_t)width * 4 || length < span * height) {
+            if (span < (size_t)decodedWidth * 4 || length < span * decodedHeight) {
                 buffer->Unlock();
                 return false;
             }
-            scan0 = pitch < 0 ? base + span * (height - 1) : base;
+            scan0 = pitch < 0 ? base + span * (decodedHeight - 1) : base;
         }
         out->width = w;
         out->height = h;
@@ -164,15 +166,18 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
         if (video && file == video->files.front()) {
             const std::wstring scratch = dir + L"-source", source = scratch + L"\\" + file.substr(file.find_last_of(L'/') + 1);
             if (!paths::CreateDirectories(scratch) || !reader.Extract(*entry, source, &why)) {
-                secure::RemoveTree(scratch); return Error(animelogon::i18n::Tr("scene_import.video"));
+                secure::RemoveTree(scratch); return Error(animelogon::i18n::Tr("error.temp_file"));
             }
-            const auto transcoded = transcode::Run(source, dir, info.name, cancel, progress); secure::RemoveTree(scratch);
-            if (!transcoded.ok) return Error(transcoded.error);
-            info.sceneVideo = true; info.hasAudio = transcoded.info.hasAudio;
-            info.frameRateNum = transcoded.info.frameRateNum; info.frameRateDen = transcoded.info.frameRateDen; info.durationMs = transcoded.info.durationMs;
+            transcode::Source from; from.path = source;
+            WallpaperInfo played;
+            const Result staged = StageVideo(from, dir, info.name, cancel, progress, &played); secure::RemoveTree(scratch);
+            if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
+            if (!staged.ok) { Result r; r.error = animelogon::i18n::Tr("scene_import.video", {{L"name", file}, {L"why", staged.error}}); return r; }
+            info.sceneVideo = true; info.hasAudio = played.hasAudio;
+            info.frameRateNum = played.frameRateNum; info.frameRateDen = played.frameRateDen; info.durationMs = played.durationMs;
             DeleteFileW((dir+L"\\wallpaper.ini").c_str());
             image::Picture poster;
-            if (!FirstFrame(dir+L"\\video.mp4", &poster)) return Error(animelogon::i18n::Tr("scene_import.first_frame"));
+            if (!FirstFrame(dir+L"\\video.mp4", played.width, played.height, &poster)) return Error(animelogon::i18n::Tr("scene_import.first_frame"));
             // scene.exe turns the first frame into a texture; the video itself never goes in.
             files.push_back({L"poster.bmp", bitmap::Build(poster.width,poster.height,poster.bgra.data(),poster.bgra.size())});
         } else {
@@ -283,7 +288,11 @@ Result Scene(const std::wstring &source, const std::wstring &dir, const std::ato
 }
 Result SceneForAuthors(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel, const Progress &progress) {
     package::Reader reader; std::wstring why;
-    if (!reader.Open(source,&why)) return Error(reader.Compressed() ? animelogon::i18n::Tr("scene_import.compressed") : why);
+    if (!reader.Open(source,&why)) {
+        ALOG(L"import: %s %s",source.c_str(),why.c_str());
+        if (reader.TooLarge().limit) { Result r; r.error = TooLarge(reader.TooLarge()); return r; }
+        return Error(reader.Compressed() ? animelogon::i18n::Tr("scene_import.compressed") : why);
+    }
     const auto r = SceneWallpaper(reader,dir+L"\\wallpaper",L"",cancel,progress);
     if (!r.ok) return r;
     theme::Theme t; t.name = r.name.substr(0,40); t.wallpaper = L"wallpaper.alscene";

@@ -249,6 +249,14 @@ bool ReadStagedWeb(const std::wstring &dir, WallpaperInfo *info, StagedWallpaper
     return true;
 }
 
+// Whether `video` is an MP4 exactly as the settings app writes one, every parameter set and slice header in
+// it within what the logon screen takes (mp4copy.h), which decodes it as SYSTEM. Leaves it at its start.
+bool CheckVideo(HANDLE video, int *width, int *height, std::wstring *why) {
+    std::wstring problem;
+    if (mp4copy::Check(video, width, height, &problem) && Rewind(video)) return true;
+    return Fail(why, problem.empty() ? L"video.mp4 cannot be read" : problem);
+}
+
 bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedWallpaper *w, Sha256 *hash, std::wstring *why) {
     namespace sg = scenegraph;
     Handle xml = OpenSource(dir + L"\\scene.xml", why);
@@ -256,9 +264,11 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
     sg::Document d;
     if (!xml || !secure::ReadHandleBytes(xml.get(), &bytes, sg::kMaxTextBytes) ||
         !sg::Parse(std::string_view((const char *)bytes.data(), bytes.size()), sg::Mode::Stored, &d, why)) return Fail(why, L"invalid scene.xml");
-    bool video = false;
-    for (const auto &a : d.assets) video = video || a.kind == sg::AssetKind::Video;
-    if (info.sceneVideo != video) return Fail(why, L"scene video and metadata disagree");
+    std::wstring poster;  // the texture of its video's first frame, which says how large the video is
+    for (const auto &a : d.assets)
+        if (a.kind == sg::AssetKind::Video) poster = sg::PosterName(a);
+    texture::Info posterInfo;
+    if (info.sceneVideo == poster.empty()) return Fail(why, L"scene video and metadata disagree");
     std::vector<std::wstring> files{L"wallpaper.ini", L"scene.xml", L"still.bmp"};
     std::map<std::wstring, std::vector<std::wstring>> subdirs;
     // Only names derived from the asset ids: textures\, lottie\, shaders\, rigs\ and sounds\ hold one level of files.
@@ -296,11 +306,18 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
             texture::Info ti;
             if (!ReadHead(h.get(), head, (DWORD)std::min<uint64_t>(size, texture::kMaxHeaderBytes)) || !texture::Read(head, (size_t)size, &ti, nullptr, why))
                 return Fail(why, name + L" is not a scene texture");
+            if (name == poster) posterInfo = ti;
             if ((textures += size - texture::HeaderBytes(ti)) > sg::kMaxTextureBytes) return Fail(why, L"scene textures are too large");
         } else if (ext == L".dxbc") {
             if (!ReadHead(h.get(), head, 4) || memcmp(head, "DXBC", 4)) return Fail(why, L"invalid compiled shader envelope");
         } else if (ext == L".mp4") {
-            if (!ReadHead(h.get(), head, 12) || !LooksLikeMp4(head, 12)) return Fail(why, L"invalid scene video");
+            // The logon screen plays it as SYSTEM, as it does a video wallpaper's: the same check. The textures
+            // come before the video.
+            int width = 0, height = 0;
+            if (!CheckVideo(h.get(), &width, &height, why)) return false;
+            if ((uint32_t)width != posterInfo.PictureWidth() || (uint32_t)height != posterInfo.PictureHeight())
+                return Fail(why, Format(L"video.mp4 is %dx%d but its first frame is %ux%u", width, height, posterInfo.PictureWidth(),
+                                        posterInfo.PictureHeight()));
         } else if (ext == L".wav") {
             if (!ReadHead(h.get(), head, kWavHeaderBytes) || !IsCanonicalWav(head, kWavHeaderBytes, size)) return Fail(why, L"invalid scene audio");
         }
@@ -360,12 +377,8 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
         if (!HoldsExactly(dir, files, {}, why)) return false;
         w->video = OpenSource(dir + L"\\" + kVideoName, why);
         if (!w->video) return false;
-        // The logon screen decodes this as SYSTEM: it must be an MP4 exactly as the settings app writes
-        // one, every parameter set and slice header in it within what the logon screen takes (mp4copy.h).
         int videoW = 0, videoH = 0;
-        std::wstring problem;
-        if (!mp4copy::Check(w->video.get(), &videoW, &videoH, &problem) || !Rewind(w->video.get()))
-            return Fail(why, problem.empty() ? L"video.mp4 cannot be read" : problem);
+        if (!CheckVideo(w->video.get(), &videoW, &videoH, why)) return false;
         if (videoW != info.width || videoH != info.height)
             return Fail(why, Format(L"video.mp4 is %dx%d but wallpaper.ini says %dx%d", videoW, videoH, info.width,
                                     info.height));

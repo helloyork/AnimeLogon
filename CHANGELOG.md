@@ -56,6 +56,7 @@ Changes merged into the develop branch for the next release.
 - When the browser component that shows AnimeLogon's windows (Microsoft Edge WebView2) ends unexpectedly, the window loads its page again instead of staying empty.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
+- When a theme package, or a file in it, is too large to be imported, the message says which and how large it may be. Before, it only said that it was not a valid theme package.
 - In the Editor, a spectrum or another component that moves no longer goes back to where it was for a moment after it is dragged.
 - In components, a picture that fills a frame with a border meets the border. Before, a thin line of the frame's background could show between them, as round the center of the **Ring spectrum** with a border.
 - In a component's styles, lengths in `em` go by the element's own font size also when its `style` sets another font size than the sheet. Before, what the sheet wrote in `em`, such as letter spacing, went by the sheet's font size.

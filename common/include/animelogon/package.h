@@ -193,6 +193,13 @@ public:
     // After a refused Open: true when the reason was an entry that is compressed, which is what
     // a zip tool makes unless it is told to store, so the settings app can say how to fix it.
     bool Compressed() const { return compressed_; }
+    // After a refused Open: what is larger than it may be, when that was the reason. `limit` is the most
+    // bytes, 0 for any other reason; `name` is the entry, empty for the archive as a whole.
+    struct Oversized {
+        std::wstring name;
+        uint64_t limit = 0;
+    };
+    const Oversized &TooLarge() const { return tooLarge_; }
     // After a refused Open or OpenBytes: the archive's theme.xml, where it has one stored that can be read,
     // and otherwise empty. A theme package of a format newer than this program reads may hold entries it
     // has no name for, or more of them, or larger ones: whatever it was refused for, its theme.xml says
@@ -240,6 +247,7 @@ private:
     uint64_t size_ = 0;
     std::vector<Entry> entries_;
     bool compressed_ = false;
+    Oversized tooLarge_;
     std::vector<uint8_t> refusedTheme_;
     bool plugin_ = false;  // checked by the plugin archive's rules
 };

@@ -195,6 +195,8 @@ target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
 # Several music files drawn at random: the format, what is drawn remembered, and one after another.
 target_sources(animelogon_tests PRIVATE music_playlist_tests.cpp)
+# What a scene from someone else may bring, on both sides of the elevation.
+target_sources(animelogon_tests PRIVATE scene_import_tests.cpp)
 # The check an H.264 picture passes before it is copied rather than encoded again.
 target_sources(animelogon_tests PRIVATE h264_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.

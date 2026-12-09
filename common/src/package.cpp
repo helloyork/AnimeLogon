@@ -681,6 +681,7 @@ bool Reader::OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why) {
 bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
     Close();
     compressed_ = false;
+    tooLarge_ = {};
     refusedTheme_.clear();
     std::wstring local;
     if (!why) why = &local;
@@ -782,7 +783,9 @@ void Reader::KeepTheme() {
 bool Reader::Check(std::wstring *why) {
     entries_.clear();
     compressed_ = false;
+    tooLarge_ = {};
     if (size_ > kMaxArchiveBytes) {
+        tooLarge_.limit = kMaxArchiveBytes;
         *why = Format(L"is %llu bytes, more than allowed", size_);
         return false;
     }
@@ -900,7 +903,8 @@ bool Reader::Check(std::wstring *why) {
         Entry e = Describe(name, kind);
         e.size = unpacked;
         e.crc = crc;
-        if (e.size > CapFor(kind, e.extension)) {
+        if (const uint64_t cap = CapFor(kind, e.extension); e.size > cap) {
+            tooLarge_ = {FromUtf8(e.name), cap};
             *why = who + Format(L" is %u bytes, more than allowed", e.size);
             return false;
         }

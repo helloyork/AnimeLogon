@@ -185,23 +185,6 @@ Result StageImage(const image::Picture &p, const std::wstring &dir, const std::w
 
 std::atomic<bool> g_apart{false};
 
-Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
-                  const std::atomic<bool> &cancel, const Progress &progress) {
-    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress)
-                                               : transcode::Run(source, dir, name, cancel, progress);
-    Result r;
-    r.ok = t.ok;
-    r.error = t.ok ? L"" : (t.error.empty() ? animelogon::i18n::Tr("transcode.error.failed") : t.error);
-    return r;
-}
-
-Result StageVideo(const std::wstring &path, const std::wstring &dir, const std::wstring &name,
-                  const std::atomic<bool> &cancel, const Progress &progress) {
-    transcode::Source source;
-    source.path = path;
-    return StageVideo(source, dir, name, cancel, progress);
-}
-
 // The picture or video at `source` as a wallpaper in `dir`; `picture` says which it turned out
 // to be. A file whose extension names neither is a picture if WIC can read it.
 Result StageWallpaper(const std::wstring &source, const std::wstring &dir, const std::wstring &name,
@@ -220,7 +203,7 @@ Result StageWallpaper(const std::wstring &source, const std::wstring &dir, const
             return Error(PictureProblem(status));
         }
     }
-    return StageVideo(source, dir, name, cancel, progress);
+    return StageVideo(transcode::Source{source}, dir, name, cancel, progress);
 }
 
 // The package name a staged wallpaper goes by: only its kind matters to the elevated side.
@@ -361,6 +344,23 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 
 void ConvertVideosApart() { g_apart = true; }
 
+std::wstring TooLarge(const package::Reader::Oversized &what) {
+    const std::wstring most = what.limit >> 20 ? Format(L"%llu MB", what.limit >> 20) : Format(L"%llu KB", what.limit >> 10);
+    return what.name.empty() ? animelogon::i18n::Tr("package.error.too_large", {{L"max", most}})
+                             : animelogon::i18n::Tr("package.error.file_too_large", {{L"name", what.name}, {L"max", most}});
+}
+
+Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
+                  const std::atomic<bool> &cancel, const Progress &progress, WallpaperInfo *info) {
+    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress)
+                                               : transcode::Run(source, dir, name, cancel, progress);
+    Result r;
+    r.ok = t.ok;
+    r.error = t.ok ? L"" : (t.error.empty() ? animelogon::i18n::Tr("transcode.error.failed") : t.error);
+    if (info) *info = t.info;
+    return r;
+}
+
 std::wstring NewImportDir(bool onInstallDrive) {
     if (onInstallDrive && library::Elsewhere()) {
         // <drive>:\AnimeLogon\Import, beside the library in <drive>:\AnimeLogon\Library. Only the
@@ -495,7 +495,7 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
         }
         if (reader.Compressed())
             return Error(animelogon::i18n::Tr("package.error.compressed"));
-        return Error(animelogon::i18n::Tr("package.error.invalid"));
+        return Error(reader.TooLarge().limit ? TooLarge(reader.TooLarge()) : animelogon::i18n::Tr("package.error.invalid"));
     }
     return PackageOf(reader, source, dir, cancel, progress, title);
 }
