@@ -12,10 +12,12 @@
 #include "animelogon/package.h"
 #include "animelogon/scenepreview.h"
 #include "animelogon/secure.h"
+#include "animelogon/spectrum.h"
 #include "animelogon/text.h"
 #include "../config/src/staging.h"
 #include "../config/src/sceneimport.h"
 #include "scene_live.h"
+#include "wav.h"
 using namespace animelogon;
 namespace {
 bool Write(const std::wstring &path,const std::vector<uint8_t> &bytes) {
@@ -33,14 +35,16 @@ int wmain(int argc,wchar_t **argv) {
         std::fwprintf(stderr,L"usage: scene_preview <package folder|scene.alscene|imported folder> <out.png|frames directory>\n"
             L"       [--width N] [--height N] [--frames N] [--fps N] [--time seconds]\n"
             L"       [--day fraction] [--battery fraction|-1] [--progress fraction] [--state 0|1|2]\n"
-            L"       [--wake fraction] [--month 1-12] [--keep <dir>] [key=value ...]\n"
+            L"       [--wake fraction] [--month 1-12] [--audio <sound.wav>] [--keep <dir>] [key=value ...]\n"
+            L"--audio plays the sound from its beginning at 0 seconds: 16-bit PCM or 32-bit float.\n"
             L"--keep copies what the importer made of a package into <dir>, as the settings app would stage it.\n"
             L"       scene_preview --live <script.txt> <output directory>: a scene changed while it is drawn (alone: the script's lines)\n");
         return 2;
     }
-    int width=1920,height=1080,frames=1,fps=30; scene::Inputs input; skin::Values values; std::wstring keep;
+    int width=1920,height=1080,frames=1,fps=30; scene::Inputs input; skin::Values values; std::wstring keep,sound;
     for (int i=3;i<argc;++i) {
         const std::wstring arg=argv[i];
+        if (arg == L"--audio" && i+1 < argc) { sound=argv[++i]; continue; }
         if (arg == L"--keep" && i+1 < argc) { keep=std::filesystem::absolute(argv[++i]).wstring(); continue; }
         if (arg.rfind(L"--",0) == 0 && i+1 < argc) {
             const std::wstring value=argv[++i]; wchar_t *end=nullptr; const double n=wcstod(value.c_str(),&end);
@@ -100,8 +104,22 @@ int wmain(int argc,wchar_t **argv) {
     const std::wstring output=std::filesystem::absolute(argv[2]).wstring();
     if (frames > 1 && !CreateDirectoryW(output.c_str(),nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return Refused(L"cannot create output directory");
     const double start=input.data.time;
+    // The sound is heard as the lock screen hears it, 60 times a second, from a little before the first frame.
+    std::vector<float> samples; float rate=0;
+    if (!sound.empty() && !ReadWav(sound.c_str(),&samples,&rate)) return Refused(L"cannot read "+sound+L" as 16-bit PCM or 32-bit float WAV");
+    spectrum::Analyzer analyzer; spectrum::Sound heard; double next=std::max(0.0,start-3);
+    const auto listen=[&](double until) {
+        for (;next <= until+1e-9;next+=1.0/60) {
+            const size_t want=spectrum::Analyzer::SizeFor(rate),end=std::min(samples.size(),(size_t)(next*rate)),begin=end > want ? end-want : 0;
+            spectrum::Frame f; f.seconds=next;
+            if (next*rate < samples.size()) analyzer.Run(samples.data()+begin,end-begin,rate,next,&f);
+            heard.Follow(f);
+        }
+        input.data.audio=heard.Levels(); input.data.audioSmoothed=heard.Smoothed();
+    };
     for (int i=0;i<frames;++i) {
         input.data.time=start+(double)i/fps;
+        if (!sound.empty()) listen(input.data.time);
         std::vector<uint8_t> bmp,png; const ULONGLONG deadline=GetTickCount64()+30000;
         // Each frame is a one-shot with an acknowledged input sequence, independent of wall time.
         scene::Inputs frame=input;

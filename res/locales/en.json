@@ -1312,6 +1312,7 @@
   "moves.sound.treble": "Treble",
   "moves.from": "When silent",
   "moves.to": "When loudest",
+  "moves.smoothing": "Smoothing",
   "moves.how": "Pattern",
   "moves.wave": "Smooth",
   "moves.wander": "Random",

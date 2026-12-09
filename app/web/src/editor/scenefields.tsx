@@ -240,6 +240,8 @@ const without = ({ kind, ...rest }: SceneMotion) => ({ kind, ...rest });
 // The edit that changes some of a motion.
 const changed = (o: Owner, at: number, motion: SceneMotion, values: Partial<Record<keyof SceneMotion, unknown>>): Edit => ({ do: 'motionSet', id: mover(o), at, motion: { ...without(motion), ...values } });
 
+// A drive's `smoothing` where it is not written.
+const SMOOTHING = 0.5;
 function BySound({ o, a }: { o: Owner; a: CatalogAttribute }) {
   // While this is open and nothing plays, the stage moves as if something did.
   useEffect(() => {
@@ -254,6 +256,7 @@ function BySound({ o, a }: { o: Owner; a: CatalogAttribute }) {
       <ChoiceField id="by-sound" label={tr('moves.sound.what')} value={m.motion.by ?? ''} modified={false} onReset={() => {}} options={SOUNDS.map(([value, key]) => ({ value, label: tr(key) }))} write={by => void edit([changed(o, m.at, m.motion, { by })])} />
       <SceneNumber id="by-from" label={tr('moves.from')} value={+(m.motion.from ?? 0)} {...common} change={from => [changed(o, m.at, m.motion, { from })]} />
       <SceneNumber id="by-to" label={tr('moves.to')} value={+(m.motion.to ?? 0)} {...common} change={to => [changed(o, m.at, m.motion, { to })]} />
+      <SceneNumber id="by-smoothing" label={tr('moves.smoothing')} value={+(m.motion.smoothing ?? SMOOTHING)} scale={range(0, 1, 100, 0, '%')} modified={m.motion.smoothing !== undefined} onReset={() => void edit([changed(o, m.at, m.motion, { smoothing: undefined })])} change={smoothing => [changed(o, m.at, m.motion, { smoothing })]} />
     </div>
   );
 }

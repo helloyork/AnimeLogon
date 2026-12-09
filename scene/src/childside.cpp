@@ -63,7 +63,10 @@ bool ReadInputs(const ipc::Command &c, Inputs *out) {
         d.time = std::isfinite(c.time) ? std::max(0.0, c.time) : 0;
         d.day = std::clamp(Finite(c.day, 0), 0.f, 1.f); d.wake = std::clamp(Finite(c.wake, 0), 0.f, 1.f);
         d.battery = std::clamp(Finite(c.battery, -1), -1.f, 1.f); d.progress = std::clamp(Finite(c.progress, -1), -1.f, 1.f);
-        for (int i = 0; i < 4; ++i) d.audio[i] = std::clamp(Finite(c.audio[i], 0), 0.f, 1.f);
+        for (int i = 0; i < 4; ++i) {
+            d.audio[i] = std::clamp(Finite(c.audio[i], 0), 0.f, 1.f);
+            for (size_t k = 0; k < d.audioSmoothed.size(); ++k) d.audioSmoothed[k][i] = std::clamp(Finite(c.audioSmoothed[k][i], 0), 0.f, 1.f);
+        }
         d.month = (int)std::clamp<uint32_t>(c.month, 1, 12);
         d.batteryState = Word(ipc::kBatteryStates, c.batteryState);
         d.powerSource = Word(ipc::kPowerSources, c.powerSource);

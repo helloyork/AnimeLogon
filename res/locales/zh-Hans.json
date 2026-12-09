@@ -1312,6 +1312,7 @@
   "moves.sound.treble": "高频",
   "moves.from": "无声时",
   "moves.to": "最响时",
+  "moves.smoothing": "平滑度",
   "moves.how": "方式",
   "moves.wave": "平缓往复",
   "moves.wander": "随机",

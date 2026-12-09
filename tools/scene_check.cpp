@@ -228,7 +228,7 @@ const std::map<std::wstring, std::wstring> kData = {
     {L"battery.level", L"The battery's charge, 0 to 1. On a PC without a battery it has no value."},
     {L"media.progress", L"How far through the playing track, 0 to 1."},
     {L"date.month", L"The month, 1 to 12."},
-    {L"audio.level", L"How loud what the PC plays is, 0 to 1, smoothed."},
+    {L"audio.level", L"How loud what the PC plays is, 0 to 1. A `<drive>` smooths it by its `smoothing`; a `when` and a shader read it as it is heard."},
     {L"audio.bass", L"The same for the low notes."},
     {L"audio.mid", L"The same for the middle."},
     {L"audio.treble", L"The same for the high notes."},

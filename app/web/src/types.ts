@@ -314,6 +314,7 @@ export interface SceneMotion {
   from?: string;
   to?: string;
   range?: string;
+  smoothing?: string;
   duration?: string;
   repeat?: string;
   keys?: { at: string; value: string; ease?: string }[];

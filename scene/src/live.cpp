@@ -55,7 +55,7 @@ RECT Differs(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, int w
 }
 bool Same(const scenegraph::Inputs &a, const scenegraph::Inputs &b) {
     return a.time == b.time && a.day == b.day && a.wake == b.wake && a.battery == b.battery && a.progress == b.progress &&
-           a.month == b.month && a.audio == b.audio && a.batteryState == b.batteryState && a.powerSource == b.powerSource &&
+           a.month == b.month && a.audio == b.audio && a.audioSmoothed == b.audioSmoothed && a.batteryState == b.batteryState && a.powerSource == b.powerSource &&
            a.mediaState == b.mediaState;
 }
 }  // namespace

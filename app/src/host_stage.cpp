@@ -93,12 +93,7 @@ scenedrag::Canvas Host::StageCanvas() const {
     return c;
 }
 
-std::array<double, 4> Host::SceneSound(SceneEntry *entry, double time, bool sample) {
-    const spectrum::Frame &heard = live_.Heard();
-    entry->sound.Follow(heard);
-    const std::array<double, 4> levels = entry->sound.Levels();
-    // What is too faint to be seen to move anything is as good as silence to someone trying a value.
-    if (!sample || *std::max_element(levels.begin(), levels.end()) > 0.1) return levels;
+void Host::SceneSound(SceneEntry *entry, double time, bool sample, scenegraph::Inputs *data) {
     // Two beats a second, the bass on each and the treble twice as often, as loud as the sound the previews of
     // spectra show (spectrum::Sample).
     static const std::array<double, 4> loud = [] {
@@ -111,7 +106,10 @@ std::array<double, 4> Host::SceneSound(SceneEntry *entry, double time, bool samp
         return s.Levels();
     }();
     const auto beat = [&](double rate, double late) { return 0.12 + 0.88 * std::exp(-3.0 * (time * rate + late - std::floor(time * rate + late))); };
-    return {loud[0] * beat(2, 0), loud[1] * beat(2, 0), loud[2] * beat(2, 0.5), loud[3] * beat(4, 0.25)};
+    const spectrum::Sound::Measures beats{loud[0] * beat(2, 0), loud[1] * beat(2, 0), loud[2] * beat(2, 0.5), loud[3] * beat(4, 0.25)};
+    entry->sound.Follow(live_.Heard(), sample ? &beats : nullptr);
+    data->audio = entry->sound.Levels();
+    data->audioSmoothed = entry->sound.Smoothed();
 }
 
 bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, double time, bool motion, std::vector<uint8_t> *bytes,
@@ -130,7 +128,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         scenegraph::Document document;
         entry.hears = scenegraph::Parse(stageScene_->scene.document, scenegraph::Mode::Package, &document, nullptr) && scenegraph::ReadsSound(document);
     }
-    if (entry.hears && motion) inputs.data.audio = SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos);
+    if (entry.hears && motion) SceneSound(&entry, time, query.find(L"&sample=1") != std::wstring::npos, &inputs.data);
     stage_.Show(StageScene(), StagePixels());
     bool fresh = false;
     const plugin::Layers *f = stage_.Frame((int)width, (int)height, inputs, motion, library_.settings().render.quality, &fresh);

@@ -2450,7 +2450,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             sceneInputs.data.time = t;
             // How far the screen has gone after a wake, which a scene can follow (`wake`).
             sceneInputs.data.wake = g_overlay.woke ? std::clamp((double)WakeProgress(plan, shownAt), 0.0, 1.0) : 0.0;
-            if (scenesListen) sceneInputs.data.audio = sceneSound.Levels();
+            if (scenesListen) {
+                sceneInputs.data.audio = sceneSound.Levels();
+                sceneInputs.data.audioSmoothed = sceneSound.Smoothed();
+            }
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             // A plugin's engine plays its own sound as loud as AnimeLogon's sound settings and other

@@ -84,15 +84,23 @@ private:
 };
 
 // What a scene hears (audio.level, audio.bass, audio.mid, audio.treble): the whole range, below
-// 250 Hz, 250 Hz to 2 kHz, and above, each 0 to 1, rising and falling as a spectrum's bands do.
+// 250 Hz, 250 Hz to 2 kHz, and above, each 0 to 1, rising and falling as a spectrum's bands do. And
+// the same smoothed further, quick to rise and slower to fall, for what a beat would make twitch.
 class Sound {
 public:
-    void Follow(const Frame &frame);
-    void Reset() { bands_.Reset(); }
-    // Level, bass, middle and treble.
-    std::array<double, 4> Levels() const;
+    using Measures = std::array<double, 4>;  // level, bass, middle and treble
+    // With `quiet`, that is what is heard while the frame has nothing loud enough to be seen.
+    void Follow(const Frame &frame, const Measures *quiet = nullptr);
+    void Reset() { *this = Sound(); }
+    const Measures &Levels() const { return levels_; }
+    // At half the smoothing a scene can ask for, and at all of it. The same at any frame rate. After
+    // a pause they start at what is heard then, whatever was heard before it.
+    const std::array<Measures, 2> &Smoothed() const { return smoothed_; }
 private:
-    Bands bands_;
+    Bands bands_, unpaused_;  // the second begins anew after a pause
+    double at_ = -1.0;
+    Measures levels_{}, heard_{}, reached_{};
+    std::array<Measures, 2> first_{}, smoothed_{};  // the two stages of each smoothing
 };
 
 }  // namespace animelogon::spectrum

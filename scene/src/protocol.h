@@ -4,7 +4,7 @@
 #include "animelogon/scenepieces.h"
 namespace animelogon::scene::ipc {
 // The parent and scene.exe are installed together; a renderer refuses a command of another version.
-constexpr uint32_t kVersion = 9;
+constexpr uint32_t kVersion = 10;
 // The words of the state data, in this order, as the command carries them.
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};
@@ -34,7 +34,7 @@ struct Command {
     float fps = 60;  // the frame rate cap for now, frames a second
     double time = 0;
     float day = 0, wake = 0, battery = -1, progress = -1;
-    float audio[4]{};
+    float audio[4]{}, audioSmoothed[2][4]{};
     uint32_t month = 1, batteryState = 0, powerSource = 0, mediaState = 0;
     uint32_t fit = 0;  // how the stage lies on the display (settings.h Scaling), and the point of it fill keeps in view
     float focusX = .5f, focusY = .5f;

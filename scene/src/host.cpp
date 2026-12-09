@@ -49,7 +49,11 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
     c.day = (float)std::clamp(std::isfinite(d.day) ? d.day : 0, 0.0, 1.0);
     c.wake = (float)std::clamp(std::isfinite(d.wake) ? d.wake : 0, 0.0, 1.0);
     c.battery = Fraction(d.battery); c.progress = Fraction(d.progress);
-    for (size_t i = 0; i < 4; ++i) c.audio[i] = (float)std::clamp(std::isfinite(d.audio[i]) ? d.audio[i] : 0, 0.0, 1.0);
+    const auto levels = [](const std::array<double, 4> &from, float *to) {
+        for (size_t i = 0; i < 4; ++i) to[i] = (float)std::clamp(std::isfinite(from[i]) ? from[i] : 0, 0.0, 1.0);
+    };
+    levels(d.audio, c.audio);
+    for (size_t k = 0; k < d.audioSmoothed.size(); ++k) levels(d.audioSmoothed[k], c.audioSmoothed[k]);
     c.month = (uint32_t)std::clamp(d.month, 1, 12);
     c.batteryState = IndexOf(ipc::kBatteryStates, d.batteryState);
     c.powerSource = IndexOf(ipc::kPowerSources, d.powerSource);

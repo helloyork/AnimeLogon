@@ -70,6 +70,7 @@ struct Motion {
     std::wstring amplitude, period, phase;  // wave, wander: literals or $setting
     std::wstring by, from, to;              // drive: a data name or $setting, and the values it maps onto
     double inLow = 0, inHigh = 1;           // drive: the input range mapped onto from..to
+    double smoothing = 0.5;                 // drive by the sound: 0 as it is heard .. 1
     int line = 0;
 };
 
@@ -167,6 +168,7 @@ struct Inputs {
     double battery = -1, progress = -1;
     int month = 1;       // 1..12
     std::array<double, 4> audio{};  // level, bass, mid, treble, 0..1
+    std::array<std::array<double, 4>, 2> audioSmoothed{};  // the same at smoothing 0.5 and 1 (spectrum::Sound)
     std::wstring batteryState = L"none", powerSource = L"none", mediaState = L"none";
 };
 // clock.period and date.season, worked out from the inputs.

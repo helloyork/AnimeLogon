@@ -1312,6 +1312,7 @@
   "moves.sound.treble": "高音",
   "moves.from": "無音のとき",
   "moves.to": "最大のとき",
+  "moves.smoothing": "スムージング",
   "moves.how": "変化の種類",
   "moves.wave": "なめらかに往復",
   "moves.wander": "不規則",

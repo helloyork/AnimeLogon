@@ -741,8 +741,8 @@ private:
         int sharedToken = 0;
         bool unshared = false;
     };
-    // What a scene hears now: what this computer plays, or with `sample` and nothing playing, a made-up beat.
-    std::array<double, 4> SceneSound(SceneEntry *entry, double time, bool sample);
+    // Puts in what a scene hears now: what this computer plays, or with `sample` and nothing playing, a made-up beat.
+    void SceneSound(SceneEntry *entry, double time, bool sample, animelogon::scenegraph::Inputs *data);
     std::map<std::wstring,SceneEntry> scenePreviews_;
     LiveStage stage_;
     SceneEntry stageFrames_;     // how its frames go to the page, and when one was last asked for

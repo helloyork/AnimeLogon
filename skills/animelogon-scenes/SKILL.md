@@ -155,5 +155,6 @@ scene_preview my-scene frames --frames 8 --fps 4 --width 2560 --height 1080 peta
 ```
 
 `scene_preview` imports the scene as AnimeLogon does, in the sandboxed renderer, and draws it at
-full quality. `--day`, `--wake`, `--month`, `--battery`, `--progress` and `--state` set the inputs.
+full quality. `--day`, `--wake`, `--month`, `--battery`, `--progress` and `--state` set the inputs,
+and `--audio sound.wav` is what it hears.
 Look at the pictures before you deliver.

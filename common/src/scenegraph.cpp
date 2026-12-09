@@ -681,6 +681,7 @@ public:
                     const auto w = Words(v);
                     if (w.size() != 2 || !Number(w[0], &m.inLow) || !Number(w[1], &m.inHigh) || m.inLow == m.inHigh) return Fail(e, L"invalid range");
                 }
+                else if (k == L"smoothing") { known = true; if (!number(L"smoothing", 0, 1, &m.smoothing)) return false; }
                 break;
             }
             if (!known) return Fail(e, L"unknown attribute " + k);
@@ -716,6 +717,7 @@ public:
             return Fail(e, L"wave and wander move a number by an amplitude over a period");
         if (m.kind == MotionKind::Drive) {
             if (m.by.empty() || m.from.empty() || m.to.empty()) return Fail(e, L"drive needs by, from and to");
+            if (e.Find(L"smoothing") && m.by.rfind(L"audio.", 0) != 0) return Fail(e, L"only a drive by the sound takes smoothing");
             if (m.by[0] == L'$') {
                 const Setting *s = FindSetting(m.by.substr(1));
                 if (!s || s->image || s->base.kind != skin::SettingKind::Number) return Fail(e, L"drive by a number setting or a number data");
@@ -1023,7 +1025,13 @@ std::array<float, 4> Vec(const std::wstring &literal) {
     std::copy(c.begin(), c.begin() + std::min<size_t>(4, c.size()), out.begin());
     return out;
 }
-double DataNumber(const Inputs &in, const std::wstring &name, bool *known) {
+// One of the sound's measures: as it is heard at smoothing 0, else between the two nearest of what came in.
+double Heard(const Inputs &in, size_t measure, double smoothing) {
+    const double as = in.audio[measure], half = in.audioSmoothed[0][measure], all = in.audioSmoothed[1][measure];
+    if (smoothing <= 0) return as;
+    return smoothing <= 0.5 ? as + (half - as) * smoothing * 2 : half + (all - half) * (smoothing * 2 - 1);
+}
+double DataNumber(const Inputs &in, const std::wstring &name, bool *known, double smoothing = 0) {
     *known = true;
     if (name == L"time") return in.time;
     if (name == L"clock.day") return in.day;
@@ -1031,10 +1039,10 @@ double DataNumber(const Inputs &in, const std::wstring &name, bool *known) {
     if (name == L"date.month") return in.month;
     if (name == L"battery.level") { *known = in.battery >= 0; return std::max(0.0, in.battery); }
     if (name == L"media.progress") { *known = in.progress >= 0; return std::max(0.0, in.progress); }
-    if (name == L"audio.level") return in.audio[0];
-    if (name == L"audio.bass") return in.audio[1];
-    if (name == L"audio.mid") return in.audio[2];
-    if (name == L"audio.treble") return in.audio[3];
+    if (name == L"audio.level") return Heard(in, 0, smoothing);
+    if (name == L"audio.bass") return Heard(in, 1, smoothing);
+    if (name == L"audio.mid") return Heard(in, 2, smoothing);
+    if (name == L"audio.treble") return Heard(in, 3, smoothing);
     *known = false;
     return 0;
 }
@@ -1152,7 +1160,7 @@ struct Evaluator {
                 double input = 0;
                 bool known = true;
                 if (m.by[0] == L'$') input = Num(m.by);
-                else input = DataNumber(in, m.by, &known);
+                else input = DataNumber(in, m.by, &known, m.smoothing);
                 const double u = known ? std::clamp((input - m.inLow) / (m.inHigh - m.inLow), 0.0, 1.0) : 0;
                 const auto va = Vec(Resolve(d, values, m.from)), vb = Vec(Resolve(d, values, m.to));
                 for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);

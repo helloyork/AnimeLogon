@@ -152,7 +152,7 @@ move that bone (see Rigs).
 | `<keys property duration repeat delay gap>` with `<key at value ease>` | Sets the value from key frames. |
 | `<wave property amplitude period phase>` | Adds a sine. |
 | `<wander property amplitude period>` | Adds a smooth random drift. |
-| `<drive property by from to range>` | Sets the value from data or a setting. |
+| `<drive property by from to range smoothing>` | Sets the value from data or a setting. |
 
 A property takes at most one `<keys>` or `<drive>`; any number of `<wave>` and `<wander>` add on
 top. Values and amplitudes may be `$id`.
@@ -168,7 +168,10 @@ top. Values and amplitudes may be `$id`.
   seconds or so.
 - **`<drive>`**: maps `by`, a number data name (`audio.bass`, `wake`, `clock.day`) or a number
   setting (`$amount`), onto `from`..`to`. `range="a b"` is the input range, by default the setting's
-  `min` and `max`, 1 to 12 for `date.month`, and 0 to 1 otherwise. Sound comes in already smoothed.
+  `min` and `max`, 1 to 12 for `date.month`, and 0 to 1 otherwise. With `audio.*`, `smoothing` (0 to 1,
+  default 0.5) says how gently the value follows: it rises quickly and falls more slowly, both slower
+  with more. At 0 a beat moves the value most of the way within a few frames, which suits a light; at
+  0.5 the value is about a tenth of a second late, at 1 about a third, which suits slow things.
 
 ## Effects
 
@@ -259,8 +262,8 @@ shape the rig was made for; not an `<image>` setting, whose picture has another 
   root, most at the tip, and the tip late. It is the same however many bones there are, and repeats
   exactly after `period`. Motions of the bone move its numbers as `sway.<attribute>`, but for `period`,
   `swings` and `seed`.
-- **With sound**, drive `sway.strength` or `sway.lean`, and over a small range: a beat moves them within
-  a tenth of a second, and a tip that is thrown about looks wrong. `sway.phase` and `sway.lag` say where
+- **With sound**, drive `sway.strength` or `sway.lean`, over a small range and with the default
+  `smoothing` or more: a tip that is thrown about looks wrong. `sway.phase` and `sway.lag` say where
   in its swing the strand is, so sound makes them shake.
 - **Only what is drawn bends.** The layer's box, its anchor and its pivot stay as they are. What swings
   out of the box is drawn.
@@ -436,8 +439,9 @@ each problem, compiles its shaders, and prints what it holds, which pictures the
 smaller and the video memory its pictures take, with warnings for what makes a scene slow or blurry.
 
 `scene_preview <folder|.alscene> <out.png> [--time seconds] [--width N --height N]
-[--frames N --fps N] [--day 0-1] [--wake 0-1] [--month 1-12] [id=value ...]` imports the scene
-and draws it with AnimeLogon's own sandboxed renderer: one picture, or a folder of frames.
+[--frames N --fps N] [--day 0-1] [--wake 0-1] [--month 1-12] [--audio sound.wav] [id=value ...]`
+imports the scene and draws it with AnimeLogon's own sandboxed renderer: one picture, or a folder of
+frames. `--audio` is what the scene hears, from its beginning at 0 seconds.
 
 `rig_preview <picture> <bones.txt> <folder>` makes `layer.rig` in the folder from a picture with
 transparency and a text of bones, with pictures of the mesh, the weights and the movement to judge it by.

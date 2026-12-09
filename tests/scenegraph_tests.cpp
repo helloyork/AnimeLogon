@@ -111,10 +111,28 @@ TEST(SceneGraphReadsTheProposalSample) {
     // The chosen picture comes to the renderer as a file of its own; the node keeps the default's box.
     CHECK(Find(f.nodes, L"body")->source == L"hero" && sg::ChosenName(L"hero") == L"chosen/hero.bmp");
     CHECK(Near(Find(f.nodes, L"lantern-glow")->effects[0].values.at(L"strength")[0], 0.6));
-    in.day = 0.9; in.audio[1] = 1;
+    in.day = 0.9; in.audio[1] = in.audioSmoothed[0][1] = 1;
     const sg::Frame g = sg::Evaluate(d, {}, in);
     CHECK(Find(g.nodes, L"night") != nullptr && Find(g.nodes, L"body")->source == L"hero");
     CHECK(Near(Find(g.nodes, L"lantern-glow")->effects[0].values.at(L"strength")[0], 1.2));
+}
+
+TEST(SceneDrivesFollowTheSoundAsSmoothlyAsTheySay) {
+    const auto opacity = [](const std::string &smoothing, const std::string &by = "audio.bass") {
+        sg::Document d;
+        std::wstring why;
+        if (!sg::Parse(Scene(kAssets + "<layer id=\"l\" source=\"sky\"><drive property=\"opacity\" by=\"" + by + "\" from=\"0\" to=\"1\"" + smoothing + "/></layer>"), sg::Mode::Package, &d, &why)) return -1.0f;
+        sg::Inputs in;
+        in.audio = {0, 0.7, 0, 0};
+        in.audioSmoothed = {{{0, 0.5, 0, 0}, {0, 0.1, 0, 0}}};
+        in.wake = 0.25;
+        return Find(sg::Evaluate(d, {}, in).nodes, L"l")->opacity;
+    };
+    CHECK(opacity(" smoothing=\"0\"") == 0.7f);  // as it is heard
+    CHECK(Near(opacity(" smoothing=\"0.25\""), 0.6) && Near(opacity(" smoothing=\"0.5\""), 0.5) && Near(opacity(" smoothing=\"0.75\""), 0.3) && Near(opacity(" smoothing=\"1\""), 0.1));
+    CHECK(opacity("") == opacity(" smoothing=\"0.5\""));
+    CHECK(opacity(" smoothing=\"1.1\"") == -1 && opacity(" smoothing=\"-0.1\"") == -1 && opacity(" smoothing=\"soft\"") == -1);
+    CHECK(Near(opacity("", "wake"), 0.25) && opacity(" smoothing=\"0.5\"", "wake") == -1);  // the sound alone is smoothed
 }
 
 TEST(SceneGraphRejectsWhatItDoesNotKnow) {

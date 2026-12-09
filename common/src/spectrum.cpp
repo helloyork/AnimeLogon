@@ -25,6 +25,8 @@ constexpr double kPeakHold = 0.35;
 constexpr float kPeakFall = 0.9f;
 // Changes smaller than this would not move a pixel on any display.
 constexpr float kStill = 0.002f;
+// Frames farther apart than this have a pause between them: the display was off.
+constexpr double kPause = 0.25;
 
 // The bands' edges in Hz, given the frame: from low to high, both kept below half the sample
 // rate, and high above low.
@@ -182,9 +184,9 @@ void Bands::Follow(const Frame &frame, const Shape &shape) {
         peaks_.assign(targets_.size(), 0.0f);
         peakAt_.assign(targets_.size(), frame.seconds);
     }
-    // A frame long after the last -- the display was off -- moves as far as a quarter second would.
+    // A frame after a pause moves as far as one at the end of the longest time that is none.
     const double now = frame.seconds;
-    const float dt = at_ < 0.0 ? 0.0f : (float)std::clamp(now - at_, 0.0, 0.25);
+    const float dt = at_ < 0.0 ? 0.0f : (float)std::clamp(now - at_, 0.0, kPause);
     at_ = now;
     const float s = std::clamp(shape.smoothing, 0.0f, 0.99f);
     const float rise = 1.0f - std::exp(-dt / (0.01f + 0.12f * s * s));
@@ -217,14 +219,16 @@ void Bands::Follow(const Frame &frame, const Shape &shape) {
 namespace {
 // Narrow enough bands to split at 250 Hz and 2 kHz, smoothed as a spectrum is by default.
 const Shape kSoundShape{24, 40.0f, 16000.0f, 1.0f, 0.5f};
-}  // namespace
-
-void Sound::Follow(const Frame &frame) { bands_.Follow(frame, kSoundShape); }
+// The time constants of half the smoothing and of all of it, in seconds.
+constexpr struct { double rise, fall; } kSmoothing[] = {{0.048, 0.12}, {0.17, 0.44}};
+// The smoothing goes in steps of at most this many seconds, so that it is the same at any frame rate.
+constexpr double kSmoothingStep = 1.0 / 240;
+// A quieter sound than this moves nothing anybody would see.
+constexpr double kUnseen = 0.1;
 
 // Each measure is halfway between its bands' mean and its loudest band: broad sound reads about as
 // loud as it is, and a single note (a kick, a high voice) still shows instead of being averaged away.
-std::array<double, 4> Sound::Levels() const {
-    const std::vector<float> &levels = bands_.levels();
+Sound::Measures MeasuresOf(const std::vector<float> &levels) {
     double sum[4]{}, count[4]{}, most[4]{};
     for (size_t i = 0; i < levels.size(); ++i) {
         // The band's middle, its bands spaced evenly in octaves from `low` to `high`.
@@ -238,6 +242,49 @@ std::array<double, 4> Sound::Levels() const {
     std::array<double, 4> out{};
     for (int i = 0; i < 4; ++i) out[i] = count[i] ? std::clamp((sum[i] / count[i] + most[i]) / 2, 0.0, 1.0) : 0.0;
     return out;
+}
+}  // namespace
+
+void Sound::Follow(const Frame &frame, const Measures *quiet) {
+    const auto heard = [&](const Bands &bands) {
+        const Measures m = MeasuresOf(bands.levels());
+        return quiet && *std::max_element(m.begin(), m.end()) <= kUnseen ? *quiet : m;
+    };
+    bands_.Follow(frame, kSoundShape);
+    levels_ = heard(bands_);
+    const double passed = frame.seconds - at_;
+    const bool paused = at_ < 0.0 || passed < 0.0 || passed > kPause;
+    at_ = frame.seconds;
+    if (paused) {
+        unpaused_.Settle(frame, kSoundShape);
+        heard_ = heard(unpaused_);
+        reached_ = heard_;
+        first_ = smoothed_ = {heard_, heard_};
+        return;
+    }
+    unpaused_.Follow(frame, kSoundShape);
+    // The bands take a frame's sound as if it had been there since the frame before, so they are half a
+    // frame early, and the earlier the fewer frames there are. Halfway between two of them is where they
+    // would be by now with many.
+    const Measures was = reached_, before = heard_;
+    heard_ = heard(unpaused_);
+    if (passed > 0.0)
+        for (size_t i = 0; i < heard_.size(); ++i) reached_[i] = (before[i] + heard_[i]) / 2;
+    // The first stage rises faster than it falls; the second takes the corner off where it turns, so
+    // that a beat sets a value moving instead of throwing it.
+    const int steps = (int)std::ceil(passed / kSmoothingStep);
+    for (size_t k = 0; k < smoothed_.size() && steps > 0; ++k) {
+        const double rise = 1.0 - std::exp(-passed / steps / kSmoothing[k].rise), fall = 1.0 - std::exp(-passed / steps / kSmoothing[k].fall);
+        for (size_t i = 0; i < heard_.size(); ++i) {
+            double &first = first_[k][i], &second = smoothed_[k][i];
+            for (int step = 1; step <= steps; ++step) {
+                const double target = was[i] + (reached_[i] - was[i]) * step / steps;
+                first += (target - first) * (target > first ? rise : fall);
+                second += (first - second) * rise;
+            }
+            if (reached_[i] == heard_[i] && std::fabs(heard_[i] - first) < kStill / 2 && std::fabs(heard_[i] - second) < kStill / 2) first = second = heard_[i];
+        }
+    }
 }
 
 }  // namespace animelogon::spectrum

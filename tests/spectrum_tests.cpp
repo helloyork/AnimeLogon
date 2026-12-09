@@ -626,6 +626,107 @@ TEST(SpectrumDrawsARing) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+namespace {
+// Three beats in two seconds and silence between them, read a window at a time up to `t`.
+spectrum::Frame Beats(spectrum::Analyzer *analyzer, double t) {
+    std::vector<float> samples(spectrum::Analyzer::SizeFor(kRate));
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const double at = t - (double)(samples.size() - i) / kRate, since = at * 1.5 - std::floor(at * 1.5);
+        if (at >= 0) samples[i] = (float)(0.6 * std::exp(-14 * since) * std::sin(2 * 3.14159265358979 * 80 * at));
+    }
+    spectrum::Frame f;
+    analyzer->Run(samples.data(), samples.size(), kRate, t, &f);
+    return f;
+}
+}  // namespace
+
+TEST(SoundSmoothedIsTheSameAtAnyFrameRate) {
+    using Smoothed = std::array<spectrum::Sound::Measures, 2>;
+    const auto run = [](int fps) {
+        spectrum::Analyzer analyzer;
+        spectrum::Sound sound;
+        std::vector<Smoothed> out;
+        for (int i = 0; i <= 4 * fps; ++i) {
+            sound.Follow(Beats(&analyzer, (double)i / fps));
+            out.push_back(sound.Smoothed());
+        }
+        return out;
+    };
+    const auto at30 = run(30), at60 = run(60), at144 = run(144);
+    double apart = 0, low = 1, high = 0, step = 0;
+    for (size_t i = 0; i < at30.size(); ++i) {
+        // Where 144 a second has no frame at this moment, between its two nearest.
+        const double place = i * 144 / 30.0;
+        const size_t a = (size_t)place, b = std::min(a + 1, at144.size() - 1);
+        for (size_t k = 0; k < 2; ++k) {
+            const double is = at144[a][k][1] + (at144[b][k][1] - at144[a][k][1]) * (place - a);
+            apart = std::max({apart, std::abs(at30[i][k][1] - is), std::abs(at60[i * 2][k][1] - is)});
+        }
+        if (i > 30) low = std::min(low, at30[i][0][1]), high = std::max(high, at30[i][0][1]);
+    }
+    for (size_t i = 61; i < at60.size(); ++i) step = std::max(step, std::abs(at60[i][0][1] - at60[i - 1][0][1]));
+    std::printf("    bass %.3f to %.3f smoothed, at most %.3f a frame at 60; 30, 60 and 144 a second at most %.4f apart\n", low, high, step, apart);
+    CHECK(apart < 0.03);
+    CHECK(high - low > 0.3 && step < 0.1);  // a beat is seen, and throws nothing
+}
+
+TEST(SoundSmoothedStartsAnewAfterAPause) {
+    const auto close = [](double a, double b, double by) { return std::abs(a - b) < by; };
+    const spectrum::Frame loud = FrameOf(Sine(80.0f, 0.5f), 0.0), silent{{}, 0.0f, false, 0.0};
+    const auto follow = [](spectrum::Sound *s, spectrum::Frame f, double from, double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) f.seconds = from + t, s->Follow(f);
+    };
+    // Loud, the display off, then silence: nothing is left of it. Silent, then loud: as loud at once, and it stays there.
+    for (const bool first : {true, false}) {
+        spectrum::Sound s, steady;
+        follow(&s, first ? loud : silent, 1, 3);
+        follow(&steady, first ? silent : loud, 1, 20);
+        spectrum::Frame f = first ? silent : loud;
+        for (int i = 0; i < 60; ++i) {
+            f.seconds = 60 + i / 60.0;
+            s.Follow(f);
+            for (size_t k = 0; k < 2; ++k) CHECK(close(s.Smoothed()[k][1], steady.Smoothed()[k][1], 0.005));
+        }
+    }
+    // A frame a little late is no pause.
+    spectrum::Sound s;
+    follow(&s, silent, 1, 1);
+    spectrum::Frame f = loud;
+    f.seconds = 2.1;
+    s.Follow(f);
+    CHECK(s.Smoothed()[0][1] > 0 && s.Smoothed()[0][1] < s.Levels()[1] && s.Smoothed()[1][1] < s.Smoothed()[0][1]);
+}
+
+TEST(SoundUnsmoothedIsWhatTheBandsSay) {
+    // The measures, worked out here from bands that follow the same sound, pauses and all.
+    const spectrum::Shape shape{24, 40.0f, 16000.0f, 1.0f, 0.5f};
+    spectrum::Analyzer analyzer;
+    spectrum::Sound sound;
+    spectrum::Bands bands;
+    for (int i = 0; i < 300; ++i) {
+        const spectrum::Frame f = Beats(&analyzer, i / 60.0 + (i > 150 ? 7.0 : 0.0));
+        sound.Follow(f);
+        bands.Follow(f, shape);
+        double sum = 0, most = 0;
+        int count = 0;
+        for (size_t b = 0; b < bands.levels().size(); ++b) {
+            if (shape.low * std::pow((double)shape.high / shape.low, (b + 0.5) / bands.levels().size()) >= 250) continue;
+            sum += bands.levels()[b], ++count, most = std::max(most, (double)bands.levels()[b]);
+        }
+        CHECK(sound.Levels()[1] == std::clamp((sum / count + most) / 2, 0.0, 1.0));
+    }
+}
+
+TEST(SoundMadeUpIsHeardWhileNothingPlays) {
+    const spectrum::Sound::Measures beat{0.4, 0.8, 0.3, 0.2};
+    spectrum::Frame silent{{}, 0.0f, false, 0.0}, loud = FrameOf(Sine(80.0f, 0.5f), 0.0);
+    spectrum::Sound s;
+    for (int i = 0; i < 60; ++i) silent.seconds = i / 60.0, s.Follow(silent, &beat);
+    CHECK(s.Levels() == beat && s.Smoothed()[0] == beat && s.Smoothed()[1] == beat);
+    for (int i = 60; i < 180; ++i) loud.seconds = i / 60.0, s.Follow(loud, &beat);
+    CHECK(s.Levels() != beat && s.Levels()[2] < 0.1);
+}
+
 TEST(SpectrumGivesScenesTheBassMiddleAndTreble) {
     // A low tone is bass; a high one is treble; silence falls back to nothing.
     spectrum::Sound low, high;

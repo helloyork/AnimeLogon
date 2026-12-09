@@ -224,6 +224,7 @@ TEST(SceneRigsAreRead) {
     sg::Inputs in;
     in.time = 1;
     in.audio = {0.5, 0.2, 0, 0};
+    in.audioSmoothed = {in.audio, in.audio};
     const sg::Frame f = sg::Evaluate(d, {{L"wind", L"30"}}, in);
     CHECK(f.nodes[0].rig == L"bones" && f.nodes[0].bones.size() == 2);
     const sg::PlacedBone &red = f.nodes[0].bones[0], &blue = f.nodes[0].bones[1];

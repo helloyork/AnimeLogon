@@ -316,7 +316,7 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | `battery.level` | number | The battery's charge, 0 to 1. On a PC without a battery it has no value. |
 | `media.progress` | number | How far through the playing track, 0 to 1. |
 | `date.month` | number | The month, 1 to 12. |
-| `audio.level` | number | How loud what the PC plays is, 0 to 1, smoothed. |
+| `audio.level` | number | How loud what the PC plays is, 0 to 1. A `<drive>` smooths it by its `smoothing`; a `when` and a shader read it as it is heard. |
 | `audio.bass` | number | The same for the low notes. |
 | `audio.mid` | number | The same for the middle. |
 | `audio.treble` | number | The same for the high notes. |

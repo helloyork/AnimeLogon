@@ -72,7 +72,7 @@ struct Preview::State {
         const bool marks = !sent || d.time != sentTime || videoUpdated || running != sentRunning || input.framing != sentInputs.framing || input.pieces != sentInputs.pieces;
         const bool request = marks || d.day != was.day ||
             d.battery != was.battery || d.progress != was.progress || d.mediaState != was.mediaState || d.wake != was.wake ||
-            d.audio != was.audio || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;
+            d.audio != was.audio || d.audioSmoothed != was.audioSmoothed || d.batteryState != was.batteryState || d.powerSource != was.powerSource || d.month != was.month;
         if (!request) return;
         Inputs in=input; in.values=values; requested=host.SetRunning(running,in,60,true);
         if (marks) wanted=requested;

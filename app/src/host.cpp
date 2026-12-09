@@ -2234,7 +2234,7 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
         *headers = kSameFrame;
         return true;
     }
-    if (entry->hears && motion) input.data.audio = SceneSound(entry, time, false);
+    if (entry->hears && motion) SceneSound(entry, time, false, &input.data);
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
