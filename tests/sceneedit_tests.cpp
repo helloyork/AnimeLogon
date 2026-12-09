@@ -539,6 +539,26 @@ double Apart(const std::map<std::wstring, std::array<sg::Point, 4>> &a, const st
 
 }  // namespace
 
+// Placed by the screen instead of the stage, and back, a layer stays where it is on the canvas: its x and y are
+// written again, in percent of the screen's height from its anchor's corner, and in stage points.
+TEST(SceneLayerStaysWherePlacedByTheScreen) {
+    const sg::OwnSize own = [](const sg::Placed &) { return sg::Size{640, 360}; };
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FFFFFF"})");
+    m = Done(m, LR"({"do":"set","id":"fill-1","values":{"x":1500,"y":200,"width":200,"height":100,"anchor":"top-right","rotation":10}})");
+    const auto space = [&](const MomentRef &on, const wchar_t *to) {
+        json::Value v;
+        CHECK(json::Parse(Format(LR"({"do":"set","id":"fill-1","values":{"space":"%ls"}})", to), &v));
+        const edit::Result r = edit::Apply(*on, v, {[](const scenedraft::Pixels &) { return Pixels(7); }, nullptr, {1920, 1080, {}, own}});
+        CHECK(r);
+        return r ? r.moment : on;
+    };
+    const MomentRef screen = space(m, L"screen"), back = space(screen, L"stage");
+    const auto x = [](const MomentRef &at) { return std::stod(*Read(at).nodes[1].Find(L"x")); };
+    CHECK(*Read(screen).nodes[1].Find(L"space") == L"screen" && std::abs(x(screen) - x(m)) > 100);
+    CHECK(Apart(Drawn(m->scene.document, own, -1), Drawn(screen->scene.document, own, -1)) < 0.05);
+    CHECK(Apart(Drawn(m->scene.document, own, -1), Drawn(back->scene.document, own, -1)) < 0.05 && std::abs(x(back) - 1500) < 0.01);
+}
+
 // A hidden layer is not drawn and everything else stays where it is, in the project and in what is built,
 // which has nothing of the hidden left in it.
 TEST(SceneHiddenLayersAndEffects) {

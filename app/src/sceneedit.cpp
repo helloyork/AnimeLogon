@@ -653,13 +653,17 @@ Result Set(const Moment &m, const std::wstring &id, const Values &values, const 
         return v.first == L"x" || v.first == L"y" || v.first == L"width" || v.first == L"height" || v.first == L"anchor" || v.first == L"full" || v.first == L"fit";
     });
     const bool inGroup = at.parent != &s.root;
+    // Placed by the screen instead of the stage or the other way round, it stays where it is on the canvas, with
+    // the x and y that say so the other way: in percent of the screen's height or in stage points.
+    const auto has = [&](const wchar_t *name) { return std::any_of(values.begin(), values.end(), [&](const auto &v) { return v.first == name; }); };
+    const bool respaced = has(L"space") && !has(L"x") && !has(L"y") && !inGroup;
     Change(&*at, values);
     Result done = s.Done();
-    if (!done || !room || !inGroup || !(canvas.width > 0)) return done;
+    if (!done || !(canvas.width > 0) || !(respaced || (room && inGroup))) return done;
     sg::Document before, now;
     if (!sg::Parse(m.scene.document, sg::Mode::Package, &before, nullptr) || !sg::Parse(done.moment->scene.document, sg::Mode::Package, &now, nullptr)) return s.Broken();
     sg::Document kept = now;
-    switch (scenedrag::Keep(&kept, before, canvas, id)) {
+    switch (respaced ? scenedrag::Respace(&kept, before, canvas, id) : scenedrag::Keep(&kept, before, canvas, id)) {
     case scenedrag::Refusal::None: break;
     case scenedrag::Refusal::Around: return Refuse("project.refused.group_fills");
     default: return Refuse("project.refused.value");

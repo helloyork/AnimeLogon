@@ -99,6 +99,17 @@ public:
         return r == Refusal::None && wrong_ ? Refusal::Not : r;
     }
 
+    Refusal Respace(const sg::Document &before, const std::wstring &id) {
+        const Rest was(before, c_), now(d_, c_);
+        const int from = was.IndexOf(id), at = now.IndexOf(id);
+        if (from < 0 || at < 0) return Refusal::Gone;
+        const Place &p = now.places[at], &q = was.places[from];
+        // What fills the box it is in, or has no size, has no place of its own to keep.
+        if (Takes(p) || p.map.Flat() || q.map.Flat() || p.ground.map.Flat()) return Refusal::None;
+        PutAt(Find(&d_.nodes, id), p, p.box, p.ground.map.Inverse()(q.map({0, 0})));
+        return wrong_ ? Refusal::Not : Refusal::None;
+    }
+
     Refusal Carry(const sg::Document &before, const std::vector<std::wstring> &ids) {
         const Rest was(before, c_);
         // What a layer of `now` is in, as that is to be: as it was before anything moved.
@@ -413,6 +424,14 @@ Refusal Make(sg::Document *document, const Canvas &canvas, const Drag &drag) {
 Refusal Keep(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
     sg::Document next = *document;
     if (const Refusal r = Making(&next, canvas).Keep(before, id); r != Refusal::None) return r;
+    *document = std::move(next);
+    return Refusal::None;
+}
+
+Refusal Respace(sg::Document *document, const sg::Document &before, const Canvas &canvas, const std::wstring &id) {
+    if (!(canvas.width > 0 && canvas.height > 0)) return Refusal::Not;
+    sg::Document next = *document;
+    if (const Refusal r = Making(&next, canvas).Respace(before, id); r != Refusal::None) return r;
     *document = std::move(next);
     return Refusal::None;
 }
