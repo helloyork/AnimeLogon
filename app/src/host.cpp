@@ -21,6 +21,8 @@
 #include <optional>
 #include <set>
 #include <cmath>
+#include <system_error>
+#include <thread>
 #include <utility>
 
 #include "animelogon/autocolor.h"
@@ -1617,6 +1619,23 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     return before + std::to_wstring(*width) + L"x" + std::to_wstring(*height) + after;
 }
 
+void Host::LetGoAside::operator()(scene::Preview *preview) const {
+    if (!preview) return;
+    // The preview has a graphics device of its own, which nothing else uses once it is let go; its video's
+    // Media Foundation objects are free-threaded, let go in the multithreaded apartment.
+    try {
+        std::thread([preview] {
+            const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            delete preview;
+            if (SUCCEEDED(com)) CoUninitialize();
+        }).detach();
+        return;
+    } catch (const std::system_error &) {
+        // No thread to be had: it is waited for here.
+    }
+    delete preview;
+}
+
 bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
                      std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
     if (width < 16 || height < 16 || height > 2400) return false;
@@ -1675,10 +1694,17 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
         entry.plugin.reset();
-        entry.preview=std::make_unique<scene::Preview>(); entry.signature=signature; entry.sent=false;
+        entry.preview.reset(new scene::Preview()); entry.signature=signature; entry.sent=false;
+        // Its renderer's process is made aside: what the page asks meanwhile is answered, and the page's
+        // still stays until the renderer has drawn.
+        const ULONGLONG opening = GetTickCount64();
         entry.failed=!entry.preview->Open(entry.wallpaper,width,height,library_.settings().OverridesFor(id).wallpaperValues,&why,false,
-                                          library_.settings().render.quality, scene::PiecesFor((int)width, (int)height, scene::kMaxPieces));
+                                          library_.settings().render.quality, scene::PiecesFor((int)width, (int)height, scene::kMaxPieces), true);
         if (entry.failed) ALOG(L"preview: scene %s could not start (%s)",signature.c_str(),why.c_str());
+        else if (entry.preview->Arriving()) {
+            entry.opened = opening;
+            ALOG(L"preview: scene %s starts at %ux%u (%llu ms on this thread)", signature.c_str(), width, height, GetTickCount64() - opening);
+        }
         scenegraph::Document document;
         entry.hears = library_.LoadScene(id, &document) && scenegraph::ReadsSound(document);
     }
@@ -2270,6 +2296,10 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
+    if (entry->opened && !entry->preview->Arriving()) {
+        ALOG(L"preview: scene %s's renderer runs, %llu ms after it was asked for", entry->wallpaper.id.c_str(), GetTickCount64() - entry->opened);
+        entry->opened = 0;
+    }
     if (!f) {
         if (entry->preview->Failed(&why)) {
             entry->failed = true;

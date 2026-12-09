@@ -10,8 +10,13 @@ public:
     ~Preview();
     // `quality` is the user's (settings.h RenderQuality); the author's tool always draws at the highest.
     // `room` is for the pieces the scene may be asked for in (scenepieces.h).
+    // `aside`: the renderer's process is made on a thread of its own (making.h) and this returns without
+    // waiting for it. Until it is there Frame and Newest give nothing and it has not failed; the time it
+    // has to draw its first frame (kFirstFrameMs) counts from when it runs.
     bool Open(const WallpaperInfo &wallpaper, int width, int height, const skin::Values &values, std::wstring *why, bool author = false,
-              RenderQuality quality = RenderQuality::Auto, size_t room = 0);
+              RenderQuality quality = RenderQuality::Auto, size_t room = 0, bool aside = false);
+    // Its renderer's process is still being made (Open with `aside`).
+    bool Arriving() const;
     void SetValues(const skin::Values &values);
     // The frame of exactly these inputs when not `running`, as the author's tool saves it, else a
     // finished one, as a bitmap; false until it is there.

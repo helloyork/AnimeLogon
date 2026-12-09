@@ -712,8 +712,14 @@ private:
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
     // A scene, a plugin or a web wallpaper drawn for a preview of one theme at one size.
+    // Lets go of a scene's preview on a thread of its own: its renderer's process is given up to 200 ms to
+    // end (scene::Host), which the window does not wait for.
+    struct LetGoAside {
+        void operator()(animelogon::scene::Preview *preview) const;
+    };
     struct SceneEntry {
-        std::unique_ptr<animelogon::scene::Preview> preview;
+        std::unique_ptr<animelogon::scene::Preview, LetGoAside> preview;
+        ULONGLONG opened = 0;  // a scene's: when its renderer still being made was asked for
         std::unique_ptr<animelogon::plugin::Preview> plugin;
         std::unique_ptr<WebPreview> web;
         animelogon::websettings::Document webDocument;  // a web wallpaper's settings

@@ -41,10 +41,14 @@ TEST(ScenePreviewGoesOnWhileASettingIsDragged) {
     const auto now = [&] { LARGE_INTEGER t{}; QueryPerformanceCounter(&t); return t.QuadPart * 1000.0 / f.QuadPart; };
     for (const bool moving : {true, false}) {
         scene::Preview p;
-        if (!p.Open(info, 1920, 1080, {}, &why)) { std::wprintf(L"    %s\n", why.c_str()); CHECK(false); break; }
+        // The moving one's renderer is made aside, as the settings app's are: Open returns before it runs.
+        const bool aside = moving;
+        if (!p.Open(info, 1920, 1080, {}, &why, false, RenderQuality::Auto, 0, aside)) { std::wprintf(L"    %s\n", why.c_str()); CHECK(false); break; }
+        CHECK(p.Arriving() == aside);
         // However long the renderer takes to start on a busy machine: what follows is about afterwards.
         const double opened = now();
         for (bool fresh = false; !p.Newest({}, moving, &fresh, &why) && now() - opened < 30000;) Sleep(5);
+        CHECK(!p.Arriving());
         // The page asks every 33 ms while it moves, 8 ms after an answer with nothing new in it, and,
         // still, once a change and until the frame shows it. From 1 s to 3 s the setting changes every
         // 16 ms; the time of day moves all the while.

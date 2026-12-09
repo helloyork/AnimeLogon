@@ -44,7 +44,18 @@ struct Preview::State {
     bool any = false, waiting = false;
     Readback readback;
     LONG reading = 0, held = 0, wanted = 0, reached = 0;
-    ULONGLONG asked = 0;  // when Newest was first asked
+    ULONGLONG asked = 0;  // when Newest was first asked, once the renderer ran
+    bool arriving = false;     // the renderer's process is being made aside, and has not run yet
+    std::wstring startFailed;  // why that process could not be made
+    // Whether the process made aside is there yet; once it is, it runs.
+    void Arrive() {
+        if (!arriving) return;
+        std::wstring why;
+        const Host::Arrival arrival = host.Arrive(&why);
+        if (arrival == Host::Arrival::Waiting) return;
+        arriving = false;
+        if (arrival == Host::Arrival::Failed) startFailed = why.empty() ? L"renderer could not start" : why;
+    }
     void Take() {
         if (host.Poll()) { waiting = true; held = host.FrameSequence(); }
         if (waiting && host.Ready() && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host)) {
@@ -106,7 +117,7 @@ struct Preview::State {
 Preview::Preview() = default;
 Preview::~Preview() = default;
 bool Preview::Open(const WallpaperInfo &w, int width, int height, const skin::Values &values, std::wstring *why, bool author,
-                   RenderQuality quality, size_t room) {
+                   RenderQuality quality, size_t room, bool aside) {
     s_.reset(); auto s = std::make_unique<State>(); Files files; scenegraph::Document doc;
     const auto dir=w.scenePath.substr(0,w.scenePath.find_last_of(L'\\'));
     // A scene the PC is too slow for, or one in the first scene format, shows its still picture.
@@ -132,7 +143,9 @@ bool Preview::Open(const WallpaperInfo &w, int width, int height, const skin::Va
     options.quality=author ? RenderQuality::Highest : quality;
     options.initial.values=s->values;
     options.room=room;
+    options.aside=aside;
     if (!s->host.Start(s->device.Get(),files,width,height,options,why)) return false;
+    s->arriving=aside;
     if (!w.videoPath.empty()) {
         s->videoPath=w.videoPath;
         s->mf = SUCCEEDED(MFStartup(MF_VERSION)); UINT token=0;
@@ -158,12 +171,14 @@ bool Preview::Failed(std::wstring *why) const {
     if (!s_) { if (why) *why=L"scene preview is unavailable"; return true; }
     if (!s_->still.empty()) return false;
     if (s_->player.failed()) { if (why) *why=s_->player.failure(); return true; }
+    if (!s_->startFailed.empty()) { if (why) *why=s_->startFailed; return true; }
     if (s_->host.Failed(why)) return true;
     if (s_->any || !s_->asked || GetTickCount64()-s_->asked <= kFirstFrameMs) return false;
     if (why) *why=Format(L"it drew nothing in %llu s",kFirstFrameMs/1000);
     return true;
 }
 bool Preview::Frame(const Inputs &input, bool running, std::vector<uint8_t> *bitmap, std::wstring *why) {
+    if (s_) s_->Arrive();
     if (!s_ || Failed(why)) return false;
     if (!s_->still.empty()) { *bitmap=s_->still; return true; }
     auto &s=*s_; s.host.Poll();
@@ -177,11 +192,14 @@ bool Preview::Frame(const Inputs &input, bool running, std::vector<uint8_t> *bit
     *bitmap=std::move(completed); return !bitmap->empty();
 }
 bool Preview::Still() const { return s_ && !s_->still.empty(); }
+bool Preview::Arriving() const { return s_ && s_->arriving; }
 const plugin::Layers *Preview::Newest(const Inputs &input, bool running, bool *fresh, std::wstring *why) {
     *fresh=false;
-    if (Still() || Failed(why)) return nullptr;
+    if (Still()) return nullptr;
+    if (s_) s_->Arrive();
+    if (Failed(why)) return nullptr;
     auto &s=*s_;
-    if (!s.asked) s.asked=GetTickCount64();
+    if (!s.asked && !s.arriving) s.asked=GetTickCount64();
     if (!s.Rewind(input.data.time,why)) return nullptr;
     s.Request(input,running,s.FeedVideo(input.data.time));
     LONG drawn=0;
