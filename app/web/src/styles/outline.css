@@ -109,9 +109,19 @@
 .edge:focus-visible { outline: none; }
 .project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); }
 .toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
-.toolstrip > .tools > .vsep { flex: none; }
-.toolstrip .seg { flex: none; }
-.toolstrip .seg button { flex: 1 0 auto; }
+.toolstrip > .tools > * { flex: none; }
+.toolstrip .tool-options { display: flex; align-items: center; gap: var(--s1); }
+/* What gives way when the strip is narrower than what it holds (editor/BoneView.tsx useFit). */
+.toolstrip > .tools:not([data-fit="0"]) .word { display: none; }
+.toolstrip > .tools:is([data-fit="0"], [data-fit="1"]) > .tool-more,
+.toolstrip > .tools:is([data-fit="2"], [data-fit="3"]) > :is(.tool-options, .vsep),
+.toolstrip > .tools[data-fit="3"] > button[aria-pressed="false"] { display: none; }
+.pop.tools-pop { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s2); padding: var(--s3); }
+.pop.tools-pop .tool-row { display: flex; align-items: center; gap: var(--s1); }
+.pop.tools-pop .tool-row.wraps { flex-wrap: wrap; max-width: 320px; row-gap: var(--s2); }
+.pop.tools-pop .tool-field { margin-left: 0; }
+:is(.toolstrip, .tools-pop) .seg { flex: none; }
+:is(.toolstrip, .tools-pop) .seg button { flex: 1 0 auto; }
 .tool-field { display: flex; align-items: center; gap: 6px; margin-left: var(--s1); color: var(--text-2); font-size: 12px; white-space: nowrap; }
 .tool-field .select { min-width: 68px; }
 .toolstrip > .fold { flex: none; color: var(--text-2); }
@@ -123,13 +133,12 @@
 .layers-foot { flex: none; padding: var(--s2); border-top: 1px solid var(--border); border-radius: 0; }
 .layers-list > .inote { padding: var(--s2); }
 
-/* Narrower, the columns give way before the stage does: the tools lose their words, and then the list
-   goes over what is selected, in one column beside the stage. */
+/* Narrower, the columns give way before the stage does, and then the list goes over what is selected, in one
+   column beside the stage. */
 @media (max-width: 1200px) {
   .project { --usual-left: 196px; --usual-right: 300px; }
   /* Their labels and units run longer (editor.css .props). */
   :root:lang(en) .project, :root:lang(ja) .project, :root:lang(zh-TW) .project { --usual-right: 320px; }
-  .toolstrip .word { display: none; }
 }
 @media (max-width: 960px) {
   .subhead .restore .word { display: none; }
