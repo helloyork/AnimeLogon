@@ -199,10 +199,10 @@ bool IsGenre(std::wstring_view name);
 
 // What a theme is, for the tags it is published with. Only the genre and the rating come from the
 // author; the rest is read from the theme and its package.
-enum class Wallpaper { None, Picture, Video, Web };
+enum class Wallpaper { None, Picture, Video, Web, Scene };
 struct ThemeFacts {
     Wallpaper wallpaper = Wallpaper::None;
-    int width = 0, height = 0;      // a picture's or video's size in pixels
+    int width = 0, height = 0;      // a picture's or video's size in pixels; a scene's still's, which has its stage's shape
     bool sound = false;             // it plays sound on the logon screen: its wallpaper's, or music
     bool greeting = false;          // it brings a greeting
     bool components = false;        // it shows at least one component

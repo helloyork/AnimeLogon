@@ -55,6 +55,9 @@ Refusal Make(animelogon::scenegraph::Document *document, const Canvas &canvas, c
 // After the layer `id` was given another place or size by itself: puts the groups round it, as a drag does, so
 // that nothing else is elsewhere than in `before`, which has the same layers.
 Refusal Keep(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id);
+// After the layer `id` was placed by the screen instead of the stage, or the other way round (space): gives it the
+// x and y with which it is where it was in `before` on this canvas.
+Refusal Respace(animelogon::scenegraph::Document *document, const animelogon::scenegraph::Document &before, const Canvas &canvas, const std::wstring &id);
 // After the layers `ids` were put into other groups, or out of them: gives them the places, sizes and turns, and
 // the groups they came from and went to the ones, with which everything is where it was in `before`. What
 // filled its group and would fill another part of the picture gets a place and size of its own.

@@ -8,7 +8,7 @@ import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-compone
 import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Heart16Filled, Heart16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { WallIcon } from '../icons';
 import { t, tn, type Key } from '../i18n';
-import { openEditor, setTab } from '../store';
+import { openEditor, setTab, useStore } from '../store';
 import { Button, cx, IconButton, Progress, Select } from '../ui/controls';
 import { BBText } from './bbcode';
 import { count, date, percent, size } from './format';
@@ -39,7 +39,7 @@ import {
   showComponent,
   steamReady,
   subscribeTo,
-  TYPE_TAGS,
+  typeTags,
   useSteam,
   vote,
   type Days,
@@ -166,9 +166,10 @@ function FilterFields({ filters: f }: { filters: Filters }) {
 }
 
 function ThemeFields({ filters: f }: { filters: Filters }) {
+  const { scenes } = useStore().env;
   return (
     <>
-      <Choices label={t('discover.type')} values={TYPE_TAGS} value={f.type} onChange={type => setFilters({ type })} />
+      <Choices label={t('discover.type')} values={typeTags(scenes)} value={f.type} onChange={type => setFilters({ type })} />
       <div className="disc-group">
         <span className="t-cap">{t('discover.genre')}</span>
         <Select size="sm" label={t('discover.genre')} value={f.genre}

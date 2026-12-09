@@ -118,7 +118,14 @@ export function settingView(s: Setting): View & { step: number } {
 const PLACE = 0.4;
 // How a number is shown and set. Where what it most often is would stand in the first or the last fifth of its
 // slider, the slider runs unevenly, so that it stands at about its middle.
-export function scaleOf(of: string, a: CatalogAttribute, as = '', whole = true): Scale {
+export function scaleOf(of: string, a: CatalogAttribute, as = '', whole = true, onScreen = false): Scale {
+  // Placed by the screen, x and y are written in percent of the screen's height from the corner or edge the
+  // anchor names (the scene format's space="screen"), whatever the screen's shape: shown as they are written.
+  // Across, that is up to some two and a half screen heights on the widest screens.
+  if (onScreen && of === 'node' && (a.name === 'x' || a.name === 'y')) {
+    const reach = a.name === 'x' ? 250 : 100, low = Math.max(a.min ?? -reach, -reach), high = Math.min(a.max ?? reach, reach);
+    return { low, high, min: a.min ?? low, max: a.max ?? high, factor: 1, digits: 1, unit: t('unit.screen_height'), bend: 1 };
+  }
   const [low, high] = reachOf(of, a), is = usual(of, a, as), stage = scene() ?? { width: 1920, height: 1080 };
   const at = (is - low) / (high - low), uneven = of !== 'node' && at > 0.001 && at < 0.999 && (at < 0.2 || at > 0.8);
   return { low, high, min: a.min ?? low, max: a.max ?? high, ...shownAs(of, a.name, stage, high - low, is, whole), bend: uneven ? Math.log(at) / Math.log(at < 0.2 ? PLACE : 1 - PLACE) : 1 };

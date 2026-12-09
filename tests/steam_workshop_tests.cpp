@@ -339,6 +339,14 @@ TEST(PublishedTagsFollowTheThemeAndItsAuthor) {
     f.wallpaper = sw::Wallpaper::Web;
     f.customizable = true;
     CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Web", L"Dynamic resolution", L"Customizable", L"Questionable"}));
+    // A scene is drawn at the display's resolution: only its shape is a tag.
+    f.wallpaper = sw::Wallpaper::Scene;
+    f.width = 3840;
+    f.height = 2160;
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Scene", L"Customizable", L"Questionable"}));
+    f.width = 1080;
+    f.height = 1920;
+    CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Scene", L"Portrait", L"Customizable", L"Questionable"}));
     f.customizable = false;
     f.wallpaper = sw::Wallpaper::None;
     CHECK(sw::TagsFor(f) == (Tags{L"Theme", L"Questionable"}));
@@ -370,7 +378,7 @@ TEST(EveryTagPublishedIsInTheWorkshopsList) {
     std::set<std::wstring> made;
     auto add = [&made](const std::vector<std::wstring> &tags) { made.insert(tags.begin(), tags.end()); };
     for (const wchar_t *genre : sw::kGenres)
-        for (sw::Wallpaper w : {sw::Wallpaper::Picture, sw::Wallpaper::Video, sw::Wallpaper::Web})
+        for (sw::Wallpaper w : {sw::Wallpaper::Picture, sw::Wallpaper::Video, sw::Wallpaper::Web, sw::Wallpaper::Scene})
             for (auto [width, height] : {std::pair{3840, 2160}, {3440, 1440}, {1080, 1920}}) {
                 sw::ThemeFacts f;
                 f.wallpaper = w;

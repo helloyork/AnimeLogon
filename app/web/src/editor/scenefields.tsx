@@ -31,7 +31,8 @@ const property = (o: Owner, name: string) => (o.bone ? o.bone.before + name : o.
 const mover = (o: Owner) => o.bone?.id ?? o.layer.id;
 const settingOf = (value: string): SceneSetting | undefined => (value.startsWith('$') ? scene()?.settings?.find(s => s.id === value.slice(1)) : undefined);
 const scale = (o: Owner, a: CatalogAttribute) =>
-  scaleOf(o.of, a, o.effect ? addedAs(o.effect) : o.layer.attributes.preset, o.layer.attributes.full === 'true' && !findLayer(o.layer.id)?.groups.length);
+  scaleOf(o.of, a, o.effect ? addedAs(o.effect) : o.layer.attributes.preset, o.layer.attributes.full === 'true' && !findLayer(o.layer.id)?.groups.length,
+    !o.effect && !o.bone && o.layer.attributes.space === 'screen');
 // What a value is now, a setting's where that is what is written.
 export function valueOf(o: Owner, a: CatalogAttribute): string {
   const raw = written(o)[a.name] ?? unwritten(a, o.bone ? {} : o.layer.attributes);

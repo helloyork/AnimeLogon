@@ -1586,7 +1586,8 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
     *height = PictureHeight(library_.settings(), monitors_, shown, width);
 }
 
-std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin) {
+std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin,
+                            std::wstring *family) {
     const std::wstring signature = library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
     bool web = false;
@@ -1611,8 +1612,9 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     // play, and one that plays it is a preview of its own.
     lock = lock && plugged;
     audio = audio && (lock || web);
-    return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
-           (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
+    const std::wstring before = id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/"), after = std::wstring(lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
+    if (family) *family = plugged || web ? before + L"*" + after : std::wstring();
+    return before + std::to_wstring(*width) + L"x" + std::to_wstring(*height) + after;
 }
 
 bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
@@ -1625,11 +1627,28 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const auto signature=library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
     const UINT asked = width;
-    const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
+    std::wstring family;
+    const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged, &family);
     // The open project's, whose picture has become a scene: the one being edited, not one of the library's.
     if (ProjectAnimated(id)) {
         *bounds = L"[]";
         return ProjectFrame(width, height, query, time, motion, bytes, headers, pictureBytes);
+    }
+    // The page was resized from the size `was` says: a plugin's program or a web wallpaper's page goes on as
+    // it is, rather than starting again from nothing at this size, as long as the preview keeps its shape.
+    if (const std::wstring was = Param(query, L"was"); !family.empty() && !was.empty() && !scenePreviews_.count(key)) {
+        // "width,height", the height 0 where the page left it to the theme's shape.
+        wchar_t *end = nullptr;
+        const unsigned long w0 = wcstoul(was.c_str(), &end, 10), h0 = *end == L',' ? wcstoul(end + 1, nullptr, 10) : 0;
+        UINT wasWidth = w0 ? (UINT)std::min<unsigned long>(w0, 3840) : 960, wasHeight = (UINT)std::min<unsigned long>(h0, 2400);
+        if (!wasHeight) Shape(id, wasWidth, &wasHeight);
+        const auto it = scenePreviews_.find(SceneKey(id, &wasWidth, &wasHeight, Param(query, L"for") == L"lock", audio));
+        if (it != scenePreviews_.end() && it->second.family == family && it->second.width && it->second.height &&
+            std::abs((double)it->second.height / it->second.width - (double)height / width) <= 0.01) {
+            auto moved = scenePreviews_.extract(it);
+            moved.key() = key;
+            scenePreviews_.insert(std::move(moved));
+        }
     }
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
@@ -1637,6 +1656,11 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
         scenePreviews_.erase(oldest);
     }
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
+    // It draws at the size it was started at; the page scales its frames to its own.
+    if (!family.empty()) {
+        entry.family = family;
+        if (entry.width && entry.height) width = entry.width, height = entry.height;
+    }
     std::wstring why;
     *pictureBytes = 0;
     // A picture with layers by themselves.
@@ -1799,8 +1823,12 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     std::wstring why;
     if (entry->signature != signature) {
         const ULONGLONG used = entry->used;
+        const std::wstring family = entry->family;
         *entry = SceneEntry{};
         entry->used = used;
+        entry->family = family;
+        entry->width = width;
+        entry->height = height;
         entry->signature = signature;
         entry->wallpaper = w;
         entry->given = given;
@@ -1956,8 +1984,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     std::wstring why;
     if (entry->signature != signature) {
         const ULONGLONG used = entry->used;
+        const std::wstring family = entry->family;
         *entry = SceneEntry{};
         entry->used = used;
+        entry->family = family;
+        entry->width = width;
+        entry->height = height;
         entry->signature = signature;
         entry->wallpaper = w;
         entry->given = given;
@@ -2999,9 +3031,11 @@ void Host::OnMessage(const json::Value &m) {
         width = width ? std::min<UINT>(width, 3840) : 960;
         if (!height) Shape(id, width, &height);
         const auto entry = scenePreviews_.find(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
-        // The page goes on at another size, which the same scene most often draws; one that no longer
-        // does is let go of once nothing has asked it for a frame in a while (WM_TIMER).
-        if (entry != scenePreviews_.end() && !(m[L"resized"].Bool() && entry->second.preview)) scenePreviews_.erase(entry);
+        // The page goes on at another size, which the same scene most often draws, and which a plugin's
+        // program or a web wallpaper's page goes on drawing at its own size for (SceneFrame); one that is
+        // not asked for a frame again is let go of once nothing has asked it for one in a while (WM_TIMER).
+        if (entry != scenePreviews_.end() && !(m[L"resized"].Bool() && (entry->second.preview || !entry->second.family.empty())))
+            scenePreviews_.erase(entry);
         return;
     }
     const std::wstring op = m[L"op"].Str();
