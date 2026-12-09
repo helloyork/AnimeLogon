@@ -459,7 +459,7 @@ private:
     void ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why);
     void AnswerProject(const std::wstring &op, int seq, bool ok, const std::wstring &why, const std::vector<std::wstring> &made);
     // Sends the page the project, unless it has it as it is.
-    void SendProject();
+    void SendProject(bool dragging = false);
     // Writes the project's theme to `path`, or with none builds it into the library.
     void BuildProject(const std::wstring &path, bool pictures, int seq);
     // Runs `work` on `worker_`, counting as an import, with the busy bar saying `label`; ProjectDone goes on

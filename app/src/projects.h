@@ -18,6 +18,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,7 @@
 
 #include "json.h"
 #include "library.h"
+#include "projectbuild.h"
 #include "projectfolder.h"
 #include "sceneedit.h"
 
@@ -160,8 +162,9 @@ public:
     // Writes the project as it is. False when it could not: it stays as it was on disk, and as it is here.
     bool Save() const;
 
-    // The project for the page: an object, or null.
-    void Write(json::Writer &w) const;
+    // The project for the page: an object, or null. During a drag what its theme would be is said as it was
+    // before, since finding that out reads the whole scene again at every step.
+    void Write(json::Writer &w, bool dragging = false) const;
 
     // --- projects the person had open lately, the last first: %LOCALAPPDATA%\AnimeLogon\projects.txt,
     // which has more than are listed, for a copy to be told by
@@ -183,6 +186,7 @@ private:
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
             int gesture = 0;
         } stroke;
+        std::optional<projectbuild::AsScene> asScene;  // as the page was last told
         // For `now`: what its picture's layers are, and the stores as the library sees them.
         std::vector<sceneedit::Top> layers;
         std::shared_ptr<const std::string> theme;

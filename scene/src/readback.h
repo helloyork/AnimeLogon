@@ -29,6 +29,15 @@ public:
         pending_ = true;
         return true;
     }
+    // Whether Finish has the pixels.
+    bool Done(ID3D11DeviceContext *context) const {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (!pending_ || FAILED(context->Map(staging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) return false;
+        context->Unmap(staging_.Get(), 0);
+        return true;
+    }
+    // The copy asked for is not wanted any more.
+    void Drop() { pending_ = false; }
     // The pixels asked for, rows without padding; false while the card is still at it.
     bool Finish(ID3D11DeviceContext *context, int *width, int *height, std::vector<uint8_t> *bgra, std::vector<PiecePixels> *pieces) {
         if (!pending_) return false;

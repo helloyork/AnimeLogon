@@ -770,6 +770,23 @@ TEST(ProjectLayersAreTheThemes) {
     CHECK(page.Animate() && page.Edit(LR"({"do":"add","kind":"fill"})") && Words(StackOf(page)) == L"fill-1 clock " && page.library.Edited(page.projects.id()).wallpaper == kOther);
 }
 
+// What the theme would be is worked out once a drag has ended, and not at each of its steps.
+TEST(ProjectSaysWhatItsThemeIsOnceADragHasEnded) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    const auto said = [&](bool dragging) {
+        json::Writer w;
+        page.projects.Write(w, dragging);
+        const std::wstring &t = w.text();
+        const size_t at = t.find(L"\"asScene\":\"") + 11;
+        return t.substr(at, t.find(L'"', at) - at);
+    };
+    CHECK(said(true) == L"" && page.Edit(LR"({"do":"add","kind":"particles","preset":"petals"})"));
+    CHECK(said(true) == L"" && said(false) == L"moves" && said(true) == L"moves");
+    CHECK(page.Undo() && said(true) == L"moves" && said(false) == L"");
+}
+
 // A layer never has the id of a component, whichever of them came first.
 TEST(ProjectLayersHaveIdsOfTheirOwn) {
     const Box box;

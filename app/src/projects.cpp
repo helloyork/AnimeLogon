@@ -811,7 +811,7 @@ bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const
     return Set(library, asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
 }
 
-void Projects::Write(json::Writer &w) const {
+void Projects::Write(json::Writer &w, bool dragging) const {
     if (!open_) {
         w.Null();
         return;
@@ -820,7 +820,8 @@ void Projects::Write(json::Writer &w) const {
     w.BeginObject().Member(L"id", info.id).Member(L"name", info.name).Member(L"folder", open_->folder->dir());
     w.Member(L"built", info.built).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
     // Whether its theme has a scene, which decides whether it can be published.
-    const projectbuild::AsScene as = projectbuild::BuiltAsScene(*open_->folder, open_->now);
+    if (!dragging || !open_->asScene) open_->asScene = projectbuild::BuiltAsScene(*open_->folder, open_->now);
+    const projectbuild::AsScene as = *open_->asScene;
     w.Member(L"asScene", as == projectbuild::AsScene::No ? L"" : as == projectbuild::AsScene::Moves ? L"moves" : L"other");
     w.Key(L"scene");
     if (open_->now.animation) {

@@ -399,6 +399,34 @@ TEST(LiveSceneChangesWithoutAnotherRenderer) {
     CHECK(!live.Failed(&why));
 }
 
+TEST(LiveSceneShowsWhatWasDraggedSinceTheFrameBefore) {
+    if (!HasCard()) return;
+    sd::State state;
+    state.document = Scene("<fill color=\"#000000\"/>");
+    Live live;
+    std::wstring why;
+    CHECK(live.Open(state, {}, 320, 160, &why));
+    LiveFrame f;
+    Inputs in;
+    if (!Current(&live, &f)) { CHECK(false); return; }
+    // A step of the pointer every few milliseconds, and a frame asked for after every eighth: it shows one of
+    // those eight, not only what there was when the frame before it was asked for.
+    int since = 0, given = 0;
+    LONG before = live.Revision();
+    for (int frame = 0; frame < 40; ++frame) {
+        for (int i = 0; i < 8; ++i) {
+            state.document = Scene("<fill color=\"#000000\" x=\"" + std::to_string(frame * 8 + i) + "\"/>");
+            CHECK(live.Update(state, {}, &why));
+            Sleep(3);
+        }
+        in.data.time = frame + 1;
+        if (live.Frame(in, false, &f, &why)) ++given, since += f.revision > before;
+        before = live.Revision();
+    }
+    std::printf("    %d of %d frames show a step made since the frame before\n", since, given);
+    CHECK(given >= 30 && since * 2 > given);
+}
+
 TEST(LiveSceneSaysWhenItsRendererIsGone) {
     if (!HasCard()) return;
     Draft draft;

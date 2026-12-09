@@ -233,10 +233,10 @@ void Host::AnswerProject(const std::wstring &op, int seq, bool ok, const std::ws
     Send(w);
 }
 
-void Host::SendProject() {
+void Host::SendProject(bool dragging) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"project").Key(L"project");
-    projects_.Write(w);
+    projects_.Write(w, dragging);
     w.EndObject();
     if (w.text() == projectSent_ || (projectSent_.empty() && !projects_.open())) return;
     projectSent_ = w.text();
@@ -251,7 +251,7 @@ void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, co
         stage_.TakeBack();
     }
     ShowProject();
-    SendProject();
+    SendProject(live);
     AnswerProject(op, seq, ok, why, made);
     // The layers of the scene are the theme's, and the components lie among them.
     if (projects_.StackChanged() && library_.open() == projects_.id()) {

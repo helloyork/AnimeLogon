@@ -1,5 +1,6 @@
 #include "animelogon/scenelive.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -23,6 +24,10 @@ constexpr size_t kBand = 4 * 1024 * 1024;
 constexpr uint64_t kInPlace = 32 * 1024 * 1024;
 // Updates sent and not done with yet, past which the newest waits (and takes in those after it).
 constexpr LONG kAhead = 2;
+// How old the copy of a frame may be before a newer frame's takes its place. Frames are
+// asked for about every 16, and a copy made right after one was would be that old when the next is: what
+// is dragged would lag by a frame more than it has to. Half of it makes at most one copy more a frame.
+constexpr std::chrono::milliseconds kCopyAge{8};
 // How long the renderer may leave what it was sent before it is taken as stuck. One that has ended is
 // known at once; one at work can wait long for the graphics driver while every processor is busy.
 constexpr ULONGLONG kStalledMs = 20000;
@@ -135,8 +140,13 @@ struct Live::State {
 
     // Frames on their way back: what the one being read, and the one waiting in the host, show.
     struct Shows { LONG revision = 0, sequence = 0; };
-    Readback readback;
-    Shows reading, waiting;
+    struct Copy {
+        Readback readback;
+        Shows shows;
+    };
+    Copy copying, before;  // the newest asked for, and one finished that is given if that is not yet
+    std::chrono::steady_clock::time_point copied;  // when `copying` was asked for
+    Shows waiting;
     bool fresh = false;  // the host holds a frame not read back yet
     Inputs inputs;
     std::deque<std::pair<LONG, Inputs>> asks;  // those given, by their sequence, from the last one shown on
@@ -383,10 +393,16 @@ struct Live::State {
             fresh = true;
             waiting = {host.ShownUpdate(), host.FrameSequence()};
         }
-        if (fresh && !readback.Pending() && readback.Begin(device.Get(), context.Get(), host)) {
-            fresh = false;
-            reading = waiting;
+        if (!fresh) return;
+        if (copying.readback.Pending()) {
+            if (std::chrono::steady_clock::now() - copied < kCopyAge || !copying.readback.Done(context.Get())) return;
+            std::swap(copying, before);
+            copying.readback.Drop();
         }
+        if (!copying.readback.Begin(device.Get(), context.Get(), host)) return;
+        fresh = false;
+        copying.shows = waiting;
+        copied = std::chrono::steady_clock::now();
     }
 };
 
@@ -549,10 +565,12 @@ bool Live::Frame(const Inputs &inputs, bool running, LiveFrame *frame, std::wstr
     State::Shows shows;
     // The one asked for before, and the next if the card has it already.
     for (int i = 0; i < 2; ++i) {
-        const State::Shows was = s.reading;
-        if (s.readback.Finish(s.context.Get(), &frame->width, &frame->height, &frame->bgra, &frame->pieces)) {
+        for (State::Copy *c : {&s.copying, &s.before}) {
+            if (!c->readback.Finish(s.context.Get(), &frame->width, &frame->height, &frame->bgra, &frame->pieces)) continue;
             got = true;
-            shows = was;
+            shows = c->shows;
+            s.before.readback.Drop();
+            break;
         }
         s.Take();
     }
