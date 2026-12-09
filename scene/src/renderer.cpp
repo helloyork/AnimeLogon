@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -135,7 +136,12 @@ struct Renderer::State {
     ComPtr<ID3D11RasterizerState> raster;
     // The part of the canvas what is being drawn can be seen on (scenestage.h Stage).
     RECT seen{};
-    bool onCanvas = true;  // what is drawn now lies as it does on the canvas, not in the own picture of a group
+    // What is drawn now lies as it does on the canvas, or in the own picture of a group that lies on it without turning,
+    // where `seenHere` has the sides of what can be seen (RestPicture); not in that of a turned group.
+    bool onCanvas = true;
+    using Edges = std::array<double, 4>;  // left, top, right, bottom
+    std::optional<Edges> seenHere;
+    Edges SeenHere() const { return seenHere ? *seenHere : Edges{(double)seen.left, (double)seen.top, (double)seen.right, (double)seen.bottom}; }
     std::map<std::wstring, Texture> pictures;               // images, masks and video first frames by asset id
     std::map<std::wstring, std::vector<Texture>> sequences;  // frame sequences
     std::map<std::wstring, Texture> chosen;                  // pictures the user chose, by <image> setting id
@@ -775,13 +781,15 @@ struct Renderer::State {
         Room room;
         if (p.full) room.sides = {};
         if (p.full || !onCanvas) return room;
-        const double within = std::max(1e-9, .005 * (seen.bottom - seen.top));
+        const Edges e = SeenHere();
+        const double left = e[0], top = e[1], right = e[2], bottom = e[3];
+        const double within = std::max(1e-9, .005 * (bottom - top));
         const sg::Point corners[]{q({0, 1}), q({0, 0}), q({1, 0}), q({1, 1})};
         const double lengths[]{std::hypot(q.a, q.b), std::hypot(q.c, q.d)};
         for (int i = 0; i < 4; ++i) {
             const sg::Point a = corners[i], b = corners[(i + 1) % 4];
-            const double out = std::max({std::min(seen.left - a.x, seen.left - b.x), std::min(seen.top - a.y, seen.top - b.y),
-                                         std::min(a.x - seen.right, b.x - seen.right), std::min(a.y - seen.bottom, b.y - seen.bottom)});
+            const double out = std::max({std::min(left - a.x, left - b.x), std::min(top - a.y, top - b.y),
+                                         std::min(a.x - right, b.x - right), std::min(a.y - bottom, b.y - bottom)});
             const double inset = std::max(0.0, -out) / within;
             if (inset < 1) room.sides[i] = (float)std::min<double>(Room::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));
         }
@@ -1044,7 +1052,7 @@ struct Renderer::State {
         const double mx = (double)e.margin / W, my = (double)e.margin / H;
         const Affine padded = Padded(m, box, mx, my);
         if (!Visible(padded, target)) return true;
-        if (!RestPicture(p, p.effects, RoomFor(p, m * Scale(box.w, box.h)), W, H, box, parentBox, depth, &e, why)) return false;
+        if (!RestPicture(p, p.effects, RoomFor(p, m * Scale(box.w, box.h)), W, H, box, parentBox, depth, &e, why, &m)) return false;
         DrawConstants c;
         Corners(&c, padded, target);
         c.opacity = p.opacity;
@@ -1073,15 +1081,34 @@ struct Renderer::State {
         const float map[4]{(float)(1 + 2 * mx), (float)(1 + 2 * my), (float)-mx, (float)-my};
         std::copy(map, map + 4, c->maskMap);
     }
+    // Where what can be seen lies in a picture that `onTarget` puts onto what is being drawn into now: the sides of the
+    // part of the canvas that can be seen, in the picture's pixels. None where the picture is turned on it, or what is
+    // drawn now does not lie as it does on the canvas.
+    std::optional<Edges> SeenIn(const Affine &onTarget) const {
+        if (!onCanvas || std::abs(onTarget.b) > 1e-9 * std::abs(onTarget.a) || std::abs(onTarget.c) > 1e-9 * std::abs(onTarget.d) || onTarget.Flat())
+            return std::nullopt;
+        const Edges now = SeenHere();
+        const Affine back = onTarget.Inverse();
+        const sg::Point a = back({now[0], now[1]}), b = back({now[2], now[3]});
+        return Edges{std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
+    }
     // The node's content with `effects` run over it, in its own picture: drawn again only when something it
-    // depends on has changed.
+    // depends on has changed. `placed` puts its box onto the target: a group's layers that reach the side of what can be
+    // seen are then held there in its picture too (RoomFor), as they are where the group has none.
     bool RestPicture(const sg::Placed &p, const std::vector<sg::PlacedEffect> &effects, const Room &room, int W, int H, Size box, Size parentBox,
-                     size_t depth, Effected *kept, std::wstring *why) {
+                     size_t depth, Effected *kept, std::wstring *why, const Affine *placed = nullptr) {
         Effected &e = *kept;
         const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
+        const std::optional<Edges> here = placed ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
         std::string key;
         LocalKey(p, effects, W, H, M, &key);
         if (std::any_of(effects.begin(), effects.end(), [](const auto &effect) { return EffectChain::Pushes(*effect.effect); })) RoomKey(p, room, &key);
+        // Where the picture is well inside what can be seen, nothing in it is held, wherever it is.
+        if (here) {
+            const double within = .005 * ((*here)[3] - (*here)[1]);
+            if (!((*here)[0] + within <= 0 && (*here)[1] + within <= 0 && (*here)[2] - within >= w && (*here)[3] - within >= h))
+                key.append((const char *)here->data(), sizeof(Edges));
+        }
         if (key != e.key || !e.picture.texture) {
             e.key.clear();
             // One handed on by a much larger node is not kept for a smaller one.
@@ -1092,9 +1119,12 @@ struct Renderer::State {
             const float clear[4]{};
             context->ClearRenderTargetView(picture.target.Get(), clear);
             const bool outside = onCanvas;
-            onCanvas = false;
+            const std::optional<Edges> was = seenHere;
+            onCanvas = here.has_value();
+            seenHere = here;
             const bool drew = DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why);
             onCanvas = outside;
+            seenHere = was;
             if (!drew) return false;
             Surface *result = nullptr;
             if (!chain.Run(effects, {W, H, M, p.full, room, MaskOf(p.mask)}, &e.picture, &scratch, masks, shaders, in->data, soft, &result, why)) return false;

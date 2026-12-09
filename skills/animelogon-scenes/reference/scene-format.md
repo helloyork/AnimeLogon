@@ -201,7 +201,8 @@ How effects are drawn, which matters when you design with them:
   `full` node, or a side of its box that lies along the edge of the stage, `bend`, `wave`, `rings`,
   `flow`, `water`, `jitter`, `haze`, `split` and a rig's bones ease out towards that side, so that a
   figure cut off there shows no gap and no streaks. Along the side it moves as everywhere. A box that
-  goes on past the edge of the stage may move in by as much. Anywhere else a node moves whole.
+  goes on past the edge of the stage may move in by as much. Anywhere else a node moves whole. The same
+  holds in a group with effects of its own, unless the group is turned.
 - **Masks on moving effects** scale the movement, so edges blend instead of tearing. What moves
   outside the mask is cut off: paint the mask over what moves and over where it moves to.
 - **Blur, glow and rays** work at a lower resolution at the user's lower qualities (half at high and

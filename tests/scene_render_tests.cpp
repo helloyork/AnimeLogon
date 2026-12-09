@@ -912,6 +912,57 @@ TEST(SceneEffectsLeaveNoGapWhereThePictureEnds) {
     CHECK(past.width == w && past.At(0, 1)[2] > 245 && still.At(0, 1)[0] - past.At(0, 1)[0] >= 6);
 }
 
+// The same in a group that has its own picture, as it has with effects of its own: a layer in it that reaches the side of
+// the stage is kept there too, wherever the group puts it.
+TEST(SceneEffectsInAGroupLeaveNoGapWhereThePictureEnds) {
+    ComPtr<ID3D11Device> device = Warp();
+    const int w = 160, h = 90;
+    const auto ramp = Painted(device.Get(), w, h, [](uint32_t x, uint32_t y) { return 0xFF000000u | (255u << 16) | ((60 + y * 2) << 8) | (60 + x); });
+    const auto draw = [&](const std::string &group, const std::string &place, const std::string &effect, double time) {
+        Stage s;
+        s.device = device;
+        const std::string xml = Scene("<assets><image id=\"p\" file=\"p.tex\" exact=\"true\"/></assets><fill color=\"#000000\"/><group id=\"g\" " + group +
+                                          "><effect type=\"grade\" brightness=\"0\" contrast=\"1\"/><fill color=\"#00000000\" x=\"0\" y=\"0\" width=\"160\" height=\"90\"/>"
+                                          "<layer source=\"p\" " + place + ">" + effect + "</layer></group>",
+                                      w, h);
+        CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"p.tex", ramp}}, w, h));
+        return s.Draw(time);
+    };
+    const auto count = [&](const Picture &p, int *gaps, int *streaks) {
+        *gaps = *streaks = 0;
+        for (int y = 0; y < h; ++y) {
+            *gaps += (p.At(0, y)[2] < 245) + (p.At(w - 1, y)[2] < 245);
+            *streaks += (p.At(6, y)[0] - p.At(1, y)[0] < 2) + (p.At(w - 2, y)[0] - p.At(w - 7, y)[0] < 2);
+        }
+        for (int x = 0; x < w; ++x) {
+            *gaps += (p.At(x, 0)[2] < 245) + (p.At(x, h - 1)[2] < 245);
+            *streaks += (p.At(x, 6)[1] - p.At(x, 1)[1] < 4) + (p.At(x, h - 2)[1] - p.At(x, h - 7)[1] < 4);
+        }
+    };
+    // The group over the whole stage, and reaching past its top left so that the layer in it, which still covers the
+    // stage exactly, has its sides inside the group's picture. A clear fill gives the group the size of the stage.
+    const std::vector<std::pair<std::string, std::string>> places{{"", "x=\"0\" y=\"0\" width=\"160\" height=\"90\""},
+                                                                  {"x=\"-40\" y=\"-20\" width=\"200\" height=\"110\"", "x=\"40\" y=\"20\" width=\"160\" height=\"90\""}};
+    for (const char *effect : {"<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"bottom\" waves=\"0\"/>", "<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"left\" waves=\"0\"/>",
+                               "<effect type=\"wave\" amplitude=\"0.08\" length=\"0.9\" period=\"4\"/>", "<effect type=\"rings\" amplitude=\"0.06\"/>"})
+        for (const auto &[group, place] : places) {
+            bool moved = false;
+            for (const double time : {1.0, 3.0}) {
+                const Picture p = draw(group, place, effect, time);
+                if (p.width != w) { CHECK(false); continue; }
+                int gaps = 0, streaks = 0;
+                count(p, &gaps, &streaks);
+                if (gaps || streaks) std::printf("    %s in a group %s at %.0f: %d gaps, %d streaks\n", effect, group.c_str(), time, gaps, streaks);
+                CHECK(gaps == 0 && streaks == 0);
+                for (int y = 20; y < 70; ++y) moved = moved || std::abs(p.At(80, y)[0] - 140) > 2 || std::abs(p.At(80, y)[1] - (60 + y * 2)) > 2;
+            }
+            CHECK(moved);
+        }
+    // One in a group that is not at an edge of the stage moves whole, its sides too.
+    const Picture apart = draw("", "x=\"20\" y=\"10\" width=\"120\" height=\"70\"", "<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"bottom\" waves=\"0\"/>", 1);
+    CHECK(apart.width == w && Near(apart.At(22, 12), 0, 0, 0) && apart.At(144, 12)[2] > 245);
+}
+
 // A picture none of which reaches an end is moved as if there were none.
 TEST(SceneEffectsMoveWhatReachesNoEdgeAsBefore) {
     ComPtr<ID3D11Device> device = Warp();
