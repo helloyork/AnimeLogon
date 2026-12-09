@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "layout.h"
 #include "picture.h"
@@ -11,11 +12,25 @@ namespace {
 
 // Displays larger than this are left black rather than holding hundreds of megabytes.
 constexpr uint64_t kMaxPixels = 64ull * 1024 * 1024;
-// About how many cells tall the blur's grid is, whatever the display's height.
+// About how many cells tall the blur's grid is on a display of the height the blur is measured by.
 constexpr int kGridRows = 128;
 
 int Width(const RECT &r) { return r.right - r.left; }
 int Height(const RECT &r) { return r.bottom - r.top; }
+
+// The height a still's blur is measured by.
+int Measure(const Still &still) { return still.wallpaper.blurHeight > 0 ? still.wallpaper.blurHeight : Height(still.rect); }
+
+// The grid the blur is done on, for a blur measured by `measure` pixels.
+struct Grid {
+    explicit Grid(int measure)
+        : cell(std::max(1, measure / kGridRows)),
+          sigma(std::max(0.5f, kBlurSigma * (float)measure / (float)cell)),
+          radius((int)std::ceil(3.0f * sigma)) {}
+    int cell;     // pixels
+    float sigma;  // cells
+    int radius;   // cells
+};
 
 // A value in (-1, 1), most often near 0, the same for the same pixel every time: the sum of two
 // uniform values, a grain without a pattern the eye can follow.
@@ -107,16 +122,38 @@ bool Compose(const Still &still, std::vector<uint8_t> *bgr, std::wstring *why) {
     return false;
 }
 
-void Finish(const std::vector<uint8_t> &bgr, int width, int height, animelogon::OtherDisplays mode, uint8_t *bgra) {
+RECT Covers(const Still &still, animelogon::OtherDisplays mode) {
+    const RECT &r = still.rect, &wall = still.canvas;
+    if (mode != animelogon::OtherDisplays::Blur || EqualRect(&r, &wall)) return r;
+    const Grid grid(Measure(still));
+    // The Gaussian's cells on each side, and one more for the bilinear step between cell centres.
+    const LONG cell = grid.cell, reach = (grid.radius + 1) * cell;
+    const auto before = [&](LONG edge, LONG from) { return from + std::max(0L, edge - from - reach) / cell * cell; };
+    const auto after = [&](LONG edge, LONG from, LONG to) { return std::min(to, from + (edge - from + reach + cell - 1) / cell * cell); };
+    return {before(r.left, wall.left), before(r.top, wall.top), after(r.right, wall.left, wall.right), after(r.bottom, wall.top, wall.bottom)};
+}
+
+void Finish(const std::vector<uint8_t> &bgr, const Still &still, animelogon::OtherDisplays mode, uint8_t *bgra) {
+    const RECT covers = Covers(still, mode);
+    const int width = Width(covers), height = Height(covers);
     const size_t n = (size_t)width * height;
     if (bgr.size() < n * 3) return;
+    // What reaches past the display is blurred with it and then cut away.
+    const bool past = !EqualRect(&covers, &still.rect);
+    std::vector<uint8_t> wide(past ? n * 4 : 0);
+    uint8_t *to = past ? wide.data() : bgra;
     for (size_t i = 0; i < n; ++i) {
-        bgra[i * 4 + 0] = bgr[i * 3 + 0];
-        bgra[i * 4 + 1] = bgr[i * 3 + 1];
-        bgra[i * 4 + 2] = bgr[i * 3 + 2];
-        bgra[i * 4 + 3] = 255;
+        to[i * 4 + 0] = bgr[i * 3 + 0];
+        to[i * 4 + 1] = bgr[i * 3 + 1];
+        to[i * 4 + 2] = bgr[i * 3 + 2];
+        to[i * 4 + 3] = 255;
     }
-    if (mode == animelogon::OtherDisplays::Blur) Soften(width, height, bgra);
+    if (mode == animelogon::OtherDisplays::Blur)
+        Soften(width, height, Measure(still), {covers.left - still.canvas.left, covers.top - still.canvas.top}, to);
+    if (!past) return;
+    const size_t row = (size_t)Width(still.rect) * 4;
+    for (int y = 0; y < Height(still.rect); ++y)
+        memcpy(bgra + y * row, &wide[(((size_t)y + still.rect.top - covers.top) * width + still.rect.left - covers.left) * 4], row);
 }
 
 void Tone(const float bgr[3], float out[3]) {
@@ -124,10 +161,11 @@ void Tone(const float bgr[3], float out[3]) {
     for (int c = 0; c < 3; ++c) out[c] = kLevel * (luma + kSaturation * (bgr[c] - luma)) + kLift;
 }
 
-void Soften(int width, int height, uint8_t *bgra) {
+void Soften(int width, int height, int measure, POINT at, uint8_t *bgra) {
     if (width <= 0 || height <= 0) return;
     // Down: each cell the mean of the f x f pixels it covers (fewer at the right and bottom).
-    const int f = std::max(1, height / kGridRows);
+    const Grid grid(measure);
+    const int f = grid.cell;
     const int gw = (width + f - 1) / f, gh = (height + f - 1) / f;
     std::vector<float> cells((size_t)gw * gh * 3, 0.0f);
     for (int y = 0; y < height; ++y) {
@@ -144,9 +182,9 @@ void Soften(int width, int height, uint8_t *bgra) {
         }
     }
 
-    // Across: a Gaussian of kBlurSigma times the height, in cells.
-    const float sigma = std::max(0.5f, kBlurSigma * (float)height / (float)f);
-    const int radius = (int)std::ceil(3.0f * sigma);
+    // Across: the Gaussian, in cells.
+    const float sigma = grid.sigma;
+    const int radius = grid.radius;
     std::vector<float> kernel((size_t)(2 * radius + 1));
     float total = 0.0f;
     for (int k = -radius; k <= radius; ++k) total += kernel[(size_t)(k + radius)] = std::exp(-0.5f * k * k / (sigma * sigma));
@@ -172,7 +210,7 @@ void Soften(int width, int height, uint8_t *bgra) {
                 v[c] = top + (bottom - top) * ty;
             }
             Tone(v, toned);
-            const float grain = kGrain * Grain(x, y);
+            const float grain = kGrain * Grain(at.x + x, at.y + y);
             for (int c = 0; c < 3; ++c) row[x * 4 + c] = (uint8_t)std::clamp((int)std::lround(toned[c] + grain), 0, 255);
             row[x * 4 + 3] = 255;
         }

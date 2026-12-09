@@ -114,10 +114,11 @@ std::wstring KindOf(const plan::Wallpaper &w) {
     return L"no wallpaper";
 }
 
-// The display's picture of its wallpaper, at its size and its theme's brightness and blur, B G R:
-// what the display was showing. A wallpaper that cannot be shown gives way to the built-in one, as it
-// does on the screen. `what` says which it is, for the log.
-std::vector<uint8_t> Picture(const stills::Still &still, std::wstring *what) {
+// The picture of the wallpaper a still of `mode` is made from, where the still covers (stills.h Covers: the
+// display, or more), at its theme's brightness and blur, B G R: what the display was showing. A wallpaper that
+// cannot be shown gives way to the built-in one, as it does on the screen. `what` says which it is, for the log.
+std::vector<uint8_t> Picture(stills::Still still, animelogon::OtherDisplays mode, std::wstring *what) {
+    still.rect = stills::Covers(still, mode);
     // As the screen blurs it: by this display's height, or the primary's when spanning (plan.h), with
     // the wall around the display as far as the blur reaches, so that it runs on across the seams
     // (blur.h Reach; the presenter does the same). The picture is made that much larger, then cut.
@@ -152,7 +153,8 @@ std::vector<uint8_t> Picture(const stills::Still &still, std::wstring *what) {
     return cut;
 }
 
-// A top-down 32-bit DIB of the still, ready to be put in a layered window.
+// A top-down 32-bit DIB of the still, ready to be put in a layered window, from `bgr`, the picture of what the
+// still covers.
 HBITMAP MakeBitmap(const stills::Still &still, animelogon::OtherDisplays mode, const std::vector<uint8_t> &bgr) {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
@@ -167,7 +169,7 @@ HBITMAP MakeBitmap(const stills::Still &still, animelogon::OtherDisplays mode, c
         if (bitmap) DeleteObject(bitmap);
         return nullptr;
     }
-    stills::Finish(bgr, Width(still.rect), Height(still.rect), mode, static_cast<uint8_t *>(bits));
+    stills::Finish(bgr, still, mode, static_cast<uint8_t *>(bits));
     return bitmap;
 }
 
@@ -228,7 +230,7 @@ struct OtherDisplays::Job {
         for (Made &m : job->made) {
             if (job->cancelled.load()) break;
             const ULONGLONG start = GetTickCount64();
-            const std::vector<uint8_t> bgr = Picture(m.still, &m.what);
+            const std::vector<uint8_t> bgr = Picture(m.still, job->mode, &m.what);
             m.bitmap = MakeBitmap(m.still, job->mode, bgr);
             if (!m.bitmap) m.what = animelogon::Format(L"no %dx%d bitmap could be made", Width(m.still.rect), Height(m.still.rect));
             m.ms = GetTickCount64() - start;
@@ -513,10 +515,10 @@ bool OtherDisplays::Preview(const std::wstring &dir) {
         const bool gets = std::any_of(chosen.begin(), chosen.end(), [&](const stills::Still &c) { return c.monitorKey == d.monitorKey; });
         std::wstring what = L"black";
         if (d.wallpaper.source != plan::Source::None && Width(d.rect) > 0 && Height(d.rect) > 0) {
-            const std::vector<uint8_t> bgr = Picture(still, &what);
             for (const animelogon::OtherDisplays mode : {animelogon::OtherDisplays::Picture, animelogon::OtherDisplays::Blur}) {
+                const std::vector<uint8_t> bgr = Picture(still, mode, &what);
                 std::vector<uint8_t> bgra((size_t)Width(d.rect) * Height(d.rect) * 4);
-                stills::Finish(bgr, Width(d.rect), Height(d.rect), mode, bgra.data());
+                stills::Finish(bgr, still, mode, bgra.data());
                 const std::vector<uint8_t> file = animelogon::bitmap::Build(Width(d.rect), Height(d.rect), bgra.data(), bgra.size());
                 const std::wstring path = animelogon::Format(L"%s\\display%zu-%s.bmp", dir.c_str(), i + 1, animelogon::ToString(mode));
                 HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
