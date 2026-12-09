@@ -199,7 +199,8 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
                     sceneItems.push_back({ToUtf8(name),path,{}});
                 }
             wallpaperFile = L"wallpaper.alscene";
-            if (!package::WriteToMemory(sceneItems,&wallpaper.bytes,&why)) return Fail(error,animelogon::i18n::Tr("export.error.scene_pack"),why);
+            wallpaper.file = workDir+L"\\wallpaper.alscene";
+            if (!package::Write(sceneItems,wallpaper.file,&why)) return Fail(error,animelogon::i18n::Tr("export.error.scene_pack"),why);
         } else if (w.kind == WallpaperKind::Video) {
             wallpaperFile = L"wallpaper.mp4";
             if (!VideoOf(w, workDir, &wallpaper.file, error)) return false;

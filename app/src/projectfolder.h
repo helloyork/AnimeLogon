@@ -162,6 +162,8 @@ public:
     // The pixels of a name, or null: shared with whoever else here has them. From any thread.
     animelogon::scenedraft::PixelsRef Get(const std::wstring &name) const;
     bool SizeOf(const std::wstring &name, int *width, int *height) const;
+    // What the pixels of a name take while they are edited (scenedraft::VideoBytes); 0 when there are none.
+    uint64_t VideoBytes(const std::wstring &name) const;
 
     // Copies from `library` (library::Dir()) whatever the moment's theme names that the library has and
     // the project does not. False when something could not be copied.

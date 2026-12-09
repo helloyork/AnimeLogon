@@ -467,14 +467,14 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
             if (next->pictures.count(name)) continue;
             if (const auto held = s.pictures.find(name); held != s.pictures.end() && !held->second.texture.doubted) {
                 next->pictures[name] = nullptr;
-                bytes += ipc::LiveBytes(held->second.texture.width, held->second.texture.height, false);
+                bytes += sd::VideoBytes(held->second.texture.width, held->second.texture.height, sd::Format::Color);
                 continue;
             }
             sd::PixelsRef ref;
             if (s.next)
                 if (const auto waiting = s.next->pictures.find(name); waiting != s.next->pictures.end()) ref = waiting->second;
             if (!ref && !get(a.id, name, sd::Format::Color, &ref)) return false;
-            bytes += ipc::LiveBytes(ref->width, ref->height, false);
+            bytes += sd::VideoBytes(ref->width, ref->height, ref->format);
             next->pictures[name] = std::move(ref);
         } else {
             State::MaskPixels &m = next->masks[a.id];
@@ -484,12 +484,12 @@ bool Live::Update(const sd::State &state, const sd::Source &pixels, std::wstring
                     m.pixels = waiting->second.pixels;
             if (const auto held = s.masks.find(a.id); !m.pixels && held != s.masks.end() && held->second.name == name) m.pixels = held->second.pixels;
             if (!m.pixels && !get(a.id, name, sd::Format::Mask, &m.pixels)) return false;
-            bytes += ipc::LiveBytes(m.pixels->width, m.pixels->height, true);
+            bytes += sd::VideoBytes(m.pixels->width, m.pixels->height, m.pixels->format);
         }
     }
     if (!scenegraph::CheckRigs(document, rigs, why)) return false;
-    if (bytes > ipc::kMaxLiveBytes)
-        return Fail(why, Format(L"the scene's pictures take %llu MB of video memory, more than %llu MB", bytes >> 20, ipc::kMaxLiveBytes >> 20));
+    if (bytes > sd::kMaxVideoBytes)
+        return Fail(why, Format(L"the scene's pictures take %llu MB of video memory, more than %llu MB", bytes >> 20, sd::kMaxVideoBytes >> 20));
     next->document = state.document;
     next->revision = ++s.revision;
     s.next = std::move(next);

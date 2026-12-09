@@ -183,7 +183,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
         } else {
             sg::File f{file, {}};
             const size_t limit = entry->extension == "hlsl" ? sg::kMaxShaderBytes : entry->extension == "json" ? sg::kMaxLottieBytes :
-                entry->extension == "rig" ? rig::kMaxBytes : entry->extension == "tex" ? sg::kMaxTextureBytes : package::kMaxPictureBytes;
+                entry->extension == "rig" ? rig::kMaxBytes : entry->extension == "tex" ? sg::kMaxTextureBytes : sg::kMaxPictureBytes;
             if (!reader.Read(*entry,limit,&f.bytes,&why) || (total += f.bytes.size()) > sg::kMaxBundleBytes)
                 return Error(animelogon::i18n::Tr("scene_import.too_large"));
             files.push_back(std::move(f));
@@ -221,12 +221,15 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     info.height = std::max(1,(int)std::lround(d.height*stillScale));
     scene::Options options; options.importing = true; options.initial.data.time = d.still;
     if (!scene::Device(&device, &why) || !renderer.Start(device.Get(), files, trialWidth, trialHeight, options, &why)) return Error(why);
-    const ULONGLONG deadline = GetTickCount64()+60000;
+    sg::Files().swap(files);
+    // Making the textures takes as long as there is much to make them of: up to a gigabyte, on any graphics card.
+    const int seconds = 60 + (int)(total >> 22);
+    const ULONGLONG deadline = GetTickCount64()+seconds*1000ull;
     while (!renderer.Ready() && GetTickCount64()<deadline && !cancel) {
         renderer.Poll(); if (renderer.Failed(&why)) return Error(why); Sleep(5);
     }
     if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
-    if (!renderer.Ready()) return Error(animelogon::i18n::Tr("scene_import.timeout"));
+    if (!renderer.Ready()) return Error(animelogon::i18n::Tr("scene_import.timeout", {{L"seconds", std::to_wstring(seconds)}}));
     sg::Files library;
     if (!renderer.Normalized(&library,&why)) return Error(why);
     scene::Tier tier;
@@ -279,6 +282,19 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     ALOG(L"import: scene trial p95 %.2f ms at %dx%d, %d fps, %.2f scale, %llu MB of textures", milliseconds,trialWidth,trialHeight,tier.fps,tier.scale,
          (unsigned long long)(renderer.TextureBytes() >> 20));
     Result r; r.ok = true; r.name = info.name; if (progress) progress(1); return r;
+}
+Result SceneFromPackage(const package::Reader &reader, const package::Entry &entry, const std::wstring &dir, const std::wstring &name,
+                        const std::atomic<bool> &cancel, const Progress &progress) {
+    // Its archive is taken out of the package and removed again: the staging holds only what is committed.
+    const std::wstring archive = dir + L"\\wallpaper.alscene"; std::wstring why;
+    Result r;
+    {
+        package::Reader scene;
+        if (reader.Extract(entry,archive,&why) && scene.Open(archive,&why)) r = SceneWallpaper(scene,dir+L"\\wallpaper",name,cancel,progress);
+        else r.error = scene.TooLarge().limit ? TooLarge(scene.TooLarge()) : animelogon::i18n::Tr("package.error.scene", {{L"why", why}});
+    }
+    DeleteFileW(archive.c_str());
+    return r;
 }
 Result Scene(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel, const Progress &progress) {
     if (!kTakesScenes) {

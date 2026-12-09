@@ -170,8 +170,8 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     Stop();
     if (!device || width <= 0 || height <= 0 || width > 16384 || height > 16384 || (uint64_t)width * height > 64 * 1024 * 1024) return Fail(why, L"invalid scene canvas");
     const size_t room = PiecesFor(width, height, options.room);
-    const auto input = options.live ? std::vector<uint8_t>() : scenegraph::Pack(files);
-    if (input.empty() && !options.live) return Fail(why, L"the scene is too large");
+    auto input = options.live ? std::vector<uint8_t>() : scenegraph::Pack(files);
+    if (!options.live && (input.empty() || (!importing && input.size() > scenegraph::kMaxStoredBytes))) return Fail(why, L"the scene is too large");
     const size_t inputBytes = options.live ? sizeof(ipc::UpdateSection) : input.size();
     auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
     s->width = width; s->height = height; s->importing = importing; s->room = room;
@@ -180,7 +180,7 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Access().c_str(), SDDL_REVISION_1, &sd, nullptr)) return Fail(why, L"cannot protect scene IPC");
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
-    s->capacity = sizeof(ipc::Status) + (importing ? scenegraph::kMaxBundleBytes : 0);
+    s->capacity = sizeof(ipc::Status) + (importing ? scenegraph::kMaxStoredBytes : 0);
     s->commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
     s->inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)inputBytes, nullptr);
     s->statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)s->capacity, nullptr);
@@ -190,7 +190,7 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     bool ok = s->command && s->status && p;
     // A new section is all zeros: no update written yet.
     if (p && options.live) s->updates = static_cast<ipc::UpdateSection *>(p);
-    else if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); }
+    else if (p) { memcpy(p, input.data(), input.size()); UnmapViewOfFile(p); std::vector<uint8_t>().swap(input); }
     if (ok) {
         *s->command = ipc::Command{}; *s->status = ipc::Status{};
         s->command->adapter = ad.AdapterLuid; s->command->width = width; s->command->height = height;
@@ -460,9 +460,9 @@ bool LoadFiles(const std::wstring &dir, bool trusted, Files *files, scenegraph::
         if (name == L"video.mp4" || scenegraph::IsSoundFile(name)) continue;
         const auto ext = name.substr(name.find_last_of(L'.'));
         const size_t limit = ext == L".hlsl" ? scenegraph::kMaxShaderBytes : ext == L".dxbc" ? scenegraph::kMaxCompiledBytes :
-            ext == L".json" ? scenegraph::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : scenegraph::kMaxBundleBytes;
+            ext == L".json" ? scenegraph::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : scenegraph::kMaxStoredBytes;
         if (!read(name, limit)) return false;
-        if ((total += out.back().bytes.size()) > scenegraph::kMaxBundleBytes) return Fail(why, L"scene files exceed the size limit");
+        if ((total += out.back().bytes.size()) > scenegraph::kMaxStoredBytes) return Fail(why, L"scene files exceed the size limit");
     }
     *files = std::move(out); return true;
 }

@@ -91,12 +91,10 @@ using Bindings = std::map<std::wstring, uint32_t>;
 std::string WriteBindings(const Bindings &bindings);
 bool ReadBindings(std::string_view text, Bindings *out);
 
-// The most video memory a live scene's pictures and masks may take together, uncompressed with their
-// mipmaps: some twenty of 3840 x 2160, or five of 8192 x 4608. While another state takes its place,
-// the pictures of both are there. Windows counts them in the process's own memory, which its job
-// holds to kLiveMemory: both states', and what effects, frames and pictures on their way need.
-constexpr uint64_t kMaxLiveBytes = 1ull << 30, kLiveMemory = 3ull << 30;
-uint64_t LiveBytes(int width, int height, bool mask);
+// A live scene's pictures and masks take at most scenedraft::kMaxVideoBytes. While another state takes its
+// place, the pictures of both are there. Windows counts them in the process's own memory, which its job
+// holds to this: both states', and what effects, frames and pictures on their way need.
+constexpr uint64_t kLiveMemory = 3ull << 30;
 // Whether a live scene can show a document: its files are pictures, masks and rigs (a sound is not drawn).
 // Frame sequences, videos, Lottie animations and shaders are not part of a draft.
 bool CheckLive(const scenegraph::Document &document, std::wstring *why);

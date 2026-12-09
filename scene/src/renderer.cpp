@@ -433,7 +433,7 @@ struct Renderer::State {
             DXGI_ADAPTER_DESC desc{};
             const bool modest = SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
                 SUCCEEDED(adapter->GetDesc(&desc)) && desc.DedicatedVideoMemory < (2ull << 30);
-            limit = (modest ? 256ull : 512ull) << 20;
+            limit = modest ? sg::kMaxTextureBytes / 2 : sg::kMaxTextureBytes;
         }
         // A layer with a rig keeps pictures of its own besides, at the size it has on the canvas. They are
         // taken off, as long as that leaves the textures half.
@@ -1473,12 +1473,12 @@ bool Renderer::MakePicture(uint32_t number, bool mask, int width, int height, st
     const int most = (int)texture::kMaxSide;
     if (width < 1 || height < 1 || width > most || height > most) return Fail(why, L"picture size out of range");
     if (s.drafts.count(number) || s.drafts.size() >= 4 * sg::kMaxImages) return Fail(why, L"too many pictures, or one made twice");
-    const uint64_t bytes = ipc::LiveBytes(width, height, mask);
+    const uint64_t bytes = scenedraft::VideoBytes(width, height, mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
     s.Reclaim(bytes);
     State::Draft d;
     d.mask = mask;
     // Twice the limit, for a document's pictures beside those of the one it takes the place of.
-    if (s.textureBytes + bytes > 2 * ipc::kMaxLiveBytes) d.why = L"the pictures take too much video memory";
+    if (s.textureBytes + bytes > 2 * scenedraft::kMaxVideoBytes) d.why = L"the pictures take too much video memory";
     else {
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = (UINT)width; desc.Height = (UINT)height;
@@ -1556,7 +1556,7 @@ bool Renderer::DropPicture(uint32_t number, std::wstring *why) {
     // The document shown keeps its own hold of the texture, if it still names it.
     s.Settle(&d);
     if (d.picture.texture) {
-        const uint64_t bytes = ipc::LiveBytes(d.picture.width, d.picture.height, d.mask);
+        const uint64_t bytes = scenedraft::VideoBytes(d.picture.width, d.picture.height, d.mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
         s.textureBytes -= bytes;
         if (std::none_of(s.bound.begin(), s.bound.end(), [&](const auto &b) { return b.second == number; })) s.released += bytes;
     }
@@ -1595,7 +1595,7 @@ bool Renderer::Show(std::string_view document, const std::map<std::wstring, uint
         if (!s.drafts.count(number)) {
             const State::Texture &t = s.pictures[asset];
             const sg::Asset *was = s.d.FindAsset(asset);
-            s.released += ipc::LiveBytes(t.width, t.height, was && was->kind == sg::AssetKind::Mask);
+            s.released += scenedraft::VideoBytes(t.width, t.height, was && was->kind == sg::AssetKind::Mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
         }
     // Nothing that points into the document shown until now may outlive it.
     s.HandOn(next);

@@ -22,7 +22,7 @@ int wmain(int argc, wchar_t **argv) {
     for (int i = 0; i < 5; ++i) handles[i] = reinterpret_cast<HANDLE>(_wcstoui64(argv[i+1], nullptr, 10));
     const auto *command = static_cast<const ipc::Command *>(MapViewOfFile(handles[0], FILE_MAP_READ, 0, 0, sizeof(ipc::Command)));
     if (!command || command->version != ipc::kVersion || command->inputBytes > scenegraph::kMaxBundleBytes || command->inputBytes < 8 ||
-        command->outputBytes < sizeof(ipc::Status) || command->outputBytes > sizeof(ipc::Status)+scenegraph::kMaxBundleBytes) return 2;
+        command->outputBytes < sizeof(ipc::Status) || command->outputBytes > sizeof(ipc::Status)+scenegraph::kMaxStoredBytes) return 2;
     auto *status = static_cast<ipc::Status *>(MapViewOfFile(handles[2], FILE_MAP_WRITE, 0, 0, command->outputBytes));
     const auto *bytes = static_cast<const uint8_t *>(MapViewOfFile(handles[1], FILE_MAP_READ, 0, 0, command->inputBytes));
     if (!status || !bytes) return 3;
@@ -77,7 +77,7 @@ int wmain(int argc, wchar_t **argv) {
     if (live) return DrawLive(*command, status, reinterpret_cast<const ipc::UpdateSection *>(bytes), device.Get(), output.Get(), fail);
     if (command->importing) {
         Files library;
-        if (!Import(device.Get(), files, &library, &why, (int)command->width, (int)command->height)) return fail(why);
+        if (!Import(device.Get(), std::move(files), &library, &why, (int)command->width, (int)command->height)) return fail(why);
         files = std::move(library);
         const auto packed = scenegraph::Pack(files);
         if (packed.empty() || packed.size() > command->outputBytes-sizeof(ipc::Status)) return fail(L"imported scene is too large");

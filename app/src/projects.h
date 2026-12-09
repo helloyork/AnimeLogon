@@ -189,6 +189,7 @@ private:
     bool Stand(bool anew = false) const;
     std::vector<std::wstring> Stack() const;
     sceneedit::Result Apart(sceneedit::Result result) const;
+    bool TooMuch(const project::Animation &next) const;
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;

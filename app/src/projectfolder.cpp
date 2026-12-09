@@ -479,19 +479,29 @@ PixelsRef Folder::Get(const std::wstring &name) const {
     return p;
 }
 
-bool Folder::SizeOf(const std::wstring &name, int *width, int *height) const {
-    if (!IsPixelsName(name)) return false;
-    HANDLE h = CreateFileW(PixelsPath(name).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+static bool ReadHead(const std::wstring &path, Head *head) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     uint8_t bytes[sizeof(Head)];
     DWORD got = 0;
-    Head head{};
-    const bool ok = ReadFile(h, bytes, sizeof(bytes), &got, nullptr) && HeadOf(bytes, got, &head);
+    const bool ok = ReadFile(h, bytes, sizeof(bytes), &got, nullptr) && HeadOf(bytes, got, head);
     CloseHandle(h);
-    if (!ok) return false;
+    return ok;
+}
+
+bool Folder::SizeOf(const std::wstring &name, int *width, int *height) const {
+    Head head{};
+    if (!IsPixelsName(name) || !ReadHead(PixelsPath(name), &head)) return false;
     *width = (int)head.width;
     *height = (int)head.height;
     return true;
+}
+
+uint64_t Folder::VideoBytes(const std::wstring &name) const {
+    Head head{};
+    if (!IsPixelsName(name) || !ReadHead(PixelsPath(name), &head) || head.format == NumberOf(scenedraft::Format::Rig)) return 0;
+    const bool mask = head.format == NumberOf(scenedraft::Format::Mask);
+    return scenedraft::VideoBytes((int)head.width, (int)head.height, mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
 }
 
 void Folder::Tidy() {

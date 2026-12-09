@@ -122,7 +122,7 @@ namespace {
 
 // The scene as the archive an author would pack: scene.xml, and each picture and mask as the PNG it names.
 bool PackScene(const scenedraft::State &state, const project::Folder &folder, const std::wstring &workDir, const std::atomic<bool> &cancel,
-               std::vector<uint8_t> *archive, std::wstring *why) {
+               const std::wstring &archive, std::wstring *why) {
     scenegraph::Document d;
     if (!scenegraph::Parse(state.document, scenegraph::Mode::Package, &d, why)) return false;
     std::vector<package::Item> items{{"scene.xml", L"", {state.document.begin(), state.document.end()}}};
@@ -147,7 +147,7 @@ bool PackScene(const scenedraft::State &state, const project::Folder &folder, co
         }
         items.push_back({ToUtf8(a.files.front()), file, {}});
     }
-    return package::WriteToMemory(items, archive, why);
+    return package::Write(items, archive, why);
 }
 
 // theme.xml of `items` or of a staged package, naming `wallpaper` and having `layers`.
@@ -309,8 +309,8 @@ bool Items(const Snapshot &p, const std::wstring &workDir, bool pictures, const 
             ALOG(L"project: no picture stands for the scene of %s: %s", p.info.id.c_str(), why.c_str());
             made.clear();
         }
-        made.push_back({ToUtf8(kSceneFile), L"", {}});
-        return PackScene(shown, *p.folder, workDir, cancel, &made.front().bytes, &why) && NameWallpaper(built, kSceneFile, layers, &text, &why);
+        made.push_back({ToUtf8(kSceneFile), workDir + L"\\" + kSceneFile, {}});
+        return PackScene(shown, *p.folder, workDir, cancel, made.front().file, &why) && NameWallpaper(built, kSceneFile, layers, &text, &why);
     };
     if (!pack()) {
         if (!cancel) {
@@ -418,10 +418,10 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     };
     // A scene goes in by the same door as an author's, and the rest of the package without it.
     const auto scene = std::find_if(items.begin(), items.end(), [](const package::Item &i) { return i.name == ToUtf8(kSceneFile); });
-    std::vector<uint8_t> archive;
+    std::wstring archive;
     std::vector<theme::Layer> layers;
     if (scene != items.end()) {
-        archive = std::move(scene->bytes);
+        archive = scene->file;
         items.erase(scene);
         std::string text;
         std::vector<uint8_t> &xml = items.front().bytes;
@@ -440,7 +440,7 @@ staging::Result Stage(const Snapshot &p, const std::wstring &dir, const std::ato
     staging::Result r = staging::Package(file, dir, cancel, part(0.2, archive.empty() ? 1 : 0.4));
     if (!r.ok || archive.empty()) return r;
     package::Reader reader;
-    if (!reader.OpenBytes(std::move(archive), &why)) {
+    if (!reader.Open(archive, &why)) {
         ALOG(L"project: %s", why.c_str());
         return failed;
     }

@@ -393,8 +393,8 @@ TEST(LiveSceneChangesWithoutAnotherRenderer) {
     CHECK(Current(&live, &f) && At(f.bgra, 150, 50) == (199u << 8 | 255) && At(f.bgra, 50, 50) == 0);
     CHECK(live.ProcessId() == pid);
     uint64_t pictures = 0;
-    for (int i = 0; i < 300 && pictures != ipc::LiveBytes(899, 500, false) + ipc::LiveBytes(100, 100, true); ++i, Sleep(10)) live.VideoMemory(&pictures);
-    CHECK(pictures == ipc::LiveBytes(899, 500, false) + ipc::LiveBytes(100, 100, true));
+    for (int i = 0; i < 300 && pictures != sd::VideoBytes(899, 500, sd::Format::Color) + sd::VideoBytes(100, 100, sd::Format::Mask); ++i, Sleep(10)) live.VideoMemory(&pictures);
+    CHECK(pictures == sd::VideoBytes(899, 500, sd::Format::Color) + sd::VideoBytes(100, 100, sd::Format::Mask));
     // And it is there still, after the last frame looked at.
     CHECK(!live.Failed(&why));
 }
@@ -442,8 +442,8 @@ TEST(LiveSceneHasRoomToChangeEverythingAtItsLargest) {
     if (!HasCard() || !HasMemory(6ull << 30)) return;
     Draft draft;
     const auto one = Solid(8192, 4608, 0xFFFF0000), other = Solid(8192, 4608, 0xFF0000FF);
-    const uint64_t each = ipc::LiveBytes(8192, 4608, false);
-    const int count = (int)(ipc::kMaxLiveBytes / each);
+    const uint64_t each = sd::VideoBytes(8192, 4608, sd::Format::Color);
+    const int count = (int)(sd::kMaxVideoBytes / each);
     const auto state = [&](int turn, int pictures) {
         sd::State st;
         std::string assets, nodes;

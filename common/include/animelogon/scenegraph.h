@@ -319,8 +319,17 @@ std::vector<std::array<std::wstring, 3>> PresetValues();
 // A scene's files by name, as they travel to and from scene.exe in one envelope with bounded
 // counts, names and lengths and no pointers.
 constexpr size_t kMaxFiles = 4096;
-constexpr size_t kMaxBundleBytes = 640ull * 1024 * 1024;
-constexpr size_t kMaxTextureBytes = 512ull * 1024 * 1024;  // every texture together, in video memory
+// How large a scene may be, at each step on its way:
+//   as its author packs it       kMaxBundleBytes, the whole archive, each picture in it kMaxPictureBytes;
+//   as the library keeps it      kMaxTextureBytes of textures, kMaxStoredBytes with everything but its
+//                                video and its sounds;
+//   in the Editor                scenedraft::kMaxVideoBytes, which never makes more than either takes;
+//   while it is shown            what the person allows it, by itself kMaxTextureBytes, or half on a card
+//                                with little memory: the finest levels of the largest pictures are left out.
+constexpr size_t kMaxBundleBytes = 1024ull * 1024 * 1024;   // an envelope of files, as much as package::kMaxArchiveBytes
+constexpr size_t kMaxPictureBytes = 272ull * 1024 * 1024;   // the largest picture a draft has, as a PNG that does not get smaller
+constexpr size_t kMaxTextureBytes = 512ull * 1024 * 1024;   // every texture together with its mipmaps, as video memory has them
+constexpr size_t kMaxStoredBytes = 640ull * 1024 * 1024;
 constexpr size_t kMaxShaderBytes = 64 * 1024, kMaxCompiledBytes = 1024 * 1024, kMaxLottieBytes = 16 * 1024 * 1024;
 // A sound as a package carries it (WAV, MP3, M4A or FLAC), and as the library keeps it: 48 kHz 16-bit
 // stereo PCM in a WAV file (animelogon/wallpaper.h IsCanonicalWav), at most kMaxSoundSeconds long.

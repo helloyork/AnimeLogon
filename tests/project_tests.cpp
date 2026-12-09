@@ -16,6 +16,7 @@
 #include "animelogon/sha256.h"
 #include "junction.h"
 #include "pictures.h"
+#include "sceneimport.h"
 #include "scenestill.h"
 
 using namespace projectbox;
@@ -450,6 +451,82 @@ TEST(ProjectWithASceneBuiltAndWritten) {
     CHECK(shown.Find("scene.xml") && shown.Read(*shown.Find("scene.xml"), 1 << 20, &xml, &page.why));
     CHECK(std::string(xml.begin(), xml.end()).find("hidden") == std::string::npos && std::string(xml.begin(), xml.end()).find("bend") == std::string::npos);
     secure::RemoveTree(import);
+}
+
+// A draft's pictures and masks take at most what a scene made of them may have, and past it nothing is added; what
+// has too much can still lose some.
+TEST(ProjectTakesNoMoreThanASceneMayHave) {
+    using scenedraft::VideoBytes;
+    using F = scenedraft::Format;
+    CHECK(VideoBytes(4, 2, F::Color) == (8 + 2 + 1) * 4 && VideoBytes(1, 1, F::Mask) == 1 && VideoBytes(900, 1, F::Rig) == 0);
+    static_assert(scenedraft::kMaxVideoBytes / 2 <= scenegraph::kMaxTextureBytes);
+    static_assert((uint64_t)scenedraft::kMaxSide * scenedraft::kMaxSide * 4 < scenegraph::kMaxPictureBytes);
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    Pixels large;
+    large.width = large.height = 8192;
+    large.bytes.assign((size_t)8192 * 8192 * 4, 255);
+    for (int i = 0; i < 2; ++i) CHECK(page.projects.Picture(page.library, large, {}, L"", &page.made, &page.why));
+    const std::vector<std::wstring> last = page.made;
+    const project::Moment before = page.projects.now();
+    large.bytes[0] = 1;
+    CHECK(page.projects.Picture(page.library, large, {}, L"", &page.made, &page.why) == false && page.projects.now() == before);
+    std::printf("  %s\n", ToUtf8(page.why).c_str());
+    CHECK(page.why.find(L"1024 MB") != std::wstring::npos);
+    large.height = 1024;
+    large.bytes.resize((size_t)8192 * 1024 * 4);
+    CHECK(page.projects.Picture(page.library, large, {}, L"", &page.made, &page.why));
+}
+
+// A project as large as the Editor takes (scenedraft::kMaxVideoBytes), of pictures that hardly compress: built into
+// the library, and out as a package and in again. It writes some gigabytes and takes a minute or two, so it only
+// runs when ANIMELOGON_LARGE_PROJECT is set: to "opaque" or, for pictures whose transparency is grain too, "soft".
+TEST(ProjectAtTheLimitGoesOutAndInAgain) {
+    const char *kind = std::getenv("ANIMELOGON_LARGE_PROJECT");
+    if (!kind || !*kind || !CanImport()) return;
+    const bool soft = !std::strcmp(kind, "soft");
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    uint32_t state = 1;
+    const auto grain = [&](int width, int height) {
+        Pixels p;
+        p.width = width;
+        p.height = height;
+        p.bytes.resize((size_t)width * height * 4);
+        for (size_t i = 0; i < p.bytes.size(); i += 4) {
+            state ^= state << 13, state ^= state >> 17, state ^= state << 5;
+            std::memcpy(&p.bytes[i], &state, 4);
+            if (!soft) p.bytes[i + 3] = 255;
+        }
+        return p;
+    };
+    const ULONGLONG from = GetTickCount64();
+    const auto since = [from] { return (GetTickCount64() - from) / 1000.0; };
+    for (const int height : {8192, 8192, 8100}) CHECK(page.projects.Picture(page.library, grain(8192, height), {}, L"", &page.made, &page.why));
+    CHECK(page.Edit(LR"({"do":"add","kind":"particles","preset":"dust"})"));
+    std::printf("  made after %.0f s\n", since());
+    const auto taken = projectbuild::Take(*page.projects.folder(), page.projects.now(), page.library.settings());
+    const std::atomic<bool> cancel{false};
+    const std::wstring staged = staging::NewImportDir();
+    const staging::Result r = projectbuild::Stage(*taken, staged, cancel, {});
+    std::printf("  staged after %.0f s: %s\n", since(), r.ok ? "ok" : ToUtf8(r.error).c_str());
+    CHECK(r.ok);
+    secure::RemoveTree(staged);
+    const std::wstring file = box.dir + L"\\out.altheme";
+    const bool written = projectbuild::WriteTheme(*taken, file, true, cancel, &page.why);
+    std::printf("  written after %.0f s: %s\n", since(), written ? "ok" : ToUtf8(page.why).c_str());
+    CHECK(written);
+    if (!written) return;
+    package::Reader reader;
+    CHECK(reader.Open(file, &page.why) && reader.Wallpaper());
+    if (!reader.Wallpaper()) return;
+    const std::wstring again = staging::NewImportDir();
+    const staging::Result in = staging::SceneFromPackage(reader, *reader.Wallpaper(), again, L"Harbour", cancel, {});
+    std::printf("  %u MB, in again after %.0f s: %s\n", reader.Wallpaper()->size >> 20, since(), in.ok ? "ok" : ToUtf8(in.error).c_str());
+    CHECK(in.ok && GetFileAttributesW((again + L"\\wallpaper.alscene").c_str()) == INVALID_FILE_ATTRIBUTES);
+    secure::RemoveTree(again);
 }
 
 int Off(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {

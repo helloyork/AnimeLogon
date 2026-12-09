@@ -293,9 +293,9 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
         const uint64_t size = SizeOf(h.get());
         const uint64_t limit = ext == L".hlsl" ? sg::kMaxShaderBytes : ext == L".dxbc" ? sg::kMaxCompiledBytes :
             ext == L".json" ? sg::kMaxLottieBytes : ext == L".rig" ? rig::kMaxBytes : sg::IsSoundFile(name) ? sg::kMaxStoredSoundBytes :
-            ext == L".mp4" || ext == L".wav" ? package::kMaxArchiveBytes : sg::kMaxBundleBytes;
+            ext == L".mp4" || ext == L".wav" ? package::kMaxArchiveBytes : sg::kMaxStoredBytes;
         if (!size || size > limit) return Fail(why, name + L" is empty or too large");
-        if (ext != L".mp4" && ext != L".wav" && (total += size) > sg::kMaxBundleBytes) return Fail(why, L"scene files are too large");
+        if (ext != L".mp4" && ext != L".wav" && (total += size) > sg::kMaxStoredBytes) return Fail(why, L"scene files are too large");
         uint8_t head[bitmap::kHeaderBytes > texture::kMaxHeaderBytes ? bitmap::kHeaderBytes : texture::kMaxHeaderBytes]{};
         if (ext == L".bmp") {
             int width = 0, height = 0;

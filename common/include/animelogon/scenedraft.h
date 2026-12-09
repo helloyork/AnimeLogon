@@ -37,6 +37,20 @@ struct Pixels {
 using PixelsRef = std::shared_ptr<const Pixels>;
 
 constexpr int BytesPerPixel(Format format) { return format == Format::Color ? 4 : 1; }
+
+// The video memory pixels take while they are edited: as they are, with their mipmaps.
+constexpr uint64_t VideoBytes(int width, int height, Format format) {
+    uint64_t bytes = 0;
+    if (format == Format::Rig) return 0;
+    for (;; width = width > 1 ? width / 2 : 1, height = height > 1 ? height / 2 : 1) {
+        bytes += (uint64_t)width * (uint64_t)height * (uint64_t)BytesPerPixel(format);
+        if (width <= 1 && height <= 1) return bytes;
+    }
+}
+// The most a draft's pictures and masks may take together: some twenty of 3840 x 2160, or three of
+// 8192 x 8192. Compressed, a picture takes a quarter of it and a mask half, so whatever a draft holds
+// fits what an imported scene may have (scenegraph::kMaxTextureBytes).
+constexpr uint64_t kMaxVideoBytes = 1ull << 30;
 // Whether the sizes are within the limits and `bytes` is as long as they say.
 inline bool Valid(const Pixels &p) {
     if (p.format == Format::Rig) return p.height == 1 && p.width > 0 && (size_t)p.width <= kMaxRigBytes && p.bytes.size() == (size_t)p.width;

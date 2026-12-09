@@ -98,14 +98,6 @@ bool ReadBindings(std::string_view text, Bindings *out) {
     return true;
 }
 
-uint64_t LiveBytes(int width, int height, bool mask) {
-    uint64_t bytes = 0;
-    for (int w = width, h = height;; w = std::max(1, w / 2), h = std::max(1, h / 2)) {
-        bytes += (uint64_t)w * (uint64_t)h * (mask ? 1 : 4);
-        if (w <= 1 && h <= 1) return bytes;
-    }
-}
-
 bool CheckLive(const scenegraph::Document &document, std::wstring *why) {
     for (const auto &a : document.assets) {
         const wchar_t *what = nullptr;

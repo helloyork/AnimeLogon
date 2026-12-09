@@ -27,6 +27,11 @@ constexpr size_t kMostSteps = 1000, kMostRecent = 20, kMostKnown = 200;
 // The id the changes are written under on their way through settings.ini's form.
 const std::wstring kAnyTheme = L"0000000000000000";
 
+bool RefuseMemory(std::wstring *why) {
+    *why = i18n::Tr("project.refused.video_memory", {{L"n", std::to_wstring(scenedraft::kMaxVideoBytes >> 20)}});
+    return false;
+}
+
 bool Refuse(const char *key, std::wstring *why) {
     *why = i18n::Tr(key);
     return false;
@@ -633,6 +638,7 @@ bool Projects::Animate(Library &library, std::wstring *why) {
     }
     const sceneedit::Result r = Apart(sceneedit::FromPicture(open_->folder->info().name, name, pixels->width, pixels->height, cuts));
     if (!r) return Refuse("project.refused.picture", why);
+    if (TooMuch(*r.moment)) return RefuseMemory(why);
     project::Moment next = open_->now;
     TakeIn(&next);
     next.animation = r.moment;
@@ -658,6 +664,20 @@ sceneedit::Result Projects::Apart(sceneedit::Result r) const {
     return given;
 }
 
+// Whether the pictures and masks of `next` take more than a draft may, and more than those of now: one that has
+// too much already can still be made smaller.
+bool Projects::TooMuch(const project::Animation &next) const {
+    const project::Animation *now = open_->now.animation.get();
+    if (now && now->scene.pixels == next.scene.pixels) return false;
+    const auto bytes = [this](const project::Animation &of) {
+        uint64_t all = 0;
+        for (const auto &[asset, name] : of.scene.pixels) all += open_->folder->VideoBytes(name);
+        return all;
+    };
+    const uint64_t all = bytes(next);
+    return all > scenedraft::kMaxVideoBytes && (!now || all > bytes(*now));
+}
+
 bool Projects::Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
                    const std::vector<std::wstring> *stack) {
     const sceneedit::Result r = stack ? result : Apart(result);
@@ -665,6 +685,7 @@ bool Projects::Set(Library &library, const sceneedit::Result &result, std::vecto
         *why = r.why;
         return false;
     }
+    if (TooMuch(*r.moment)) return RefuseMemory(why);
     project::Moment next = open_->now;
     next.animation = r.moment;
     Put(library, std::move(next), stack ? *stack : Restacked(Stack(), Ids(open_->layers), Ids(sceneedit::Tops(*r.moment))));

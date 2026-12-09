@@ -15,6 +15,7 @@
 namespace animelogon::package {
 
 static_assert(kMaxPictureBytes == image::kMaxSourceBytes, "a packed picture must be one the importer accepts");
+static_assert(scenegraph::kMaxBundleBytes == kMaxArchiveBytes, "whatever a scene's archive holds can be handed to the renderer");
 static_assert(kMaxXmlBytes == theme::kMaxBytes, "a packed theme.xml must be one the parser accepts");
 static_assert(kMaxLayers == theme::kMaxLayers, "a package carries as many shapes as a theme has layers");
 static_assert(kMaxGreetingSounds == kGreetingSoundsMax, "a package carries as many greeting sounds as a greeting plays from");
@@ -158,7 +159,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Component: return extension == "alcomp" ? kMaxPackedComponentBytes : kMaxXmlBytes;
     case Kind::Scene: return scenegraph::kMaxTextBytes;
     case Kind::Preview: return kMaxPreviewBytes;
-    case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" || extension == "alscene" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
     case Kind::Greeting: return kMaxGreetingBytes;
     case Kind::Layer: return kMaxLayerBytes;
@@ -173,7 +174,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
         if (extension == "tex") return scenegraph::kMaxTextureBytes;
         if (extension == "rig") return rig::kMaxBytes;
         if (extension == "wav" || extension == "mp3" || extension == "m4a" || extension == "flac") return scenegraph::kMaxSoundBytes;
-        return extension == "mp4" || extension == "mov" || extension == "mkv" || extension == "webm" ? kMaxArchiveBytes : kMaxPictureBytes;
+        return extension == "mp4" || extension == "mov" || extension == "mkv" || extension == "webm" ? kMaxArchiveBytes : scenegraph::kMaxPictureBytes;
     case Kind::PluginManifest: return kMaxPluginManifestBytes;
     case Kind::PluginSignature: return kPluginSignatureBytes;
     case Kind::PluginFile: return kMaxPluginFileBytes;

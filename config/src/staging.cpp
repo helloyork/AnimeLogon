@@ -717,9 +717,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         if (t.wallpaper == L"wallpaper.alweb") {
             r = WebFromPackage(reader, *wallpaper, dir, t.name, cancel, progress);
         } else if (t.wallpaper == L"wallpaper.alscene") {
-            package::Reader sceneReader;
-            if (!reader.Read(*wallpaper,package::kMaxPictureBytes,&bytes,&why) || !sceneReader.OpenBytes(std::move(bytes),&why)) return Error(animelogon::i18n::Tr("package.error.scene", {{L"why", why}}));
-            r = SceneWallpaper(sceneReader,wallpaperDir,t.name,cancel,progress);
+            r = SceneFromPackage(reader, *wallpaper, dir, t.name, cancel, progress);
         } else if (t.wallpaper == L"wallpaper.mp4" && reader.File() != INVALID_HANDLE_VALUE) {
             // Entries are stored (package.h), so the video is read where it lies in the package,
             // which stays open, and unwritable, until it is transcoded: no copy of a video of up to
