@@ -34,6 +34,7 @@
 #include "pictures.h"
 #include "projectbuild.h"
 #include "projects.h"
+#include "restarts.h"
 #include "feeddata.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
@@ -794,9 +795,9 @@ private:
     std::wstring card_;           // the `render_gpu` the previews draw by (FollowCard)
     LUID cardDisplay_{};          // and the adapter the main display was on
     ULONGLONG browserAsked_ = 0;  // when StartBrowser was first called
-    // The browser ended and took the page with it: when, and how often lately.
-    ULONGLONG browserEnded_ = 0;
-    int browserEnds_ = 0;
+    // The page's process ended, or the browser, which takes the page with it: each is started again.
+    Restarts pageRestarts_, browserRestarts_;
+    void PageEnded();
     void BrowserEnded();
     std::wstring lockKey_;
     ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;

@@ -28,6 +28,7 @@
 #include "livepanels.h"
 #include "pictures.h"
 #include "lockcontest.h"
+#include "restarts.h"
 #include "staging.h"
 #include "traymenu.h"
 
@@ -998,6 +999,18 @@ TEST(AppLibraryUndoesAGestureAsOneStep) {
     CHECK(!l.Redo());
     CHECK(l.Reset() && !l.settings().themeOverrides.count(kThemeT));
     CHECK(l.Undo() && Own(l, kThemeT, L"clock").size() == 3);
+}
+
+// A page that fails as soon as it is loaded is loaded again three times, and then left.
+TEST(AppStartsWhatEndsAgainThreeTimesAMinute) {
+    app::Restarts r;
+    int started = 0;
+    for (uint64_t now = 1000; now < 30000; now += 500) started += r.Again(now);
+    CHECK(started == 3);
+    // Within any minute, not only while one end follows another: at 1000, 1500 and 2000 so far.
+    CHECK(!r.Again(60999) && r.Again(61000) && !r.Again(61400) && r.Again(61500) && r.Again(62000) && !r.Again(62001));
+    app::Restarts seldom;
+    for (uint64_t now = 0; now < 3600000; now += 20000) CHECK(seldom.Again(now));
 }
 
 TEST(AppLibraryAddsHidesAndRemovesInstances) {

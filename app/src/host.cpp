@@ -938,12 +938,16 @@ void Host::StartWebView() {
     StartBrowser();
 }
 
+void Host::PageEnded() {
+    if (pageRestarts_.Again(GetTickCount64())) view_->Reload();
+    else ALOG(L"WebView2: the page is not loaded again: it ended more than %d times within a minute", Restarts::kMost);
+}
+
 void Host::BrowserEnded() {
-    // Not over and over, should it not stay.
-    const ULONGLONG now = GetTickCount64();
-    browserEnds_ = now - browserEnded_ < 60000 ? browserEnds_ + 1 : 1;
-    browserEnded_ = now;
-    if (browserEnds_ > 3) return;
+    if (!browserRestarts_.Again(GetTickCount64())) {
+        ALOG(L"WebView2: the browser is not started again: it ended more than %d times within a minute", Restarts::kMost);
+        return;
+    }
     // Everything made by it goes, outside its own call.
     SetTimer(hwnd_, kBrowserTimer, 300, nullptr);
 }
@@ -1074,7 +1078,7 @@ void Host::StartBrowser() {
                                    // the browser itself, which is started again.
                                    view_->add_ProcessFailed(
                                        Callback<ICoreWebView2ProcessFailedEventHandler>(
-                                           [this](ICoreWebView2 *view, ICoreWebView2ProcessFailedEventArgs *args) {
+                                           [this](ICoreWebView2 *, ICoreWebView2ProcessFailedEventArgs *args) {
                                                COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                                                COREWEBVIEW2_PROCESS_FAILED_REASON reason{};
                                                int code = 0;
@@ -1085,7 +1089,7 @@ void Host::StartBrowser() {
                                                    more->get_ExitCode(&code);
                                                }
                                                ALOG(L"WebView2: a process ended by itself: kind %d, reason %d, code 0x%08X", (int)kind, (int)reason, (unsigned)code);
-                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) view->Reload();
+                                               if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) PageEnded();
                                                if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) BrowserEnded();
                                                return S_OK;
                                            })

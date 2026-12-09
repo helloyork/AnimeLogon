@@ -53,7 +53,7 @@ Changes merged into the develop branch for the next release.
 - When Windows signs in automatically, without a key having been pressed on the lock screen, a plug-in that was working is no longer counted as having failed. Before, after three such starts in a row it could show only its still picture.
 - A web wallpaper that starts with the PC has a minute to show its page, instead of 15 seconds, before that start is counted as failed and shows only its still picture.
 - Opening AnimeLogon again a moment after closing it, while a busy PC is still ending it, no longer does nothing: the new window comes up once the old one has gone.
-- When the browser component that shows AnimeLogon's windows (Microsoft Edge WebView2) ends unexpectedly, the window loads its page again instead of staying empty.
+- When the browser component that shows AnimeLogon's windows (Microsoft Edge WebView2) ends unexpectedly, the window loads its page again instead of staying empty. A page that keeps ending is loaded again at most three times a minute; before, without end.
 - The theme of a plug-in that draws characters in front of components no longer turns black on the lock screen when **Blur** is set for its wallpaper.
 - A theme package made for a later version of AnimeLogon, from this version on, is said to need a newer AnimeLogon instead of not being a valid theme package.
 - When a theme package, or a file in it, is too large to be imported, the message says which and how large it may be. Before, it only said that it was not a valid theme package.
