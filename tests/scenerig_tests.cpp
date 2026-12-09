@@ -534,12 +534,28 @@ TEST(SceneBentLayerIsPickedWhereItIs) {
     CHECK(at(140, 90, nullptr) == L"back" && at(82, 140, nullptr) == L"l back");
 }
 
-// With ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', what a 4K frame of each costs on
-// this machine's card, in one picture and in pieces divided at its topmost nodes, and whether opening them over and
-// over leaves anything behind.
+// With ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', what a frame of each costs on this
+// machine's graphics card: the card's and the processor's time and the memory. A software renderer measures
+// nothing and is refused. Also, each a list with ';' between:
+//   ANIMELOGON_SCENE_SIZES    displays, as 1920x1080; 3840x2160 without
+//   ANIMELOGON_SCENE_QUALITY  highest, high, medium or low, as render_quality draws them; high without
+//   ANIMELOGON_SCENE_PIECES   how many pieces, divided at the topmost nodes; 0, 1, 2 and 4 without
+// With none of the three, the scenes are also opened over and over, to see whether that leaves anything behind.
 TEST(SceneCostsOnThisMachine) {
-    wchar_t list[4096];
-    if (!GetEnvironmentVariableW(L"ANIMELOGON_SCENES", list, 4096)) return;
+    const auto listed = [](const wchar_t *name, const wchar_t *without) {
+        std::vector<wchar_t> text(32767);
+        std::wstring rest = GetEnvironmentVariableW(name, text.data(), (DWORD)text.size()) ? text.data() : without;
+        std::vector<std::wstring> out;
+        while (!rest.empty()) {
+            const size_t end = std::min(rest.find(L';'), rest.size());
+            if (end) out.push_back(rest.substr(0, end));
+            rest.erase(0, end + 1);
+        }
+        return out;
+    };
+    const auto set = [](const wchar_t *name) { return GetEnvironmentVariableW(name, nullptr, 0) > 0; };
+    const std::vector<std::wstring> scenes = listed(L"ANIMELOGON_SCENES", L"");
+    if (scenes.empty()) return;
     ComPtr<ID3D11Device> device;
     std::wstring why;
     CHECK(scene::Device(&device, &why));
@@ -552,48 +568,65 @@ TEST(SceneCostsOnThisMachine) {
     device.As(&dxgi);
     dxgi->GetAdapter(&adapter);
     adapter.As(&adapter3);
+    DXGI_ADAPTER_DESC card{};
+    adapter->GetDesc(&card);
+    std::wprintf(L"    adapter: %s (%04X:%04X), %zu MB of its own\n", card.Description, card.VendorId, card.DeviceId, card.DedicatedVideoMemory / 1048576);
+    if (card.VendorId == 0x1414) {
+        std::printf("    a software renderer: nothing measured\n");
+        return;
+    }
+    // An integrated card's memory is the machine's, so both kinds count.
     const auto used = [&] {
         context->ClearState();
         context->Flush();
         ComPtr<IDXGIDevice3> trim;
         if (SUCCEEDED(device.As(&trim))) trim->Trim();
         Sleep(300);
-        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-        adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
-        return info.CurrentUsage / 1048576.0;
+        double sum = 0;
+        for (const auto segment : {DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL}) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0, segment, &info))) sum += info.CurrentUsage / 1048576.0;
+        }
+        return sum;
     };
     D3D11_TEXTURE2D_DESC d{};
-    d.Width = 3840; d.Height = 2160; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    const bool chosen = set(L"ANIMELOGON_SCENE_SIZES") || set(L"ANIMELOGON_SCENE_QUALITY") || set(L"ANIMELOGON_SCENE_PIECES");
     const double before = used();
     double after = 0;
-    for (int round = 0; round < 10; ++round) {
-        std::wstring rest = list;
-        while (!rest.empty()) {
-            const size_t end = std::min(rest.find(L';'), rest.size());
-            const std::wstring dir = rest.substr(0, end);
-            rest.erase(0, end + 1);
-            for (const size_t room : {0, 1, 2, 4}) {
+    for (int round = 0; round < (chosen ? 1 : 10); ++round) {
+        for (const std::wstring &size : listed(L"ANIMELOGON_SCENE_SIZES", L"3840x2160"))
+        for (const std::wstring &level : listed(L"ANIMELOGON_SCENE_QUALITY", L"high"))
+        for (const std::wstring &dir : scenes)
+            for (const std::wstring &number : listed(L"ANIMELOGON_SCENE_PIECES", L"0;1;2;4")) {
+                const size_t room = (size_t)_wtoi(number.c_str());
+                int width = 0, height = 0;
+                RenderQuality quality{};
+                CHECK(swscanf_s(size.c_str(), L"%dx%d", &width, &height) == 2 && Parse(level, &quality) && room <= scene::kMaxPieces);
+                // As scene.exe draws at each.
+                const float scale = quality == RenderQuality::Medium ? .75f : quality == RenderQuality::Low ? .5f : 1.f;
                 scene::Files files;
                 sg::Document document;
                 scene::Renderer renderer;
-                if (!scene::LoadFiles(dir, false, &files, &document, &why) || !renderer.Open(device.Get(), files, 3840, 2160, 0, &why)) {
+                if (!scene::LoadFiles(dir, false, &files, &document, &why) || !renderer.Open(device.Get(), files, width, height, 0, &why)) {
                     std::wprintf(L"    %s: %s\n", dir.c_str(), why.c_str());
                     CHECK(false);
                     return;
                 }
+                renderer.SetQuality(quality);
                 std::vector<std::wstring> cuts;
                 for (size_t n = document.nodes.size(); n-- > 1 && cuts.size() < room;)
                     if (!document.nodes[n].id.empty()) cuts.insert(cuts.begin(), document.nodes[n].id);
-                if (cuts.size() < room) break;
-                const scene::PieceLayout layout(3840, 2160, room);
+                if (cuts.size() < room) continue;
+                const scene::PieceLayout layout(width, height, room);
                 d.Width = (UINT)layout.TextureWidth(); d.Height = (UINT)layout.TextureHeight();
                 ComPtr<ID3D11Texture2D> output;
                 CHECK(SUCCEEDED(device->CreateTexture2D(&d, nullptr, &output)));
                 // The moments differ, as they do on a lock screen; the first frames make what is kept.
                 const int frames = round ? 5 : 400;
                 double cpu = 0;
-                std::vector<float> gpu;
+                std::vector<float> gpu, finished;
                 for (int i = 0; i < frames; ++i) {
                     scene::Inputs in;
                     in.data.time = 1 + i / 60.0;
@@ -605,21 +638,30 @@ TEST(SceneCostsOnThisMachine) {
                     // By turns: the processor's time without waiting for the card, and the card's with.
                     const bool wait = i % 2 == 0;
                     QueryPerformanceCounter(&a);
-                    CHECK(renderer.Draw(in, nullptr, output.Get(), 1, &ms, &why, wait, room, &drawn));
+                    CHECK(renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why, wait, room, &drawn));
                     QueryPerformanceCounter(&b);
                     if (i < 40) continue;
-                    if (wait) gpu.push_back(renderer.CardMilliseconds());
-                    else cpu += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
+                    if (wait) {
+                        gpu.push_back(renderer.CardMilliseconds());
+                        finished.push_back((float)((b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart));
+                    } else {
+                        cpu += (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart;
+                    }
                 }
                 if (round) continue;
                 std::sort(gpu.begin(), gpu.end());
-                std::wprintf(L"    %s in %zu piece(s): card %.3f ms, processor %.3f ms, %.0f MB\n",
-                             dir.c_str(), room, gpu[gpu.size() / 2], cpu / (frames / 2 - 20), used() - before);
+                std::sort(finished.begin(), finished.end());
+                // Without timestamps, how long until the card said it was done, which is never less.
+                const bool stamps = gpu[gpu.size() / 2] > 0;
+                const std::vector<float> &time = stamps ? gpu : finished;
+                std::wprintf(L"    %s at %s, %s, in %zu piece(s): card %.3f ms (95 in 100 within %.3f)%s, processor %.3f ms, %.0f MB\n", dir.c_str(),
+                             size.c_str(), level.c_str(), room, time[time.size() / 2], time[time.size() * 95 / 100],
+                             stamps ? L"" : L" until done, no timestamps", cpu / (frames / 2 - 20), used() - before);
+                std::fflush(stdout);
             }
-        }
         if (round == 0) after = used();
     }
-    std::printf("    video memory: %.0f MB before, %.0f after the first round, %.0f after ten\n", before, after, used());
+    if (!chosen) std::printf("    memory: %.0f MB before, %.0f after the first round, %.0f after ten\n", before, after, used());
 }
 
 TEST(LiveSceneTakesAnotherRigWithoutStartingAgain) {
