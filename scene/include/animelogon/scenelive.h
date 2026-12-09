@@ -35,8 +35,13 @@ public:
 
     // Starts the isolated renderer on a draft, drawing `width` x `height`. The high quality draws as
     // the logon screen's automatic one does on a PC that keeps up.
+    // `aside`: the renderer's process is made on a thread of its own (making.h) and this returns without
+    // waiting for it, which on a busy PC can take a second and more. Until it is there Update and PatchMask
+    // are kept for it as ever, Frame gives none and ProcessId is 0; one that cannot be made is Failed.
     bool Open(const scenedraft::State &state, const scenedraft::Source &pixels, int width, int height, std::wstring *why,
-              RenderQuality quality = RenderQuality::High);
+              RenderQuality quality = RenderQuality::High, bool aside = false);
+    // Its process is still being made (Open with `aside`).
+    bool Arriving() const;
     // Shows `state` from the next frame on. Only what differs from the last state travels, and only
     // the names not shown already are asked of `pixels`. A document that is refused leaves the picture
     // as it was and says why.

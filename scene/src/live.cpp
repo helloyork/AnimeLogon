@@ -158,6 +158,8 @@ struct Live::State {
     mutable LONG seenApplied = 0;
     mutable ULONGLONG progress = 0;
     bool broken = false;  // it says it has read what was never written
+    bool arriving = false;     // its process is being made aside, and has not run yet
+    std::wstring startFailed;  // why that process could not be made
     LONG refusedSeen = 0;
     bool resend = false;  // the renderer does not show the document it was sent last
     std::wstring refusal;
@@ -168,7 +170,23 @@ struct Live::State {
         t->number = ++numbers; t->width = width; t->height = height;
     }
 
+    // Whether the process made aside is there yet; once it is, it runs.
+    void Arrive() {
+        if (!arriving) return;
+        std::wstring why;
+        const Host::Arrival arrival = host.Arrive(&why);
+        if (arrival == Host::Arrival::Waiting) return;
+        arriving = false;
+        if (arrival == Host::Arrival::Failed) startFailed = why.empty() ? L"renderer could not start" : why;
+    }
+
     bool Stalled() const {
+        // A renderer not made yet has been sent nothing it could have taken: it is given its time from
+        // when it runs.
+        if (arriving) {
+            progress = Awake();
+            return false;
+        }
         const LONG64 taken = ReadAcquire64(&status->taken);
         const LONG applied = ReadAcquire(&status->applied);
         const ULONGLONG now = Awake();
@@ -339,6 +357,7 @@ struct Live::State {
     }
 
     void Pump() {
+        Arrive();
         if (broken) return;
         if (!writer->Taken(ReadAcquire64(&status->taken))) {
             broken = true;
@@ -409,7 +428,8 @@ struct Live::State {
 Live::Live() = default;
 Live::~Live() = default;
 
-bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int height, std::wstring *why, RenderQuality quality) {
+bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int height, std::wstring *why, RenderQuality quality,
+                bool aside) {
     s_.reset();
     auto s = std::make_unique<State>();
     if (!Device(&s->device, why)) return false;
@@ -418,7 +438,9 @@ bool Live::Open(const sd::State &state, const sd::Source &pixels, int width, int
     options.live = true;
     options.room = kMaxPieces;
     options.quality = quality == RenderQuality::Auto ? RenderQuality::High : quality;
+    options.aside = aside;
     if (!s->host.Start(s->device.Get(), {}, width, height, options, why)) return false;
+    s->arriving = aside;
     s->writer = std::make_unique<ipc::UpdateWriter>(s->host.Updates());
     s->status = s->host.Said();
     s->progress = Awake();
@@ -591,6 +613,7 @@ std::wstring Live::Refused() {
 
 bool Live::Failed(std::wstring *why) const {
     if (!s_) return !Fail(why, L"the scene is not open");
+    if (!s_->startFailed.empty()) return !Fail(why, s_->startFailed);
     if (s_->host.Failed(why)) return true;
     if (s_->broken) return !Fail(why, L"the renderer is out of step with the scene's updates");
     if (const HRESULT removed = s_->device->GetDeviceRemovedReason(); FAILED(removed))
@@ -599,6 +622,7 @@ bool Live::Failed(std::wstring *why) const {
     return false;
 }
 
+bool Live::Arriving() const { return s_ && s_->arriving; }
 DWORD Live::ProcessId() const { return s_ ? s_->host.ProcessId() : 0; }
 uint64_t Live::VideoMemory(uint64_t *pictures) const {
     if (pictures) *pictures = s_ ? s_->host.TextureBytes() : 0;

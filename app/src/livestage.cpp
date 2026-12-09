@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <system_error>
+#include <thread>
 
 #include "animelogon/log.h"
 #include "animelogon/text.h"
@@ -19,6 +21,18 @@ constexpr int kMostCells = 2048;
 // How long after a renderer failed the next is tried: at once the first time, since most often the
 // graphics card was only reset.
 constexpr ULONGLONG kRetryMs[] = {0, 1000, 5000, 15000};
+
+// Lets go of a renderer on a thread of its own: its process is given up to 200 ms to end
+// (scene::Host), which the window does not wait for.
+void LetGo(std::unique_ptr<scene::Live> *live) {
+    if (!*live) return;
+    try {
+        std::thread([gone = std::move(*live)]() mutable { gone.reset(); }).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: it is waited for here.
+    }
+    live->reset();
+}
 
 }  // namespace
 
@@ -117,7 +131,7 @@ void LiveStage::Began() {
 
 void LiveStage::Lost(const std::wstring &why) {
     ALOG(L"stage: the project's scene is not drawn (%s)", why.c_str());
-    live_.reset();
+    LetGo(&live_);
     shown_.clear();
     // The next one most often draws at once, which is nothing to tell anyone.
     if (failures_) problem_ = why;
@@ -128,7 +142,7 @@ void LiveStage::Lost(const std::wstring &why) {
 }
 
 bool LiveStage::Open(int width, int height, RenderQuality quality) {
-    live_.reset();
+    LetGo(&live_);
     shown_.clear();
     if (GetTickCount64() < retry_) return false;
     width_ = width;
@@ -138,12 +152,16 @@ bool LiveStage::Open(int width, int height, RenderQuality quality) {
     const auto painted = painted_;
     live_ = std::make_unique<scene::Live>();
     given_ = scene_;
-    if (!live_->Open(*scene_, Reading(), width, height, &why, quality)) {
+    // Its process is made aside: what the page asks meanwhile is answered, and the last picture stays until
+    // the renderer has drawn.
+    const ULONGLONG asked = GetTickCount64();
+    if (!live_->Open(*scene_, Reading(), width, height, &why, quality, true)) {
         Lost(why);
         return false;
     }
+    opened_ = asked;
     Began();
-    ALOG(L"stage: a project's scene is drawn at %dx%d", width, height);
+    ALOG(L"stage: a project's scene is drawn at %dx%d (%llu ms on this thread)", width, height, GetTickCount64() - asked);
     // A stroke under way goes on where it was.
     if (painted.pixels) Paint(painted.asset, painted.pixels, {0, 0, painted.pixels->width, painted.pixels->height});
     return true;
@@ -189,6 +207,10 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     if (live_->Failed(&why)) {
         Lost(why);
         return last;
+    }
+    if (opened_ && !live_->Arriving()) {
+        ALOG(L"stage: its renderer runs, %llu ms after it was asked for", GetTickCount64() - opened_);
+        opened_ = 0;
     }
     if (const std::wstring refused = live_->Refused(); !refused.empty()) {
         problem_ = refused;
@@ -284,10 +306,13 @@ std::wstring LiveStage::Problem(bool *own) const {
 }
 
 void LiveStage::Rest() {
-    live_.reset();
+    LetGo(&live_);
     shown_.clear();
 }
 
-void LiveStage::Stop() { *this = LiveStage(); }
+void LiveStage::Stop() {
+    LetGo(&live_);
+    *this = LiveStage();
+}
 
 }  // namespace app

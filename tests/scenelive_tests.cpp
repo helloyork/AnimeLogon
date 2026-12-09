@@ -399,6 +399,29 @@ TEST(LiveSceneChangesWithoutAnotherRenderer) {
     CHECK(!live.Failed(&why));
 }
 
+// Opened aside, as the Editor's stage reopens its renderer: Open does not wait for the process, and what
+// is changed before it runs is what it draws first.
+TEST(LiveSceneOpenedAsideTakesWhatCameBeforeItRan) {
+    if (!HasCard()) return;
+    Draft draft;
+    draft.store[L"red"] = Solid(100, 100, 0xFFFF0000);
+    draft.store[L"none"] = FlatMask(100, 100, 0);
+    sd::State state;
+    state.document = Scene("<fill color=\"#FFFFFF\" depth=\"0\"/><layer source=\"a\" mask=\"m\"/>",
+                           "<image id=\"a\" file=\"a.png\"/><mask id=\"m\" file=\"m.png\"/>");
+    state.pixels = {{L"a", L"red"}, {L"m", L"none"}};
+    Live live;
+    std::wstring why;
+    if (!live.Open(state, draft.source, 200, 100, &why, RenderQuality::High, true)) { std::wprintf(L"    %s\n", why.c_str()); CHECK(false); return; }
+    CHECK(!live.Failed(&why));
+    std::vector<uint8_t> dab(20 * 20, 255);
+    CHECK(live.PatchMask(L"m", {40, 40, 60, 60}, dab.data(), 20, &why));
+    LiveFrame f;
+    if (!Current(&live, &f)) { CHECK(false); return; }
+    CHECK(!live.Arriving() && live.ProcessId() != 0);
+    CHECK(At(f.bgra, 50, 50) == 0xFF0000 && At(f.bgra, 10, 10) == 0xFFFFFF);
+}
+
 TEST(LiveSceneShowsWhatWasDraggedSinceTheFrameBefore) {
     if (!HasCard()) return;
     sd::State state;

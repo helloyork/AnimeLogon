@@ -54,7 +54,8 @@ public:
     std::wstring Problem(bool *own) const;
     bool Running() const { return live_ != nullptr; }
     DWORD ProcessId() const { return live_ ? live_->ProcessId() : 0; }
-    // Lets go of the renderer, while nobody asks for frames: the next Frame starts another.
+    // Lets go of the renderer, while nobody asks for frames: the next Frame starts another, without waiting
+    // for its process to be made (scene::Live::Open `aside`).
     void Rest();
     // Lets go of everything, the scene and where its pixels are too.
     void Stop();
@@ -102,6 +103,7 @@ private:
     bool own_ = false;
     int failures_ = 0;
     ULONGLONG retry_ = 0;
+    ULONGLONG opened_ = 0;  // when the renderer still being made was asked for
 };
 
 }  // namespace app
