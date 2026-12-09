@@ -72,7 +72,7 @@ bool Draw(const scenedraft::State &state, const scenedraft::Source &pixels, int 
 }
 
 bool Draw(const std::wstring &directory, const sg::Values &values, int width, int height, const std::vector<std::wstring> &pieces,
-          const std::atomic<bool> &cancel, Still *out, std::wstring *why) {
+          const std::atomic<bool> &cancel, Still *out, std::wstring *why, const sg::Framing &framing) {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     scene::Files files;
     sg::Document d;
@@ -82,6 +82,7 @@ bool Draw(const std::wstring &directory, const sg::Values &values, int width, in
     options.tier = {true, 0, 1};
     options.quality = RenderQuality::Highest;
     options.initial.data.time = d.still;
+    options.initial.framing = framing;
     options.initial.pieces = pieces;
     options.room = pieces.size();
     scene::Host host;

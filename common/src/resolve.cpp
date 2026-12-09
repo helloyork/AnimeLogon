@@ -128,6 +128,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         if (secure::ReadFileBytes(r.wallpaper->scenePath,&bytes,scenegraph::kMaxTextBytes) &&
             scenegraph::Parse(std::string_view((const char *)bytes.data(),bytes.size()),scenegraph::Mode::Stored,&doc,&why)) {
             for (const scenegraph::Node &n : doc.nodes) nodes.push_back(n.id);
+            r.wallpaperByScreen = scenegraph::PlacesByScreen(doc);
             // A value that is the scene's own default is left out: the scene is shown as it comes,
             // with its still.bmp, rather than drawn again for a still that repeats it.
             std::vector<std::wstring> rejected;

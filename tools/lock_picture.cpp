@@ -17,6 +17,9 @@
 //     --moments <n>        with --live: n pictures, a third of a second apart, <out>-0.png and so on
 //     --time <frames>      how long the graphics card takes for a frame of the first display, with the
 //                          theme's layers and without them
+//     --stills             first draws the scene stills the plan wants into the sandbox's library, as the
+//                          lock screen does while somebody is at the desktop (overlay/src/scenestills.h),
+//                          logging to <sandbox dir>\lock_picture.log
 //
 // The clock says the time now; what plays and the other data are the samples previews show, and spectra
 // have settled at the sample sound's levels. A video is drawn at its first frame, a web wallpaper as its
@@ -37,11 +40,13 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/log.h"
 #include "animelogon/monitors.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/settings.h"
 #include "animelogon/skinpreview.h"
+#include "animelogon/wallpaper.h"
 
 #include "library.h"
 #include "offscreen.h"
@@ -49,6 +54,8 @@
 #include "pictures.h"
 #include "plan.h"
 #include "scenes.h"
+#include "scenestills.h"
+#include "animelogon/scenehost.h"
 #include "wall.h"
 
 using namespace animelogon;
@@ -57,7 +64,7 @@ namespace {
 
 int Usage() {
     std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>]... [--app <png>]\n"
-                          L"                    [--diff <png>] [--without-layers] [--live] [--moments <n>] [--time <frames>]\n");
+                          L"                    [--diff <png>] [--without-layers] [--live] [--moments <n>] [--time <frames>] [--stills]\n");
     return 2;
 }
 
@@ -122,7 +129,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc < 3) return Usage();
     std::wstring theme, appOut, diffOut;
     std::vector<SIZE> sizes;
-    bool layers = true, live = false;
+    bool layers = true, live = false, stills = false;
     int frames = 0, moments = 0;
     for (int i = 3; i < argc; ++i) {
         const std::wstring a = argv[i];
@@ -130,6 +137,7 @@ int wmain(int argc, wchar_t **argv) {
         SIZE s{};
         if (a == L"--without-layers") layers = false;
         else if (a == L"--live") live = true;
+        else if (a == L"--stills") stills = true;
         else if (a == L"--theme" && more) theme = argv[++i];
         else if (a == L"--app" && more) appOut = argv[++i];
         else if (a == L"--diff" && more) diffOut = argv[++i];
@@ -160,6 +168,25 @@ int wmain(int argc, wchar_t **argv) {
         monitors.push_back(m);
     }
     plan::Plan plan = plan::Build(settings, monitors, DiskStore());
+    if (stills) {
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        std::wstring why;
+        if (!scene::Device(&device, &why)) return Failed(why);
+        // What the drawing says, as the lock screen's log would.
+        log::Open(std::wstring(full) + L"\\lock_picture.log");
+        // The lock screen makes it administrators-only on first use; a sandbox's is taken as it is (secure.h).
+        CreateDirectoryW(StillsDir().c_str(), nullptr);
+        SceneStills drawer;
+        // Each still written is then in the plan, which wants the next.
+        for (const ULONGLONG until = GetTickCount64() + 120000; drawer.Want(plan, device.Get()); Sleep(10)) {
+            if (GetTickCount64() > until) return Failed(L"the stills were not drawn in two minutes");
+            if (drawer.Tick(true)) plan = plan::Build(settings, monitors, DiskStore());
+        }
+        for (const plan::Display &d : plan.displays)
+            if (d.wallpaper.source == plan::Source::Scene)
+                std::wprintf(L"still: %s (its own: %s, %dx%d)\n", d.wallpaper.path.c_str(), d.wallpaper.ownStill.empty() ? L"none" : d.wallpaper.ownStill.c_str(),
+                             d.wallpaper.stillWidth, d.wallpaper.stillHeight);
+    }
     for (const std::wstring &p : plan.problems) std::wprintf(L"%s\n", p.c_str());
     plan::Plan bare = plan;
     for (plan::Display &d : bare.displays) d.wallpaper.layers.clear();

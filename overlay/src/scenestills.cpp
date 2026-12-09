@@ -98,15 +98,19 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     if (device && !pace_.Due(wanted, GetTickCount64())) return true;
     path_ = wanted;
     parts_ = parts ? w->stillParts : std::vector<std::wstring>();
-    keep_ = w->stillParts;
-    if (!w->ownStill.empty()) keep_.push_back(w->ownStill);
+    // Those of every display stay: a scene placing something by the display has one for each shape.
+    keep_.clear();
+    for (const plan::Display &d : plan.displays) {
+        keep_.insert(keep_.end(), d.wallpaper.stillParts.begin(), d.wallpaper.stillParts.end());
+        if (d.wallpaper.source == plan::Source::Scene && !d.wallpaper.ownStill.empty()) keep_.push_back(d.wallpaper.ownStill);
+    }
     id_ = w->id;
     // Without a device now, the bake goes ahead with still.bmp; the still is drawn next time.
     if (!device) return false;
     scene::Files files;
     scenegraph::Document document;
     std::wstring why;
-    if (w->sceneWidth <= 0 || w->sceneHeight <= 0) {
+    if (w->stillWidth <= 0 || w->stillHeight <= 0) {
         Fail(L"the scene has no size");
         return false;
     }
@@ -119,10 +123,12 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     options.tier = {true, 0, 1};
     options.quality = RenderQuality::Highest;
     options.initial.data.time = document.still;
+    // At the display's shape, fitted as on the display, so that what is placed by it lands where it does there.
+    if (w->stillFramed) options.initial.framing = {w->fit, w->focus};
     if (parts) options.initial.pieces = w->Pieces();
     options.room = options.initial.pieces.size();
     auto host = std::make_unique<scene::Host>();
-    if (!host->Start(device, files, w->sceneWidth, w->sceneHeight, options, &why)) {
+    if (!host->Start(device, files, w->stillWidth, w->stillHeight, options, &why)) {
         Fail(why);
         return false;
     }

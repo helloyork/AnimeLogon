@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -13,6 +14,7 @@
 
 #include "animelogon/data.h"
 #include "animelogon/files.h"
+#include "animelogon/scenegraph.h"
 #include "animelogon/settings.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/theme.h"
@@ -183,8 +185,17 @@ private:
     class Drawer;
 
     // The wallpaper of `theme` divided as `division` says, no more than 1920 pixels wide, or no larger than it was
-    // given (Show); null when it is not there, or not yet.
-    std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division);
+    // given (Show); null when it is not there, or not yet. A scene that places something by the display is drawn for
+    // a picture `shownWidth` x `shownHeight`, fitted as the theme says, as on a display of that shape.
+    std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
+                                          UINT shownWidth = 0, UINT shownHeight = 0);
+    // Whether scene `ref` places something by the display (scenegraph::PlacesByScreen), found once.
+    bool ByScreen(const std::wstring &ref, const animelogon::scenegraph::Document &scene);
+    // Scene `ref` as theme `themeId` shows it on a picture `shownWidth` x `shownHeight` when it places something by the
+    // display: drawn here at that shape, fitted as said, no larger than a still; null for any other wallpaper, and
+    // until it has been drawn (Drawn says when).
+    const animelogon::Picture *ScreenStill(const std::wstring &themeId, const std::wstring &ref, animelogon::Scaling fit, animelogon::Focus focus,
+                                           UINT shownWidth, UINT shownHeight);
 
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
@@ -220,6 +231,8 @@ private:
     // page does not have them placed and blurred again at each step.
     std::map<std::wstring, Placed> placed_;
     std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id, or by path for OwnStill
+    std::deque<std::wstring> screenStills_;               // ScreenStill's in stills_, the oldest first
+    std::map<std::wstring, bool> byScreen_;               // ByScreen, by wallpaper id
     std::unique_ptr<Loader> loader_;  // once Preload has been called
     std::wstring preloadFirst_;       // what Preload was given, for Forget to read again
     // The stills OwnStill found missing, by path: the theme, and since when.

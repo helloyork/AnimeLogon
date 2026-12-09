@@ -3,6 +3,7 @@
 #include "animelogon/components.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <utility>
 
@@ -13,6 +14,19 @@ namespace plan {
 namespace {
 
 using animelogon::ResolvedTheme;
+
+}  // namespace
+
+void StillShape(const RECT &canvas, int sceneWidth, int sceneHeight, int *width, int *height) {
+    const LONG cw = std::max(1L, canvas.right - canvas.left), ch = std::max(1L, canvas.bottom - canvas.top);
+    // Shapes a pixel or two apart are one, as the renderers take them (scenes.cpp Key), so that they share a still.
+    const double shape = std::exp(std::round(std::log((double)cw / ch) * 2000) / 2000);
+    const double area = (double)std::max(1, sceneWidth) * std::max(1, sceneHeight);
+    *height = std::max(1, (int)std::lround(std::sqrt(area / shape)));
+    *width = std::max(1, (int)std::lround(*height * shape));
+}
+
+namespace {
 
 // `canvas` is what the wallpaper is fitted to.
 Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const animelogon::ThemeStore &store) {
@@ -42,19 +56,29 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const RECT &canvas, const anim
         w.values = theme.wallpaperValues;
         w.path = info.imagePath;
         w.sceneWidth = info.width; w.sceneHeight = info.height;
+        w.stillWidth = info.width; w.stillHeight = info.height;
+        // What is placed by the display lands where the display's shape puts it, which still.bmp, drawn at the
+        // scene's own shape, cannot show at any other: such a scene's still is drawn for the display's shape.
+        std::wstring shape;
+        if (theme.wallpaperByScreen) {
+            StillShape(canvas, info.width, info.height, &w.stillWidth, &w.stillHeight);
+            w.stillFramed = true;
+            shape = animelogon::Format(L"%dx%d %s", w.stillWidth, w.stillHeight, animelogon::ToString(theme.fit));
+            if (theme.fit == animelogon::Scaling::Fill) shape += L" " + animelogon::FocusText(theme.focus);
+        }
         // still.bmp has the scene's defaults; with the theme's values it is another picture.
-        w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values);
+        w.ownStill = animelogon::SceneStillPath(theme.themeId, info.id, w.values, shape);
         if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
         if (w.DividedScene()) {
             // As often as both the display and the still have room for; the topmost stay (layers.h Divided).
-            const size_t room = animelogon::scene::PiecesFor(info.width, info.height,
+            const size_t room = animelogon::scene::PiecesFor(w.stillWidth, w.stillHeight,
                                                              animelogon::scene::PiecesFor(canvas.right - canvas.left, canvas.bottom - canvas.top, w.layers.size()));
             w.layers.erase(w.layers.begin(), w.layers.end() - (ptrdiff_t)room);
             // Where every component between two of them is hidden, they are one piece.
             size_t under = 0;
             w.layers.erase(std::remove_if(w.layers.begin(), w.layers.end(), [&under](const Layer &l) { return l.over <= std::exchange(under, l.over); }), w.layers.end());
         }
-        w.stillParts = animelogon::SceneStillParts(theme.themeId, info.id, w.values, w.Pieces());
+        w.stillParts = animelogon::SceneStillParts(theme.themeId, info.id, w.values, w.Pieces(), shape);
         w.hasStillParts = !w.stillParts.empty() && std::all_of(w.stillParts.begin(), w.stillParts.end(), [&](const std::wstring &p) { return store.HasPicture(p); });
         w.sceneDir = info.scenePath.substr(0, info.scenePath.find_last_of(L'\\'));
         w.videoPath = info.videoPath;

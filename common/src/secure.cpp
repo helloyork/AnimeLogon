@@ -305,21 +305,24 @@ DWORD RemoveEntry(const std::wstring &path, const Descriptor *take, int depth) {
     return e;
 }
 
-// A new administrators-only file next to `file`. Returns its handle and name.
+// A new administrators-only file next to `file`. Returns its handle and name. In a sandbox (paths.h), which is the
+// person's own copy, the file is theirs as the directory makes it: a process that is not elevated cannot give it to
+// the administrators.
 HANDLE CreateStaging(const std::wstring &file, std::wstring *staging, const wchar_t *sddl = kFileSddl) {
     const Descriptor sd(sddl);
     if (!sd.get()) return INVALID_HANDLE_VALUE;
+    const bool sandbox = !paths::Sandbox().empty() && paths::IsWithin(file, paths::Sandbox());
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd.get(), FALSE};
     for (int attempt = 0; attempt < 8; ++attempt) {
         const std::wstring p = file + L"." + RandomHex(6) + L".tmp";
-        HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE | WRITE_OWNER | WRITE_DAC | READ_CONTROL | DELETE, 0, &sa,
+        HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE | WRITE_OWNER | WRITE_DAC | READ_CONTROL | DELETE, 0, sandbox ? nullptr : &sa,
                                CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             if (GetLastError() == ERROR_FILE_EXISTS) continue;
             return INVALID_HANDLE_VALUE;
         }
         // The creator's default owner may be the account rather than the group.
-        Hold(h, sd);
+        if (!sandbox) Hold(h, sd);
         *staging = p;
         return h;
     }

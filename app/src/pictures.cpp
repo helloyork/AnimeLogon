@@ -46,6 +46,16 @@ constexpr UINT kStillWidth = 1920;
 // How many wallpapers in parts are kept, up to 40 MB each.
 constexpr size_t kKeptParts = 6;
 
+// The size a scene placing something by the display (scenegraph::PlacesByScreen) is drawn at here for a picture
+// `width` x `height`: that shape, with as many pixels as a 16:9 still kStillWidth wide. Shapes a little apart are
+// one, so that a window resized a step does not have it drawn again.
+void ScreenStillSize(UINT width, UINT height, UINT *w, UINT *h) {
+    const double shape = std::exp(std::round(std::log((double)width / std::max(1u, height)) * 500) / 500);
+    const double area = (double)kStillWidth * kStillWidth * 9 / 16;
+    *h = (UINT)std::max(1L, std::lround(std::sqrt(area / shape)));
+    *w = (UINT)std::max(1L, std::lround(*h * shape));
+}
+
 // Windows N has no Media Foundation without the Media Feature Pack, and mfplat is delay-loaded,
 // so it is looked for before anything calls into it.
 bool MediaFoundation() {
@@ -463,6 +473,7 @@ public:
         scenegraph::Values values;
         int width = 0, height = 0;
         std::vector<std::wstring> pieces;
+        scenegraph::Framing framing;  // the scene fitted to the size as a display of that shape shows it
     };
 
     Drawer() : thread_([this] { Run(); }) {}
@@ -515,7 +526,7 @@ private:
             scenestill::Still still;
             std::wstring why;
             std::shared_ptr<Parts> parts;
-            if (scenestill::Draw(job.directory, job.values, job.width, job.height, job.pieces, stop_, &still, &why))
+            if (scenestill::Draw(job.directory, job.values, job.width, job.height, job.pieces, stop_, &still, &why, job.framing))
                 parts = std::make_shared<Parts>(PartsOf(still.width, still.height, still.back, still.pieces));
             else if (!stop_) ALOG(L"pictures: the scene of %s is not drawn in parts: %s", job.theme.c_str(), why.c_str());
             l.lock();
@@ -667,7 +678,8 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
         return true;
     }
     // The built-in wallpaper, and what the logon screen shows in place of one it cannot read.
-    const Picture *still = ref == kDefaultWallpaper ? nullptr : themeId.empty() ? nullptr : OwnStill(themeId, ref);
+    const Picture *still = ref == kDefaultWallpaper ? nullptr : ScreenStill(themeId, ref, fit, focus, width, height);
+    if (!still && ref != kDefaultWallpaper && !themeId.empty()) still = OwnStill(themeId, ref);
     if (!still && ref != kDefaultWallpaper) still = Still(ref);
     if (!still || !Place(*still, fit, focus, width, height, out)) *out = Gradient(width, height);
     return true;
@@ -677,7 +689,8 @@ void Pictures::Wait() {
     if (drawer_) drawer_->Wait();
 }
 
-std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const std::wstring &themeId, const Division &division) {
+std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const std::wstring &themeId, const Division &division,
+                                              UINT shownWidth, UINT shownHeight) {
     std::wstring key = theme.wallpaper;
     const auto kept = [&]() -> std::shared_ptr<const Parts> {
         const auto it = std::find_if(parts_.begin(), parts_.end(), [&](const auto &p) { return p.first == key; });
@@ -725,14 +738,19 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
     scenegraph::Document scene;
     if (themeId.empty() || w == all.end() || w->width <= 0 || w->height <= 0 || !library_.LoadScene(themeId, &scene)) return nullptr;
     const std::vector<std::wstring> pieces = division.Layers();
-    if (scene::PiecesFor(w->width, w->height, pieces.size()) < pieces.size()) return nullptr;
+    // One placing something by the display is drawn here at the shape it is shown at, as the lock screen draws its own
+    // for each display's shape (overlay/src/plan.cpp).
+    const bool byScreen = shownWidth && shownHeight && ByScreen(theme.wallpaper, scene);
+    UINT width = std::min<UINT>((UINT)w->width, kStillWidth), height = std::max(1u, (UINT)((uint64_t)w->height * width / w->width));
+    if (byScreen) ScreenStillSize(shownWidth, shownHeight, &width, &height);
+    if (scene::PiecesFor(byScreen ? width : w->width, byScreen ? height : w->height, pieces.size()) < pieces.size()) return nullptr;
     const scenegraph::Values values = scenegraph::Changed(scene, library_.settings().OverridesFor(themeId).wallpaperValues);
     for (const std::wstring &id : pieces) key += L"|" + id;
     for (const auto &[name, value] : values) key += L"\n" + name + L"=" + value;
+    if (byScreen) key += Format(L"\nshown %ux%u %s %s", width, height, ToString(theme.fit), FocusText(theme.focus).c_str());
     if (auto parts = kept()) return parts;
-    const UINT width = std::min<UINT>((UINT)w->width, kStillWidth), height = std::max(1u, (UINT)((uint64_t)w->height * width / w->width));
     Parts files;
-    for (const std::wstring &path : SceneStillParts(themeId, theme.wallpaper, values, pieces)) {
+    for (const std::wstring &path : byScreen ? std::vector<std::wstring>() : SceneStillParts(themeId, theme.wallpaper, values, pieces)) {
         std::vector<uint8_t> bytes;
         int wide = 0, high = 0;
         if (!secure::ReadFileBytes(path, &bytes, 256ull * 1024 * 1024) || !bitmap::ReadSize(bytes.data(), std::min(bytes.size(), bitmap::kHeaderBytes), bytes.size(), &wide, &high) ||
@@ -745,8 +763,45 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
     if (auto parts = std::make_shared<Parts>(); files.pieces.size() == pieces.size() && ScaleParts(files, width, height, parts.get())) return keep(std::move(parts));
     if (!drawer_) drawer_ = std::make_unique<Drawer>();
     const size_t slash = w->scenePath.find_last_of(L'\\');
-    auto parts = drawer_->Take({key, themeId, w->scenePath.substr(0, slash), values, (int)width, (int)height, pieces});
+    scenegraph::Framing framing;
+    if (byScreen) framing = {theme.fit, theme.focus};
+    auto parts = drawer_->Take({key, themeId, w->scenePath.substr(0, slash), values, (int)width, (int)height, pieces, framing});
     return parts ? keep(std::move(parts)) : nullptr;
+}
+
+bool Pictures::ByScreen(const std::wstring &ref, const scenegraph::Document &scene) {
+    const auto known = byScreen_.find(ref);
+    if (known != byScreen_.end()) return known->second;
+    return byScreen_[ref] = scenegraph::PlacesByScreen(scene);
+}
+
+const Picture *Pictures::ScreenStill(const std::wstring &themeId, const std::wstring &ref, Scaling fit, Focus focus, UINT shownWidth, UINT shownHeight) {
+    if (themeId.empty() || !IsWallpaperId(ref) || !shownWidth || !shownHeight) return nullptr;
+    const auto known = byScreen_.find(ref);
+    if (known != byScreen_.end() && !known->second) return nullptr;
+    const auto &all = library_.wallpapers();
+    const auto w = std::find_if(all.begin(), all.end(), [&](const WallpaperInfo &i) { return i.id == ref; });
+    if (w == all.end() || w->kind != WallpaperKind::Scene || w->sceneLegacy || library_.Edited(themeId).wallpaper != ref) return nullptr;
+    scenegraph::Document scene;
+    if (!library_.LoadScene(themeId, &scene) || !ByScreen(ref, scene)) return nullptr;
+    UINT width = 0, height = 0;
+    ScreenStillSize(shownWidth, shownHeight, &width, &height);
+    const scenegraph::Values values = scenegraph::Changed(scene, library_.settings().OverridesFor(themeId).wallpaperValues);
+    std::wstring key = Format(L"shown %s %s %ux%u %s %s", themeId.c_str(), ref.c_str(), width, height, ToString(fit), FocusText(focus).c_str());
+    for (const auto &[name, value] : values) key += L"\n" + name + L"=" + value;
+    if (const auto it = stills_.find(key); it != stills_.end()) return &it->second;
+    if (!drawer_) drawer_ = std::make_unique<Drawer>();
+    const size_t slash = w->scenePath.find_last_of(L'\\');
+    const std::shared_ptr<const Parts> drawn = drawer_->Take({key, themeId, w->scenePath.substr(0, slash), values, (int)width, (int)height, {}, {fit, focus}});
+    if (!drawn || !drawn->back.width) return nullptr;
+    // A few shapes are kept: the library's, a theme page's, a display's.
+    constexpr size_t kKeptShapes = 6;
+    screenStills_.push_back(key);
+    if (screenStills_.size() > kKeptShapes) {
+        stills_.erase(screenStills_.front());
+        screenStills_.pop_front();
+    }
+    return &(stills_[key] = drawn->back);
 }
 
 std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, const std::wstring &themeId, const Division &division, UINT width,
@@ -756,7 +811,7 @@ std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, co
         from = given_.second;
         if (from->pieces.size() != division.cuts.size()) return nullptr;
     } else if (division.any()) {
-        from = PartsFor(theme, themeId, division);
+        from = PartsFor(theme, themeId, division, width, height);
     }
     if (!from) return nullptr;
     std::wstring key = Format(L"%p %ux%u %s %s %g %g", from.get(), width, height, ToString(theme.fit), FocusText(theme.focus).c_str(), theme.brightness, theme.blur);

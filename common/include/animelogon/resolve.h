@@ -74,6 +74,9 @@ struct ResolvedTheme {
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
     float crossfade = 0.0f;          // seconds a video wallpaper's loop crossfades over, 0 for a cut
     skin::Values wallpaperValues;
+    // A scene that places something by the display (scenegraph::PlacesByScreen): its still is drawn for each shape of
+    // display (wallpaper.h SceneStillPath).
+    bool wallpaperByScreen = false;
     // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
     // `component_input`.
     bool wallpaperInteractive = false;

@@ -1886,6 +1886,17 @@ bool Moves(const Document &d) {
     return false;
 }
 
+bool PlacesByScreen(const Document &d) {
+    std::function<bool(const Node &)> places = [&](const Node &n) {
+        const auto *space = n.Find(L"space");
+        if (space && (*space == L"screen" || FromSetting(n, L"space"))) return true;
+        for (const auto &c : n.children) if (places(c)) return true;
+        return false;
+    };
+    for (const auto &n : d.nodes) if (places(n)) return true;
+    return false;
+}
+
 std::vector<float> Components(const std::wstring &s) {
     if (s == L"true") return {1};
     if (s == L"false") return {0};

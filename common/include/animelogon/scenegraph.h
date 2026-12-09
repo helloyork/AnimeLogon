@@ -280,6 +280,10 @@ double Local(double t, double length, Repeat repeat, double delay, double gapMin
 
 // Whether any part of the scene changes with time or inputs; a scene that does not can be drawn once.
 bool Moves(const Document &document);
+// Whether anything in the scene is placed by the display rather than the stage (space="screen", or a setting that can
+// say so): where it lands then depends on the display's shape, so a picture of the scene is right only at the shape it
+// was drawn for.
+bool PlacesByScreen(const Document &document);
 // Whether an effect changes from frame to frame by itself: a built-in one that animates (bend, grain
 // and the like), or an author's shader, which can read the time and the inputs.
 bool EffectMoves(const Effect &effect);

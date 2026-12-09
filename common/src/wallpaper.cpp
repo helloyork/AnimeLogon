@@ -184,23 +184,27 @@ std::wstring UserPageStoragePath(const std::wstring &wallpaperId) {
 }
 
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
-                            const std::map<std::wstring, std::wstring> &values) {
-    if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
-    // The first line is bumped when the same values would draw a different picture.
+                            const std::map<std::wstring, std::wstring> &values, const std::wstring &shape) {
+    if ((values.empty() && shape.empty()) || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same values would draw a different picture. Without a shape the key is what
+    // it always was, so that the stills drawn already keep their names.
     std::string key = "1\n" + ToUtf8(wallpaperId);
     for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    if (!shape.empty()) key += "\nshape " + ToUtf8(shape);
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
 }
 
 std::vector<std::wstring> SceneStillParts(const std::wstring &themeId, const std::wstring &wallpaperId,
-                                          const std::map<std::wstring, std::wstring> &values, const std::vector<std::wstring> &layers) {
+                                          const std::map<std::wstring, std::wstring> &values, const std::vector<std::wstring> &layers,
+                                          const std::wstring &shape) {
     if (layers.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
     // The first line is bumped when the same would draw different pictures.
     std::string key = "parts 1\n" + ToUtf8(wallpaperId);
     for (const std::wstring &layer : layers) key += "\n" + ToUtf8(layer);
     for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    if (!shape.empty()) key += "\nshape " + ToUtf8(shape);
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     std::vector<std::wstring> parts;

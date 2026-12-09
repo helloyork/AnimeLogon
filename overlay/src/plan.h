@@ -65,6 +65,11 @@ struct Wallpaper {
     animelogon::skin::Values values;
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
+    // The size a scene's own still and its still in parts are drawn at: the scene's own, or for a scene that places
+    // something by the display (scenegraph::PlacesByScreen) the display's shape with as many pixels, drawn fitted
+    // as the theme says (`stillFramed`), as the scene itself is on the display.
+    int stillWidth = 0, stillHeight = 0;
+    bool stillFramed = false;
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
     // A web wallpaper's web.pak, the page in it, and its settings.xml; whether the theme lets it take
     // clicks (resolve.h ResolvedTheme::wallpaperInteractive).
@@ -182,6 +187,10 @@ struct Plan {
 
 Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::MonitorInfo> &monitors,
            const animelogon::ThemeStore &store);
+
+// The size a still of a scene that places something by the display is drawn at for `canvas`: the canvas's shape,
+// with about as many pixels as the scene's own size has (Wallpaper::stillWidth).
+void StillShape(const RECT &canvas, int sceneWidth, int sceneHeight, int *width, int *height);
 
 // One line for the log: the display, its theme, the wallpaper's kind and id, and how many
 // components it has.
