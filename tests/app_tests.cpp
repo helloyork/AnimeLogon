@@ -12,6 +12,7 @@
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
+#include "animelogon/previewdevice.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
@@ -192,6 +193,18 @@ std::wstring Set(const app::Library &l, const std::wstring &theme, const std::ws
     return it == values.end() ? L"" : it->second;
 }
 
+// Whether this thread's previews draw on WARP, or on the Basic Render Driver a computer without a
+// graphics card is given, rather than on a card.
+bool PreviewsDrawOnTheProcessor() {
+    const std::shared_ptr<PreviewDevice> shared = SharedPreviewDevice();
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+    DXGI_ADAPTER_DESC1 d{};
+    return shared && SUCCEEDED(shared->device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&adapter1)) &&
+           SUCCEEDED(adapter1->GetDesc1(&d)) && ((d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (d.VendorId == 0x1414 && d.DeviceId == 0x8c));
+}
+
 }  // namespace
 
 // The Component data page has a card for each component of the library's themes that declares <feed>,
@@ -363,7 +376,14 @@ TEST(AppDrawsPanelsThatMoveOnTheirOwnFromFrames) {
     CHECK(same && next == app::kLiveIdleMs);
     // A page that has not got the last frame (a preview opened again) gets it drawn all the same.
     CHECK(live.Frame(L"stage", t, L"clock", 1, 960, 540, nullptr, true, &later, &whereLater, nullptr, &next));
-    CHECK(later.width == first.width && later.bgra == first.bgra);
+    // Drawn the second time from the image kept of it, it is the same pixel for pixel on a graphics
+    // card. Drawn on the processor (a hosted runner has no card), its shadow is rounded a level either
+    // way by where on a surface it falls, as in DrawnFromItsImage (alcmotion_tests.cpp).
+    CHECK(later.width == first.width && later.height == first.height && later.bgra.size() == first.bgra.size());
+    int most = 0;
+    for (size_t i = 0; i < first.bgra.size() && i < later.bgra.size(); ++i)
+        most = std::max(most, std::abs(first.bgra[i] - later.bgra[i]));
+    CHECK(most <= (PreviewsDrawOnTheProcessor() ? 1 : 0));
 
     // On the battery its cap is what the settings say there: 15 frames a second here.
     live.SetPower(true, false);
