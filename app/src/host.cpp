@@ -3106,9 +3106,10 @@ void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Headin
     if (response) args->put_Response(response.Get());
 }
 
-// A body of several megabytes given as a response's body held the window's thread for as long as WebView2
-// took to pass it on to the page -- on this thread, though the stream is read on another -- some 30 to 60 ms
-// for a picture of the display. Through memory shared with the page it takes a copy. The page asks for it
+// A body of several megabytes given as a response's body held the window's thread while WebView2 passed it
+// on to the page, in its own handling of the response on this thread (whatever thread reads the stream):
+// some 30 to 60 ms for a picture of the display. Through memory shared with the page it takes a copy of a
+// few milliseconds. The page asks for it
 // (native.ts fetchBody), takes the memory by the token the response names, which may come before or after
 // the response, and lets go of it once it has made its own copy; this side lets go of it at once.
 bool Host::ShareBody(const std::vector<uint8_t> &body, int *token) {
