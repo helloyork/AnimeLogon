@@ -40,6 +40,37 @@ constexpr float kPanelStaysOn = 0.25f;
 // pixel grid: 0 when it already does. A box at least as long as the display is centred on it.
 float PanelShift(float lo, float hi, float limit);
 
+// The shape of display a theme is taken to be made for: a panel never reaches further past the left
+// or right edge of a narrower display than it would past that edge of one of this shape and the same
+// height (PanelFit).
+constexpr float kPanelMadeFor = 16.0f / 9.0f;
+
+// How a panel is brought back onto a display it would otherwise reach past the sides of: drawn
+// `scale` times as large, about the point its anchor and offsets put it at, and that point moved
+// `shift` pixels to the right (to the left when negative).
+struct PanelFitting {
+    float scale = 1.0f;
+    float shift = 0.0f;
+};
+
+// How to bring a panel back onto a display `width` by `height` pixels: nothing when it is on it. A
+// panel's size goes by its display's height and its place by fractions of the display's width and
+// height, so on a display of another shape it is drawn as large, placed where it was: up or down it
+// hangs past an edge just as far as it did, but a narrower display brings its sides in, and a clock
+// placed on a landscape display may reach past the sides of a portrait one. `column` (0, 1 or 2 from
+// the left), `offset` (percent of the width) and `margin` (percent of the shorter side) are its
+// anchor's; `before` and `after` how far it reaches to the left and right of the point of it held at
+// the anchor. It is brought back until it reaches past each side no further than it would on a
+// display kPanelMadeFor wide -- not at all, unless it was placed hanging past that side on purpose --
+// first by moving it in from the side it is anchored to by as much as its margin there is narrower
+// than on that display (the margin goes by the shorter side, its size by the height: a hung AM/PM
+// that sat in a corner's margin there stays on the display), then by drawing it smaller about its
+// point, which stays where it is, so that a clock anchored top-right stays top-right, one centred
+// stays centred. A panel whose point lies on or past a side of the display hangs past it on purpose,
+// as one dragged out on the settings page is held by the anchor of that side, and is left as it is.
+// On a display at least kPanelMadeFor wide nothing changes; within half a pixel a panel is on it.
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height);
+
 // Lays the Han characters of `text`, and the CJK punctuation among them (han::Runs), out in `forms`
 // (han::FormsFor the layout's own language), so that DirectWrite picks their font, and the glyphs of a
 // font with forms for several languages, by it rather than by the layout's language. Nothing changes

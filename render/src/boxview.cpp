@@ -356,6 +356,14 @@ public:
     }
 
     const Units &units() const { return u_; }
+    // All that `item` and what it holds cover, through their transforms: its boxes as they are laid
+    // out, words that stand out of them such as a hung AM/PM, what is placed outside them, but not
+    // what painting spreads past them (shadows, blurs) nor what a box cuts off at its edges.
+    D2D1_RECT_F Covered(const Item &item) const {
+        D2D1_RECT_F r = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+        Cover(item, D2D1::IdentityMatrix(), &r);
+        return r;
+    }
     Metrics MetricsOf(const css::Style &s);
     // The DirectWrite family and collection for a style's font-family list.
     SkinView::Font Family(const css::Style &s);
@@ -604,6 +612,22 @@ private:
         for (const auto &c : item.children) Extent(*c, world, left, right);
         for (const auto &a : item.atoms) Extent(*a, world, left, right);
         for (const Item::Floating &f : item.floating) Extent(*f.item, world, left, right);
+    }
+
+    // The same in both directions, into `r`; what a box cuts off at its edges is not followed.
+    void Cover(const Item &item, const D2D1_MATRIX_3X2_F &outer, D2D1_RECT_F *r) const {
+        if (item.dropped || (item.box && item.box->style.display == css::Display::None)) return;
+        const D2D1_MATRIX_3X2_F through = item.box ? BoxTransform(item.rect, item.box->style, u_) * outer : outer;
+        const D2D1::Matrix3x2F &world = *D2D1::Matrix3x2F::ReinterpretBaseType(&through);
+        for (const D2D1_POINT_2F corner : {D2D1::Point2F(item.rect.left, item.rect.top), D2D1::Point2F(item.rect.right, item.rect.top),
+                                           D2D1::Point2F(item.rect.left, item.rect.bottom), D2D1::Point2F(item.rect.right, item.rect.bottom)}) {
+            const D2D1_POINT_2F at = world.TransformPoint(corner);
+            *r = D2D1::RectF(std::min(r->left, at.x), std::min(r->top, at.y), std::max(r->right, at.x), std::max(r->bottom, at.y));
+        }
+        if (item.box && (item.box->style.overflowX != css::Overflow::Visible || item.box->style.overflowY != css::Overflow::Visible)) return;
+        for (const auto &c : item.children) Cover(*c, world, r);
+        for (const auto &a : item.atoms) Cover(*a, world, r);
+        for (const Item::Floating &f : item.floating) Cover(*f.item, world, r);
     }
 
     // A picture laid out to the inside of the border of the box that holds it ends where that edge is
@@ -3021,18 +3045,38 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // A panel wider than the room between its margins is drawn smaller to fit, as format 1's are.
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
-    for (int pass = 0; pass < 3; ++pass) {
+    auto lay = [&] {
         // A component's own language, where it has one, or the clock's.
         const std::wstring &language = skin_.language.empty() ? format_.locale : skin_.language;
         layout = std::make_unique<Layout>(write_.Get(), font, language, skin_.language.empty() ? han_ : han::FormsFor(language), u, natural);
         laid = layout->Run(root, w - 2.0f * margin);
-        if (!laid) return false;
+        return laid != nullptr;
+    };
+    for (int pass = 0; pass < 3; ++pass) {
+        if (!lay()) return false;
         // A panel that holds a spectrum may be as wide as the display, as format 1's spectra may;
         // any other keeps within its margins.
         const float wide = laid->rect.right - laid->rect.left;
         const float between = spectral ? w : w - 2.0f * margin;
         if (wide <= between + 0.5f || between <= 0 || pass == 2) break;
         u.em *= between / wide;
+    }
+    // On a display narrower than the one it is taken to be made for, one that would reach past the
+    // sides further than there, by all it covers turned, is moved in from its side and drawn smaller
+    // about the point its anchor holds (PanelFit). A box as wide as the display is centred on it
+    // instead (PanelShift): a spectrum running its whole width.
+    PanelFitting fitting;
+    for (int pass = 0;; ++pass) {
+        const D2D1_RECT_F &b = laid->rect;
+        const float hx = column == 0 ? b.left : column == 1 ? (b.left + b.right) / 2.0f : b.right;
+        const float hy = row == 0 ? b.top : row == 1 ? (b.top + b.bottom) / 2.0f : b.bottom;
+        const D2D1_MATRIX_3X2_F about =
+            panel.rotate != 0.0f ? D2D1::Matrix3x2F::Rotation(panel.rotate, D2D1::Point2F(hx, hy)) : D2D1::IdentityMatrix();
+        const D2D1_RECT_F all = parts::Covered(layout->Covered(*laid), about), own = parts::Covered(b, about);
+        fitting = own.right - own.left < w ? PanelFit(column, panel.offsetX, panel.margin, hx - all.left, all.right - hx, w, h) : PanelFitting{};
+        if (fitting.scale >= 1.0f || pass == 3) break;
+        u.em *= fitting.scale;
+        if (!lay()) return false;
     }
     // Where each element to draw apart is: in the panel's flow, not among words in a line, not in
     // another drawn apart, not in what the top box paints below its content (`under`), and with
@@ -3184,9 +3228,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
 
     // Where the root's box goes: its side, middle or other side at the anchor's point, which turning
     // does not move.
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
-    built.at = D2D1::Point2F(std::floor(anchorX - (offsetX + holdX)), std::floor(anchorY - (offsetY + holdY)));
+    built.at =D2D1::Point2F(std::floor(anchorX - (offsetX + holdX)), std::floor(anchorY - (offsetY + holdY)));
     // Kept on the display by all it covers, turned.
     const D2D1_RECT_F covers = parts::Covered(box, turn);
     built.at.x += PanelShift(built.at.x + offsetX + covers.left, built.at.x + offsetX + covers.right, w);

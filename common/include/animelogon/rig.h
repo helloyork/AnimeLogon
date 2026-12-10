@@ -25,7 +25,7 @@
 //   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
 //               u32 triangles | u32 how
 //               width, height: the box in units; the longer is kUnits
-//               how: how the weights were made that nobody painted (Rig::how), 0 or 1
+//               how: how the weights were made that nobody painted (Rig::how), 0, 1 or 2
 //   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
 //               i32 tailY | u32 1 when it is stiff, else 0
 //               parent: an earlier bone's index, or -1; head and tail at rest, in units, up to one
@@ -97,10 +97,11 @@ struct Rig {
     std::vector<BoundBone> bones;
     std::vector<Binding> bindings;  // one a vertex
     // How its weights were made, so that they can be made again and what was painted be told from them: 0 by the
-    // bones alone, 1 with a chain that holds what rests (Resting). Another way to make them takes another number.
+    // bones alone, 1 with a chain that holds what rests (Resting), 2 as 1 with the hair told also by how its strands run.
+    // Another way to make them takes another number. Bind itself says 1 for both of the latter.
     int how = 0;
 };
-constexpr int kHows = 2;
+constexpr int kHows = 3;
 
 // Whether the bones can be bound: how many, their ids, parents before children, each with a length,
 // and none far outside the box.
