@@ -782,7 +782,20 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         SendEnvironment();
         return 0;
     case kWarm:
-        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
+        if (library_.settings().components) {
+            const theme::Theme t = library_.Edited(library_.Current());
+            // The threads the library's pictures are drawn on (DrawLater) get ready too, each its own renderer
+            // and graphics device, which took them a tenth of a second or more on their first picture.
+            if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+            for (int n = 0; n < kDrawingThreads; ++n)
+                if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, 320, 180, Draw::ComponentsOnly, {}, L"", {}))
+                    drawing_->Run(++asked_, [drawing = std::move(drawing)] {
+                        Picture drawn;
+                        drawing(&drawn);
+                        return std::vector<uint8_t>();
+                    });
+            pictures_.Warm(t);
+        }
         return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
