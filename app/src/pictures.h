@@ -279,6 +279,9 @@ bool Thumbnail(const animelogon::data::Picture &picture, UINT maxSide, animelogo
 
 // The picture as a BMP file: 32-bit, top-down, opaque.
 std::vector<uint8_t> Bmp(const animelogon::Picture &picture);
+// How large that file is, and the file written into `out`, which has room for it.
+size_t BmpBytes(const animelogon::Picture &picture);
+void BmpInto(const animelogon::Picture &picture, uint8_t *out);
 // A picture with premultiplied alpha as a PNG file, which browsers show with its alpha. Empty
 // if it cannot be encoded.
 std::vector<uint8_t> Png(const animelogon::Picture &premultiplied);

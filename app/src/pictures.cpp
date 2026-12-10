@@ -1247,7 +1247,9 @@ bool Thumbnail(const data::Picture &picture, UINT maxSide, Picture *out) {
     return true;
 }
 
-std::vector<uint8_t> Bmp(const Picture &picture) {
+size_t BmpBytes(const Picture &picture) { return sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + (size_t)picture.width * picture.height * 4; }
+
+void BmpInto(const Picture &picture, uint8_t *out) {
     const uint32_t pixels = picture.width * picture.height * 4;
     BITMAPFILEHEADER file{};
     BITMAPINFOHEADER info{};
@@ -1261,10 +1263,14 @@ std::vector<uint8_t> Bmp(const Picture &picture) {
     info.biBitCount = 32;
     info.biCompression = BI_RGB;
     info.biSizeImage = pixels;
-    std::vector<uint8_t> out(file.bfSize);
-    memcpy(out.data(), &file, sizeof(file));
-    memcpy(out.data() + sizeof(file), &info, sizeof(info));
-    if (pixels) memcpy(out.data() + file.bfOffBits, picture.bgra.data(), pixels);
+    memcpy(out, &file, sizeof(file));
+    memcpy(out + sizeof(file), &info, sizeof(info));
+    if (pixels) memcpy(out + file.bfOffBits, picture.bgra.data(), pixels);
+}
+
+std::vector<uint8_t> Bmp(const Picture &picture) {
+    std::vector<uint8_t> out(BmpBytes(picture));
+    BmpInto(picture, out.data());
     return out;
 }
 

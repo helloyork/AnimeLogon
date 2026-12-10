@@ -1778,9 +1778,12 @@ int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths 
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
 
 // The header a request for a picture carries when the page takes a large body through shared memory
-// (Host::ShareBody), and how large a body goes so: below it, a response's body passes quickly enough.
+// (Host::ShareMemory), and how large a body goes so: below it, a response's body passes quickly enough.
 constexpr const wchar_t *kShareBodyHeader = L"X-Share-Body";
 constexpr size_t kSharedBodyBytes = 1u << 20;
+// A body made here and copied into that memory is copied here when it is smaller than this, about a millisecond's
+// copy, and handed to the page at once; a larger one on a thread of its own, handed over once this thread is free.
+constexpr size_t kCopiedHereBytes = 4u << 20;
 
 // The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
 // straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
@@ -2509,6 +2512,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
     size_t laterBytes = 0;                         // and how large it will be, when that is known
+    const Picture *bmp = nullptr;                  // a picture to go as a BMP file, made once it is known how (below)
     std::wstring type;
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
@@ -2599,8 +2603,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, library_.open(), what == L"only" ? nullptr : &previewMoving_, nullptr, true, division.any() ? &level : nullptr))
-                body = layer ? Png(p) : Bmp(p);
+                                L"", nullptr, library_.open(), what == L"only" ? nullptr : &previewMoving_, nullptr, true, division.any() ? &level : nullptr)) {
+                if (layer) body = Png(p);
+                else bmp = &p;
+            }
         }
         type = layer ? L"image/png" : L"image/bmp";
     } else if (path.rfind(L"component/", 0) == 0) {
@@ -2652,7 +2658,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
             if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
                                 &wall, L"", nullptr, id, &unseen))
-                body = Bmp(p);
+                bmp = &p;
         }
         type = L"image/bmp";
     } else if (path.rfind(L"layer/", 0) == 0 && EndsWith(path, L".png")) {
@@ -3065,7 +3071,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 };
                 laterBytes = bitmap::kHeaderBytes + (size_t)w * h * 4;
             } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", &now, id)) {
-                body = Bmp(p);
+                bmp = &p;
             }
         }
         type = L"image/bmp";
@@ -3083,6 +3089,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     BOOL shareable = FALSE;
     heading.shared = SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &shareable)) && shareable;
     if (later) return AnswerLater(args, heading, std::move(later), laterBytes);
+    if (bmp) {
+        // Written straight into memory shared with the page where it goes so, and handed over at once: no copy of it
+        // is made after it is drawn.
+        SharedBody shared;
+        const size_t bytes = BmpBytes(*bmp);
+        if (heading.shared && bytes >= kSharedBodyBytes && ShareMemory(bytes, &shared)) {
+            BmpInto(*bmp, shared.at);
+            if (const ComPtr<ICoreWebView2WebResourceResponse> response = SharedResponse(heading, shared)) args->put_Response(response.Get());
+            return HandOver(shared);
+        }
+        body = Bmp(*bmp);
+    }
     if (!body.empty()) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(std::move(body)));
     const std::wstring headers = L"Content-Type: " + type + heading.more;
     ComPtr<IStream> stream;
@@ -3101,6 +3119,10 @@ void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Headin
     SharedBody shared;
     if (!body || body->empty()) {
         env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+    } else if (heading.shared && body->size() >= kSharedBodyBytes && body->size() < kCopiedHereBytes && ShareMemory(body->size(), &shared)) {
+        std::memcpy(shared.at, body->data(), body->size());
+        response = SharedResponse(heading, shared);
+        HandOver(shared);
     } else if (heading.shared && body->size() >= kSharedBodyBytes && ShareMemory(body->size(), &shared)) {
         // Copied into the memory on a thread of its own, which goes to the page once it is full: the page waits
         // for it, whichever of the two comes first. The body is let go of there too.
