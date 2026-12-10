@@ -27,6 +27,17 @@ namespace {
 // The page asks for a project's frames this often, in milliseconds: an edit is seen a frame or two later.
 constexpr const wchar_t *kFrameStep = L"X-Scene-Step: 16";
 
+// Whether a frame asked for with `query` is of the whole wall, as SharedFrame takes it: no height of its own is asked.
+bool OfTheWall(const std::wstring &query) {
+    for (size_t at = 0; at < query.size();) {
+        size_t end = query.find(L'&', at);
+        if (end == std::wstring::npos) end = query.size();
+        if (query.compare(at, 2, L"h=") == 0) return wcstoul(query.c_str() + at + 2, nullptr, 10) == 0;
+        at = end + 1;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool Host::ProjectAnimated(const std::wstring &theme) const { return projects_.open() && theme == projects_.id() && projects_.now().animation; }
@@ -81,7 +92,8 @@ scenedrag::Canvas Host::StageCanvas() const {
         c.height = height;
     }
     const theme::Theme t = library_.Edited(projects_.id());
-    c.framing = {t.fit, t.focus};
+    // The stage is of the wall's shape when spanning (Shape), as ProjectFrame draws it.
+    c.framing = {t.fit, t.focus, WallAreas()};
     // Read from the folder when a drag wants to know, and once.
     c.own = [folder = projects_.folder(), scene = projects_.now().animation, sizes = std::make_shared<std::map<std::wstring, scenegraph::Size>>()](const scenegraph::Placed &p) {
         const auto [it, unknown] = sizes->try_emplace(p.source);
@@ -123,6 +135,8 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
         *headers = kSameFrame;
         return true;
     }
+    // A stage of the whole wall holds what the scene places by the display on its displays.
+    if (OfTheWall(query)) inputs.framing.displays = WallAreas();
     if (stageScene_ != projects_.now().animation) {
         stageScene_ = projects_.now().animation;
         scenegraph::Document document;

@@ -8,7 +8,7 @@ import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } fro
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
-import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { layerUrl, ORIGIN, send, thumbUrl } from '../native';
 import type { Covers } from '../covers';
 import { LayerPicture } from '../glass';
@@ -203,6 +203,9 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
   const without = panels.length ? asked : '';
   const slots = usePieceSlots();
   const split = pieces > 0 && (play || panels.length > 0);
+  // The still under it all, through shared memory where it is large (media.tsx): the theme in use is shown 1280
+  // wide, a picture of several megabytes.
+  const still = useFetched(thumbUrl(t.id, t.revision, width, s.tick) + (split ? '' : without));
   const [up, setUp] = useState(false);
   useEffect(() => () => setUp(false), [t.id, split]);
   // Not drawn while the lock-screen preview covers the page.
@@ -212,7 +215,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
   if (split)
     return (
       <>
-        <img src={thumbUrl(t.id, t.revision, width, s.tick)} alt="" draggable={false} />
+        <img src={still} alt="" draggable={false} />
         <SceneFrames theme={t.id} width={width} moving={play} still={false} slots={slots} onFrame={() => setUp(true)} refresh={t.revision} paused={!!s.lock} />
         {Array.from({ length: MOST_PIECES + 1 }, (_, level) => (
           <Fragment key={level}>
@@ -227,7 +230,7 @@ export function ThemePicture({ t, width, playing, framed = false }: { t: ThemeEn
     );
   return (
     <>
-      <img src={thumbUrl(t.id, t.revision, width, s.tick) + without} alt="" draggable={false} />
+      <img src={still} alt="" draggable={false} />
       {play && t.wallpaperKind === 'video' && <WallpaperVideo key={t.wallpaperRef} wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} />}
       {play && t.wallpaperKind === 'scene' && (!wanted || asked) && <SceneFrames theme={t.id} width={width} moving />}
       {/* The components alone, with their glass under them over the wallpaper playing (glass.tsx). */}
@@ -302,6 +305,11 @@ function FavoriteButton({ theme: t }: { theme: ThemeEntry }) {
   return <IconButton variant="secondary" className={cx('favbtn', on && 'on')} label={label} icon={on ? <Heart16Filled /> : <Heart16Regular />} onClick={() => setFavorite(t.id, !on)} />;
 }
 
+// A picture fetched as useFetched fetches it: a display's, which may be a tall one, is large.
+function FetchedPicture({ url }: { url: string }) {
+  return <img src={useFetched(url)} alt="" draggable={false} />;
+}
+
 // A theme for each display: each display's picture, with the theme it shows.
 function Screens() {
   const s = useStore();
@@ -319,7 +327,7 @@ function Screens() {
             <figure key={m.key} className="screen">
               <button type="button" className="shot" style={{ '--arw': String(m.width), '--arh': String(m.height) } as CSSProperties}
                 aria-label={tr('theme.customize_named', { name: t.name })} onClick={() => openTheme(t.id)}>
-                <img src={thumbUrl(t.id, t.revision, 640, s.tick)} alt="" draggable={false} />
+                <FetchedPicture url={thumbUrl(t.id, t.revision, 640, s.tick)} />
               </button>
               <figcaption>
                 <span className="ellipsis">{t.name}</span>

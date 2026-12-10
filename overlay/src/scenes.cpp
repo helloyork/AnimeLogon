@@ -38,7 +38,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
     }
     for (const auto &[id, size] : wanted) {
         auto [it, added] = entries_.try_emplace(id); auto &e = it->second;
-        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = {wallpapers[id]->fit,wallpapers[id]->focus}; e.pieces = wallpapers[id]->Pieces(); e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
+        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = wallpapers[id]->Framing(); e.pieces = wallpapers[id]->Pieces(); e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
         const bool sameSettings = e.quality == (int)render_.quality && e.videoMemory == render_.videoMemory && e.particles == render_.particles;
         if (e.host && e.width == size.first && e.height == size.second && sameSettings && !e.blocked) continue;
         e.host.reset(); e.width = size.first; e.height = size.second;
@@ -145,7 +145,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
         e.host->SetRunning(live_ && e.active && moving,own,rate > 0 ? rate : 1.f);
         if (e.host->Poll()) { e.last = now; changed = live_ || changed; if (live_) ++e.frames; }
         if (e.host->Ready()) {
-            if (!e.everReady) ALOG(L"scene: %s ready, trial p95 %.2f ms",e.id.c_str(),e.host->Milliseconds());
+            if (!e.everReady) ALOG(L"scene: %s ready, trial p95 %.2f ms, %llu of its %llu MiB used",e.id.c_str(),e.host->Milliseconds(),e.host->PeakMemory()>>20,e.host->MemoryLimit()>>20);
             e.everReady = true;
             if (live_ && !e.fade) { e.fade = now; changed = true; }
         }
@@ -175,7 +175,8 @@ void Scenes::Pause() {
     }
 }
 void Scenes::End() {
-    for (const auto &[key,e] : entries_) if (e.active && e.everReady) ALOG(L"scene: %s drew %u frames this lock",e.id.c_str(),e.frames);
+    for (const auto &[key,e] : entries_) if (e.active && e.everReady)
+        ALOG(L"scene: %s drew %u frames this lock, with at most %llu of its %llu MiB",e.id.c_str(),e.frames,e.host?e.host->PeakMemory()>>20:0,e.host?e.host->MemoryLimit()>>20:0);
     Pause();
     for (auto &[key,e] : entries_) if (e.active && e.everReady && !e.failed && !health_.Blocked(e.id)) {
         health_.Played(e.id); e.failures = 0;

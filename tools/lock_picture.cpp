@@ -4,8 +4,10 @@
 //
 //   lock_picture <sandbox dir> <out.png> [options]
 //     --theme <id>         the theme, in place of the one the sandbox's settings.ini names
-//     --display <w>x<h>    a display, the first the primary one; more than one stand side by side, each
-//                          drawn in its place (monitor_mode in settings.ini says how); 1920x1080 without any
+//     --display <w>x<h>[@<x>,<y>]
+//                          a display, the first the primary one; more than one stand side by side, each
+//                          drawn in its place (monitor_mode in settings.ini says how), or where @ puts its
+//                          top left corner; 1920x1080 without any
 //     --app <png>          the same theme as the settings app draws it (app/src/pictures.h), and how far
 //                          the two differ; also how far its picture of the components alone, laid over its
 //                          picture of the wallpaper, differs from its whole picture, unless components lie
@@ -63,7 +65,7 @@ using namespace animelogon;
 namespace {
 
 int Usage() {
-    std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>]... [--app <png>]\n"
+    std::fwprintf(stderr, L"usage: lock_picture <sandbox dir> <out.png> [--theme <id>] [--display <w>x<h>[@<x>,<y>]]... [--app <png>]\n"
                           L"                    [--diff <png>] [--without-layers] [--live] [--moments <n>] [--time <frames>] [--stills]\n");
     return 2;
 }
@@ -129,12 +131,14 @@ int wmain(int argc, wchar_t **argv) {
     if (argc < 3) return Usage();
     std::wstring theme, appOut, diffOut;
     std::vector<SIZE> sizes;
+    std::vector<POINT> corners;  // where each display's top left corner is; side by side where none was said
     bool layers = true, live = false, stills = false;
     int frames = 0, moments = 0;
     for (int i = 3; i < argc; ++i) {
         const std::wstring a = argv[i];
         const bool more = i + 1 < argc;
         SIZE s{};
+        POINT at{LONG_MIN, LONG_MIN};
         if (a == L"--without-layers") layers = false;
         else if (a == L"--live") live = true;
         else if (a == L"--stills") stills = true;
@@ -143,11 +147,18 @@ int wmain(int argc, wchar_t **argv) {
         else if (a == L"--diff" && more) diffOut = argv[++i];
         else if (a == L"--time" && more) frames = _wtoi(argv[++i]);
         else if (a == L"--moments" && more) moments = _wtoi(argv[++i]);
-        else if (a == L"--display" && more && swscanf_s(argv[++i], L"%ldx%ld", &s.cx, &s.cy) == 2 && s.cx > 0 && s.cy > 0 && s.cx <= 16384 && s.cy <= 16384)
+        else if (a == L"--display" && more && swscanf_s(argv[i + 1], L"%ldx%ld@%ld,%ld", &s.cx, &s.cy, &at.x, &at.y) >= 2 && s.cx > 0 && s.cy > 0 &&
+                 s.cx <= 16384 && s.cy <= 16384) {
+            ++i;
             sizes.push_back(s);
+            corners.push_back(at);
+        }
         else return Usage();
     }
-    if (sizes.empty()) sizes.push_back({1920, 1080});
+    if (sizes.empty()) {
+        sizes.push_back({1920, 1080});
+        corners.push_back({LONG_MIN, LONG_MIN});
+    }
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
     wchar_t full[MAX_PATH + 1] = L"";
@@ -159,12 +170,14 @@ int wmain(int argc, wchar_t **argv) {
     if (!theme.empty()) settings.theme = theme;
     std::vector<MonitorInfo> monitors;
     LONG left = 0;
-    for (const SIZE &s : sizes) {
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        const SIZE &s = sizes[i];
+        const POINT at = corners[i].x == LONG_MIN ? POINT{left, 0} : corners[i];
         MonitorInfo m;
         m.key = L"000000000000000" + std::to_wstring(monitors.size() + 1);
-        m.rect = {left, 0, left + s.cx, s.cy};
+        m.rect = {at.x, at.y, at.x + s.cx, at.y + s.cy};
         m.primary = monitors.empty();
-        left += s.cx;
+        left = std::max(left, m.rect.right);
         monitors.push_back(m);
     }
     plan::Plan plan = plan::Build(settings, monitors, DiskStore());
@@ -212,7 +225,7 @@ int wmain(int argc, wchar_t **argv) {
                 Picture one;
                 if (!screen.Draw(i, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), &one)) return Failed(L"a display could not be drawn");
                 for (UINT y = 0; y < one.height; ++y)
-                    memcpy(&shown.bgra[(((size_t)r.top + y) * shown.width + r.left) * 4], &one.bgra[(size_t)y * one.width * 4], (size_t)one.width * 4);
+                    memcpy(&shown.bgra[(((size_t)(r.top - wall.top) + y) * shown.width + (r.left - wall.left)) * 4], &one.bgra[(size_t)y * one.width * 4], (size_t)one.width * 4);
             }
             std::wstring name = argv[2];
             if (name.size() > 4) name.insert(name.size() - 4, L"-" + std::to_wstring(moment));

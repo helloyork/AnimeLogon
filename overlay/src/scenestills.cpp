@@ -124,7 +124,7 @@ bool SceneStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     options.quality = RenderQuality::Highest;
     options.initial.data.time = document.still;
     // At the display's shape, fitted as on the display, so that what is placed by it lands where it does there.
-    if (w->stillFramed) options.initial.framing = {w->fit, w->focus};
+    if (w->stillFramed) options.initial.framing = w->Framing();
     if (parts) options.initial.pieces = w->Pieces();
     options.room = options.initial.pieces.size();
     auto host = std::make_unique<scene::Host>();

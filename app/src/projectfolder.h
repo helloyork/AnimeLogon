@@ -17,7 +17,8 @@
 //
 // Every file is written beside itself as <name>.new, flushed to the disk and then renamed over the one
 // it replaces, and what a state names is there before the state is: whenever the program or the machine
-// stops, the last state written in full is the one read next. A state also starts with the hash of the
+// stops, the last state written in full is the one read next. A state may be written on a thread of its
+// own (WriteAside), the states in the order they were asked for. A state also starts with the hash of the
 // rest of it, checked as it is read. Where another program holds a file -- a folder kept in step with a
 // cloud -- the write is tried for half a second; one that fails leaves the old state, and says so.
 //
@@ -31,6 +32,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -152,10 +154,15 @@ public:
     const std::wstring &dir() const { return dir_; }
     const Info &info() const { return info_; }
     bool writable() const { return writable_; }
-    const Moment &state() const { return state_; }  // as it was last written
+    const Moment &state() const;  // as it was last written
     // Each writes unless the file says just that; false when it could not, and the file is as it was.
     bool Change(const Info &info);
     bool Write(const Moment &moment);
+    // Write, on a thread of its own, after whatever was asked to be written before it; one asked for while another
+    // waits to be written takes its place. `failed` is called, on that thread, when it could not be written. Write,
+    // state(), Tidy and the folder's end wait for what is being written first: the last asked for is the last
+    // written, and whatever the state names was written before it was asked for.
+    void WriteAside(const Moment &moment, std::function<void()> failed);
 
     // Keeps pixels, unless the project has them already: their name, or empty when they could not be written.
     std::wstring Put(const animelogon::scenedraft::Pixels &pixels);
@@ -177,6 +184,15 @@ private:
     Folder() = default;
     bool Take(const std::wstring &dir);  // the lock
     std::wstring PixelsPath(const std::wstring &name) const { return dir_ + L"\\pixels\\" + name; }
+    // What the header of the pixels of a name says: their format (as NameOf numbers it), width and height. What a
+    // file of that name holds never changes, so each is read from the disk once.
+    bool HeadFor(const std::wstring &name, uint32_t *format, int *width, int *height) const;
+    bool WriteNow(const Moment &moment);
+    // Waits until no state is being written aside, nor waits to be.
+    void Settle() const;
+    struct Aside;
+    void Writing();  // the thread's
+    std::unique_ptr<Aside> aside_;  // once a state is written aside
 
     std::wstring dir_;
     HANDLE lock_ = INVALID_HANDLE_VALUE;
@@ -187,6 +203,7 @@ private:
     std::set<std::wstring> gathered_;  // ids looked for in the library already
     mutable std::mutex mutex_;         // what follows
     mutable std::map<std::wstring, std::weak_ptr<const animelogon::scenedraft::Pixels>> loaded_;
+    mutable std::map<std::wstring, std::array<uint32_t, 3>> heads_;  // HeadFor's, by name
 };
 
 }  // namespace app::project

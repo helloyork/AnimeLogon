@@ -17,6 +17,7 @@
 // (Restacked). A layer moved past another in the stack is moved in the scene.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -135,9 +136,10 @@ public:
     // Whether the stack has another item, name or order since this was last asked.
     bool StackChanged() { return std::exchange(restacked_, false); }
     // What came of an edit to the bones of a layer; `file` is the name its rig is kept by, empty without one.
-    // With `again` the bones are as they were, and it belongs to the step there is.
+    // With `again` the bones are as they were, and it belongs to the step there is. `kept`: the name the rig was
+    // kept by already, on the thread that made it (project::Folder::Put); empty to keep it here.
     bool Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
-              std::vector<std::wstring> *made, std::wstring *why);
+              std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept = L"");
     // Painting on an area, in the gesture asked: its pixels, for the caller to paint on until EndStroke, which
     // anything else done to the project calls first. Nothing is a step, or written, before that. What has no area
     // yet gets one of `width` x `height`, all of it or nothing. `mask` is the scene's that shows it, empty for one
@@ -161,6 +163,10 @@ public:
     bool CanRedo() const { return open_ && !open_->redo.empty(); }
     // Writes the project as it is. False when it could not: it stays as it was on disk, and as it is here.
     bool Save() const;
+    // Save, with the state written on a thread of its own (project::Folder::WriteAside) once what it names has been
+    // written here; `failed` is called on that thread when the state could not be written. False when what it
+    // names could not be.
+    bool SaveAside(std::function<void()> failed) const;
 
     // The project for the page: an object, or null. During a drag what its theme would be is said as it was
     // before, since finding that out reads the whole scene again at every step.

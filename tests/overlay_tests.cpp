@@ -745,6 +745,26 @@ TEST(PlanDrawsTheStillOfASceneThatPlacesByTheDisplayForEachShape) {
     // Another fit is another picture.
     store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fit\"/></theme>";
     CHECK(plan::Build(plain, two, store).displays[0].wallpaper.ownStill != p.displays[0].wallpaper.ownStill);
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"4444444444444444\" fit=\"fill\"/></theme>";
+
+    // Spanning, a wall whose displays cover the box round them says nothing of where they are; an L of three, with a
+    // corner nobody sees, gives the scene its displays (the primary first) and is another picture than the full grid.
+    const Settings span = ParseSettings(L"theme = " + kThemeT + L"\nmonitor_mode = span\n");
+    const plan::Plan row = plan::Build(span, {Monitor(L"00000000000000aa", 0, 0, 1920, 1080, true), Monitor(L"00000000000000bb", 1920, 0, 3840, 1080, false)}, store);
+    CHECK(row.displays.size() == 2 && row.displays[0].wallpaper.wall.empty() && row.displays[0].wallpaper.Framing().displays.empty());
+    // The wide display beside the tall one leaves the corner under it to nobody.
+    CHECK(plan::Build(span, two, store).displays[0].wallpaper.wall.size() == 2);
+    const std::vector<MonitorInfo> l{Monitor(L"00000000000000aa", 1920, 0, 3840, 1080, true), Monitor(L"00000000000000bb", 0, 0, 1920, 1080, false),
+                                     Monitor(L"00000000000000cc", 0, 1080, 1920, 2160, false)};
+    std::vector<MonitorInfo> grid = l;
+    grid.push_back(Monitor(L"00000000000000dd", 1920, 1080, 3840, 2160, false));
+    const plan::Plan onL = plan::Build(span, l, store), onGrid = plan::Build(span, grid, store);
+    CHECK(onL.displays.size() == 3 && onGrid.displays.size() == 4);
+    if (onL.displays.size() != 3 || onGrid.displays.size() != 4) return;
+    const plan::Wallpaper &lw = onL.displays[2].wallpaper;
+    CHECK((lw.wall.size() == 3 && lw.wall[0] == scenegraph::Area{.5, 0, 1, .5} && lw.wall[1] == scenegraph::Area{0, 0, .5, .5}));
+    CHECK(lw.Framing().displays == lw.wall && onL.displays[0].wallpaper.wall == lw.wall && onGrid.displays[0].wallpaper.wall.empty());
+    CHECK(lw.stillWidth == onGrid.displays[0].wallpaper.stillWidth && !lw.ownStill.empty() && lw.ownStill != onGrid.displays[0].wallpaper.ownStill);
 
     // Placing nothing by the display: still.bmp at every shape, as before.
     const std::string staged = "<scene format=\"2\" name=\"S\"><assets><shader id=\"sky\" kind=\"layer\" file=\"shaders/sky.hlsl\"/></assets>"

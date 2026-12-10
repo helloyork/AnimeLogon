@@ -121,6 +121,8 @@ public:
     bool Running() const;
     // Its exit code once it has ended; STILL_ACTIVE while it runs or never ran.
     DWORD ExitCode() const;
+    // The most memory (commit) the child, or the whole job, has held at once so far; 0 when unknown.
+    unsigned long long PeakMemory() const;
     // What the job has reported so far (non-blocking).
     JobEvents Events();
     // Suspends every process the job holds -- the child and those it started -- or resumes them:

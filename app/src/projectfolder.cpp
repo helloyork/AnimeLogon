@@ -3,7 +3,11 @@
 #include <compressapi.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstring>
+#include <optional>
+#include <system_error>
+#include <thread>
 
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -354,7 +358,25 @@ bool Unpack(const std::vector<uint8_t> &file, const std::wstring &name, Pixels *
 
 // --- a project's folder ---------------------------------------------------------------------------
 
+// The thread that writes states aside, and the state it is to write next.
+struct Folder::Aside {
+    std::mutex m;
+    std::condition_variable cv;
+    std::optional<std::pair<Moment, std::function<void()>>> next;
+    bool busy = false, stop = false;
+    std::thread thread;
+};
+
 Folder::~Folder() {
+    // What was asked to be written is written first.
+    if (aside_) {
+        {
+            std::lock_guard<std::mutex> hold(aside_->m);
+            aside_->stop = true;
+        }
+        aside_->cv.notify_all();
+        if (aside_->thread.joinable()) aside_->thread.join();
+    }
     // Closing the file lets go of both locks.
     if (lock_ != INVALID_HANDLE_VALUE) CloseHandle(lock_);
 }
@@ -405,7 +427,62 @@ bool Folder::Change(const Info &info) {
     return true;
 }
 
+const Moment &Folder::state() const {
+    Settle();
+    return state_;
+}
+
 bool Folder::Write(const Moment &moment) {
+    Settle();
+    return WriteNow(moment);
+}
+
+void Folder::WriteAside(const Moment &moment, std::function<void()> failed) {
+    if (!aside_) {
+        aside_ = std::make_unique<Aside>();
+        try {
+            aside_->thread = std::thread([this] { Writing(); });
+        } catch (const std::system_error &) {
+            // Written here, then, as Write writes it.
+        }
+    }
+    if (!aside_->thread.joinable()) {
+        if (!WriteNow(moment) && failed) failed();
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> hold(aside_->m);
+        aside_->next.emplace(moment, std::move(failed));
+    }
+    aside_->cv.notify_all();
+}
+
+void Folder::Writing() {
+    std::unique_lock<std::mutex> hold(aside_->m);
+    for (;;) {
+        aside_->cv.wait(hold, [this] { return aside_->stop || aside_->next.has_value(); });
+        // Stopped only once nothing waits to be written.
+        if (!aside_->next) break;
+        auto [moment, failed] = std::move(*aside_->next);
+        aside_->next.reset();
+        aside_->busy = true;
+        hold.unlock();
+        if (!WriteNow(moment) && failed) failed();
+        moment = {};
+        failed = nullptr;
+        hold.lock();
+        aside_->busy = false;
+        aside_->cv.notify_all();
+    }
+}
+
+void Folder::Settle() const {
+    if (!aside_) return;
+    std::unique_lock<std::mutex> hold(aside_->m);
+    aside_->cv.wait(hold, [this] { return !aside_->busy && !aside_->next; });
+}
+
+bool Folder::WriteNow(const Moment &moment) {
     if (!writable_) return false;
     if (stateWritten_ && state_ == moment) return true;
     const std::string text = Serialize(moment);
@@ -456,9 +533,14 @@ std::wstring Folder::Put(const Pixels &pixels) {
     const std::wstring name = NameOf(pixels);
     if (!writable_ || name.empty()) return L"";
     // Written whole under this name, or not there.
-    if (GetFileAttributesW(PixelsPath(name).c_str()) != INVALID_FILE_ATTRIBUTES) return name;
-    const std::vector<uint8_t> file = Pack(pixels);
-    if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+    if (GetFileAttributesW(PixelsPath(name).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const std::vector<uint8_t> file = Pack(pixels);
+        if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+    }
+    // Its sizes known here: the file just written is not opened again to read them (HeadFor), which took the
+    // window a few milliseconds after each stroke of the bones' brush while the disk still had it.
+    std::lock_guard<std::mutex> hold(mutex_);
+    heads_[name] = {NumberOf(pixels.format), (uint32_t)pixels.width, (uint32_t)pixels.height};
     return name;
 }
 
@@ -497,22 +579,43 @@ static bool ReadHead(const std::wstring &path, Head *head) {
     return ok;
 }
 
-bool Folder::SizeOf(const std::wstring &name, int *width, int *height) const {
+bool Folder::HeadFor(const std::wstring &name, uint32_t *format, int *width, int *height) const {
+    if (!IsPixelsName(name)) return false;
+    {
+        std::lock_guard<std::mutex> hold(mutex_);
+        if (const auto it = heads_.find(name); it != heads_.end()) {
+            *format = it->second[0];
+            *width = (int)it->second[1];
+            *height = (int)it->second[2];
+            return true;
+        }
+    }
+    // Read without the lock, as Get reads; one not there is looked for again next time.
     Head head{};
-    if (!IsPixelsName(name) || !ReadHead(PixelsPath(name), &head)) return false;
+    if (!ReadHead(PixelsPath(name), &head)) return false;
+    std::lock_guard<std::mutex> hold(mutex_);
+    heads_[name] = {head.format, head.width, head.height};
+    *format = head.format;
     *width = (int)head.width;
     *height = (int)head.height;
     return true;
 }
 
+bool Folder::SizeOf(const std::wstring &name, int *width, int *height) const {
+    uint32_t format = 0;
+    return HeadFor(name, &format, width, height);
+}
+
 uint64_t Folder::VideoBytes(const std::wstring &name) const {
-    Head head{};
-    if (!IsPixelsName(name) || !ReadHead(PixelsPath(name), &head) || head.format == NumberOf(scenedraft::Format::Rig)) return 0;
-    const bool mask = head.format == NumberOf(scenedraft::Format::Mask);
-    return scenedraft::VideoBytes((int)head.width, (int)head.height, mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
+    uint32_t format = 0;
+    int width = 0, height = 0;
+    if (!HeadFor(name, &format, &width, &height) || format == NumberOf(scenedraft::Format::Rig)) return 0;
+    const bool mask = format == NumberOf(scenedraft::Format::Mask);
+    return scenedraft::VideoBytes(width, height, mask ? scenedraft::Format::Mask : scenedraft::Format::Color);
 }
 
 void Folder::Tidy() {
+    Settle();
     if (!writable_ || !stateWritten_) return;
     UnlockByte(lock_, kOpen);
     if (LockByte(lock_, kOpen, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)) {
@@ -531,6 +634,10 @@ void Folder::Tidy() {
             }
         for (const wchar_t *name : {L"\\state.new", L"\\project.ini.new"}) DeleteFileW((dir_ + name).c_str());
         gathered_.clear();
+        {
+            std::lock_guard<std::mutex> hold(mutex_);
+            heads_.clear();
+        }
         UnlockByte(lock_, kOpen);
     }
     LockByte(lock_, kOpen, 0);

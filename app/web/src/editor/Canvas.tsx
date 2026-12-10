@@ -30,7 +30,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular, Pause16Regular, Play16Regular } from '@fluentui/react-icons';
-import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
   cancelGesture,
@@ -1176,6 +1176,8 @@ export function Canvas() {
   const frame = scene || divided;
   useEffect(() => () => stageFrame(false), [t.id, !!frame]);
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
+  // The still under the sketch of the sign-in screen, as large as the stage, through shared memory (media.tsx).
+  const signInStill = useFetched(signIn ? lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`) : '');
   const m = screenOf(t.id);
   // The components with `level` of the wallpaper's pieces under them.
   const componentsAt = (level: number) => {
@@ -1271,7 +1273,7 @@ export function Canvas() {
               {/* The sign-in screen: a sketch of Windows' own, under the program's frames. */}
               {signIn && (
                 <div ref={sketch} className="signin-sketch">
-                  <SignIn still={lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`)} />
+                  <SignIn still={signInStill} />
                 </div>
               )}
               {/* Paused while the lock screen preview covers the page: that preview runs a program of

@@ -122,10 +122,12 @@ struct Stage {
     }
     ComPtr<ID3D11Texture2D> parts;
     size_t partsRoom = 0;
+    sg::Framing framing;  // how Draw lies the stage on the canvas
     Picture Draw(double time, const sg::Values &values = {}, float scale = 1) {
         scene::Inputs in;
         in.data.time = time;
         in.values = values;
+        in.framing = framing;
         float ms = 0;
         Picture p;
         if (!renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why)) { std::wprintf(L"    %s\n", why.c_str()); return p; }
@@ -258,6 +260,30 @@ TEST(SceneRendererMasksAndPinsToTheScreen) {
     // the top: only its lower part shows, from y = 0 to 10.
     CHECK(Near(p.At(25, 5), 255, 255, 255) && Near(p.At(55, 5), 0, 0, 0));
     CHECK(Near(p.At(197, 2), 255, 255, 255) && Near(p.At(185, 2), 0, 0, 0));
+}
+
+// Spanning an L of three displays, what is pinned to a corner of the display that none of them has is drawn at that
+// corner of the display nearest it; the corners the displays have keep what is pinned there.
+TEST(SceneRendererPinsToACornerADisplayHasOnAnLShapedWall) {
+    Stage s;
+    const std::string xml = Scene(
+        "<assets><image id=\"white\" file=\"white.tex\" exact=\"true\"/></assets>"
+        "<fill color=\"#000000\"/>"
+        "<layer source=\"white\" space=\"screen\" anchor=\"bottom-right\" width=\"5\" height=\"5\"/>"
+        "<layer source=\"white\" space=\"screen\" anchor=\"top-right\" width=\"5\" height=\"5\"/>", 100, 100);
+    CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"white.tex", Solid(s.device.Get(), 4, 4, 0xFFFFFFFF)}}, 200, 100));
+    // A wall of displays 100 x 50 each: the primary at the top left, one to its right, one below it.
+    const std::vector<sg::Area> wall = sg::WallDisplays({{0, 0, 100, 50}, {100, 0, 200, 50}, {0, 50, 100, 100}});
+    CHECK(wall.size() == 3);
+    Picture p = s.Draw(0);
+    if (p.width != 200) { CHECK(false); return; }
+    // Without them, at the bottom right of the whole canvas, nobody would see it.
+    CHECK(Near(p.At(197, 97), 255, 255, 255) && Near(p.At(197, 47), 0, 0, 0));
+    s.framing.displays = wall;
+    p = s.Draw(0);
+    if (p.width != 200) { CHECK(false); return; }
+    // At the bottom right of the display on the right, whose corner is nearest; the top right stays where it was.
+    CHECK(Near(p.At(197, 47), 255, 255, 255) && Near(p.At(197, 97), 0, 0, 0) && Near(p.At(197, 2), 255, 255, 255));
 }
 
 TEST(SceneRendererKeepsTexturesWithinTheVideoMemoryLimit) {
