@@ -33,6 +33,7 @@ animelogon_add_executable(overlay
         src/readings.cpp
         src/storefeed.cpp
         src/servicecalls.cpp
+        src/screenoff.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
     LIBS animelogon_render animelogon_scene_host animelogon_web_host animelogon_backend_link animelogon_frontend_link d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
          wtsapi32 shcore runtimeobject pdh iphlpapi ws2_32)
@@ -42,6 +43,6 @@ animelogon_overlay_shaders(overlay)
 
 animelogon_add_executable(launcher
     SOURCES src/launcher.cpp src/livedata.cpp src/winlogonwatch.cpp src/componentdata.cpp src/backendservice.cpp
-            src/namespaces.cpp src/clocktext.cpp
+            src/namespaces.cpp src/clocktext.cpp src/endingwatch.cpp
     DESCRIPTION "AnimeLogon Service"
     LIBS wtsapi32 userenv advapi32 animelogon_backend_link)

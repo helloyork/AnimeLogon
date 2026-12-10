@@ -72,6 +72,7 @@
 #include "webwalls.h"
 #include "staticcover.h"
 #include "screen.h"
+#include "screenoff.h"
 #include "mediacontrol.h"
 #include "storefeed.h"
 #include "servicecalls.h"
@@ -141,6 +142,11 @@ struct Options {
     bool still = false;      // with --windowed: input does not wake it, for screenshots
     bool hadUser = false;    // the launcher has seen somebody signed in to this session
     int seconds = 0;         // exit after this many seconds, for testing; 0 is forever
+    // For testing the watchdog: the frame loop stops for good this many seconds after the screen is
+    // up (0: never), with the graphics card given more than it can do if `stallGpu` (Stall).
+    int stallAfter = 0;
+    bool stallGpu = false;
+    std::wstring sandbox;    // with --windowed: the folder that stands for ProgramData and LocalAppData (paths::UseSandbox)
     std::wstring bakePreview;  // write the sign-in background this would bake there, and exit
     std::wstring stillsPreview;  // write the other displays' stills into this directory, and exit
 };
@@ -700,6 +706,11 @@ Options ParseOptions(int argc, wchar_t **argv) {
         else if (a == L"--bake-preview" && i + 1 < argc) o.bakePreview = argv[++i];
         else if (a == L"--stills-preview" && i + 1 < argc) o.stillsPreview = argv[++i];
         else if (a == L"--seconds" && i + 1 < argc) o.seconds = _wtoi(argv[++i]);
+        else if ((a == L"--stall" || a == L"--stall-gpu") && i + 1 < argc) {
+            o.stallGpu = a == L"--stall-gpu";
+            o.stallAfter = std::max(1, _wtoi(argv[++i]));
+        }
+        else if (a == L"--sandbox" && i + 1 < argc) o.sandbox = argv[++i];
     }
     return o;
 }
@@ -1086,6 +1097,34 @@ plan::Plan WindowedPlan(plan::Plan plan) {
     d.showComponents = true;
     plan.displays = {d};
     return plan;
+}
+
+// The frame loop stops here for good and never beats again, for testing what the watchdog does then
+// (--stall, --stall-gpu). With `gpu`, the graphics card is first given copies without end, more than
+// it can make, as one far behind would be: the thread then waits on the driver, and the card holds
+// work of this process's when it is ended.
+[[noreturn]] void Stall(Presenter &presenter, bool gpu) {
+    ALOG(L"test: the frame loop stops here%s", gpu ? L", giving the graphics card copies to make without end" : L"");
+    if (ID3D11Device *device = gpu ? presenter.device() : nullptr) {
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+        device->GetImmediateContext(&context);
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = d.Height = 4096;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> a, b;
+        if (SUCCEEDED(device->CreateTexture2D(&d, nullptr, &a)) && SUCCEEDED(device->CreateTexture2D(&d, nullptr, &b)))
+            for (;;) {
+                for (int i = 0; i < 32; ++i) {
+                    context->CopyResource(b.Get(), a.Get());
+                    context->CopyResource(a.Get(), b.Get());
+                }
+                context->Flush();
+            }
+    }
+    for (;;) Sleep(INFINITE);
 }
 
 // One appearance: resolve each display's theme, cover the screen, and show the wallpapers and
@@ -2149,6 +2188,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
 
         const ULONGLONG now = GetTickCount64();
+        if (opt.stallAfter && now - start > (ULONGLONG)opt.stallAfter * 1000) Stall(presenter, opt.stallGpu);
         if (settings.keepDisplayOn != animelogon::KeepDisplayOn::Off) {
             if (!powerReadAt || now - powerReadAt >= kPowerReadMs) {
                 powerReadAt = now;
@@ -2756,20 +2796,65 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     return end;
 }
 
-// The watchdog's last words, from a thread of its own: the main thread may be stuck holding
-// whatever writing a line needs, and the process is ended whether or not this got through.
-DWORD WINAPI SayStuck(void *) {
-    const ULONGLONG now = GetTickCount64(), beat = g_heartbeat.load();
-    animelogon::log::TryWrite(L"watchdog: nothing has moved for %llu ms while %s (%llu s allowed) -- ending the process "
-                              L"with exit code %d, so Windows' sign-in shows and the next overlay starts dismissed",
-                              now > beat ? now - beat : 0ull, g_phase.load(), g_limit.load() / 1000, kExitDismissed);
+// How long the watchdog waits for its last words and for the screen to be taken off. Both take a
+// millisecond or two; a log file on a disk that does not answer, or a window manager that does not,
+// is not waited for.
+constexpr DWORD kLastWordsMs = 500;
+
+// The watchdog takes the screen off before it ends the process (screenoff.h), from a thread of its
+// own: whatever it calls is not to hold up the ending.
+std::atomic<bool> g_screenOff{false};
+screenoff::Result g_screenOffResult;
+DWORD WINAPI TakeScreenOff(void *) {
+    g_screenOffResult = screenoff::Now();
+    g_screenOff.store(true);
     return 0;
 }
+
+// Writes a line without waiting for another thread's write, trying again for a moment: a main thread
+// stuck while it writes would hold the log for good.
+template <class... Args> void SayAsTheWatchdog(const wchar_t *format, Args... args) {
+    for (int i = 0; i < 40 && !animelogon::log::TryWrite(format, args...); ++i) Sleep(5);
+}
+
+// The watchdog's last words, from a thread of its own: the main thread may be stuck holding
+// whatever writing a line needs, and the process is ended whether or not this got through. Then how
+// taking the screen off went, which it waits for a little.
+DWORD WINAPI SayStuck(void *) {
+    const ULONGLONG now = GetTickCount64(), beat = g_heartbeat.load();
+    SayAsTheWatchdog(L"watchdog: nothing has moved for %llu ms while %s (%llu s allowed) -- ending the process "
+                     L"with exit code %d, so Windows' sign-in shows and the next overlay starts dismissed",
+                     now > beat ? now - beat : 0ull, g_phase.load(), g_limit.load() / 1000, kExitDismissed);
+    for (int i = 0; i < 200 && !g_screenOff.load(); ++i) Sleep(1);
+    if (!g_screenOff.load()) {
+        SayAsTheWatchdog(L"watchdog: the screen was not off yet");
+        return 0;
+    }
+    const screenoff::Result &r = g_screenOffResult;
+    if (r.failed)
+        SayAsTheWatchdog(L"watchdog: the screen taken off in %.1f ms -- %d window(s) cloaked, %d the window manager refused; "
+                         L"the processes of %d job(s) ended",
+                         r.ms, r.windows, r.failed, r.jobs);
+    else
+        SayAsTheWatchdog(L"watchdog: the screen taken off in %.1f ms -- %d window(s) cloaked, the processes of %d job(s) ended",
+                         r.ms, r.windows, r.jobs);
+    return 0;
+}
+
+// A development run (--windowed) on a machine where AnimeLogon is installed leaves its launcher alone.
+bool g_development = false;
 
 // Ends the process if preparing a screen, a live screen's loop, or closing its videos stops
 // moving (watchdog.h). The launcher then starts a parked overlay, dismissed, and Windows' own
 // screen is back within seconds. A long gap between its own rounds is the machine having slept:
 // the count starts again then, rather than ending an overlay that was only asleep.
+//
+// Nothing else is done on the way out, by design: everything this process holds -- its windows, the
+// graphics device and the memory the card holds for it, the videos, the sound, the keyboard hook, the
+// child processes' jobs -- Windows lets go of as the process ends, and none of it can be let go of
+// here, since the main thread, which is stuck, holds it. Only taking the screen off cannot wait for
+// Windows: a thread stuck inside the graphics driver keeps its windows on the glass until that wait
+// returns, and the whole ending has taken Windows tens of seconds on a card far behind (endingwatch.h).
 void StartWatchdog() {
     std::thread([] {
         watchdog::Rule rule;
@@ -2782,10 +2867,14 @@ void StartWatchdog() {
                 animelogon::log::TryWrite(L"watchdog: %llu ms passed between two of its rounds (the machine slept) -- "
                                           L"the count starts again", gap);
             } else if (v == watchdog::Verdict::Stuck && watched && g_watched.load()) {
-                if (HANDLE said = CreateThread(nullptr, 0, SayStuck, nullptr, 0, nullptr)) {
-                    WaitForSingleObject(said, 500);
-                    CloseHandle(said);
-                }
+                HANDLE waits[2];
+                DWORD n = 0;
+                if (HANDLE off = CreateThread(nullptr, 0, TakeScreenOff, nullptr, 0, nullptr)) waits[n++] = off;
+                if (HANDLE said = CreateThread(nullptr, 0, SayStuck, nullptr, 0, nullptr)) waits[n++] = said;
+                if (n) WaitForMultipleObjects(n, waits, TRUE, kLastWordsMs);
+                for (DWORD i = 0; i < n; ++i) CloseHandle(waits[i]);
+                // From here the launcher watches the process go (endingwatch.h).
+                if (!g_development) events::Signal(events::kEnding, true);
                 TerminateProcess(GetCurrentProcess(), kExitDismissed);
             }
         }
@@ -2822,6 +2911,9 @@ int wmain(int argc, wchar_t **argv) {
     EndOnCrash();
     const Options opt = ParseOptions(argc, argv);
     g_still = opt.windowed && opt.still;
+    g_development = opt.windowed;
+    // A development run beside an installed AnimeLogon keeps out of its settings and its log.
+    if (opt.windowed && !opt.sandbox.empty()) animelogon::paths::UseSandbox(opt.sandbox);
     if (!opt.bakePreview.empty()) {
         DeclareDpi();
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

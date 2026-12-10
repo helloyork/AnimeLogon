@@ -8,6 +8,7 @@
 #include <atomic>
 #include <mutex>
 
+#include "animelogon/childjobs.h"
 #include "animelogon/log.h"
 #include "animelogon/making.h"
 #include "animelogon/text.h"
@@ -316,6 +317,7 @@ void Process::End(DWORD ms) {
                 break;
             Sleep(10);
         }
+        childjobs::Let(job_);
         CloseHandle(job_);
     }
     job_ = nullptr;
@@ -477,6 +479,7 @@ bool Process::Start(const Options &options, std::wstring *why) {
           UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr));
     record(ok, L"setting inherited handles and AppContainer attributes");
     job_ = CreateJobObjectW(nullptr, nullptr);
+    childjobs::Hold(job_);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     limit.BasicLimitInformation.ActiveProcessLimit = (DWORD)std::max(1, options.processes);

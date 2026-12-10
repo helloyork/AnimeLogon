@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "animelogon/childjobs.h"
 #include "animelogon/making.h"
 #include "animelogon/text.h"
 
@@ -88,7 +89,10 @@ struct Engine::State {
             TerminateProcess(process, pluginipc::kExitNotWoken);
             WaitForSingleObject(process, 1000);
         }
-        if (job) CloseHandle(job);
+        if (job) {
+            childjobs::Let(job);
+            CloseHandle(job);
+        }
         if (process) CloseHandle(process);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
@@ -214,6 +218,7 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     // Ended with this side: the job goes when its last handle does, and takes the engine with it. The
     // engine is in it from the moment it is made, so that this side may go even while it is being made.
     s->job = birth->job = CreateJobObjectW(nullptr, nullptr);
+    childjobs::Hold(s->job);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     if (!s->job || !SetInformationJobObject(s->job, JobObjectExtendedLimitInformation, &limit, sizeof(limit)) ||
