@@ -96,8 +96,11 @@ public:
     // Before the screen is covered: the plugin this appearance plays, if any.
     void Prepare(const plan::Plan &plan);
     // Once the screen is covered: starts the engine. `fps` is the frame rate cap for this lock
-    // (settings.h FrameRateNow); the still picture setting keeps the still.
-    void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality);
+    // (settings.h FrameRateNow); the still picture setting keeps the still. `audioDevice` is the output
+    // device chosen in the sound settings (AudioSettings::device), empty for none: the engine's sound
+    // goes there while it is connected (pluginipc.h Command::audioDevice).
+    void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality,
+               const std::wstring &audioDevice);
     // Once a tick while the screen is up; `onGlass` while the logon screen's desktop is the one in
     // front. True when the picture changed.
     bool Tick(bool displayOn, bool onGlass);
