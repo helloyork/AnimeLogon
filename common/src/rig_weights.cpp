@@ -443,8 +443,7 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
     // Each side keeps exactly its share, or the passage between them would not be as even as it was given. A place on a
     // strand goes by three of its bones; those that rest, and go as one, have what is left of the weights.
     std::vector<double> moves(m), holds(m);
-    std::vector<Binding> mixed(rig.bindings.size());
-    for (size_t v = 0; v < rig.bindings.size(); ++v) {
+    const auto shares = [&](size_t v) {
         const double much = std::clamp(rests[v], 0.0, 1.0);
         std::fill(moves.begin(), moves.end(), 0.0), std::fill(holds.begin(), holds.end(), 0.0);
         for (int i = 0; i < kWeights; ++i) {
@@ -452,14 +451,75 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
             (resting->bones[a.bone[i]] ? holds : moves)[a.bone[i]] += (1 - much) * a.weight[i];
             holds[b.bone[i]] += much * b.weight[i];
         }
-        const int moving = (int)(std::accumulate(moves.begin(), moves.end(), 0.0) + 0.5);
+        return (int)(std::accumulate(moves.begin(), moves.end(), 0.0) + 0.5);
+    };
+    // Where what rests has a part, the others keep three places; where it has none, four. Dropping the fourth at once
+    // where the rest's part begins would crease the hair there, so with `giving` it gives way before, over the way that
+    // says, and is gone where the rest's part begins: `given` is how much of it stays.
+    std::vector<double> given;
+    if (resting->giving) {
+        const size_t n = rig.bindings.size();
+        std::vector<double> far(n, 1e300), way(n, 0);
+        using Near = std::pair<double, int>;
+        std::priority_queue<Near, std::vector<Near>, std::greater<Near>> next;
+        std::vector<uint8_t> four(n, 0);  // whether a vertex that nothing rests at goes by four bones
+        for (size_t v = 0; v < n; ++v) {
+            if (shares(v) < kWholeWeight) far[v] = 0, next.emplace(0.0, (int)v);
+            else four[v] = rig.bindings[v].weight[kWeights - 1] > 0;
+        }
+        // The way: kPassage times as far as the vertex goes in the wind, as the passage to what rests is long at least.
+        for (const std::vector<BonePose> &pose : resting->giving(rig.bones)) {
+            const std::vector<BoneMotion> motions = Solve(rig, pose);
+            for (size_t v = 0; v < n; ++v) {
+                if (!four[v]) continue;
+                double r = 0, z = 0, dx = 0, dy = 0;
+                for (int i = 0; i < kWeights; ++i) {
+                    const double w = (double)rig.bindings[v].weight[i] / kWholeWeight;
+                    const BoneMotion &b = motions[rig.bindings[v].bone[i]];
+                    r += w * b.real[0], z += w * b.real[1], dx += w * b.dual[0], dy += w * b.dual[1];
+                }
+                const double whole = r * r + z * z;
+                if (!(whole > 0)) continue;
+                const double cs = (r * r - z * z) / whole, sn = 2 * r * z / whole, px = rig.mesh.vertices[v].x, py = rig.mesh.vertices[v].y;
+                const double x = cs * px - sn * py + 2 * (r * dx - z * dy) / whole, y = sn * px + cs * py + 2 * (r * dy + z * dx) / whole;
+                way[v] = std::max(way[v], kPassage * Length(x - px, y - py));
+            }
+        }
+        const Graph g = Connect(rig.mesh);
+        const auto step = [&](int a, int b) {
+            return Length((double)rig.mesh.vertices[a].x - rig.mesh.vertices[b].x, (double)rig.mesh.vertices[a].y - rig.mesh.vertices[b].y);
+        };
+        while (!next.empty()) {
+            const auto [now, v] = next.top();
+            next.pop();
+            if (now > far[v]) continue;
+            for (const Graph::Edge &e : g.edges[v])
+                if (const double then = now + step(v, e.to); then < far[e.to]) far[e.to] = then, next.emplace(then, e.to);
+        }
+        given.resize(n);
+        for (size_t v = 0; v < n; ++v) given[v] = way[v] > 0 ? Smooth(far[v] / way[v]) : 1;
+    }
+    std::vector<Binding> mixed(rig.bindings.size());
+    for (size_t v = 0; v < rig.bindings.size(); ++v) {
+        const int moving = shares(v);
         Slots kept{};
         int used = 0;
+        // Before what rests has any part, the fourth of the others gives way over the way there (`giving`, above).
+        if (!given.empty() && moving == kWholeWeight && given[v] < 1) {
+            const Slots four = Keep(moves.data(), m, kWholeWeight, kWeights), three = Keep(moves.data(), m, kWholeWeight, kWeights - 1);
+            std::array<double, kMaxBones> sum{};
+            for (int i = 0; i < kWeights; ++i) {
+                if (four[i].first) sum[four[i].second] += given[v] * four[i].first;
+                if (three[i].first) sum[three[i].second] += (1 - given[v]) * three[i].first;
+            }
+            mixed[v] = InOrder(Keep(sum.data(), m, kWholeWeight, kWeights));
+            continue;
+        }
         // Where chains pass into one another a place that moves goes by four of their bones. A slot for the rest as soon as
         // it has any part at all would drop one of them at once where that begins, and crease the hair there. So with a
         // wind, below kSlight, the fourth gives way gradually first, and only then the rest comes in, gradually too: it has
         // a little less than its share there, which is too little to press anything together.
-        if (const double rest = 1 - (double)moving / kWholeWeight; resting->wind && moving && rest > 0 && rest < kSlight) {
+        if (const double rest = 1 - (double)moving / kWholeWeight; resting->wind && given.empty() && moving && rest > 0 && rest < kSlight) {
             const double x = rest / kSlight;
             if (x < 0.5) {
                 const double g = 1 - Smooth(2 * x);
@@ -493,6 +553,28 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
     SortTriangles(&rig);
     *out = std::move(rig);
     return true;
+}
+
+std::vector<double> Evened(const Mesh &mesh, const std::vector<double> &values, const std::vector<double> &reach) {
+    const size_t n = mesh.vertices.size();
+    std::vector<double> out = values;
+    if (n == 0 || values.size() != n || reach.size() != n) return out;
+    std::vector<double> area(n, 0), hold(n);
+    for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+        const Vertex a = mesh.vertices[mesh.triangles[t]], b = mesh.vertices[mesh.triangles[t + 1]], c = mesh.vertices[mesh.triangles[t + 2]];
+        const double size = 0.5 * std::abs(((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x));
+        for (int k = 0; k < 3; ++k) area[mesh.triangles[t + k]] += size / 3;
+    }
+    std::vector<int> all(n);
+    std::iota(all.begin(), all.end(), 0);
+    for (size_t v = 0; v < n; ++v) {
+        // Kept, where there is no reach or no area to it: as good as nailed down against conductances of about one an edge.
+        hold[v] = reach[v] > 0 && area[v] > 0 ? area[v] / (reach[v] * reach[v]) : 1e6;
+        out[v] *= hold[v];
+    }
+    Spreader spreader(Connect(mesh), all, hold);
+    spreader.Solve([&](int v) -> double & { return out[v]; });
+    return out;
 }
 
 namespace {

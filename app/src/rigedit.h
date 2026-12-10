@@ -105,8 +105,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits);
 // that bends at its joints alone, with all it has to hold told from the picture. `bones` are placed as a rig keeps
 // them, so a rig's own give the weights it had before anyone painted. `how` as rig::Rig has it: 1 for that, 2 for that
 // with the hair also told by how its strands run on into parts of other colours, 3 for 2 with strands that share hair
-// passing into one another as far as they sway apart in the strongest wind (rig::Resting::wind), any of which is 0 where
-// there is no such chain; 0 for the bones alone.
+// passing into one another as far as they sway apart in the strongest wind (rig::Resting::wind), 4 for 3 with the passage
+// from what rests to the hair setting in gradually and the hair's bones giving way to it before it (rig::Resting::giving),
+// any of which is 0 where there is no such chain; 0 for the bones alone.
 bool Bound(const animelogon::rig::Mesh &mesh, const std::vector<animelogon::rig::Bone> &bones, const animelogon::scenedraft::Pixels *picture,
            const animelogon::scenedraft::Pixels *mask, int how, animelogon::rig::Rig *out, std::wstring *why);
 

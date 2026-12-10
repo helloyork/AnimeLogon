@@ -172,7 +172,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     Try t;
     t.from.picture = dressed(210);
     const auto painted = [&] { return !edit::PaintedOf(*t.from.rig, t.from.picture.get(), nullptr).more.empty(); };
-    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 3 && WholeWeights(*t.from.rig));
+    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 4 && WholeWeights(*t.from.rig));
     CHECK(Share(*t.from.rig, L"bone-1", 145, 280) > 0.95 && Share(*t.from.rig, L"bone-1", 145, 200) > 0.9);
     for (const double y : {60., 100., 150.})
         for (const double x : {65., 70., 220., 235.}) CHECK(Share(*t.from.rig, edit::kRest, x, y) > 0.999);
@@ -230,7 +230,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.48,0.45]})") && std::abs(Share(*t.from.rig, L"bone-1", 225, 204) - there) < 0.1);
     CHECK(Share(*t.from.rig, edit::kRest, 70, 204) > 0.999);
     t.from.rigPicture = nullptr;
-    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 3);
+    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 4);
 
     // A bone of their own that only bends at its joints, or the rest changed by hand: the bones alone.
     const auto alone = [&] {
@@ -279,7 +279,7 @@ TEST(RigEditTakesInHairOfAnotherColourItsStrandsRunInto) {
     CHECK(two(line) && one(line));
     if (!two.from.rig || !one.from.rig) return;
     const rig::Rig &r = *two.from.rig;
-    CHECK(r.how == 3 && WholeWeights(r));
+    CHECK(r.how == 4 && WholeWeights(r));
     const auto share = [&](const rig::Rig &of, const std::wstring &chain, double x, double y) { return Share(of, chain, x, y, w, h); };
     std::printf("  the lit part goes %.3f, %.3f; were it of one colour %.3f\n", share(r, L"bone-1", 650, 200), share(r, L"bone-1", 500, 160), share(*one.from.rig, L"bone-1", 650, 200));
     for (const auto &[x, y] : {std::pair{650., 200.}, {500., 160.}, {720., 140.}})
@@ -376,7 +376,7 @@ TEST(RigEditTwoLinesThroughOneLockSwayAsOne) {
     CHECK(t(line(270)) && t(line(330)));
     if (!t.from.rig) return;
     const rig::Rig &r = *t.from.rig;
-    CHECK(r.how == 3 && WholeWeights(r));
+    CHECK(r.how == 4 && WholeWeights(r));
     std::vector<rig::Bone> bones;
     for (const rig::BoundBone &b : r.bones)
         bones.push_back({b.id, b.parent, (double)b.headX / r.mesh.width, (double)b.headY / r.mesh.height, (double)b.tailX / r.mesh.width, (double)b.tailY / r.mesh.height, b.stiff});
@@ -393,6 +393,58 @@ TEST(RigEditTwoLinesThroughOneLockSwayAsOne) {
     const std::vector<uint8_t> bytes = rig::Write(before);
     rig::Rig read;
     CHECK(rig::Read(bytes.data(), bytes.size(), &read, nullptr) && read.how == 2 && edit::PaintedOf(read, p.get(), nullptr).more.empty());
+}
+
+// One line through a wide lock of hair of two colours beside a body: where the hair passes into what rests, the share
+// of rest sets in gradually, and the bone of the hair that has to give its place to it gives way before it, so in the
+// strongest wind the hair no longer folds along the edge of that passage. Made the way before (how 3) the same bones fold
+// it there. Nothing rests less than it did that way: the body stays as still, and the hair on the line goes all the way.
+TEST(RigEditHairPassesIntoTheBodyWithoutAFold) {
+    constexpr int w = 800, h = 600;
+    auto p = std::make_shared<sd::Pixels>();
+    p->format = sd::Format::Color;
+    p->width = w, p->height = h;
+    p->bytes.resize((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            // Hair of two colours, painted as strands, beside a body: a lighter part above and the one the line is in below.
+            const bool body = x >= 40 && x < 280 && y >= 40 && y < 580;
+            const bool hair = (x >= 300 && x < 760 && y >= 120 && y < 520) || (x >= 270 && x < 300 && y >= 360 && y < 440);
+            const bool stripe = y % 5 < 2, lit = y < 300;
+            uint8_t *to = &p->bytes[((size_t)y * w + x) * 4];
+            const std::array<uint8_t, 3> colour = !hair ? std::array<uint8_t, 3>{170, 190, 225}
+                                                  : lit ? (stripe ? std::array<uint8_t, 3>{195, 175, 235} : std::array<uint8_t, 3>{215, 205, 250})
+                                                        : (stripe ? std::array<uint8_t, 3>{120, 60, 60} : std::array<uint8_t, 3>{150, 85, 85});
+            to[0] = colour[0], to[1] = colour[1], to[2] = colour[2], to[3] = body || hair ? 255 : 0;
+        }
+    std::wstring line = L"[";
+    for (int x = 300; x <= 740; x += 20) line += Format(L"%s[%.5f,%.5f]", x > 300 ? L"," : L"", (double)x / w, (395 + (x - 300) * 0.07) / h);
+    Try t;
+    t.from.picture = p;
+    CHECK(t(LR"({"do":"draw","points":)" + line + L"]}"));
+    if (!t.from.rig) return;
+    const rig::Rig &r = *t.from.rig;
+    CHECK(r.how == 4 && WholeWeights(r));
+    std::vector<rig::Bone> bones;
+    for (const rig::BoundBone &b : r.bones)
+        bones.push_back({b.id, b.parent, (double)b.headX / r.mesh.width, (double)b.headY / r.mesh.height, (double)b.tailX / r.mesh.width, (double)b.tailY / r.mesh.height, b.stiff});
+    rig::Rig before;
+    CHECK(edit::Bound(r.mesh, bones, p.get(), nullptr, 3, &before, nullptr) && before.how == 3);
+    // Over the passage from the body into the hair.
+    const double k = (double)r.mesh.width / w, now = Crease(r, 0, 0, 800 * k, 600 * k), was = Crease(before, 0, 0, 800 * k, 600 * k);
+    std::printf("  the most the hair turns from one triangle to the next: %.4f, made the way before %.4f (degrees a unit)\n", now, was);
+    CHECK(now < 0.8 * was);
+    const std::vector<double> rests = edit::TotalsOf(r, edit::kRest), resting = edit::TotalsOf(before, edit::kRest);
+    size_t less = 0;
+    for (size_t v = 0; v < rests.size(); ++v) less += rests[v] < resting[v] - 0.005;
+    CHECK(less == 0);
+    const auto share = [&](const rig::Rig &of, const wchar_t *chain, double x, double y) { return Share(of, chain, x, y, w, h); };
+    for (const auto &[x, y] : {std::pair{150., 300.}, {100., 100.}, {250., 500.}}) CHECK(share(r, edit::kRest, x, y) > 0.999);
+    CHECK(share(r, L"bone-1", 700, 423) > 0.999 && share(r, L"bone-1", 650, 300) > 0.999);
+    CHECK(edit::PaintedOf(r, p.get(), nullptr).more.empty());
+    const std::vector<uint8_t> bytes = rig::Write(before);
+    rig::Rig read;
+    CHECK(rig::Read(bytes.data(), bytes.size(), &read, nullptr) && read.how == 3 && edit::PaintedOf(read, p.get(), nullptr).more.empty());
 }
 
 TEST(RigEditChangesOfAChain) {

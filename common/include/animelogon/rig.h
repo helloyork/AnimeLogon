@@ -25,7 +25,7 @@
 //   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
 //               u32 triangles | u32 how
 //               width, height: the box in units; the longer is kUnits
-//               how: how the weights were made that nobody painted (Rig::how), 0 to 3
+//               how: how the weights were made that nobody painted (Rig::how), 0 to 4
 //   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
 //               i32 tailY | u32 1 when it is stiff, else 0
 //               parent: an earlier bone's index, or -1; head and tail at rest, in units, up to one
@@ -106,11 +106,12 @@ struct Rig {
     std::vector<Binding> bindings;  // one a vertex
     // How its weights were made, so that they can be made again and what was painted be told from them: 0 by the
     // bones alone, 1 with a chain that holds what rests (Resting), 2 as 1 with the hair told also by how its strands run,
-    // 3 as 2 with chains that sway passing into one another where they share hair (Resting::wind).
+    // 3 as 2 with chains that sway passing into one another where they share hair (Resting::wind), 4 as 3 with the rest
+    // setting in gradually where it meets the hair, whose bones give way to it before it (Resting::giving).
     // Another way to make them takes another number. Bind itself says 1 for all of the latter.
     int how = 0;
 };
-constexpr int kHows = 4;
+constexpr int kHows = 5;
 
 // Whether the bones can be bound: how many, their ids, parents before children, each with a length,
 // and none far outside the box.
@@ -168,8 +169,16 @@ struct Resting {
     // By vertex, whether it is in hair that one of the others is drawn through: only there do they pass into one
     // another, not over a face or a sleeve between two locks. Empty for everywhere.
     std::vector<uint8_t> hair;
+    // A vertex keeps four bones, and where something rests the others keep three. With poses of the strongest wind here,
+    // the fourth of them gives way before the place where what rests has a part, over kPassage times as far as the vertex
+    // goes in that wind, as the passage to what rests is wide at least; empty for at once there.
+    Wind giving;
 };
 bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting = nullptr);
+// `values`, one a vertex, evened out over the mesh as far as `reach` says at each vertex (in units): the solution of
+// (Laplacian + hold) s = hold * values, with a hold of a vertex's area over its reach squared. What changes evenly
+// stays as it is, inside the mesh; a corner is rounded over about its reach. A reach of 0 keeps a vertex's value.
+std::vector<double> Evened(const Mesh &mesh, const std::vector<double> &values, const std::vector<double> &reach);
 // The triangles in their drawing order, as Bind puts them, and put so again after the weights were changed.
 std::vector<uint16_t> DrawingOrder(const Rig &rig);
 void SortTriangles(Rig *rig);
