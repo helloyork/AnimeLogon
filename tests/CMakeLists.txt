@@ -95,6 +95,11 @@ target_sources(animelogon_tests PRIVATE display_tests.cpp)
 # Giving way to Windows: the watchdog's rule, the launcher's reading of exit codes and of "Switch
 # user", a pen or a touch waking the screen, and the parked overlay's planning (header-only).
 target_sources(animelogon_tests PRIVATE runtime_tests.cpp)
+# The watchdog's way out: the screen taken off without the stuck main thread, the child processes
+# ended first, and the launcher watching the process go.
+target_sources(animelogon_tests PRIVATE ending_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/screenoff.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/endingwatch.cpp)
+target_link_libraries(animelogon_tests PRIVATE dwmapi)
 # The wallpaper's sound track giving way to other programs' sound, and not to one that only repeats
 # it (header-only).
 target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)

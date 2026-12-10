@@ -25,6 +25,11 @@ constexpr const wchar_t *kGoingDown = L"Global\\AnimeLogon.GoingDown";
 // starts, so the first logon screen after boot shows the video.
 constexpr const wchar_t *kDismissed = L"Global\\AnimeLogon.Dismissed";
 
+// The overlay's watchdog has taken the screen off and is ending the process. Raised by the overlay
+// just before it ends itself; the launcher lowers it as it takes note, and watches the process go
+// (endingwatch.h), since nothing of the overlay is left to log that.
+constexpr const wchar_t *kEnding = L"Global\\AnimeLogon.Ending";
+
 // Manual-reset, SYSTEM and Administrators only.
 inline HANDLE Create(const wchar_t *name) {
     PSECURITY_DESCRIPTOR sd = nullptr;

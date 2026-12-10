@@ -62,6 +62,7 @@ add_library(animelogon_common STATIC
     src/rig_weights.cpp
     src/rotation.cpp
     src/making.cpp
+    src/childjobs.cpp
     src/sandbox.cpp
     src/wallhealth.cpp
     src/webpak.cpp

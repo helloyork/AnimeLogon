@@ -25,6 +25,7 @@
 
 #include "backendservice.h"
 #include "componentdata.h"
+#include "endingwatch.h"
 #include "events.h"
 #include "livedata.h"
 #include "namespaces.h"
@@ -42,6 +43,8 @@ HANDLE g_stopEvent = nullptr;
 HANDLE g_goingDownEvent = nullptr;
 // Raised by an overlay parked dismissed (events.h), read when the console moves to another session.
 HANDLE g_dismissedEvent = nullptr;
+// Raised by an overlay whose watchdog is ending it (events.h): its ending is watched (endingwatch.h).
+HANDLE g_endingEvent = nullptr;
 // Set by the service handler after a resume from sleep or hibernation, handled by Supervise.
 std::atomic<bool> g_resumed{false};
 // Set once the settings app or uninstaller has asked for the sign-in background back.
@@ -79,6 +82,8 @@ void CreateEvents() {
     ResetEvent(g_goingDownEvent);
     g_dismissedEvent = events::Create(events::kDismissed);
     ResetEvent(g_dismissedEvent);
+    g_endingEvent = events::Create(events::kEnding);
+    ResetEvent(g_endingEvent);
 }
 
 void SetState(DWORD state, DWORD wait = 0) {
@@ -325,6 +330,9 @@ void Supervise() {
     QueryUnbiasedInterruptTime(&lastUnbiased);
     // When the going-down flag went up, to lower one the pre-shutdown phase never followed.
     ULONGLONG goingDownSince = 0;
+    // An overlay its watchdog is ending, looked at until it has gone, and when it last was.
+    endingwatch::Watch ending;
+    ULONGLONG endingLookedAt = 0;
 
     while (WaitForSingleObject(g_stopEvent, 0) != WAIT_OBJECT_0) {
         const DWORD session = WTSGetActiveConsoleSessionId();
@@ -419,7 +427,24 @@ void Supervise() {
             CloseHandle(child);
             child = nullptr;
             nextTry = 0;
+            if (ending.Ending()) ALOG(L"%s", ending.Ended(GetTickCount64()).c_str());
             SweepSandboxesAside(L"after the overlay of the session left behind was ended");
+        }
+        // The overlay's watchdog is ending it. Nothing of it is left to say how that goes, and Windows
+        // may take long over it: it is looked at until it has gone (endingwatch.h).
+        if (child && g_endingEvent && WaitForSingleObject(g_endingEvent, 0) == WAIT_OBJECT_0) {
+            ResetEvent(g_endingEvent);
+            if (!ending.Ending()) {
+                const DWORD pid = GetProcessId(child);
+                ALOG(L"%s", ending.Begin(pid, now, endingwatch::LookAt(pid)).c_str());
+                endingLookedAt = now;
+            }
+        }
+        if (child && ending.Ending() && now - endingLookedAt >= endingwatch::Watch::kLookMs &&
+            WaitForSingleObject(child, 0) != WAIT_OBJECT_0) {
+            endingLookedAt = now;
+            const std::wstring line = ending.Observe(now, endingwatch::LookAt(ending.Pid()));
+            if (!line.empty()) ALOG(L"%s", line.c_str());
         }
         if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
             const ULONGLONG lived = now - spawnedAt;
@@ -432,6 +457,7 @@ void Supervise() {
             dismissed = overlayexit::StartsDismissed(code, dismissed);
             ALOG(L"launcher: overlay exited (%lu, 0x%08lX) after %llu ms -- %s", code, code, lived,
                  overlayexit::Describe(verdict));
+            if (ending.Ending()) ALOG(L"%s", ending.Ended(now).c_str());
             CloseHandle(child);
             child = nullptr;
             SweepSandboxesAside(L"after the overlay exited");
@@ -446,6 +472,7 @@ void Supervise() {
             if (paused) ALOG(L"launcher: paused -- not starting the overlay");
         }
         if (!child && !paused && session != 0xFFFFFFFF && now >= nextTry && !record.EmptiedInPlace()) {
+            if (g_endingEvent) ResetEvent(g_endingEvent);
             child = SpawnOverlay(session, dismissed, record.HadUser());
             childSession = child ? session : 0xFFFFFFFF;
             spawnedAt = now;
@@ -552,6 +579,10 @@ void WINAPI ServiceMain(DWORD argc, LPWSTR *argv) {
     if (g_dismissedEvent) {
         CloseHandle(g_dismissedEvent);
         g_dismissedEvent = nullptr;
+    }
+    if (g_endingEvent) {
+        CloseHandle(g_endingEvent);
+        g_endingEvent = nullptr;
     }
     SetState(SERVICE_STOPPED);
 }
