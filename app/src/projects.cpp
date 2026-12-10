@@ -553,6 +553,14 @@ bool Projects::Save() const {
     return open_->folder->Write(open_->now) && gathered && painted;
 }
 
+bool Projects::SaveAside(std::function<void()> failed) const {
+    if (!open_) return true;
+    const bool painted = EndStroke();
+    const bool gathered = open_->folder->Gather(open_->now, library::Dir());
+    open_->folder->WriteAside(open_->now, std::move(failed));
+    return gathered && painted;
+}
+
 void Projects::Step(project::Moment next) const {
     if (next == open_->now) return;
     if (!open_->asked || open_->asked != open_->gesture) {
@@ -781,12 +789,14 @@ bool Projects::MoveTo(Library &library, const std::wstring &layer, size_t to) {
 }
 
 bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::Made &rig, bool again, std::wstring *file,
-                    std::vector<std::wstring> *made, std::wstring *why) {
+                    std::vector<std::wstring> *made, std::wstring *why, const std::wstring &kept) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
     file->clear();
-    if (rig.rig) {
+    if (rig.rig && !kept.empty()) {
+        *file = kept;
+    } else if (rig.rig) {
         std::vector<uint8_t> bytes = rig::Write(*rig.rig);
         const int size = (int)bytes.size();
         *file = open_->folder->Put({scenedraft::Format::Rig, size, 1, std::move(bytes)});

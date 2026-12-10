@@ -243,9 +243,10 @@ void Host::SendProject(bool dragging) {
     Send(w);
 }
 
-void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why) {
+void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why,
+                         bool aside) {
     // Written as it is, an unsaved slider on its components with it.
-    if (ok && !live && !projects_.Save()) {
+    if (ok && !live && !(aside ? projects_.SaveAside(SaveFailed()) : projects_.Save())) {
         why = i18n::Tr("project.refused.disk");
         // A stroke that could not be kept is not shown as if it had been.
         stage_.TakeBack();
@@ -260,6 +261,10 @@ void Host::ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, co
         SendPreview(seq);
     }
     if (ok && !live) CheckRigs();
+}
+
+std::function<void()> Host::SaveFailed() const {
+    return [window = hwnd_] { PostMessageW(window, kSaveFailed, 0, 0); };
 }
 
 void Host::ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why) {

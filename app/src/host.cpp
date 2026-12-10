@@ -875,6 +875,13 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kAnswered:
         Answered();
         return 0;
+    case kCopied:
+        Copied();
+        return 0;
+    case kSaveFailed:
+        // A project's state written aside (Projects::SaveAside): it is as it was on the disk, and as it is here.
+        Problem(i18n::Tr("project.refused.disk"));
+        return 0;
     case kWeighed:
         Weighed();
         return 0;
@@ -2501,6 +2508,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::vector<uint8_t> body;
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
+    size_t laterBytes = 0;                         // and how large it will be, when that is known
     std::wstring type;
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
@@ -3055,6 +3063,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     Picture placed;
                     return place(&placed) ? Bmp(placed) : std::vector<uint8_t>();
                 };
+                laterBytes = bitmap::kHeaderBytes + (size_t)w * h * 4;
             } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", &now, id)) {
                 body = Bmp(p);
             }
@@ -3073,7 +3082,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     ComPtr<ICoreWebView2HttpRequestHeaders> asked;
     BOOL shareable = FALSE;
     heading.shared = SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &shareable)) && shareable;
-    if (later) return AnswerLater(args, heading, std::move(later));
+    if (later) return AnswerLater(args, heading, std::move(later), laterBytes);
     if (!body.empty()) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(std::move(body)));
     const std::wstring headers = L"Content-Type: " + type + heading.more;
     ComPtr<IStream> stream;
@@ -3089,16 +3098,21 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
 void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::shared_ptr<const std::vector<uint8_t>> body) {
     if (!env_) return;
     ComPtr<ICoreWebView2WebResourceResponse> response;
-    int token = 0;
+    SharedBody shared;
     if (!body || body->empty()) {
         env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
-    } else if (heading.shared && body->size() >= kSharedBodyBytes && ShareBody(*body, &token)) {
-        // The body is in the memory numbered `token`; the response says so, and what it is.
-        const std::string said = std::to_string(token);
-        const std::wstring headers = L"Content-Type: text/plain" + heading.more + Format(L"\r\nX-Shared-Body: %d %zu", token, body->size()) +
-                                     L"\r\nX-Shared-Type: " + heading.type;
-        env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(said.begin(), said.end())).Get(),
-                                        200, L"OK", headers.c_str(), &response);
+    } else if (heading.shared && body->size() >= kSharedBodyBytes && ShareMemory(body->size(), &shared)) {
+        // Copied into the memory on a thread of its own, which goes to the page once it is full: the page waits
+        // for it, whichever of the two comes first. The body is let go of there too.
+        response = SharedResponse(heading, shared);
+        if (!copier_) copier_ = std::make_unique<Answering>(hwnd_, kCopied);
+        const uint64_t id = ++copies_;
+        copying_[id] = shared;
+        copier_->Run(id, [at = shared.at, body = std::move(body)]() mutable {
+            std::memcpy(at, body->data(), body->size());
+            body.reset();
+            return std::vector<uint8_t>();
+        });
     } else {
         const std::wstring headers = L"Content-Type: " + heading.type + heading.more;
         env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::move(body)).Get(), 200, L"OK", headers.c_str(), &response);
@@ -3108,41 +3122,78 @@ void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Headin
 
 // A body of several megabytes given as a response's body held the window's thread while WebView2 passed it
 // on to the page, in its own handling of the response on this thread (whatever thread reads the stream):
-// some 30 to 60 ms for a picture of the display. Through memory shared with the page it takes a copy of a
-// few milliseconds. The page asks for it
-// (native.ts fetchBody), takes the memory by the token the response names, which may come before or after
-// the response, and lets go of it once it has made its own copy; this side lets go of it at once.
-bool Host::ShareBody(const std::vector<uint8_t> &body, int *token) {
+// some 30 to 60 ms for a picture of the display. Through memory shared with the page it takes a copy, made
+// on another thread. The page asks for it (native.ts fetchBody), takes the memory by the token the response
+// names, which may come before or after the response, and lets go of it once it has made its own copy; this
+// side lets go of it once it is handed over.
+bool Host::ShareMemory(size_t size, SharedBody *out) {
     if (bodiesUnshared_ || !env_ || !view_) return false;
     ComPtr<ICoreWebView2Environment12> env;
-    ComPtr<ICoreWebView2_17> view;
-    ComPtr<ICoreWebView2SharedBuffer> buffer;
     BYTE *at = nullptr;
-    *token = ++sharedTokens_;
-    const std::wstring said = Format(L"{\"body\":%d}", *token);
-    if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(body.size(), &buffer)) ||
-        FAILED(buffer->get_Buffer(&at)) || !at) {
+    if (FAILED(env_.As(&env)) || FAILED(env->CreateSharedBuffer(size, &out->buffer)) || FAILED(out->buffer->get_Buffer(&at)) || !at) {
+        *out = {};
         bodiesUnshared_ = true;
         ALOG(L"page: memory cannot be shared with the page -- large pictures go as responses' bodies");
         return false;
     }
-    std::memcpy(at, body.data(), body.size());
-    if (FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
-        bodiesUnshared_ = true;
-        ALOG(L"page: memory cannot be handed to the page -- large pictures go as responses' bodies");
-        return false;
-    }
+    out->at = at;
+    out->size = size;
+    out->token = ++sharedTokens_;
     return true;
 }
 
+ComPtr<ICoreWebView2WebResourceResponse> Host::SharedResponse(const Heading &heading, const SharedBody &body) {
+    // The body is in the memory numbered `token`; the response says so, and what it is.
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    const std::string said = std::to_string(body.token);
+    const std::wstring headers = L"Content-Type: text/plain" + heading.more + Format(L"\r\nX-Shared-Body: %d %zu", body.token, body.size) +
+                                 L"\r\nX-Shared-Type: " + heading.type;
+    env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(said.begin(), said.end())).Get(),
+                                    200, L"OK", headers.c_str(), &response);
+    return response;
+}
+
+void Host::HandOver(const SharedBody &body) {
+    ComPtr<ICoreWebView2_17> view;
+    const std::wstring said = Format(L"{\"body\":%d}", body.token);
+    if (!view_ || FAILED(view_.As(&view)) ||
+        FAILED(view->PostSharedBufferToScript(body.buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+        // The page gives up waiting for it, and shows the picture by its address then.
+        bodiesUnshared_ = true;
+        ALOG(L"page: memory cannot be handed to the page -- large pictures go as responses' bodies");
+    }
+}
+
+void Host::Copied() {
+    if (!copier_) return;
+    for (const auto &[id, done] : copier_->Take()) {
+        const auto it = copying_.find(id);
+        if (it == copying_.end()) continue;
+        HandOver(it->second);
+        copying_.erase(it);
+    }
+}
+
 void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading,
-                       std::function<std::vector<uint8_t>()> make) {
+                       std::function<std::vector<uint8_t>()> make, size_t bytes) {
     Waiting w;
     w.args = args;
     w.heading = heading;
     if (FAILED(args->GetDeferral(&w.deferral))) {
         // Answered here, as it was before there was a thread for it.
         return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(make()));
+    }
+    // The thread that makes the body writes it into memory shared with the page, made here beforehand, when it is
+    // of the size said; one of another size is answered as any other.
+    if (heading.shared && bytes >= kSharedBodyBytes && ShareMemory(bytes, &w.shared)) {
+        w.written = std::make_shared<bool>(false);
+        make = [make = std::move(make), at = w.shared.at, bytes, written = w.written] {
+            std::vector<uint8_t> body = make();
+            if (body.size() != bytes) return body;
+            std::memcpy(at, body.data(), bytes);
+            *written = true;
+            return std::vector<uint8_t>();
+        };
     }
     if (!answering_) answering_ = std::make_unique<Answering>(hwnd_, kAnswered);
     const uint64_t id = ++asked_;
@@ -3157,7 +3208,12 @@ void Host::Answered() {
         if (it == waiting_.end()) continue;
         Waiting w = std::move(it->second);
         waiting_.erase(it);
-        Answer(w.args.Get(), w.heading, body);
+        if (w.written && *w.written && env_) {
+            if (const ComPtr<ICoreWebView2WebResourceResponse> response = SharedResponse(w.heading, w.shared)) w.args->put_Response(response.Get());
+            HandOver(w.shared);
+        } else {
+            Answer(w.args.Get(), w.heading, body);
+        }
         w.deferral->Complete();
     }
 }

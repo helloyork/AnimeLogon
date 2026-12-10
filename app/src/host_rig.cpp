@@ -83,6 +83,7 @@ struct Host::RigJob {
     std::vector<json::Value> edits;
     rigedit::From from;
     rigedit::Made made;
+    std::wstring kept;  // the name the rig made is kept by in the project's folder, once it is
     int gesture = 0, seq = 0;
     bool again = false;  // the bones as they are, for a picture that has changed
     bool warm = false;   // only reads the pictures, which takes a moment the first time
@@ -110,6 +111,13 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
             j->from.margin = j->needs.margin;
             j->made = rigedit::Make(j->from, j->edits);
             ALOG(L"project: a rig in %.0f ms, and %.0f ms to read its picture", Now() - read, read - began);
+            // Written to the folder here too: compressed, hashed and flushed to the disk it held the window. One
+            // not kept is kept by Projects::Bend, or refused there.
+            if (j->made.why.empty() && j->made.rig) {
+                std::vector<uint8_t> bytes = rig::Write(*j->made.rig);
+                const int size = (int)bytes.size();
+                j->kept = folder->Put({scenedraft::Format::Rig, size, 1, std::move(bytes)});
+            }
         }
         PostMessageW(window, kRigDone, number, 0);
     });
@@ -144,7 +152,7 @@ void Host::FinishRig() {
     std::vector<std::wstring> made;
     std::wstring why = job->made.why, file;
     projects_.Gesture(job->gesture);
-    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why);
+    const bool ok = why.empty() && projects_.Bend(library_, job->layer, job->made, job->again, &file, &made, &why, job->kept);
     const RigFor madeFor{job->needs.picture, job->needs.mask, job->needs.margin};
     if (ok && !file.empty()) rigFor_[file] = madeFor;
     if (job->again) {
@@ -152,14 +160,16 @@ void Host::FinishRig() {
         if (!ok) {
             ALOG(L"project: the rig of %s stays as it was: %s", job->layer.c_str(), why.c_str());
             rigFor_[job->needs.rig] = madeFor;
-        } else if (!projects_.Save()) {
+        } else if (!projects_.SaveAside(SaveFailed())) {
             Problem(i18n::Tr("project.refused.disk"));
         }
         ShowProject();
         SendProject();
         return CheckRigs();
     }
-    ProjectEdited(L"projectRig", ok, false, job->seq, made, why);
+    // The state is written on a thread of its own: on the disk too it took the window some milliseconds, and much
+    // longer now and then.
+    ProjectEdited(L"projectRig", ok, false, job->seq, made, why, true);
 }
 
 void Host::CheckRigs() {

@@ -138,24 +138,48 @@ private:
     };
     // Answers a request with `body`, or with nothing found when there is none.
     void Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::shared_ptr<const std::vector<uint8_t>> body);
+    // Memory shared with the page for one large body (native.ts fetchBody): made on the window's thread, filled on
+    // another, then handed to the page by its token.
+    struct SharedBody {
+        Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> buffer;
+        uint8_t *at = nullptr;
+        size_t size = 0;
+        int token = 0;
+    };
     // Answers a request once `make` has made its body on a thread of its own (answering.h); meanwhile the
-    // request waits, with a deferral.
-    void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make);
+    // request waits, with a deferral. `bytes`, when the body's size is known beforehand: one large enough to
+    // share is then written by that thread straight into memory made for it here.
+    void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
+                     size_t bytes = 0);
     // Answers the requests whose bodies have been made since (kAnswered).
     void Answered();
     static constexpr UINT kAnswered = WM_APP + 41;
-    // Hands `body` to the page in memory shared with it, numbered as `token` says: false when there is no
-    // such memory to be had, and the body goes as a response's body then.
-    bool ShareBody(const std::vector<uint8_t> &body, int *token);
+    // Memory of `size` bytes to share with the page: false when there is no such memory to be had, and large
+    // bodies go as responses' bodies from then on.
+    bool ShareMemory(size_t size, SharedBody *out);
+    // The response that names the memory the body is in instead of carrying it.
+    Microsoft::WRL::ComPtr<ICoreWebView2WebResourceResponse> SharedResponse(const Heading &heading, const SharedBody &body);
+    // Hands the memory, filled, to the page.
+    void HandOver(const SharedBody &body);
+    // Hands over the memory whose bodies have been copied into it since (kCopied).
+    void Copied();
+    static constexpr UINT kCopied = WM_APP + 43;
     bool bodiesUnshared_ = false;  // the memory could not be had once: not tried again
     struct Waiting {
         Microsoft::WRL::ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
         Microsoft::WRL::ComPtr<ICoreWebView2Deferral> deferral;
         Heading heading;
+        SharedBody shared;              // made beforehand for the body, when it is
+        std::shared_ptr<bool> written;  // and the body was written into it, as the thread making it says
     };
+    // Each is declared before the thread that writes into its memory, so that the thread has stopped before the
+    // memory goes.
     std::map<uint64_t, Waiting> waiting_;  // by the number their bodies are made with
     uint64_t asked_ = 0;
     std::unique_ptr<Answering> answering_;  // once a body is made aside
+    std::map<uint64_t, SharedBody> copying_;  // bodies being copied into memory shared with the page, by number
+    uint64_t copies_ = 0;
+    std::unique_ptr<Answering> copier_;  // once one is
 
     // --- the open theme
     void Edited(bool ok, bool live, int seq);
@@ -484,7 +508,13 @@ private:
     bool OnProjectMessage(const std::wstring &op, const json::Value &m);
     void NewProject(const json::Value &m, int seq);
     void ProjectOpened(const std::wstring &op, bool ok, int seq, const std::wstring &why);
-    void ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why);
+    // After an edit to the project: written, shown and answered. `aside`: the state is written on a thread of its own
+    // (Projects::SaveAside), and a failure said once it is known (kSaveFailed).
+    void ProjectEdited(const std::wstring &op, bool ok, bool live, int seq, const std::vector<std::wstring> &made, std::wstring why,
+                       bool aside = false);
+    // What Projects::SaveAside is told to do when the state could not be written: tell the window.
+    std::function<void()> SaveFailed() const;
+    static constexpr UINT kSaveFailed = WM_APP + 44;
     void AnswerProject(const std::wstring &op, int seq, bool ok, const std::wstring &why, const std::vector<std::wstring> &made);
     // Sends the page the project, unless it has it as it is.
     void SendProject(bool dragging = false);
