@@ -515,6 +515,17 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings, bool engineSou
             const ULONGLONG until = GetTickCount64() + kDeviceWaitMs;
             while (!pending->abandoned && GetTickCount64() < until && !DeviceActive(en.Get(), id)) Sleep(100);
         }
+        // A device chosen in the settings that is not connected gives way to where the signed-in
+        // user's sound goes, as for no choice: the spectrum listens there (ListeningDevice), and a
+        // plugin's engine plays there too (pluginipc.h Command::audioDevice). SYSTEM's own default
+        // is any device at all.
+        if (!configured.empty() && id == configured && en && !DeviceActive(en.Get(), id)) {
+            const wchar_t *instead = nullptr;
+            const std::wstring other = WantedOutput(std::wstring(), &instead);
+            ALOG(L"audio: the output device chosen in the settings is not available -- using %s", instead);
+            id = other;
+            how = instead;
+        }
         if (!id.empty() && en && !DeviceActive(en.Get(), id)) {
             ALOG(L"audio: the output device (%s) is not available -- using the system default", how);
             id.clear();
