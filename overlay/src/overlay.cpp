@@ -1444,7 +1444,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         const animelogon::data::Battery battery = animelogon::data::ReadBattery();
         plugins.Begin(presenter.device(), presenter.primary(),
                       animelogon::FrameRateNow(plan.render, battery.state == animelogon::data::BatteryState::Discharging, battery.saver),
-                      plan.render.quality);
+                      plan.render.quality, settings.audio.device);
         Beat();
     }
 

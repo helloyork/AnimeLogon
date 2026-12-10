@@ -72,6 +72,8 @@ struct Rect {
 };
 
 constexpr uint32_t kValuesMax = 16384;
+// Command::audioDevice, in characters with its ending 0. An endpoint id is about 55 characters.
+constexpr uint32_t kAudioDeviceMax = 256;
 
 // A part of the theme's (plugin.xml <part>), as Command::parts carries it.
 constexpr uint32_t kPartSlots = 8;
@@ -154,9 +156,19 @@ struct Command {
     // missing applies `soundLevel` to its voice as well.
     volatile LONG voiceLevel = 1000;
     uint32_t voiceReserved = 0;
+    // Host: the output device chosen in AnimeLogon's sound settings (settings.ini `audio_device`), the
+    // endpoint id Windows gives it (IMMDevice::GetId), ending in 0; empty when none is chosen. The
+    // engine's sound -- its music and its voice -- goes there while it is connected, as AnimeLogon's
+    // own does, so that a person who chose speakers hears the plugin from the speakers. While it is not
+    // connected, and when it is empty, the engine plays where it would by itself (the signed-in
+    // person's default output). Written once, before the engine starts; empty in preview and prepare,
+    // where nothing is chosen for the engine. Added at the end, so `size` tells an engine whether it
+    // is there.
+    wchar_t audioDevice[kAudioDeviceMax]{};
 };
-static_assert(sizeof(Command) == 17160 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
-                  offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152,
+static_assert(sizeof(Command) == 17672 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
+                  offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
+                  offsetof(Command, audioDevice) == 17160,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.

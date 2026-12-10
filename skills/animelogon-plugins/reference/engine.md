@@ -75,6 +75,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
 | `soundLevel` | How loud your own sound -- your music and everything else but a voice -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops (AnimeLogon's **Mute while other audio plays**). Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. Present when `size` reaches it. |
 | `voiceLevel` | How loud a voice -- a character speaking -- may be, in thousandths of what your own settings make it: as `soundLevel`, but it does not fall while another program makes sound, since the person hears a voice over whatever else plays. Host mode: 0 while AnimeLogon's sound is switched off, their AnimeLogon volume otherwise; preview mode: 1000. Read it every frame and multiply your voice by it. Present when `size` reaches it; when it is not, apply `soundLevel` to your voice too. |
+| `audioDevice` | Host mode: the output device the person chose in AnimeLogon's sound settings, as the endpoint id Windows gives it (`IMMDevice::GetId`), UTF-16 ending in 0; empty when they chose none. Play all your sound there while it is connected, as AnimeLogon plays its own; while it is not, and when it is empty, play where you would by yourself (the signed-in person's default output). Read it at the start; it does not change. Empty in preview and prepare modes. Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -117,7 +118,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
    wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
    two seconds without a new one while the display is on is a failure. AnimeLogon's background music
    does not play with a plugin's theme: the plugin's sound is its own, as loud as `soundLevel` lets
-   it be, and its voice as loud as `voiceLevel` does.
+   it be, and its voice as loud as `voiceLevel` does, on the output `audioDevice` names.
 2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
    `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
    `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the
