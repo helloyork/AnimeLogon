@@ -17,6 +17,7 @@
 #include "WebView2EnvironmentOptions.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cwchar>
 #include <optional>
 #include <set>
@@ -1769,6 +1770,11 @@ int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths 
 // SharedFrame's: the body is JSON saying where in the shared memory the frame is.
 constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
 
+// The header a request for a picture carries when the page takes a large body through shared memory
+// (Host::ShareBody), and how large a body goes so: below it, a response's body passes quickly enough.
+constexpr const wchar_t *kShareBodyHeader = L"X-Share-Body";
+constexpr size_t kSharedBodyBytes = 1u << 20;
+
 // The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
 // straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
 // ApplyBrightness's rounding). `opaque` takes every pixel as wholly opaque.
@@ -3056,16 +3062,23 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         type = L"image/bmp";
     }
 
-    ComPtr<IStream> stream;
-    ComPtr<ICoreWebView2WebResourceResponse> response;
-    const std::wstring headers = L"Content-Type: " + type + L"\r\nCache-Control: no-store"+
+    Heading heading;
+    heading.type = type;
+    heading.more = L"\r\nCache-Control: no-store" +
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) +
         (glassHeader.empty() ? L"" : L"\r\nX-Part-Glass: " + glassHeader) + liveHeaders;
-    if (later) return AnswerLater(args, headers, std::move(later));
-    if (!body.empty()) stream = Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(std::move(body)));
-    else if (!streamed.empty())
+    // The page asks for a large picture to come through shared memory (ShareBody) with this header.
+    ComPtr<ICoreWebView2HttpRequestHeaders> asked;
+    BOOL shareable = FALSE;
+    heading.shared = SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &shareable)) && shareable;
+    if (later) return AnswerLater(args, heading, std::move(later));
+    if (!body.empty()) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(std::move(body)));
+    const std::wstring headers = L"Content-Type: " + type + heading.more;
+    ComPtr<IStream> stream;
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
     else if (sceneHeaders == kSameFrame || liveSame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
@@ -3073,22 +3086,62 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     if (response) args->put_Response(response.Get());
 }
 
-void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const std::wstring &headers,
+void Host::Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::shared_ptr<const std::vector<uint8_t>> body) {
+    if (!env_) return;
+    ComPtr<ICoreWebView2WebResourceResponse> response;
+    int token = 0;
+    if (!body || body->empty()) {
+        env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+    } else if (heading.shared && body->size() >= kSharedBodyBytes && ShareBody(*body, &token)) {
+        // The body is in the memory numbered `token`; the response says so, and what it is.
+        const std::string said = std::to_string(token);
+        const std::wstring headers = L"Content-Type: text/plain" + heading.more + Format(L"\r\nX-Shared-Body: %d %zu", token, body->size()) +
+                                     L"\r\nX-Shared-Type: " + heading.type;
+        env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(said.begin(), said.end())).Get(),
+                                        200, L"OK", headers.c_str(), &response);
+    } else {
+        const std::wstring headers = L"Content-Type: " + heading.type + heading.more;
+        env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::move(body)).Get(), 200, L"OK", headers.c_str(), &response);
+    }
+    if (response) args->put_Response(response.Get());
+}
+
+// A body of several megabytes given as a response's body held the window's thread for as long as WebView2
+// took to pass it on to the page -- on this thread, though the stream is read on another -- some 30 to 60 ms
+// for a picture of the display. Through memory shared with the page it takes a copy. The page asks for it
+// (native.ts fetchBody), takes the memory by the token the response names, which may come before or after
+// the response, and lets go of it once it has made its own copy; this side lets go of it at once.
+bool Host::ShareBody(const std::vector<uint8_t> &body, int *token) {
+    if (bodiesUnshared_ || !env_ || !view_) return false;
+    ComPtr<ICoreWebView2Environment12> env;
+    ComPtr<ICoreWebView2_17> view;
+    ComPtr<ICoreWebView2SharedBuffer> buffer;
+    BYTE *at = nullptr;
+    *token = ++sharedTokens_;
+    const std::wstring said = Format(L"{\"body\":%d}", *token);
+    if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(body.size(), &buffer)) ||
+        FAILED(buffer->get_Buffer(&at)) || !at) {
+        bodiesUnshared_ = true;
+        ALOG(L"page: memory cannot be shared with the page -- large pictures go as responses' bodies");
+        return false;
+    }
+    std::memcpy(at, body.data(), body.size());
+    if (FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+        bodiesUnshared_ = true;
+        ALOG(L"page: memory cannot be handed to the page -- large pictures go as responses' bodies");
+        return false;
+    }
+    return true;
+}
+
+void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading,
                        std::function<std::vector<uint8_t>()> make) {
     Waiting w;
     w.args = args;
-    w.headers = headers;
+    w.heading = heading;
     if (FAILED(args->GetDeferral(&w.deferral))) {
         // Answered here, as it was before there was a thread for it.
-        const std::vector<uint8_t> body = make();
-        ComPtr<ICoreWebView2WebResourceResponse> response;
-        if (!body.empty())
-            env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(body)).Get(), 200, L"OK",
-                                            headers.c_str(), &response);
-        else
-            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
-        if (response) args->put_Response(response.Get());
-        return;
+        return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(make()));
     }
     if (!answering_) answering_ = std::make_unique<Answering>(hwnd_, kAnswered);
     const uint64_t id = ++asked_;
@@ -3103,12 +3156,7 @@ void Host::Answered() {
         if (it == waiting_.end()) continue;
         Waiting w = std::move(it->second);
         waiting_.erase(it);
-        ComPtr<ICoreWebView2WebResourceResponse> response;
-        if (env_ && body && !body->empty())
-            env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(body).Get(), 200, L"OK", w.headers.c_str(), &response);
-        else if (env_)
-            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
-        if (response) w.args->put_Response(response.Get());
+        Answer(w.args.Get(), w.heading, body);
         w.deferral->Complete();
     }
 }

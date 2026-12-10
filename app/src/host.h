@@ -129,16 +129,29 @@ private:
     // When settings.ini that could not be read was last tried again.
     uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
-    // Answers a request once `make` has made its body on a thread of its own (answering.h), with `headers`;
-    // meanwhile the request waits, with a deferral.
-    void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const std::wstring &headers, std::function<std::vector<uint8_t>()> make);
+    // What a response says beside its body: its type, and the rest of its headers (each line led by CRLF);
+    // `shared` when the page asked for a large body through shared memory (ShareBody).
+    struct Heading {
+        std::wstring type;
+        std::wstring more;
+        bool shared = false;
+    };
+    // Answers a request with `body`, or with nothing found when there is none.
+    void Answer(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::shared_ptr<const std::vector<uint8_t>> body);
+    // Answers a request once `make` has made its body on a thread of its own (answering.h); meanwhile the
+    // request waits, with a deferral.
+    void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make);
     // Answers the requests whose bodies have been made since (kAnswered).
     void Answered();
     static constexpr UINT kAnswered = WM_APP + 41;
+    // Hands `body` to the page in memory shared with it, numbered as `token` says: false when there is no
+    // such memory to be had, and the body goes as a response's body then.
+    bool ShareBody(const std::vector<uint8_t> &body, int *token);
+    bool bodiesUnshared_ = false;  // the memory could not be had once: not tried again
     struct Waiting {
         Microsoft::WRL::ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
         Microsoft::WRL::ComPtr<ICoreWebView2Deferral> deferral;
-        std::wstring headers;
+        Heading heading;
     };
     std::map<uint64_t, Waiting> waiting_;  // by the number their bodies are made with
     uint64_t asked_ = 0;
