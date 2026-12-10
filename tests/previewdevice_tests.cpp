@@ -52,6 +52,49 @@ TEST(PreviewsOnOneThreadShareOneGraphicsDevice) {
     CHECK(SharedPreviewDevice() == second);
 }
 
+// A device made on another thread, as the settings app makes its window's, is this thread's once taken: previews here
+// draw on it, the same pictures as on one made here, for as long as it is held and not stale.
+TEST(APreviewDeviceMadeElsewhereIsThisThreadsOnceTaken) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    skin::Skin words;
+    CHECK(BuiltInComponent(L"text", &words) && words.format2);
+    const skin::PreviewPlacement placed = skin::PlaceForPreview(words, {{L"content.title", L"Words"}});
+    const RegionalFormat format = StandardFormat(L"en-US");
+    Picture background;
+    background.width = 320, background.height = 180;
+    background.bgra.assign((size_t)320 * 180 * 4, 0);
+    SYSTEMTIME now{2026, 12, 0, 6, 12, 0, 0, 0};
+    Picture here, there;
+    std::thread([&] {
+        // Drawn on one made on its own thread, as before.
+        const HRESULT there = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            SkinPreview preview;
+            CHECK(preview.Render(background, placed.instance, true, ClockStyle{}, format, now, &here));
+        }
+        if (SUCCEEDED(there)) CoUninitialize();
+    }).join();
+    std::shared_ptr<PreviewDevice> made;
+    std::thread([&] { made = MakePreviewDevice(); }).join();
+    CHECK(made && made->d2d && !made->Stale());
+    std::thread([&] {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        AdoptPreviewDevice(made);
+        CHECK(SharedPreviewDevice() == made);
+        SkinPreview preview;
+        CHECK(preview.Render(background, placed.instance, true, ClockStyle{}, format, now, &there));
+        // Stale, it is let go of: the next is made here.
+        ChooseCardAgain();
+        const std::shared_ptr<PreviewDevice> next = SharedPreviewDevice();
+        CHECK(next && next != made && !next->Stale());
+        AdoptPreviewDevice(made);
+        CHECK(SharedPreviewDevice() == next);
+        if (SUCCEEDED(com)) CoUninitialize();
+    }).join();
+    CHECK(here.bgra == there.bgra && !here.bgra.empty());
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 TEST(PreviewsGoOnDrawingAfterAnotherCardIsChosen) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     skin::Skin words;

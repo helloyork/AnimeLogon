@@ -185,6 +185,7 @@ private:
     uint64_t asked_ = 0;
     std::unique_ptr<Answering> answering_;  // once a body is made aside
     std::unique_ptr<Answering> drawing_;    // once a picture of a theme is (DrawLater)
+    std::map<uint64_t, std::function<void()>> drawnThen_;  // what is done here once drawing_ has made one, by its number
     std::map<uint64_t, SharedBody> copying_;  // bodies being copied into memory shared with the page, by number
     uint64_t copies_ = 0;
     std::unique_ptr<Answering> copier_;  // once one is

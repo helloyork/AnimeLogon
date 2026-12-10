@@ -784,9 +784,22 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kWarm:
         if (library_.settings().components) {
             const theme::Theme t = library_.Edited(library_.Current());
-            // The threads the library's pictures are drawn on (DrawLater) get ready too, each its own renderer
-            // and graphics device, which took them a tenth of a second or more on their first picture.
             if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+            // This thread's graphics device is made on one of the threads the library's pictures are drawn on (DrawLater):
+            // a tenth to a third of a second, more under load, for which the window did not answer. Once it is there,
+            // the rest is got ready here.
+            auto device = std::make_shared<std::shared_ptr<PreviewDevice>>();
+            const uint64_t id = ++asked_;
+            drawnThen_[id] = [this, device, t] {
+                AdoptPreviewDevice(*device);
+                if (library_.settings().components) pictures_.Warm(t);
+            };
+            drawing_->Run(id, [device] {
+                *device = MakePreviewDevice();
+                return std::vector<uint8_t>();
+            });
+            // Those threads get ready too, each its own renderer and graphics device, which took them a tenth of a
+            // second or more on their first picture.
             for (int n = 0; n < kDrawingThreads; ++n)
                 if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, 320, 180, Draw::ComponentsOnly, {}, L"", {}))
                     drawing_->Run(++asked_, [drawing = std::move(drawing)] {
@@ -794,7 +807,6 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                         drawing(&drawn);
                         return std::vector<uint8_t>();
                     });
-            pictures_.Warm(t);
         }
         return 0;
     case WM_DISPLAYCHANGE:
@@ -3272,6 +3284,12 @@ void Host::DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Hea
 void Host::Answered(Answering *from) {
     if (!from) return;
     for (auto &[id, body] : from->Take()) {
+        if (const auto then = drawnThen_.find(id); then != drawnThen_.end()) {
+            const std::function<void()> next = std::move(then->second);
+            drawnThen_.erase(then);
+            next();
+            continue;
+        }
         const auto it = waiting_.find(id);
         if (it == waiting_.end()) continue;
         Waiting w = std::move(it->second);

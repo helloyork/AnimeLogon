@@ -31,6 +31,13 @@ struct PreviewDevice {
 // This thread's device, made when nobody here holds one or the one held is stale; WARP's where there
 // is no graphics card. Null when there is no Direct3D or Direct2D at all.
 std::shared_ptr<PreviewDevice> SharedPreviewDevice();
+// A device as SharedPreviewDevice makes one, made on whatever thread calls this, for another thread to take
+// (AdoptPreviewDevice); null when there is none to be had.
+std::shared_ptr<PreviewDevice> MakePreviewDevice();
+// `device`, made elsewhere, is this thread's from now on (SharedPreviewDevice gives it) for as long as anybody holds
+// it and it is not stale: a window's thread is then not held while a device is made, which may take a third of a
+// second. Only this thread draws with it from then on.
+void AdoptPreviewDevice(const std::shared_ptr<PreviewDevice> &device);
 
 // Another card was chosen (settings.ini's `render_gpu`): every device made before is stale.
 void ChooseCardAgain();

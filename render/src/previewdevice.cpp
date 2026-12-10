@@ -11,13 +11,25 @@ namespace {
 
 std::atomic<long> g_chosen{0};
 
+// This thread's device, while anybody holds it.
+thread_local std::weak_ptr<PreviewDevice> t_held;
+
 }  // namespace
 
 bool PreviewDevice::Stale() const { return chosen != g_chosen.load() || device->GetDeviceRemovedReason() != S_OK; }
 
 std::shared_ptr<PreviewDevice> SharedPreviewDevice() {
-    thread_local std::weak_ptr<PreviewDevice> held;
-    if (std::shared_ptr<PreviewDevice> made = held.lock(); made && !made->Stale()) return made;
+    if (std::shared_ptr<PreviewDevice> made = t_held.lock(); made && !made->Stale()) return made;
+    std::shared_ptr<PreviewDevice> made = MakePreviewDevice();
+    if (made) t_held = made;
+    return made;
+}
+
+void AdoptPreviewDevice(const std::shared_ptr<PreviewDevice> &device) {
+    if (device && !device->Stale()) t_held = device;
+}
+
+std::shared_ptr<PreviewDevice> MakePreviewDevice() {
     auto made = std::make_shared<PreviewDevice>();
     // Read before the card is: one chosen meanwhile leaves this device stale rather than
     // used on the old one.
@@ -29,7 +41,6 @@ std::shared_ptr<PreviewDevice> SharedPreviewDevice() {
                                  reinterpret_cast<void **>(made->factory.GetAddressOf()))) ||
         FAILED(made->factory->CreateDevice(dxgi.Get(), &made->d2d)))
         return nullptr;
-    held = made;
     return made;
 }
 
