@@ -18,6 +18,7 @@
 //               (Status::furniture 1000), before it takes over
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
 //               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
+//   device      as frames, its room "device=<Command::audioDevice, as UTF-8>"
 //   stills      as frames; given --still-out, after its 3rd frame and again after its 30th it writes a
 //               still there as host mode may (Status::stillSequence): BGRA (revision & 255, 0x40, 0x80,
 //               255), revision 7 then 8, room "lit-7" then "lit-8", each written under another name
@@ -213,6 +214,15 @@ int wmain(int argc, wchar_t **argv) {
         memset(st->room, 0, sizeof(st->room));
         DWORD attached[8] = {};
         snprintf(st->room, sizeof(st->room), "shared=%d", GetConsoleProcessList(attached, 8) >= 2 ? 1 : 0);
+        behave = L"frames";
+    }
+    if (behave == L"device") {
+        memset(st->room, 0, sizeof(st->room));
+        const size_t n = wcsnlen(cmd->audioDevice, ipc::kAudioDeviceMax);
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, cmd->audioDevice, (int)n, nullptr, 0, nullptr, nullptr);
+        std::string text = "device=" + std::string((size_t)std::max(bytes, 0), '\0');
+        if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, cmd->audioDevice, (int)n, &text[7], bytes, nullptr, nullptr);
+        memcpy(st->room, text.data(), std::min(text.size(), sizeof(st->room) - 1));
         behave = L"frames";
     }
     if (prepare) {

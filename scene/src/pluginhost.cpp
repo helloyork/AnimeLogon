@@ -160,6 +160,8 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.fps = l.fps >= 0 && l.fps < 1000 ? l.fps : 60;
     c.quality = l.quality;
     c.audio = l.audio ? 1 : 0;
+    if (l.audioDevice.size() < pluginipc::kAudioDeviceMax)
+        wmemcpy(c.audioDevice, l.audioDevice.c_str(), l.audioDevice.size() + 1);
     c.insertAfter = l.insertAfter;
     c.advance = l.advance ? 1 : 0;
     c.valuesBytes = (uint32_t)l.values.size();

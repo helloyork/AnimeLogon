@@ -140,7 +140,7 @@ void Plugins::Prepare(const plan::Plan &plan) {
     }
 }
 
-void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality) {
+void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuality quality, const std::wstring &audioDevice) {
     JoinStill();
     live_ = true;
     failed_ = woken_ = tookOver_ = false;
@@ -223,6 +223,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     l.fps = fps == kFpsDisplay ? 0.0f : (float)fps;
     l.quality = (uint32_t)quality;
     l.insertAfter = (uint64_t)(uintptr_t)insertAfter;
+    l.audioDevice = audioDevice;
     if (!paths::CreateDirectories(l.state)) {
         ALOG(L"plugin: %s: its state directory cannot be made (%lu) -- its still shows", c.id.c_str(), GetLastError());
         failed_ = true;
@@ -245,9 +246,10 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     const std::wstring room = plugin::ReadRoom(c.id, c.theme, &queued)
                                   ? Format(L"room %S queued, revision %ld", queued.name.c_str(), queued.revision)
                                   : std::wstring(L"no room prepared yet");
-    ALOG(L"plugin: %s %s starts for theme %s (%dx%d at %u dpi, frame rate cap %s; %s; checked in %.1f ms)",
+    ALOG(L"plugin: %s %s starts for theme %s (%dx%d at %u dpi, frame rate cap %s; %s; its sound %s; checked in %.1f ms)",
          c.id.c_str(), c.version.c_str(), c.theme.c_str(), c.width, c.height, l.dpi,
-         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str(), checkMs);
+         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str(),
+         audioDevice.empty() ? L"where the engine picks" : L"to the output chosen in the settings while it is there", checkMs);
 }
 
 bool Plugins::Arrived(ULONGLONG now) {

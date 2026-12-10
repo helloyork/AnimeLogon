@@ -77,6 +77,7 @@ Changes merged into the develop branch for the next release.
 - On a theme's page, Ctrl+Z and Ctrl+Y undo and redo also while the color picker is open, and each drag or key press in it is a step of its own, as on a slider. Before, they did nothing there, and everything changed in the picker was one step.
 - Resizing AnimeLogon's window no longer starts a plug-in or a web wallpaper over again in the preview: it goes on where it was.
 - On an upright display, or another narrower than 16:9, a component placed for a landscape display no longer runs off the left or right side, on the lock screen and in every preview. A large clock in the middle is drawn just small enough to fit and stays in the middle; a clock in a corner moves in a little so that its AM/PM is not cut off. Components that fit, and those you placed partly past a side on purpose, are where they were. Before, part of the clock was cut off there.
+- A plug-in's music and voice on the lock screen play on the device chosen in **Output device** under Settings › Sound, as AnimeLogon's own sound does. Before, they always played on Windows' default output: with speakers chosen there and headphones as Windows' default, the plug-in was heard only from the headphones. While the chosen device is not connected, the sound plays on Windows' default output; AnimeLogon's own sound did not always go there before. A plug-in needs an update of its own to follow the setting; for plug-in authors, the engine reference describes `audioDevice`.
 
 ## 1.2.1
 

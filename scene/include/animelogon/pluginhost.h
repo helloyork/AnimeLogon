@@ -36,6 +36,9 @@ struct Launch {
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
     bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
     bool audio = false;          // preview: let its voice and music play
+    // Host: the output device chosen in the sound settings (pluginipc.h Command::audioDevice), an
+    // endpoint id; empty for none. One too long for the wire is left out, as if none were chosen.
+    std::wstring audioDevice;
     // Prepare: where it writes the still of the room queued. Host: where it may write a fresh still of
     // the room it draws, before the wake (pluginipc.h Status::stillSequence).
     std::wstring stillOut;
