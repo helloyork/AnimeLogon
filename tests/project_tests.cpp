@@ -256,6 +256,50 @@ TEST(ProjectIsWholeWheneverItIsRead) {
     CHECK(ok && bad == 0 && reads > 20);
 }
 
+// States written aside, as a stroke of the bones' brush writes them: the last asked for is the one on the disk,
+// whatever is read or written here next waits for it, one that cannot be written says so on the writing thread, and
+// one asked for just before the folder is let go of is written all the same.
+TEST(ProjectStatesWrittenAsideInOrder) {
+    const Box box;
+    const std::wstring dir = box.dir + L"\\p";
+    std::unique_ptr<project::Folder> f = project::Folder::New(dir);
+    CHECK(f);
+    if (!f) return;
+    project::Info info;
+    info.id = L"0123456789abcdef";
+    const std::wstring pixels = f->Put(Mask(32, 1));
+    CHECK(f->Write(Of("0", pixels)) && f->Change(info));
+    const DWORD here = GetCurrentThreadId();
+    std::atomic<int> failed{0};
+    std::atomic<DWORD> failedOn{0};
+    const auto fail = [&] {
+        failedOn = GetCurrentThreadId();
+        ++failed;
+    };
+    for (int n = 1; n <= 60; ++n) f->WriteAside(Of(std::to_string(n) + std::string(n % 5 * 3000, '.'), pixels), fail);
+    CHECK(f->state() == Of("60", pixels) && failed == 0);
+    CHECK(project::Folder::Open(dir)->state() == Of("60", pixels));
+    // Written here after it, this one is the last.
+    f->WriteAside(Of("61", pixels), fail);
+    CHECK(f->Write(Of("62", pixels)) && project::Folder::Open(dir)->state() == Of("62", pixels));
+    // Held by another program: not written, and said on the thread that tried; the state stays as it was.
+    HANDLE held = CreateFileW((dir + L"\\state").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    f->WriteAside(Of("63", pixels), fail);
+    CHECK(f->state() == Of("62", pixels) && failed == 1 && failedOn != here && failedOn != 0);
+    CloseHandle(held);
+    CHECK(project::Folder::Open(dir)->state() == Of("62", pixels));
+    // The sizes of its pixels are read from the disk once, and forgotten for those that go.
+    const std::wstring other = f->Put(Mask(16, 2));
+    int w = 0, h = 0;
+    CHECK(f->SizeOf(other, &w, &h) && w == 16 && f->VideoBytes(other) > 0 && f->SizeOf(other, &w, &h) && h == 16);
+    f->Tidy();
+    CHECK(!f->SizeOf(other, &w, &h) && f->VideoBytes(other) == 0 && f->SizeOf(pixels, &w, &h) && w == 32);
+    // Asked for and let go of at once.
+    f->WriteAside(Of("64", pixels), fail);
+    f.reset();
+    CHECK(project::Folder::Open(dir)->state() == Of("64", pixels) && failed == 1);
+}
+
 // The clock moved, the picture animated, an effect added, the clock moved, the effect changed: undone in
 // that order, on disk as in the window, and settings.ini never written.
 TEST(ProjectUndoesEverythingInOrder) {
