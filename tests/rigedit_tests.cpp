@@ -172,7 +172,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     Try t;
     t.from.picture = dressed(210);
     const auto painted = [&] { return !edit::PaintedOf(*t.from.rig, t.from.picture.get(), nullptr).more.empty(); };
-    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 2 && WholeWeights(*t.from.rig));
+    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 3 && WholeWeights(*t.from.rig));
     CHECK(Share(*t.from.rig, L"bone-1", 145, 280) > 0.95 && Share(*t.from.rig, L"bone-1", 145, 200) > 0.9);
     for (const double y : {60., 100., 150.})
         for (const double x : {65., 70., 220., 235.}) CHECK(Share(*t.from.rig, edit::kRest, x, y) > 0.999);
@@ -230,7 +230,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.48,0.45]})") && std::abs(Share(*t.from.rig, L"bone-1", 225, 204) - there) < 0.1);
     CHECK(Share(*t.from.rig, edit::kRest, 70, 204) > 0.999);
     t.from.rigPicture = nullptr;
-    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 2);
+    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 3);
 
     // A bone of their own that only bends at its joints, or the rest changed by hand: the bones alone.
     const auto alone = [&] {
@@ -279,7 +279,7 @@ TEST(RigEditTakesInHairOfAnotherColourItsStrandsRunInto) {
     CHECK(two(line) && one(line));
     if (!two.from.rig || !one.from.rig) return;
     const rig::Rig &r = *two.from.rig;
-    CHECK(r.how == 2 && WholeWeights(r));
+    CHECK(r.how == 3 && WholeWeights(r));
     const auto share = [&](const rig::Rig &of, const std::wstring &chain, double x, double y) { return Share(of, chain, x, y, w, h); };
     std::printf("  the lit part goes %.3f, %.3f; were it of one colour %.3f\n", share(r, L"bone-1", 650, 200), share(r, L"bone-1", 500, 160), share(*one.from.rig, L"bone-1", 650, 200));
     for (const auto &[x, y] : {std::pair{650., 200.}, {500., 160.}, {720., 140.}})
@@ -297,6 +297,102 @@ TEST(RigEditTakesInHairOfAnotherColourItsStrandsRunInto) {
     rig::Rig read;
     CHECK(rig::Read(bytes.data(), bytes.size(), &read, nullptr) && read.how == 1 && edit::PaintedOf(read, two.from.picture.get(), nullptr).more.empty());
     CHECK(edit::PaintedOf(r, two.from.picture.get(), nullptr).more.empty());
+}
+
+// The most the turn of a triangle differs from that of one beside it, in degrees over the distance between their middles in
+// units, of those whose middles lie inside `box` (units), with every soft chain swaying in the Editor's strongest wind, each a
+// little after the one before it.
+static double Crease(const rig::Rig &r, double left, double top, double right, double bottom) {
+    const edit::Skeleton s = edit::Of(r);
+    const size_t nt = r.mesh.triangles.size() / 3, nv = r.mesh.vertices.size();
+    std::map<std::pair<int, int>, int> edges;
+    std::vector<std::pair<int, int>> beside;
+    std::vector<rig::Place> rest(nv), now(nv);
+    for (size_t v = 0; v < nv; ++v) rest[v] = rig::RestPlace(r.mesh, r.mesh.vertices[v]);
+    const auto middle = [&](size_t t, int axis) {
+        double sum = 0;
+        for (int k = 0; k < 3; ++k) sum += axis ? rest[r.mesh.triangles[t * 3 + k]].y * r.mesh.height : rest[r.mesh.triangles[t * 3 + k]].x * r.mesh.width;
+        return sum / 3;
+    };
+    for (size_t t = 0; t < nt; ++t)
+        for (int e = 0; e < 3; ++e) {
+            int a = r.mesh.triangles[t * 3 + e], b = r.mesh.triangles[t * 3 + (e + 1) % 3];
+            if (a > b) std::swap(a, b);
+            if (const auto at = edges.find({a, b}); at != edges.end()) beside.emplace_back(at->second, (int)t);
+            else edges[{a, b}] = (int)t;
+        }
+    double most = 0;
+    std::vector<double> turn(nt);
+    for (int m = 0; m < 24; ++m) {
+        std::vector<rig::BonePose> pose(r.bones.size());
+        int count = 0;
+        for (const edit::Chain &c : s.chains) {
+            if (c.stiff) continue;
+            rig::Sway sway;
+            sway.strength = 22, sway.period = 8.4, sway.swings = 3, sway.lag = 0.35, sway.irregularity = 0.35;
+            sway.phase = std::fmod(count * 0.13, 1), sway.seed = count++;
+            for (size_t b = 0; b < r.bones.size(); ++b)
+                if (r.bones[b].id == c.was.front()) rig::AddSway(r.bones, (int)b, sway, sway.period * m / 24, &pose);
+        }
+        rig::Deform(r, rig::Solve(r, pose), now.data());
+        for (size_t t = 0; t < nt; ++t) {
+            const int a = r.mesh.triangles[t * 3], b = r.mesh.triangles[t * 3 + 1];
+            const double was = std::atan2((rest[b].y - rest[a].y) * r.mesh.height, (rest[b].x - rest[a].x) * r.mesh.width);
+            turn[t] = std::atan2((now[b].y - now[a].y) * r.mesh.height, (now[b].x - now[a].x) * r.mesh.width) - was;
+        }
+        for (const auto &[x, y] : beside) {
+            const double mx = middle(x, 0), my = middle(x, 1);
+            if (mx < left || mx > right || my < top || my > bottom) continue;
+            const double off = std::max(1.0, std::hypot(mx - middle(y, 0), my - middle(y, 1)));
+            most = std::max(most, std::abs(std::remainder(turn[x] - turn[y], 2 * 3.14159265358979)) * 180 / 3.14159265358979 / off);
+        }
+    }
+    return most;
+}
+
+// Two lines drawn close together through one wide lock of hair, swaying a little apart from each other: the hair between
+// them follows both and bends evenly, where each going its own way up to the middle would shear it there. Made the way
+// before (how 2) the same bones crease it; that rig is made again as it was, and neither counts as painted.
+TEST(RigEditTwoLinesThroughOneLockSwayAsOne) {
+    constexpr int w = 800, h = 600;
+    auto p = std::make_shared<sd::Pixels>();
+    p->format = sd::Format::Color;
+    p->width = w, p->height = h;
+    p->bytes.resize((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const bool body = x >= 40 && x < 280 && y >= 40 && y < 580, hair = x >= 260 && x < 770 && y >= 150 && y < 450;
+            const bool dark = y % 5 < 2;
+            uint8_t *to = &p->bytes[((size_t)y * w + x) * 4];
+            to[0] = hair ? (dark ? 120 : 150) : 170, to[1] = hair ? (dark ? 60 : 85) : 190, to[2] = hair ? (dark ? 60 : 85) : 225, to[3] = body || hair ? 255 : 0;
+        }
+    const auto line = [&](double y) {
+        std::wstring s = L"[";
+        for (int x = 290; x <= 740; x += 30) s += Format(L"%s[%.5f,%.5f]", x > 290 ? L"," : L"", (double)x / w, y / h);
+        return LR"({"do":"draw","points":)" + s + L"]}";
+    };
+    Try t;
+    t.from.picture = p;
+    CHECK(t(line(270)) && t(line(330)));
+    if (!t.from.rig) return;
+    const rig::Rig &r = *t.from.rig;
+    CHECK(r.how == 3 && WholeWeights(r));
+    std::vector<rig::Bone> bones;
+    for (const rig::BoundBone &b : r.bones)
+        bones.push_back({b.id, b.parent, (double)b.headX / r.mesh.width, (double)b.headY / r.mesh.height, (double)b.tailX / r.mesh.width, (double)b.tailY / r.mesh.height, b.stiff});
+    rig::Rig before;
+    CHECK(edit::Bound(r.mesh, bones, p.get(), nullptr, 2, &before, nullptr) && before.how == 2);
+    // Between the lines and round them, out to the tips.
+    const double k = (double)r.mesh.width / w, now = Crease(r, 450 * k, 200 * k, 760 * k, 400 * k), was = Crease(before, 450 * k, 200 * k, 760 * k, 400 * k);
+    std::printf("  the most the hair turns from one triangle to the next: %.4f, made the way before %.4f (degrees a unit)\n", now, was);
+    CHECK(now < 0.6 * was);
+    // On each line it still goes with its own, and the body rests.
+    const auto share = [&](const wchar_t *chain, double x, double y) { return Share(r, chain, x, y, w, h); };
+    CHECK(share(L"bone-1", 400, 270) > 0.6 && share(L"bone-2", 400, 330) > 0.6 && share(edit::kRest, 150, 300) > 0.999);
+    CHECK(edit::PaintedOf(r, p.get(), nullptr).more.empty());
+    const std::vector<uint8_t> bytes = rig::Write(before);
+    rig::Rig read;
+    CHECK(rig::Read(bytes.data(), bytes.size(), &read, nullptr) && read.how == 2 && edit::PaintedOf(read, p.get(), nullptr).more.empty());
 }
 
 TEST(RigEditChangesOfAChain) {

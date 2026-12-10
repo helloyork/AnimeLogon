@@ -634,6 +634,32 @@ Strands StrandsOf(Told *told, double width, double height, const sd::Pixels &pic
     return out;
 }
 
+// The poses of the strongest wind there is ready-made (the Editor's Gale), at `moments` moments through its period:
+// every chain that bends all along swaying, each a little after the one before it, as the page sets them when they
+// are drawn.
+std::vector<std::vector<rig::BonePose>> GaleOf(const std::vector<rig::BoundBone> &bones, int moments) {
+    rig::Sway sway;
+    sway.strength = 22, sway.period = 8.4, sway.swings = 3, sway.lag = 0.35, sway.irregularity = 0.35;
+    rig::Rig only;
+    only.mesh.width = only.mesh.height = rig::kUnits;
+    only.bones = bones;
+    const Skeleton s = Of(only);
+    std::vector<std::vector<rig::BonePose>> out;
+    for (int m = 0; m < moments; ++m) {
+        std::vector<rig::BonePose> pose(bones.size());
+        int count = 0;
+        for (const Chain &chain : s.chains) {
+            if (chain.stiff) continue;
+            sway.phase = std::fmod(count * 0.13, 1), sway.seed = count;
+            ++count;
+            for (size_t b = 0; b < bones.size(); ++b)
+                if (bones[b].id == chain.was.front()) rig::AddSway(bones, (int)b, sway, sway.period * m / moments, &pose);
+        }
+        out.push_back(std::move(pose));
+    }
+    return out;
+}
+
 // How much of each vertex rests while the strands move that `moving` is bound to alone: 0 to 1.
 //
 // The strands go, and skin and cloth beside them are to stay. But where a place moves far, little may change from it to
@@ -669,20 +695,9 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
     };
     std::vector<double> most(n, 0);
     {
-        rig::Sway sway;
-        sway.strength = 22, sway.period = 8.4, sway.swings = 3, sway.lag = 0.35, sway.irregularity = 0.35;
-        const Skeleton s = Of(moving);
+        const std::vector<std::vector<rig::BonePose>> poses = GaleOf(moving.bones, kMoments);
         for (int m = 0; m < kMoments; ++m) {
-            std::vector<rig::BonePose> pose(moving.bones.size());
-            int count = 0;
-            for (const Chain &chain : s.chains) {
-                if (chain.stiff) continue;
-                sway.phase = std::fmod(count * 0.13, 1), sway.seed = count;
-                ++count;
-                for (size_t b = 0; b < moving.bones.size(); ++b)
-                    if (moving.bones[b].id == chain.was.front()) rig::AddSway(moving.bones, (int)b, sway, sway.period * m / kMoments, &pose);
-            }
-            const std::vector<rig::BoneMotion> bones = rig::Solve(moving, pose);
+            const std::vector<rig::BoneMotion> bones = rig::Solve(moving, poses[m]);
             for (size_t v = 0; v < n; ++v) {
                 Motion &o = motions[v * kMoments + m];
                 for (int i = 0; i < rig::kWeights; ++i) {
@@ -1185,6 +1200,17 @@ bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &
     for (auto &l : lines) all.push_back(std::move(l.second));
     const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all, how);
     resting.much = [&](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all); };
+    // Two strands or more: where they share hair, each is to pass into the other as far as they sway apart in the strongest
+    // wind, and only in hair, as their cells tell it.
+    if (how >= 3 && all.size() > 1) {
+        resting.wind = [](const std::vector<rig::BoundBone> &bound) { return GaleOf(bound, 24); };
+        const Cells &c = told->cells;
+        resting.hair.assign(mesh.vertices.size(), 0);
+        for (size_t v = 0; v < mesh.vertices.size(); ++v) {
+            const size_t cell = c.At(std::clamp((int)(mesh.vertices[v].x / c.size), 0, c.w - 1), std::clamp((int)(mesh.vertices[v].y / c.size), 0, c.h - 1));
+            resting.hair[v] = std::any_of(strands.begin(), strands.end(), [&](const std::vector<uint8_t> &strand) { return strand[cell] != 0; });
+        }
+    }
     if (!rig::Bind(mesh, bones, out, why, &resting)) return false;
     // rig::Bind says only that a chain held what rests; how that was told is said here.
     if (out->how == 1) out->how = how;

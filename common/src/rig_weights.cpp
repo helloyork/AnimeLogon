@@ -106,6 +106,33 @@ void AddSpline(const Chain &chain, double s, double share, double *row) {
     row[chain.controls[i + 2]] += share * after;
 }
 
+// As AddSpline, but from the middle of one piece to the middle of the next only those two: a place between two chains
+// can then go by both with the four bones a vertex has.
+void AddHat(const Chain &chain, double s, double share, double *row) {
+    const std::vector<double> &k = chain.knots;
+    const int spans = (int)k.size() - 1;
+    const auto node = [&](int j) { return j == 0 ? k[0] : j > spans ? k[spans] : (k[j - 1] + k[j]) / 2; };
+    s = std::clamp(s, 0.0, k.back());
+    int j = 0;
+    while (j < spans && s > node(j + 1)) ++j;
+    const double a = node(j), b = node(j + 1), t = b > a ? (s - a) / (b - a) : 0;
+    row[chain.controls[j]] += share * (1 - t);
+    row[chain.controls[j + 1]] += share * t;
+}
+
+// How far along the chain the place on it nearest to `p` is.
+double AlongOf(const Chain &chain, V2 p) {
+    double least = 1e300, along = 0;
+    for (size_t i = 0; i + 1 < chain.joints.size(); ++i) {
+        const V2 a = chain.joints[i], b = chain.joints[i + 1];
+        const double dx = b.x - a.x, dy = b.y - a.y, square = dx * dx + dy * dy;
+        const double t = square > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / square, 0.0, 1.0) : 0;
+        const double off = Length(a.x + dx * t - p.x, a.y + dy * t - p.y);
+        if (off < least) least = off, along = chain.knots[i] + t * (chain.knots[i + 1] - chain.knots[i]);
+    }
+    return along;
+}
+
 // --- The mesh as a graph ---
 
 struct Graph {
@@ -304,10 +331,11 @@ private:
 
 // A row of weights as a vertex keeps it: the kWeights largest. One that is hardly larger than the next
 // is lowered, to nothing where they are equal, so that a bone takes another's place among them without
-// a jump; the larger ones stay nearly as they are.
+// a jump; the larger ones stay nearly as they are. `evenly`: all are lowered by the next, so that the one giving way does
+// so no faster than the weights themselves change, at the cost of the larger ones' proportions.
 // They come to `whole` together, in at most `slots` places.
 using Slots = std::array<std::pair<int, int>, kWeights>;  // weight, bone
-Slots Keep(const double *row, int bones, int whole, int slots) {
+Slots Keep(const double *row, int bones, int whole, int slots, bool evenly = false) {
     struct One {
         double weight;
         int bone;
@@ -324,7 +352,7 @@ Slots Keep(const double *row, int bones, int whole, int slots) {
     double sum = 0;
     for (int i = 0; i < slots; ++i) {
         const double w = top[i].weight;
-        sum += top[i].weight = std::sqrt(std::max(0.0, w * w - next * next));
+        sum += top[i].weight = evenly ? std::max(0.0, w - next) : std::sqrt(std::max(0.0, w * w - next * next));
     }
     Slots kept{};
     int given = 0;
@@ -351,10 +379,17 @@ Binding InOrder(Slots kept) {
 // of it when it is as large, less and less below, and nothing from kNone down. So shares that are equal
 // stay so, and what lies at one chain is not moved at all by another.
 constexpr double kNone = 0.06;
-double Kept(double ratio) {
-    const double x = std::clamp((ratio - kNone) / (1 - kNone), 0.0, 1.0);
+double Smooth(double x) {
+    x = std::clamp(x, 0.0, 1.0);
     return x * x * (3 - 2 * x);
 }
+double Kept(double ratio) { return Smooth((ratio - kNone) / (1 - kNone)); }
+// How wide a passage between two chains that sway is at least, as many times as they come apart there: any narrower,
+// the picture between them would be pressed together or drawn out. The Editor makes the passage from what sways to what
+// rests as wide (rigedit.cpp).
+constexpr double kPassage = 2.7;
+// Below this part of a vertex, what rests has no place of its own among its weights at once (Bind, with a wind).
+constexpr double kSlight = 0.04;
 
 // How far the weights are evened out at the end, in lengths of a bone (of a stiff one's end).
 constexpr double kEvened = 0.1;
@@ -366,7 +401,8 @@ std::vector<int> ChainOfBone(const std::vector<BoundBone> &bones, const std::vec
     return of;
 }
 
-bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as = nullptr);
+bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as = nullptr,
+            const Resting *passing = nullptr);
 
 }  // namespace
 
@@ -399,7 +435,7 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
     Rig rig, still;
     std::vector<int> as;
     auto held = std::async(std::launch::async, [&] { return BindTo(mesh, bones, resting->bones, &still, nullptr); });
-    const bool moved = BindTo(mesh, bones, others, &rig, why, &as);
+    const bool moved = BindTo(mesh, bones, others, &rig, why, &as, resting->wind ? resting : nullptr);
     // Without one of them on the layer there is nothing to tell apart.
     if (!held.get() || !moved) return BindTo(mesh, bones, std::vector<uint8_t>(m, 1), out, why);
     std::vector<double> rests = resting->much(rig);
@@ -418,8 +454,32 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
         }
         const int moving = (int)(std::accumulate(moves.begin(), moves.end(), 0.0) + 0.5);
         Slots kept{};
-        if (moving) kept = Keep(moves.data(), m, moving, moving == kWholeWeight ? kWeights : kWeights - 1);
         int used = 0;
+        // Where chains pass into one another a place that moves goes by four of their bones. A slot for the rest as soon as
+        // it has any part at all would drop one of them at once where that begins, and crease the hair there. So with a
+        // wind, below kSlight, the fourth gives way gradually first, and only then the rest comes in, gradually too: it has
+        // a little less than its share there, which is too little to press anything together.
+        if (const double rest = 1 - (double)moving / kWholeWeight; resting->wind && moving && rest > 0 && rest < kSlight) {
+            const double x = rest / kSlight;
+            if (x < 0.5) {
+                const double g = 1 - Smooth(2 * x);
+                const Slots four = Keep(moves.data(), m, kWholeWeight, kWeights), three = Keep(moves.data(), m, kWholeWeight, kWeights - 1);
+                std::array<double, kMaxBones> sum{};
+                for (int i = 0; i < kWeights; ++i) {
+                    if (four[i].first) sum[four[i].second] += g * four[i].first;
+                    if (three[i].first) sum[three[i].second] += (1 - g) * three[i].first;
+                }
+                kept = Keep(sum.data(), m, kWholeWeight, kWeights);
+            } else {
+                const int now = kWholeWeight - (int)(rest * Smooth(2 * x - 1) * kWholeWeight + 0.5);
+                kept = Keep(moves.data(), m, now, kWeights - 1);
+                used = kWeights - 1;
+                if (now < kWholeWeight) kept[used] = Keep(holds.data(), m, kWholeWeight - now, 1)[0];
+            }
+            mixed[v] = InOrder(kept);
+            continue;
+        }
+        if (moving) kept = Keep(moves.data(), m, moving, moving == kWholeWeight ? kWeights : kWeights - 1);
         while (used < kWeights && kept[used].first) ++used;
         if (moving < kWholeWeight) {
             const Slots rest = Keep(holds.data(), m, kWholeWeight - moving, kWeights - used);
@@ -437,9 +497,154 @@ bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstri
 
 namespace {
 
+// How far apart the chains that `holds` says carry each vertex at most, in the moments of `wind`, in units: twice the
+// spread of the places each of those that have a part in it would take it to by itself, weighed by those parts. 0 where
+// one chain alone has it. `weights` are by vertex and bone, as BindTo has them.
+std::vector<double> ApartOf(const Rig &rig, const std::vector<Chain> &chains, const std::vector<int> &chainOf, const std::vector<uint8_t> &holds,
+                            const std::vector<double> &weights, const std::vector<int> &with, const Resting::Wind &wind) {
+    const size_t n = rig.mesh.vertices.size(), m = rig.bones.size(), count = chains.size();
+    std::vector<double> apart(n, 0);
+    std::vector<uint8_t> held(count, 0);
+    for (size_t c = 0; c < count; ++c) held[c] = holds[chains[c].bones[0]];
+    const std::vector<std::vector<BonePose>> poses = wind(rig.bones);
+    struct Sum {
+        double share = 0, r = 0, z = 0, dx = 0, dy = 0;
+    };
+    std::vector<Sum> sums(count);
+    std::vector<double> px(count), py(count);
+    for (const std::vector<BonePose> &pose : poses) {
+        const std::vector<BoneMotion> motions = Solve(rig, pose);
+        for (const int v : with) {
+            std::fill(sums.begin(), sums.end(), Sum{});
+            const double *row = &weights[(size_t)v * m];
+            for (size_t b = 0; b < m; ++b) {
+                const int c = chainOf[b];
+                if (!held[c] || row[b] <= 0) continue;
+                Sum &s = sums[c];
+                s.share += row[b], s.r += row[b] * motions[b].real[0], s.z += row[b] * motions[b].real[1];
+                s.dx += row[b] * motions[b].dual[0], s.dy += row[b] * motions[b].dual[1];
+            }
+            double all = 0, x = 0, y = 0;
+            int parts = 0;
+            const double vx = rig.mesh.vertices[v].x, vy = rig.mesh.vertices[v].y;
+            for (size_t c = 0; c < count; ++c) {
+                const Sum &s = sums[c];
+                if (!(s.share > 0)) continue;
+                const double whole = s.r * s.r + s.z * s.z;
+                if (!(whole > 0)) continue;
+                const double cs = (s.r * s.r - s.z * s.z) / whole, sn = 2 * s.r * s.z / whole;
+                px[c] = cs * vx - sn * vy + 2 * (s.r * s.dx - s.z * s.dy) / whole;
+                py[c] = sn * vx + cs * vy + 2 * (s.r * s.dy + s.z * s.dx) / whole;
+                all += s.share, x += s.share * px[c], y += s.share * py[c], ++parts;
+            }
+            if (parts < 2) continue;
+            x /= all, y /= all;
+            double spread = 0;
+            for (size_t c = 0; c < count; ++c)
+                if (sums[c].share > 0) spread += sums[c].share * ((px[c] - x) * (px[c] - x) + (py[c] - y) * (py[c] - y));
+            apart[v] = std::max(apart[v], 2 * std::sqrt(spread / all));
+        }
+    }
+    return apart;
+}
+
+// Where chains that sway share a place (Resting::wind), the passage from one to the other made as wide as kPassage
+// times they come apart there, and as wide round about, less and less with the way from there: else the passage would
+// stay between what is held on either side. What changes is how much of a vertex each chain has; how that is shared
+// among a chain's bones is as on the chain itself at the place along it nearest to the vertex: so a place between two chains
+// follows each where it lies beside it, with as few of its bones as the chain has there. Elsewhere nothing changes.
+void PassOver(const Rig &rig, const std::vector<Chain> &chains, const std::vector<int> &chainOf, const Graph &plain, const std::vector<int> &all,
+              const std::vector<uint8_t> &holds, const Resting &passing, std::vector<double> *weights) {
+    const Mesh &mesh = rig.mesh;
+    const size_t n = mesh.vertices.size(), m = rig.bones.size(), count = chains.size();
+    std::vector<double> lengths;
+    for (const BoundBone &b : rig.bones) lengths.push_back(Length(b.tailX - b.headX, b.tailY - b.headY) * (b.stiff ? kStiffEnd : 1));
+    std::nth_element(lengths.begin(), lengths.begin() + lengths.size() / 2, lengths.end());
+    const double least = kEvened * lengths[lengths.size() / 2];
+    // Only in hair: not over a face or a sleeve between two locks.
+    const auto shared = [&](int v) { return passing.hair.empty() || (v < (int)passing.hair.size() && passing.hair[v]); };
+    std::vector<int> with;
+    for (const int v : all)
+        if (shared(v)) with.push_back(v);
+    if (with.empty()) return;
+    const std::vector<double> apart = ApartOf(rig, chains, chainOf, holds, *weights, with, passing.wind);
+    std::vector<uint8_t> held(count, 0);
+    for (size_t c = 0; c < count; ++c) held[c] = holds[chains[c].bones[0]];
+    const auto step = [&](int a, int b) { return Length((double)mesh.vertices[a].x - mesh.vertices[b].x, (double)mesh.vertices[a].y - mesh.vertices[b].y); };
+    std::vector<double> reach(n, 0);
+    using Far = std::pair<double, int>;
+    std::priority_queue<Far> next;
+    for (const int v : with)
+        if (kPassage * apart[v] > least) reach[v] = kPassage * apart[v], next.emplace(reach[v], v);
+    if (next.empty()) return;
+    while (!next.empty()) {
+        const auto [now, v] = next.top();
+        next.pop();
+        if (now < reach[v]) continue;
+        for (const Graph::Edge &e : plain.edges[v])
+            if (const double then = now - step(v, e.to); shared(e.to) && then > reach[e.to]) reach[e.to] = then, next.emplace(then, e.to);
+    }
+    // And how far each is from what is not shared, where the passage has to have given way again.
+    std::vector<double> edge(n, 1e300);
+    {
+        std::priority_queue<Far, std::vector<Far>, std::greater<Far>> near;
+        for (const int v : all)
+            if (!shared(v)) edge[v] = 0, near.emplace(0.0, v);
+        while (!near.empty()) {
+            const auto [now, v] = near.top();
+            near.pop();
+            if (now > edge[v]) continue;
+            for (const Graph::Edge &e : plain.edges[v])
+                if (const double then = now + step(v, e.to); then < edge[e.to]) edge[e.to] = then, near.emplace(then, e.to);
+        }
+    }
+    // The shares, evened out over the reach: (Laplacian + hold) s = hold * s at first, with a hold of each vertex's area over its
+    // reach squared, and one that keeps them as they are outside the passages.
+    std::vector<double> hold(n, 0);
+    for (size_t t = 0; t + 2 < mesh.triangles.size(); t += 3) {
+        const Vertex a = mesh.vertices[mesh.triangles[t]], b = mesh.vertices[mesh.triangles[t + 1]], c = mesh.vertices[mesh.triangles[t + 2]];
+        const double size = 0.5 * (((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x));
+        for (int k = 0; k < 3; ++k) hold[mesh.triangles[t + k]] += size / 3;
+    }
+    for (const int v : all) hold[v] = reach[v] > least ? hold[v] / (reach[v] * reach[v]) : 1e6;
+    std::vector<double> evened(n * count, 0);
+    for (const int v : all)
+        for (size_t b = 0; b < m; ++b) evened[(size_t)v * count + chainOf[b]] += (*weights)[(size_t)v * m + b] * hold[v];
+    Spreader spreader(plain, all, hold);
+    for (size_t c = 0; c < count; ++c) spreader.Solve([&](int v) -> double & { return evened[(size_t)v * count + c]; });
+    std::vector<double> made(m);
+    for (const int v : with) {
+        if (!(reach[v] > least)) continue;
+        double *w = &(*weights)[(size_t)v * m];
+        // What does not sway keeps its part; each chain that does has its share at the place along it nearest to the
+        // vertex, as on the chain itself.
+        double moving = 0;
+        for (size_t c = 0; c < count; ++c) moving += held[c] ? std::max(0.0, evened[(size_t)v * count + c]) : 0;
+        std::fill(made.begin(), made.end(), 0.0);
+        for (size_t b = 0; b < m; ++b)
+            if (!held[chainOf[b]]) made[b] = w[b];
+        double kept = 0;
+        for (size_t b = 0; b < m; ++b) kept += made[b];
+        const V2 p{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y};
+        for (size_t c = 0; c < count && moving > 0; ++c) {
+            const double s = std::max(0.0, evened[(size_t)v * count + c]);
+            if (!held[c] || !(s > 0)) continue;
+            AddHat(chains[c], AlongOf(chains[c], p), (1 - kept) * s / moving, made.data());
+        }
+        // From what it was at the passage's edge to this over twice the reach the weights are evened over anyway.
+        const double f = Smooth(std::min(reach[v] - least, edge[v]) / (2 * least));
+        double sum = 0;
+        for (size_t b = 0; b < m; ++b) sum += w[b] = (1 - f) * w[b] + f * made[b];
+        if (sum > 0)
+            for (size_t b = 0; b < m; ++b) w[b] /= sum;
+    }
+}
+
 // Binds the mesh to the chains of the bones `holds` says; what the first bone of one hangs from has its part at the
 // chain's start all the same. `as`, when it is wanted: by vertex, the one it is bound as, itself but in a loose part.
-bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as) {
+// `passing`: a Resting with a wind, for the chains that sway.
+bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<uint8_t> &holds, Rig *out, std::wstring *why, std::vector<int> *as,
+            const Resting *passing) {
     const int n = (int)mesh.vertices.size(), m = (int)bones.size();
     Rig rig;
     rig.mesh = mesh;
@@ -513,6 +718,7 @@ bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<
         for (int b = 0; b < m; ++b) sum += w[b] *= Kept(share[chainOf[b]] / most);
         for (int b = 0; b < m; ++b) w[b] /= sum;
     }
+    if (passing) PassOver(rig, chains, chainOf, plain, with, holds, *passing, &weights);
     // Where a gap ends inside the mesh, heat changes without limit, and two strands drawn apart would
     // stretch a triangle or two there to ribbons. Evened out over a small part of a bone's length, the
     // surroundings all give a little; the chains' own curves are too wide to be changed by that.
@@ -536,7 +742,7 @@ bool BindTo(const Mesh &mesh, const std::vector<Bone> &bones, const std::vector<
         for (int b = 0; b < m; ++b) row(v)[b] = std::max(0.0, row(v)[b] - 0.004);
 
     rig.bindings.resize(n);
-    for (int v : with) rig.bindings[v] = InOrder(Keep(row(v), m, kWholeWeight, kWeights));
+    for (int v : with) rig.bindings[v] = InOrder(Keep(row(v), m, kWholeWeight, kWeights, passing));
 
     // A part no bone runs through (a petal, a loose strand) keeps its shape: all of it is bound as the
     // nearest vertex of the others is. Beside a strand many are about as near; of those that are at most
