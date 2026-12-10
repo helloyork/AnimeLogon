@@ -8,6 +8,8 @@ export const MEDIA = 'https://wallpapers.animelogon.invalid/';  // the wallpaper
 interface WebView {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (e: { data: FromNative }) => void): void;
+  addEventListener(type: 'sharedbufferreceived', listener: (e: { additionalData?: { body?: number }; getBuffer(): ArrayBuffer }) => void): void;
+  releaseBuffer(buffer: ArrayBuffer): void;
 }
 const webview: WebView | undefined = (window as unknown as { chrome?: { webview?: WebView } }).chrome?.webview;
 
@@ -51,13 +53,72 @@ export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${
 export const musicUrl = (theme: string, what: string) => `${ORIGIN}music/${theme}.wav?m=${encodeURIComponent(what)}`;
 export const lockUrl = (id: string, which: 'still' | 'full', query: string) => `${ORIGIN}lock/${id}/${which}.bmp?${query}`;
 
+// A large picture comes through memory shared with the page when the request asks for it (host.cpp ShareBody):
+// passed on as a response's body, it held the program's window for as long as that took. The response names
+// the memory's token and the body's size and type (X-Shared-Body, X-Shared-Type); the memory is handed over
+// with the token, before or after the response comes. Memory nobody takes is let go of after a while.
+const bodies = new Map<number, { buffer: ArrayBuffer; timer: ReturnType<typeof setTimeout> }>();
+const bodiesAwaited = new Map<number, (buffer: ArrayBuffer) => void>();
+webview?.addEventListener('sharedbufferreceived', e => {
+  const token = Number(e.additionalData?.body);
+  if (!token) return;
+  const buffer = e.getBuffer();
+  const ok = bodiesAwaited.get(token);
+  if (ok) {
+    bodiesAwaited.delete(token);
+    return ok(buffer);
+  }
+  const timer = setTimeout(() => {
+    bodies.delete(token);
+    webview?.releaseBuffer(buffer);
+  }, 10000);
+  bodies.set(token, { buffer, timer });
+});
+// The memory of `token`, once it has come; null if it does not come.
+function sharedBody(token: number): Promise<ArrayBuffer | null> {
+  const known = bodies.get(token);
+  if (known) {
+    bodies.delete(token);
+    clearTimeout(known.timer);
+    return Promise.resolve(known.buffer);
+  }
+  return new Promise(ok => {
+    const timer = setTimeout(() => {
+      bodiesAwaited.delete(token);
+      ok(null);
+    }, 3000);
+    bodiesAwaited.set(token, buffer => {
+      clearTimeout(timer);
+      ok(buffer);
+    });
+  });
+}
+
+// The body of a picture, by whichever way it comes; null if it is not there.
+export async function fetchBody(url: string): Promise<Blob | null> {
+  try {
+    const response = await fetch(url, { cache: 'no-store', headers: webview ? { 'X-Share-Body': '1' } : undefined });
+    if (!response.ok) return null;
+    const said = response.headers.get('X-Shared-Body')?.split(' ').map(Number);
+    if (!said) return await response.blob();
+    const buffer = await sharedBody(said[0]);
+    if (!buffer) return null;
+    // A copy of its own, so that the memory goes at once.
+    const blob = new Blob([new Uint8Array(buffer, 0, Math.min(said[1], buffer.byteLength))], { type: response.headers.get('X-Shared-Type') ?? '' });
+    webview?.releaseBuffer(buffer);
+    return blob;
+  } catch {
+    return null;
+  }
+}
+
 // Every response says no-store, so a picture shown twice would be drawn twice. Pictures that are
 // swapped in only once decoded are fetched once and kept as object URLs.
 export async function fetchPicture(url: string): Promise<string | null> {
   try {
-    const response = await fetch(url, { cache: 'no-store' });
-    if (!response.ok) return null;
-    const objectUrl = URL.createObjectURL(await response.blob());
+    const blob = await fetchBody(url);
+    if (!blob) return null;
+    const objectUrl = URL.createObjectURL(blob);
     const image = new Image();
     image.src = objectUrl;
     try {

@@ -17,7 +17,7 @@ import { t as tr } from '../i18n';
 import { blendOf, type Blend } from '../blend';
 import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
-import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
@@ -70,7 +70,7 @@ export function SignIn({ still, slice }: { still: string; slice?: Slice }) {
   const { env } = useStore();
   return (
     <div className="lock-signin" aria-hidden="true">
-      <img className="lock-blur" src={still} alt="" style={slice && { ...within(slice), transformOrigin: `${((slice.x + slice.w / 2) * 100).toFixed(2)}% ${((slice.y + slice.h / 2) * 100).toFixed(2)}%` }} />
+      <img className="lock-blur" src={still || undefined} alt="" style={slice && { ...within(slice), transformOrigin: `${((slice.x + slice.w / 2) * 100).toFixed(2)}% ${((slice.y + slice.h / 2) * 100).toFixed(2)}%` }} />
       <div className="lock-box">
         {env.accountPicture ? (
           <img className="lock-avatar" src={ORIGIN + 'account'} alt="" />
@@ -116,7 +116,7 @@ function AfterWake({ still, slices, others }: { still: string; slices: Slice[]; 
       {slices.map(s => (
         <div key={s.key} className="lock-screen" style={box(s)}>
           {s.primary ? <SignIn still={still} slice={s} />
-            : others !== 'black' && <img className={cx('lock-still', others === 'blur' && 'blurred')} src={still} alt=""
+            : others !== 'black' && <img className={cx('lock-still', others === 'blur' && 'blurred')} src={still || undefined} alt=""
               style={{ ...within(s), transformOrigin: `${((s.x + s.w / 2) * 100).toFixed(2)}% ${((s.y + s.h / 2) * 100).toFixed(2)}%` }} />}
         </div>
       ))}
@@ -424,6 +424,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   // Spanning, the preview is the whole wall (unless shown as one display of another shape).
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
+  const still = useFetched(lockUrl(id, 'still', query));
   const video = !!t && t.wallpaperKind === 'video' && motion();
   const web = !!t && t.wallpaperKind === 'web';
   // The open project's picture, once it is animated, is drawn as it is now; the stage's frames wait meanwhile.
@@ -689,8 +690,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       }}
       onDragStart={e => e.preventDefault()}>
       <div ref={frame} className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
-        {slices.length > 1 ? <AfterWake still={lockUrl(id, 'still', query)} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
-          : <SignIn still={lockUrl(id, 'still', query)} />}
+        {slices.length > 1 ? <AfterWake still={still} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
+          : <SignIn still={still} />}
         {/* A plugin's program, woken: its sign-in screen over the sketch, as it draws over Windows'
             own once it takes the screen over, under what the lock screen leaves behind. The same
             program as the lock screen's frames, which stop where they were. */}
@@ -700,14 +701,15 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         )}
 
         <div className="lock-fill" style={leaving}>
-          <img className="lock-fill" src={lockUrl(id, 'still', query)} alt="" />
+          <img className="lock-fill" src={still || undefined} alt="" />
           {video && (
             <WallpaperVideo wallpaper={t.wallpaperRef} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} fade={false} onPlaying={() => setStarted(true)}
               style={fade(started, 0)} slices={slices} />
           )}
           {(scene || pieces > 0) && (
             // Its frame and the pieces over it are shown in the same moment, which a style put on only once it has come would miss.
-            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }}
+            // Under them meanwhile, the still this preview has fetched already.
+            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }} still={still}
               style={plugin || web ? fade(started, 0) : undefined} slots={slots} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
