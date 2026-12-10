@@ -96,12 +96,13 @@ struct Try {
     }
 };
 
-// How much of the place in the picture a chain has, at the vertex nearest to it.
-double Share(const rig::Rig &r, const std::wstring &chain, double x, double y) {
+// How much of the place in the picture a chain has, at the vertex nearest to it; in a picture of the figure's size unless
+// another is said.
+double Share(const rig::Rig &r, const std::wstring &chain, double x, double y, double width = kWidth, double height = kHeight) {
     size_t best = 0;
     double least = 1e300;
     for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
-        const double off = std::hypot(r.mesh.vertices[v].x - x / kWidth * r.mesh.width, r.mesh.vertices[v].y - y / kHeight * r.mesh.height);
+        const double off = std::hypot(r.mesh.vertices[v].x - x / width * r.mesh.width, r.mesh.vertices[v].y - y / height * r.mesh.height);
         if (off < least) least = off, best = v;
     }
     double sum = 0;
@@ -171,7 +172,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     Try t;
     t.from.picture = dressed(210);
     const auto painted = [&] { return !edit::PaintedOf(*t.from.rig, t.from.picture.get(), nullptr).more.empty(); };
-    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 1 && WholeWeights(*t.from.rig));
+    CHECK(t(LR"({"do":"draw","points":)" + Line(145, 60, 145, 290) + L"}") && t.from.rig->how == 2 && WholeWeights(*t.from.rig));
     CHECK(Share(*t.from.rig, L"bone-1", 145, 280) > 0.95 && Share(*t.from.rig, L"bone-1", 145, 200) > 0.9);
     for (const double y : {60., 100., 150.})
         for (const double x : {65., 70., 220., 235.}) CHECK(Share(*t.from.rig, edit::kRest, x, y) > 0.999);
@@ -229,7 +230,7 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.48,0.45]})") && std::abs(Share(*t.from.rig, L"bone-1", 225, 204) - there) < 0.1);
     CHECK(Share(*t.from.rig, edit::kRest, 70, 204) > 0.999);
     t.from.rigPicture = nullptr;
-    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 1);
+    CHECK(t(LR"({"do":"unpaint"})") && !painted() && t.from.rig->how == 2);
 
     // A bone of their own that only bends at its joints, or the rest changed by hand: the bones alone.
     const auto alone = [&] {
@@ -243,6 +244,59 @@ TEST(RigEditHoldsWhatIsNotTheStrand) {
     CHECK(t(LR"({"do":"draw","stiff":true,"points":)" + Line(200, 350, 200, 200) + L"}") && alone());
     t = other;
     CHECK(t(LR"({"do":"joint","chain":"rest","at":0,"to":[0.5,0.9]})") && !t.Chain(edit::kTorso).joints.empty() && alone());
+}
+
+// Hair painted in two large parts of different colours, a lit one above and a shaded one below, as strands that run the
+// same way, and a line drawn through the shaded part only: the lit part goes with it as hair of one colour would, and the
+// body beside it, drawn without strands, rests. A rig whose weights were made the way before (how 1) is made again as it
+// was, so nothing in it counts as painted.
+TEST(RigEditTakesInHairOfAnotherColourItsStrandsRunInto) {
+    constexpr int w = 800, h = 600;
+    const auto picture = [&](bool twoColours) {
+        auto p = std::make_shared<sd::Pixels>();
+        p->format = sd::Format::Color;
+        p->width = w, p->height = h;
+        p->bytes.resize((size_t)w * h * 4);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const bool body = x >= 40 && x < 280 && y >= 40 && y < 580;
+                const bool hair = (x >= 300 && x < 760 && y >= 120 && y < 520) || (x >= 270 && x < 300 && y >= 360 && y < 440);
+                const bool dark = y % 5 < 2, lit = twoColours && y < 300;
+                uint8_t rgb[3]{225, 190, 170};
+                if (hair && lit) rgb[0] = dark ? 235 : 250, rgb[1] = dark ? 175 : 205, rgb[2] = dark ? 195 : 215;
+                else if (hair) rgb[0] = dark ? 60 : 85, rgb[1] = dark ? 60 : 85, rgb[2] = dark ? 120 : 150;
+                uint8_t *to = &p->bytes[((size_t)y * w + x) * 4];
+                to[0] = rgb[2], to[1] = rgb[1], to[2] = rgb[0], to[3] = body || hair ? 255 : 0;
+            }
+        return p;
+    };
+    std::wstring points = L"[";
+    for (int x = 300; x <= 740; x += 20) points += Format(L"%s[%.5f,%.5f]", x > 300 ? L"," : L"", (double)x / w, (395 + (x - 300) * 0.07) / h);
+    const std::wstring line = LR"({"do":"draw","points":)" + points + L"]}";
+    Try two, one;
+    two.from.picture = picture(true);
+    one.from.picture = picture(false);
+    CHECK(two(line) && one(line));
+    if (!two.from.rig || !one.from.rig) return;
+    const rig::Rig &r = *two.from.rig;
+    CHECK(r.how == 2 && WholeWeights(r));
+    const auto share = [&](const rig::Rig &of, const std::wstring &chain, double x, double y) { return Share(of, chain, x, y, w, h); };
+    std::printf("  the lit part goes %.3f, %.3f; were it of one colour %.3f\n", share(r, L"bone-1", 650, 200), share(r, L"bone-1", 500, 160), share(*one.from.rig, L"bone-1", 650, 200));
+    for (const auto &[x, y] : {std::pair{650., 200.}, {500., 160.}, {720., 140.}})
+        CHECK(share(r, L"bone-1", x, y) > 0.9 && std::abs(share(r, L"bone-1", x, y) - share(*one.from.rig, L"bone-1", x, y)) < 0.05);
+    for (const auto &[x, y] : {std::pair{100., 100.}, {160., 300.}, {250., 500.}}) CHECK(share(r, edit::kRest, x, y) > 0.999);
+    // The same bones made the way before: the lit part rests, and nothing counts as painted.
+    std::vector<rig::Bone> bones;
+    for (const rig::BoundBone &b : r.bones)
+        bones.push_back({b.id, b.parent, (double)b.headX / r.mesh.width, (double)b.headY / r.mesh.height, (double)b.tailX / r.mesh.width, (double)b.tailY / r.mesh.height, b.stiff});
+    rig::Rig before;
+    CHECK(edit::Bound(r.mesh, bones, two.from.picture.get(), nullptr, 1, &before, nullptr) && before.how == 1);
+    std::printf("  made the way before, the lit part goes %.3f\n", share(before, L"bone-1", 650, 200));
+    CHECK(share(before, L"bone-1", 650, 200) < 0.5);
+    const std::vector<uint8_t> bytes = rig::Write(before);
+    rig::Rig read;
+    CHECK(rig::Read(bytes.data(), bytes.size(), &read, nullptr) && read.how == 1 && edit::PaintedOf(read, two.from.picture.get(), nullptr).more.empty());
+    CHECK(edit::PaintedOf(r, two.from.picture.get(), nullptr).more.empty());
 }
 
 TEST(RigEditChangesOfAChain) {
