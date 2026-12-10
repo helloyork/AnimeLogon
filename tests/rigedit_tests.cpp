@@ -10,10 +10,12 @@
 #include <random>
 #include <set>
 #include "animelogon/rig.h"
+#include "animelogon/secure.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/scenehost.h"
 #include "animelogon/text.h"
 #include "project_box.h"
+#include "projectfolder.h"
 #include "rigedit.h"
 #include "rigpaint.h"
 using namespace animelogon;
@@ -349,6 +351,75 @@ TEST(RigPaintOfHalfStrengthStaysHalf) {
     for (int i = 0; i < 12; ++i) CHECK(t(Format(LR"({"do":"joint","chain":"bone-2","at":3,"to":[0.8,%.3f]})", i % 2 ? 0.66 : 0.68)) && WholeWeights(*t.from.rig));
     printf("  shown and made at most %.4f apart; %.3f painted, %.3f after twelve edits\n", most, first, there());
     CHECK(std::abs(there() - first) < 0.03);
+}
+
+// What the page is told of a chain's weights while it paints them (WriteWeights): the totals the rig has, or would have
+// after the stroke being drawn; and the mesh's places as whole units, which come to the same fractions of the box the
+// page was given before, to the last bit. On the rigs of real projects too, where ANIMELOGON_RIGS names their files
+// (a project's pixels\<name>), with ';' between.
+TEST(RigWeightsToldToThePageAreTheRigs) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")) && t(Lock(true, LR"(,"parts":4)")));
+    std::vector<std::pair<std::wstring, std::shared_ptr<const rig::Rig>>> rigs{{L"drawn here", t.from.rig}};
+    std::vector<wchar_t> list(32767);
+    for (std::wstring rest = GetEnvironmentVariableW(L"ANIMELOGON_RIGS", list.data(), (DWORD)list.size()) ? list.data() : L""; !rest.empty();) {
+        const std::wstring file = rest.substr(0, std::min(rest.find(L';'), rest.size()));
+        rest.erase(0, std::min(rest.size(), file.size() + 1));
+        std::vector<uint8_t> bytes;
+        sd::Pixels pixels;
+        auto r = std::make_shared<rig::Rig>();
+        const bool read = secure::ReadFileBytes(file, &bytes, 64 << 20) && app::project::Unpack(bytes, file.substr(file.find_last_of(L'\\') + 1), &pixels) &&
+                          pixels.format == sd::Format::Rig && rig::Read(pixels.bytes.data(), pixels.bytes.size(), r.get(), nullptr);
+        CHECK(read);
+        if (read) rigs.emplace_back(file, std::move(r));
+    }
+    const auto tell = [](const rig::Rig &r, const std::wstring &asked, json::Value *out) {
+        json::Value a;
+        CHECK(json::Parse(asked, &a));
+        json::Writer w;
+        w.BeginObject();
+        edit::WriteWeights(w, r, a);
+        w.EndObject();
+        return json::Parse(w.text(), out);
+    };
+    const auto digits = [](const std::vector<double> &totals) {
+        std::wstring out;
+        for (const double v : totals) out += Format(L"%02x", std::clamp((int)std::lround(v * 255), 0, 255));
+        return out;
+    };
+    for (const auto &[name, r] : rigs) {
+        std::set<std::wstring> chains;
+        for (const rig::BoundBone &b : r->bones) chains.insert(b.id.substr(0, b.id.rfind(L'-')));
+        json::Value told;
+        CHECK(tell(*r, L"{\"chain\":\"" + *chains.begin() + L"\",\"mesh\":true}", &told));
+        const json::Value &mesh = told[L"mesh"];
+        const double width = mesh[L"width"].Num(), height = mesh[L"height"].Num();
+        CHECK(width == r->mesh.width && height == r->mesh.height && mesh[L"points"].size() == r->mesh.vertices.size() * 2 &&
+              mesh[L"triangles"].size() == r->mesh.triangles.size());
+        // As the page reads them, and as it read the fractions it was given before.
+        size_t unlike = 0;
+        for (size_t v = 0; v < r->mesh.vertices.size() && v * 2 + 1 < mesh[L"points"].size(); ++v) {
+            json::Writer before;
+            before.BeginArray().Number((double)r->mesh.vertices[v].x / r->mesh.width).Number((double)r->mesh.vertices[v].y / r->mesh.height).EndArray();
+            json::Value was;
+            CHECK(json::Parse(before.text(), &was));
+            unlike += mesh[L"points"][v * 2].Num() / width != was[(size_t)0].Num() || mesh[L"points"][v * 2 + 1].Num() / height != was[(size_t)1].Num();
+        }
+        for (size_t i = 0; i < r->mesh.triangles.size() && i < mesh[L"triangles"].size(); ++i) unlike += mesh[L"triangles"][i].Num() != r->mesh.triangles[i];
+        CHECK(unlike == 0);
+        // Each chain's weights, without the mesh unless it is asked for.
+        for (const std::wstring &c : chains)
+            CHECK(tell(*r, L"{\"chain\":\"" + c + L"\"}", &told) && told[L"mesh"].IsNull() && told[L"weights"].Str() == digits(edit::TotalsOf(*r, c)));
+        // While a stroke is drawn: what it would come to, which is not what is there.
+        const std::wstring chain = *chains.begin(),
+                           stroke = LR"({"do":"weigh","kind":"raise","chain":")" + chain + LR"(","points":[[0.45,0.3],[0.5,0.4],[0.55,0.5],[0.5,0.6]],"radius":0.15,"strength":0.5})";
+        json::Value said;
+        CHECK(json::Parse(stroke, &said));
+        const edit::Stroke drawn = edit::StrokeOf(said);
+        const std::wstring after = digits(edit::TotalsOf(*r, chain, &drawn));
+        CHECK(tell(*r, L"{\"chain\":\"" + chain + L"\",\"stroke\":" + stroke + L"}", &told) && told[L"weights"].Str() == after && after != digits(edit::TotalsOf(*r, chain)));
+        std::printf("  %ls: %zu vertices, %zu chains\n", name.c_str(), r->mesh.vertices.size(), chains.size());
+    }
 }
 
 // Bones drawn, changed, painted, moved and removed in any order in a project: after each, the document, the rig and

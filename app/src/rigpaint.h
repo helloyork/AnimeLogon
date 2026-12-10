@@ -33,6 +33,12 @@ void ForgetBound();
 // How much of each vertex a chain has, 0 to 1, or would have after `stroke`, which is told sooner than it is
 // painted; nothing for a chain there is not.
 std::vector<double> TotalsOf(const animelogon::rig::Rig &rig, const std::wstring &chain, const Stroke *stroke = nullptr);
+// The members of the answer to the page's projectWeights {chain, stroke, mesh} (host_rig.cpp): "weights", TotalsOf
+// the chain, after the stroke where there is one, as two hexadecimal digits a vertex; and with `mesh`, "mesh":
+// {width, height, points, triangles}, the box and the places of the vertices in units, x and y one after the other,
+// and three vertices a triangle. Places go as whole numbers: the shortest decimals for the fractions of the box they
+// are would take a tenth of a second to write.
+void WriteWeights(json::Writer &w, const animelogon::rig::Rig &rig, const json::Value &asked);
 
 // How much more of each vertex each chain has than by itself, less where others took it.
 struct Painted {

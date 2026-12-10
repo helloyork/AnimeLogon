@@ -389,6 +389,27 @@ std::vector<double> TotalsOf(const rig::Rig &r, const std::wstring &chain, const
     return out;
 }
 
+void WriteWeights(json::Writer &w, const rig::Rig &r, const json::Value &asked) {
+    if (asked[L"mesh"].Bool()) {
+        w.Key(L"mesh").BeginObject().Member(L"width", r.mesh.width).Member(L"height", r.mesh.height).Key(L"points").BeginArray();
+        for (const rig::Vertex &v : r.mesh.vertices) w.Int(v.x).Int(v.y);
+        w.EndArray().Key(L"triangles").BeginArray();
+        for (const uint16_t t : r.mesh.triangles) w.Int(t);
+        w.EndArray().EndObject();
+    }
+    std::wstring weights;
+    weights.reserve(r.bindings.size() * 2);
+    // A stroke is an object, as in the edits (rigedit.h Make, weigh).
+    const bool drawn = asked[L"stroke"].IsObject();
+    const Stroke stroke = drawn ? StrokeOf(asked[L"stroke"]) : Stroke{};
+    for (const double v : TotalsOf(r, asked[L"chain"].Str(), drawn ? &stroke : nullptr)) {
+        const int byte = std::clamp((int)std::lround(v * 255), 0, 255);
+        weights += L"0123456789abcdef"[byte >> 4];
+        weights += L"0123456789abcdef"[byte & 15];
+    }
+    w.Member(L"weights", weights);
+}
+
 Painted PaintedOf(const rig::Rig &r, const scenedraft::Pixels *picture, const scenedraft::Pixels *mask) {
     Painted out;
     std::vector<rig::Bone> bones;

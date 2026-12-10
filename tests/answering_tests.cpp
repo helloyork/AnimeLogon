@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <new>
+#include <string>
 #include <vector>
 
 #include "answering.h"
@@ -51,5 +53,35 @@ TEST(AnswersAreMadeAsideInTheOrderAsked) {
     }
     CHECK(threads.size() == 3);
     for (const DWORD t : threads) CHECK(t != here && t == threads.front());
+    DestroyWindow(window);
+}
+
+// Messages to the page are made the same way, as text: those that could not be made come with nothing, in their place.
+TEST(MessagesAreMadeAsideInTheOrderAsked) {
+    const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    CHECK(window != nullptr);
+    if (!window) return;
+    std::vector<std::pair<uint64_t, app::Messaging::Body>> made;
+    {
+        app::Messaging messaging(window, kMade);
+        for (uint64_t id = 1; id <= 4; ++id)
+            CHECK(messaging.Run(id, [id]() -> std::wstring {
+                if (id == 3) throw std::bad_alloc();
+                return L"{\"seq\":" + std::to_wstring(id) + L"}";
+            }));
+        const ULONGLONG start = GetTickCount64();
+        while (made.size() < 4 && GetTickCount64() - start < 5000) {
+            MSG m;
+            while (PeekMessageW(&m, window, kMade, kMade, PM_REMOVE))
+                for (auto &one : messaging.Take()) made.push_back(std::move(one));
+            Sleep(5);
+        }
+    }
+    CHECK(made.size() == 4);
+    for (size_t i = 0; i < made.size(); ++i) {
+        CHECK(made[i].first == i + 1);
+        if (i == 2) CHECK(!made[i].second);
+        else CHECK(made[i].second && *made[i].second == L"{\"seq\":" + std::to_wstring(i + 1) + L"}");
+    }
     DestroyWindow(window);
 }

@@ -1,11 +1,12 @@
 // The weights of the chain that is selected, and the brush that changes them. The native side has them and does the
 // painting (app/src/rigpaint.h); while a stroke is drawn it is asked what would come of it so far, one question
 // at a time, and let go the stroke becomes a step. The marks are drawn from here (BoneWeights.tsx).
+import type { SceneLayer } from '../types';
 import { inBox } from './bonepointer';
 import { boneTool, setBoneTool, type Brush } from './bonetool';
 import { endAt, endedAt, followPen, penRadius, pressSize, sized } from './brush';
 import { bend } from './rig';
-import { askWeights, type Edit } from './scene';
+import { askWeights, scene, sceneLayer, type Edit } from './scene';
 import { boxOf, tell, type Size } from './scenepointer';
 import { pointAt, type Point } from './scenesnap';
 
@@ -16,6 +17,8 @@ let shown: Weights | null = null;
 export const weights = () => shown;
 
 const bytes = (hex: string) => Uint8Array.from({ length: hex.length / 2 }, (_, i) => parseInt(hex.substr(i * 2, 2), 16));
+// The file a layer's rig is in, which is another after every edit of its bones; empty for none.
+export const rigFileOf = (layer: SceneLayer | undefined) => (layer && scene()?.assets.find(a => a.id === layer.attributes.rig)?.pixels) ?? '';
 
 // `rig` names the file the weights are in: another one is read again, with its mesh.
 let wanted = '';
@@ -27,7 +30,9 @@ export async function showWeights(layer: string, chain: string, rig: string) {
   }
   const a = await askWeights(layer, chain, true);
   if (wanted !== key || !a.mesh) return;
-  shown = { layer, chain, rig, mesh: a.mesh, values: bytes(a.weights) };
+  // Places come in units of the box, and are drawn as parts of it.
+  const { width, height, points, triangles } = a.mesh;
+  shown = { layer, chain, rig, mesh: { points: points.map((v, i) => v / (i % 2 ? height : width)), triangles }, values: bytes(a.weights) };
   tell();
 }
 
@@ -64,8 +69,9 @@ async function put(s: Stroke) {
   s.sent = true;
   const was = shown?.rig, a = await bend(s.layer, [weigh(s)]);
   if (stroke === s) stroke = null;
-  // Made, the project names another file and its weights are read; refused, or without a change, they are as before.
-  if (shown && shown.rig === was && (!a.ok || shown.chain === s.chain)) void showWeights(shown.layer, shown.chain, shown.rig);
+  // Made, the project names another file, whose weights the marks ask for (BoneWeights.tsx); refused, or without a
+  // change, the file is the same and they are asked for again here.
+  if (shown && shown.rig === was && rigFileOf(sceneLayer(s.layer)) === was && (!a.ok || shown.chain === s.chain)) void showWeights(shown.layer, shown.chain, shown.rig);
 }
 // One dab by the keyboard, or a press that goes nowhere.
 export function dab(layer: string, chain: string, p: Point, size: Size, other: boolean) {

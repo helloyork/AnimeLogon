@@ -437,6 +437,7 @@ void Host::ProjectDone() {
 void Host::StopProject() {
     StopArea();
     FinishRig();
+    weighedRig_ = nullptr;
     StopStage();
     // Closed while a file was brought into a new project, which is none yet.
     project::Folder::Discard(std::move(newProject_));

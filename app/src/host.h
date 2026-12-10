@@ -569,6 +569,11 @@ private:
     void CheckRigs();
     // The scene for the stage: the project's, its bones held still while the page says so.
     animelogon::scenedraft::StateRef StageScene();
+    // Sends the weights worked out since (kWeighed).
+    void Weighed();
+    static constexpr UINT kWeighed = WM_APP + 42;
+    std::unique_ptr<Messaging> weighing_;          // once weights are asked for
+    animelogon::scenedraft::PixelsRef weighedRig_;  // the rig they were last asked of, kept while the tool is in use
     std::shared_ptr<RigJob> rigJob_;
     WPARAM rigNumber_ = 0;  // its number, which kRigDone says
     struct RigFor {

@@ -7,7 +7,8 @@
 
 namespace app {
 
-Answering::Answering(HWND window, UINT message) : window_(window), message_(message) {
+template <class T>
+Aside<T>::Aside(HWND window, UINT message) : window_(window), message_(message) {
     try {
         thread_ = std::thread([this] { Loop(); });
     } catch (const std::system_error &) {
@@ -15,7 +16,8 @@ Answering::Answering(HWND window, UINT message) : window_(window), message_(mess
     }
 }
 
-Answering::~Answering() {
+template <class T>
+Aside<T>::~Aside() {
     {
         std::lock_guard<std::mutex> hold(m_);
         stop_ = true;
@@ -25,11 +27,12 @@ Answering::~Answering() {
     if (thread_.joinable()) thread_.join();
 }
 
-bool Answering::Run(uint64_t id, Make make) {
+template <class T>
+bool Aside<T>::Run(uint64_t id, Make make) {
     if (!thread_.joinable()) {
         Body body;
         try {
-            body = std::make_shared<const std::vector<uint8_t>>(make());
+            body = std::make_shared<const T>(make());
         } catch (const std::exception &) {
         }
         std::lock_guard<std::mutex> hold(m_);
@@ -45,12 +48,14 @@ bool Answering::Run(uint64_t id, Make make) {
     return true;
 }
 
-std::vector<std::pair<uint64_t, Answering::Body>> Answering::Take() {
+template <class T>
+std::vector<std::pair<uint64_t, typename Aside<T>::Body>> Aside<T>::Take() {
     std::lock_guard<std::mutex> hold(m_);
     return std::exchange(made_, {});
 }
 
-void Answering::Loop() {
+template <class T>
+void Aside<T>::Loop() {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     std::unique_lock<std::mutex> hold(m_);
     for (;;) {
@@ -61,7 +66,7 @@ void Answering::Loop() {
         hold.unlock();
         Body body;
         try {
-            body = std::make_shared<const std::vector<uint8_t>>(make());
+            body = std::make_shared<const T>(make());
         } catch (const std::exception &) {
             // Not made, as one that could not be drawn: the request is answered without it.
         }
@@ -74,5 +79,8 @@ void Answering::Loop() {
     hold.unlock();
     if (SUCCEEDED(com)) CoUninitialize();
 }
+
+template class Aside<std::vector<uint8_t>>;
+template class Aside<std::wstring>;
 
 }  // namespace app

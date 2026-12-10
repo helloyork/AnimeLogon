@@ -10,10 +10,10 @@ import { Button, cx, NumberInput, Slider } from '../ui/controls';
 import { setBoneTool, useBoneTool } from './bonetool';
 import { turned } from './brush';
 import { BrushPen } from './BrushPen';
-import { dab, showWeights, WEIGHT_SIZES, weights, type Weights } from './weightbrush';
+import { dab, rigFileOf, showWeights, WEIGHT_SIZES, weights, type Weights } from './weightbrush';
 import { Prop } from './fields';
 import { bend } from './rig';
-import { chainOf, chainsOf, scene } from './scene';
+import { chainOf, chainsOf } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
 import type { Quad } from './scenesnap';
 import { Section, useSections } from './sections';
@@ -77,7 +77,7 @@ function painter(canvas: HTMLCanvasElement) {
 /* --- over the stage --- */
 export function WeightMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   const s = useStore(), tool = useBoneTool(), chain = chainOf(layer, s.sel.part)?.id ?? '';
-  const rig = scene()?.assets.find(a => a.id === layer.attributes.rig)?.pixels ?? '';
+  const rig = rigFileOf(layer);
   const canvas = useRef<HTMLCanvasElement>(null), by = useRef<ReturnType<typeof painter>>(null);
   const scale = Math.min(2, window.devicePixelRatio || 1);
   useEffect(() => { void showWeights(layer.id, chain, rig); }, [layer.id, chain, rig]);

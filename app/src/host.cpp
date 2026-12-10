@@ -874,6 +874,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kAnswered:
         Answered();
         return 0;
+    case kWeighed:
+        Weighed();
+        return 0;
     case kPageMessage:
         if (Hold(msg)) return 0;
         if (!inbox_.empty()) {

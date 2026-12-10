@@ -17,6 +17,7 @@
 //   projectWeights {layer, chain, stroke, mesh}   how much of each vertex the chain has, or would have after a
 //                                        stroke of the weights' brush (a `weigh`), for the tint while it is
 //                                        drawn. Answered by projectWeights, with `mesh` with the mesh too
+//                                        (rigedit::WriteWeights), made on a thread of its own
 #include "host.h"
 
 #include <algorithm>
@@ -183,35 +184,43 @@ void Host::CheckRigs() {
 }
 
 void Host::ProjectWeights(const json::Value &m, int seq) {
-    rig::Rig r;
+    // Only the rig file the layer names now is found here: what a file of that name holds never changes. Reading it,
+    // following the stroke over the whole mesh and writing the answer are done on a thread of its own, one question
+    // after another, so that answers come in the order asked.
+    scenedraft::PixelsRef file;
     if (projects_.open() && projects_.now().animation) {
         const scenedraft::State &scene = projects_.now().animation->scene;
         sg::Document d;
         Needs needs;
         const sg::Node *layer = sg::Parse(scene.document, sg::Mode::Package, &d, nullptr) ? Find(d.nodes, m[L"layer"].Str()) : nullptr;
-        const scenedraft::PixelsRef file = layer && NeedsOf(d, *layer, scene.pixels, &needs) && !needs.rig.empty() ? projects_.folder()->Get(needs.rig) : nullptr;
+        if (layer && NeedsOf(d, *layer, scene.pixels, &needs) && !needs.rig.empty()) file = projects_.folder()->Get(needs.rig);
+    }
+    // While a stroke is drawn each question is of the same rig, which is read once: the folder gives the one kept.
+    weighedRig_ = file;
+    if (!weighing_) weighing_ = std::make_unique<Messaging>(hwnd_, kWeighed);
+    weighing_->Run((uint32_t)seq, [file, m, seq] {
+        rig::Rig r;
         if (!file || !rig::Read(file->bytes.data(), file->bytes.size(), &r, nullptr)) r = {};
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"projectWeights").Member(L"seq", seq);
+        rigedit::WriteWeights(w, r, m);
+        w.EndObject();
+        return std::wstring(w.text());
+    });
+}
+
+void Host::Weighed() {
+    if (!weighing_) return;
+    for (const auto &[id, text] : weighing_->Take()) {
+        if (text && view_) {
+            view_->PostWebMessageAsJson(text->c_str());
+            continue;
+        }
+        // Not worked out: answered as for a layer without bones, so that the page is not left waiting.
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"projectWeights").Member(L"seq", (int)(uint32_t)id).Member(L"weights", L"").EndObject();
+        Send(w);
     }
-    json::Writer w;
-    w.BeginObject().Member(L"type", L"projectWeights").Member(L"seq", seq);
-    if (m[L"mesh"].Bool()) {
-        w.Key(L"mesh").BeginObject().Key(L"points").BeginArray();
-        for (const rig::Vertex &v : r.mesh.vertices) w.Number((double)v.x / r.mesh.width).Number((double)v.y / r.mesh.height);
-        w.EndArray().Key(L"triangles").BeginArray();
-        for (const uint16_t t : r.mesh.triangles) w.Int(t);
-        w.EndArray().EndObject();
-    }
-    const bool drawn = m[L"stroke"].size() > 0;
-    const rigedit::Stroke stroke = drawn ? rigedit::StrokeOf(m[L"stroke"]) : rigedit::Stroke{};
-    // Two digits a vertex.
-    std::wstring weights;
-    for (const double v : rigedit::TotalsOf(r, m[L"chain"].Str(), drawn ? &stroke : nullptr)) {
-        const int byte = std::clamp((int)std::lround(v * 255), 0, 255);
-        weights += L"0123456789abcdef"[byte >> 4];
-        weights += L"0123456789abcdef"[byte & 15];
-    }
-    w.Member(L"weights", weights).EndObject();
-    Send(w);
 }
 
 void Host::ProjectBones(const json::Value &m) {
@@ -225,7 +234,7 @@ void Host::ProjectBones(const json::Value &m) {
         heldOf_ = layer;
     }
     rest_ = m[L"rest"].Bool() && !layer.empty();
-    if (layer.empty()) rigPictures_ = {};
+    if (layer.empty()) rigPictures_ = {}, weighedRig_ = nullptr;
     if (!other || layer.empty() || rigJob_ || !projects_.open() || !projects_.now().animation) return;
     sg::Document d;
     const scenedraft::State &scene = projects_.now().animation->scene;

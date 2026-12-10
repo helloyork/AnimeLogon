@@ -720,8 +720,9 @@ export type FromNative =
   // in fractions of it, the topmost first.
   | { type: 'projectHit'; seq: number; x: number; y: number; layers: string[] }
   // Answers projectWeights: how much of each vertex of a layer's mesh a chain of its bones has, two hexadecimal digits
-  // each, and when it was asked for the mesh: x and y of the vertices in the layer's box, and three a triangle.
-  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { points: number[]; triangles: number[] } }
+  // each, and when it was asked for the mesh: the layer's box, x and y of the vertices in it in the same units, and
+  // three vertices a triangle.
+  | { type: 'projectWeights'; seq: number; weights: string; mesh?: { width: number; height: number; points: number[]; triangles: number[] } }
   // The area of the project's picture that is worked on (app/src/host_area.cpp) is another within `part`: left, top,
   // right and bottom in its pixels, whose bytes are at area.bin. There is none without a width.
   | { type: 'projectArea'; on: string; chosen: boolean; width: number; height: number; part: [number, number, number, number]; empty: boolean }
