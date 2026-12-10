@@ -4,8 +4,12 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <new>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -83,5 +87,69 @@ TEST(MessagesAreMadeAsideInTheOrderAsked) {
         if (i == 2) CHECK(!made[i].second);
         else CHECK(made[i].second && *made[i].second == L"{\"seq\":" + std::to_wstring(i + 1) + L"}");
     }
+    DestroyWindow(window);
+}
+
+// On several threads, with keys: a newer job of a key not begun yet is made in the older one's place and answers both,
+// and a job never begins while another of its key is being made.
+TEST(AnswersOfTheSameKeyAreMadeOnceAndOneAtATime) {
+    const HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    CHECK(window != nullptr);
+    if (!window) return;
+    const HANDLE gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::atomic<int> replacedMade{0};
+    std::atomic<bool> firstDone{false}, sameKeyOverlapped{false};
+    std::mutex m;
+    std::set<DWORD> threads;
+    std::map<uint64_t, std::vector<uint8_t>> made;
+    {
+        app::Answering answering(window, kMade, 2);
+        const auto note = [&] {
+            std::lock_guard<std::mutex> hold(m);
+            threads.insert(GetCurrentThreadId());
+        };
+        // Both threads held, on two keys.
+        CHECK(answering.Run(1, [&] {
+            note();
+            WaitForSingleObject(gate, 5000);
+            Sleep(30);
+            firstDone = true;
+            return std::vector<uint8_t>{1};
+        }, L"x"));
+        CHECK(answering.Run(2, [&] {
+            note();
+            WaitForSingleObject(gate, 5000);
+            return std::vector<uint8_t>{2};
+        }, L"y"));
+        Sleep(100);
+        // Queued: the first of "z" is taken over by the second; the second of "x" waits for the first.
+        CHECK(answering.Run(3, [&] {
+            ++replacedMade;
+            return std::vector<uint8_t>{3};
+        }, L"z"));
+        CHECK(answering.Run(4, [&] {
+            note();
+            return std::vector<uint8_t>{4};
+        }, L"z"));
+        CHECK(answering.Run(5, [&] {
+            note();
+            if (!firstDone) sameKeyOverlapped = true;
+            return std::vector<uint8_t>{5};
+        }, L"x"));
+        SetEvent(gate);
+        const ULONGLONG start = GetTickCount64();
+        while (made.size() < 5 && GetTickCount64() - start < 5000) {
+            MSG msg;
+            while (PeekMessageW(&msg, window, kMade, kMade, PM_REMOVE))
+                for (auto &[id, body] : answering.Take()) made[id] = body ? *body : std::vector<uint8_t>();
+            Sleep(5);
+        }
+    }
+    CHECK(made.size() == 5);
+    CHECK(made[1] == std::vector<uint8_t>{1} && made[2] == std::vector<uint8_t>{2} && made[5] == std::vector<uint8_t>{5});
+    CHECK(made[3] == std::vector<uint8_t>{4} && made[4] == std::vector<uint8_t>{4});
+    CHECK(replacedMade == 0 && !sameKeyOverlapped);
+    CHECK(threads.size() == 2 && !threads.count(GetCurrentThreadId()));
+    CloseHandle(gate);
     DestroyWindow(window);
 }

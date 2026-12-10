@@ -7,6 +7,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
@@ -382,42 +383,81 @@ public:
         cv_.notify_all();
     }
 
-    // The still of `s`: read already, being read (waited for), or read here now.
-    Picture Take(const StillSource &s) {
+    // The still of `s`: read already, being read (waited for), or read here now. What is read stays, shared with the
+    // caller, for Peek, until other stills are queued.
+    Held Take(const StillSource &s) {
+        unsigned generation = 0;
         {
             std::unique_lock<std::mutex> l(m_);
             for (;;) {
                 const auto read = read_.find(s.id);
-                if (read != read_.end()) {
-                    Picture p = std::move(read->second);
-                    read_.erase(read);
-                    return p;
-                }
+                if (read != read_.end()) return read->second;
                 if (!reading_.count(s.id)) break;
                 cv_.wait(l);
             }
             queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Job &j) { return !j.keep && j.source.id == s.id; }),
                          queue_.end());
+            // Peek, on another thread, waits for it meanwhile.
+            reading_.insert(s.id);
+            generation = generation_;
         }
         const std::wstring kept = KeptPath(cache_, s);
-        Picture p;
-        if (ReadKept(kept, &p)) return p;
-        p = ReadStill(s);
-        // Written by a reader, rather than keep the window waiting while it is.
-        if (!kept.empty() && p.width) {
-            {
-                std::lock_guard<std::mutex> l(m_);
-                queue_.push_back({s, std::make_shared<const Picture>(p)});
-            }
-            cv_.notify_one();
+        Picture read;
+        const bool wasKept = ReadKept(kept, &read);
+        if (!wasKept) read = ReadStill(s);
+        const Held p = std::make_shared<const Picture>(std::move(read));
+        {
+            std::lock_guard<std::mutex> l(m_);
+            reading_.erase(s.id);
+            if (generation == generation_) read_[s.id] = p;
+            // Written by a reader, rather than keep the window waiting while it is.
+            if (!wasKept && !kept.empty() && p->width) queue_.push_back({s, p});
         }
+        cv_.notify_all();
+        return p;
+    }
+    // Whether Take would give the still of `id` at once, without reading it or waiting for it.
+    bool Ready(const std::wstring &id) {
+        std::lock_guard<std::mutex> l(m_);
+        return read_.count(id) > 0;
+    }
+    // The still of `s` for another thread than the one that takes it: as Take gives it, waiting while it is read, or
+    // read on the calling thread when no reader has begun it; but left for Take to take.
+    Held Peek(const StillSource &s) {
+        unsigned generation = 0;
+        {
+            std::unique_lock<std::mutex> l(m_);
+            for (;;) {
+                const auto read = read_.find(s.id);
+                if (read != read_.end()) return read->second;
+                if (!reading_.count(s.id)) break;
+                cv_.wait(l);
+            }
+            queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Job &j) { return !j.keep && j.source.id == s.id; }),
+                         queue_.end());
+            reading_.insert(s.id);
+            generation = generation_;
+        }
+        const std::wstring kept = KeptPath(cache_, s);
+        Picture read;
+        if (!ReadKept(kept, &read)) {
+            read = ReadStill(s);
+            Keep(cache_, kept, read);
+        }
+        const Held p = std::make_shared<const Picture>(std::move(read));
+        {
+            std::lock_guard<std::mutex> l(m_);
+            reading_.erase(s.id);
+            if (generation == generation_) read_[s.id] = p;
+        }
+        cv_.notify_all();
         return p;
     }
 
 private:
     struct Job {
         StillSource source;
-        std::shared_ptr<const Picture> keep;  // a still read on the window's thread, only to be kept
+        Held keep;  // a still read on the window's thread, only to be kept
     };
 
     void Run() {
@@ -452,9 +492,10 @@ private:
                 p = ReadStill(job.source);
                 Keep(cache_, kept, p);
             }
+            Held read = std::make_shared<const Picture>(std::move(p));
             l.lock();
             reading_.erase(job.source.id);
-            if (generation == generation_) read_[job.source.id] = std::move(p);
+            if (generation == generation_) read_[job.source.id] = std::move(read);
             cv_.notify_all();
         }
         l.unlock();
@@ -466,7 +507,7 @@ private:
     std::condition_variable cv_;
     std::deque<Job> queue_;
     std::set<std::wstring> reading_;           // wallpapers a reader is reading now
-    std::map<std::wstring, Picture> read_;     // read, not yet taken: an empty picture when unreadable
+    std::map<std::wstring, Held> read_;        // read since queued: an empty picture when unreadable
     std::set<std::wstring> videos_;            // the video wallpapers installed, whose kept files stay
     unsigned generation_ = 0;                  // what was read for an earlier Queue is not taken
     bool drop_ = false, stop_ = false;
@@ -563,7 +604,43 @@ private:
     std::thread thread_;
 };
 
-Pictures::Pictures(const Library &library) : library_(library) {}
+// Each renderer is used by one thread at a time and kept for the next picture, so that its graphics device and what it
+// read are made once. Not one for each thread, kept by the thread: that would go as the thread ends, and letting go
+// of a graphics device there can wait forever for the driver's own threads.
+struct Pictures::Renderers {
+    struct One {
+        SkinPreview preview;
+        unsigned fonts = 0;  // `fonts` as it was when it last looked the library's fonts up
+    };
+    std::mutex m;
+    std::vector<std::unique_ptr<One>> idle;
+    std::atomic<unsigned> fonts{0};  // how often the library's fonts have been looked up again (ForgetFonts)
+
+    std::unique_ptr<One> Take() {
+        std::unique_ptr<One> one;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (!idle.empty()) {
+                one = std::move(idle.back());
+                idle.pop_back();
+            }
+        }
+        if (!one) {
+            one = std::make_unique<One>();
+            one->fonts = fonts.load();
+        } else if (const unsigned now = fonts.load(); now != one->fonts) {
+            one->preview.ForgetFonts();
+            one->fonts = now;
+        }
+        return one;
+    }
+    void Give(std::unique_ptr<One> one) {
+        std::lock_guard<std::mutex> l(m);
+        idle.push_back(std::move(one));
+    }
+};
+
+Pictures::Pictures(const Library &library) : library_(library), renderers_(std::make_shared<Renderers>()) {}
 
 Pictures::~Pictures() = default;
 
@@ -607,16 +684,17 @@ void Pictures::Warm(const theme::Theme &theme) {
     Theme(theme, 320, 180, Draw::ComponentsOnly, &p);
 }
 
-const Picture *Pictures::Still(const std::wstring &id) {
+Pictures::Held Pictures::Still(const std::wstring &id) {
     const auto cached = stills_.find(id);
-    if (cached != stills_.end()) return cached->second.width ? &cached->second : nullptr;
-    Picture &still = stills_[id];
+    if (cached != stills_.end()) return cached->second->width ? cached->second : nullptr;
     StillSource source;
-    if (SourceOf(library_, id, &source)) still = loader_ ? loader_->Take(source) : ReadStill(source);
-    return still.width ? &still : nullptr;
+    Held read;
+    if (SourceOf(library_, id, &source)) read = loader_ ? loader_->Take(source) : std::make_shared<const Picture>(ReadStill(source));
+    const Held &still = stills_[id] = read ? std::move(read) : std::make_shared<const Picture>();
+    return still->width ? still : nullptr;
 }
 
-const Picture *Pictures::OwnStill(const std::wstring &themeId, const std::wstring &ref) {
+Pictures::Held Pictures::OwnStill(const std::wstring &themeId, const std::wstring &ref) {
     const skin::Values &given = library_.settings().OverridesFor(themeId).wallpaperValues;
     if (!IsWallpaperId(ref) || library_.Edited(themeId).wallpaper != ref) return nullptr;
     std::wstring path;
@@ -645,14 +723,14 @@ const Picture *Pictures::OwnStill(const std::wstring &themeId, const std::wstrin
     }
     if (path.empty()) return nullptr;
     const auto cached = stills_.find(path);
-    if (cached != stills_.end()) return &cached->second;
+    if (cached != stills_.end()) return cached->second;
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         awaited_.emplace(path, std::make_pair(themeId, GetTickCount64()));
         return nullptr;
     }
     Picture still;
     if (!LoadPicture(path, kStillWidth, &still) || !still.width) return nullptr;
-    return &(stills_[path] = std::move(still));
+    return stills_[path] = std::make_shared<const Picture>(std::move(still));
 }
 
 std::vector<std::wstring> Pictures::Drawn() {
@@ -685,29 +763,37 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
         return true;
     }
     // The built-in wallpaper, and what the logon screen shows in place of one it cannot read.
-    const Picture *still = WallpaperStill(ref, fit, width, height, themeId, focus, screens);
+    const Held still = WallpaperStill(ref, fit, width, height, themeId, focus, screens);
     if (!still || !Place(*still, fit, focus, width, height, out)) *out = Gradient(width, height);
     return true;
 }
 
-const Picture *Pictures::WallpaperStill(const std::wstring &ref, Scaling fit, UINT width, UINT height, const std::wstring &themeId,
-                                        Focus focus, const std::vector<Screen> &screens) {
+Pictures::Held Pictures::WallpaperStill(const std::wstring &ref, Scaling fit, UINT width, UINT height, const std::wstring &themeId,
+                                        Focus focus, const std::vector<Screen> &screens, Later *later) {
     if (ref == kDefaultWallpaper) return nullptr;
-    const Picture *still = ScreenStill(themeId, ref, fit, focus, width, height, screens);
+    Held still = ScreenStill(themeId, ref, fit, focus, width, height, screens);
     if (!still && !themeId.empty()) still = OwnStill(themeId, ref);
-    if (!still) still = Still(ref);
+    if (!still) still = StillOrLater(ref, later);
     return still;
+}
+
+Pictures::Held Pictures::StillOrLater(const std::wstring &id, Later *later) {
+    StillSource source;
+    if (!later || !loader_ || stills_.count(id) || !SourceOf(library_, id, &source) || loader_->Ready(source.id)) return Still(id);
+    // Pictures drawn aside end before the loader goes (ThemeAside).
+    *later = [loader = loader_.get(), source] {
+        Held still = loader->Peek(source);
+        return still && still->width ? still : nullptr;
+    };
+    return nullptr;
 }
 
 std::function<bool(Picture *)> Pictures::WallpaperAside(const theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
                                                         const std::wstring &themeId) {
     if (!width || !height || given_.second) return nullptr;
     const bool none = theme.wallpaper == kNoWallpaper;
-    // A copy: what is kept here may be read again or dropped meanwhile.
-    std::shared_ptr<const Picture> still;
-    if (!none)
-        if (const Picture *found = WallpaperStill(theme.wallpaper, theme.fit, width, height, themeId, theme.focus, screens))
-            still = std::make_shared<const Picture>(*found);
+    // Shared: what is kept here may be read again or dropped meanwhile, but never changes.
+    const Held still = none ? nullptr : WallpaperStill(theme.wallpaper, theme.fit, width, height, themeId, theme.focus, screens);
     return [none, still, fit = theme.fit, focus = theme.focus, brightness = theme.brightness, blur = theme.blur, screens, width,
             height](Picture *out) {
         if (none) *out = Black(width, height);
@@ -743,7 +829,7 @@ std::shared_ptr<const Parts> Pictures::PartsFor(const theme::Theme &theme, const
             for (const std::wstring &id : c.own) key += L" " + id;
         }
         if (auto parts = kept()) return parts;
-        const Picture *still = Still(theme.wallpaper);
+        const Held still = Still(theme.wallpaper);
         if (!still) return nullptr;
         auto parts = std::make_shared<Parts>();
         parts->back = *still;
@@ -810,7 +896,7 @@ bool Pictures::ByScreen(const std::wstring &ref, const scenegraph::Document &sce
     return byScreen_[ref] = scenegraph::PlacesByScreen(scene);
 }
 
-const Picture *Pictures::ScreenStill(const std::wstring &themeId, const std::wstring &ref, Scaling fit, Focus focus, UINT shownWidth, UINT shownHeight,
+Pictures::Held Pictures::ScreenStill(const std::wstring &themeId, const std::wstring &ref, Scaling fit, Focus focus, UINT shownWidth, UINT shownHeight,
                                      const std::vector<Screen> &screens) {
     if (themeId.empty() || !IsWallpaperId(ref) || !shownWidth || !shownHeight) return nullptr;
     const auto known = byScreen_.find(ref);
@@ -826,7 +912,7 @@ const Picture *Pictures::ScreenStill(const std::wstring &themeId, const std::wst
     const std::vector<scenegraph::Area> wall = WallAreas(screens);
     std::wstring key = Format(L"shown %s %s %ux%u %s %s", themeId.c_str(), ref.c_str(), width, height, ToString(fit), FocusText(focus).c_str()) + WallKey(wall);
     for (const auto &[name, value] : values) key += L"\n" + name + L"=" + value;
-    if (const auto it = stills_.find(key); it != stills_.end()) return &it->second;
+    if (const auto it = stills_.find(key); it != stills_.end()) return it->second;
     if (!drawer_) drawer_ = std::make_unique<Drawer>();
     const size_t slash = w->scenePath.find_last_of(L'\\');
     const std::shared_ptr<const Parts> drawn = drawer_->Take({key, themeId, w->scenePath.substr(0, slash), values, (int)width, (int)height, {}, {fit, focus, wall}});
@@ -838,11 +924,11 @@ const Picture *Pictures::ScreenStill(const std::wstring &themeId, const std::wst
         stills_.erase(screenStills_.front());
         screenStills_.pop_front();
     }
-    return &(stills_[key] = drawn->back);
+    return stills_[key] = std::make_shared<const Picture>(drawn->back);
 }
 
 std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, const std::wstring &themeId, const Division &division, UINT width,
-                                                   UINT height, const std::vector<Screen> &screens) {
+                                                   UINT height, const std::vector<Screen> &screens, std::shared_ptr<const Parts> *unplaced) {
     std::shared_ptr<const Parts> from;
     if (given_.second && !themeId.empty() && given_.first == themeId) {
         from = given_.second;
@@ -856,26 +942,31 @@ std::shared_ptr<const Parts> Pictures::PlacedParts(const theme::Theme &theme, co
         for (const Screen &s : screens)
             key += Format(L" %ld,%ld,%ld,%ld%s", s.rect.left, s.rect.top, s.rect.right, s.rect.bottom, s.primary ? L"*" : L"");
     if (placedParts_.second && placedParts_.first == key) return placedParts_.second;
+    if (unplaced) {
+        *unplaced = from;
+        return nullptr;
+    }
     auto placed = std::make_shared<Parts>();
     if (!PlaceParts(*from, theme.fit, theme.focus, theme.brightness, theme.blur, width, height, screens, placed.get())) return nullptr;
     placedParts_ = {key, placed};
     return placed;
 }
 
-const files::Shape *Pictures::ReadLayer(const std::wstring &id) {
+std::shared_ptr<const files::Shape> Pictures::ReadLayer(const std::wstring &id) {
     auto shape = shapes_.find(id);
     if (shape == shapes_.end()) {
-        shape = shapes_.emplace(id, files::Shape{}).first;
+        auto read = std::make_shared<files::Shape>();
         files::File file;
         std::wstring why;
-        if (!library_.stores().Store().LoadShape(id, &file, &why) || !files::ReadShape(file.path, &shape->second, &why))
+        if (!library_.stores().Store().LoadShape(id, &file, &why) || !files::ReadShape(file.path, read.get(), &why))
             ALOG(L"pictures: a layer's shape: %s -- drawn without it", why.c_str());
+        shape = shapes_.emplace(id, std::move(read)).first;
     }
-    return shape->second.pixels.empty() ? nullptr : &shape->second;
+    return shape->second->pixels.empty() ? nullptr : shape->second;
 }
 
 bool Pictures::LayerShape(const std::wstring &id, UINT height, Picture *out) {
-    const files::Shape *shape = ReadLayer(id);
+    const std::shared_ptr<const files::Shape> shape = ReadLayer(id);
     if (!shape || !height) return false;
     const uint32_t w0 = (uint32_t)shape->width, h0 = (uint32_t)shape->height, h = std::min<uint32_t>(height, h0);
     const uint32_t w = std::max(1u, (uint32_t)std::lround((double)w0 * h / h0));
@@ -902,7 +993,7 @@ bool Pictures::LayerShape(const std::wstring &id, UINT height, Picture *out) {
     return true;
 }
 
-const Picture *Pictures::CutFrom(const theme::Theme &theme, const std::wstring &themeId) {
+Pictures::Held Pictures::CutFrom(const theme::Theme &theme, const std::wstring &themeId, Later *later) {
     const WallpaperInfo *wallpaper = nullptr;
     for (const WallpaperInfo &w : library_.wallpapers())
         if (w.id == theme.wallpaper) wallpaper = &w;
@@ -910,8 +1001,8 @@ const Picture *Pictures::CutFrom(const theme::Theme &theme, const std::wstring &
     if (theme.layers.empty() || theme.layers.front().own || theme.layers.front().OfScene() || !wallpaper || !TakesLayers(*wallpaper)) return nullptr;
     // Over the picture the wallpaper is drawn from here, whose sides are whole pixels of their own. One
     // that cannot be read is drawn as the default wallpaper, which the layers were not cut out of.
-    const Picture *still = themeId.empty() ? nullptr : OwnStill(themeId, theme.wallpaper);
-    return still ? still : Still(theme.wallpaper);
+    const Held still = themeId.empty() ? nullptr : OwnStill(themeId, theme.wallpaper);
+    return still ? still : StillOrLater(theme.wallpaper, later);
 }
 
 std::map<std::wstring, size_t> Pictures::Covered(const theme::Theme &theme) {
@@ -944,16 +1035,24 @@ bool Pictures::Cover(const theme::Theme &theme, size_t lowest, UINT width, UINT 
 }
 
 std::vector<Pictures::Placed> Pictures::Shapes(const theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
-                                               const std::wstring &themeId) {
+                                               const std::wstring &themeId, Unplaced *unplaced) {
     std::vector<Placed> shapes(theme.layers.size());
     const auto shown = std::find_if(theme.components.begin(), theme.components.end(), [](const theme::Instance &i) { return i.visible; });
     if (shapes.empty() || theme.layers.back().over <= (size_t)(shown - theme.components.begin())) return shapes;
-    const Picture *still = CutFrom(theme, themeId);
+    Later later;
+    const Held still = CutFrom(theme, themeId, unplaced ? &later : nullptr);
+    if (unplaced && (still || later)) {
+        // Placed where the picture is drawn, over the picture they were cut out of, which may be read there.
+        unplaced->from = still;
+        unplaced->later = std::move(later);
+        for (const theme::Layer &l : theme.layers) unplaced->shapes.push_back(ReadLayer(l.shape));
+        return shapes;
+    }
     if (!still) return shapes;
     std::map<std::wstring, Placed> kept;
     for (size_t l = 0; l < shapes.size(); ++l) {
         const std::wstring &id = theme.layers[l].shape;
-        const files::Shape *shape = ReadLayer(id);
+        const std::shared_ptr<const files::Shape> shape = ReadLayer(id);
         if (!shape) continue;
         std::wstring key = Format(L"%s %ux%u %ux%u %s %s %g", id.c_str(), still->width, still->height, width, height, ToString(theme.fit),
                                   FocusText(theme.focus).c_str(), theme.blur);
@@ -992,20 +1091,83 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
                      const LockMoment *lock, const std::wstring &themeId, const std::vector<std::wstring> *unseen,
                      std::vector<Glass> *glasses, bool samples, const size_t *level) {
-    const size_t dot = only.find(L'.');
-    const std::wstring onlyInstance = only.substr(0, dot);
-    const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
     if (!width || !height) return false;
-    const std::vector<Screen> wall = screens ? *screens : std::vector<Screen>();
-    const Division whole = DivisionOf(library_, themeId, theme);
-    Division division;
-    std::shared_ptr<const Parts> parts;
+    Sources s;
+    // An empty <picture> shows the sample only on the stage, never as the lock screen shows the theme.
+    Gather(theme, width, height, draw, screens ? *screens : std::vector<Screen>(), only, themeId, samples && !lock, level, false, &s);
+    return Compose(s, preview_, out, bounds, lock, unseen, glasses);
+}
+
+std::function<bool(Picture *)> Pictures::ThemeAside(const theme::Theme &theme, UINT width, UINT height, Draw draw,
+                                                    const std::vector<Screen> &screens, const std::wstring &themeId,
+                                                    const std::vector<std::wstring> &unseen) {
+    if (!width || !height) return nullptr;
+    auto s = std::make_shared<Sources>();
+    s->own = theme;
+    Gather(s->own, width, height, draw, screens, L"", themeId, false, nullptr, true, s.get());
+    return [s = std::shared_ptr<const Sources>(std::move(s)), unseen, renderers = renderers_](Picture *out) {
+        std::unique_ptr<Renderers::One> one = renderers->Take();
+        const bool drawn = Compose(*s, one->preview, out, nullptr, nullptr, &unseen, nullptr);
+        renderers->Give(std::move(one));
+        return drawn;
+    };
+}
+
+void Pictures::ForgetFonts() {
+    preview_.ForgetFonts();
+    ++renderers_->fonts;
+}
+
+void Pictures::Gather(const theme::Theme &theme, UINT width, UINT height, Draw draw, std::vector<Screen> wall, const std::wstring &only,
+                      const std::wstring &themeId, bool samples, const size_t *level, bool aside, Sources *s) {
+    s->theme = &theme;
+    s->width = width;
+    s->height = height;
+    s->draw = draw;
+    s->wall = std::move(wall);
+    s->only = only;
+    s->whole = DivisionOf(library_, themeId, theme);
     // A scene given in parts is shown as it is even where nothing lies between them.
     if (draw != Draw::ComponentsOnly) {
-        division = whole.For(theme);
-        if (given_.second && given_.first == themeId) division = given_.second->pieces.empty() ? Division{} : whole;
-        parts = draw == Draw::Everything || given_.second ? PlacedParts(theme, themeId, division, width, height, wall) : nullptr;
-        if (!parts) division = {};
+        s->division = s->whole.For(theme);
+        if (given_.second && given_.first == themeId) s->division = given_.second->pieces.empty() ? Division{} : s->whole;
+        if (draw == Draw::Everything || given_.second)
+            s->parts = PlacedParts(theme, themeId, s->division, width, height, s->wall, aside ? &s->unplaced : nullptr);
+        if (!s->parts && !s->unplaced) {
+            s->division = {};
+            if (theme.wallpaper == kNoWallpaper) s->black = true;
+            else s->still = WallpaperStill(theme.wallpaper, theme.fit, width, height, themeId, theme.focus, s->wall, aside ? &s->later : nullptr);
+        }
+    }
+    if (draw == Draw::WallpaperOnly) return;
+    if (only.empty() && !s->whole.any()) s->shapes = Shapes(theme, width, height, s->wall, themeId, aside ? &s->cut : nullptr);
+    const std::wstring onlyInstance = only.substr(0, only.find(L'.'));
+    for (size_t n = 0; n < theme.components.size(); ++n) {
+        const theme::Instance &i = theme.components[n];
+        if (!i.visible || (level && s->whole.LevelOf(n) != *level)) continue;
+        s->shown.push_back(n);
+        auto skin = std::make_shared<skin::Skin>();
+        if ((!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, skin.get())) skin.reset();
+        else skin->samples = samples;
+        s->skins.push_back(std::move(skin));
+    }
+    s->clock = library_.settings().clock;
+}
+
+bool Pictures::Compose(const Sources &in, SkinPreview &preview, Picture *out, std::vector<Bound> *bounds, const LockMoment *lock,
+                       const std::vector<std::wstring> *unseen, std::vector<Glass> *glasses) {
+    const theme::Theme &theme = *in.theme;
+    const UINT width = in.width, height = in.height;
+    const Draw draw = in.draw;
+    const std::vector<Screen> &wall = in.wall;
+    const size_t dot = in.only.find(L'.');
+    const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(in.only.c_str() + dot + 2);
+    Division division = in.division;
+    std::shared_ptr<const Parts> parts = in.parts;
+    if (in.unplaced) {
+        auto placed = std::make_shared<Parts>();
+        if (PlaceParts(*in.unplaced, theme.fit, theme.focus, theme.brightness, theme.blur, width, height, wall, placed.get())) parts = std::move(placed);
+        else division = {};
     }
     Picture drawn;
     if (draw == Draw::ComponentsOnly) drawn = Clear(width, height);
@@ -1014,8 +1176,12 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
         if (draw == Draw::WallpaperOnly)
             for (const Picture &p : parts->pieces) layers::LayOver(drawn.bgra.data(), p.bgra.data(), p.bgra.size() / 4);
     }
-    else if (!Wallpaper(theme.wallpaper, theme.fit, width, height, &drawn, themeId, theme.focus, wall)) return false;
     else {
+        // As Wallpaper draws it: black for none; the built-in wallpaper, and what the logon screen shows in place of one
+        // it cannot read.
+        const Held still = in.still ? in.still : in.later ? in.later() : nullptr;
+        if (in.black) drawn = Black(width, height);
+        else if (!still || !Place(*still, theme.fit, theme.focus, width, height, &drawn)) drawn = Gradient(width, height);
         // At the theme's brightness and blur, as the logon screen draws it; the components over it
         // are neither darkened nor blurred.
         animelogon::ApplyBrightness(drawn.bgra.data(), drawn.bgra.size() / 4, 4, theme.brightness);
@@ -1024,7 +1190,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
     if (draw != Draw::WallpaperOnly) {
         const RECT all{0, 0, (LONG)width, (LONG)height};
         const std::vector<Screen> one{{all, true}};
-        const std::vector<Screen> &where = screens && !screens->empty() ? *screens : one;
+        const std::vector<Screen> &where = !wall.empty() ? wall : one;
         SYSTEMTIME now{};
         GetLocalTime(&now);
         const RegionalFormat format = UserFormat();
@@ -1034,13 +1200,18 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
         const data::Snapshot sample = lock ? lock->data : data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
         // The components that are shown, in the steps the logon screen draws the stack in, its layers
         // between them.
-        std::vector<Placed> shapes;
-        if (only.empty() && !whole.any()) shapes = Shapes(theme, width, height, wall, themeId);
+        std::vector<Placed> shapes = in.shapes;
+        if (!in.cut.shapes.empty()) {
+            const Held from = in.cut.from ? in.cut.from : in.cut.later ? in.cut.later() : nullptr;
+            for (size_t l = 0; from && l < shapes.size() && l < in.cut.shapes.size(); ++l)
+                if (in.cut.shapes[l])
+                    shapes[l] = std::make_shared<const std::vector<uint8_t>>(PlaceShape(*in.cut.shapes[l], from->width, from->height, theme.fit,
+                                                                                        theme.focus, width, height, theme.blur, wall));
+        }
         std::vector<const theme::Instance *> shown;
         std::vector<size_t> over;
         std::vector<bool> there;
-        for (const theme::Instance &i : theme.components)
-            if (i.visible && (!level || whole.LevelOf((size_t)(&i - theme.components.data())) == *level)) shown.push_back(&i);
+        for (const size_t n : in.shown) shown.push_back(&theme.components[n]);
         const auto under = [&](size_t components) {
             return (size_t)std::count_if(shown.begin(), shown.end(), [&](const theme::Instance *i) { return (size_t)(i - theme.components.data()) < components; });
         };
@@ -1070,11 +1241,8 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
             for (const layers::Step &step : steps) {
                 for (size_t n = step.first; n < step.last; ++n) {
                     const theme::Instance &i = *shown[n];
-                    skin::Skin skin;
-                    if ((!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, &skin)) continue;
-                    // An empty <picture> shows the sample only on the stage, never as the lock screen
-                    // shows the theme.
-                    skin.samples = samples && !lock;
+                    if (!in.skins[n]) continue;
+                    const skin::Skin &skin = *in.skins[n];
                     // Only the values the component takes, as the logon screen resolves them; a format 2
                     // component's words written with the clock settings, as it writes them, and its data
                     // read as it is evaluated: the lock screen's, when given (format 1 reads `sample`
@@ -1082,8 +1250,8 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                     skin::Values values;
                     for (const auto &[key, value] : i.sets)
                         if (skin::Accepts(skin, key, value)) values[key] = value;
-                    skin::Resolved resolved = lock ? skin::Resolve(skin, values, library_.settings().clock, format, lock->data, lock->user)
-                                                   : skin::Resolve(skin, values, library_.settings().clock, format);
+                    skin::Resolved resolved = lock ? skin::Resolve(skin, values, in.clock, format, lock->data, lock->user)
+                                                   : skin::Resolve(skin, values, in.clock, format);
                     // The panels the page draws itself: in their places, bounded, but not seen.
                     if (unseen)
                         for (size_t k = 0; k < resolved.panels.size(); ++k) {
@@ -1091,19 +1259,19 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                             if (std::find(unseen->begin(), unseen->end(), i.id + L".p" + std::to_wstring(number)) != unseen->end())
                                 resolved.panels[k].opacity = 0.0f;
                         }
-                    if (!only.empty()) {
+                    if (!in.only.empty()) {
                         if (!onlyPanel || onlyPanel > resolved.panels.size()) continue;
                         skin::Panel alone = std::move(resolved.panels[onlyPanel - 1]);
                         resolved.panels.assign(1, std::move(alone));
                     }
                     Picture next;
                     std::vector<SkinView::Bound> placed;
-                    if (!preview_.Render(part, resolved, library_.settings().clock, format, now, &next,
+                    if (!preview.Render(part, resolved, in.clock, format, now, &next,
                                          bounds ? &placed : nullptr, draw == Draw::ComponentsOnly, &sample))
                         continue;
                     part = std::move(next);
                     if (glasses)
-                        for (const SkinView::Glass &g : preview_.Glasses()) {
+                        for (const SkinView::Glass &g : preview.Glasses()) {
                             const D2D1_RECT_F &a = g.area.rect;
                             glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
                                                 g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate});
