@@ -25,7 +25,7 @@
 //     refine length | grow length | shrink length | feather length    in the mask's pixels when followed by px
 //     holes pixels | specks pixels | invert | clear
 //     load mask.png                a mask made elsewhere, white where the area is
-//     cut [grow=0.004] [shift=0.02]    writes <name>-layer.png, -behind.png and -moved.png, the
+//     cut [draw-in=0.75] [grow=0.004] [shift=0.02]     writes <name>-layer.png, -behind.png and -moved.png, the
 //                                  layer shifted by that part of the width; -rest.png, the layer where it was
 //                                  cut; -front.png and -alpha.png, the layer's colours and its alpha; and says
 //                                  where the layer lies
@@ -333,6 +333,7 @@ int Run(const std::wstring &picturePath, const std::wstring &textPath, const std
             std::fill(mask.bytes.begin(), mask.bytes.end(), (uint8_t)0);
         } else if (what == "cut") {
             paint::CutOptions options;
+            if (named.count("draw-in")) options.drawIn = named["draw-in"];
             if (named.count("grow")) options.grow = named["grow"];
             if (!paint::Cut(*picture, mask, options, &cut, o.threads)) return Fail(wrong);
             took("cut");

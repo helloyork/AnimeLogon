@@ -515,11 +515,19 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     CHECK(paint::Cut(*picture, mask, {}, &cut));
     for (size_t i = 0; i < cut.behind.bytes.size(); i += 4)
         CHECK(std::abs(cut.behind.bytes[i] - wall.b) < 3 && std::abs(cut.behind.bytes[i + 1] - wall.g) < 3 && std::abs(cut.behind.bytes[i + 2] - wall.r) < 3);
-    // The layer is as large as the area, and its edge as soft.
+    // Its outline is hard, a pixel wide: where the layer is seen at all, it is the disc's own colour, and it is
+    // drawn in, so that no rim of the wall shows in front of anything else.
     CHECK(cut.area.left >= 139 && cut.area.left <= 142 && cut.area.right >= 258 && cut.area.right <= 261);
+    int drawnIn = 0;
     for (int y = 0; y < cut.layer.height; ++y)
-        for (int x = 0; x < cut.layer.width; ++x)
-            CHECK(cut.layer.bytes[((size_t)y * cut.layer.width + x) * 4 + 3] == At(mask, cut.area.left + x, cut.area.top + y));
+        for (int x = 0; x < cut.layer.width; ++x) {
+            const uint8_t *l = &cut.layer.bytes[((size_t)y * cut.layer.width + x) * 4];
+            const int m = At(mask, cut.area.left + x, cut.area.top + y);
+            CHECK(l[3] <= m);
+            drawnIn += l[3] < m;
+            if (l[3] > 8) CHECK(std::abs(l[0] - red.b) < 24 && std::abs(l[2] - red.r) < 24);
+        }
+    CHECK(drawnIn > 300);
     paint::CutOut one;
     CHECK(paint::Cut(*picture, mask, {}, &one, 1));
     CHECK(one.behind.bytes == cut.behind.bytes && one.layer.bytes == cut.layer.bytes && Same(one.area, cut.area));
@@ -535,7 +543,7 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     CHECK(!paint::Cut(mask, mask, {}, &one));
 }
 
-// A soft edge, as a brush leaves it, over a picture full of detail: the layer has the picture's colours, every one of
+// A soft edge, as a brush leaves it, thirty pixels wide, over a picture full of detail: the layer has the picture's colours, every one of
 // them, and the area's alpha, times the picture's own; over the picture it is the picture, and over what is filled
 // behind it it mixes with that as far as the area says, and no further.
 TEST(PaintACutOutKeepsThePicturesColoursAndTheAreasEdge) {
@@ -654,7 +662,7 @@ TEST(PaintTakesWhateverNumbersComeIn) {
         paint::Feather(&m, bad);
         paint::Refine(*guide, bad, &m);
         paint::CutOut cut;
-        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad}, &cut);
+        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad, bad}, &cut);
     }
     // The smallest mask, and one of nothing.
     const auto dot = Picture(1, 1, [](double, double) { return kHair; });
