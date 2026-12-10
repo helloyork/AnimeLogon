@@ -626,6 +626,149 @@ TEST(SpectrumDrawsARing) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// Format 2's further styles, in a row and round a ring alike: bars split into cells, a dot at each
+// band's tip, a line and the area under it round the ring; the track under the bands; the ring's spin.
+// `mode="ring"` is still bars round a ring. Format 1 has none of them.
+TEST(SpectrumDrawsEveryStyleInARowAndARing) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (const wchar_t *own : {L"<spectrum mode=\"blocks\"/>", L"<spectrum mode=\"dots\"/>", L"<spectrum shape=\"ring\"/>",
+                               L"<spectrum cells=\"8\"/>", L"<spectrum track-opacity=\"0.2\"/>", L"<spectrum spin=\"30\"/>"})
+        CHECK(!ParsesWith(own));
+    // What the attributes read as.
+    skin::Text t;
+    skin::ReadText(L"spectrum", {{L"mode", L"ring"}}, &t);
+    CHECK(t.audio.ring && t.audio.mode == skin::Mode::Bars && t.audio.cells == 12 && t.audio.track == 0.0f && t.audio.spin == 0.0f);
+    skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}, {L"cells", L"6"}, {L"track-opacity", L"0.3"}, {L"spin", L"-20"}}, &t);
+    CHECK(t.audio.ring && t.audio.mode == skin::Mode::Line && t.audio.cells == 6 && t.audio.track == 0.3f && t.audio.spin == -20.0f);
+    skin::ReadText(L"spectrum", {{L"mode", L"dots"}}, &t);
+    CHECK(!t.audio.ring && t.audio.mode == skin::Mode::Dots);
+    CHECK(skin::IsAttributeValue(L"spectrum", L"mode", L"blocks") && skin::IsAttributeValue(L"spectrum", L"shape", L"row") &&
+          !skin::IsAttributeValue(L"spectrum", L"shape", L"square") && !skin::IsAttributeValue(L"spectrum", L"cells", L"1") &&
+          !skin::IsAttributeValue(L"spectrum", L"cells", L"6.5") && !skin::IsAttributeValue(L"spectrum", L"spin", L"601"));
+
+    Picture background, out;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 0);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    // A spectrum in plain white at the middle of the screen: a row 8 em by 1 em (432 by 54 pixels),
+    // or a ring 4 em (216 pixels) across.
+    auto draw = [&](const std::wstring &attributes, const wchar_t *size) {
+        auto c = std::make_shared<alc::Component>();
+        std::wstring error;
+        const std::wstring text = L"<meta format=\"2\" name=\"S\"/>\n<div anchor=\"center\" size=\"10\"><spectrum " + attributes +
+                                  L" colors=\"#FFFFFF 0%\" style=\"display: block; " + size + L"\"/></div>";
+        if (!alc::Parse(ToUtf8(text), c.get(), &error)) {
+            std::printf("  %ls\n", error.c_str());
+            return false;
+        }
+        alc::Moment m;
+        m.format = us;
+        return preview.Render(background, alc::Instance(c, {}).Render(m), ClockStyle{}, us, SYSTEMTIME{}, &out);
+    };
+    auto row = [&](const std::wstring &attributes) { return draw(attributes, L"width: 8em; height: 1em"); };
+    auto ring = [&](const std::wstring &attributes) { return draw(attributes, L"width: 4em"); };
+    auto bright = [&](int x, int y, int least) {
+        const uint8_t *p = out.bgra.data() + ((size_t)y * 960 + x) * 4;
+        return p[0] + p[1] + p[2] >= least;
+    };
+    // How many pixels are lit, and how far from the middle of the screen the farthest and nearest are.
+    struct Lit {
+        size_t count = 0;
+        double radius = 0.0, nearest = 1e9, farthest = 0.0;
+    };
+    auto lit = [&](int least = 300) {
+        Lit l;
+        for (int y = 0; y < 540; ++y)
+            for (int x = 0; x < 960; ++x) {
+                if (!bright(x, y, least)) continue;
+                const double d = std::hypot(x + 0.5 - 480.0, y + 0.5 - 270.0);
+                ++l.count;
+                l.radius += d;
+                l.nearest = std::min(l.nearest, d), l.farthest = std::max(l.farthest, d);
+            }
+        if (l.count) l.radius /= (double)l.count;
+        return l;
+    };
+    // How many separate lit runs a column holds, top to bottom.
+    auto runs = [&](int x) {
+        int n = 0;
+        bool was = false;
+        for (int y = 0; y < 540; ++y) {
+            const bool is = bright(x, y, 300);
+            n += is && !was;
+            was = is;
+        }
+        return n;
+    };
+    // The row's bands are 27 pixels apart, 16 bands over 432 pixels: the middle of the n-th.
+    auto lane = [](int n) { return 480 - 216 + 27 * n + 13; };
+
+    // A row: bars stand whole; cells are bars split along their length; dots one each.
+    CHECK(row(L"bands=\"16\" floor=\"0.6\" radius=\"0\""));
+    const Lit bars = lit();
+    CHECK(runs(lane(5)) == 1);
+    CHECK(row(L"mode=\"blocks\" cells=\"6\" bands=\"16\" floor=\"0.6\" radius=\"0\""));
+    const Lit blocks = lit();
+    CHECK(blocks.count > 500 && blocks.count < bars.count && runs(lane(5)) >= 3);
+    CHECK(row(L"mode=\"dots\" bands=\"16\" floor=\"0.6\""));
+    const Lit dots = lit();
+    CHECK(dots.count > 100 && dots.count < blocks.count && runs(lane(5)) == 1);
+    // Both ways, a dot each side of the middle.
+    CHECK(row(L"mode=\"dots\" bands=\"16\" floor=\"0.9\" direction=\"both\""));
+    CHECK(runs(lane(5)) == 2);
+    // The track: each band's whole reach under it, faintly; with blocks, the cells not lit.
+    CHECK(row(L"bands=\"16\" floor=\"0.3\" radius=\"0\""));
+    const size_t plain = lit(60).count;
+    CHECK(row(L"bands=\"16\" floor=\"0.3\" radius=\"0\" track-opacity=\"0.25\""));
+    CHECK(lit(60).count > plain + 2000 && lit().count < plain + 50);
+    CHECK(row(L"mode=\"blocks\" cells=\"6\" bands=\"16\" floor=\"0.3\" track-opacity=\"0.25\""));
+    CHECK(runs(lane(5)) >= 1 && lit(60).count > lit().count + 1000);
+
+    // A ring, its circles 54 and 108 pixels out: every style stays between them.
+    CHECK(ring(L"shape=\"ring\" inner=\"0.5\" bands=\"48\""));
+    const Lit ringBars = lit();
+    CHECK(ring(L"mode=\"ring\" inner=\"0.5\" bands=\"48\""));
+    CHECK(lit().count == ringBars.count);
+    for (const wchar_t *mode : {L"blocks", L"dots", L"line", L"area"}) {
+        CHECK(ring(std::wstring(L"shape=\"ring\" inner=\"0.5\" bands=\"48\" stroke=\"0.02\" mode=\"") + mode + L"\""));
+        const Lit l = lit();
+        std::printf("  %ls: %zu lit, %.1f to %.1f\n", mode, l.count, l.nearest, l.farthest);
+        CHECK(l.count > 300 && l.nearest > 51.0 && l.farthest < 111.0);
+    }
+    // The area fills from the inner circle out to the line through the tips, more than the line alone.
+    CHECK(ring(L"shape=\"ring\" inner=\"0.5\" bands=\"48\" mode=\"line\" stroke=\"0.02\""));
+    const Lit line = lit();
+    CHECK(ring(L"shape=\"ring\" inner=\"0.5\" bands=\"48\" mode=\"area\""));
+    const Lit area = lit();
+    CHECK(area.count > line.count * 2 && area.nearest < 56.0);
+    // Inwards from the outer circle, its area lies nearer the edge; both ways, between two lines.
+    CHECK(ring(L"shape=\"ring\" inner=\"0.5\" bands=\"48\" mode=\"area\" direction=\"down\""));
+    const Lit inward = lit();
+    CHECK(inward.radius > area.radius + 10.0 && inward.farthest > 105.0);
+    CHECK(ring(L"shape=\"ring\" inner=\"0.3\" bands=\"48\" mode=\"line\" direction=\"both\" stroke=\"0.02\""));
+    const Lit two = lit();
+    CHECK(two.count > line.count && two.nearest > 31.0 && two.farthest < 111.0);
+    // Coloured along its bands, a ring's area takes its colours round its centre: red at its foot,
+    // green toward its tips.
+    {
+        auto c = std::make_shared<alc::Component>();
+        std::wstring error;
+        CHECK(alc::Parse(ToUtf8(L"<meta format=\"2\" name=\"S\"/>\n<div anchor=\"center\" size=\"10\"><spectrum shape=\"ring\" "
+                                L"mode=\"area\" inner=\"0.5\" floor=\"0.8\" gradient=\"vertical\" colors=\"#FF0000 0%, #00FF00 100%\" "
+                                L"style=\"display: block; width: 4em\"/></div>"),
+                          c.get(), &error));
+        alc::Moment m;
+        m.format = us;
+        CHECK(preview.Render(background, alc::Instance(c, {}).Render(m), ClockStyle{}, us, SYSTEMTIME{}, &out));
+        const uint8_t *foot = out.bgra.data() + ((size_t)270 * 960 + 480 + 58) * 4;
+        const uint8_t *tip = out.bgra.data() + ((size_t)270 * 960 + 480 + 92) * 4;
+        CHECK(foot[2] > foot[1] + 80 && tip[1] > tip[2] + 40);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 namespace {
 // Three beats in two seconds and silence between them, read a window at a time up to `t`.
 spectrum::Frame Beats(spectrum::Analyzer *analyzer, double t) {

@@ -637,6 +637,12 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"spectrum_ring", "inward", {{L"direction", L"down"}}, &sample, true},
         {L"spectrum_ring", "both ways, bass at the top", {{L"direction", L"both"}, {L"spectrum.bass", L"left"}}, &sample, true},
         {L"spectrum_ring", "with a border, large", {{L"center.border", L"0.04"}, {L"spectrum.size", L"5"}}, &sample, true},
+        {L"spectrum_ring", "blocks with a track", {{L"mode", L"blocks"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
+        {L"spectrum_ring", "dots, turning", {{L"mode", L"dots"}, {L"spin", L"on"}}, &sample, true},
+        {L"spectrum_ring", "a line both ways", {{L"mode", L"line"}, {L"direction", L"both"}}, &sample, true},
+        {L"spectrum_ring", "an area turning back", {{L"mode", L"area"}, {L"spin", L"on"}, {L"spin_direction", L"counterclockwise"}}, &sample, true},
+        {L"spectrum", "blocks by height", {{L"mode", L"blocks"}, {L"gradient", L"level"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
+        {L"spectrum", "dots both ways", {{L"mode", L"dots"}, {L"direction", L"both"}}, &sample, true},
         // The cover card with the cover on the right, and the clock whose digits fade.
         {L"media_card", "the cover on the right", {{L"layout.direction", L"reverse"}}, &sample, true},
         {L"media_card", "the cover on the right, no cover", {{L"layout.direction", L"reverse"}}, &bare, true},

@@ -163,7 +163,7 @@ A sandbox is an AnimeLogon window that works on separate data: importing there n
    & "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test
    ```
 
-   Where AnimeLogon is installed on another drive, use the path it is installed in.
+   Where AnimeLogon 1.2.1 or earlier is installed on another drive, use the path it is installed in.
 2. In Components, select Import… and choose `component.alc` in the `corner-clock` folder.
 3. In Themes, select Customize on a theme, then Add component under Components, and add Corner clock.
 4. The preview shows the component. Select it to change Show seconds and Color on the right, or drag the panel to move and resize it.
@@ -786,30 +786,35 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 | Attribute | Value | Default | Description |
 |---|---|---|---|
-| `mode` | `bars` `line` `area` `ring` | `bars` | Bars, a line across the bands' tops, the area under it, or bars round a circle (see below). |
+| `mode` | `bars` `blocks` `dots` `line` `area` `ring` | `bars` | Bars, bars split into cells, a dot at each band's tip, a line across the bands' tops, or the area under it. `ring` is bars round a circle, as `shape="ring"` with `bars`. |
+| `shape` | `row` `ring` | `row` | The bands side by side, or round a circle (see below). |
 | `direction` | `up` `down` `both` | `up` | Where the bands grow: up, down, or both ways from the middle. In a ring, `up` is out from the inner circle, `down` in from the outer one, and `both` both ways from between them. |
-| `inner` | 0 to 0.95 | `0.5` | A ring's inner radius, as a share of its outer one (`ring` only). |
+| `inner` | 0 to 0.95 | `0.5` | A ring's inner radius, as a share of its outer one (rings only). |
+| `cells` | whole number, 2 to 64 | `12` | How many cells `blocks` splits a band's whole reach into; both ways, on both sides together. A band at rest lights one. |
+| `track-opacity` | 0 to 1 | `0` | Opacity of each band's whole reach, drawn under it in its colours, times the element's; with `blocks`, of the cells not lit. 0 draws none. |
+| `spin` | −600 to 600 | `0` | Seconds a ring takes to turn once: clockwise, or anticlockwise below 0. 0 holds it still. |
 | `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
 | `bands` | whole number, 4 to 128 | `64` | How many bands. |
-| `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. |
-| `radius` | 0 to 0.5 | `0.5` | A bar's corners, as a share of its width. |
-| `stroke` | 0.005 to 1 | `0.06` | The line's width in em, for `line` and `area`. |
+| `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. With `blocks`, the cells are as far apart, but never less than 15% or more than 35% of their pitch. |
+| `radius` | 0 to 0.5 | `0.5` | A bar's or a cell's corners, as a share of its width. |
+| `stroke` | 0.005 to 1 | `0.06` | The line's width in em, for `line`. |
 | `floor` | 0 to 1 | `0.05` | The bands' height in silence, as a share of the box's height. |
 | `colors` | stops | — | A gradient's colours, 1 to 8. Left out, CSS's `color`. |
 | `flow` | 0 to 60 | `0` | Seconds the colours take to flow along the gradient and back. 0 holds them still. |
-| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's height. |
+| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's or dot's height and each cell's place. A line or an area takes `level` as `vertical`. |
 | `idle-opacity` | 0 to 1 | `1` | Opacity in silence, times the element's. 0 hides it in silence. |
-| `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars. 0 shows none. |
+| `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars: a short bar, the cell there with `blocks`, a dot with `dots`. 0 shows none. |
 | `sensitivity` | 0.05 to 10 | `1` | How high quiet sound reaches. |
 | `smoothing` | 0 to 0.99 | `0.5` | How slowly the bands rise and fall. |
 | `low`, `high` | Hz | `40`, `16000` | The lowest and highest frequency shown. |
 
 **Stops** are written as comma-separated "colour position" pairs, such as `"#8FD3FF 0%, #F3A6FF 100%"`.
 
-**A ring.** `mode="ring"` sets the bars round a circle: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bars reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius` and `peak` are as for bars. With `gradient="vertical"` the colours run along each bar from its foot to its tip, with `horizontal` from the box's left to its right, and with `level` each bar takes the colour of its height.
+**A ring.** `shape="ring"` sets the bands round a circle, in any `mode`: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bands reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius`, `cells`, `track-opacity` and `peak` are as in a row. A dot is as wide as a band would be on the circle halfway between the two. `line` is a closed line through the bands' tips (both ways, a second through their feet), and `area` fills between it and the circle the bands start from (both ways, between the two lines). With `gradient="vertical"` the colours run along each band from its foot to its tip, round the centre for a line or an area; with `horizontal` from the box's left to its right; and with `level` each bar or dot takes the colour of its height. `spin` turns the whole ring; it stops while the component holds still. `mode="ring"`, written before there was `shape`, is `shape="ring"` with bars.
 
 ```svelte
-<spectrum mode="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
+<spectrum shape="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
+<spectrum shape="ring" mode="area" direction="both" spin="40" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
 ```
 
 <a id="expressions"></a>

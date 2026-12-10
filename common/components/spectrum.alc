@@ -1,7 +1,8 @@
-<meta format="2" lang="zh-CN" description="以柱形或曲线显示正在播放的声音的频谱。" name="音频频谱" author="AnimeLogon" category="media" paused="pause"/>
-<!-- The sound the output device is playing, as a wide band of bars at the bottom of the screen: what
-     plays in the signed-in person's session while their screen is locked, and the wallpaper's own
-     sound track when it has one. At rest, while nothing is heard, the bars lie low.
+<meta format="2" lang="zh-CN" description="以柱形、分段、圆点或曲线显示正在播放的声音的频谱。" name="音频频谱" author="AnimeLogon" category="media" paused="pause"/>
+<!-- The sound the output device is playing, as a wide band at the bottom of the screen: what plays in
+     the signed-in person's session while their screen is locked, and the wallpaper's own sound track
+     when it has one. As bars, bars split into blocks, dots, a line through the bands' tops or the area
+     under it. At rest, while nothing is heard, the bands lie low.
 
      AnimeLogon's own spectrum, written only with what any component may write, so that it can be the
      start of one of your own. Its size and where it is are the panel's, which the theme page always
@@ -11,6 +12,10 @@
   <number id="width" label="宽度" detail="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。" default="13" min="1" max="80" step="0.1"/>
   <choice id="mode" label="样式" default="bars">
     <option value="bars" label="柱形"/>
+    <option value="blocks" label="分段">
+      <number id="cells" label="分段数量" detail="频段升至最高时的分段数；双向时为两侧之和。" default="8" min="2" max="64" step="1"/>
+    </option>
+    <option value="dots" label="圆点"/>
     <option value="line" label="曲线"/>
     <option value="area" label="填充曲线"/>
   </choice>
@@ -21,7 +26,7 @@
   </choice>
   <number id="bands" label="频段数量" default="64" min="4" max="128" step="1"/>
   <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
-  <choice id="gradient" label="渐变方向" detail="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。" default="horizontal">
+  <choice id="gradient" label="渐变方向" detail="水平自左向右；垂直自基线向顶端；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。" default="horizontal">
     <option value="horizontal" label="水平"/>
     <option value="vertical" label="垂直"/>
     <option value="level" label="按高度"/>
@@ -51,6 +56,8 @@
       <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
       <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.06" min="0.01" max="0.3" step="0.005" unit="em"/>
       <number id="floor" label="最小高度" detail="无声音时各频段的高度，以频谱高度的比例计。" default="0.05" min="0" max="0.5" step="0.005" unit="percent"/>
+      <number id="track_opacity" label="轨道不透明度" detail="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。"
+              default="0" min="0" max="1" step="0.01" unit="percent" zero="none"/>
       <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
       <number id="peak" label="峰值标记" detail="柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。" default="0" min="0" max="1" step="0.01"
               unit="percent" zero="none"/>
@@ -72,6 +79,7 @@
     <div class="row">
       <spectrum bands={Settings.bands}
             mode={Settings.mode}
+            cells={Settings.cells}
             direction={Settings.direction}
             colors={Settings.colors}
             gradient={Settings.gradient}
@@ -84,6 +92,7 @@
             radius={Settings.spectrum.radius}
             stroke={Settings.spectrum.stroke}
             floor={Settings.spectrum.floor}
+            track-opacity={Settings.spectrum.track_opacity}
             peak={Settings.spectrum.peak}
             low={Settings.spectrum.low}
             high={Settings.spectrum.high}
@@ -100,7 +109,6 @@
      them in the lock screen's. A word missing from a table is shown as written. -->
 
 <strings lang="en">
-  <string key="以柱形或曲线显示正在播放的声音的频谱。">Shows the spectrum of the sound that is playing, as bars or a line.</string>
   <string key="音频频谱">Audio spectrum</string>
   <string key="宽度">Width</string>
   <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">As a multiple of the spectrum's height. Wider than the screen, it spans the screen's full width.</string>
@@ -117,7 +125,6 @@
   <string key="颜色">Color</string>
   <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">The gradient's colors and their positions; a single color is a solid color.</string>
   <string key="渐变方向">Gradient direction</string>
-  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">Horizontal runs from left to right, vertical from the baseline to the tips; by height, each bar takes the color for its height.</string>
   <string key="水平">Horizontal</string>
   <string key="垂直">Vertical</string>
   <string key="按高度">By height</string>
@@ -156,10 +163,17 @@
   <string key="最低频率">Lowest frequency</string>
   <string key="以赫兹计。">In hertz.</string>
   <string key="最高频率">Highest frequency</string>
+  <string key="以柱形、分段、圆点或曲线显示正在播放的声音的频谱。">Shows the spectrum of the sound that is playing, as bars, blocks, dots or a line.</string>
+  <string key="分段">Blocks</string>
+  <string key="圆点">Dots</string>
+  <string key="分段数量">Number of blocks</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">How many blocks a band shows at its highest; both ways, on both sides together.</string>
+  <string key="轨道不透明度">Track opacity</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">Shows the whole reach of each band in a fainter color, or the unlit blocks in the Blocks style; at 0 no track is drawn.</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">Horizontal runs from left to right, vertical from the baseline to the tips; by height, each bar or dot takes the color for its height, and each block the color for where it is.</string>
 </strings>
 
 <strings lang="ja">
-  <string key="以柱形或曲线显示正在播放的声音的频谱。">再生中の音声のスペクトラムを、バーまたは曲線で表示します。</string>
   <string key="音频频谱">オーディオ スペクトラム</string>
   <string key="宽度">幅</string>
   <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">スペクトラムの高さに対する倍率です。画面の幅を超える場合は、画面の幅いっぱいに表示されます。</string>
@@ -176,7 +190,6 @@
   <string key="颜色">色</string>
   <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">グラデーションの各色とその位置です。色が 1 つの場合は単色になります。</string>
   <string key="渐变方向">グラデーションの方向</string>
-  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">水平は左から右へ、垂直はベースラインから先端へ変化します。高さ別では、各バーがその高さに対応する色になります。</string>
   <string key="水平">水平</string>
   <string key="垂直">垂直</string>
   <string key="按高度">高さ別</string>
@@ -215,10 +228,17 @@
   <string key="最低频率">最低周波数</string>
   <string key="以赫兹计。">単位はヘルツです。</string>
   <string key="最高频率">最高周波数</string>
+  <string key="以柱形、分段、圆点或曲线显示正在播放的声音的频谱。">再生中の音声のスペクトラムを、バー、ブロック、ドット、または曲線で表示します。</string>
+  <string key="分段">ブロック</string>
+  <string key="圆点">ドット</string>
+  <string key="分段数量">ブロックの数</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">帯域が最も高く伸びたときのブロックの数です。双方向では両側の合計です。</string>
+  <string key="轨道不透明度">トラックの不透明度</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">各帯域が伸びうる範囲全体を淡い色で表示します。ブロック スタイルでは点灯していないブロックです。0 にするとトラックは表示されません。</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">水平は左から右へ、垂直はベースラインから先端へ変化します。高さ別では、各バーやドットはその高さに対応する色、各ブロックはその位置に対応する色になります。</string>
 </strings>
 
 <strings lang="zh-Hant">
-  <string key="以柱形或曲线显示正在播放的声音的频谱。">以柱形或曲線顯示正在播放的聲音的頻譜。</string>
   <string key="音频频谱">音訊頻譜</string>
   <string key="宽度">寬度</string>
   <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">以頻譜高度的倍數計算；超出螢幕寬度時，與螢幕同寬。</string>
@@ -235,7 +255,6 @@
   <string key="颜色">顏色</string>
   <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">漸層的各個顏色及其位置；只有一個顏色時為純色。</string>
   <string key="渐变方向">漸層方向</string>
-  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">水平由左至右；垂直由基線至頂端；依高度時每個柱形取其高度對應的顏色。</string>
   <string key="水平">水平</string>
   <string key="垂直">垂直</string>
   <string key="按高度">依高度</string>
@@ -274,4 +293,12 @@
   <string key="最低频率">最低頻率</string>
   <string key="以赫兹计。">以赫茲計算。</string>
   <string key="最高频率">最高頻率</string>
+  <string key="以柱形、分段、圆点或曲线显示正在播放的声音的频谱。">以柱形、分段、圓點或曲線顯示正在播放的聲音的頻譜。</string>
+  <string key="分段">分段</string>
+  <string key="圆点">圓點</string>
+  <string key="分段数量">分段數量</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">頻段升至最高時的分段數；雙向時為兩側之和。</string>
+  <string key="轨道不透明度">軌道不透明度</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">以較淡的顏色顯示各頻段可達到的整個範圍，分段樣式中為未點亮的分段；為 0 時不顯示軌道。</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">水平由左至右；垂直由基線至頂端；依高度時每個柱形或圓點取其高度對應的顏色，每個分段取其所在位置的顏色。</string>
 </strings>

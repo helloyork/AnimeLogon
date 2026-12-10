@@ -1,25 +1,37 @@
-<meta format="2" lang="zh-CN" description="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面或所选图片。" name="环形频谱" author="AnimeLogon" category="media" paused="pause"/>
-<!-- The sound the output device is playing, as bars round a circle in the middle of the screen: what
-     plays in the signed-in person's session while their screen is locked, and the wallpaper's own
-     sound track when it has one. The bars grow out from an inner circle, in from the outer one, or
-     both ways from between the two; at rest, while nothing is heard, they lie low. In the middle, as
-     set: the cover of what plays (a plain circle when there is none, as on the sign-in screen at
+<meta format="2" lang="zh-CN" description="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。" name="环形频谱" author="AnimeLogon" category="media" paused="pause"/>
+<!-- The sound the output device is playing, round a circle in the middle of the screen: what plays in
+     the signed-in person's session while their screen is locked, and the wallpaper's own sound track
+     when it has one. As bars, bars split into blocks, dots, a line through the bands' tips or the area
+     under it, growing out from an inner circle, in from the outer one, or both ways from between the
+     two; at rest, while nothing is heard, they lie low. The whole ring may turn slowly. In the middle,
+     as set: the cover of what plays (a plain circle when there is none, as on the sign-in screen at
      startup, where nothing of the person's plays), a picture the person chooses (a plain circle until
      they do), a plain circle, or nothing.
 
-     The bars are a <spectrum mode="ring">: its box is square, as wide as the ring, and the inner
+     The bands are a <spectrum shape="ring">: its box is square, as wide as the ring, and the inner
      circle's radius is its `inner` share of the outer one's. The middle is placed over it, as large
      as the inner circle allows. Where the energy saver pauses the components' animation, the whole
-     component holds still (paused="pause").
+     component holds still, its turning too (paused="pause").
 
      AnimeLogon's own ring spectrum, written only with what any component may write, so that it can be
      the start of one of your own. Its size and where it is are the panel's, which the theme page
      always offers; everything else is a setting. -->
 
 <settings>
+  <choice id="mode" label="样式" default="bars">
+    <option value="bars" label="柱形"/>
+    <option value="blocks" label="分段">
+      <number id="cells" label="分段数量" detail="频段升至最高时的分段数；双向时为两侧之和。" default="8" min="2" max="64" step="1"/>
+    </option>
+    <option value="dots" label="圆点"/>
+    <option value="line" label="曲线">
+      <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.03" min="0.01" max="0.3" step="0.005" unit="em"/>
+    </option>
+    <option value="area" label="填充曲线"/>
+  </choice>
   <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
-  <choice id="gradient" label="渐变方向" detail="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。" default="vertical">
-    <option value="vertical" label="沿柱形"/>
+  <choice id="gradient" label="渐变方向" detail="沿频段时自频段起点向顶端；水平时自左向右；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。" default="vertical">
+    <option value="vertical" label="沿频段"/>
     <option value="horizontal" label="水平"/>
     <option value="level" label="按高度"/>
   </choice>
@@ -29,6 +41,13 @@
     <option value="down" label="向内"/>
     <option value="both" label="双向"/>
   </choice>
+  <toggle id="spin" label="自动旋转" default="false">
+    <number id="spin_speed" label="转速" detail="每分钟旋转的圈数。" default="2" min="0.1" max="30" step="0.1"/>
+    <choice id="spin_direction" label="旋转方向" default="clockwise">
+      <option value="clockwise" label="顺时针"/>
+      <option value="counterclockwise" label="逆时针"/>
+    </choice>
+  </toggle>
   <number id="bands" label="频段数量" default="72" min="8" max="128" step="1"/>
   <number id="sensitivity" label="灵敏度" detail="数值越大，较轻的声音也会使频段升得越高。" default="1" min="0.1" max="5" step="0.05"/>
   <number id="smoothing" label="平滑度" detail="数值越大，频段的升降越平缓。" default="0.5" min="0" max="0.95" step="0.01"/>
@@ -64,6 +83,8 @@
       <number id="gap" label="间隔" detail="相邻柱形之间的间隔，以每个频段在内圆上所占宽度的比例计。" default="0.4" min="0" max="0.9" step="0.01" unit="percent"/>
       <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
       <number id="floor" label="最小高度" detail="无声音时各频段的高度，以内外圆之间距离的比例计。" default="0.06" min="0" max="0.5" step="0.005" unit="percent"/>
+      <number id="track_opacity" label="轨道不透明度" detail="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。"
+              default="0" min="0" max="1" step="0.01" unit="percent" zero="none"/>
       <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
       <number id="peak" label="峰值标记" detail="柱形外侧短暂停留后回落的标记的不透明度；为 0 时不显示。" default="0" min="0" max="1" step="0.01"
               unit="percent" zero="none"/>
@@ -101,7 +122,11 @@
      extend="animation shadow backdrop reflection blend"
      style="opacity: {Settings.opacity}">
   <div class="ring" style="width: {D}rem; height: {D}rem">
-    <spectrum mode="ring"
+    <spectrum shape="ring"
+          mode={Settings.mode}
+          cells={Settings.cells}
+          stroke={Settings.stroke}
+          spin={Settings.spin and (Settings.spin_direction == "counterclockwise" and -60 or 60) / Settings.spin_speed or 0}
           bands={Settings.bands}
           direction={Settings.direction}
           inner={Settings.spectrum.inner}
@@ -115,6 +140,7 @@
           gap={Settings.spectrum.gap}
           radius={Settings.spectrum.radius}
           floor={Settings.spectrum.floor}
+          track-opacity={Settings.spectrum.track_opacity}
           peak={Settings.spectrum.peak}
           low={Settings.spectrum.low}
           high={Settings.spectrum.high}
@@ -189,9 +215,6 @@
   <string key="显示内容">Content</string>
   <string key="频谱">Spectrum</string>
   <string key="环形频谱">Ring spectrum</string>
-  <string key="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面或所选图片。">Shows the spectrum of the sound that is playing as bars arranged in a ring, with the cover or a picture you choose optionally at the center.</string>
-  <string key="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。">Along bars runs from the base of each bar to its tip; Horizontal runs from left to right; By height gives each bar the color for its height.</string>
-  <string key="沿柱形">Along bars</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">Bands grow outward from the inner circle, inward from the outer circle, or to both sides from between the two circles.</string>
   <string key="向外">Outward</string>
   <string key="向内">Inward</string>
@@ -214,6 +237,27 @@
   <string key="在频谱中心显示正在播放的封面">Shows the cover of what is playing at the center of the spectrum</string>
   <string key="模糊">Blur</string>
   <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the plain circle, like frosted glass; none at 0. Relative to the component's size.</string>
+  <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">Shows the spectrum of the sound that is playing as bars, blocks, dots or a line arranged in a ring, with the cover or a picture you choose optionally at the center.</string>
+  <string key="样式">Style</string>
+  <string key="柱形">Bars</string>
+  <string key="分段">Blocks</string>
+  <string key="圆点">Dots</string>
+  <string key="曲线">Line</string>
+  <string key="填充曲线">Filled line</string>
+  <string key="分段数量">Number of blocks</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">How many blocks a band shows at its highest; both ways, on both sides together.</string>
+  <string key="线宽">Line width</string>
+  <string key="曲线的粗细，相对于组件大小。">The line's thickness, relative to the component's size.</string>
+  <string key="轨道不透明度">Track opacity</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">Shows the whole reach of each band in a fainter color, or the unlit blocks in the Blocks style; at 0 no track is drawn.</string>
+  <string key="沿频段">Along bands</string>
+  <string key="沿频段时自频段起点向顶端；水平时自左向右；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">Along bands runs from where each band starts to its tip; Horizontal runs from left to right; By height gives each bar or dot the color for its height, and each block the color for where it is.</string>
+  <string key="自动旋转">Auto-rotate</string>
+  <string key="转速">Speed</string>
+  <string key="每分钟旋转的圈数。">Turns per minute.</string>
+  <string key="旋转方向">Direction of rotation</string>
+  <string key="顺时针">Clockwise</string>
+  <string key="逆时针">Counterclockwise</string>
 </strings>
 
 <strings lang="ja">
@@ -260,9 +304,6 @@
   <string key="显示内容">表示内容</string>
   <string key="频谱">スペクトラム</string>
   <string key="环形频谱">リング スペクトラム</string>
-  <string key="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面或所选图片。">再生中の音のスペクトラムを、リング状に並べたバーで表示します。中心にはカバー画像または選択した画像を表示できます。</string>
-  <string key="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。">「バーに沿って」はバーの根元から先端へ、「水平」は左から右へ変化します。「高さ別」では、各バーの高さに対応する色になります。</string>
-  <string key="沿柱形">バーに沿って</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">帯域は、内円から外向き、外円から内向き、または 2 つの円の間から両側に伸びます。</string>
   <string key="向外">外向き</string>
   <string key="向内">内向き</string>
@@ -285,6 +326,27 @@
   <string key="在频谱中心显示正在播放的封面">スペクトラムの中心に再生中のカバー画像を表示</string>
   <string key="模糊">ぼかし</string>
   <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">単色の円の下の画面をすりガラスのようにぼかします。0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">再生中の音のスペクトラムを、リング状に並べたバー、ブロック、ドット、または曲線で表示します。中心にはカバー画像または選択した画像を表示できます。</string>
+  <string key="样式">スタイル</string>
+  <string key="柱形">バー</string>
+  <string key="分段">ブロック</string>
+  <string key="圆点">ドット</string>
+  <string key="曲线">曲線</string>
+  <string key="填充曲线">塗りつぶし曲線</string>
+  <string key="分段数量">ブロックの数</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">帯域が最も高く伸びたときのブロックの数です。双方向では両側の合計です。</string>
+  <string key="线宽">線の太さ</string>
+  <string key="曲线的粗细，相对于组件大小。">曲線の太さで、コンポーネントのサイズを基準とします。</string>
+  <string key="轨道不透明度">トラックの不透明度</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">各帯域が伸びうる範囲全体を淡い色で表示します。ブロック スタイルでは点灯していないブロックです。0 にするとトラックは表示されません。</string>
+  <string key="沿频段">帯域に沿って</string>
+  <string key="沿频段时自频段起点向顶端；水平时自左向右；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">「帯域に沿って」は各帯域の起点から先端へ、「水平」は左から右へ変化します。「高さ別」では、各バーやドットはその高さに対応する色、各ブロックはその位置に対応する色になります。</string>
+  <string key="自动旋转">自動回転</string>
+  <string key="转速">速度</string>
+  <string key="每分钟旋转的圈数。">1 分間あたりの回転数です。</string>
+  <string key="旋转方向">回転方向</string>
+  <string key="顺时针">時計回り</string>
+  <string key="逆时针">反時計回り</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -331,9 +393,6 @@
   <string key="显示内容">顯示內容</string>
   <string key="频谱">頻譜</string>
   <string key="环形频谱">環形頻譜</string>
-  <string key="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面或所选图片。">以環形排列的柱形顯示正在播放的聲音的頻譜，中心可顯示封面或所選圖片。</string>
-  <string key="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。">沿柱形時自柱形根部向頂端；水平時自左向右；依高度時每個柱形取其高度對應的顏色。</string>
-  <string key="沿柱形">沿柱形</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">頻段自內圓向外伸展、自外圓向內伸展，或自兩圓之間向兩側伸展。</string>
   <string key="向外">向外</string>
   <string key="向内">向內</string>
@@ -356,4 +415,25 @@
   <string key="在频谱中心显示正在播放的封面">在頻譜中心顯示正在播放的封面</string>
   <string key="模糊">模糊</string>
   <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊純色圓下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
+  <string key="以环形排列的柱形、分段、圆点或曲线显示正在播放的声音的频谱，中心可显示封面或所选图片。">以環形排列的柱形、分段、圓點或曲線顯示正在播放的聲音的頻譜，中心可顯示封面或所選圖片。</string>
+  <string key="样式">樣式</string>
+  <string key="柱形">柱形</string>
+  <string key="分段">分段</string>
+  <string key="圆点">圓點</string>
+  <string key="曲线">曲線</string>
+  <string key="填充曲线">填滿曲線</string>
+  <string key="分段数量">分段數量</string>
+  <string key="频段升至最高时的分段数；双向时为两侧之和。">頻段升至最高時的分段數；雙向時為兩側之和。</string>
+  <string key="线宽">線寬</string>
+  <string key="曲线的粗细，相对于组件大小。">曲線的粗細，相對於元件大小。</string>
+  <string key="轨道不透明度">軌道不透明度</string>
+  <string key="以较淡的颜色显示各频段可达到的整个范围，分段样式中为未点亮的分段；为 0 时不显示轨道。">以較淡的顏色顯示各頻段可達到的整個範圍，分段樣式中為未點亮的分段；為 0 時不顯示軌道。</string>
+  <string key="沿频段">沿頻段</string>
+  <string key="沿频段时自频段起点向顶端；水平时自左向右；按高度时每个柱形或圆点取其高度对应的颜色，每个分段取其所在位置的颜色。">沿頻段時自頻段起點向頂端；水平時自左向右；依高度時每個柱形或圓點取其高度對應的顏色，每個分段取其所在位置的顏色。</string>
+  <string key="自动旋转">自動旋轉</string>
+  <string key="转速">轉速</string>
+  <string key="每分钟旋转的圈数。">每分鐘旋轉的圈數。</string>
+  <string key="旋转方向">旋轉方向</string>
+  <string key="顺时针">順時針</string>
+  <string key="逆时针">逆時針</string>
 </strings>

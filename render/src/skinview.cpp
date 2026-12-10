@@ -843,6 +843,67 @@ float Mirrored(float x) {
     return x > 1.0f ? 2.0f - x : x;
 }
 
+// The colours of a ring spectrum's line or area: round the ring's centre, from where the bands start
+// to where they reach (both ways from the circle between its circles, for `both`), moved `phase`
+// along the gradient as its colours flow and mirrored beyond its ends. Sampled finely enough between
+// the circles that no steps show.
+Microsoft::WRL::ComPtr<ID2D1Brush> RadialBrush(ID2D1DeviceContext *dc, const D2D1_RECT_F &box, const skin::Spectrum &a, float phase) {
+    float inner = 0.0f, outer = 0.0f;
+    RingOf(box, a, &inner, &outer);
+    const float room = std::max(1e-3f, outer - inner), between = (inner + outer) / 2.0f;
+    constexpr int kSamples = 32;
+    std::vector<D2D1_GRADIENT_STOP> stops;
+    for (int i = 0; i <= kSamples; ++i) {
+        const float r = inner + room * (float)i / (float)kSamples;
+        const float along = a.direction == skin::Direction::Down   ? (outer - r) / room
+                            : a.direction == skin::Direction::Both ? std::abs(r - between) * 2.0f / room
+                                                                   : (r - inner) / room;
+        stops.push_back({r / outer, ColorAt(a.stops, Mirrored(along + 2.0f * phase))});
+    }
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> radial;
+    const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+    if (FAILED(dc->CreateGradientStopCollection(stops.data(), (UINT32)stops.size(), D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &collection)) ||
+        FAILED(dc->CreateRadialGradientBrush(D2D1::RadialGradientBrushProperties(centre, D2D1::Point2F(), outer, outer),
+                                             collection.Get(), &radial)))
+        return nullptr;
+    return radial;
+}
+
+// A closed, smooth line through points round a centre, each curve between two of them bent toward
+// those beside them; where it would bend nearer the centre than `nearest` or farther than `farthest`,
+// held at that distance.
+void RoundThrough(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D2D1_POINT_2F centre, float nearest,
+                  float farthest, D2D1_FIGURE_BEGIN begin) {
+    const size_t n = points.size();
+    if (n < 2) return;
+    auto at = [&](ptrdiff_t i) { return points[(size_t)((i % (ptrdiff_t)n + (ptrdiff_t)n) % (ptrdiff_t)n)]; };
+    auto held = [&](D2D1_POINT_2F p) {
+        const float dx = p.x - centre.x, dy = p.y - centre.y, d = std::sqrt(dx * dx + dy * dy);
+        if (d <= 1e-3f) return p;
+        const float to = std::clamp(d, nearest, farthest) / d;
+        return D2D1::Point2F(centre.x + dx * to, centre.y + dy * to);
+    };
+    sink->BeginFigure(points.front(), begin);
+    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i) {
+        const D2D1_POINT_2F p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+        const D2D1_POINT_2F c1 = held(D2D1::Point2F(p1.x + (p2.x - p0.x) / 6.0f, p1.y + (p2.y - p0.y) / 6.0f));
+        const D2D1_POINT_2F c2 = held(D2D1::Point2F(p2.x - (p3.x - p1.x) / 6.0f, p2.y - (p3.y - p1.y) / 6.0f));
+        sink->AddBezier(D2D1::BezierSegment(c1, c2, p2));
+    }
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
+// A circle as a figure of its own, filled.
+void Circle(ID2D1GeometrySink *sink, D2D1_POINT_2F centre, float r) {
+    if (r < 0.5f) return;
+    sink->BeginFigure(D2D1::Point2F(centre.x, centre.y - r), D2D1_FIGURE_BEGIN_FILLED);
+    for (const float y : {centre.y + r, centre.y - r})
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(centre.x, y), D2D1::SizeF(r, r), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                      D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+}
+
 // A text's words: "{media.position}" and "{media.progress}" move every second while playing.
 bool FollowsPlayback(const std::wstring &value) {
     return value.find(L"{media.position}") != std::wstring::npos || value.find(L"{media.progress}") != std::wstring::npos;
@@ -2033,7 +2094,8 @@ void SkinView::SettleAudio(const spectrum::Frame &frame) {
 
 bool SkinView::Moving() const {
     for (const Audio &a : spectra_)
-        if (a.bands.Moving() || SpectrumOf(a).audio.flow > 0.0f) return true;
+        if (const skin::Spectrum &s = SpectrumOf(a).audio; a.bands.Moving() || s.flow > 0.0f || (s.ring && s.spin != 0.0f))
+            return true;
     return false;
 }
 
@@ -2326,9 +2388,10 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
         const float fade = t.live.fade;
         line.words = line.words || !Boxlike(t);
         if (t.spectrum) {
-            const float overhang = t.audio.mode == skin::Mode::Bars || t.audio.mode == skin::Mode::Ring
-                                       ? 0.0f
-                                       : std::ceil(t.audio.stroke * px / 2.0f) + 1.0f;
+            // A line's stroke reaches half its width beyond the room; bars, cells and dots stay in it.
+            const float overhang = t.audio.mode == skin::Mode::Line || t.audio.mode == skin::Mode::Area
+                                       ? std::ceil(t.audio.stroke * px / 2.0f) + 1.0f
+                                       : 0.0f;
             auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
             const float width = std::max(1.0f, t.length * px * spectra);
             ComPtr<IDWriteInlineObject> room;
@@ -2999,15 +3062,20 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     const skin::Spectrum &a = text.audio;
     const D2D1_RECT_F &box = place.box;
     const float middle = (box.top + box.bottom) / 2.0f;
+    // Bars, cells and dots, each of which can take the one colour its height reads off the gradient.
+    const bool pieces = a.mode == skin::Mode::Bars || a.mode == skin::Mode::Blocks || a.mode == skin::Mode::Dots;
+    // A ring's line or area has no bars to lay a gradient along: its colours lie round the ring's
+    // centre, from where the bands start to where they reach (RadialBrush).
+    place.radial = a.ring && !pieces && a.gradient != skin::Gradient::Horizontal && a.stops.size() > 1;
     // Along the gradient: left to right, or from where the bands start toward where they reach --
     // up from the bottom, down from the top, or out from the middle. Beyond its ends the gradient
     // comes back mirrored: both ways from the middle then look alike, and colours that flow along
-    // it never jump. A line or an area has no bars to colour by their height, so is coloured as
-    // vertical.
+    // it never jump. A line or an area in a row has no bars to colour by their height, so is
+    // coloured as vertical.
     if (a.gradient == skin::Gradient::Horizontal) {
         place.start = D2D1::Point2F(box.left, middle);
         place.end = D2D1::Point2F(box.right, middle);
-    } else if (a.mode == skin::Mode::Ring) {
+    } else if (a.ring) {
         // A ring's bars are drawn each in a frame of its own, standing up from the centre (DrawSpectrum):
         // along them, from where they start to where they reach.
         float inner = 0.0f, outer = 0.0f;
@@ -3025,12 +3093,12 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
         place.start = D2D1::Point2F(box.left, box.bottom);
         place.end = D2D1::Point2F(box.left, box.top);
     }
-    // Bars coloured by their height take one plain colour each, set as they are drawn.
-    place.linear = a.stops.size() > 1 &&
-                   !(a.gradient == skin::Gradient::Level && (a.mode == skin::Mode::Bars || a.mode == skin::Mode::Ring));
+    // Pieces coloured by their height take one plain colour each, set as they are drawn.
+    place.linear = a.stops.size() > 1 && !place.radial && !(a.gradient == skin::Gradient::Level && pieces);
     std::vector<D2D1_GRADIENT_STOP> stops;
     for (const skin::Stop &s : a.stops) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
     auto make = [&](ComPtr<ID2D1Brush> *out) {
+        if (place.radial) return (*out = RadialBrush(dc_.Get(), box, a, 0.0f)) != nullptr;
         if (!place.linear) {
             ComPtr<ID2D1SolidColorBrush> solid;
             if (FAILED(dc_->CreateSolidColorBrush(stops.front().color, &solid))) return false;
@@ -3059,41 +3127,35 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     if (alpha <= 0.0f) return;
     const int n = std::clamp(a.bands, 1, 256);
     const std::vector<float> &levels = bands.levels(), &peaks = bands.peaks();
-    // The band shown at position j: in order from the left, reversed with the bass at the right,
-    // and with the bass in the middle each band twice, mirrored about it.
+    // The band shown at position j: in order from the left (from the top of a ring, clockwise),
+    // reversed with the bass at the right, and with the bass in the middle each band twice,
+    // mirrored about it.
     auto bandAt = [&](int j) {
         if (a.bass == skin::Bass::Right) return (size_t)(n - 1 - j);
         if (a.bass == skin::Bass::Middle) return (size_t)(std::abs(2 * j - (n - 1)) / 2);
         return (size_t)j;
     };
-    // How far a band reaches, as a share of the height: its rest, and above it its level.
+    // How far a band reaches, as a share of its whole reach: its rest, and above it its level.
     const float rest = std::clamp(a.floor, 0.0f, 1.0f);
     auto reach = [&](const std::vector<float> &of, size_t k) {
         return rest + (1.0f - rest) * std::clamp(k < of.size() ? of[k] : 0.0f, 0.0f, 1.0f);
     };
     const D2D1_RECT_F &box = place.box;
-    const float width = box.right - box.left, height = box.bottom - box.top, slot = width / (float)n;
     const float middle = (box.top + box.bottom) / 2.0f;
-    // Where a band reaching `share` of the height spans, top to bottom.
-    auto span = [&](float share, float *top, float *bottom) {
-        const float h = share * height;
-        if (a.direction == skin::Direction::Down) *top = box.top, *bottom = box.top + h;
-        else if (a.direction == skin::Direction::Both) *top = middle - h / 2.0f, *bottom = middle + h / 2.0f;
-        else *top = box.bottom - h, *bottom = box.bottom;
-    };
-    place.fill->SetOpacity(alpha);
+    ID2D1Brush *fill = place.fill.Get(), *peak = place.peak.Get();
+    fill->SetOpacity(alpha);
     // Flowing colours: the gradient slides along itself, to its end and (mirrored) back, once in
     // `flow` seconds, on the view's clock, so they stop with it when the component holds still.
     const float phase = a.flow > 0.0f ? (float)std::fmod(Now(), (double)a.flow) / a.flow : 0.0f;
     if (place.linear)
-        for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()}) {
+        for (ID2D1Brush *brush : {fill, peak}) {
             ComPtr<ID2D1LinearGradientBrush> linear;
             if (!brush || FAILED(brush->QueryInterface(IID_PPV_ARGS(&linear)))) continue;
             const float dx = (place.end.x - place.start.x) * 2.0f * phase, dy = (place.end.y - place.start.y) * 2.0f * phase;
             linear->SetStartPoint(D2D1::Point2F(place.start.x + dx, place.start.y + dy));
             linear->SetEndPoint(D2D1::Point2F(place.end.x + dx, place.end.y + dy));
         }
-    // Bars coloured by their height: the colour the gradient has that far along (moved by the flow).
+    // Pieces coloured by their height: the colour the gradient has that far along (moved by the flow).
     const bool byHeight = a.gradient == skin::Gradient::Level && a.stops.size() > 1;
     auto paint = [&](ID2D1Brush *brush, float share) {
         ComPtr<ID2D1SolidColorBrush> solid;
@@ -3102,149 +3164,243 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
         return brush;
     };
 
-    if (a.mode == skin::Mode::Ring) {
-        // Bars round a circle in the box, the first at the top and on clockwise: out from the inner
-        // circle (up), in from the outer one (down), or both ways from the circle between them. Each
-        // is drawn as a bar standing up from the centre in a frame of its own, turned to its place. A
-        // vertical gradient is laid along each bar in that frame (Brushes), so it turns with it; a
-        // horizontal one is turned back, so that it lies across the box as it does under bars in a row.
-        float inner = 0.0f, outer = 0.0f;
-        RingOf(box, a, &inner, &outer);
-        const float room = outer - inner;
-        const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
-        auto radial = [&](float share, float *nearest, float *farthest) {
-            const float h = share * room;
-            if (a.direction == skin::Direction::Down) *nearest = outer - h, *farthest = outer;
-            else if (a.direction == skin::Direction::Both) *nearest = (inner + outer - h) / 2.0f, *farthest = (inner + outer + h) / 2.0f;
-            else *nearest = inner, *farthest = inner + h;
-        };
-        const float turn = 360.0f / (float)n;  // degrees
-        // As wide as the room between neighbours on the inner circle leaves, so that none meet there.
-        const float chord = 2.0f * std::max(inner, 1.0f) * std::sin(3.14159265f / (float)n);
-        const float bar = std::max(1.0f, chord * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
-        const float corner = std::clamp(text.radius, 0.0f, 0.5f) * bar;
-        const bool across = place.linear && a.gradient == skin::Gradient::Horizontal;
-        D2D1_MATRIX_3X2_F before;
-        dc_->GetTransform(&before);
-        // Turns the frame to the bar at `j`, and a gradient across the box back with it.
-        auto frame = [&](int j, ID2D1Brush *brush) {
-            const D2D1::Matrix3x2F m = D2D1::Matrix3x2F::Rotation(turn * (float)j) * D2D1::Matrix3x2F::Translation(centre.x, centre.y);
-            dc_->SetTransform(m * before);
-            if (!across) return;
-            D2D1::Matrix3x2F back = m;
-            if (back.Invert()) brush->SetTransform(back);
-        };
-        for (int j = 0; j < n; ++j) {
-            const float share = reach(levels, bandAt(j));
-            float nearest = 0.0f, farthest = 0.0f;
-            radial(share, &nearest, &farthest);
-            ID2D1Brush *brush = paint(place.fill.Get(), share);
-            frame(j, brush);
-            const float r = std::min(corner, (farthest - nearest) / 2.0f);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -farthest, bar / 2.0f, -nearest), r, r), brush);
-        }
-        if (a.peak > 0.0f && place.peak) {
-            // A short mark just beyond each bar's highest recent reach, kept inside the ring.
-            place.peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
-            const float mark = std::max(1.5f, std::min(bar * 0.45f, room * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
-            const float r = std::min(corner, mark / 2.0f);
-            auto draw = [&](float from, ID2D1Brush *brush) {
-                from = std::clamp(from, inner, std::max(inner, outer - mark));
-                dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -(from + mark), bar / 2.0f, -from), r, r), brush);
+    // Where the bands lie. Each has a lane, from its foot to as far as it can reach: in a row the
+    // box's height, up from its bottom, down from its top, or both ways from its middle (half as far
+    // each way); in a ring the distance between its circles, out from the inner one, in from the
+    // outer one, or both ways from the circle between them. A row's lanes stand side by side; a
+    // ring's are each drawn standing up from its centre in a frame of their own, turned to their
+    // place, the first at the top and on clockwise, the whole ring turned on by its spin.
+    float inner = 0.0f, outer = 0.0f;
+    if (a.ring) RingOf(box, a, &inner, &outer);
+    const bool both = a.direction == skin::Direction::Both, down = a.direction == skin::Direction::Down;
+    const float room = a.ring ? outer - inner : box.bottom - box.top;
+    const float length = both ? room / 2.0f : room;  // of a lane, each way
+    // Along a lane, y grows from its foot by `sign` (and, both ways, by its opposite too).
+    const float foot = a.ring ? (down ? -outer : both ? -(inner + outer) / 2.0f : -inner) : (down ? box.top : both ? middle : box.bottom);
+    const float sign = down ? 1.0f : -1.0f;
+    // Each band's part of the row, or of the ring's inner circle, so that none meet there; and how
+    // wide a lane is, leaving its gap.
+    const float slot = a.ring ? 2.0f * std::max(inner, 1.0f) * std::sin(3.14159265f / (float)n) : (box.right - box.left) / (float)n;
+    const float wide = std::max(1.0f, slot * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
+    const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+    const float turn = 360.0f / (float)n;  // degrees
+    const float spin = a.ring && a.spin != 0.0f ? 360.0f * (float)(std::fmod(Now(), (double)std::abs(a.spin)) / a.spin) : 0.0f;
+
+    if (a.mode == skin::Mode::Line || a.mode == skin::Mode::Area) {
+        if (!factory_) return;
+        if (a.ring) {
+            // A closed line through the bands' tips round the ring (both ways, a second through
+            // their feet), or the area between it and the circle the bands start from (both ways,
+            // between the two lines).
+            const float slant = spin * 3.14159265f / 180.0f;
+            auto at = [&](int j, float r) {
+                const float angle = slant + 2.0f * 3.14159265f * (float)j / (float)n;
+                return D2D1::Point2F(centre.x + r * std::sin(angle), centre.y - r * std::cos(angle));
             };
+            std::vector<D2D1_POINT_2F> tips((size_t)n), feet((size_t)n);
+            const float between = (inner + outer) / 2.0f;
             for (int j = 0; j < n; ++j) {
-                const float share = reach(peaks, bandAt(j));
-                float nearest = 0.0f, farthest = 0.0f;
-                radial(share, &nearest, &farthest);
-                ID2D1Brush *brush = paint(place.peak.Get(), share);
-                frame(j, brush);
-                if (a.direction != skin::Direction::Down) draw(farthest + lift, brush);
-                if (a.direction != skin::Direction::Up) draw(nearest - lift - mark, brush);
+                const float h = reach(levels, bandAt(j)) * length;
+                tips[(size_t)j] = at(j, down ? outer - h : both ? between + h : inner + h);
+                feet[(size_t)j] = at(j, between - h);
+            }
+            const bool area = a.mode == skin::Mode::Area;
+            ComPtr<ID2D1PathGeometry> path;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+            // The two edges of the area fill only what lies between them.
+            sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            const D2D1_FIGURE_BEGIN begin = area ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
+            RoundThrough(sink.Get(), tips, centre, inner, outer, begin);
+            if (both) RoundThrough(sink.Get(), feet, centre, inner, outer, begin);
+            else if (area) Circle(sink.Get(), centre, down ? outer : inner);
+            if (FAILED(sink->Close())) return;
+            ComPtr<ID2D1Brush> flowing;
+            ID2D1Brush *brush = fill;
+            if (place.radial && phase > 0.0f && (flowing = RadialBrush(dc_.Get(), box, a, phase))) {
+                flowing->SetOpacity(alpha);
+                brush = flowing.Get();
+            }
+            if (area) dc_->FillGeometry(path.Get(), brush);
+            else dc_->DrawGeometry(path.Get(), brush, std::max(1.0f, a.stroke * px), round_.Get());
+            return;
+        }
+        // A line through the bands' tops (and, both ways, their bottoms), flat to the room's ends.
+        const float slotWidth = (box.right - box.left) / (float)n;
+        auto span = [&](float share, float *top, float *bottom) {
+            const float h = share * room;
+            if (down) *top = box.top, *bottom = box.top + h;
+            else if (both) *top = middle - h / 2.0f, *bottom = middle + h / 2.0f;
+            else *top = box.bottom - h, *bottom = box.bottom;
+        };
+        std::vector<D2D1_POINT_2F> upper((size_t)n + 2), lower((size_t)n + 2);
+        for (int j = 0; j < n; ++j) {
+            float top = 0.0f, bottom = 0.0f;
+            span(reach(levels, bandAt(j)), &top, &bottom);
+            const float x = box.left + ((float)j + 0.5f) * slotWidth;
+            upper[(size_t)j + 1] = D2D1::Point2F(x, down ? bottom : top);
+            lower[(size_t)j + 1] = D2D1::Point2F(x, bottom);
+        }
+        for (std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+            (*edge)[0] = D2D1::Point2F(box.left, (*edge)[1].y);
+            edge->back() = D2D1::Point2F(box.right, (*edge)[(size_t)n].y);
+        }
+        const bool area = a.mode == skin::Mode::Area;
+        ComPtr<ID2D1PathGeometry> path;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+        if (area) {
+            // The area between the line and where the bands start, or between the two lines.
+            const float base = down ? box.top : box.bottom;
+            if (both) {
+                sink->BeginFigure(upper.front(), D2D1_FIGURE_BEGIN_FILLED);
+                Through(sink.Get(), upper, false, box.top, box.bottom);
+                sink->AddLine(lower.back());
+                Through(sink.Get(), lower, true, box.top, box.bottom);
+            } else {
+                sink->BeginFigure(D2D1::Point2F(box.left, base), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(upper.front());
+                Through(sink.Get(), upper, false, box.top, box.bottom);
+                sink->AddLine(D2D1::Point2F(box.right, base));
+            }
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        } else {
+            for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
+                if (edge == &lower && !both) break;
+                sink->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
+                Through(sink.Get(), *edge, false, box.top, box.bottom);
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
             }
         }
-        dc_->SetTransform(before);
-        if (across)
-            for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()})
-                if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (FAILED(sink->Close())) return;
+        if (area) dc_->FillGeometry(path.Get(), fill);
+        else dc_->DrawGeometry(path.Get(), fill, std::max(1.0f, a.stroke * px), round_.Get());
         return;
     }
 
-    if (a.mode == skin::Mode::Bars) {
-        const float bar = std::max(1.0f, slot * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
-        const float corner = std::clamp(text.radius, 0.0f, 0.5f) * bar;
-        for (int j = 0; j < n; ++j) {
-            const float x = box.left + (float)j * slot + (slot - bar) / 2.0f;
-            const float share = reach(levels, bandAt(j));
-            float top = 0.0f, bottom = 0.0f;
-            span(share, &top, &bottom);
-            const float r = std::min(corner, (bottom - top) / 2.0f);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, top, x + bar, bottom), r, r), paint(place.fill.Get(), share));
+    // Bars, cells and dots: pieces of each lane.
+    D2D1_MATRIX_3X2_F before;
+    dc_->GetTransform(&before);
+    // A gradient across a ring's box is turned back in each lane's frame, so that it lies across the
+    // box as it does under a row.
+    const bool across = a.ring && place.linear && a.gradient == skin::Gradient::Horizontal;
+    // Lane j's left edge: a row's x, or as far left of 0 as it is wide in a ring's frame, turned to
+    // its place (and the brush's gradient across the box turned back with it).
+    auto lane = [&](int j, ID2D1Brush *brush) {
+        if (!a.ring) return box.left + (float)j * slot + (slot - wide) / 2.0f;
+        const D2D1::Matrix3x2F m = D2D1::Matrix3x2F::Rotation(turn * (float)j + spin) * D2D1::Matrix3x2F::Translation(centre.x, centre.y);
+        dc_->SetTransform(m * before);
+        D2D1::Matrix3x2F back = m;
+        if (across && brush && back.Invert()) brush->SetTransform(back);
+        return -wide / 2.0f;
+    };
+    // The part of the lane whose left edge is `x` from `from` to `to` pixels along it, `width` across
+    // its middle, its corners rounded up to `corner`; both ways, the same part on the other side of its
+    // foot too, as one piece where it starts at it.
+    auto piece = [&](float x, float width, float from, float to, float corner, ID2D1Brush *brush) {
+        if (to <= from) return;
+        const float left = x + (wide - width) / 2.0f, right = left + width;
+        if (both && from <= 0.0f) {
+            const float r = std::min(corner, to);
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, foot - to, right, foot + to), r, r), brush);
+            return;
         }
-        if (a.peak <= 0.0f || !place.peak) return;
-        // A short mark just beyond each bar's highest recent reach, kept inside the room.
-        place.peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
-        const float mark = std::max(1.5f, std::min(bar * 0.45f, height * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
-        const float r = std::min(corner, mark / 2.0f);
-        auto draw = [&](float x, float y0, ID2D1Brush *brush) {
-            y0 = std::clamp(y0, box.top, box.bottom - mark);
-            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y0, x + bar, y0 + mark), r, r), brush);
-        };
-        for (int j = 0; j < n; ++j) {
-            const float x = box.left + (float)j * slot + (slot - bar) / 2.0f;
-            const float share = reach(peaks, bandAt(j));
-            float top = 0.0f, bottom = 0.0f;
-            span(share, &top, &bottom);
-            ID2D1Brush *brush = paint(place.peak.Get(), share);
-            if (a.direction != skin::Direction::Down) draw(x, top - lift - mark, brush);
-            if (a.direction != skin::Direction::Up) draw(x, bottom + lift, brush);
+        const float r = std::min(corner, (to - from) / 2.0f);
+        for (const float s : {sign, -sign}) {
+            const float y0 = foot + s * from, y1 = foot + s * to;
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, std::min(y0, y1), right, std::max(y0, y1)), r, r), brush);
+            if (!both) break;
         }
-        return;
-    }
+    };
+    // A dot of `size` whose far edge is `to` pixels along a lane, not below its foot; both ways, one
+    // on each side, or one on the foot while they would overlap.
+    auto dot = [&](float x, float to, float size, ID2D1Brush *brush) {
+        const float along = std::max(size / 2.0f, to - size / 2.0f), mid = x + wide / 2.0f;
+        if (both && along <= size / 2.0f) {
+            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot), size / 2.0f, size / 2.0f), brush);
+            return;
+        }
+        for (const float s : {sign, -sign}) {
+            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mid, foot + s * along), size / 2.0f, size / 2.0f), brush);
+            if (!both) break;
+        }
+    };
+    const float corner = std::clamp(text.radius, 0.0f, 0.5f) * wide;
+    const float track = std::clamp(a.track, 0.0f, 1.0f);
+    // A dot: as wide as a lane in a row; in a ring as wide as a lane would be on the circle halfway
+    // out, where the dots mostly are, rather than on the inner one, where they would be small.
+    const float size = std::min(length, a.ring ? (inner + outer) * std::sin(3.14159265f / (float)n) * (1.0f - std::clamp(a.gap, 0.0f, 0.95f))
+                                               : wide);
+    // Blocks: the lane split into cells, as many as `cells` over the whole reach (half each way),
+    // apart by the gap between lanes, but never so little that they run together nor so much that
+    // they shrink to slivers.
+    const int cells = std::max(1, both ? a.cells / 2 : a.cells);
+    const float pitch = length / (float)cells;
+    const float apart = std::clamp(slot - wide, pitch * 0.15f, pitch * 0.35f), cell = pitch - apart;
+    const float cellCorner = std::clamp(text.radius, 0.0f, 0.5f) * std::min(wide, cell);
+    // As many cells as the band reaches, to the nearest; one at least while it reaches at all, so
+    // that a band at rest shows as a cell, as a bar at rest shows short.
+    auto lit = [&](float share) { return std::clamp((int)std::lround(share * (float)cells), share > 0.0f ? 1 : 0, cells); };
 
-    // A line through the bands' tops (and, both ways, their bottoms), flat to the room's ends.
-    if (!factory_) return;
-    std::vector<D2D1_POINT_2F> upper((size_t)n + 2), lower((size_t)n + 2);
-    for (int j = 0; j < n; ++j) {
-        float top = 0.0f, bottom = 0.0f;
-        span(reach(levels, bandAt(j)), &top, &bottom);
-        const float x = box.left + ((float)j + 0.5f) * slot;
-        upper[(size_t)j + 1] = D2D1::Point2F(x, a.direction == skin::Direction::Down ? bottom : top);
-        lower[(size_t)j + 1] = D2D1::Point2F(x, bottom);
-    }
-    for (std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
-        (*edge)[0] = D2D1::Point2F(box.left, (*edge)[1].y);
-        edge->back() = D2D1::Point2F(box.right, (*edge)[(size_t)n].y);
-    }
-    const bool both = a.direction == skin::Direction::Both, area = a.mode == skin::Mode::Area;
-    ComPtr<ID2D1PathGeometry> path;
-    ComPtr<ID2D1GeometrySink> sink;
-    if (FAILED(factory_->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
-    if (area) {
-        // The area between the line and where the bands start, or between the two lines.
-        const float base = a.direction == skin::Direction::Down ? box.top : box.bottom;
-        if (both) {
-            sink->BeginFigure(upper.front(), D2D1_FIGURE_BEGIN_FILLED);
-            Through(sink.Get(), upper, false, box.top, box.bottom);
-            sink->AddLine(lower.back());
-            Through(sink.Get(), lower, true, box.top, box.bottom);
-        } else {
-            sink->BeginFigure(D2D1::Point2F(box.left, base), D2D1_FIGURE_BEGIN_FILLED);
-            sink->AddLine(upper.front());
-            Through(sink.Get(), upper, false, box.top, box.bottom);
-            sink->AddLine(D2D1::Point2F(box.right, base));
+    if (a.mode == skin::Mode::Blocks) {
+        // Cells lit as far as the band reaches, the rest at the track's opacity. Coloured by height,
+        // each cell takes the colour of where it is.
+        for (int j = 0; j < n; ++j) {
+            const float x = lane(j, fill);
+            const int on = lit(reach(levels, bandAt(j)));
+            for (int i = track > 0.0f ? cells - 1 : on - 1; i >= 0; --i) {
+                fill->SetOpacity(i < on ? alpha : alpha * track);
+                const float from = (float)i * pitch + apart / 2.0f;
+                piece(x, wide, from, from + cell, cellCorner, paint(fill, ((float)i + 0.5f) / (float)cells));
+            }
         }
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        fill->SetOpacity(alpha);
     } else {
-        for (const std::vector<D2D1_POINT_2F> *edge : {&upper, &lower}) {
-            if (edge == &lower && !both) break;
-            sink->BeginFigure(edge->front(), D2D1_FIGURE_BEGIN_HOLLOW);
-            Through(sink.Get(), *edge, false, box.top, box.bottom);
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        if (track > 0.0f) {
+            // Each band's whole reach, faintly, under it.
+            fill->SetOpacity(alpha * track);
+            for (int j = 0; j < n; ++j) {
+                const float share = reach(levels, bandAt(j));
+                const float x = lane(j, fill);
+                if (a.mode == skin::Mode::Dots) piece(x, size, 0.0f, length, size / 2.0f, paint(fill, share));
+                else piece(x, wide, 0.0f, length, corner, paint(fill, share));
+            }
+            fill->SetOpacity(alpha);
+        }
+        for (int j = 0; j < n; ++j) {
+            const float share = reach(levels, bandAt(j));
+            const float x = lane(j, fill);
+            if (a.mode == skin::Mode::Dots) dot(x, share * length, size, paint(fill, share));
+            else piece(x, wide, 0.0f, share * length, corner, paint(fill, share));
         }
     }
-    if (FAILED(sink->Close())) return;
-    if (area) dc_->FillGeometry(path.Get(), place.fill.Get());
-    else dc_->DrawGeometry(path.Get(), place.fill.Get(), std::max(1.0f, a.stroke * px), round_.Get());
+    if (a.peak > 0.0f && peak) {
+        // Where each band reached lately, held briefly: a short mark just beyond a bar, the cell
+        // there, or a dot there; all kept inside the lane.
+        peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
+        const float mark = std::max(1.5f, std::min(wide * 0.45f, room * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
+        for (int j = 0; j < n; ++j) {
+            const float share = reach(peaks, bandAt(j));
+            ID2D1Brush *brush = paint(peak, share);
+            const float x = lane(j, brush);
+            if (a.mode == skin::Mode::Blocks) {
+                const int at = lit(share) - 1;
+                if (at >= lit(reach(levels, bandAt(j)))) {
+                    const float from = (float)at * pitch + apart / 2.0f;
+                    piece(x, wide, from, from + cell, cellCorner, paint(peak, ((float)at + 0.5f) / (float)cells));
+                }
+            } else if (a.mode == skin::Mode::Dots) {
+                if (share > reach(levels, bandAt(j))) dot(x, share * length, size, brush);
+            } else {
+                const float from = std::clamp(share * length + lift, 0.0f, std::max(0.0f, length - mark));
+                piece(x, wide, from, from + mark, std::min(corner, mark / 2.0f), brush);
+            }
+        }
+    }
+    dc_->SetTransform(before);
+    if (across)
+        for (ID2D1Brush *brush : {fill, peak})
+            if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
 }
 
 std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {

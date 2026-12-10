@@ -230,9 +230,10 @@ enum class Case { None, Upper, Lower };
 // rounded corners around it.
 enum class Shape { Glow, Plate };
 
-// How a spectrum draws its bands: as bars, as a line through their tops, as the area under
-// that line, or (format 2's alone) as bars round a circle.
-enum class Mode { Bars, Line, Area, Ring };
+// How a spectrum draws its bands: as bars, as a line through their tops, or as the area under
+// that line; format 2's alone, as bars split into cells or as a dot at each band's tip. Format 2
+// sets them in a row or round a circle (Spectrum::ring).
+enum class Mode { Bars, Line, Area, Blocks, Dots };
 // Which way the bands reach from where they start: up from the bottom, down from the top, or
 // both ways from the middle. In a ring, up is outwards from its inner circle and down inwards
 // from its outer one.
@@ -340,6 +341,14 @@ struct Spectrum {
     float idleOpacity = 1.0f;  // while nothing is heard, times the opacity
     float peak = 0.0f;         // the opacity of a mark held above each bar, times the opacity
     float inner = 0.5f;        // a ring's inner circle, as a share of its outer one (its box's)
+    // Format 2's own. `ring`: the bands round a circle in place of a row. `cells`: how many cells
+    // `Blocks` splits a band's whole reach into. `track`: the opacity, times the opacity, of each
+    // band's whole reach drawn under it (bars and dots) or of its cells not lit (blocks); 0 none.
+    // `spin`: seconds a ring takes to turn once, clockwise, or anticlockwise below 0; 0 still.
+    bool ring = false;
+    int cells = 12;
+    float track = 0.0f;
+    float spin = 0.0f;
 };
 
 // A text, a bar or a spectrum: what a line holds, in order.
