@@ -1,10 +1,11 @@
 // Takes everything this process puts on the screen off it, without the threads that own it -- for
 // the watchdog, which runs when the main thread is stuck (overlay.cpp).
 //
-// A process ended with TerminateProcess keeps its windows until each thread that owns some has
-// gone, and a thread waiting inside the graphics driver goes only when that wait returns, however
-// long a card far behind takes: the last frame would stay on the glass over the password box until
-// then. Two things take the screen off at once instead:
+// A process ended with TerminateProcess leaves the glass only as Windows takes it apart, and its main
+// thread, stuck inside the graphics driver, goes only when that wait returns: in a virtual machine the
+// last frame stayed over the password box for about half a second after the watchdog had decided, and
+// how long it stays when the card is far behind is up to Windows. Two things take the screen off at
+// once instead:
 // - Cloaking the process's windows (DWMWA_CLOAK): the desktop window manager stops showing a cloaked
 //   window from its next frame on. Setting it needs no message to the window's thread, so a thread
 //   that will never answer does not hold it up.

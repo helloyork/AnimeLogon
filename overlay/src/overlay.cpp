@@ -2852,9 +2852,10 @@ bool g_development = false;
 // Nothing else is done on the way out, by design: everything this process holds -- its windows, the
 // graphics device and the memory the card holds for it, the videos, the sound, the keyboard hook, the
 // child processes' jobs -- Windows lets go of as the process ends, and none of it can be let go of
-// here, since the main thread, which is stuck, holds it. Only taking the screen off cannot wait for
-// Windows: a thread stuck inside the graphics driver keeps its windows on the glass until that wait
-// returns, and the whole ending has taken Windows tens of seconds on a card far behind (endingwatch.h).
+// here, since the main thread, which is stuck, holds it. Only taking the screen off does not wait for
+// Windows: how soon a process being ended leaves the glass is up to Windows -- about half a second in
+// a virtual machine, with its main thread waiting on the graphics driver -- and the whole ending has
+// taken it tens of seconds on a card far behind (endingwatch.h).
 void StartWatchdog() {
     std::thread([] {
         watchdog::Rule rule;
