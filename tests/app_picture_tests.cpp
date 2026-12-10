@@ -1034,6 +1034,100 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// On a display narrower than 16:9 a panel that would reach past a side further than it would on a
+// 16:9 display of the same height is moved in from the side it is anchored to, by as much as its
+// margin there lost, then drawn smaller about its point; nothing changes on a display 16:9 or wider,
+// nor for a panel placed with its point past the side.
+TEST(PanelFitBringsAPanelBackOntoANarrowerDisplay) {
+    auto same = [](const PanelFitting &f, float scale, float shift) {
+        return std::fabs(f.scale - scale) < 1e-4f && std::fabs(f.shift - shift) < 1e-3f;
+    };
+    // 16:9 and wider: as placed, also hanging past a side.
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 2000.0f, 1920.0f, 1080.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 2000.0f, 2560.0f, 1080.0f), 1.0f, 0.0f));
+    // Portrait, centred at 540: reaching 160 pixels past the right side, smaller about its point.
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 700.0f, 1080.0f, 1920.0f), 540.0f / 700.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 700.0f, 300.0f, 1080.0f, 1920.0f), 540.0f / 700.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 500.0f, 500.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, 0.0f, 7.0f, 300.0f, 540.4f, 1080.0f, 1920.0f), 1.0f, 0.0f));  // within half a pixel
+    // Anchored right, 75.6 pixels in, with 100 pixels to its right (a hung AM/PM): moved in, as large.
+    // The margin went by 1080 rather than 1920 pixels, so it may move in by up to 58.8.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 400.0f, 100.0f, 1080.0f, 1920.0f), 1.0f, -24.4f));
+    // With 200 to its right it hangs 65.6 past the right side of a 16:9 display 1920 high (its margin
+    // there 134.4), and may here too: moved in by the 58.8.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 400.0f, 200.0f, 1080.0f, 1920.0f), 1.0f, -58.8f));
+    // No further in than the left side has room for (4.4), then smaller about where its point is now.
+    CHECK(same(PanelFit(2, 0.0f, 7.0f, 1000.0f, 200.0f, 1080.0f, 1920.0f), (80.0f + 65.6f) / 200.0f, -4.4f));
+    // Anchored left, the same the other way; no further than the other side has room for.
+    CHECK(same(PanelFit(0, 0.0f, 7.0f, 100.0f, 400.0f, 1080.0f, 1920.0f), 1.0f, 24.4f));
+    CHECK(same(PanelFit(0, 0.0f, 7.0f, 100.0f, 990.0f, 1080.0f, 1920.0f), 0.9f, 14.4f));
+    // Its point past the right side: hanging there on purpose, as placed.
+    CHECK(same(PanelFit(2, 10.0f, 7.0f, 400.0f, 100.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    CHECK(same(PanelFit(1, -50.0f, 7.0f, 300.0f, 300.0f, 1080.0f, 1920.0f), 1.0f, 0.0f));
+    // Centred 40% right of the middle, it hangs 158 pixels past the right side of a 16:9 display
+    // 1920 high (3413 wide): it may hang as far here, and no further.
+    const float made = 1920.0f * 16.0f / 9.0f, there = made / 2.0f + 0.4f * made, allowed = there + 500.0f - made;
+    CHECK(same(PanelFit(1, 40.0f, 7.0f, 100.0f, 500.0f, 1080.0f, 1920.0f), (108.0f + allowed) / 500.0f, 0.0f));
+    // 4:3: a panel that fits is as placed.
+    CHECK(same(PanelFit(1, 2.0f, 7.0f, 300.0f, 400.0f, 1440.0f, 1080.0f), 1.0f, 0.0f));
+}
+
+// A clock placed for a landscape display stays on a portrait one: centred a little right of the middle
+// and large, as a theme made on a 16:9 display may have it, its hung AM/PM no longer runs off the right
+// side; anchored top-right, it is moved in rather than cut off; on the landscape display it is as before.
+TEST(ClocksPlacedOnLandscapeDisplaysStayOnPortraitOnes) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    SYSTEMTIME now{};
+    now.wYear = 2026;
+    now.wMonth = 12;
+    now.wDay = 10;
+    now.wDayOfWeek = 4;
+    now.wHour = 8;
+    now.wMinute = 27;
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock", &clock));
+    // The picture, and the columns from its left and right edges in which something bright is drawn.
+    auto draw = [&](int width, int height, std::map<std::wstring, std::wstring> values, int *left, int *right, SkinView::Bound *p1) {
+        Picture background, out;
+        background.width = width;
+        background.height = height;
+        background.bgra.assign((size_t)width * height * 4, 0);
+        values[L"shadow.opacity"] = L"0";
+        std::vector<SkinView::Bound> bounds;
+        CHECK(preview.Render(background, skin::Resolve(clock, values), ClockStyle{}, us, now, &out, &bounds));
+        *left = width, *right = -1;
+        for (int y = 0; y < (int)out.height; ++y)
+            for (int x = 0; x < (int)out.width; ++x)
+                if (out.bgra[((size_t)y * out.width + x) * 4 + 1] > 128) *left = std::min(*left, x), *right = std::max(*right, x);
+        const auto b = std::find_if(bounds.begin(), bounds.end(), [](const SkinView::Bound &b) { return b.key == L"p1"; });
+        CHECK(b != bounds.end());
+        if (b != bounds.end()) *p1 = *b;
+    };
+    const std::map<std::wstring, std::wstring> centred = {{L"p1.anchor", L"center"}, {L"p1.offset-x", L"2"}, {L"p1.offset-y", L"18"}, {L"p1.size", L"22"}};
+    int left = 0, right = 0;
+    SkinView::Bound wide, upright;
+    draw(640, 360, centred, &left, &right, &wide);
+    CHECK(left > 0 && right < 639);
+    draw(360, 640, centred, &left, &right, &upright);
+    // On it, and no smaller than it has to be: its AM/PM ends within a few pixels of the right side,
+    // not at the last column, where it was cut off.
+    CHECK(left > 0 && right <= 360 - 3 && right >= 360 - 6);
+    // Smaller about its point: the middle of the time stays 2% right of the display's.
+    CHECK(std::fabs(upright.holdX[1] - (180.0f + 0.02f * 360.0f)) <= 1.5f);
+    CHECK(upright.rect.bottom - upright.rect.top < (wide.rect.bottom - wide.rect.top) * 640.0f / 360.0f * 0.9f);
+    // Anchored top-right: moved in from the right side rather than cut off there, as large as it is
+    // anchored top-left, where it fits.
+    SkinView::Bound top, other;
+    draw(360, 640, {{L"p1.anchor", L"top-left"}}, &left, &right, &other);
+    draw(360, 640, {{L"p1.anchor", L"top-right"}}, &left, &right, &top);
+    CHECK(right <= 360 - 3 && right >= 360 - 6);
+    CHECK(top.holdX[2] < 360.0f - 0.07f * 360.0f - 0.5f);  // the time's right edge is in from the margin
+    CHECK(std::fabs((top.rect.bottom - top.rect.top) - (other.rect.bottom - other.rect.top)) <= 0.5f);
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The wallpaper placed on another thread, as the lock-screen preview's opening picture is, is the same
 // picture Theme draws of it: at the theme's brightness and blur, and black for none.
 TEST(AppPicturesPlaceTheWallpaperAsideAsTheyDrawIt) {
