@@ -293,14 +293,29 @@ bool Host::Failed(std::wstring *why) const {
     // Its exit code is known as soon as it is being ended; the process itself is over only once each of
     // its threads has run to its end, which on a busy PC takes seconds.
     DWORD code = STILL_ACTIVE;
-    if ((GetExitCodeProcess(s_->child.process(), &code) && code != STILL_ACTIVE) || WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
-        Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
-    }
+    const bool gone =
+        (GetExitCodeProcess(s_->child.process(), &code) && code != STILL_ACTIVE) || WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0;
+    // A renderer that gives up writes why into the status, which stays mapped here after it has gone, and
+    // then returns: what it said goes before its exit code, which says only that it gave up. Read after
+    // the exit code, so that one that said it and went in between is not taken for one that said nothing.
+    // The text is written before the state (main.cpp fail), and copied before it is used.
+    std::wstring said;
     if (s_->status->state < 0) {
-        const std::wstring error(s_->status->error, wcsnlen_s(s_->status->error, std::size(s_->status->error)));
-        Fail(why, error.empty() ? L"renderer rejected the scene" : error); return true;
+        wchar_t error[std::size(ipc::Status{}.error)];
+        memcpy(error, s_->status->error, sizeof(error));
+        said.assign(error, wcsnlen_s(error, std::size(error)));
+        if (said.empty()) said = L"renderer rejected the scene";
+    } else if (gone) {
+        // Gone without a word: ended from outside, crashed, or out of memory before it could say.
+        said = Format(L"renderer exited (0x%08X)", code);
+    } else {
+        return false;
     }
-    return false;
+    // Memory refused at the job's limit fails whatever wanted it, under whatever name.
+    const unsigned long long peak = s_->child.PeakMemory(), limit = s_->memoryLimit;
+    if (limit && peak + limit / 32 >= limit) said += Format(L" (at its memory limit: %llu of %llu MiB)", peak >> 20, limit >> 20);
+    Fail(why, said);
+    return true;
 }
 ID3D11ShaderResourceView *Host::View() const { return s_ && s_->received ? s_->view.Get() : nullptr; }
 size_t Host::Pieces() const { return s_ && s_->received ? s_->pieces : 0; }
