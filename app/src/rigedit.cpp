@@ -211,6 +211,20 @@ struct Cells {
     double size = 1;  // of a cell, in units
     std::vector<uint8_t> in;
     std::vector<std::array<float, 3>> color;  // in Oklab, where equal distances look about as different
+    // How the picture's lines run in each cell and its neighbours: the structure tensor of the brightness, as
+    // xx - yy, 2xy and xx + yy over the samples inside, and that last by sample. Hair drawn as strands has many lines
+    // all one way; skin, cloth and the parts of a face have few, or not one way.
+    struct Flow {
+        float apart = 0, across = 0, all = 0, much = 0;
+        // 1 where every line runs one way, 0 where they run every way.
+        double Coherence() const { return all > 0 ? std::sqrt((double)apart * apart + (double)across * across) / all : 0; }
+        // The cosine of twice the angle between the ways two cells run: 1 the same way, -1 square to each other.
+        double Along(const Flow &o) const {
+            const double a = std::sqrt((double)apart * apart + (double)across * across), b = std::sqrt((double)o.apart * o.apart + (double)o.across * o.across);
+            return a > 0 && b > 0 ? ((double)apart * o.apart + (double)across * o.across) / (a * b) : -1;
+        }
+    };
+    std::vector<Flow> flow;
     std::vector<double> room;
     size_t At(int x, int y) const { return (size_t)y * w + x; }
     Point Middle(size_t i) const { return {((double)(i % w) + 0.5) * size, ((double)(i / w) + 0.5) * size}; }
@@ -223,6 +237,94 @@ std::array<float, 3> Oklab(double r, double g, double b) {
                  s = std::cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
     return {(float)(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s), (float)(1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s),
             (float)(0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)};
+}
+
+// The picture's brightness on a grid of kFine samples across a cell, each the mean of the pixels it covers, and how the
+// lines in it run (Cells::Flow). Where the outline is near, its edge would be taken for a line: only samples with what is
+// seen all round them count.
+void FlowOf(Cells *c, double width, double height, const sd::Pixels &picture, const sd::Pixels *mask) {
+    constexpr int kFine = 8, kRound = 2;
+    const int sw = c->w * kFine, sh = c->h * kFine;
+    const double step = c->size / kFine;  // in units
+    // Which pixels a sample covers, along one side: at least one.
+    const auto span = [](int s, double step, double side, int pixels, int *from, int *to) {
+        *from = std::clamp((int)std::floor(s * step / side * pixels), 0, pixels - 1);
+        *to = std::clamp((int)std::floor((s + 1) * step / side * pixels), *from + 1, pixels);
+    };
+    std::vector<int> x0(sw), x1(sw);
+    for (int s = 0; s < sw; ++s) span(s, step, width, picture.width, &x0[s], &x1[s]);
+    std::vector<float> bright((size_t)sw * sh, 0);
+    std::vector<uint8_t> seen((size_t)sw * sh, 0);
+    // A large picture has many pixels to a sample: in bands of rows side by side, each sample by itself.
+    const auto band = [&](int from, int to) {
+        for (int sy = from; sy < to; ++sy) {
+            int y0 = 0, y1 = 0;
+            span(sy, step, height, picture.height, &y0, &y1);
+            for (int sx = 0; sx < sw; ++sx) {
+                unsigned alpha = 0, count = 0;
+                uint64_t lit = 0;
+                for (int y = y0; y < y1; ++y)
+                    for (int x = x0[sx]; x < x1[sx]; ++x) {
+                        const uint8_t *p = &picture.bytes[((size_t)y * picture.width + x) * 4];
+                        alpha += p[3], ++count;
+                        lit += p[3] * (unsigned)(29 * p[0] + 151 * p[1] + 76 * p[2]);  // brightness in 256ths
+                    }
+                unsigned let = 255;
+                if (mask) {
+                    const int mx = std::clamp((int)(((sx + 0.5) * step / width) * mask->width), 0, mask->width - 1);
+                    const int my = std::clamp((int)(((sy + 0.5) * step / height) * mask->height), 0, mask->height - 1);
+                    let = mask->bytes[(size_t)my * mask->width + mx];
+                }
+                const size_t i = (size_t)sy * sw + sx;
+                seen[i] = alpha * let > 127u * 255u * count;
+                if (alpha) bright[i] = (float)((double)lit / alpha / (256.0 * 255));
+            }
+        }
+    };
+    {
+        constexpr int kBands = 4;
+        std::vector<std::future<void>> bands;
+        for (int b = 1; b < kBands; ++b) bands.push_back(std::async(std::launch::async, band, sh * b / kBands, sh * (b + 1) / kBands));
+        band(0, sh / kBands);
+        for (auto &b : bands) b.get();
+    }
+    // Seen all round, kRound samples each way.
+    std::vector<uint8_t> inner(seen.size(), 0), rows(seen.size(), 0);
+    for (int sy = 0; sy < sh; ++sy)
+        for (int sx = kRound; sx + kRound < sw; ++sx) {
+            bool all = true;
+            for (int k = -kRound; k <= kRound && all; ++k) all = seen[(size_t)sy * sw + sx + k];
+            rows[(size_t)sy * sw + sx] = all;
+        }
+    for (int sy = kRound; sy + kRound < sh; ++sy)
+        for (int sx = 0; sx < sw; ++sx) {
+            bool all = true;
+            for (int k = -kRound; k <= kRound && all; ++k) all = rows[(size_t)(sy + k) * sw + sx];
+            inner[(size_t)sy * sw + sx] = all;
+        }
+    // The tensor of each cell, from the Sobel gradients of its samples.
+    std::vector<std::array<double, 4>> sums(c->in.size(), {0, 0, 0, 0});  // xx, yy, xy, samples
+    for (int sy = 1; sy + 1 < sh; ++sy)
+        for (int sx = 1; sx + 1 < sw; ++sx) {
+            if (!inner[(size_t)sy * sw + sx]) continue;
+            const auto b = [&](int dx, int dy) { return (double)bright[(size_t)(sy + dy) * sw + sx + dx]; };
+            const double gx = (b(1, -1) + 2 * b(1, 0) + b(1, 1) - b(-1, -1) - 2 * b(-1, 0) - b(-1, 1)) / 8;
+            const double gy = (b(-1, 1) + 2 * b(0, 1) + b(1, 1) - b(-1, -1) - 2 * b(0, -1) - b(1, -1)) / 8;
+            std::array<double, 4> &s = sums[c->At(sx / kFine, sy / kFine)];
+            s[0] += gx * gx, s[1] += gy * gy, s[2] += gx * gy, s[3] += 1;
+        }
+    // Over a cell and those round it: a strand is wider than a cell.
+    c->flow.assign(c->in.size(), {});
+    for (int y = 0; y < c->h; ++y)
+        for (int x = 0; x < c->w; ++x) {
+            std::array<double, 4> s{0, 0, 0, 0};
+            for (int v = std::max(0, y - 1); v <= std::min(c->h - 1, y + 1); ++v)
+                for (int u = std::max(0, x - 1); u <= std::min(c->w - 1, x + 1); ++u)
+                    for (int k = 0; k < 4; ++k) s[k] += sums[c->At(u, v)][k];
+            Cells::Flow &f = c->flow[c->At(x, y)];
+            f.apart = (float)(s[0] - s[1]), f.across = (float)(2 * s[2]), f.all = (float)(s[0] + s[1]);
+            f.much = (float)(s[3] > 0 ? (s[0] + s[1]) / s[3] : 0);
+        }
 }
 
 Cells CellsOf(double width, double height, const sd::Pixels &picture, const sd::Pixels *mask) {
@@ -252,6 +354,7 @@ Cells CellsOf(double width, double height, const sd::Pixels &picture, const sd::
             c.in[c.At(x, y)] = sum > 64 * kSamples * kSamples;
             if (c.in[c.At(x, y)] && seen) c.color[c.At(x, y)] = Oklab(red / 255.0 / seen, green / 255.0 / seen, blue / 255.0 / seen);
         }
+    if (colors) FlowOf(&c, width, height, picture, mask);
     return c;
 }
 
@@ -306,9 +409,81 @@ std::vector<std::vector<int>> PiecesOf(const Cells &c, const std::vector<uint8_t
     return out;
 }
 
+// Hair is often painted in large parts of different colours, a lit one over a shaded one, and a line drawn through one of
+// them would leave the others to rest: the passage from what goes to what rests would then cross the strands where the
+// colours meet, and in a strong wind every strand would crease there. But the strands run on from one part into the next,
+// drawn as many lines one way, which skin, cloth and the parts of a face are not. So the strand takes in what is drawn as
+// hair of its own kind and whose lines run on from its own, cell by cell.
+//
+// Hair of its own kind: lines all one way (kOneWay), and as many of them as about a third of the strand's own have
+// (kAsMuch). Only a strand that is itself mostly drawn so (kHairLike), and of some size (kEnough, a part of the box's longer
+// side squared), is grown: a ribbon or a tail drawn smooth stays as it is, and so does a strand of which little more than
+// its edge was told. Thin lines, an outline or the edge of a face, are not taken for hair: only what is hair with hair all
+// round it is passed through, and then what is hair beside that.
+void GrowAlongItsLines(const Cells &c, std::vector<uint8_t> *strand) {
+    // kSome: the least of lines at all, as Flow::much has it (brightness from 0 to 1, the change from one sample to the next).
+    constexpr double kOneWay = 0.75, kSome = 5e-5, kAsMuch = 0.3, kHairLike = 0.3, kEnough = 0.004;
+    const double kRunsOn = 0.6428;  // cos(2 x 25 degrees): how much the way may turn from one cell to the next
+    const size_t cells = c.in.size();
+    if (c.flow.size() != cells) return;
+    const auto drawn = [&](size_t i, double least) { return c.in[i] && c.flow[i].Coherence() >= kOneWay && c.flow[i].much >= least; };
+    // Those all round which `which` is.
+    const auto within = [&](const std::vector<uint8_t> &which) {
+        std::vector<uint8_t> out(cells, 0);
+        for (int y = 1; y + 1 < c.h; ++y)
+            for (int x = 1; x + 1 < c.w; ++x) {
+                bool all = true;
+                for (int v = y - 1; all && v <= y + 1; ++v)
+                    for (int u = x - 1; all && u <= x + 1; ++u) all = which[c.At(u, v)];
+                out[c.At(x, y)] = all;
+            }
+        return out;
+    };
+    std::vector<uint8_t> lined(cells, 0);
+    for (size_t i = 0; i < cells; ++i) lined[i] = drawn(i, kSome);
+    const std::vector<uint8_t> firm = within(lined);
+    std::vector<int> seeds;
+    std::vector<float> much;
+    size_t own = 0;
+    for (size_t i = 0; i < cells; ++i) {
+        own += (*strand)[i] && c.in[i];
+        if ((*strand)[i] && c.in[i] && firm[i]) seeds.push_back((int)i), much.push_back(c.flow[i].much);
+    }
+    if ((double)seeds.size() * c.size * c.size < kEnough * kSide * kSide || (double)seeds.size() < kHairLike * (double)own) return;
+    std::nth_element(much.begin(), much.begin() + much.size() / 2, much.end());
+    const double least = std::max(kSome, kAsMuch * much[much.size() / 2]);
+    std::vector<uint8_t> hair(cells, 0);
+    for (size_t i = 0; i < cells; ++i) hair[i] = drawn(i, least);
+    const std::vector<uint8_t> core = within(hair);
+    std::vector<uint8_t> grown(cells, 0), reached(cells, 0);
+    for (const int i : seeds) reached[i] = 1;
+    for (size_t n = 0; n < seeds.size(); ++n) {
+        const int i = seeds[n];
+        for (const auto &[dx, dy] : kBeside) {
+            const int x = i % c.w + dx, y = i / c.w + dy;
+            if (x < 0 || y < 0 || x >= c.w || y >= c.h) continue;
+            const size_t to = c.At(x, y);
+            if (reached[to] || !core[to] || c.flow[i].Along(c.flow[to]) < kRunsOn) continue;
+            reached[to] = grown[to] = 1;
+            seeds.push_back((int)to);
+        }
+    }
+    std::vector<uint8_t> beside = grown;
+    for (int y = 0; y < c.h; ++y)
+        for (int x = 0; x < c.w; ++x) {
+            if (!grown[c.At(x, y)]) continue;
+            for (int v = std::max(0, y - 1); v <= std::min(c.h - 1, y + 1); ++v)
+                for (int u = std::max(0, x - 1); u <= std::min(c.w - 1, x + 1); ++u)
+                    if (hair[c.At(u, v)]) beside[c.At(u, v)] = 1;
+        }
+    for (size_t i = 0; i < cells; ++i)
+        if (beside[i]) (*strand)[i] = 1;
+}
+
 // Which cells are part of the strand along `line`: what looks like it and hangs together with it, a mass of hair with the
-// line drawn in it. Those beyond the outline are as the nearest inside.
-std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
+// line drawn in it, and with `grow` the parts of other colours its strands run on into (GrowAlongItsLines). Those beyond
+// the outline are as the nearest inside.
+std::vector<uint8_t> StrandOf(const Cells &c, const Line &line, bool grow) {
     const size_t cells = c.in.size();
     std::vector<uint8_t> out(cells, 0);
     // The cells it runs through, and how far along it each is.
@@ -408,6 +583,7 @@ std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
             if (!seen[to] && wide[to] && part[to]) seen[to] = 1, joined.push_back((int)to);
         }
     }
+    if (grow) GrowAlongItsLines(c, &out);
     // And larger places of another colour that only the strand joins to the figure, in hair drawn in many colours: still,
     // they would bend the hair round them.
     std::vector<uint8_t> still(cells, 0);
@@ -435,20 +611,23 @@ std::vector<uint8_t> StrandOf(const Cells &c, const Line &line) {
 // A layer's cells and what was found out about lines on it: the same is asked more than once for one edit.
 struct Told {
     double width = 0, height = 0;
+    bool grow = false;  // whether the strands take in what their lines run on into
     Cells cells;
     std::vector<std::pair<Line, std::vector<uint8_t>>> strands;
 };
 
-// The strands along `lines`, in their order.
+// The strands along `lines`, in their order; grown as rigs whose weights were made in the way `how` are (Rig::how).
 using Strands = std::vector<std::vector<uint8_t>>;
-Strands StrandsOf(Told *told, double width, double height, const sd::Pixels &picture, const sd::Pixels *mask, const std::vector<Line> &lines) {
-    if (told->cells.in.empty() || told->width != width || told->height != height) *told = {width, height, CellsOf(width, height, picture, mask), {}};
+Strands StrandsOf(Told *told, double width, double height, const sd::Pixels &picture, const sd::Pixels *mask, const std::vector<Line> &lines, int how) {
+    const bool grow = how >= 2;
+    if (told->cells.in.empty() || told->width != width || told->height != height) *told = {width, height, grow, CellsOf(width, height, picture, mask), {}};
+    if (told->grow != grow) told->grow = grow, told->strands.clear();
     const Cells &c = told->cells;
     const auto same = [](const Line &a, const Line &b) { return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](Point p, Point q) { return p.x == q.x && p.y == q.y; }); };
     const auto known = [&](const Line &line) { return std::find_if(told->strands.begin(), told->strands.end(), [&](const auto &s) { return same(s.first, line); }); };
     std::vector<std::pair<const Line *, std::future<std::vector<uint8_t>>>> found;
     for (const Line &line : lines)
-        if (known(line) == told->strands.end()) found.emplace_back(&line, std::async(std::launch::async, [&c, &line] { return StrandOf(c, line); }));
+        if (known(line) == told->strands.end()) found.emplace_back(&line, std::async(std::launch::async, [&c, &line, grow] { return StrandOf(c, line, grow); }));
     for (auto &[line, strand] : found) told->strands.emplace_back(*line, strand.get());
     Strands out;
     for (const Line &line : lines) out.push_back(known(line)->second);
@@ -632,7 +811,7 @@ std::optional<Chain> RestOf(const Skeleton &s, const From &from, Told *told) {
         lines.emplace_back();
         for (const Point &p : o.joints) lines.back().push_back({std::floor(p.x * width + 0.5), std::floor(p.y * height + 0.5)});
     }
-    const Strands strands = StrandsOf(told, width, height, *from.picture, from.mask.get(), lines);
+    const Strands strands = StrandsOf(told, width, height, *from.picture, from.mask.get(), lines, 1);
     Cells c = told->cells;
     for (const std::vector<uint8_t> &strand : strands)
         for (size_t i = 0; i < c.in.size(); ++i) c.in[i] = c.in[i] && !strand[i];
@@ -1001,12 +1180,15 @@ bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &
         if (at == lines.end()) lines.push_back({chain, {head, tail}});
         else at->second.push_back(tail);
     }
-    if (how != 1 || !rests || others || lines.empty() || !picture || !sd::Valid(*picture)) return rig::Bind(mesh, bones, out, why);
+    if (how < 1 || !rests || others || lines.empty() || !picture || !sd::Valid(*picture)) return rig::Bind(mesh, bones, out, why);
     std::vector<Line> all;
     for (auto &l : lines) all.push_back(std::move(l.second));
-    const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all);
+    const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all, how);
     resting.much = [&](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all); };
-    return rig::Bind(mesh, bones, out, why, &resting);
+    if (!rig::Bind(mesh, bones, out, why, &resting)) return false;
+    // rig::Bind says only that a chain held what rests; how that was told is said here.
+    if (out->how == 1) out->how = how;
+    return true;
 }
 }  // namespace
 

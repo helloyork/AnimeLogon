@@ -103,8 +103,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits);
 
 // The mesh bound to the bones, as everything here does it: by rig::Bind, and where the chain "rest" is the only one
 // that bends at its joints alone, with all it has to hold told from the picture. `bones` are placed as a rig keeps
-// them, so a rig's own give the weights it had before anyone painted. `how` as rig::Rig has it: 1 for that, which is
-// 0 where there is no such chain; 0 for the bones alone.
+// them, so a rig's own give the weights it had before anyone painted. `how` as rig::Rig has it: 1 for that, 2 for that
+// with the hair also told by how its strands run on into parts of other colours, either of which is 0 where there is no
+// such chain; 0 for the bones alone.
 bool Bound(const animelogon::rig::Mesh &mesh, const std::vector<animelogon::rig::Bone> &bones, const animelogon::scenedraft::Pixels *picture,
            const animelogon::scenedraft::Pixels *mask, int how, animelogon::rig::Rig *out, std::wstring *why);
 
