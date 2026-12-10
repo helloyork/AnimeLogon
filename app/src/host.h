@@ -151,9 +151,16 @@ private:
     // share is then written by that thread straight into memory made for it here.
     void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
                      size_t bytes = 0);
-    // Answers the requests whose bodies have been made since (kAnswered).
-    void Answered();
+    // The same for a picture of a theme the library and the pages beside it show (thumb/), on a few threads of their
+    // own: at each new minute every card's picture is drawn again, some 15 to 30 ms each, more under load. A request
+    // for the same picture (`key`) while one is waiting to be drawn takes its place, and both get the newer picture.
+    void DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
+                   const std::wstring &key);
+    // Answers the requests whose bodies `from` has made since (kAnswered, kDrawn).
+    void Answered(Answering *from);
     static constexpr UINT kAnswered = WM_APP + 41;
+    static constexpr UINT kDrawn = WM_APP + 45;
+    static constexpr int kDrawingThreads = 2;
     // Memory of `size` bytes to share with the page: false when there is no such memory to be had, and large
     // bodies go as responses' bodies from then on.
     bool ShareMemory(size_t size, SharedBody *out);
@@ -177,6 +184,8 @@ private:
     std::map<uint64_t, Waiting> waiting_;  // by the number their bodies are made with
     uint64_t asked_ = 0;
     std::unique_ptr<Answering> answering_;  // once a body is made aside
+    std::unique_ptr<Answering> drawing_;    // once a picture of a theme is (DrawLater)
+    std::map<uint64_t, std::function<void()>> drawnThen_;  // what is done here once drawing_ has made one, by its number
     std::map<uint64_t, SharedBody> copying_;  // bodies being copied into memory shared with the page, by number
     uint64_t copies_ = 0;
     std::unique_ptr<Answering> copier_;  // once one is

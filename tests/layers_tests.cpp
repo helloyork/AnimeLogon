@@ -17,6 +17,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/bitmap.h"
@@ -239,6 +240,22 @@ int Apart(const Picture &a, const Picture &b) {
         if (i % 4 != 3) worst = std::max(worst, std::abs((int)a.bgra[i] - (int)b.bgra[i]));
     return worst;
 }
+
+// What ThemeAside draws, on a thread of its own as the library's pictures are drawn; nothing if it cannot.
+Picture DrawnAside(app::Pictures &pictures, const theme::Theme &t, UINT width, UINT height, app::Draw draw, const std::vector<app::Screen> &wall,
+                   const std::wstring &id) {
+    const std::function<bool(Picture *)> drawing = pictures.ThemeAside(t, width, height, draw, wall, id, {});
+    Picture aside;
+    std::thread([&] {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (!drawing || !drawing(&aside)) aside = {};
+        if (SUCCEEDED(co)) CoUninitialize();
+    }).join();
+    return aside;
+}
+
+// The same pictures, to the byte.
+bool Same(const Picture &a, const Picture &b) { return a.width == b.width && a.height == b.height && a.bgra == b.bgra && !a.bgra.empty(); }
 
 // A component with large coloured areas and one with glass, no words in either.
 theme::Instance Ring(const wchar_t *id, const wchar_t *anchor) {
@@ -942,6 +959,9 @@ TEST(AStackIsDrawnAlikeEverywhere) {
             Picture whole, under, over;
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::Everything, &whole, nullptr, nullptr, L"", nullptr, s.theme));
             CHECK(pictures.Theme(shown, 960, 540, app::Draw::WallpaperOnly, &under, nullptr, nullptr, L"", nullptr, s.theme));
+            // Drawn on another thread, as the library draws its pictures, it is the same picture.
+            CHECK(Same(DrawnAside(pictures, shown, 960, 540, app::Draw::Everything, {}, s.theme), whole));
+            CHECK(Same(DrawnAside(pictures, shown, 960, 540, app::Draw::WallpaperOnly, {}, s.theme), under));
             // The layers show in it: without them it is another picture.
             theme::Theme bare = shown;
             bare.layers.clear();
@@ -1337,8 +1357,12 @@ TEST(ComponentsLieBetweenTheLayersOfAScene) {
                     app::Pictures pictures(library);
                     const RECT bounds = VirtualBounds(*c.monitors);
                     const std::vector<app::Screen> wall = app::Wall(s, *c.monitors, (UINT)bounds.right, (UINT)bounds.bottom);
+                    // Drawn on another thread first, as the library draws its pictures, the wallpaper in parts placed
+                    // there too: the same picture.
+                    const Picture aside = DrawnAside(pictures, library.Edited(s.theme), (UINT)bounds.right, (UINT)bounds.bottom, app::Draw::Everything, wall, s.theme);
                     Picture p;
                     CHECK(pictures.Theme(library.Edited(s.theme), (UINT)bounds.right, (UINT)bounds.bottom, app::Draw::Everything, &p, nullptr, wall.empty() ? nullptr : &wall, L"", nullptr, s.theme));
+                    CHECK(Same(aside, p));
                     return p;
                 };
                 const Picture app = drawn(scene2 ? moving : still, scene2), plain = drawn(bare, false);

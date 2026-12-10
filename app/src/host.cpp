@@ -519,6 +519,8 @@ Host::Host(bool editor) : editor_(editor), library_(projects_), pictures_(librar
 }
 
 Host::~Host() {
+    // The pictures of themes being drawn read what pictures_ keeps, and the components' data (UsePreviewStores).
+    drawing_.reset();
     if (worker_.joinable()) {
         // Closed during an import: the worker stops, and what it staged goes with it.
         cancel_ = true;
@@ -780,7 +782,32 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         SendEnvironment();
         return 0;
     case kWarm:
-        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
+        if (library_.settings().components) {
+            const theme::Theme t = library_.Edited(library_.Current());
+            if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+            // This thread's graphics device is made on one of the threads the library's pictures are drawn on (DrawLater):
+            // a tenth to a third of a second, more under load, for which the window did not answer. Once it is there,
+            // the rest is got ready here.
+            auto device = std::make_shared<std::shared_ptr<PreviewDevice>>();
+            const uint64_t id = ++asked_;
+            drawnThen_[id] = [this, device, t] {
+                AdoptPreviewDevice(*device);
+                if (library_.settings().components) pictures_.Warm(t);
+            };
+            drawing_->Run(id, [device] {
+                *device = MakePreviewDevice();
+                return std::vector<uint8_t>();
+            });
+            // Those threads get ready too, each its own renderer and graphics device, which took them a tenth of a
+            // second or more on their first picture.
+            for (int n = 0; n < kDrawingThreads; ++n)
+                if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, 320, 180, Draw::ComponentsOnly, {}, L"", {}))
+                    drawing_->Run(++asked_, [drawing = std::move(drawing)] {
+                        Picture drawn;
+                        drawing(&drawn);
+                        return std::vector<uint8_t>();
+                    });
+        }
         return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
@@ -873,7 +900,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         OnSteamLines();
         return 0;
     case kAnswered:
-        Answered();
+        Answered(answering_.get());
+        return 0;
+    case kDrawn:
+        Answered(drawing_.get());
         return 0;
     case kCopied:
         Copied();
@@ -2515,6 +2545,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
     size_t laterBytes = 0;                         // and how large it will be, when that is known
+    std::function<std::vector<uint8_t>()> drawLater;  // a picture of a theme to be drawn aside (DrawLater)
+    std::wstring drawKey;                             // and which picture it is
     const Picture *bmp = nullptr;                  // a picture to go as a BMP file, made once it is known how (below)
     std::wstring type;
     std::wstring sceneBounds;
@@ -2659,9 +2691,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
             if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
-            if (pictures_.Theme(t, w, h, library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p, nullptr,
-                                &wall, L"", nullptr, id, &unseen))
+            const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            // Drawn on a thread of its own (DrawLater); the same picture asked for again meanwhile, as it is at each new
+            // minute, or with the theme changed again, is drawn once, as it is then.
+            if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, w, h, draw, wall, id, unseen)) {
+                drawLater = [drawing = std::move(drawing)] {
+                    Picture drawn;
+                    return drawing(&drawn) ? Bmp(drawn) : std::vector<uint8_t>();
+                };
+                drawKey = path + L"?w=" + std::to_wstring(w) + (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
+            } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", nullptr, id, &unseen)) {
                 bmp = &p;
+            }
         }
         type = L"image/bmp";
     } else if (path.rfind(L"layer/", 0) == 0 && EndsWith(path, L".png")) {
@@ -3092,6 +3133,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     BOOL shareable = FALSE;
     heading.shared = SUCCEEDED(request->get_Headers(&asked)) && SUCCEEDED(asked->Contains(kShareBodyHeader, &shareable)) && shareable;
     if (later) return AnswerLater(args, heading, std::move(later), laterBytes);
+    if (drawLater) return DrawLater(args, heading, std::move(drawLater), drawKey);
     if (bmp) {
         // Written straight into memory shared with the page where it goes so, and handed over at once: no copy of it
         // is made after it is drawn.
@@ -3226,9 +3268,28 @@ void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const H
     answering_->Run(id, std::move(make));
 }
 
-void Host::Answered() {
-    if (!answering_) return;
-    for (auto &[id, body] : answering_->Take()) {
+void Host::DrawLater(ICoreWebView2WebResourceRequestedEventArgs *args, const Heading &heading, std::function<std::vector<uint8_t>()> make,
+                     const std::wstring &key) {
+    Waiting w;
+    w.args = args;
+    w.heading = heading;
+    if (FAILED(args->GetDeferral(&w.deferral))) return Answer(args, heading, std::make_shared<const std::vector<uint8_t>>(make()));
+    // One body may answer several requests: it is shared with the page for each (Answer) once it is made.
+    if (!drawing_) drawing_ = std::make_unique<Answering>(hwnd_, kDrawn, kDrawingThreads);
+    const uint64_t id = ++asked_;
+    waiting_[id] = std::move(w);
+    drawing_->Run(id, std::move(make), key);
+}
+
+void Host::Answered(Answering *from) {
+    if (!from) return;
+    for (auto &[id, body] : from->Take()) {
+        if (const auto then = drawnThen_.find(id); then != drawnThen_.end()) {
+            const std::function<void()> next = std::move(then->second);
+            drawnThen_.erase(then);
+            next();
+            continue;
+        }
         const auto it = waiting_.find(id);
         if (it == waiting_.end()) continue;
         Waiting w = std::move(it->second);

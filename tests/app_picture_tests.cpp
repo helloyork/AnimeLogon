@@ -372,6 +372,49 @@ TEST(AppPicturesKeepAVideosFirstFrameForTheNextStart) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// A theme drawn on another thread, as the library draws its pictures, the moment its wallpaper starts being read: the
+// first frame is waited for there, not where the drawing was asked for, and the picture, with the clock over it, is
+// the one Theme draws.
+TEST(AppPicturesDrawAThemeAsideAsTheyDrawIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool mf = SUCCEEDED(MFStartup(MF_VERSION));
+    wchar_t temp[MAX_PATH] = L"";
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"animelogon-aside-" + std::to_wstring(GetCurrentProcessId()) + L".mp4";
+    if (!mf || !SolidClip(path)) {
+        std::printf("  skipped: Media Foundation cannot encode H.264 here\n");
+    } else {
+        VideoThemeStores stores(path);
+        // Drawn again should the minute change between the two pictures: the clock shows it.
+        bool same = false;
+        for (int tries = 0; tries < 2 && !same; ++tries) {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, L"");
+            SYSTEMTIME before{}, after{};
+            GetLocalTime(&before);
+            const std::function<bool(Picture *)> drawing =
+                pictures.ThemeAside(library.Edited(kTheme), 320, 180, app::Draw::Everything, {}, kTheme, {});
+            Picture aside, drawn;
+            bool ok = false;
+            std::thread([&] {
+                const HRESULT there = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                ok = drawing && drawing(&aside);
+                if (SUCCEEDED(there)) CoUninitialize();
+            }).join();
+            CHECK(ok && Orange(aside));
+            CHECK(pictures.Theme(library.Edited(kTheme), 320, 180, app::Draw::Everything, &drawn, nullptr, nullptr, L"", nullptr, kTheme));
+            GetLocalTime(&after);
+            same = aside.width == drawn.width && aside.height == drawn.height && aside.bgra == drawn.bgra;
+            if (!same) CHECK(tries == 0 && before.wMinute != after.wMinute);
+        }
+        CHECK(same);
+    }
+    DeleteFileW(path.c_str());
+    if (mf) MFShutdown();
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 TEST(AppPicturesLayerIsTheComponentsAlone) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     OneThemeStores stores;

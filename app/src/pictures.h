@@ -141,13 +141,23 @@ public:
     // darkens and blurs it as Theme does. Empty while a scene is given in parts (Show), which Theme draws.
     std::function<bool(animelogon::Picture *)> WallpaperAside(const animelogon::theme::Theme &theme, UINT width, UINT height,
                                                               const std::vector<Screen> &screens, const std::wstring &themeId);
+    // What Theme draws with `draw`, `screens`, `themeId` and `unseen` (no bounds, glass, lock or samples), for the most
+    // part elsewhere: what it is drawn from is taken here -- what is kept here and the library's state, which only this
+    // thread may read -- and the call returned draws it, the same pixels as Theme, on any thread in the multithreaded
+    // apartment, each with a graphics device of its own. A wallpaper's still not read yet is waited for there. Whatever
+    // calls it is done before this goes.
+    std::function<bool(animelogon::Picture *)> ThemeAside(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw,
+                                                          const std::vector<Screen> &screens, const std::wstring &themeId,
+                                                          const std::vector<std::wstring> &unseen);
     // While there are any, `parts` are what Theme draws `themeId`'s wallpaper from: a project's scene, which is drawn
     // elsewhere, divided as DivisionOf says. Without pieces it is the whole of it, for the components to lie on.
     void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) { given_ = {themeId, std::move(parts)}; }
     // The wallpaper of `themeId` in the parts Theme draws it from, divided as `division` says, at the theme's
-    // brightness and blur on a display of that size; null when it is not there, or not yet.
+    // brightness and blur on a display of that size; null when it is not there, or not yet. With `unplaced`, those not
+    // placed already are not placed here: null, and `unplaced` is what they are placed from.
     std::shared_ptr<const Parts> PlacedParts(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
-                                             UINT width, UINT height, const std::vector<Screen> &screens);
+                                             UINT width, UINT height, const std::vector<Screen> &screens,
+                                             std::shared_ptr<const Parts> *unplaced = nullptr);
     // Waits for the scenes being drawn in parts.
     void Wait();
 
@@ -182,14 +192,61 @@ public:
     // Drops what was read from the stores, after they changed; once preloading, reads the stills of the
     // themes' wallpapers again, as Preload does.
     void Forget();
-    // The library's font files alone, after one was imported: the next picture is drawn with it.
-    void ForgetFonts() { preview_.ForgetFonts(); }
+    // The library's font files alone, after one was imported: the next picture is drawn with it, also on another thread.
+    void ForgetFonts();
 
 private:
     // What reads stills away from the window's thread (pictures.cpp).
     class Loader;
     // What draws scenes in parts, on a thread of its own.
     class Drawer;
+
+    // A picture kept here, shared with whatever draws from it: it never changes.
+    using Held = std::shared_ptr<const animelogon::Picture>;
+    // A picture to be waited for where it is drawn rather than here (ThemeAside): a still being read.
+    using Later = std::function<Held()>;
+    // The shapes of a theme's layers to be placed where the picture is drawn (Shapes): each as PlaceShape places it over
+    // the picture they were cut out of, `from` or else what `later` gives; null for one that cannot be read.
+    struct Unplaced {
+        Held from;
+        Later later;
+        std::vector<std::shared_ptr<const animelogon::files::Shape>> shapes;
+    };
+    // A layer's shape placed on a picture (Shapes).
+    using Placed = std::shared_ptr<const std::vector<uint8_t>>;
+    // What Theme draws a picture from, taken from the library and from what is kept here by Gather, which only the
+    // window's thread may call, for Compose to draw on any thread.
+    struct Sources {
+        animelogon::theme::Theme own;  // the theme drawn, where it is drawn elsewhere
+        const animelogon::theme::Theme *theme = nullptr;
+        UINT width = 0, height = 0;
+        Draw draw = Draw::Everything;
+        std::vector<Screen> wall;
+        std::wstring only;
+        Division whole, division;
+        // The wallpaper in parts, placed, or as Compose is to place them; else its still (none: the gradient), which
+        // may be read where it is drawn, or black.
+        std::shared_ptr<const Parts> parts, unplaced;
+        Held still;
+        Later later;
+        bool black = false;
+        // The theme's layers, placed, or as Compose is to place them.
+        std::vector<Placed> shapes;
+        Unplaced cut;
+        // The components shown, by their place in the theme, and their skins: null for one not drawn.
+        std::vector<size_t> shown;
+        std::vector<std::shared_ptr<const animelogon::skin::Skin>> skins;
+        animelogon::ClockStyle clock;
+    };
+    // Takes what Theme draws from. With `aside`, nothing that Compose can wait for or place is waited for or placed
+    // here. `samples`: an empty <picture> shows the sample.
+    void Gather(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, std::vector<Screen> wall, const std::wstring &only,
+                const std::wstring &themeId, bool samples, const size_t *level, bool aside, Sources *out);
+    // What draws pictures elsewhere (ThemeAside): renderers each used by one thread at a time, kept for the next picture.
+    struct Renderers;
+    // Draws what Gather took with `preview`, as Theme says.
+    static bool Compose(const Sources &in, animelogon::SkinPreview &preview, animelogon::Picture *out, std::vector<Bound> *bounds,
+                        const LockMoment *lock, const std::vector<std::wstring> *unseen, std::vector<Glass> *glasses);
 
     // The wallpaper of `theme` divided as `division` says, no more than 1920 pixels wide, or no larger than it was
     // given (Show); null when it is not there, or not yet. A scene that places something by the display is drawn for
@@ -201,35 +258,38 @@ private:
     // Scene `ref` as theme `themeId` shows it on a picture `shownWidth` x `shownHeight` when it places something by the
     // display: drawn here at that shape, fitted as said, no larger than a still; null for any other wallpaper, and
     // until it has been drawn (Drawn says when).
-    const animelogon::Picture *ScreenStill(const std::wstring &themeId, const std::wstring &ref, animelogon::Scaling fit, animelogon::Focus focus,
-                                           UINT shownWidth, UINT shownHeight, const std::vector<Screen> &screens = {});
+    Held ScreenStill(const std::wstring &themeId, const std::wstring &ref, animelogon::Scaling fit, animelogon::Focus focus,
+                     UINT shownWidth, UINT shownHeight, const std::vector<Screen> &screens = {});
 
     // What Wallpaper places of `ref` as theme `themeId` shows it on a display of that size: null for the built-in
-    // wallpaper, and for one that cannot be read.
-    const animelogon::Picture *WallpaperStill(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height,
-                                              const std::wstring &themeId, animelogon::Focus focus, const std::vector<Screen> &screens = {});
+    // wallpaper, and for one that cannot be read. With `later`, a still not read yet is not waited for (StillOrLater).
+    Held WallpaperStill(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height, const std::wstring &themeId,
+                        animelogon::Focus focus, const std::vector<Screen> &screens = {}, Later *later = nullptr);
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
-    const animelogon::Picture *Still(const std::wstring &id);
+    Held Still(const std::wstring &id);
+    // Still, unless `later` is given and it would wait for the still to be read, or read it: then null, and `later`
+    // is what reads it or waits for it on whatever thread calls it, leaving it for Still.
+    Held StillOrLater(const std::wstring &id, Later *later);
     // The still the lock screen drew of scene `ref` with the values theme `themeId` gives it, at no
     // more than 1920 pixels wide; null when the theme gives none, or it is not drawn yet.
-    const animelogon::Picture *OwnStill(const std::wstring &themeId, const std::wstring &ref);
+    Held OwnStill(const std::wstring &themeId, const std::wstring &ref);
 
     // The wallpapers the themes show, `first`'s before the others, for the loader to read.
     void QueueStills(const std::wstring &first);
 
     // The shapes of `theme`'s layers on a picture `width` x `height` of the wall `screens`, each as
     // PlaceShape gives it; null for one that cannot be read, and for all of them when no component that is
-    // shown lies under any or the wallpaper takes no layers.
-    using Placed = std::shared_ptr<const std::vector<uint8_t>>;
+    // shown lies under any or the wallpaper takes no layers. With `unplaced`, they are not placed here (all null) but
+    // left to be placed as it says, when there are any to place.
     std::vector<Placed> Shapes(const animelogon::theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
-                               const std::wstring &themeId);
+                               const std::wstring &themeId, Unplaced *unplaced = nullptr);
 
     // A layer's shape by its library id, read once; null when it cannot be.
-    const animelogon::files::Shape *ReadLayer(const std::wstring &shape);
+    std::shared_ptr<const animelogon::files::Shape> ReadLayer(const std::wstring &shape);
     // The picture `theme`'s layers were cut out of, as the wallpaper is drawn from it here; null when it has
-    // none, or the wallpaper takes none.
-    const animelogon::Picture *CutFrom(const animelogon::theme::Theme &theme, const std::wstring &themeId);
+    // none, or the wallpaper takes none. `later` as StillOrLater takes it.
+    Held CutFrom(const animelogon::theme::Theme &theme, const std::wstring &themeId, Later *later = nullptr);
 
     const Library &library_;
     std::unique_ptr<Drawer> drawer_;  // once a scene is to be drawn
@@ -237,18 +297,19 @@ private:
     // The wallpapers in parts used last, and the one placed last, by everything they come from.
     std::vector<std::pair<std::wstring, std::shared_ptr<const Parts>>> parts_;
     std::pair<std::wstring, std::shared_ptr<const Parts>> placedParts_;
-    std::map<std::wstring, animelogon::files::Shape> shapes_;  // by library id; no pixels for one unreadable
+    std::map<std::wstring, std::shared_ptr<const animelogon::files::Shape>> shapes_;  // by library id; no pixels for one unreadable
     // The shapes placed last, by everything they were placed by, so that dragging a component on the theme
     // page does not have them placed and blurred again at each step.
     std::map<std::wstring, Placed> placed_;
-    std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id, or by path for OwnStill
-    std::deque<std::wstring> screenStills_;               // ScreenStill's in stills_, the oldest first
-    std::map<std::wstring, bool> byScreen_;               // ByScreen, by wallpaper id
+    std::map<std::wstring, Held> stills_;     // by wallpaper id, or by path for OwnStill
+    std::deque<std::wstring> screenStills_;   // ScreenStill's in stills_, the oldest first
+    std::map<std::wstring, bool> byScreen_;   // ByScreen, by wallpaper id
     std::unique_ptr<Loader> loader_;  // once Preload has been called
     std::wstring preloadFirst_;       // what Preload was given, for Forget to read again
     // The stills OwnStill found missing, by path: the theme, and since when.
     std::map<std::wstring, std::pair<std::wstring, ULONGLONG>> awaited_;
     animelogon::SkinPreview preview_;
+    std::shared_ptr<Renderers> renderers_;  // shared with the pictures being drawn elsewhere
 };
 
 // A theme's blur of `percent` (blur.h) on a picture of its wallpaper, `width` x `height` pixels of

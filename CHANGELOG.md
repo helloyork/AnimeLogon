@@ -50,6 +50,7 @@ Changes merged into the develop branch for the next release.
 - For component authors, a component can have up to 320 settings instead of 256, those of ready-made groups included.
 - When a component can't be imported because it uses something this version of AnimeLogon doesn't have, the message says it may need a newer version. Before, it only said that the component's markup had an error.
 - On a theme's page, in the theme library and in the lock screen preview, a blurred wallpaper that is a web page, a plug-in or a scene moves more smoothly.
+- The settings app no longer stops responding for a moment each minute while the theme library draws the pictures of the themes again with the new time. They are drawn in the background, and each card keeps its picture until the new one is ready.
 - The lock screen can be previewed at an upright 9:16 as well: press the arrow beside **Preview lock screen**. A 1280 × 1024 display is called 5:4, no longer 4:3.
 - **Discover** is at the right end of the settings app's top bar in every version, not only the Steam version. **Create a wallpaper** there opens the Editor. Without Steam, the page links to AnimeLogon's page in the Steam store once there is one.
 
