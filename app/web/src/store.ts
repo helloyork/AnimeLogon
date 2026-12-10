@@ -719,8 +719,9 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 // everything again in it.
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
-// `updatePage` are the newer version's setup program and release page, where the check found them.
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics') => send('link', { to });
+// `updatePage` are the newer version's setup program and release page, where the check found them;
+// `store` is AnimeLogon's page in Steam's store, as discover.json names it (the Discover page without Steam).
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics' | 'store') => send('link', { to });
 // The check for a newer version, on or off; turned on, it asks now.
 export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,

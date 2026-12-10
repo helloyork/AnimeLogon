@@ -52,6 +52,95 @@ TEST(UpdatesReadGitHubsAndGitCodesLatestRelease) {
     CHECK(updates::PageLink(updates::kGitCode, L"1.1.0") == L"https://gitcode.com/nominaawa/AnimeLogon/releases/v1.1.0");
 }
 
+TEST(DiscoverOpensOnlyPagesOfSteamsStore) {
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480/Spacewar/"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com/app/480/?l=schinese&utm_source=x#top"));
+    CHECK(updates::IsStoreLink(L"HTTPS://Store.SteamPowered.com/app/480/"));
+    CHECK(updates::IsStoreLink(L"https://store.steampowered.com"));
+    CHECK(!updates::IsStoreLink(L""));
+    CHECK(!updates::IsStoreLink(L"http://store.steampowered.com/app/480/"));       // not https
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com.evil.com/app/"));  // another host
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com@evil.com/"));      // an account at another host
+    CHECK(!updates::IsStoreLink(L"https://user@store.steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com:8443/app/480/"));  // a port
+    CHECK(!updates::IsStoreLink(L"https://steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://evilstore.steampowered.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"https://steamcommunity.com/app/480/"));
+    CHECK(!updates::IsStoreLink(L"steam://store/480"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/480/ x"));     // a space
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/\"480"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com\\@evil.com/"));
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/app/\x00e9"));     // not ASCII
+    CHECK(!updates::IsStoreLink(L"https://store.steampowered.com/" + std::wstring(2100, L'a')));
+}
+
+TEST(DiscoverReadsTheStorePageFromDiscoverJson) {
+    std::wstring store = L"left over";
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": "https://store.steampowered.com/app/480/Spacewar/"})", &store));
+    CHECK(store == L"https://store.steampowered.com/app/480/Spacewar/");
+    // As the repository has it until the store page is there.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": ""})", &store) && store.empty());
+    CHECK(updates::ReadDiscover(L"\xFEFF{\"format\": 1, \"store\": \"https://store.steampowered.com/app/1/\"}", &store) &&
+          store == L"https://store.steampowered.com/app/1/");
+    // Read, but naming no page this version opens: the next place is not asked.
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": "https://example.com/"})", &store) && store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 1, "store": 5})", &store) && store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 1})", &store) && store.empty());
+    CHECK(updates::ReadDiscover(LR"({"format": 2, "store": "https://store.steampowered.com/app/480/"})", &store) && store.empty());
+    // Not a discover.json: the next place is asked.
+    CHECK(!updates::ReadDiscover(LR"({"store": "https://store.steampowered.com/app/480/"})", &store) && store.empty());
+    CHECK(!updates::ReadDiscover(LR"({"format": "1", "store": "https://store.steampowered.com/app/480/"})", &store));
+    CHECK(!updates::ReadDiscover(LR"({"format": 0})", &store));
+    CHECK(!updates::ReadDiscover(L"[]", &store));
+    CHECK(!updates::ReadDiscover(L"<html><body>Sign in</body></html>", &store));
+    CHECK(!updates::ReadDiscover(L"", &store));
+    CHECK(std::wstring(updates::kDiscoverUrls[0]) == L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json");
+    CHECK(std::wstring(updates::kDiscoverUrls[1]) == L"https://gitcode.com/nominaawa/AnimeLogon/raw/master/discover.json");
+}
+
+namespace {
+
+// Reads discover.json from `text`, written to a file of its own, through a message-only window as the
+// settings window gets the answer.
+updates::DiscoverAnswer DiscoverFrom(const std::string &text) {
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring file = std::wstring(temp) + L"animelogon-discover-test.json";
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD wrote = 0;
+    WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
+    CloseHandle(h);
+    constexpr UINT kDone = WM_APP + 2;
+    HWND window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    updates::DiscoverAnswer answer;
+    {
+        updates::DiscoverCheck check(L"0.0.1", file, window, kDone);
+        const ULONGLONG until = GetTickCount64() + 10000;
+        MSG msg;
+        while (GetTickCount64() < until) {
+            if (PeekMessageW(&msg, window, kDone, kDone, PM_REMOVE)) break;
+            Sleep(10);
+        }
+        answer = check.answer();
+    }
+    DestroyWindow(window);
+    DeleteFileW(file.c_str());
+    return answer;
+}
+
+}  // namespace
+
+TEST(DiscoverReadsAFileInsteadWhenOneIsNamed) {
+    updates::DiscoverAnswer a = DiscoverFrom(R"({"format": 1, "store": "https://store.steampowered.com/app/480/"})");
+    CHECK(a.done && a.host == L"file" && a.store == L"https://store.steampowered.com/app/480/");
+    a = DiscoverFrom(R"({"format": 1, "store": ""})");
+    CHECK(a.done && a.host == L"file" && a.store.empty());
+    // Larger than discover.json can be: not read.
+    a = DiscoverFrom(R"({"format": 1, "store": "https://store.steampowered.com/app/480/", "pad": ")" + std::string(17000, 'x') + "\"}");
+    CHECK(a.done && a.host.empty() && a.store.empty());
+}
+
 namespace {
 
 // Runs one check to its answer, through a message-only window as the settings window gets it.

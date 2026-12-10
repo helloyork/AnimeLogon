@@ -48,6 +48,7 @@ Changes merged into the develop branch for the next release.
 - When a component can't be imported because it uses something this version of AnimeLogon doesn't have, the message says it may need a newer version. Before, it only said that the component's markup had an error.
 - On a theme's page, in the theme library and in the lock screen preview, a blurred wallpaper that is a web page, a plug-in or a scene moves more smoothly.
 - The lock screen can be previewed at an upright 9:16 as well: press the arrow beside **Preview lock screen**. A 1280 × 1024 display is called 5:4, no longer 4:3.
+- **Discover** is at the right end of the settings app's top bar in every version, not only the Steam version. **Create a wallpaper** there opens the Editor. Without Steam, the page links to AnimeLogon's page in the Steam store once there is one.
 
 ### Fixed
 

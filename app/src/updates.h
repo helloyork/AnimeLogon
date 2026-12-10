@@ -7,6 +7,8 @@
 // that answered just now: the setup program is asked for its first byte at each place that lists
 // it, in the order the interface language suggests (the mirror first in Chinese), and the first
 // that sends it is the link. Nothing but the program's name and version is sent.
+//
+// The same requests read what the Discover page shows in a version without Steam (DiscoverCheck below).
 #pragma once
 
 #include <windows.h>
@@ -77,5 +79,48 @@ private:
 // The person's switch, kept per account in HKCU\Software\AnimeLogon ("CheckForUpdates", 0 for off).
 bool Enabled();
 DWORD SetEnabled(bool on);
+
+// --- the Discover page without Steam ---------------------------------------------------------
+//
+// A version without Steam has no Workshop to show on its Discover page. What the page shows instead
+// is read from discover.json at the root of the repository's master branch, so that it can change
+// without a new release: {"format": 1, "store": "https://store.steampowered.com/app/<id>/..."}, or
+// an empty store for none. GitHub is asked first and GitCode's mirror only when GitHub gives no
+// readable answer. Nothing but the program's name and version is sent.
+
+// Whether `url` is a page of Steam's store: https, on store.steampowered.com exactly (no port, no
+// account), printable ASCII only. Nothing else is opened from discover.json.
+bool IsStoreLink(std::wstring_view url);
+
+// Reads discover.json. False when `json` is not one (unreadable, not an object, no format number),
+// so that the next place is asked; true otherwise, with the store page in `store` when it names one
+// this version can use: format 1 and IsStoreLink. A later format is read as naming none.
+bool ReadDiscover(std::wstring_view json, std::wstring *store);
+
+// Where discover.json is read from, in order.
+extern const wchar_t *const kDiscoverUrls[2];
+
+struct DiscoverAnswer {
+    bool done = false;
+    std::wstring store;  // the Steam store's page, or empty
+    std::wstring host;   // the place that answered (github.com, gitcode.com), or empty when none did
+};
+
+// One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
+// answer. With `file`, that file is read instead of the network (only for testing in the sandbox).
+// Destroying it stops a reading still running at once.
+class DiscoverCheck {
+public:
+    DiscoverCheck(std::wstring own, std::wstring file, HWND window, UINT done);
+    ~DiscoverCheck();
+    DiscoverCheck(const DiscoverCheck &) = delete;
+    DiscoverCheck &operator=(const DiscoverCheck &) = delete;
+
+    DiscoverAnswer answer() const;
+
+private:
+    struct State;
+    std::shared_ptr<State> state_;
+};
 
 }  // namespace updates
