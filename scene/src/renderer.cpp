@@ -136,12 +136,26 @@ struct Renderer::State {
     ComPtr<ID3D11RasterizerState> raster;
     // The part of the canvas what is being drawn can be seen on (scenestage.h Stage).
     RECT seen{};
-    // What is drawn now lies as it does on the canvas, or in the own picture of a group that lies on it without turning,
-    // where `seenHere` has the sides of what can be seen (RestPicture); not in that of a turned group.
+    // What is drawn now lies as it does on the canvas, or in the own picture of a group on it, where `seenHere` has the
+    // sides of what can be seen (RestPicture); not in a bent layer's own picture.
     bool onCanvas = true;
     using Edges = std::array<double, 4>;  // left, top, right, bottom
-    std::optional<Edges> seenHere;
-    Edges SeenHere() const { return seenHere ? *seenHere : Edges{(double)seen.left, (double)seen.top, (double)seen.right, (double)seen.bottom}; }
+    // The part of the canvas that can be seen, in the frame of what is drawn now: its left, top, right and bottom
+    // side, each the line beyond which a point p is when x * p.x + y * p.y > c, with (x, y) of length 1, so that
+    // the difference is how far beyond, in that frame's pixels. A turned group turns them; they stay a
+    // parallelogram, `height` apart at the top and the bottom.
+    struct Seen {
+        struct Side {
+            double x = 0, y = 0, c = 0;
+        };
+        std::array<Side, 4> sides;
+        double height = 0;
+        bool upright = true;  // the sides are the frame's own left, top, right and bottom
+        static Seen Upright(const Edges &e) { return {{{{-1, 0, -e[0]}, {0, -1, -e[1]}, {1, 0, e[2]}, {0, 1, e[3]}}}, e[3] - e[1], true}; }
+        double Beyond(int side, sg::Point p) const { return sides[side].x * p.x + sides[side].y * p.y - sides[side].c; }
+    };
+    std::optional<Seen> seenHere;
+    Seen SeenHere() const { return seenHere ? *seenHere : Seen::Upright({(double)seen.left, (double)seen.top, (double)seen.right, (double)seen.bottom}); }
     std::map<std::wstring, Texture> pictures;               // images, masks and video first frames by asset id
     std::map<std::wstring, std::vector<Texture>> sequences;  // frame sequences
     std::map<std::wstring, Texture> chosen;                  // pictures the user chose, by <image> setting id
@@ -776,23 +790,23 @@ struct Renderer::State {
 
     // What there is beyond the sides of a layer's box, which `q` carries onto the target. One that fills the screen
     // ends with its box. Any other may be anywhere, and sways whole, unless a side is along an edge of what can be
-    // seen, as that of a figure is which the picture cuts off; a little inside it, it is free again.
+    // seen, as that of a figure is which the picture cuts off; a little inside it, it is free again. In a turned group
+    // a side is measured against what can be seen turned back into the group's frame: how far its nearer end is beyond
+    // a side of that, which is no further than the layer's side can then go in towards it.
     Room RoomFor(const sg::Placed &p, const Affine &q) const {
         Room room;
         if (p.full) room.sides = {};
         if (p.full || !onCanvas) return room;
-        const Edges e = SeenHere();
-        const double left = e[0], top = e[1], right = e[2], bottom = e[3];
-        const double within = std::max(1e-9, .005 * (bottom - top));
+        const Seen s = SeenHere();
+        const double within = std::max(1e-9, .005 * s.height);
         const sg::Point corners[]{q({0, 1}), q({0, 0}), q({1, 0}), q({1, 1})};
         const double lengths[]{std::hypot(q.a, q.b), std::hypot(q.c, q.d)};
         for (int i = 0; i < 4; ++i) {
             const sg::Point a = corners[i], b = corners[(i + 1) % 4];
-            const double out = std::max({std::min(left - a.x, left - b.x), std::min(top - a.y, top - b.y),
-                                         std::min(a.x - right, b.x - right), std::min(a.y - bottom, b.y - bottom)});
+            const double out = std::max({std::min(s.Beyond(0, a), s.Beyond(0, b)), std::min(s.Beyond(1, a), s.Beyond(1, b)),
+                                         std::min(s.Beyond(2, a), s.Beyond(2, b)), std::min(s.Beyond(3, a), s.Beyond(3, b))});
             const double inset = std::max(0.0, -out) / within;
-            if (inset < 1) room.sides[i] = (float)std::min<double>(Room::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));
-        }
+            if (inset < 1) room.sides[i] = (float)std::min<double>(Room::kFree, std::max(0.0, out) / std::max(1e-9, lengths[i % 2]) + .1 * inset / (1 - inset));        }
         return room;
     }
     // What a bent layer spans. Held at its sides, a point is somewhere between where it rests and where its bones
@@ -1082,15 +1096,30 @@ struct Renderer::State {
         std::copy(map, map + 4, c->maskMap);
     }
     // Where what can be seen lies in a picture that `onTarget` puts onto what is being drawn into now: the sides of the
-    // part of the canvas that can be seen, in the picture's pixels. None where the picture is turned on it, or what is
-    // drawn now does not lie as it does on the canvas.
-    std::optional<Edges> SeenIn(const Affine &onTarget) const {
-        if (!onCanvas || std::abs(onTarget.b) > 1e-9 * std::abs(onTarget.a) || std::abs(onTarget.c) > 1e-9 * std::abs(onTarget.d) || onTarget.Flat())
-            return std::nullopt;
-        const Edges now = SeenHere();
-        const Affine back = onTarget.Inverse();
-        const sg::Point a = back({now[0], now[1]}), b = back({now[2], now[3]});
-        return Edges{std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)};
+    // part of the canvas that can be seen, in the picture's pixels, turned with it where it is turned on it. None where
+    // what is drawn now does not lie as it does on the canvas, or the picture is flat.
+    std::optional<Seen> SeenIn(const Affine &onTarget) const {
+        if (!onCanvas || onTarget.Flat()) return std::nullopt;
+        const Seen now = SeenHere();
+        const bool turned = std::abs(onTarget.b) > 1e-9 * std::abs(onTarget.a) || std::abs(onTarget.c) > 1e-9 * std::abs(onTarget.d);
+        if (now.upright && !turned) {
+            const Affine back = onTarget.Inverse();
+            const sg::Point a = back({-now.sides[0].c, -now.sides[1].c}), b = back({now.sides[2].c, now.sides[3].c});
+            return Seen::Upright({std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y)});
+        }
+        // A side x * t.x + y * t.y = c of the target, where t = onTarget(p), is one of the picture's, by the length of
+        // its new direction: how far beyond it a point is shrinks or grows as the picture is scaled on the target.
+        Seen out;
+        out.upright = false;
+        for (int i = 0; i < 4; ++i) {
+            const Seen::Side &s = now.sides[i];
+            const double x = s.x * onTarget.a + s.y * onTarget.b, y = s.x * onTarget.c + s.y * onTarget.d, length = std::hypot(x, y);
+            if (!(length > 0)) return std::nullopt;
+            out.sides[i] = {x / length, y / length, (s.c - s.x * onTarget.e - s.y * onTarget.f) / length};
+        }
+        // The top and the bottom stay parallel, facing away from each other.
+        out.height = out.sides[1].c + out.sides[3].c;
+        return out;
     }
     // The node's content with `effects` run over it, in its own picture: drawn again only when something it
     // depends on has changed. `placed` puts its box onto the target: a group's layers that reach the side of what can be
@@ -1099,15 +1128,19 @@ struct Renderer::State {
                      size_t depth, Effected *kept, std::wstring *why, const Affine *placed = nullptr) {
         Effected &e = *kept;
         const int M = e.margin, w = W + 2 * M, h = H + 2 * M;
-        const std::optional<Edges> here = placed ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
+        const std::optional<Seen> here = placed ? SeenIn(*placed * Scale(box.w / W, box.h / H) * Move(-M, -M)) : std::nullopt;
         std::string key;
         LocalKey(p, effects, W, H, M, &key);
         if (std::any_of(effects.begin(), effects.end(), [](const auto &effect) { return EffectChain::Pushes(*effect.effect); })) RoomKey(p, room, &key);
         // Where the picture is well inside what can be seen, nothing in it is held, wherever it is.
         if (here) {
-            const double within = .005 * ((*here)[3] - (*here)[1]);
-            if (!((*here)[0] + within <= 0 && (*here)[1] + within <= 0 && (*here)[2] - within >= w && (*here)[3] - within >= h))
-                key.append((const char *)here->data(), sizeof(Edges));
+            const double within = .005 * here->height;
+            bool inside = true;
+            for (int i = 0; i < 4; ++i)
+                for (const sg::Point corner : {sg::Point{0, 0}, sg::Point{(double)w, 0}, sg::Point{0, (double)h}, sg::Point{(double)w, (double)h}})
+                    inside = inside && here->Beyond(i, corner) + within <= 0;
+            if (!inside)
+                for (const Seen::Side &side : here->sides) key.append((const char *)&side, sizeof(side));
         }
         if (key != e.key || !e.picture.texture) {
             e.key.clear();
@@ -1119,7 +1152,7 @@ struct Renderer::State {
             const float clear[4]{};
             context->ClearRenderTargetView(picture.target.Get(), clear);
             const bool outside = onCanvas;
-            const std::optional<Edges> was = seenHere;
+            const std::optional<Seen> was = seenHere;
             onCanvas = here.has_value();
             seenHere = here;
             const bool drew = DrawContent(p, Move(M, M) * Scale(W / box.w, H / box.h), box, parentBox, depth, picture, {}, why);
