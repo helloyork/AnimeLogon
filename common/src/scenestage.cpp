@@ -52,8 +52,38 @@ Affine operator*(const Affine &m, const Affine &n) {
             m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f};
 }
 
+std::vector<Area> WallDisplays(const std::vector<Area> &displays) {
+    if (displays.size() < 2 || displays.size() > kMaxWallDisplays) return {};
+    Area box{displays[0].left, displays[0].top, displays[0].right, displays[0].bottom};
+    for (const Area &d : displays) {
+        if (!(d.right > d.left && d.bottom > d.top)) return {};
+        box = {std::min(box.left, d.left), std::min(box.top, d.top), std::max(box.right, d.right), std::max(box.bottom, d.bottom)};
+    }
+    // Every cell the displays' edges cut the box into is on one of them, or the wall has a hole.
+    std::vector<double> xs, ys;
+    for (const Area &d : displays) {
+        xs.insert(xs.end(), {d.left, d.right});
+        ys.insert(ys.end(), {d.top, d.bottom});
+    }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    bool covered = true;
+    for (size_t i = 0; covered && i + 1 < xs.size(); ++i)
+        for (size_t j = 0; covered && j + 1 < ys.size(); ++j) {
+            if (xs[i] == xs[i + 1] || ys[j] == ys[j + 1]) continue;
+            const double x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2;
+            covered = std::any_of(displays.begin(), displays.end(), [&](const Area &d) { return x > d.left && x < d.right && y > d.top && y < d.bottom; });
+        }
+    if (covered) return {};
+    std::vector<Area> out;
+    const double w = box.right - box.left, h = box.bottom - box.top;
+    for (const Area &d : displays) out.push_back({(d.left - box.left) / w, (d.top - box.top) / h, (d.right - box.left) / w, (d.bottom - box.top) / h});
+    return out;
+}
+
 Stage StageOn(const Document &document, double canvasW, double canvasH, const Framing &framing) {
     Stage s;
+    s.displays = framing.displays;
     s.width = document.width;
     s.height = document.height;
     s.canvasW = canvasW;
@@ -74,7 +104,7 @@ Stage StageOn(const Document &document, double canvasW, double canvasH, const Fr
 
 Ground GroundOf(const Stage &stage, const Frame &frame, const Placed &node) {
     if (node.space == Space::Screen)
-        return {Affine::Scale(stage.unit, stage.unit), {stage.canvasW / stage.unit, stage.canvasH / stage.unit}, true};
+        return {Affine::Scale(stage.unit, stage.unit), {stage.canvasW / stage.unit, stage.canvasH / stage.unit}, true, stage.displays};
     // The camera moves each node by its depth: far ones barely, near ones fully.
     const double d = node.depth, zoom = 1 + (frame.cameraScale - 1) * d;
     const Affine camera = Affine::Move(stage.width / 2, stage.height / 2) * Affine::Turn(frame.cameraRotation * d) * Affine::Scale(zoom, zoom) *
@@ -82,13 +112,39 @@ Ground GroundOf(const Stage &stage, const Frame &frame, const Placed &node) {
     return {stage.map * camera, {stage.width, stage.height}, false};
 }
 
+Point AnchorCorner(const Ground &g, int anchor) {
+    const double ax = (anchor % 3) * .5, ay = (anchor / 3) * .5;
+    const Point whole{ax * g.box.w, ay * g.box.h};
+    if (g.displays.empty()) return whole;
+    // Seen when a display has the point, a hair inside from it towards the middle: a corner of the box that is on the
+    // edge of a display counts, a corner where there is none does not. The middle of a side, or the middle, on the
+    // meeting of displays stays where it is.
+    const double x = ax + (.5 - ax) * 1e-6, y = ay + (.5 - ay) * 1e-6;
+    for (const Area &d : g.displays)
+        if (x >= d.left && x <= d.right && y >= d.top && y <= d.bottom) return whole;
+    // The same point of the nearest display, by the canvas's pixels; of two as near, the earlier (the primary first).
+    Point best = whole;
+    double nearest = -1;
+    for (const Area &d : g.displays) {
+        const Point at{(d.left + ax * (d.right - d.left)) * g.box.w, (d.top + ay * (d.bottom - d.top)) * g.box.h};
+        const double apart = (at.x - whole.x) * (at.x - whole.x) + (at.y - whole.y) * (at.y - whole.y);
+        if (nearest < 0 || apart < nearest) {
+            nearest = apart;
+            best = at;
+        }
+    }
+    return best;
+}
+
 Point AnchorAt(const Ground &g, const Placed &p, Point xy) {
     if (!g.screen) return xy;
-    return {(p.anchor % 3) * .5 * g.box.w + xy.x * g.box.h / 100, (p.anchor / 3) * .5 * g.box.h + xy.y * g.box.h / 100};
+    const Point corner = AnchorCorner(g, p.anchor);
+    return {corner.x + xy.x * g.box.h / 100, corner.y + xy.y * g.box.h / 100};
 }
 Point AnchorFrom(const Ground &g, const Placed &p, Point at) {
     if (!g.screen) return at;
-    return {(at.x - (p.anchor % 3) * .5 * g.box.w) * 100 / g.box.h, (at.y - (p.anchor / 3) * .5 * g.box.h) * 100 / g.box.h};
+    const Point corner = AnchorCorner(g, p.anchor);
+    return {(at.x - corner.x) * 100 / g.box.h, (at.y - corner.y) * 100 / g.box.h};
 }
 
 Affine PlaceIn(const Ground &g, const Placed &p, Size box) {

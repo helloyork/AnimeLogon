@@ -1725,7 +1725,8 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
     if (entry.failed || tooSlow || wallpaper.sceneLegacy || entry.preview->Still()) {
         if (StillFrame(id, width, height, query, &entry, bytes, headers)) return true;
-        Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
+        Picture still; const auto look=library_.Edited(id);
+        if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus,ParamSize(query, L"h", 0, 2400) == 0 ? Wall(width, height) : std::vector<Screen>())) *bytes=Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
     }
@@ -2310,6 +2311,8 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
         *headers = kSameFrame;
         return true;
     }
+    // A picture of the whole wall holds what the scene places by the display on its displays.
+    if (ParamSize(query, L"h", 0, 2400) == 0) input.framing.displays = WallAreas();
     if (entry->hears && motion) SceneSound(entry, time, false, &input.data);
     std::wstring why;
     bool fresh = false;

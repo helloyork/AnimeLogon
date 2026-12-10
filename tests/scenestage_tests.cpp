@@ -201,6 +201,38 @@ TEST(SceneCornersAreWhereTheRendererDraws) {
 }
 
 // A picture as a wallpaper, and as a scene of its shape that shows nothing else.
+// A wall of displays that covers the box round them has no displays to hold anything on; an L of three does, and of a
+// corner none of them has, the anchor is the same corner of the display nearest it. Back from a place the same way.
+TEST(SceneOnAnLShapedWallAnchorsWhereADisplayIs) {
+    CHECK((sg::WallDisplays({{0, 0, 1920, 1080}, {1920, 0, 3840, 1080}}).empty()));
+    CHECK((sg::WallDisplays({{0, 0, 1920, 1080}, {0, 1080, 1920, 2160}}).empty()));
+    CHECK((sg::WallDisplays({{0, 0, 10, 10}, {10, 0, 20, 10}, {0, 10, 10, 20}, {10, 10, 20, 20}}).empty()));
+    CHECK((sg::WallDisplays({{0, 0, 1920, 1080}}).empty()));
+    // A display to the left of the primary one, one to the right below: the primary keeps the first place.
+    const std::vector<sg::Area> l = sg::WallDisplays({{0, 0, 3840, 2160}, {3840, 0, 7680, 2160}, {0, 2160, 3840, 4320}});
+    CHECK((l.size() == 3 && l[0] == sg::Area{0, 0, .5, .5} && l[1] == sg::Area{.5, 0, 1, .5} && l[2] == sg::Area{0, .5, .5, 1}));
+    const std::vector<sg::Area> left = sg::WallDisplays({{0, 0, 100, 50}, {-100, 50, 0, 100}});
+    CHECK((left.size() == 2 && left[0] == sg::Area{.5, 0, 1, .5} && left[1] == sg::Area{0, .5, .5, 1}));
+    // The wall in stage units, as the display's ground of a 7680 x 4320 canvas at one point a pixel.
+    sg::Ground g{sg::Affine{}, {7680, 4320}, true, l};
+    const auto at = [&](int anchor) { const sg::Point p = sg::AnchorCorner(g, anchor); return std::array<double, 2>{p.x, p.y}; };
+    // Of the corners the displays have and of the middles where they meet, the wall's own.
+    CHECK(((at(0) == std::array<double, 2>{0, 0}) && (at(2) == std::array<double, 2>{7680, 0}) && (at(6) == std::array<double, 2>{0, 4320})));
+    CHECK(((at(4) == std::array<double, 2>{3840, 2160}) && (at(5) == std::array<double, 2>{7680, 2160}) && (at(7) == std::array<double, 2>{3840, 4320})));
+    // The bottom right is nobody's: the display on the right is nearer (2160 pixels up) than the one below (3840 left).
+    CHECK(((at(8) == std::array<double, 2>{7680, 2160})));
+    // A node 5 % of the height in from it, and back.
+    sg::Placed p;
+    p.anchor = 8;
+    const sg::Point xy = sg::AnchorAt(g, p, {-5, -5});
+    CHECK(std::abs(xy.x - (7680 - 216)) < 1e-9 && std::abs(xy.y - (2160 - 216)) < 1e-9);
+    const sg::Point back = sg::AnchorFrom(g, p, xy);
+    CHECK(std::abs(back.x + 5) < 1e-9 && std::abs(back.y + 5) < 1e-9);
+    // Without the displays, the wall's corner.
+    g.displays.clear();
+    CHECK(((at(8) == std::array<double, 2>{7680, 4320})));
+}
+
 TEST(SceneLiesOnTheDisplayAsItsPictureDid) {
     const int shapes[][2] = {{960, 540}, {1032, 432}, {432, 768}, {640, 480}};
     const Focus focal[] = {{}, {.2f, .3f}, {1, 1}};

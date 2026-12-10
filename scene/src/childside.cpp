@@ -73,6 +73,11 @@ bool ReadInputs(const ipc::Command &c, Inputs *out) {
         d.mediaState = Word(ipc::kMediaStates, c.mediaState);
         in.framing.fit = c.fit <= (uint32_t)Scaling::Stretch ? (Scaling)c.fit : Scaling::Fill;
         in.framing.focus = {std::clamp(Finite(c.focusX, .5f), 0.f, 1.f), std::clamp(Finite(c.focusY, .5f), 0.f, 1.f)};
+        in.framing.displays.clear();
+        for (uint32_t i = 0; i < std::min<uint32_t>(c.displayCount, (uint32_t)std::size(c.displays)); ++i) {
+            const auto part = [&](int k) { return (double)std::clamp(Finite(c.displays[i][k], 0), 0.f, 1.f); };
+            in.framing.displays.push_back({part(0), part(1), part(2), part(3)});
+        }
         in.videoSequence = c.videoSequence;
         const std::string text(c.values, std::min<size_t>(c.valuesBytes, sizeof(c.values)));
         const std::string pieces(c.pieces, std::min<size_t>(c.piecesBytes, sizeof(c.pieces)));

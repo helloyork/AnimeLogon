@@ -1751,6 +1751,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation, (float)in.framing.fit,
                          in.framing.focus.x, in.framing.focus.y};
     key.append((const char *)camera, sizeof(camera));
+    for (const sg::Area &a : in.framing.displays) key.append((const char *)&a, sizeof(a));
     for (const auto &p : frame.nodes) s.Key(p, &key);
     D3D11_TEXTURE2D_DESC od{};
     output->GetDesc(&od);

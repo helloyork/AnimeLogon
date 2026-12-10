@@ -60,6 +60,11 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
     c.mediaState = IndexOf(ipc::kMediaStates, d.mediaState);
     c.fit = (uint32_t)in.framing.fit;
     c.focusX = in.framing.focus.x; c.focusY = in.framing.focus.y;
+    c.displayCount = (uint32_t)std::min(in.framing.displays.size(), std::size(c.displays));
+    for (uint32_t i = 0; i < c.displayCount; ++i) {
+        const scenegraph::Area &a = in.framing.displays[i];
+        c.displays[i][0] = (float)a.left; c.displays[i][1] = (float)a.top; c.displays[i][2] = (float)a.right; c.displays[i][3] = (float)a.bottom;
+    }
     std::string text;
     for (const std::wstring &id : in.pieces) text += ToUtf8(id) + "\n";
     c.piecesBytes = text.size() <= sizeof(c.pieces) ? (uint32_t)text.size() : 0;
@@ -82,6 +87,7 @@ struct Host::State {
     size_t capacity = 0;
     int width = 0, height = 0;
     bool importing = false, received = false;
+    bool measures = false;  // scene.exe times a trial of its own before it draws (Tier::calibrated false)
     LONG frame = 0, shown = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -126,8 +132,7 @@ struct Host::State {
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
     bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0, bool aside = false) {
-        // Importing holds the package's pictures, their decoded pixels and the textures at once.
-        memoryLimit = updates ? ipc::kLiveMemory : (importing ? 2048ull : 1024ull) * 1024 * 1024;
+        memoryLimit = updates ? ipc::kLiveMemory : RendererMemoryLimit(width, height, room, measures, importing);
         sandbox::Options o;
         o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
@@ -145,6 +150,21 @@ struct Host::State {
         return true;
     }
 };
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing) {
+    // The allowance for the scene: its pictures, effects and particles, which whoever made the scene chooses, and up to a
+    // 4K display the frames it is asked for. Importing holds the package's pictures, their decoded pixels and the
+    // textures at once.
+    constexpr uint64_t kMiB = 1024 * 1024;
+    const uint64_t scene = (importing ? 2048 : 1024) * kMiB;
+    // On a larger canvas, room besides for the frames, whose size the displays choose: the shared texture of the frame and
+    // its pieces, the video input, the canvas drawn on with a piece and what is under it, a group's or an effect's
+    // picture, and while it times a trial a frame of that as well -- each four bytes a pixel beyond a 4K display's.
+    // The allowance for what the scene itself chooses stays as it is.
+    const uint64_t pixels = (uint64_t)std::max(0, width) * (uint64_t)std::max(0, height), k4K = 3840ull * 2160;
+    if (pixels <= k4K) return scene;
+    const uint64_t surfaces = (1 + room) + 1 + 4 + (measures ? 1 + room : 0);
+    return scene + (pixels - k4K) * 4 * surfaces;
+}
 Host::Host() = default;
 Host::~Host() { Stop(); }
 void Host::Stop() {
@@ -178,7 +198,7 @@ bool Host::Start(ID3D11Device *device, const Files &files, int width, int height
     if (!options.live && (input.empty() || (!importing && input.size() > scenegraph::kMaxStoredBytes))) return Fail(why, L"the scene is too large");
     const size_t inputBytes = options.live ? sizeof(ipc::UpdateSection) : input.size();
     auto s = std::make_unique<State>(); s->device = device; device->GetImmediateContext(&s->context);
-    s->width = width; s->height = height; s->importing = importing; s->room = room;
+    s->width = width; s->height = height; s->importing = importing; s->room = room; s->measures = !tier.calibrated;
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC ad{};
     if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad))) return Fail(why, L"cannot identify the scene adapter");
     PSECURITY_DESCRIPTOR sd = nullptr;

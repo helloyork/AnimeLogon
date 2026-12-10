@@ -48,6 +48,9 @@ struct Options {
     // parent that must not wait.
     bool aside = false;
 };
+// The most memory (commit) a renderer drawing a canvas this large in `room` pieces may hold before its sandbox refuses it
+// any more (host.cpp says what makes it up). `measures`: it times a trial of its own first (Tier::calibrated false).
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing);
 class Host {
 public:
     Host();

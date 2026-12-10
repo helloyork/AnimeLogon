@@ -133,6 +133,20 @@ TEST(SceneRendererStillBeingMadeHoldsNobody) {
     CHECK(kept.Ready());
 }
 
+// A renderer may hold what the scene itself chooses whatever the canvas, and on a canvas larger than a 4K display what
+// its frames, of a size the displays choose, take besides.
+TEST(SceneRendererMayHoldWhatItsWallTakes) {
+    constexpr uint64_t kMiB = 1024 * 1024;
+    CHECK(scene::RendererMemoryLimit(1920, 1080, 0, false, false) == 1024 * kMiB);
+    CHECK(scene::RendererMemoryLimit(3840, 2160, 4, true, false) == 1024 * kMiB);
+    CHECK(scene::RendererMemoryLimit(3840, 2160, 0, false, true) == 2048 * kMiB);
+    // Three 4K displays in an L, in three pieces: the frame and its pieces, the video, the canvas and three more.
+    const uint64_t beyond = (7680ull * 4320 - 3840ull * 2160) * 4;
+    CHECK(scene::RendererMemoryLimit(7680, 4320, 3, false, false) == 1024 * kMiB + beyond * 9);
+    // Timing a trial of its own, a frame of them all again.
+    CHECK(scene::RendererMemoryLimit(7680, 4320, 3, true, false) == 1024 * kMiB + beyond * 13);
+}
+
 // A renderer that gives up says why before it goes. However long ago it went, what it said is what the
 // parent is told, not only that it exited.
 TEST(SceneRendererThatGaveUpSaysWhyAfterItHasGone) {

@@ -38,7 +38,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
     }
     for (const auto &[id, size] : wanted) {
         auto [it, added] = entries_.try_emplace(id); auto &e = it->second;
-        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = {wallpapers[id]->fit,wallpapers[id]->focus}; e.pieces = wallpapers[id]->Pieces(); e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
+        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.framing = wallpapers[id]->Framing(); e.pieces = wallpapers[id]->Pieces(); e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
         const bool sameSettings = e.quality == (int)render_.quality && e.videoMemory == render_.videoMemory && e.particles == render_.particles;
         if (e.host && e.width == size.first && e.height == size.second && sameSettings && !e.blocked) continue;
         e.host.reset(); e.width = size.first; e.height = size.second;
