@@ -921,6 +921,33 @@ float PanelShift(float lo, float hi, float limit) {
     return 0.0f;
 }
 
+PanelFitting PanelFit(int column, float offset, float margin, float before, float after, float width, float height) {
+    constexpr float kNear = 0.5f;
+    PanelFitting fit;
+    const float made = std::max(width, height * kPanelMadeFor);
+    if (made <= width) return fit;
+    // Where the anchor and offset put the point it is held by, across a display `w` wide.
+    auto at = [&](float w) {
+        const float m = margin / 100.0f * std::min(w, height);
+        return (column == 0 ? m : column == 1 ? w / 2.0f : w - m) + offset / 100.0f * w;
+    };
+    float anchor = at(width);
+    const float there = at(made);
+    if (anchor <= 0.0f || anchor >= width) return fit;
+    // How far it hangs past each side of the display it is taken to be made for, as far as it may here,
+    // and how far past that it reaches here.
+    const float left = std::max(0.0f, before - there), right = std::max(0.0f, there + after - made);
+    const float overLeft = before - (anchor + left), overRight = after - (width - anchor + right);
+    // In from its own side, by no more than its margin lost, nor than the other side has room for.
+    const float lost = margin / 100.0f * (std::min(made, height) - std::min(width, height));
+    if (column == 2 && overRight > kNear) fit.shift = -std::min({overRight, lost, std::max(0.0f, -overLeft)});
+    if (column == 0 && overLeft > kNear) fit.shift = std::min({overLeft, lost, std::max(0.0f, -overRight)});
+    anchor += fit.shift;
+    if (before > anchor + left + kNear) fit.scale = std::min(fit.scale, (anchor + left) / before);
+    if (after > width - anchor + right + kNear) fit.scale = std::min(fit.scale, (width - anchor + right) / after);
+    return fit;
+}
+
 void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstring &forms) {
     if (!layout || forms.empty()) return;
     for (const auto &[start, length] : han::Runs(text)) layout->SetLocaleName(forms.c_str(), {(UINT32)start, (UINT32)length});
@@ -2636,63 +2663,76 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     const float between = w - 2.0f * margin;
     constexpr float kPastDisplay = 0.25f;
     bool any = false;
-    for (int pass = 0; pass < 3; ++pass) {
-        float shrink = 1.0f;
-        any = false;
-        for (size_t i = 0; i < lines.size(); ++i) {
-            Line &line = lines[i];
-            if (!Lay(line, panel, panel.lines[i], words[i], px)) return false;
-            if (!line.layout) continue;
-            any = true;
-            float wide = line.inkRight - line.inkLeft;
-            if (line.rooms.empty() ||
-                std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker || r.movie; })) {
-                if (wide > between && between > 0.0f) shrink = std::min(shrink, between / wide);
-                continue;
-            }
-            const float over = wide - (w + kPastDisplay);
-            if (over <= 0.0f) continue;
-            float lengths = 0.0f;
-            for (const Line::Room &r : line.rooms)
-                if (!r.ticker && !r.movie) lengths += r.width;
-            if (over < lengths) {  // the spectra can give up that much
-                if (!Lay(line, panel, panel.lines[i], words[i], px, (lengths - over) / lengths)) return false;
-                wide = line.inkRight - line.inkLeft;
-            }
-            if (wide > w + 1.0f) shrink = std::min(shrink, w / wide);  // its text alone is wider
-        }
-        if (shrink >= 1.0f || pass == 2) break;
-        px *= shrink;
-    }
-    if (!any) return true;  // nothing to draw
-
-    // Vertical positions from the first line's baseline. Each further line starts its ink
-    // `gap` below the baseline above it.
     std::vector<float> baselines(lines.size(), 0.0f);
-    float top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f, previous = 0.0f;
-    bool first = true;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const Line &l = lines[i];
-        if (!l.layout) continue;
-        baselines[i] = first ? 0.0f : previous + panel.lines[i].gap * px + (l.baseline - l.inkTop);
-        if (first) top = l.inkTop - l.baseline;
-        bottom = std::max(bottom, baselines[i] + l.inkBottom - l.baseline);
-        previous = lastBaseline = baselines[i] + l.below;
-        first = false;
-    }
-
+    float top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f, before = 0.0f, after = 0.0f, spill = 0.0f;
+    PanelFitting fitting;
     // Each line is placed by a reference point: its left ink edge, its centre or its right edge.
     auto ref = [&](const Line &l) {
         return alignColumn == 0 ? l.coreLeft : alignColumn == 1 ? (l.coreLeft + l.coreRight) / 2.0f : l.coreRight;
     };
-    float before = 0.0f, after = 0.0f, spill = 0.0f;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const Line &l = lines[i];
-        if (!l.layout) continue;
-        before = std::max(before, ref(l) - l.inkLeft);
-        after = std::max(after, l.inkRight - ref(l));
-        const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
-        spill = std::max(spill, l.spill + SpillOf(TurnOf(panel.lines[i].live, ink, px), ink));
+    // Laid out, then, on a display narrower than the one it is taken to be made for, moved in from its
+    // side and laid out again smaller about the point its anchor holds while its ink reaches past the
+    // sides further than it would there (PanelFit); one as wide as the display is centred on it
+    // instead (PanelShift).
+    for (int fit = 0;; ++fit) {
+        for (int pass = 0; pass < 3; ++pass) {
+            float shrink = 1.0f;
+            any = false;
+            for (size_t i = 0; i < lines.size(); ++i) {
+                Line &line = lines[i];
+                if (!Lay(line, panel, panel.lines[i], words[i], px)) return false;
+                if (!line.layout) continue;
+                any = true;
+                float wide = line.inkRight - line.inkLeft;
+                if (line.rooms.empty() ||
+                    std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker || r.movie; })) {
+                    if (wide > between && between > 0.0f) shrink = std::min(shrink, between / wide);
+                    continue;
+                }
+                const float over = wide - (w + kPastDisplay);
+                if (over <= 0.0f) continue;
+                float lengths = 0.0f;
+                for (const Line::Room &r : line.rooms)
+                    if (!r.ticker && !r.movie) lengths += r.width;
+                if (over < lengths) {  // the spectra can give up that much
+                    if (!Lay(line, panel, panel.lines[i], words[i], px, (lengths - over) / lengths)) return false;
+                    wide = line.inkRight - line.inkLeft;
+                }
+                if (wide > w + 1.0f) shrink = std::min(shrink, w / wide);  // its text alone is wider
+            }
+            if (shrink >= 1.0f || pass == 2) break;
+            px *= shrink;
+        }
+        if (!any) return true;  // nothing to draw
+
+        // Vertical positions from the first line's baseline. Each further line starts its ink
+        // `gap` below the baseline above it.
+        std::fill(baselines.begin(), baselines.end(), 0.0f);
+        top = 0.0f, bottom = 0.0f, lastBaseline = 0.0f;
+        float previous = 0.0f;
+        bool first = true;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Line &l = lines[i];
+            if (!l.layout) continue;
+            baselines[i] = first ? 0.0f : previous + panel.lines[i].gap * px + (l.baseline - l.inkTop);
+            if (first) top = l.inkTop - l.baseline;
+            bottom = std::max(bottom, baselines[i] + l.inkBottom - l.baseline);
+            previous = lastBaseline = baselines[i] + l.below;
+            first = false;
+        }
+
+        before = 0.0f, after = 0.0f, spill = 0.0f;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Line &l = lines[i];
+            if (!l.layout) continue;
+            before = std::max(before, ref(l) - l.inkLeft);
+            after = std::max(after, l.inkRight - ref(l));
+            const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
+            spill = std::max(spill, l.spill + SpillOf(TurnOf(panel.lines[i].live, ink, px), ink));
+        }
+        fitting = before + after < w ? PanelFit(column, panel.offsetX, panel.margin, before, after, w, h) : PanelFitting{};
+        if (fitting.scale >= 1.0f || fit == 3) break;
+        px *= fitting.scale;
     }
     float reach = 0.05f;
     for (const skin::Shadow &s : panel.shadows)
@@ -2723,7 +2763,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     if (FAILED(hr)) return false;
     Rooms(built, index, lines, size, px);
 
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
     const float refY = row == 0 ? top : row == 1 ? (top + lastBaseline) / 2.0f : lastBaseline;
     built.at = D2D1::Point2F(std::floor(anchorX - refX), std::floor(anchorY - (originY + refY)));
@@ -2796,44 +2836,58 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
     const float margin = panel.margin / 100.0f * std::min(w, h);
-    const float px = h * panel.size / 100.0f;
+    float px = h * panel.size / 100.0f;
     std::vector<Line> lines(panel.lines.size());
     // Each line's box -- its words' layout box, or the ink of shapes and images alone -- with the
     // point its origin names put at its x and y, in pixels from the panel's top left.
     std::vector<D2D1_RECT_F> boxes(lines.size());
     std::vector<bool> placed(lines.size(), false);
     float left = FLT_MAX, upper = FLT_MAX, right = -FLT_MAX, lower = -FLT_MAX, spill = 0.0f;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        Line &l = lines[i];
-        if (!Lay(l, panel, panel.lines[i], words[i], px) || !l.layout) continue;
-        const skin::Line &source = panel.lines[i];
-        // An element written straight in the panel carries its own place.
-        const skin::Live &where = source.wraps && !source.texts.empty() ? source.texts.front().live : source.live;
-        const D2D1_RECT_F own = l.words ? D2D1::RectF(0, 0, l.boxWidth, l.boxHeight)
-                                        : D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
-        const D2D1_POINT_2F o = OriginOf(own, where.origin);
-        const float dx = where.x * px - o.x, dy = where.y * px - o.y;
-        boxes[i] = D2D1::RectF(own.left + dx, own.top + dy, own.right + dx, own.bottom + dy);
-        placed[i] = true;
-        left = std::min(left, boxes[i].left), upper = std::min(upper, boxes[i].top);
-        right = std::max(right, boxes[i].right), lower = std::max(lower, boxes[i].bottom);
-        // Its ink may reach past its box; a line turned as a whole turns about its box.
-        const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft + dx, l.inkTop + dy, l.inkRight + dx, l.inkBottom + dy);
-        spill = std::max({spill, boxes[i].left - ink.left, ink.right - boxes[i].right, boxes[i].top - ink.top,
-                          ink.bottom - boxes[i].bottom});
-        spill = std::max(spill, l.spill + SpillOf(TurnOf(source.live, boxes[i], px), boxes[i]));
-    }
-    if (left > right) return true;  // nothing to draw
-    if (panel.width > 0.0f && panel.height > 0.0f) {  // its own box
-        left = 0.0f, upper = 0.0f, right = panel.width * px, lower = panel.height * px;
-    }
-    // What lies outside its box is still drawn: the bitmap reaches as far as the farthest line.
-    float reachLeft = left, reachTop = upper, reachRight = right, reachBottom = lower;
-    for (size_t i = 0; i < lines.size(); ++i)
-        if (placed[i]) {
-            reachLeft = std::min(reachLeft, boxes[i].left), reachTop = std::min(reachTop, boxes[i].top);
-            reachRight = std::max(reachRight, boxes[i].right), reachBottom = std::max(reachBottom, boxes[i].bottom);
+    float reachLeft = 0.0f, reachTop = 0.0f, reachRight = 0.0f, reachBottom = 0.0f;
+    PanelFitting fitting;
+    // Laid out, then, on a display narrower than the one it is taken to be made for, moved in from its
+    // side and laid out again smaller about the point its anchor holds while it reaches past the
+    // sides further than it would there (PanelFit); one as wide as the display is centred on it
+    // instead (PanelShift).
+    for (int fit = 0;; ++fit) {
+        std::fill(placed.begin(), placed.end(), false);
+        left = FLT_MAX, upper = FLT_MAX, right = -FLT_MAX, lower = -FLT_MAX, spill = 0.0f;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            Line &l = lines[i];
+            if (!Lay(l, panel, panel.lines[i], words[i], px) || !l.layout) continue;
+            const skin::Line &source = panel.lines[i];
+            // An element written straight in the panel carries its own place.
+            const skin::Live &where = source.wraps && !source.texts.empty() ? source.texts.front().live : source.live;
+            const D2D1_RECT_F own = l.words ? D2D1::RectF(0, 0, l.boxWidth, l.boxHeight)
+                                            : D2D1::RectF(l.inkLeft, l.inkTop, l.inkRight, l.inkBottom);
+            const D2D1_POINT_2F o = OriginOf(own, where.origin);
+            const float dx = where.x * px - o.x, dy = where.y * px - o.y;
+            boxes[i] = D2D1::RectF(own.left + dx, own.top + dy, own.right + dx, own.bottom + dy);
+            placed[i] = true;
+            left = std::min(left, boxes[i].left), upper = std::min(upper, boxes[i].top);
+            right = std::max(right, boxes[i].right), lower = std::max(lower, boxes[i].bottom);
+            // Its ink may reach past its box; a line turned as a whole turns about its box.
+            const D2D1_RECT_F ink = D2D1::RectF(l.inkLeft + dx, l.inkTop + dy, l.inkRight + dx, l.inkBottom + dy);
+            spill = std::max({spill, boxes[i].left - ink.left, ink.right - boxes[i].right, boxes[i].top - ink.top,
+                              ink.bottom - boxes[i].bottom});
+            spill = std::max(spill, l.spill + SpillOf(TurnOf(source.live, boxes[i], px), boxes[i]));
         }
+        if (left > right) return true;  // nothing to draw
+        if (panel.width > 0.0f && panel.height > 0.0f) {  // its own box
+            left = 0.0f, upper = 0.0f, right = panel.width * px, lower = panel.height * px;
+        }
+        // What lies outside its box is still drawn: the bitmap reaches as far as the farthest line.
+        reachLeft = left, reachTop = upper, reachRight = right, reachBottom = lower;
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (placed[i]) {
+                reachLeft = std::min(reachLeft, boxes[i].left), reachTop = std::min(reachTop, boxes[i].top);
+                reachRight = std::max(reachRight, boxes[i].right), reachBottom = std::max(reachBottom, boxes[i].bottom);
+            }
+        const float held = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
+        fitting = right - left < w ? PanelFit(column, panel.offsetX, panel.margin, held - reachLeft, reachRight - held, w, h) : PanelFitting{};
+        if (fitting.scale >= 1.0f || fit == 3) break;
+        px *= fitting.scale;
+    }
     float reach = 0.05f;
     for (const skin::Shadow &s : panel.shadows)
         reach = std::max(reach, s.blur * 3.0f + std::max(std::fabs(s.x), std::fabs(s.y)));
@@ -2866,7 +2920,7 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     Rooms(built, index, lines, size, px);
 
     // Placed by its box as a flow panel is by its ink.
-    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w;
+    const float anchorX = (column == 0 ? margin : column == 1 ? w / 2.0f : w - margin) + panel.offsetX / 100.0f * w + fitting.shift;
     const float anchorY = (row == 0 ? margin : row == 1 ? h / 2.0f : h - margin) + panel.offsetY / 100.0f * h;
     const float boxX = column == 0 ? left : column == 1 ? (left + right) / 2.0f : right;
     const float boxY = row == 0 ? upper : row == 1 ? (upper + lower) / 2.0f : lower;
