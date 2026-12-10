@@ -84,6 +84,7 @@ struct Host::RigJob {
     rigedit::From from;
     rigedit::Made made;
     std::wstring kept;  // the name the rig made is kept by in the project's folder, once it is
+    scenedraft::PixelsRef keptFile;  // and that file, read back
     int gesture = 0, seq = 0;
     bool again = false;  // the bones as they are, for a picture that has changed
     bool warm = false;   // only reads the pictures, which takes a moment the first time
@@ -111,12 +112,14 @@ void Host::StartRig(std::shared_ptr<RigJob> job) {
             j->from.margin = j->needs.margin;
             j->made = rigedit::Make(j->from, j->edits);
             ALOG(L"project: a rig in %.0f ms, and %.0f ms to read its picture", Now() - read, read - began);
-            // Written to the folder here too: compressed, hashed and flushed to the disk it held the window. One
-            // not kept is kept by Projects::Bend, or refused there.
+            // Written to the folder here too: compressed, hashed and flushed to the disk, it held the window. One
+            // not kept is kept by Projects::Bend, or refused there. Read back here as well, and held until the
+            // stroke is shown: the stage, reading it next on the window, is given the one held (Folder::Get).
             if (j->made.why.empty() && j->made.rig) {
                 std::vector<uint8_t> bytes = rig::Write(*j->made.rig);
                 const int size = (int)bytes.size();
                 j->kept = folder->Put({scenedraft::Format::Rig, size, 1, std::move(bytes)});
+                if (!j->kept.empty()) j->keptFile = folder->Get(j->kept);
             }
         }
         PostMessageW(window, kRigDone, number, 0);

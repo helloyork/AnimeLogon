@@ -533,9 +533,14 @@ std::wstring Folder::Put(const Pixels &pixels) {
     const std::wstring name = NameOf(pixels);
     if (!writable_ || name.empty()) return L"";
     // Written whole under this name, or not there.
-    if (GetFileAttributesW(PixelsPath(name).c_str()) != INVALID_FILE_ATTRIBUTES) return name;
-    const std::vector<uint8_t> file = Pack(pixels);
-    if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+    if (GetFileAttributesW(PixelsPath(name).c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const std::vector<uint8_t> file = Pack(pixels);
+        if (file.empty() || !paths::CreateDirectories(dir_ + L"\\pixels") || !Replace(PixelsPath(name), file.data(), file.size())) return L"";
+    }
+    // Its sizes known here: the file just written is not opened again to read them (HeadFor), which took the
+    // window a few milliseconds after each stroke of the bones' brush while the disk still had it.
+    std::lock_guard<std::mutex> hold(mutex_);
+    heads_[name] = {NumberOf(pixels.format), (uint32_t)pixels.width, (uint32_t)pixels.height};
     return name;
 }
 
