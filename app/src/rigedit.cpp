@@ -660,13 +660,55 @@ std::vector<std::vector<rig::BonePose>> GaleOf(const std::vector<rig::BoundBone>
     return out;
 }
 
+// Where each vertex of `moving` goes with the strands it is bound to alone, at kMoments moments of the strongest wind there
+// is ready-made (GaleOf), and how far at most, in units.
+struct Gale {
+    static constexpr int kMoments = 24;
+    struct Motion {
+        double r = 0, z = 0, dx = 0, dy = 0;  // as in rig::BoneMotion
+    };
+    std::vector<Motion> motions;  // by vertex, then moment
+    std::vector<double> most;
+    // Where a vertex is at a moment when it goes only so much of it: rig::Deform, without scales and with a bone that
+    // rests for the remainder.
+    Point Placed(const rig::Mesh &mesh, size_t v, int m, double goes) const {
+        const Motion &o = motions[v * kMoments + m];
+        const Point p{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y};
+        const double r = 1 - goes + goes * o.r, z = goes * o.z, dx = goes * o.dx, dy = goes * o.dy, whole = r * r + z * z;
+        const double c = (r * r - z * z) / whole, t = 2 * r * z / whole;
+        return Point{c * p.x - t * p.y + 2 * (r * dx - z * dy) / whole, t * p.x + c * p.y + 2 * (r * dy + z * dx) / whole};
+    }
+};
+Gale GaleOn(const rig::Rig &moving) {
+    const size_t n = moving.mesh.vertices.size();
+    Gale out;
+    out.motions.resize(n * Gale::kMoments);
+    out.most.assign(n, 0);
+    const std::vector<std::vector<rig::BonePose>> poses = GaleOf(moving.bones, Gale::kMoments);
+    for (int m = 0; m < Gale::kMoments; ++m) {
+        const std::vector<rig::BoneMotion> bones = rig::Solve(moving, poses[m]);
+        for (size_t v = 0; v < n; ++v) {
+            Gale::Motion &o = out.motions[v * Gale::kMoments + m];
+            for (int i = 0; i < rig::kWeights; ++i) {
+                const rig::BoneMotion &b = bones[moving.bindings[v].bone[i]];
+                const double w = (double)moving.bindings[v].weight[i] / rig::kWholeWeight;
+                o.r += w * b.real[0], o.z += w * b.real[1], o.dx += w * b.dual[0], o.dy += w * b.dual[1];
+            }
+            const Point p{(double)moving.mesh.vertices[v].x, (double)moving.mesh.vertices[v].y};
+            out.most[v] = std::max(out.most[v], Off(out.Placed(moving.mesh, v, m, 1), p));
+        }
+    }
+    return out;
+}
+
 // How much of each vertex rests while the strands move that `moving` is bound to alone: 0 to 1.
 //
 // The strands go, and skin and cloth beside them are to stay. But where a place moves far, little may change from it to
 // the next, or the picture between them would be pressed together or drawn out: all of it changes at the soonest over
 // kPassage times the way the place goes in the strongest wind. So the line goes, what is no strand goes as little as that
-// allows, and the strand as much as that allows: the passage lies in the hair as far as there is hair for it.
-std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Strands &strands, const std::vector<Line> &lines) {
+// allows, and the strand as much as that allows: the passage lies in the hair as far as there is hair for it. With `ease`
+// it also sets in gradually on the hair's side (below).
+std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Strands &strands, const std::vector<Line> &lines, bool ease) {
     constexpr double kPassage = 2.7, kLeast = 0.02 * kSide;
     const rig::Mesh &mesh = moving.mesh;
     const size_t n = mesh.vertices.size();
@@ -680,35 +722,9 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
     std::sort(triangles.begin(), triangles.end());
     const auto at = [&](size_t v) { return Point{(double)mesh.vertices[v].x, (double)mesh.vertices[v].y}; };
     // Where each goes with the strands, at moments of the strongest wind there is ready-made, and how far at most.
-    constexpr int kMoments = 24;
-    struct Motion {
-        double r = 0, z = 0, dx = 0, dy = 0;  // as in rig::BoneMotion
-    };
-    std::vector<Motion> motions(n * kMoments);
-    // Where a place is that goes only so much of it: rig::Deform, without scales and with a bone that rests for the remainder.
-    const auto placed = [&](size_t v, int m, double goes) {
-        const Motion &o = motions[v * kMoments + m];
-        const Point p = at(v);
-        const double r = 1 - goes + goes * o.r, z = goes * o.z, dx = goes * o.dx, dy = goes * o.dy, whole = r * r + z * z;
-        const double c = (r * r - z * z) / whole, t = 2 * r * z / whole;
-        return Point{c * p.x - t * p.y + 2 * (r * dx - z * dy) / whole, t * p.x + c * p.y + 2 * (r * dy + z * dx) / whole};
-    };
-    std::vector<double> most(n, 0);
-    {
-        const std::vector<std::vector<rig::BonePose>> poses = GaleOf(moving.bones, kMoments);
-        for (int m = 0; m < kMoments; ++m) {
-            const std::vector<rig::BoneMotion> bones = rig::Solve(moving, poses[m]);
-            for (size_t v = 0; v < n; ++v) {
-                Motion &o = motions[v * kMoments + m];
-                for (int i = 0; i < rig::kWeights; ++i) {
-                    const rig::BoneMotion &b = bones[moving.bindings[v].bone[i]];
-                    const double w = (double)moving.bindings[v].weight[i] / rig::kWholeWeight;
-                    o.r += w * b.real[0], o.z += w * b.real[1], o.dx += w * b.dual[0], o.dy += w * b.dual[1];
-                }
-                most[v] = std::max(most[v], Off(placed(v, m, 1), at(v)));
-            }
-        }
-    }
+    const Gale gale = GaleOn(moving);
+    const std::vector<double> &most = gale.most;
+    const auto placed = [&](size_t v, int m, double goes) { return gale.Placed(moving.mesh, v, m, goes); };
     std::vector<std::vector<std::pair<int, double>>> beside(n);  // and how much may change on the way there
     for (const auto &t : triangles)
         for (int k = 0; k < 3; ++k) {
@@ -793,7 +809,7 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
             if (std::max({out[v[0]], out[v[1]], out[v[2]]}) - std::min({out[v[0]], out[v[1]], out[v[2]]}) < 0.005) continue;
             const Point a = at(v[0]), b = at(v[1]), d = at(v[2]);
             const double whole = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
-            for (int m = 0; m < kMoments; ++m) {
+            for (int m = 0; m < Gale::kMoments; ++m) {
                 const Point a1 = placed(v[0], m, out[v[0]]), b1 = placed(v[1], m, out[v[1]]), d1 = placed(v[2], m, out[v[2]]);
                 if ((b1.x - a1.x) * (d1.y - a1.y) - (b1.y - a1.y) * (d1.x - a1.x) >= 0.5 * whole) continue;
                 any = true;
@@ -811,6 +827,21 @@ std::vector<double> RestingOf(const rig::Rig &moving, const Cells &c, const Stra
         }
         even(&which);
         changed = std::move(which);
+    }
+    // With `ease`, where the hair meets what rests the share of rest does not set in at once at its full rate of change:
+    // the hair would fold along that line in a strong wind, the more the farther it goes there. So within the hair the
+    // share is evened out over half the passage's least width there (kEase) and kept where that is more: the passage
+    // itself changes evenly and stays as it is, and its edge on the hair's side is rounded into the hair. What is no hair
+    // and the hair on a line keep their share and hold the evening there, so the line goes as far as before; and nothing
+    // rests less than before, so what was still stays still. Below kFaint of the evened share nothing more rests, or a
+    // trace of rest would reach far into the hair and take a place of its bones everywhere.
+    if (ease) {
+        constexpr double kEase = 0.5, kFaint = 0.05;
+        std::vector<double> rest(n), reach(n);
+        for (size_t v = 0; v < n; ++v) rest[v] = 1 - out[v], reach[v] = strand[v] && !on[v] ? kEase * kPassage * most[v] : 0;
+        const std::vector<double> evened = rig::Evened(mesh, rest, reach);
+        for (size_t v = 0; v < n; ++v)
+            if (const double r = (evened[v] - kFaint) / (1 - kFaint); reach[v] > 0 && r > rest[v]) out[v] = 1 - std::min(1.0, r);
     }
     for (double &v : out) v = 1 - v;
     return out;
@@ -1199,7 +1230,11 @@ bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &
     std::vector<Line> all;
     for (auto &l : lines) all.push_back(std::move(l.second));
     const Strands strands = StrandsOf(told, mesh.width, mesh.height, *picture, mask, all, how);
-    resting.much = [&](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all); };
+    resting.much = [&, how](const rig::Rig &moving) { return RestingOf(moving, told->cells, strands, all, how >= 4); };
+    // From 4 on, where the hair meets what rests nothing changes at once: the share of rest sets in gradually (RestingOf), and
+    // a bone of the hair that has to give its place to what rests gives way before it, as far before as the strongest wind
+    // asks for.
+    if (how >= 4) resting.giving = [](const std::vector<rig::BoundBone> &bound) { return GaleOf(bound, Gale::kMoments); };
     // Two strands or more: where they share hair, each is to pass into the other as far as they sway apart in the strongest
     // wind, and only in hair, as their cells tell it.
     if (how >= 3 && all.size() > 1) {

@@ -653,6 +653,32 @@ TEST(RigBrushChangesOneBoneAndKeepsTheSum) {
     CHECK(whole(r) && r.mesh.triangles.size() == before.mesh.triangles.size());
 }
 
+// Values evened out over a mesh: what changes evenly stays so away from the outline, a corner is rounded over about the
+// reach and lifted no higher than what is round it, and a reach of 0 keeps a value as it is.
+TEST(RigValuesEvenedOverAMesh) {
+    rig::Mesh m;
+    std::wstring why;
+    CHECK(rig::BuildMesh(Shape(300, 300, [](double, double) { return true; }), nullptr, nullptr, {}, &m, &why));
+    const size_t n = m.vertices.size();
+    const auto inner = [&](size_t v) { return m.vertices[v].x > 0.25 * m.width && m.vertices[v].x < 0.75 * m.width && m.vertices[v].y > 0.25 * m.height && m.vertices[v].y < 0.75 * m.height; };
+    std::vector<double> even(n), corner(n), reach(n, 0.05 * rig::kUnits), none(n, 0);
+    for (size_t v = 0; v < n; ++v) {
+        even[v] = (double)m.vertices[v].x / m.width;
+        corner[v] = std::max(0.0, (double)m.vertices[v].x / m.width - 0.5) * 4;
+    }
+    const std::vector<double> a = rig::Evened(m, even, reach), b = rig::Evened(m, corner, reach), c = rig::Evened(m, corner, none);
+    double off = 0, lifted = 0, low = 1, high = 0;
+    for (size_t v = 0; v < n; ++v) {
+        if (inner(v)) off = std::max(off, std::abs(a[v] - even[v]));
+        const double x = (double)m.vertices[v].x / m.width;
+        if (std::abs(x - 0.5) < 0.01) lifted = std::max(lifted, b[v]);
+        low = std::min(low, b[v]), high = std::max(high, b[v]);
+        CHECK(std::abs(c[v] - corner[v]) < 1e-6);
+    }
+    std::printf("  an even change moved by %.4f inside; the corner lifted to %.3f, all within %.3f..%.3f\n", off, lifted, low, high);
+    CHECK(off < 0.02 && lifted > 0.03 && lifted < 0.2 && low > -1e-9 && high <= 2 + 1e-9);
+}
+
 TEST(RigFilesRoundTripAndAreCheckedCompletely) {
     const rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones(), 1.0 / 16);
     const std::vector<uint8_t> file = rig::Write(r);
@@ -662,9 +688,9 @@ TEST(RigFilesRoundTripAndAreCheckedCompletely) {
     std::wstring why;
     CHECK(rig::Read(file.data(), file.size(), &back, &why));
     rig::Rig held = r;
-    held.how = 3;
+    held.how = 4;
     const std::vector<uint8_t> other = rig::Write(held);
-    CHECK(rig::Read(other.data(), other.size(), &held, &why) && held.how == 3 && back.how == 0);
+    CHECK(rig::Read(other.data(), other.size(), &held, &why) && held.how == 4 && back.how == 0);
     CHECK(rig::Write(back) == file && back.bones[2].id == r.bones[2].id && back.bones[0].stiff && !back.bones[1].stiff);
 
     auto refused = [&](size_t at, std::initializer_list<int> bytes) {
@@ -672,7 +698,7 @@ TEST(RigFilesRoundTripAndAreCheckedCompletely) {
         for (int b : bytes) f[at++] = (uint8_t)b;
         return !rig::Read(f.data(), f.size(), nullptr, &why);
     };
-    CHECK(refused(0, {'X'}) && refused(4, {2}) && refused(28, {4}));       // magic, version, how it was bound
+    CHECK(refused(0, {'X'}) && refused(4, {2}) && refused(28, {5}));       // magic, version, how it was bound
     CHECK(refused(8, {0, 0}) && refused(12, {0xFF, 0xFF}));                // the box
     CHECK(refused(16, {0}) && refused(16, {65}) && refused(17, {1}));      // bones
     CHECK(refused(20, {0xFF, 0xFF, 0xFF, 0xFF}) && refused(24, {0xFF, 0xFF, 0xFF, 0xFF}));
