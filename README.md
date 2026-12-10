@@ -54,7 +54,7 @@ Double-clicking a .altheme file imports it the same way. Widgets are added with
 imports one the same way. Select **Customize** on a theme to change its wallpaper and widgets. The
 theme's menu also copies it, renames it and exports it as an .altheme file to share.
 
-To make a theme of your own, select **Create themes** in the theme library. It opens the Editor, a window
+To make a theme of your own, select **Create a wallpaper** in the theme library. It opens the Editor, a window
 of its own, where you work on a project and build it into a theme.
 
 Add two or more themes under **Rotation** at the foot of the theme library, and the lock screen

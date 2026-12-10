@@ -58,5 +58,5 @@ export function DiscoverElsewhere() {
 
 // Opens the Editor, where a wallpaper is made; on the Discover page in both editions.
 export function CreateWallpaper() {
-  return <Button size="sm" variant="primary" className="disc-create" onClick={() => openEditor()}>{t('discover.create')}</Button>;
+  return <Button size="sm" variant="primary" className="disc-create" onClick={() => openEditor()}>{t('editor.create')}</Button>;
 }
