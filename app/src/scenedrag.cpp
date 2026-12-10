@@ -63,7 +63,7 @@ struct Rest {
 };
 
 // A node's box in its ground's units.
-Affine BoxIn(const Place &p) { return sg::PlaceIn({Affine{}, p.ground.box, p.ground.screen}, *p.placed, p.box); }
+Affine BoxIn(const Place &p) { return sg::PlaceIn({Affine{}, p.ground.box, p.ground.screen, p.ground.displays}, *p.placed, p.box); }
 
 // Whether a node takes the box it is in: one that fills it, or a fill or particles without a size.
 bool Takes(const Place &p) {
@@ -144,7 +144,7 @@ public:
                 const Affine to = ground.map.Inverse() * Within(was, from).map;
                 const sg::Size content = Within(now, i).box;
                 // Where it would carry them, in what it is in as that is to be.
-                const Affine is = sg::PlaceIn({Affine{}, ground.box, ground.screen}, *p.placed, p.box) * Affine::Scale(p.box.w / content.w, p.box.h / content.h);
+                const Affine is = sg::PlaceIn({Affine{}, ground.box, ground.screen, ground.displays}, *p.placed, p.box) * Affine::Scale(p.box.w / content.w, p.box.h / content.h);
                 double off = 0;
                 for (const Point c : {Point{0, 0}, Point{content.w, 0}, Point{0, content.h}}) off = std::max(off, std::hypot(to(c).x - is(c).x, to(c).y - is(c).y));
                 if (off < 1e-3) continue;

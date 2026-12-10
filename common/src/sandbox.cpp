@@ -327,6 +327,12 @@ void Process::End(DWORD ms) {
 
 bool Process::Running() const { return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT; }
 
+unsigned long long Process::PeakMemory() const {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+    if (!job_ || !QueryInformationJobObject(job_, JobObjectExtendedLimitInformation, &info, sizeof(info), nullptr)) return 0;
+    return std::max<unsigned long long>(info.PeakProcessMemoryUsed, info.PeakJobMemoryUsed);
+}
+
 DWORD Process::ExitCode() const {
     DWORD code = STILL_ACTIVE;
     if (process_) GetExitCodeProcess(process_, &code);

@@ -107,8 +107,9 @@ public:
     // around `focus` (placement.h). With `themeId`, a scene that theme gives values is shown as the
     // logon screen shows it: from the still the lock screen drew with them (wallpaper.h
     // SceneStillPath), once it has, and from still.bmp until then.
+    // With `screens` (wall.h Wall), the picture is of a wall of them.
     bool Wallpaper(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height, animelogon::Picture *out,
-                   const std::wstring &themeId = L"", animelogon::Focus focus = {});
+                   const std::wstring &themeId = L"", animelogon::Focus focus = {}, const std::vector<Screen> &screens = {});
     // The theme as a display of that size shows it. With `screens`, the picture is a wall of
     // displays, as spanning shows it: the wallpaper fitted to all of it, the components drawn on
     // each screen that shows them as on a display of that screen's size. `only`, as
@@ -194,19 +195,19 @@ private:
     // given (Show); null when it is not there, or not yet. A scene that places something by the display is drawn for
     // a picture `shownWidth` x `shownHeight`, fitted as the theme says, as on a display of that shape.
     std::shared_ptr<const Parts> PartsFor(const animelogon::theme::Theme &theme, const std::wstring &themeId, const Division &division,
-                                          UINT shownWidth = 0, UINT shownHeight = 0);
+                                          UINT shownWidth = 0, UINT shownHeight = 0, const std::vector<Screen> &screens = {});
     // Whether scene `ref` places something by the display (scenegraph::PlacesByScreen), found once.
     bool ByScreen(const std::wstring &ref, const animelogon::scenegraph::Document &scene);
     // Scene `ref` as theme `themeId` shows it on a picture `shownWidth` x `shownHeight` when it places something by the
     // display: drawn here at that shape, fitted as said, no larger than a still; null for any other wallpaper, and
     // until it has been drawn (Drawn says when).
     const animelogon::Picture *ScreenStill(const std::wstring &themeId, const std::wstring &ref, animelogon::Scaling fit, animelogon::Focus focus,
-                                           UINT shownWidth, UINT shownHeight);
+                                           UINT shownWidth, UINT shownHeight, const std::vector<Screen> &screens = {});
 
     // What Wallpaper places of `ref` as theme `themeId` shows it on a display of that size: null for the built-in
     // wallpaper, and for one that cannot be read.
     const animelogon::Picture *WallpaperStill(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height,
-                                              const std::wstring &themeId, animelogon::Focus focus);
+                                              const std::wstring &themeId, animelogon::Focus focus, const std::vector<Screen> &screens = {});
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
     const animelogon::Picture *Still(const std::wstring &id);

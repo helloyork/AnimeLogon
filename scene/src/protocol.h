@@ -2,9 +2,10 @@
 #include <windows.h>
 #include <cstdint>
 #include "animelogon/scenepieces.h"
+#include "animelogon/scenestage.h"
 namespace animelogon::scene::ipc {
 // The parent and scene.exe are installed together; a renderer refuses a command of another version.
-constexpr uint32_t kVersion = 10;
+constexpr uint32_t kVersion = 11;
 // The words of the state data, in this order, as the command carries them.
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};
@@ -38,6 +39,9 @@ struct Command {
     uint32_t month = 1, batteryState = 0, powerSource = 0, mediaState = 0;
     uint32_t fit = 0;  // how the stage lies on the display (settings.h Scaling), and the point of it fill keeps in view
     float focusX = .5f, focusY = .5f;
+    // Framing::displays: left, top, right and bottom of each, in fractions of the canvas.
+    uint32_t displayCount = 0;
+    float displays[scenegraph::kMaxWallDisplays][4]{};
     // The ids of the nodes the scene's pieces begin with, each ended by a line feed.
     uint32_t piecesBytes = 0;
     char pieces[kMaxPieces * 33]{};

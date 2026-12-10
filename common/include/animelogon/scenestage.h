@@ -35,11 +35,25 @@ struct Affine {
 };
 Affine operator*(const Affine &m, const Affine &n);  // n first, then m
 
+// A rectangle: of a canvas in fractions of it, or of a wall in its pixels.
+struct Area {
+    double left = 0, top = 0, right = 1, bottom = 1;
+    bool operator==(const Area &o) const { return left == o.left && top == o.top && right == o.right && bottom == o.bottom; }
+};
+// The displays of a wall spanning several, the primary one first, as fractions of the box round them all, when they leave
+// part of it uncovered (an L of three: a corner nobody sees); none when they cover it all (a row, a column, a grid), on
+// which every point of the box is on a display. At most kMaxWallDisplays: a wall of more is taken as covered.
+constexpr size_t kMaxWallDisplays = 16;
+std::vector<Area> WallDisplays(const std::vector<Area> &displays);
+
 // How a theme has its wallpaper lie on the display.
 struct Framing {
     Scaling fit = Scaling::Fill;
     Focus focus;
-    bool operator==(const Framing &o) const { return fit == o.fit && focus == o.focus; }
+    // Spanning a wall that leaves part of the canvas uncovered, its displays (WallDisplays): a node pinned to the display
+    // whose anchor's corner nobody would see is held at that corner of the display nearest it instead.
+    std::vector<Area> displays;
+    bool operator==(const Framing &o) const { return fit == o.fit && focus == o.focus && displays == o.displays; }
     bool operator!=(const Framing &o) const { return !(*this == o); }
 };
 
@@ -52,6 +66,7 @@ struct Stage {
     // The part of the canvas the stage can be seen on: all of it, or what is between the bars. Nodes
     // pinned to the display are seen on the bars as well.
     double left = 0, top = 0, right = 0, bottom = 0;
+    std::vector<Area> displays;  // Framing::displays
 };
 Stage StageOn(const Document &document, double canvasW, double canvasH, const Framing &framing);
 
@@ -60,9 +75,14 @@ struct Ground {
     Affine map;
     Size box;
     bool screen = false;  // the display itself, where x and y are percent of its height from the anchor's corner
+    // The display's: the displays of a wall that leaves part of it uncovered (Framing::displays), in fractions of `box`.
+    std::vector<Area> displays;
 };
 // For a node that is in no group: the stage as the camera shows it at the node's depth, or the display.
 Ground GroundOf(const Stage &stage, const Frame &frame, const Placed &node);
+// The corner (or the middle of a side, or the middle) of its ground a node's anchor names: of the whole ground, or on a
+// wall with a corner nobody sees, where that point is on no display, the same point of the display nearest it.
+Point AnchorCorner(const Ground &ground, int anchor);
 // The point of its ground a node's anchor is held at, from its x and y; and back.
 Point AnchorAt(const Ground &ground, const Placed &node, Point xy);
 Point AnchorFrom(const Ground &ground, const Placed &node, Point at);

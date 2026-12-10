@@ -131,12 +131,16 @@ int wmain(int argc, wchar_t **argv) {
     status->pieces = pieces;
     status->sequence = first.sequence;
     context->Flush(); mutex->ReleaseSync(1); InterlockedIncrement(&status->frames);
-    // Measure actual GPU completion and CPU work, independently of the parent and refresh timer.
-    D3D11_TEXTURE2D_DESC td{}; output->GetDesc(&td); td.MiscFlags = 0;
-    ComPtr<ID3D11Texture2D> trial;
-    if (FAILED(device->CreateTexture2D(&td, nullptr, &trial))) return fail(L"cannot allocate trial frame");
+    // Measure actual GPU completion and CPU work, independently of the parent and refresh timer, into a
+    // frame of their own as large as the shared one: had only while measuring, which a scene the import
+    // measured already never does. On a wall of several 4K displays it is half a gigabyte.
     std::vector<float> samples;
     const bool measure = adapts && !command->calibrated;
+    ComPtr<ID3D11Texture2D> trial;
+    if (measure) {
+        D3D11_TEXTURE2D_DESC td{}; output->GetDesc(&td); td.MiscFlags = 0;
+        if (FAILED(device->CreateTexture2D(&td, nullptr, &trial))) return fail(L"cannot allocate trial frame");
+    }
     for (int i = 0; measure && i < 32 && !command->stop; ++i) {
         Inputs in; in.values = first.values; in.pieces = first.pieces; in.data.time = renderer.TrialSeconds()*i/32;
         if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true, room, &pieces)) return fail(why);
@@ -159,6 +163,7 @@ int wmain(int argc, wchar_t **argv) {
         if (scale <= .5f) { fps = 0; break; }
         scale = std::max(.5f, std::min(scale*.8f, scale*std::sqrt(16/status->milliseconds)));
     }
+    trial.Reset();
     status->scale = scale; status->fps = fps;
     InterlockedExchange(&status->state, 2);
     clock.Active(false);

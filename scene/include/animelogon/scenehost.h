@@ -48,6 +48,9 @@ struct Options {
     // parent that must not wait.
     bool aside = false;
 };
+// The most memory (commit) a renderer drawing a canvas this large in `room` pieces may hold before its sandbox refuses it
+// any more (host.cpp says what makes it up). `measures`: it times a trial of its own first (Tier::calibrated false).
+uint64_t RendererMemoryLimit(int width, int height, size_t room, bool measures, bool importing);
 class Host {
 public:
     Host();
@@ -87,6 +90,9 @@ public:
     // Runs trusted conversion/copy while holding the input texture's keyed mutex.
     bool UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw);
     DWORD ProcessId() const;
+    // The most memory (commit) the renderer has held at once so far, and the most its sandbox lets it hold.
+    unsigned long long PeakMemory() const;
+    unsigned long long MemoryLimit() const;
     // For Live: where a live scene's updates are written, what the renderer says of them (none of it
     // to be trusted), and the update the frame Poll took was drawn after.
     ipc::UpdateSection *Updates() const;

@@ -677,6 +677,7 @@ private:
     void LockInput(const json::Value &m);
     // Where the displays are in a picture `width` x `height` when spanning; empty otherwise.
     std::vector<Screen> Wall(UINT width, UINT height) const { return app::Wall(library_.settings(), monitors_, width, height); }
+    std::vector<animelogon::scenegraph::Area> WallAreas() const { return app::WallAreas(library_.settings(), monitors_); }
     // The displays as they are now. In a sandbox, a made-up arrangement can stand in for them
     // (displays.txt in the sandbox's folder), so that several displays can be tried on a machine
     // with one; never outside a sandbox.

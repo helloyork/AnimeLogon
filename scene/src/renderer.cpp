@@ -132,6 +132,10 @@ struct Renderer::State {
     ComPtr<ID3D11PixelShader> wholePs, plainPs, limitedPs, solvedPs;
     PiecesDrawn drawnPieces;             // in `drawnInto`, which still has them when nothing has changed
     ComPtr<ID3D11Texture2D> drawnInto;
+    // The view pieces are composed into the output through, made once for it: each one asks the graphics card for
+    // room, and a card short of memory (a virtual one, sharing the computer's) can refuse one in the middle of a lock.
+    ComPtr<ID3D11Texture2D> composedInto;
+    ComPtr<ID3D11RenderTargetView> composeView;
     // Mirrored nodes (a negative scale) turn their quad over, so nothing is culled.
     ComPtr<ID3D11RasterizerState> raster;
     // The part of the canvas what is being drawn can be seen on (scenestage.h Stage).
@@ -554,10 +558,15 @@ struct Renderer::State {
     }
     // Fills part `i` of `output`, or with `area` that part of it, from pictures as large as the canvas.
     bool Compose(ID3D11Texture2D *output, const PieceLayout &layout, size_t i, const RECT &area, ID3D11PixelShader *ps, std::wstring *why) {
-        ComPtr<ID3D11RenderTargetView> rtv;
-        if (FAILED(device->CreateRenderTargetView(output, nullptr, &rtv))) return Fail(why, L"cannot draw the scene output");
+        if (composedInto.Get() != output) {
+            composedInto.Reset();
+            composeView.Reset();
+            const HRESULT hr = device->CreateRenderTargetView(output, nullptr, &composeView);
+            if (FAILED(hr)) return Fail(why, animelogon::Format(L"cannot draw the scene output (0x%08X)", hr));
+            composedInto = output;
+        }
         const POINT at = layout.At(i);
-        Compose(rtv.Get(), {(float)at.x, (float)at.y, (float)layout.width, (float)layout.height, 0, 1},
+        Compose(composeView.Get(), {(float)at.x, (float)at.y, (float)layout.width, (float)layout.height, 0, 1},
                 {at.x + area.left, at.y + area.top, at.x + area.right, at.y + area.bottom}, ps, opaque.Get(), canvas.view.Get());
         return true;
     }
@@ -1751,6 +1760,7 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     const float camera[]{frame.cameraX, frame.cameraY, frame.cameraScale, frame.cameraRotation, (float)in.framing.fit,
                          in.framing.focus.x, in.framing.focus.y};
     key.append((const char *)camera, sizeof(camera));
+    for (const sg::Area &a : in.framing.displays) key.append((const char *)&a, sizeof(a));
     for (const auto &p : frame.nodes) s.Key(p, &key);
     D3D11_TEXTURE2D_DESC od{};
     output->GetDesc(&od);
