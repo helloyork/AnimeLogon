@@ -242,5 +242,5 @@ library and then **Component**, and choose the `.alcomp`, the folder's `componen
 component** and **Import component file…**. Windows asks for administrator approval once: components
 are kept where only administrators can write, because the lock screen shows them before anyone signs
 in. A component that declares permissions shows them for the person to confirm first. A theme holds
-up to 64 components. To share a theme with its components, select **Export theme package…** in its
-menu, or build an `.altheme` as `reference/theme-package.md` describes.
+up to 64 components. To share a theme with its components, select **Edit › Export theme package…** in
+its menu, or build an `.altheme` as `reference/theme-package.md` describes.

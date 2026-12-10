@@ -343,6 +343,8 @@ function Screens() {
 
 // Everything done with an installed theme: using it, then the theme itself and its files. `onPage`: on the
 // theme's own page, whose toolbar has some of it and which is not about using it.
+// What is done to the theme and its files (copying, renaming, credits, exporting, publishing, a project from
+// it, resetting) is folded into one Edit submenu, the same in the library and on the theme's page.
 // Copy, Rename and Delete carry the shield of an administrator's action; `hasIcons` keeps that
 // column on every item, so all the names start at the same place. `extra` comes last.
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
@@ -354,7 +356,16 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
       {!onPage && <RotationItems theme={theme} />}
       {!onPage && <MenuDivider />}
-      <ManageItems theme={theme} onPage={!!onPage} />
+      <Menu>
+        <MenuTrigger disableButtonEnhancement>
+          <MenuItem>{tr('theme.edit_menu')}</MenuItem>
+        </MenuTrigger>
+        <MenuPopover className="menu">
+          <MenuList hasIcons>
+            <ManageItems theme={theme} onPage={!!onPage} />
+          </MenuList>
+        </MenuPopover>
+      </Menu>
       {!theme.builtIn && <MenuDivider />}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}
       {extra}

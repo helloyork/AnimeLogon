@@ -386,7 +386,7 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
   `.altheme` file. Windows asks for administrator approval once. The theme and its components get new ids; component files are
   stored as AnimeLogon read them, without comments. A component already installed with the same
   content is used again rather than installed twice.
-- To share a theme as it is now, open its menu in the theme library and select **Export theme
+- To share a theme as it is now, open its menu in the theme library and select **Edit › Export theme
   package…**. The
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
   components it uses go with it. So do its music and, when the greeting has sounds, the greeting as
