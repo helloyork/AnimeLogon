@@ -57,8 +57,8 @@ export const lockUrl = (id: string, which: 'still' | 'full', query: string) => `
 // passed on as a response's body, it held the program's window for as long as that took. The response names
 // the memory's token and the body's size and type (X-Shared-Body, X-Shared-Type); the memory is handed over
 // with the token, before or after the response comes. Memory nobody takes is let go of after a while.
-const bodies = new Map<number, ArrayBuffer>();
-const bodiesAwaited = new Map<number, (buffer: ArrayBuffer | null) => void>();
+const bodies = new Map<number, { buffer: ArrayBuffer; timer: ReturnType<typeof setTimeout> }>();
+const bodiesAwaited = new Map<number, (buffer: ArrayBuffer) => void>();
 webview?.addEventListener('sharedbufferreceived', e => {
   const token = Number(e.additionalData?.body);
   if (!token) return;
@@ -68,26 +68,29 @@ webview?.addEventListener('sharedbufferreceived', e => {
     bodiesAwaited.delete(token);
     return ok(buffer);
   }
-  bodies.set(token, buffer);
-  setTimeout(() => {
-    if (bodies.get(token) !== buffer) return;
+  const timer = setTimeout(() => {
     bodies.delete(token);
     webview?.releaseBuffer(buffer);
   }, 10000);
+  bodies.set(token, { buffer, timer });
 });
+// The memory of `token`, once it has come; null if it does not come.
 function sharedBody(token: number): Promise<ArrayBuffer | null> {
   const known = bodies.get(token);
   if (known) {
     bodies.delete(token);
-    return Promise.resolve(known);
+    clearTimeout(known.timer);
+    return Promise.resolve(known.buffer);
   }
   return new Promise(ok => {
-    bodiesAwaited.set(token, ok);
-    setTimeout(() => {
-      if (bodiesAwaited.get(token) !== ok) return;
+    const timer = setTimeout(() => {
       bodiesAwaited.delete(token);
       ok(null);
     }, 3000);
+    bodiesAwaited.set(token, buffer => {
+      clearTimeout(timer);
+      ok(buffer);
+    });
   });
 }
 
@@ -113,9 +116,9 @@ export async function fetchBody(url: string): Promise<Blob | null> {
 // swapped in only once decoded are fetched once and kept as object URLs.
 export async function fetchPicture(url: string): Promise<string | null> {
   try {
-    const response = await fetch(url, { cache: 'no-store' });
-    if (!response.ok) return null;
-    const objectUrl = URL.createObjectURL(await response.blob());
+    const blob = await fetchBody(url);
+    if (!blob) return null;
+    const objectUrl = URL.createObjectURL(blob);
     const image = new Image();
     image.src = objectUrl;
     try {

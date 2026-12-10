@@ -6,13 +6,57 @@ import { CENTRE, objectPosition } from './focus';
 import { Covered } from './covers';
 import { glassOf, GlassLayer, type PictureGlass } from './glass';
 import { calm } from './motion';
-import { listen, ORIGIN, send, videoUrl } from './native';
+import { fetchBody, listen, ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
 import type { Bound, Fit, Focus, LayerPlaces } from './types';
 
 const OBJECT_FIT: Record<Fit, CSSProperties['objectFit']> = { fill: 'cover', fit: 'contain', stretch: 'fill' };  // as the logon screen fits a wallpaper
 
 const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', pointerEvents: 'none' };
+
+// Pictures useFetched has fetched, by URL, as object URLs ('' for one that could not be): each is kept while
+// something shows it and for a while after, as the browser keeps an image it has shown, so that the lock-screen
+// preview opened again soon shows its still at once.
+interface Fetched { object: Promise<string>; users: number; timer: ReturnType<typeof setTimeout> | undefined; gone: boolean }
+const fetched = new Map<string, Fetched>();
+const KEPT_MS = 10000;
+function takeFetched(url: string): Fetched {
+  let f = fetched.get(url);
+  if (!f) {
+    const made: Fetched = { object: Promise.resolve(''), users: 0, timer: undefined, gone: false };
+    made.object = fetchBody(url).then(blob => (blob && !made.gone ? URL.createObjectURL(blob) : ''));
+    fetched.set(url, f = made);
+  }
+  clearTimeout(f.timer);
+  f.users++;
+  return f;
+}
+function leaveFetched(url: string, f: Fetched) {
+  if (--f.users > 0) return;
+  f.timer = setTimeout(() => {
+    f.gone = true;
+    if (fetched.get(url) === f) fetched.delete(url);
+    void f.object.then(object => object && URL.revokeObjectURL(object));
+  }, KEPT_MS);
+}
+
+// The picture at `url` (none for ''), fetched once for every place that shows it, and through shared memory
+// (native.ts fetchBody): a still is as large as the display, and the lock-screen preview shows it in two or
+// three places. The one before stays until the next has come; the URL itself if it could not be fetched so.
+export function useFetched(url: string): string {
+  const [got, setGot] = useState<{ url: string; object: string }>({ url: '', object: '' });
+  useEffect(() => {
+    if (!url) return;
+    let alive = true;
+    const f = takeFetched(url);
+    void f.object.then(object => alive && setGot({ url, object }));
+    return () => {
+      alive = false;
+      leaveFetched(url, f);
+    };
+  }, [url]);
+  return url ? got.object || got.url : '';
+}
 
 // A video wallpaper, muted and looping, at the theme's `brightness` and `blur` as the logon screen
 // draws it (the pictures around it, drawn natively, already are). Its first frame comes in softly over the still under it;
@@ -464,7 +508,8 @@ listen(m => {
 // the same.
 // `stopped` stops its time, at which edits are still shown as they are made.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
-// nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
+// nothing shows until the first frame; with a URL for it, that picture shows until then (the lock-screen
+// preview has the still already). `onFrame` is told what `query` added to the request it answers.
 export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, slots, lock, audio, query, paused, stopped, still = true }: {
   theme: string;
   width: number;
@@ -483,7 +528,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   query?: () => string;
   paused?: boolean;
   stopped?: boolean;
-  still?: boolean;
+  still?: boolean | string;
 }) {
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -500,6 +545,14 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
   const own = `${lock ? '&for=lock' : ''}${audio ? '&audio=1' : ''}`;
+  // The still under the frames, given or its own, put in the image once it has come -- unless a frame
+  // that came as a bitmap shows there already (`framedImage`, until the frames start again).
+  const ownStill = useFetched(still === true ? `${ORIGIN}lock/${theme}/still.bmp?${size}` : '');
+  const stillUrl = typeof still === 'string' ? still : ownStill;
+  const framedImage = useRef(false);
+  useEffect(() => {
+    if (img.current && stillUrl && !framedImage.current) img.current.src = stillUrl;
+  }, [stillUrl]);
   // What is drawn, whatever its size, and whether this is leaving the page: frames that end because the
   // size changed go on from the same scene (host.cpp SceneKey draws at a few widths), and the memory
   // they come through (`read`, its token) is kept for them.
@@ -606,6 +659,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           if (img.current) {
             if (box || img.current.style.left) place(img.current, box);
             img.current.src = url;
+            framedImage.current = true;
             img.current.decode().then(() => callbacks.current.onFrame?.(more), () => {});
           }
           characters(people && said ? c => {
@@ -654,6 +708,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
     timer = window.setTimeout(next, 0);
     return () => {
       active = false;
+      framedImage.current = false;
       edited.delete(again);
       clearTimeout(timer);
       characters(null);
@@ -682,8 +737,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
 
   return (
     <>
-      <img ref={img} alt="" draggable={false} src={still ? `${ORIGIN}lock/${theme}/still.bmp?${size}` : undefined}
-        style={{ ...fill, ...(still ? {} : { visibility: 'hidden' }), ...style }} />
+      <img ref={img} alt="" draggable={false} style={{ ...fill, ...(still !== false ? {} : { visibility: 'hidden' }), ...style }} />
       <canvas ref={canvas} style={{ ...fill, display: 'none', ...style }} />
     </>
   );

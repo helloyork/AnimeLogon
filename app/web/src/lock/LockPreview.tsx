@@ -17,9 +17,9 @@ import { t as tr } from '../i18n';
 import { blendOf, type Blend } from '../blend';
 import { Covered, holdCover } from '../covers';
 import { glassOf, GlassLayer, type PictureGlass } from '../glass';
-import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, usePieceSlots, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { fetchBody, listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
+import { listen, lockUrl, musicUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
 import { fitted } from '../ratio';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
@@ -54,30 +54,6 @@ function lockInput(args: Record<string, unknown>): Promise<Answer> {
     send('lockInput', { seq, ...args });
   });
 }
-// The picture at `url`, fetched once as long as it is asked for, for each place that shows it (the still
-// shows in two or three), and through shared memory (native.ts fetchBody): it is as large as the display.
-// The one before stays until it has come; the URL itself if it could not be fetched so.
-export function useFetched(url: string): string {
-  const [got, setGot] = useState<{ url: string; object: string }>({ url: '', object: '' });
-  const kept = useRef('');
-  useEffect(() => {
-    let alive = true;
-    void fetchBody(url).then(blob => {
-      if (!alive) return;
-      const object = blob ? URL.createObjectURL(blob) : '';
-      if (kept.current) URL.revokeObjectURL(kept.current);
-      kept.current = object;
-      setGot({ url, object });
-    });
-    return () => { alive = false; };
-  }, [url]);
-  useEffect(() => () => {
-    if (kept.current) URL.revokeObjectURL(kept.current);
-    kept.current = '';
-  }, []);
-  return got.object || got.url;
-}
-
 // When the person last moved or pressed over the preview: the live components are asked for often
 // for a while after, so that what the pointer does shows at once.
 let lastInput = 0;
@@ -732,7 +708,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {(scene || pieces > 0) && (
             // Its frame and the pieces over it are shown in the same moment, which a style put on only once it has come would miss.
-            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }}
+            // Under them meanwhile, the still this preview has fetched already.
+            <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={scene && motion() && !t.sceneStatic} onFrame={() => { setStarted(true); setFramed(true); }} still={still}
               style={plugin || web ? fade(started, 0) : undefined} slots={slots} lock={plugin || web} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={web ? webQuery : live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
