@@ -6,7 +6,11 @@
 .disc-search { flex: 0 1 300px; gap: 6px; margin-right: var(--s2); }
 .disc-search svg { flex: none; color: var(--text-3); }
 .disc-search input::-webkit-search-cancel-button { cursor: pointer; }
-.disc-create { margin-left: auto; margin-right: -10px; }
+.disc-create { margin-left: auto; }
+/* Without Steam (src/steam/DiscoverElsewhere.tsx) the head has Create a wallpaper alone, which never
+   breaks onto a second line; below it, where AnimeLogon is on Steam. */
+.disc-head.alone::before { content: none; }
+.disc-note { margin: 0; color: var(--text-2); }
 /* The order and its time range: as quiet as the buttons beside them, and as wide as what they say. */
 .select.disc-order.fui-Dropdown { flex: none; width: auto; min-width: 0; border-color: transparent; background: transparent; }
 .select.disc-order.fui-Dropdown:hover { background: var(--surface-hover); }

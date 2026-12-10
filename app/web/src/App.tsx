@@ -9,6 +9,7 @@ import { LibraryPage } from './library/LibraryPage';
 import { RotationPage } from './library/RotationPage';
 import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
+import { DiscoverElsewhere } from './steam/DiscoverElsewhere';
 import { DiscoverPage } from './steam/DiscoverPage';
 import { FeedPage } from './feed/FeedPage';
 import { ComponentsPage } from './components/ComponentsPage';
@@ -73,8 +74,8 @@ function PageButton({ tab, name }: { tab: Tab; name: Key }) {
 }
 
 // The app bar stays over every page. It is also the window's title bar, so it is there from the start
-// and stays when a page fails to draw. At its end: what is being done in the background, then 发现, the
-// Steam Workshop, in the Steam edition, the settings and the window's buttons. The setup wizard has no
+// and stays when a page fails to draw. At its end: what is being done in the background, then 发现 (the
+// Steam Workshop in the Steam edition), the settings and the window's buttons. The setup wizard has no
 // pages to go to, and the Editor has only its own.
 function AppBar() {
   const s = useStore();
@@ -105,7 +106,7 @@ function AppBar() {
             {t('update.available', { version: s.env.update.version })}
           </Button>
         )}
-        {!s.setup && s.env.steam && (
+        {!s.setup && (
           <nav className="nav" aria-label={t('nav.discover')}><PageButton tab="discover" name="nav.discover" /></nav>
         )}
         {!s.setup && (
@@ -147,7 +148,7 @@ function useBack() {
 
 // The page under the app bar.
 function pageOf(s: ReturnType<typeof useStore>) {
-  if (s.tab === 'discover' && s.env.steam) return 'discover';
+  if (s.tab === 'discover') return s.env.steam ? 'discover' : 'elsewhere';
   if (s.tab === 'settings') return 'settings';
   if (s.tab === 'feed') return 'feed';
   if (s.tab === 'components') return 'components';
@@ -160,7 +161,7 @@ function Page() {
   const s = useStore();
   const page = pageOf(s);
   if (EDITOR) return s.project && s.open?.id === s.project.id ? <ProjectPage key={s.project.id} /> : <EditorHome />;
-  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <ThemePage />
+  return page === 'discover' ? <DiscoverPage /> : page === 'elsewhere' ? <DiscoverElsewhere /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'components' ? <ComponentsPage /> : page === 'theme' ? <ThemePage />
     : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 

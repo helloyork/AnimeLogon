@@ -1,4 +1,5 @@
-// 发现: the Steam Workshop inside the app, in the Steam edition only: a wall of previews that loads more
+// 发现: the Steam Workshop inside the app, in the Steam edition (without Steam: DiscoverElsewhere.tsx), with
+// Create a wallpaper beside its tools: a wall of previews that loads more
 // as it is scrolled, each in its own proportions, in columns of one width, or all of them square. What is
 // popular this week comes first until another order or time range is chosen. A search and the filters,
 // which open over the page, narrow it. The item
@@ -8,7 +9,8 @@ import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-compone
 import { ArrowClockwise16Regular, Checkmark12Filled, Dismiss16Regular, Filter16Regular, Grid16Regular, Heart16Filled, Heart16Regular, Image24Regular, QuestionCircle16Regular, Search16Regular, ThumbDislike16Filled, ThumbDislike16Regular, ThumbLike16Filled, ThumbLike16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { WallIcon } from '../icons';
 import { t, tn, type Key } from '../i18n';
-import { openEditor, setTab, useStore } from '../store';
+import { setTab, useStore } from '../store';
+import { CreateWallpaper } from './DiscoverElsewhere';
 import { Button, cx, IconButton, Progress, Select } from '../ui/controls';
 import { BBText } from './bbcode';
 import { count, date, percent, size } from './format';
@@ -127,7 +129,7 @@ function Toolbar({ filters: f, layout, disabled }: { filters: Filters; layout: L
       </Popover>
       {/* Shows the layout it changes to. */}
       <IconButton size="sm" disabled={disabled} label={t(`discover.layout.${other}`)} icon={other === 'wall' ? <WallIcon /> : <Grid16Regular />} onClick={() => setLayout(other)} />
-      <Button size="sm" variant="ghost" className="disc-create" onClick={() => openEditor()}>{t('editor.create')}</Button>
+      <CreateWallpaper />
     </div>
   );
 }

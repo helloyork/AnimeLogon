@@ -93,6 +93,7 @@ constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
 constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
 constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has its answer (updates.h)
+constexpr UINT kDiscoverDone = WM_APP + 26;  // discover.json has been read, or could not be (updates.h)
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -845,6 +846,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kUpdateDone:
         if (updateCheck_) update_ = updateCheck_->answer();
         SendEnvironment();
+        return 0;
+    case kDiscoverDone:
+        if (discoverCheck_) discover_ = discoverCheck_->answer();
+        SendDiscover();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
@@ -3447,6 +3452,8 @@ void Host::OnMessage(const json::Value &m) {
         // The newer version's setup program, and its release page, at the place that sent it just now.
         else if (to == L"update") target = update_.download;
         else if (to == L"updatePage") target = update_.page;
+        // AnimeLogon's page in Steam's store, as discover.json named it (checked again: nothing else opens).
+        else if (to == L"store" && updates::IsStoreLink(discover_.store)) target = discover_.store;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -3466,6 +3473,19 @@ void Host::OnMessage(const json::Value &m) {
         if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
         if (on) CheckForUpdate();
         SendEnvironment();
+    } else if (op == L"discover") {
+        // The Discover page without Steam: discover.json is read the first time, then its answer is
+        // kept for the run. The Steam edition shows the Workshop there instead.
+        if (steam_ || editor_) return;
+        if (discover_.done) SendDiscover();
+        else if (!discoverCheck_) {
+            // In the sandbox, ANIMELOGON_FAKE_DISCOVER may name a file read instead, to try out its states.
+            std::wstring file;
+            wchar_t named[MAX_PATH * 2] = L"";
+            const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
+            if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
+            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, file, hwnd_, kDiscoverDone);
+        }
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {
             Problem(i18n::Tr("msg.sandbox.uninstall"));
@@ -3485,6 +3505,13 @@ void Host::CheckForUpdate() {
     const i18n::Lang lang = i18n::Current();
     const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
     updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
+}
+
+// Tells the Discover page what discover.json said: the store page, or none.
+void Host::SendDiscover() {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"discoverState").Member(L"store", discover_.store).Member(L"host", discover_.host).EndObject();
+    Send(w);
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------
