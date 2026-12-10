@@ -25,7 +25,7 @@
 //   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
 //               u32 triangles | u32 how
 //               width, height: the box in units; the longer is kUnits
-//               how: how the weights were made that nobody painted (Rig::how), 0, 1 or 2
+//               how: how the weights were made that nobody painted (Rig::how), 0 to 3
 //   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
 //               i32 tailY | u32 1 when it is stiff, else 0
 //               parent: an earlier bone's index, or -1; head and tail at rest, in units, up to one
@@ -92,16 +92,25 @@ struct BoundBone {
     bool stiff = false;
 };
 
+// A bone's change from its rest, relative to its parent: turned around its head, then moved in the
+// parent's frame, scaled along and across itself. What a bone does, its children do with it.
+struct BonePose {
+    double rotation = 0;               // degrees
+    double x = 0, y = 0;               // in widths and heights of the box
+    double scaleX = 1, scaleY = 1;     // along the bone, across it
+};
+
 struct Rig {
     Mesh mesh;
     std::vector<BoundBone> bones;
     std::vector<Binding> bindings;  // one a vertex
     // How its weights were made, so that they can be made again and what was painted be told from them: 0 by the
-    // bones alone, 1 with a chain that holds what rests (Resting), 2 as 1 with the hair told also by how its strands run.
-    // Another way to make them takes another number. Bind itself says 1 for both of the latter.
+    // bones alone, 1 with a chain that holds what rests (Resting), 2 as 1 with the hair told also by how its strands run,
+    // 3 as 2 with chains that sway passing into one another where they share hair (Resting::wind).
+    // Another way to make them takes another number. Bind itself says 1 for all of the latter.
     int how = 0;
 };
-constexpr int kHows = 3;
+constexpr int kHows = 4;
 
 // Whether the bones can be bound: how many, their ids, parents before children, each with a length,
 // and none far outside the box.
@@ -144,10 +153,21 @@ bool BuildMesh(const scenedraft::Pixels &picture, const scenedraft::Pixels *mask
 //
 // With `resting`, what goes with some of the bones is said from outside, however near others are: a body and the hair
 // on it. Those bones share it between them, and the others what is left.
+//
+// With `wind` as well, the others are bound for swaying so: two of them that share hair, two lines drawn through one
+// lock, would each go their own way up to the middle between them and shear the hair there. So where they come apart in
+// that wind, what lies between them passes from one to the other over 2.7 times as far as they come apart at most,
+// each chain having it as at the place along it nearest to it. Chains far apart, or that move alike, keep to themselves.
 struct Resting {
     std::vector<uint8_t> bones;  // by bone, whether it is one of them; whole chains
     // By vertex, 0 to 1, given the mesh as it is bound to the others alone.
     std::function<std::vector<double>(const Rig &moving)> much;
+    // Poses at moments of the strongest wind they are made for, one value a bone each; empty for none.
+    using Wind = std::function<std::vector<std::vector<BonePose>>(const std::vector<BoundBone> &bones)>;
+    Wind wind;
+    // By vertex, whether it is in hair that one of the others is drawn through: only there do they pass into one
+    // another, not over a face or a sleeve between two locks. Empty for everywhere.
+    std::vector<uint8_t> hair;
 };
 bool Bind(const Mesh &mesh, const std::vector<Bone> &bones, Rig *out, std::wstring *why, const Resting *resting = nullptr);
 // The triangles in their drawing order, as Bind puts them, and put so again after the weights were changed.
@@ -171,15 +191,7 @@ size_t Brush(Rig *rig, const BrushDab &dab, const std::vector<bool> &locked);
 
 // --- The pose (rig_pose.cpp) ---
 
-// A bone's change from its rest, relative to its parent: turned around its head, then moved in the
-// parent's frame, scaled along and across itself. What a bone does, its children do with it.
-struct BonePose {
-    double rotation = 0;               // degrees
-    double x = 0, y = 0;               // in widths and heights of the box
-    double scaleX = 1, scaleY = 1;     // along the bone, across it
-};
-
-// What a pose does to the places each bone holds, ready to be blended (below).
+// What a pose (BonePose, above) does to the places each bone holds, ready to be blended (below).
 struct BoneMotion {
     float real[2]{1, 0};       // cosine and sine of half its turn
     float dual[2]{};           // its move: the dual part of a unit dual quaternion, in units

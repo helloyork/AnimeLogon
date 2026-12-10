@@ -133,7 +133,7 @@ TEST(PluginEngineOpensNoConsoleWindow) {
     e.Stop(1000);
 }
 
-// The output device chosen in the sound settings goes across (pluginipc.h Command::audioDevice), for the
+// The output device chosen in the sound settings goes across (pluginipc.h Command::soundDevice), for the
 // engine's sound to play where AnimeLogon's does; none chosen, or an id too long for the wire, is empty.
 TEST(PluginEngineIsToldTheChosenOutputDevice) {
     const ComPtr<ID3D11Device> device = Warp();
@@ -143,7 +143,7 @@ TEST(PluginEngineIsToldTheChosenOutputDevice) {
         plugin::Engine e;
         std::wstring why;
         plugin::Launch l = FakeLaunch(L"device");
-        l.audioDevice = chosen;
+        l.soundDevice = chosen;
         std::string room;
         if (e.Start(device.Get(), l, &why) && Within(e, 15000, [&] { return e.taken() >= 1; })) room = e.room();
         e.Stop(1000);
@@ -152,8 +152,8 @@ TEST(PluginEngineIsToldTheChosenOutputDevice) {
     CHECK(told(L"{0.0.0.00000000}.{3c178884-9dba-4cad-8a15-b3a64dfe28f5}") ==
           "device={0.0.0.00000000}.{3c178884-9dba-4cad-8a15-b3a64dfe28f5}");
     CHECK(told(L"") == "device=");
-    CHECK(told(std::wstring(pluginipc::kAudioDeviceMax - 1, L'a')).rfind("device=aaaa", 0) == 0);
-    CHECK(told(std::wstring(pluginipc::kAudioDeviceMax, L'a')) == "device=");
+    CHECK(told(std::wstring(pluginipc::kSoundDeviceMax - 1, L'a')).rfind("device=aaaa", 0) == 0);
+    CHECK(told(std::wstring(pluginipc::kSoundDeviceMax, L'a')) == "device=");
 }
 
 // Woken, the host hands the engine its components on the furniture texture (pluginipc.h
