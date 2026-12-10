@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <system_error>
 #include <thread>
 
 #include "animelogon/bitmap.h"
@@ -186,30 +187,11 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
                       int height, float scale, std::wstring *why) {
     Close();
     if (wallpaper.kind != WallpaperKind::Web || wallpaper.webPakPath.empty()) return *why = L"not a web wallpaper", false;
-    // A device of its own, as the import's trial has, on the graphics card the lock screen draws on
-    // (gpu.h), else Windows' default: Windows' software device cannot share textures with the sandbox.
-    if (FAILED(animelogon::gpu::DeviceForThisPerson(false, device_.ReleaseAndGetAddressOf())))
-        return *why = L"no graphics device", false;
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC description{};
-    if (FAILED(device_.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
-        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
-        device_.Reset();
-        return *why = L"only the Basic Render Driver", false;
-    }
-    // The run's own directory, on the install drive where there is room for it there, as the import's.
-    scratch_ = staging::NewImportDir(true);
-    if (scratch_.empty()) {
-        device_.Reset();
-        return *why = L"no directory to run in", false;
-    }
     web::Options options;
     options.pak = wallpaper.webPakPath;
     options.page = ToUtf8(wallpaper.webEntry);
     options.properties = ws::Properties(document, values, web::PageFileUrl);
     options.files = web::PageFiles(document, values);
-    options.scratch = scratch_;
     options.width = width;
     options.height = height;
     options.scale = scale;
@@ -217,16 +199,8 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     const i18n::Lang lang = i18n::Current();
     options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
     options.language = web::PageLanguage(lang);
-    // What the page stored in this account's previews before: the lock screen keeps its own.
-    storage_ = std::make_unique<web::PageStorage>(UserPageStoragePath(wallpaper.id), false);
-    options.storage = storage_->Load();
-    host_ = std::make_unique<web::Host>();
-    if (!host_->Start(device_.Get(), options, why)) {
-        Close();
-        return false;
-    }
     document_ = document;
-    values_ = values;
+    values_ = startedValues_ = values;
     files_ = options.files;
     width_ = width;
     height_ = height;
@@ -234,18 +208,92 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     started_ = GetTickCount64();
     sent_ = -1;
     down_ = inside_ = failed_ = false;
+    // The device, the directory and web.exe are made on a thread of its own: together they held the
+    // window for some 30 to 50 ms, more on a busy computer.
+    auto opening = std::make_shared<Opening>();
+    auto start = [opening, options, storagePath = UserPageStoragePath(wallpaper.id)]() mutable {
+        ComPtr<ID3D11Device> device;
+        std::unique_ptr<web::PageStorage> storage;
+        std::unique_ptr<web::Host> host;
+        std::wstring scratch, why;
+        // A device of its own, as the import's trial has, on the graphics card the lock screen draws on
+        // (gpu.h), else Windows' default: Windows' software device cannot share textures with the sandbox.
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC description{};
+        if (FAILED(animelogon::gpu::DeviceForThisPerson(false, device.ReleaseAndGetAddressOf()))) {
+            why = L"no graphics device";
+        } else if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+                   (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+            why = L"only the Basic Render Driver";
+        } else if ((scratch = staging::NewImportDir(true)).empty()) {
+            // The run's own directory, on the install drive where there is room for it there, as the import's.
+            why = L"no directory to run in";
+        } else {
+            options.scratch = scratch;
+            // What the page stored in this account's previews before: the lock screen keeps its own.
+            storage = std::make_unique<web::PageStorage>(storagePath, false);
+            options.storage = storage->Load();
+            host = std::make_unique<web::Host>();
+            if (!host->Start(device.Get(), options, &why)) host.reset();
+        }
+        if (!host) {
+            if (why.empty()) why = L"web.exe could not be started";
+            storage.reset();
+            device.Reset();
+            if (!scratch.empty()) secure::RemoveTree(scratch);
+            scratch.clear();
+        }
+        std::unique_lock<std::mutex> hold(opening->mutex);
+        if (opening->abandoned) {
+            hold.unlock();
+            End(std::move(host), std::move(storage), std::move(device), std::move(scratch));
+            return;
+        }
+        opening->device = std::move(device);
+        opening->host = std::move(host);
+        opening->storage = std::move(storage);
+        opening->scratch = std::move(scratch);
+        opening->why = std::move(why);
+        opening->done = true;
+    };
+    opening_ = opening;
+    try {
+        std::thread(start).detach();
+    } catch (const std::system_error &) {
+        start();
+    }
+    Settle();
     return true;
 }
 
-void WebPreview::Close() {
-    Quiet();
-    hearing_ = web::Hearing();  // a page opened next hears from silence up
-    paused_ = false;
-    if (!host_ && scratch_.empty()) return;
+void WebPreview::Settle() {
+    if (!opening_) return;
+    {
+        std::lock_guard<std::mutex> hold(opening_->mutex);
+        if (!opening_->done) return;
+        device_ = std::move(opening_->device);
+        host_ = std::move(opening_->host);
+        storage_ = std::move(opening_->storage);
+        scratch_ = std::move(opening_->scratch);
+        why_ = std::move(opening_->why);
+    }
+    opening_.reset();
+    if (!host_) {
+        failed_ = true;
+        return;
+    }
+    // Values given while it started, which it was not started with.
+    Give(startedValues_, values_);
+}
+
+void WebPreview::End(std::unique_ptr<web::Host> host, std::unique_ptr<web::PageStorage> storage, ComPtr<ID3D11Device> device,
+                     std::wstring scratch) {
+    if (!host && scratch.empty()) return;
     // Ending web.exe waits for its processes; the window does not. What the page stored as it closed
     // is kept.
-    std::thread([host = std::move(host_), storage = std::move(storage_), device = std::move(device_),
-                 scratch = std::move(scratch_)]() mutable {
+    std::thread([host = std::move(host), storage = std::move(storage), device = std::move(device),
+                 scratch = std::move(scratch)]() mutable {
         if (host) host->Stop();
         if (host && storage) storage->Tend(*host, GetTickCount64());
         storage.reset();
@@ -253,21 +301,43 @@ void WebPreview::Close() {
         device.Reset();
         if (!scratch.empty()) secure::RemoveTree(scratch);
     }).detach();
+}
+
+void WebPreview::Close() {
+    Quiet();
+    hearing_ = web::Hearing();  // a page opened next hears from silence up
+    paused_ = false;
+    // One still starting is ended by its thread once it has, or here if it already has.
+    if (opening_) {
+        std::lock_guard<std::mutex> hold(opening_->mutex);
+        opening_->abandoned = true;
+        if (opening_->done)
+            End(std::move(opening_->host), std::move(opening_->storage), std::move(opening_->device), std::move(opening_->scratch));
+    }
+    opening_.reset();
+    End(std::move(host_), std::move(storage_), std::move(device_), std::move(scratch_));
     host_.reset();
     storage_.reset();
     device_.Reset();
     scratch_.clear();
 }
 
-bool WebPreview::SetValues(const ws::Values &values) {
-    if (!host_ || values == values_) return true;
-    if (web::PageFiles(document_, values) != files_) return false;
+void WebPreview::Give(const ws::Values &was, const ws::Values &now) {
+    if (!host_ || was == now) return;
     // Only the properties whose value changed, as Wallpaper Engine gives a page a change.
     ws::Document changed;
     for (const ws::Setting &s : document_.settings)
-        if (s.kind != ws::Kind::Note && ws::ValueOf(s, values) != ws::ValueOf(s, values_)) changed.settings.push_back(s);
+        if (s.kind != ws::Kind::Note && ws::ValueOf(s, now) != ws::ValueOf(s, was)) changed.settings.push_back(s);
+    if (!changed.settings.empty()) host_->SetProperties(ws::Properties(changed, now, web::PageFileUrl));
+}
+
+bool WebPreview::SetValues(const ws::Values &values) {
+    Settle();
+    if ((!host_ && !opening_) || values == values_) return true;
+    if (web::PageFiles(document_, values) != files_) return false;
+    // While web.exe starts, the values are kept, and given once it has (Settle).
+    if (host_) Give(values_, values);
     values_ = values;
-    if (!changed.settings.empty()) host_->SetProperties(ws::Properties(changed, values, web::PageFileUrl));
     return true;
 }
 
@@ -296,6 +366,7 @@ bool WebPreview::Frame(std::vector<uint8_t> *bitmap, bool *fresh, std::wstring *
 
 bool WebPreview::Pixels(std::vector<uint8_t> *bgra, int *width, int *height, bool *fresh, std::wstring *why) {
     *fresh = false;
+    Settle();
     if (!host_ || failed_) return false;
     host_->Poll();
     if (storage_) storage_->Tend(*host_, GetTickCount64());
@@ -311,7 +382,10 @@ bool WebPreview::Pixels(std::vector<uint8_t> *bgra, int *width, int *height, boo
 }
 
 bool WebPreview::Failed(std::wstring *why) {
+    Settle();
     if (failed_) return *why = why_, true;
+    // Still starting: the first frame's time counts from Open.
+    if (opening_) return false;
     if (!host_) return *why = L"web.exe is not running", true;
     std::wstring said;
     if (host_->Failed(&said, kHeartbeatMs) != web::Failure::None) {

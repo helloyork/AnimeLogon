@@ -678,11 +678,38 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
         return true;
     }
     // The built-in wallpaper, and what the logon screen shows in place of one it cannot read.
-    const Picture *still = ref == kDefaultWallpaper ? nullptr : ScreenStill(themeId, ref, fit, focus, width, height);
-    if (!still && ref != kDefaultWallpaper && !themeId.empty()) still = OwnStill(themeId, ref);
-    if (!still && ref != kDefaultWallpaper) still = Still(ref);
+    const Picture *still = WallpaperStill(ref, fit, width, height, themeId, focus);
     if (!still || !Place(*still, fit, focus, width, height, out)) *out = Gradient(width, height);
     return true;
+}
+
+const Picture *Pictures::WallpaperStill(const std::wstring &ref, Scaling fit, UINT width, UINT height, const std::wstring &themeId,
+                                        Focus focus) {
+    if (ref == kDefaultWallpaper) return nullptr;
+    const Picture *still = ScreenStill(themeId, ref, fit, focus, width, height);
+    if (!still && !themeId.empty()) still = OwnStill(themeId, ref);
+    if (!still) still = Still(ref);
+    return still;
+}
+
+std::function<bool(Picture *)> Pictures::WallpaperAside(const theme::Theme &theme, UINT width, UINT height, const std::vector<Screen> &screens,
+                                                        const std::wstring &themeId) {
+    if (!width || !height || given_.second) return nullptr;
+    const bool none = theme.wallpaper == kNoWallpaper;
+    // A copy: what is kept here may be read again or dropped meanwhile.
+    std::shared_ptr<const Picture> still;
+    if (!none)
+        if (const Picture *found = WallpaperStill(theme.wallpaper, theme.fit, width, height, themeId, theme.focus))
+            still = std::make_shared<const Picture>(*found);
+    return [none, still, fit = theme.fit, focus = theme.focus, brightness = theme.brightness, blur = theme.blur, screens, width,
+            height](Picture *out) {
+        if (none) *out = Black(width, height);
+        else if (!still || !Place(*still, fit, focus, width, height, out)) *out = Gradient(width, height);
+        // At the theme's brightness and blur, as Theme draws it.
+        animelogon::ApplyBrightness(out->bgra.data(), out->bgra.size() / 4, 4, brightness);
+        BlurWallpaper(out->bgra.data(), width, height, blur, screens);
+        return true;
+    };
 }
 
 void Pictures::Wait() {

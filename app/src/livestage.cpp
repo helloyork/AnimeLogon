@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <system_error>
 #include <thread>
 
@@ -107,11 +108,11 @@ sg::OwnSize LiveStage::SizesOf(const Shown &shown) const {
 
 // --- the renderer -----------------------------------------------------------------------------------
 
-// The renderer took `scene_`: what is known of the document is kept from its change on.
-void LiveStage::Began() {
+// The renderer took `state`: what is known of the document is kept from its change on.
+void LiveStage::Began(const sd::State &state) {
     auto document = std::make_shared<sg::Document>();
-    if (!sg::Parse(scene_->document, sg::Mode::Package, document.get(), nullptr)) return;
-    shown_.push_back({live_->Revision(), std::move(document), scene_->pixels});
+    if (!sg::Parse(state.document, sg::Mode::Package, document.get(), nullptr)) return;
+    shown_.push_back({live_->Revision(), std::move(document), state.pixels});
     painted_ = {};
     // What was wrong with the scene before; a renderer that was lost is back once it has drawn.
     if (own_) problem_.clear();
@@ -143,28 +144,97 @@ void LiveStage::Lost(const std::wstring &why) {
 
 bool LiveStage::Open(int width, int height, RenderQuality quality) {
     LetGo(&live_);
+    Abandon();
     shown_.clear();
     if (GetTickCount64() < retry_) return false;
     width_ = width;
     height_ = height;
     quality_ = quality;
-    std::wstring why;
-    const auto painted = painted_;
-    live_ = std::make_unique<scene::Live>();
     given_ = scene_;
-    // Its process is made aside: what the page asks meanwhile is answered, and the last picture stays until
-    // the renderer has drawn.
-    const ULONGLONG asked = GetTickCount64();
-    if (!live_->Open(*scene_, Reading(), width, height, &why, quality, true)) {
+    opened_ = GetTickCount64();
+    // Made on a thread of its own -- its graphics device, its process, and the scene's pictures read and
+    // sent to it -- which on a busy PC takes the better part of a tenth of a second before its process is
+    // even there: what the page asks meanwhile is answered, and the last picture stays until the renderer
+    // has drawn. It is this stage's from Adopt on.
+    auto opening = std::make_shared<Opening>();
+    opening->state = scene_;
+    const sd::Source read = [gate = gate_, pixels = pixels_](const std::wstring &name) -> sd::PixelsRef {
+        std::lock_guard<std::mutex> hold(gate->mutex);
+        return gate->closed ? nullptr : pixels(name);
+    };
+    const auto make = [opening, read, width, height, quality] {
+        auto live = std::make_unique<scene::Live>();
+        std::wstring why;
+        if (!live->Open(*opening->state, read, width, height, &why, quality)) live.reset();
+        std::unique_lock<std::mutex> hold(opening->mutex);
+        // Let go of while it was made: it goes here, as it would have on a thread of its own.
+        if (opening->abandoned) {
+            hold.unlock();
+            live.reset();
+            return;
+        }
+        opening->live = std::move(live);
+        opening->why = std::move(why);
+        opening->done = true;
+    };
+    opening_ = opening;
+    try {
+        std::thread(make).detach();
+    } catch (const std::system_error &) {
+        // No thread to be had: it is made here.
+        make();
+    }
+    return true;
+}
+
+bool LiveStage::Adopt() {
+    std::unique_ptr<scene::Live> made;
+    std::wstring why;
+    {
+        std::lock_guard<std::mutex> hold(opening_->mutex);
+        if (!opening_->done) return false;
+        made = std::move(opening_->live);
+        why = std::move(opening_->why);
+    }
+    const sd::StateRef state = opening_->state;
+    opening_.reset();
+    if (!made) {
         Lost(why);
         return false;
     }
-    opened_ = asked;
-    Began();
-    ALOG(L"stage: a project's scene is drawn at %dx%d (%llu ms on this thread)", width, height, GetTickCount64() - asked);
+    live_ = std::move(made);
+    ALOG(L"stage: a renderer for the project's scene was made at %dx%d, %llu ms after it was asked for", width_, height_,
+         GetTickCount64() - opened_);
+    const auto painted = painted_;
+    Began(*state);
+    // What was edited while it was made goes to it now, as an edit to a renderer that runs does.
+    if (scene_ != state && !(*scene_ == *state)) {
+        if (live_->Update(*scene_, Reading(), &why)) {
+            Began(*scene_);
+        } else if (live_->Failed(nullptr)) {
+            Lost(why);
+            return false;
+        } else {
+            ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
+            problem_ = why;
+            own_ = true;
+        }
+    }
     // A stroke under way goes on where it was.
     if (painted.pixels) Paint(painted.asset, painted.pixels, {0, 0, painted.pixels->width, painted.pixels->height});
     return true;
+}
+
+void LiveStage::Abandon() {
+    if (!opening_) return;
+    std::unique_ptr<scene::Live> made;
+    {
+        std::lock_guard<std::mutex> hold(opening_->mutex);
+        opening_->abandoned = true;
+        made = std::move(opening_->live);
+    }
+    opening_.reset();
+    LetGo(&made);
 }
 
 void LiveStage::Show(const sd::StateRef &scene, const sd::Source &pixels) {
@@ -176,7 +246,7 @@ void LiveStage::Show(const sd::StateRef &scene, const sd::Source &pixels) {
     if (!live_) retry_ = 0;
     if (!live_) return;
     std::wstring why;
-    if (live_->Update(*scene_, Reading(), &why)) return Began();
+    if (live_->Update(*scene_, Reading(), &why)) return Began(*scene_);
     if (live_->Failed(nullptr)) return Lost(why);
     // Not one the renderer can show: the picture stays, until a scene comes that it can.
     ALOG(L"stage: the project's scene cannot be drawn (%s)", why.c_str());
@@ -202,20 +272,21 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     *fresh = false;
     const plugin::Layers *last = any_ ? &last_ : nullptr;
     if (!scene_) return last;
-    if ((!live_ || width != width_ || height != height_ || quality != quality_) && !Open(width, height, quality)) return last;
+    const bool other = width != width_ || height != height_ || quality != quality_;
+    // One being made at another size is of no more use; one of this size is shown once it is there.
+    if (opening_ && other) Abandon();
+    if (opening_ && !Adopt()) return last;
+    if ((!live_ || other) && !Open(width, height, quality)) return last;
+    if (opening_) return last;
     std::wstring why;
     if (live_->Failed(&why)) {
         Lost(why);
         return last;
     }
-    if (opened_ && !live_->Arriving()) {
-        ALOG(L"stage: its renderer runs, %llu ms after it was asked for", GetTickCount64() - opened_);
-        opened_ = 0;
-    }
     if (const std::wstring refused = live_->Refused(); !refused.empty()) {
         problem_ = refused;
         own_ = true;
-        }
+    }
     scene::LiveFrame frame;
     frame.bgra.swap(last_.back);
     frame.pieces.swap(last_.pieces);
@@ -237,6 +308,11 @@ const plugin::Layers *LiveStage::Frame(int width, int height, const scene::Input
     any_ = true;
     *fresh = true;
     failures_ = 0;
+    // Said once it has drawn: a renderer whose process was made but stopped at once says only that it stopped (Lost).
+    if (opened_) {
+        ALOG(L"stage: its renderer runs, its first frame %llu ms after it was asked for", GetTickCount64() - opened_);
+        opened_ = 0;
+    }
     if (!own_) problem_.clear();
     return &last_;
 }
@@ -307,11 +383,17 @@ std::wstring LiveStage::Problem(bool *own) const {
 
 void LiveStage::Rest() {
     LetGo(&live_);
+    Abandon();
     shown_.clear();
 }
 
 void LiveStage::Stop() {
     LetGo(&live_);
+    Abandon();
+    {
+        std::lock_guard<std::mutex> hold(gate_->mutex);
+        gate_->closed = true;
+    }
     *this = LiveStage();
 }
 

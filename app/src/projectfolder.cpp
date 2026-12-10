@@ -464,9 +464,13 @@ std::wstring Folder::Put(const Pixels &pixels) {
 
 PixelsRef Folder::Get(const std::wstring &name) const {
     if (!IsPixelsName(name)) return nullptr;
-    std::lock_guard<std::mutex> hold(mutex_);
-    if (const auto it = loaded_.find(name); it != loaded_.end())
-        if (PixelsRef there = it->second.lock()) return there;
+    {
+        std::lock_guard<std::mutex> hold(mutex_);
+        if (const auto it = loaded_.find(name); it != loaded_.end())
+            if (PixelsRef there = it->second.lock()) return there;
+    }
+    // Read and unpacked without the lock: a renderer made on another thread reads its pictures here, and
+    // the window thread, asking for one already kept, does not wait for those.
     std::vector<uint8_t> file;
     auto p = std::make_shared<Pixels>();
     constexpr size_t kMost = (size_t)scenedraft::kMaxSide * scenedraft::kMaxSide * 4 + 4096;
@@ -474,6 +478,10 @@ PixelsRef Folder::Get(const std::wstring &name) const {
         ALOG(L"project: %s is missing or damaged", PixelsPath(name).c_str());
         return nullptr;
     }
+    std::lock_guard<std::mutex> hold(mutex_);
+    // Read meanwhile by another thread too: the one kept is given, so that both hold the same.
+    if (const auto it = loaded_.find(name); it != loaded_.end())
+        if (PixelsRef there = it->second.lock()) return there;
     for (auto it = loaded_.begin(); it != loaded_.end();) it = it->second.expired() ? loaded_.erase(it) : std::next(it);
     loaded_[name] = p;
     return p;

@@ -10,6 +10,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,9 @@ namespace app {
 class LiveStage {
 public:
     // The scene to show from now on, and where its pixels are: until Stop, from this thread. Once there is
-    // a renderer an edit goes to it at once; before that, with the first Frame.
+    // a renderer an edit goes to it at once; before that, once it is there. A renderer is made on a thread
+    // of its own (Frame), which asks `pixels` for the scene's pictures there: it has to be safe to call on
+    // another thread, as a project's folder is (projectfolder.h Folder::Get).
     void Show(const animelogon::scenedraft::StateRef &scene, const animelogon::scenedraft::Source &pixels);
     // While a stroke lasts: `pixels` is the mask `asset` of the scene shown as it is now, painted on within
     // `area` since the last time. They stay the caller's to paint on until Show brings the scene with what
@@ -35,6 +38,8 @@ public:
     // The newest frame of the scene at `width` x `height`, drawn as `inputs` say; null until the first. It
     // waits for nothing: `fresh` says whether it is another than last time, and its `current` whether it
     // shows the newest change at the moment and framing of `inputs`. It is this stage's own until the next call.
+    // While a renderer is made, which the first call, one at another size or one after Rest starts, it is
+    // the last frame there was.
     const animelogon::plugin::Layers *Frame(int width, int height, const animelogon::scene::Inputs &inputs, bool running,
                                             animelogon::RenderQuality quality, bool *fresh);
     // The frame given last, if there has been one since Stop.
@@ -52,10 +57,10 @@ public:
     // Why the scene is not drawn as it is now, in the renderer's words and empty when it is; `own` when
     // the scene itself is the reason, and not the renderer.
     std::wstring Problem(bool *own) const;
-    bool Running() const { return live_ != nullptr; }
+    // There is a renderer, or one is being made.
+    bool Running() const { return live_ != nullptr || opening_ != nullptr; }
     DWORD ProcessId() const { return live_ ? live_->ProcessId() : 0; }
-    // Lets go of the renderer, while nobody asks for frames: the next Frame starts another, without waiting
-    // for its process to be made (scene::Live::Open `aside`).
+    // Lets go of the renderer, while nobody asks for frames: the next Frame starts making another.
     void Rest();
     // Lets go of everything, the scene and where its pixels are too.
     void Stop();
@@ -77,11 +82,34 @@ private:
     const Cover *CoverFor(const std::wstring &name) const;
     std::shared_ptr<const animelogon::rig::Rig> RigFor(const std::wstring &name) const;
     animelogon::scenegraph::OwnSize SizesOf(const Shown &shown) const;
-    void Began();
+    void Began(const animelogon::scenedraft::State &state);
+    // Starts making a renderer on a thread of its own: false while one may not be tried yet (Lost).
     bool Open(int width, int height, animelogon::RenderQuality quality);
+    // Takes the renderer made, once it is there: false until then, and when it could not be made.
+    bool Adopt();
+    // Lets go of the renderer being made, which goes on its thread.
+    void Abandon();
     void Lost(const std::wstring &why);
 
+    // Where the pixels are, for the threads that make renderers, until Stop: a picture being read there
+    // when Stop comes is read to the end first, and none is read after, as the pixels may go then.
+    struct Gate {
+        std::mutex mutex;
+        bool closed = false;
+    };
+    // A renderer being made, shared with the thread that makes it.
+    struct Opening {
+        std::mutex mutex;
+        animelogon::scenedraft::StateRef state;  // what it is made with
+        bool done = false;                       // `live` and `why` are there to be taken
+        bool abandoned = false;                  // nobody takes it
+        std::unique_ptr<animelogon::scene::Live> live;  // null when it could not be made
+        std::wstring why;
+    };
+
     std::unique_ptr<animelogon::scene::Live> live_;
+    std::shared_ptr<Opening> opening_;
+    std::shared_ptr<Gate> gate_ = std::make_shared<Gate>();
     int width_ = 0, height_ = 0;
     animelogon::RenderQuality quality_ = animelogon::RenderQuality::Auto;
     animelogon::scenedraft::StateRef scene_;  // what is to be shown
@@ -103,7 +131,7 @@ private:
     bool own_ = false;
     int failures_ = 0;
     ULONGLONG retry_ = 0;
-    ULONGLONG opened_ = 0;  // when the renderer still being made was asked for
+    ULONGLONG opened_ = 0;  // when the renderer being made, or not yet drawn, was asked for
 };
 
 }  // namespace app

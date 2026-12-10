@@ -50,6 +50,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/version.h"
 
+#include "bodystream.h"
 #include "commit.h"
 #include "componentlogs.h"
 #include "devices.h"
@@ -864,6 +865,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kSteamLines:
         OnSteamLines();
+        return 0;
+    case kAnswered:
+        Answered();
         return 0;
     case kPageMessage:
         if (Hold(msg)) return 0;
@@ -2031,7 +2035,7 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
             entry->failed = !entry->web->Open(w, entry->webDocument, given, (int)width, (int)height, scale, &why);
         }
         if (entry->failed) ALOG(L"preview: web wallpaper %s could not start (%s)", w.id.c_str(), why.c_str());
-        else ALOG(L"preview: web wallpaper %s draws %ux%u", w.id.c_str(), width, height);
+        else ALOG(L"preview: web wallpaper %s starts at %ux%u", w.id.c_str(), width, height);
     } else if (!entry->failed && entry->given != given) {
         entry->given = given;
         // Other files than web.exe was handed: it starts again with them, from the next frame asked for.
@@ -2296,8 +2300,10 @@ bool Host::ScenePicture(const std::wstring &id, const std::wstring &query, doubl
     std::wstring why;
     bool fresh = false;
     const plugin::Layers *f = entry->preview->Newest(input, motion, &fresh, &why);
-    if (entry->opened && !entry->preview->Arriving()) {
-        ALOG(L"preview: scene %s's renderer runs, %llu ms after it was asked for", entry->wallpaper.id.c_str(), GetTickCount64() - entry->opened);
+    // Said once it has drawn: a renderer whose process was made but stopped at once says only that it stopped.
+    if (entry->opened && f) {
+        ALOG(L"preview: scene %s's renderer runs, its first frame %llu ms after it was asked for", entry->wallpaper.id.c_str(),
+             GetTickCount64() - entry->opened);
         entry->opened = 0;
     }
     if (!f) {
@@ -2480,6 +2486,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
 
     std::vector<uint8_t> body;
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
+    std::function<std::vector<uint8_t>()> later;  // makes the body on a thread of its own instead (AnswerLater)
     std::wstring type;
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
@@ -2856,7 +2863,9 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             std::vector<Glass> glasses;
             const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now, L"", nullptr, &glasses)) {
-                body = Png(p);
+                // Encoded on a thread of its own: a picture of the whole display, though it is mostly
+                // transparent, took 20 ms and more to encode.
+                later = [drawn = std::move(p)] { return Png(drawn); };
                 glassHeader = GlassHeader(glasses, w, h);
                 if (!placed.empty()) liveHeaders = BlendHeader(placed.front().blend);
                 for (const Bound &b : placed)
@@ -3024,9 +3033,17 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
             const LockMoment now{LockData(nullptr), AccountName()};
-            if (pictures_.Theme(t, w, h, full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p,
-                                nullptr, &wall, L"", &now, id))
+            const Draw draw = full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            // The wallpaper alone, which the preview opens with, is placed, darkened and blurred on a
+            // thread of its own: a picture of the whole display held the window for 20 to 60 ms.
+            if (std::function<bool(Picture *)> place = draw == Draw::WallpaperOnly ? pictures_.WallpaperAside(t, w, h, wall, id) : nullptr) {
+                later = [place = std::move(place)] {
+                    Picture placed;
+                    return place(&placed) ? Bmp(placed) : std::vector<uint8_t>();
+                };
+            } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", &now, id)) {
                 body = Bmp(p);
+            }
         }
         type = L"image/bmp";
     }
@@ -3038,13 +3055,54 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) +
         (glassHeader.empty() ? L"" : L"\r\nX-Part-Glass: " + glassHeader) + liveHeaders;
-    if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
+    if (later) return AnswerLater(args, headers, std::move(later));
+    if (!body.empty()) stream = Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(std::move(body)));
     else if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
     else if (sceneHeaders == kSameFrame || liveSame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
     else env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
     if (response) args->put_Response(response.Get());
+}
+
+void Host::AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const std::wstring &headers,
+                       std::function<std::vector<uint8_t>()> make) {
+    Waiting w;
+    w.args = args;
+    w.headers = headers;
+    if (FAILED(args->GetDeferral(&w.deferral))) {
+        // Answered here, as it was before there was a thread for it.
+        const std::vector<uint8_t> body = make();
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        if (!body.empty())
+            env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(std::make_shared<const std::vector<uint8_t>>(body)).Get(), 200, L"OK",
+                                            headers.c_str(), &response);
+        else
+            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+        if (response) args->put_Response(response.Get());
+        return;
+    }
+    if (!answering_) answering_ = std::make_unique<Answering>(hwnd_, kAnswered);
+    const uint64_t id = ++asked_;
+    waiting_[id] = std::move(w);
+    answering_->Run(id, std::move(make));
+}
+
+void Host::Answered() {
+    if (!answering_) return;
+    for (auto &[id, body] : answering_->Take()) {
+        const auto it = waiting_.find(id);
+        if (it == waiting_.end()) continue;
+        Waiting w = std::move(it->second);
+        waiting_.erase(it);
+        ComPtr<ICoreWebView2WebResourceResponse> response;
+        if (env_ && body && !body->empty())
+            env_->CreateWebResourceResponse(Microsoft::WRL::Make<BodyStream>(body).Get(), 200, L"OK", w.headers.c_str(), &response);
+        else if (env_)
+            env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
+        if (response) w.args->put_Response(response.Get());
+        w.deferral->Complete();
+    }
 }
 
 void Host::OnMessage(const json::Value &m) {

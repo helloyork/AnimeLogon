@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -134,6 +135,11 @@ public:
                const std::wstring &only = L"", const LockMoment *lock = nullptr,
                const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr,
                std::vector<Glass> *glasses = nullptr, bool samples = false, const size_t *level = nullptr);
+    // What Theme draws with Draw::WallpaperOnly, for the most part elsewhere: the picture it starts from is found
+    // here, and the call returned -- which any thread may make, in the multithreaded apartment -- places it,
+    // darkens and blurs it as Theme does. Empty while a scene is given in parts (Show), which Theme draws.
+    std::function<bool(animelogon::Picture *)> WallpaperAside(const animelogon::theme::Theme &theme, UINT width, UINT height,
+                                                              const std::vector<Screen> &screens, const std::wstring &themeId);
     // While there are any, `parts` are what Theme draws `themeId`'s wallpaper from: a project's scene, which is drawn
     // elsewhere, divided as DivisionOf says. Without pieces it is the whole of it, for the components to lie on.
     void Show(const std::wstring &themeId, std::shared_ptr<const Parts> parts) { given_ = {themeId, std::move(parts)}; }
@@ -197,6 +203,10 @@ private:
     const animelogon::Picture *ScreenStill(const std::wstring &themeId, const std::wstring &ref, animelogon::Scaling fit, animelogon::Focus focus,
                                            UINT shownWidth, UINT shownHeight);
 
+    // What Wallpaper places of `ref` as theme `themeId` shows it on a display of that size: null for the built-in
+    // wallpaper, and for one that cannot be read.
+    const animelogon::Picture *WallpaperStill(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height,
+                                              const std::wstring &themeId, animelogon::Focus focus);
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
     const animelogon::Picture *Still(const std::wstring &id);

@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "animelogon/alcrender.h"
@@ -1029,6 +1030,33 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
     for (const wchar_t *offset : {L"0", L"50", L"-50"}) {
         const SkinView::Bound centred = place(big, {{L"p1.offset-y", offset}});
         CHECK(tall(centred) > 360.0f && std::fabs(centred.rect.top + centred.rect.bottom - 360.0f) <= 1.5f);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The wallpaper placed on another thread, as the lock-screen preview's opening picture is, is the same
+// picture Theme draws of it: at the theme's brightness and blur, and black for none.
+TEST(AppPicturesPlaceTheWallpaperAsideAsTheyDrawIt) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    OneThemeStores stores;
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    theme::Theme t = library.Edited(kTheme);
+    t.brightness = 0.7f;
+    t.blur = 2.5f;
+    for (int none = 0; none < 2; ++none) {
+        if (none) t.wallpaper = kNoWallpaper;
+        Picture drawn, placed;
+        CHECK(pictures.Theme(t, 320, 180, app::Draw::WallpaperOnly, &drawn, nullptr, nullptr, L"", nullptr, kTheme));
+        const std::function<bool(Picture *)> place = pictures.WallpaperAside(t, 320, 180, {}, kTheme);
+        CHECK(place != nullptr);
+        bool ok = false;
+        std::thread([&] {
+            const HRESULT there = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            ok = place && place(&placed);
+            if (SUCCEEDED(there)) CoUninitialize();
+        }).join();
+        CHECK(ok && placed.width == drawn.width && placed.height == drawn.height && placed.bgra == drawn.bgra && !drawn.bgra.empty());
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }

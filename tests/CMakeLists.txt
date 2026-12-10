@@ -236,6 +236,8 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
+# Answers to the settings page's requests made on a thread of their own.
+target_sources(animelogon_tests PRIVATE answering_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/answering.cpp)
 # The settings app's check for a newer version; with ANIMELOGON_NETWORK_TESTS=1, against GitHub and GitCode.
 target_sources(animelogon_tests PRIVATE updates_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/updates.cpp)
 # The settings app's preview of a web wallpaper, in the sandbox where the CEF runtime is there.

@@ -23,6 +23,7 @@
 #include "exporter.h"
 #include "staging.h"
 
+#include "answering.h"
 #include "frame.h"
 #include "importable.h"
 #include "json.h"
@@ -128,6 +129,20 @@ private:
     // When settings.ini that could not be read was last tried again.
     uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
+    // Answers a request once `make` has made its body on a thread of its own (answering.h), with `headers`;
+    // meanwhile the request waits, with a deferral.
+    void AnswerLater(ICoreWebView2WebResourceRequestedEventArgs *args, const std::wstring &headers, std::function<std::vector<uint8_t>()> make);
+    // Answers the requests whose bodies have been made since (kAnswered).
+    void Answered();
+    static constexpr UINT kAnswered = WM_APP + 41;
+    struct Waiting {
+        Microsoft::WRL::ComPtr<ICoreWebView2WebResourceRequestedEventArgs> args;
+        Microsoft::WRL::ComPtr<ICoreWebView2Deferral> deferral;
+        std::wstring headers;
+    };
+    std::map<uint64_t, Waiting> waiting_;  // by the number their bodies are made with
+    uint64_t asked_ = 0;
+    std::unique_ptr<Answering> answering_;  // once a body is made aside
 
     // --- the open theme
     void Edited(bool ok, bool live, int seq);

@@ -44,6 +44,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/agentbackends.cpp
         src/agentpictures.cpp
         src/agentsession.cpp
+        src/answering.cpp
         src/componentlogs.cpp
         src/arguments.cpp
         src/diagnostics.cpp
