@@ -515,10 +515,11 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     CHECK(paint::Cut(*picture, mask, {}, &cut));
     for (size_t i = 0; i < cut.behind.bytes.size(); i += 4)
         CHECK(std::abs(cut.behind.bytes[i] - wall.b) < 3 && std::abs(cut.behind.bytes[i + 1] - wall.g) < 3 && std::abs(cut.behind.bytes[i + 2] - wall.r) < 3);
-    // Where the layer is seen at all, it is the disc's own colour.
+    // The layer is as large as the area, and its edge as soft.
     CHECK(cut.area.left >= 139 && cut.area.left <= 142 && cut.area.right >= 258 && cut.area.right <= 261);
-    for (size_t i = 0; i < cut.layer.bytes.size(); i += 4)
-        if (cut.layer.bytes[i + 3] > 8) CHECK(std::abs(cut.layer.bytes[i] - red.b) < 24 && std::abs(cut.layer.bytes[i + 2] - red.r) < 24);
+    for (int y = 0; y < cut.layer.height; ++y)
+        for (int x = 0; x < cut.layer.width; ++x)
+            CHECK(cut.layer.bytes[((size_t)y * cut.layer.width + x) * 4 + 3] == At(mask, cut.area.left + x, cut.area.top + y));
     paint::CutOut one;
     CHECK(paint::Cut(*picture, mask, {}, &one, 1));
     CHECK(one.behind.bytes == cut.behind.bytes && one.layer.bytes == cut.layer.bytes && Same(one.area, cut.area));
@@ -532,6 +533,51 @@ TEST(PaintACutOutTakesNoRimAndLeavesNone) {
     for (size_t i = 0; i < one.behind.bytes.size(); i += 4) CHECK(std::abs(one.behind.bytes[i] - wall.b) < 3 && std::abs(one.behind.bytes[i + 2] - wall.r) < 3);
     CHECK(!paint::Cut(*picture, Mask(400, 300), {}, &one));
     CHECK(!paint::Cut(mask, mask, {}, &one));
+}
+
+// A soft edge, as a brush leaves it, over a picture full of detail: the layer has the picture's colours, every one of
+// them, and the area's alpha, times the picture's own; over the picture it is the picture, and over what is filled
+// behind it it mixes with that as far as the area says, and no further.
+TEST(PaintACutOutKeepsThePicturesColoursAndTheAreasEdge) {
+    const auto picture = Picture(320, 200, [](double x, double y) {
+        // Stripes and grain, and a corner of its own that is half seen through.
+        const int v = (int)(x / 3) % 2 ? 40 : 200;
+        return Rgb{v, (int)(x * 0.7) % 256, (int)(y * 1.2) % 256, x > 250 && y > 150 ? 128 : 255};
+    }, 12);
+    Pixels mask = Mask(320, 200);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 320; ++x) {
+            // Whole within 40 pixels of the middle of the stroke, falling off over the next 30.
+            const double d = std::abs((y + 0.5) - 100 - 0.1 * ((x + 0.5) - 160));
+            mask.bytes[(size_t)y * 320 + x] = (uint8_t)std::lround(std::clamp((70 - d) / 30, 0.0, 1.0) * 255);
+        }
+    paint::CutOut cut;
+    CHECK(paint::Cut(*picture, mask, {}, &cut));
+    const RECT r = cut.area;
+    // It goes on past the left side, which the picture is opaque all along.
+    CHECK(r.left == -16 && r.right == 320 && r.top > 0 && r.bottom < 200 && cut.layer.width == r.right - r.left && cut.layer.height == r.bottom - r.top);
+    int colours = 0, alphas = 0, rest = 0, mixed = 0;
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 320; ++x) {
+            const uint8_t *p = &picture->bytes[((size_t)y * 320 + x) * 4], *b = &cut.behind.bytes[((size_t)y * 320 + x) * 4];
+            const int m = At(mask, x, y);
+            const bool in = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+            const uint8_t *l = in ? &cut.layer.bytes[((size_t)(y - r.top) * cut.layer.width + x - r.left) * 4] : nullptr;
+            CHECK(in || m == 0);
+            const int a = l ? l[3] : 0;
+            alphas += a != (m * p[3] + 127) / 255;
+            for (int c = 0; c < 3; ++c) {
+                if (a) colours += l[c] != p[c];
+                // Over the picture: the picture. Over what is behind it: as much of each as the area says.
+                const int put = l ? (l[c] * a + p[c] * (255 - a) + 127) / 255 : p[c];
+                rest += put != p[c];
+                const int over = l ? (l[c] * a + b[c] * (255 - a) + 127) / 255 : b[c];
+                const int asked = (p[c] * a + b[c] * (255 - a) + 127) / 255;
+                mixed += over != asked;
+            }
+        }
+    CHECK(colours == 0 && alphas == 0 && rest == 0 && mixed == 0);
+    if (colours || alphas || rest || mixed) std::printf("    colours %d, alphas %d, over the picture %d, over what is behind %d off\n", colours, alphas, rest, mixed);
 }
 
 // What the picture's side cuts off goes on past it, so that it can be moved without showing a straight edge there.
@@ -608,7 +654,7 @@ TEST(PaintTakesWhateverNumbersComeIn) {
         paint::Feather(&m, bad);
         paint::Refine(*guide, bad, &m);
         paint::CutOut cut;
-        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad, bad}, &cut);
+        paint::Cut(*picture, Mask(60, 40, 255), {bad, bad}, &cut);
     }
     // The smallest mask, and one of nothing.
     const auto dot = Picture(1, 1, [](double, double) { return kHair; });

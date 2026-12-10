@@ -242,7 +242,6 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
     if (!out || picture.format != scenedraft::Format::Color || !scenedraft::Valid(picture) || !IsMask(&mask)) return false;
     const int w = picture.width, h = picture.height;
     const scenedraft::Pixels area = Sized(mask, w, h, threads);
-    const double drawIn = std::isfinite(options.drawIn) ? std::clamp(options.drawIn, 0.0, 64.0) : 0;
     const double grow = std::isfinite(options.grow) ? std::clamp(options.grow, 0.0, 0.1) * w : 0;
 
     // --- behind
@@ -345,27 +344,14 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
             }
     });
 
-    // --- the layer: its shape drawn in, but for strands so thin that nothing would be left of them
-    scenedraft::Pixels shape = area;
-    if (drawIn > 0) {
-        Shrink(&shape, drawIn, threads);
-        scenedraft::Pixels solid = area;
-        Shrink(&solid, 3, threads);
-        Grow(&solid, 4, threads);
-        const float fade = (float)std::min(0.5, 0.35 * drawIn) * 255;
-        for (size_t i = 0; i < shape.bytes.size(); ++i) {
-            const float faded = ((float)area.bytes[i] - fade) * 255 / (255 - fade);
-            shape.bytes[i] = std::max(shape.bytes[i], std::min(Byte(faded), (uint8_t)(255 - solid.bytes[i])));
-        }
-    }
-    // Where a pixel mixes the cut-out with what was behind, the latter is taken out again.
-    Half front = Halved(picture, threads, [&](size_t at) { const float a = area.bytes[at] / 255.0f; return a * a * a * a; });
-    Flow(&front, threads);
+    // --- the layer: the picture's own colours, and as much of each pixel as the area has of it. Over the picture it
+    // gives the picture back, to the byte; over what is filled behind it, it mixes with that only as far as the
+    // area's edge is soft.
     RECT r{};
-    for (int y = hole.top; y < hole.bottom; ++y) {
+    for (int y = 0; y < h; ++y) {
         int left = w, right = 0;
-        for (int x = hole.left; x < hole.right; ++x)
-            if (shape.bytes[(size_t)y * w + x]) left = std::min(left, x), right = x + 1;
+        for (int x = 0; x < w; ++x)
+            if (area.bytes[(size_t)y * w + x]) left = std::min(left, x), right = x + 1;
         if (left < right) r = Joined(r, {left, y, right, y + 1});
     }
     if (Empty(r)) return false;
@@ -378,14 +364,8 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
                 const size_t from = (size_t)(r.top + y) * w + r.left + x;
                 uint8_t *to = &out->layer.bytes[((size_t)y * out->layer.width + x) * 4];
                 const uint8_t *p = &picture.bytes[from * 4];
-                const float a = area.bytes[from] / 255.0f;
-                if (a >= 1) {
-                    std::copy_n(p, 3, to);
-                } else {
-                    const std::array<float, 4> own = At(front, r.left + x, r.top + y), behind = At(flowed, r.left + x, r.top + y);
-                    for (int c = 0; c < 3; ++c) to[c] = Byte(own[c] + a * (p[c] - a * own[c] - (1 - a) * behind[c]));
-                }
-                to[3] = (uint8_t)((shape.bytes[from] * p[3] + 127) / 255);
+                std::copy_n(p, 3, to);
+                to[3] = (uint8_t)((area.bytes[from] * p[3] + 127) / 255);
             }
     });
     GoOn(picture, std::isfinite(options.beyond) ? std::clamp(options.beyond, 0.0, 0.25) : 0, out);

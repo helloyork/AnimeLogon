@@ -135,9 +135,6 @@ Patch Copy(const scenedraft::Pixels &mask, const RECT &area);
 // --- Cutting out (paint_cut.cpp) ---
 
 struct CutOptions {
-    // How far the layer's shape is drawn in from the area's edge, in the picture's pixels: what lies exactly
-    // on an outline holds the old background's colour and shows as a rim over anything else.
-    double drawIn = 0.75;
     // How far past the area the background is filled, so that no rim of what was cut out stays in it; as
     // a part of the picture's width.
     double grow = 0.004;
@@ -148,7 +145,9 @@ struct CutOptions {
 };
 struct CutOut {
     RECT area{};                // where the layer lies in the picture, in its pixels; past its sides too (beyond)
-    scenedraft::Pixels layer;   // the cut-out, of that size, the old background's colour taken out of its edge
+    // The cut-out, of that size: the picture's colours, and of each pixel as much as the area has of it (times
+    // the picture's own alpha). Nothing else changes them: over the picture it gives the picture back.
+    scenedraft::Pixels layer;
     scenedraft::Pixels behind;  // the whole picture with the place behind it filled
 };
 // `mask` may have another size than the picture. False when either is not valid or the area is empty.
