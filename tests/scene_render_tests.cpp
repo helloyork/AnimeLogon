@@ -963,6 +963,51 @@ TEST(SceneEffectsInAGroupLeaveNoGapWhereThePictureEnds) {
     CHECK(apart.width == w && Near(apart.At(22, 12), 0, 0, 0) && apart.At(144, 12)[2] > 245);
 }
 
+// And in a group that is turned: what can be seen is turned back into the group's picture, and a layer that goes on
+// past the stage, as a cut-out does, moves in at its sides by no more than it goes on, wherever that is.
+TEST(SceneEffectsInATurnedGroupLeaveNoGapWhereThePictureEnds) {
+    ComPtr<ID3D11Device> device = Warp();
+    const int w = 160, h = 90;
+    const auto ramp = Painted(device.Get(), w, h, [](uint32_t x, uint32_t y) { return 0xFF000000u | (255u << 16) | ((60 + y * 2) << 8) | (60 + x); });
+    const auto draw = [&](const std::string &turn, const std::string &effect, double time) {
+        Stage s;
+        s.device = device;
+        // The group, and the layer filling it, go 14 pixels past the stage's sides and 12 past its top and bottom, and
+        // turn about the stage's middle, so that the layer still covers the stage.
+        const std::string xml = Scene("<assets><image id=\"p\" file=\"p.tex\" exact=\"true\"/></assets><fill color=\"#000000\"/><group id=\"g\" x=\"-14\" y=\"-12\" width=\"188\" height=\"114\" " + turn +
+                                          "><effect type=\"grade\" brightness=\"0\" contrast=\"1\"/><layer source=\"p\" x=\"0\" y=\"0\" width=\"188\" height=\"114\">" + effect + "</layer></group>",
+                                      w, h);
+        CHECK(s.Open({{L"scene.xml", Bytes(xml)}, {L"p.tex", ramp}}, w, h));
+        return s.Draw(time);
+    };
+    // Pixels of the stage's border that the layer leaves uncovered, even a little.
+    const auto gaps = [&](const Picture &p) {
+        int n = 0;
+        for (int y = 0; y < h; ++y) n += (p.At(0, y)[2] < 245) + (p.At(w - 1, y)[2] < 245);
+        for (int x = 0; x < w; ++x) n += (p.At(x, 0)[2] < 245) + (p.At(x, h - 1)[2] < 245);
+        return n;
+    };
+    // Pushed by more than the layer goes on past the stage, the sides would come into view if the layer swayed whole.
+    for (const char *turn : {"rotation=\"0\"", "rotation=\"3\"", "rotation=\"-3\"", "rotation=\"6\"", "rotation=\"180\""}) {
+        const Picture still = draw(turn, "", 1);
+        CHECK(still.width == w && gaps(still) == 0);
+        for (const char *effect : {"<effect type=\"bend\" strength=\"1\" period=\"4\" root=\"bottom\" waves=\"0\"/>", "<effect type=\"bend\" strength=\"0.5\" period=\"4\" root=\"left\" waves=\"0\"/>",
+                                   "<effect type=\"wave\" amplitude=\"0.08\" length=\"0.9\" period=\"4\"/>", "<effect type=\"rings\" amplitude=\"0.06\"/>", "<effect type=\"jitter\" amount=\"0.08\"/>"}) {
+            bool moved = false;
+            for (const double time : {1.0, 3.0}) {
+                const Picture p = draw(turn, effect, time);
+                if (p.width != w) { CHECK(false); continue; }
+                const int n = gaps(p);
+                if (n) std::printf("    %s in a group turned %s at %.0f: %d gaps\n", effect, turn, time, n);
+                CHECK(n == 0);
+                for (int y = 20; y < 70; ++y)
+                    for (int c = 0; c < 2; ++c) moved = moved || std::abs(p.At(80, y)[c] - still.At(80, y)[c]) > 2;
+            }
+            CHECK(moved);
+        }
+    }
+}
+
 // A picture none of which reaches an end is moved as if there were none.
 TEST(SceneEffectsMoveWhatReachesNoEdgeAsBefore) {
     ComPtr<ID3D11Device> device = Warp();

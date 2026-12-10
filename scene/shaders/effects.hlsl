@@ -46,13 +46,15 @@ float MaskAt(float2 uv) {
 // view: pushed away from there it would leave a gap, or its last pixels drawn out into streaks. So where the
 // picture reaches such a side, the push across it eases out towards it, over four times as far as it ever gets
 // here (`most`), which stretches the picture by three eighths at the most, and at the side is no farther than there is
-// room for. Along the side it goes on as it was. A push of a pixel or less eases out as two do, or the last pixel would
-// let a little through. This is how much is left of it, across and down, 0 to 1.
+// room for. Where the picture goes on out of sight, the easing begins where it comes into sight, so that what is seen
+// first is pushed no farther than the picture goes on beyond it. Along the side it goes on as it was. A push of a pixel or
+// less eases out as two do, or the last pixel would let a little through. This is how much is left of it, across and
+// down, 0 to 1.
 float2 Free(float2 px, float2 most) {
     float2 left = 1;
     float4 from = float4(px - box.xy, box.xy + box.zw - px);
     most = max(abs(most), 2);
-    float4 hold = (1 - saturate(room / most.xyxy)) * (1 - smoothstep(0, 4 * most.xyxy, from));
+    float4 hold = (1 - saturate(room / most.xyxy)) * (1 - smoothstep(room, room + 4 * most.xyxy, from));
     [branch] if (any(hold > 0)) {
         float2 uv = from.xy / box.zw;
         hold *= float4(sides.SampleLevel(linearClamp, float2(uv.y, .125), 0), sides.SampleLevel(linearClamp, float2(uv.x, .375), 0),

@@ -242,7 +242,6 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
     if (!out || picture.format != scenedraft::Format::Color || !scenedraft::Valid(picture) || !IsMask(&mask)) return false;
     const int w = picture.width, h = picture.height;
     const scenedraft::Pixels area = Sized(mask, w, h, threads);
-    const double drawIn = std::isfinite(options.drawIn) ? std::clamp(options.drawIn, 0.0, 64.0) : 0;
     const double grow = std::isfinite(options.grow) ? std::clamp(options.grow, 0.0, 0.1) * w : 0;
 
     // --- behind
@@ -345,10 +344,34 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
             }
     });
 
-    // --- the layer: its shape drawn in, but for strands so thin that nothing would be left of them
+    // --- the layer: the picture's own colours, and as much of each pixel as the area has of it, wherever the area's
+    // edge is soft over some pixels, as a brush leaves it. Over the picture it gives the picture back, to the byte;
+    // over what is filled behind it, it mixes with that only as far as the area says.
+    //
+    // An outline a click picked is hard, though: the area goes from nothing to all within a pixel or two, and the
+    // pixels on it mix the figure with what was behind it, at full strength. In front of a component they would
+    // show as a rim of the old background's colour. So there, and only as far as the edge is that narrow, the
+    // shape is drawn in a little and what was behind is taken out of the colour again.
+    const double drawIn = std::isfinite(options.drawIn) ? std::clamp(options.drawIn, 0.0, 64.0) : 0;
+    // How narrow the edge is at each pixel, 0 to 1: the largest step to a neighbour, a whole step being 1, makes it
+    // narrow from a third of the way (an edge three pixels wide), not at all below a fifth (five).
+    std::vector<float> narrow((size_t)w * h);
+    Share(threads, h, 32, [&](int top, int bottom) {
+        for (int y = top; y < bottom; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int v = area.bytes[(size_t)y * w + x];
+                int step = 0;
+                if (x > 0) step = std::max(step, std::abs(v - area.bytes[(size_t)y * w + x - 1]));
+                if (x + 1 < w) step = std::max(step, std::abs(v - area.bytes[(size_t)y * w + x + 1]));
+                if (y > 0) step = std::max(step, std::abs(v - area.bytes[(size_t)(y - 1) * w + x]));
+                if (y + 1 < h) step = std::max(step, std::abs(v - area.bytes[(size_t)(y + 1) * w + x]));
+                narrow[(size_t)y * w + x] = Smooth(std::clamp(((float)step / 255 - 0.2f) / (1 / 3.0f - 0.2f), 0.0f, 1.0f));
+            }
+    });
     scenedraft::Pixels shape = area;
     if (drawIn > 0) {
         Shrink(&shape, drawIn, threads);
+        // Strands so thin that nothing would be left of them keep what the area has of them, faded a little.
         scenedraft::Pixels solid = area;
         Shrink(&solid, 3, threads);
         Grow(&solid, 4, threads);
@@ -357,15 +380,16 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
             const float faded = ((float)area.bytes[i] - fade) * 255 / (255 - fade);
             shape.bytes[i] = std::max(shape.bytes[i], std::min(Byte(faded), (uint8_t)(255 - solid.bytes[i])));
         }
+        for (size_t i = 0; i < shape.bytes.size(); ++i) shape.bytes[i] = Byte(area.bytes[i] + narrow[i] * ((float)shape.bytes[i] - area.bytes[i]));
     }
-    // Where a pixel mixes the cut-out with what was behind, the latter is taken out again.
+    // What the figure's own colour is near each place, from the pixels that are wholly of it.
     Half front = Halved(picture, threads, [&](size_t at) { const float a = area.bytes[at] / 255.0f; return a * a * a * a; });
     Flow(&front, threads);
     RECT r{};
-    for (int y = hole.top; y < hole.bottom; ++y) {
+    for (int y = 0; y < h; ++y) {
         int left = w, right = 0;
-        for (int x = hole.left; x < hole.right; ++x)
-            if (shape.bytes[(size_t)y * w + x]) left = std::min(left, x), right = x + 1;
+        for (int x = 0; x < w; ++x)
+            if (area.bytes[(size_t)y * w + x] && shape.bytes[(size_t)y * w + x]) left = std::min(left, x), right = x + 1;
         if (left < right) r = Joined(r, {left, y, right, y + 1});
     }
     if (Empty(r)) return false;
@@ -378,12 +402,17 @@ bool Cut(const scenedraft::Pixels &picture, const scenedraft::Pixels &mask, cons
                 const size_t from = (size_t)(r.top + y) * w + r.left + x;
                 uint8_t *to = &out->layer.bytes[((size_t)y * out->layer.width + x) * 4];
                 const uint8_t *p = &picture.bytes[from * 4];
-                const float a = area.bytes[from] / 255.0f;
-                if (a >= 1) {
+                const float a = area.bytes[from] / 255.0f, n = narrow[from];
+                if (a >= 1 || n <= 0) {
                     std::copy_n(p, 3, to);
                 } else {
+                    // The colour that, mixed with what was behind by the area's share, gives the pixel; held near the
+                    // figure's own where the area has little of it.
                     const std::array<float, 4> own = At(front, r.left + x, r.top + y), behind = At(flowed, r.left + x, r.top + y);
-                    for (int c = 0; c < 3; ++c) to[c] = Byte(own[c] + a * (p[c] - a * own[c] - (1 - a) * behind[c]));
+                    for (int c = 0; c < 3; ++c) {
+                        const float clean = own[c] + a * (p[c] - a * own[c] - (1 - a) * behind[c]);
+                        to[c] = Byte(p[c] + n * (clean - p[c]));
+                    }
                 }
                 to[3] = (uint8_t)((shape.bytes[from] * p[3] + 127) / 255);
             }

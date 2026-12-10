@@ -26,7 +26,9 @@
 //     holes pixels | specks pixels | invert | clear
 //     load mask.png                a mask made elsewhere, white where the area is
 //     cut [draw-in=0.75] [grow=0.004] [shift=0.02]     writes <name>-layer.png, -behind.png and -moved.png, the
-//                                  layer shifted by that part of the width
+//                                  layer shifted by that part of the width; -rest.png, the layer where it was
+//                                  cut; -front.png and -alpha.png, the layer's colours and its alpha; and says
+//                                  where the layer lies
 //     save name                    writes name-mask.png, name-tint.png (the area over the picture, and
 //                                  over it the ways and clicks asked for) and
 //                                  name-on.png (the area's part of the picture on magenta)
@@ -337,7 +339,10 @@ int Run(const std::wstring &picturePath, const std::wstring &textPath, const std
             took("cut");
             moved = Moved(cut, (int)std::lround((named.count("shift") ? named["shift"] : 0.02) * picture->width));
             const std::string name = words.empty() || words[0].find('=') != std::string::npos ? "cut" : words[0];
-            if (!Write(path(name + "-behind"), cut.behind) || !Write(path(name + "-moved"), moved)) return Fail("cannot write");
+            if (!Write(path(name + "-behind"), cut.behind) || !Write(path(name + "-moved"), moved) || !Write(path(name + "-rest"), Moved(cut, 0)) ||
+                !Write(path(name + "-front"), cut.layer) || !Write(path(name + "-alpha"), Each(cut.layer, [](int, int, const uint8_t *p, uint8_t *to) { to[0] = to[1] = to[2] = p[3]; })))
+                return Fail("cannot write");
+            std::printf("%s: the layer lies at %ld %ld %ld %ld\n", name.c_str(), cut.area.left, cut.area.top, cut.area.right, cut.area.bottom);
             Image layer = cut.layer;
             for (size_t i = 0; i < layer.bytes.size(); i += 4) Mix(&layer.bytes[i], {255, 0, 255}, 255 - layer.bytes[i + 3], &layer.bytes[i]);
             if (!Write(path(name + "-layer"), layer)) return Fail("cannot write");
