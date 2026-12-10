@@ -358,6 +358,8 @@ bool Host::Profile(Tier *tier) const {
 }
 uint64_t Host::TextureBytes() const { return s_ ? s_->status->textureBytes : 0; }
 DWORD Host::ProcessId() const { return s_ ? s_->child.id() : 0; }
+unsigned long long Host::PeakMemory() const { return s_ ? s_->child.PeakMemory() : 0; }
+unsigned long long Host::MemoryLimit() const { return s_ ? s_->memoryLimit : 0; }
 ipc::UpdateSection *Host::Updates() const { return s_ ? s_->updates : nullptr; }
 const ipc::Status *Host::Said() const { return s_ ? s_->status : nullptr; }
 LONG Host::ShownUpdate() const { return s_ ? s_->shown : 0; }
