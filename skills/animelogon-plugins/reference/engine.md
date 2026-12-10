@@ -62,7 +62,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `fps` | The frame rate to draw at most: the person's setting for the power state, or 30 in preview. 0 is the display's own rate. |
 | `quality` | Reserved. |
 | `advance` | Prepare mode: 1 picks the next screen's picture, 0 keeps the one picked. |
-| `audio` | Preview mode: 1 lets the plugin play its voice and music. Read it at the start; it does not change. |
+| `audio` | Preview mode: 1 lets the plugin play its voice and music ([Sound](#sound)). |
 | `insertAfter` | Host mode: the `HWND` of AnimeLogon's window on the primary display. Put your window directly beneath it when you take the screen over. |
 | `stop` | Nonzero: leave now. AnimeLogon waits about a second, then ends the process. |
 | `running` | Reserved. |
@@ -73,9 +73,9 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
 | `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 | `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
-| `soundLevel` | How loud your own sound -- your music and everything else but a voice -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops (AnimeLogon's **Mute while other audio plays**). Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. Present when `size` reaches it. |
-| `voiceLevel` | How loud a voice -- a character speaking -- may be, in thousandths of what your own settings make it: as `soundLevel`, but it does not fall while another program makes sound, since the person hears a voice over whatever else plays. Host mode: 0 while AnimeLogon's sound is switched off, their AnimeLogon volume otherwise; preview mode: 1000. Read it every frame and multiply your voice by it. Present when `size` reaches it; when it is not, apply `soundLevel` to your voice too. |
-| `audioDevice` | Host mode: the output device the person chose in AnimeLogon's sound settings, as the endpoint id Windows gives it (`IMMDevice::GetId`), UTF-16 ending in 0; empty when they chose none. Play all your sound there while it is connected, as AnimeLogon plays its own; while it is not, and when it is empty, play where you would by yourself (the signed-in person's default output). Read it at the start; it does not change. Empty in preview and prepare modes. Present when `size` reaches it. |
+| `soundLevel` | How loud your music and the rest of your sound may be ([Sound](#sound)). Present when `size` reaches it. |
+| `voiceLevel` | How loud a voice may be ([Sound](#sound)). Present when `size` reaches it. |
+| `soundDevice` | Host mode: the output device to play on ([Sound](#sound)). Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -95,6 +95,32 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
 | `prepareAgainMs` | Prepare mode: 0, or how long after this still you want the room drawn again, in milliseconds ([below](#prepare-mode)). New after AnimeLogon 1.1.0, which leaves it unread. |
 | `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
 | `stillSequence`, `stillRevision`, `stillRoom` | Host mode, before the wake: a fresh still you wrote to `--still-out` ([below](#a-fresh-still-on-the-lock-screen)), its revision and its room (printable ASCII, at most 63 characters). Rename the still over `--still-out` first; then add one to `stillSequence`, write the other two, and add one again, so that it is odd while you write them. New in AnimeLogon 1.2.0: present when `size`, as AnimeLogon wrote it, reaches them -- read it before you write your own. |
+
+## Sound
+
+AnimeLogon decides whether a plugin is heard, how loud and on which output, as it does for its own
+sound: each sound field carries one of the person's sound settings in AnimeLogon as AnimeLogon applies
+it. Your own settings decide what you play, and how loud your voice and your music are against each
+other. Follow these fields rather than offering settings of your own for the same things, so that the
+person's sound settings hold for every theme. The levels are worked out by AnimeLogon -- its volume, its
+switch, giving way to other programs -- and you only multiply by them, so a change in how they are
+worked out reaches your plugin without an update of it.
+
+| Field | AnimeLogon's setting (settings.ini) | What to do |
+|---|---|---|
+| `audio` | -- | Preview mode: 1 lets you play your voice and music; with 0 play none. Read it at the start; it does not change. In host mode you may always play. |
+| `soundLevel` | **Play sound** (`audio`), **Volume** (`audio_volume`), **Mute while other audio plays** (`video_audio_yield`) | How loud your own sound -- your music and everything else but a voice -- may be, in thousandths of what your own settings make it. Host mode: 0 while the person has AnimeLogon's sound switched off, their AnimeLogon volume otherwise. Host and preview modes: falling to 0 over half a second while another program makes sound and coming back over a second and a half after it stops. Read it every frame and multiply your output by it. 1000 in prepare mode, and until AnimeLogon first writes it. |
+| `voiceLevel` | **Play sound**, **Volume** | How loud a voice -- a character speaking -- may be, in thousandths of what your own settings make it: as `soundLevel`, but it does not fall while another program makes sound, since the person hears a voice over whatever else plays. Host mode: 0 while AnimeLogon's sound is switched off, their AnimeLogon volume otherwise; preview mode: 1000. Read it every frame and multiply your voice by it. |
+| `soundDevice` | **Output device** (`audio_device`) | Host mode: the output device the person chose, as the endpoint id Windows gives it (`IMMDevice::GetId`), UTF-16 ending in 0; empty when they chose none (**Same as Windows**). Play all your sound there while it is connected, as AnimeLogon plays its own; while it is not, and when it is empty, play where you would by yourself (the signed-in person's default output). Read it at the start; it does not change. Empty in preview and prepare modes. |
+
+Each field is there only when `size` reaches it:
+
+- `soundLevel` and `voiceLevel` are in every AnimeLogon that runs plugins (1.2.0 and later).
+- `soundDevice` is new after AnimeLogon 1.2.1. Under 1.2.1 or older you may, in host mode, read
+  `audio_device` from `%ProgramData%\AnimeLogon\settings.ini` yourself, which is what the field would
+  say: UTF-8 `key = value` lines, a line beginning with `#` or `;` is a comment, and `auto` or no such line means none is
+  chosen. Your plugin then plays where the person chose under those versions too, and an update of it
+  does not wait for one of AnimeLogon. Read nothing else from that file.
 
 ## Frames
 
@@ -118,7 +144,7 @@ leave by itself once AnimeLogon's service is gone. AnimeLogon may add arguments 
    wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
    two seconds without a new one while the display is on is a failure. AnimeLogon's background music
    does not play with a plugin's theme: the plugin's sound is its own, as loud as `soundLevel` lets
-   it be, and its voice as loud as `voiceLevel` does, on the output `audioDevice` names.
+   it be, and its voice as loud as `voiceLevel` does, on the output `soundDevice` names.
 2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
    `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
    `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the

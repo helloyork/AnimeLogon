@@ -72,8 +72,8 @@ struct Rect {
 };
 
 constexpr uint32_t kValuesMax = 16384;
-// Command::audioDevice, in characters with its ending 0. An endpoint id is about 55 characters.
-constexpr uint32_t kAudioDeviceMax = 256;
+// Command::soundDevice, in characters with its ending 0. An endpoint id is about 55 characters.
+constexpr uint32_t kSoundDeviceMax = 256;
 
 // A part of the theme's (plugin.xml <part>), as Command::parts carries it.
 constexpr uint32_t kPartSlots = 8;
@@ -138,37 +138,49 @@ struct Command {
     uint32_t partCount = 0;
     uint32_t partsReserved = 0;
     Part parts[kPartSlots]{};
+    // The engine's sound: `soundLevel`, `voiceLevel` and `soundDevice` below, and `audio` above for a
+    // preview. AnimeLogon decides whether a plugin is heard, how loud and where, as it decides for its
+    // own sound, and each of these fields carries one of its sound settings (settings.ini, whose keys are
+    // public) as AnimeLogon applies it; the engine's own settings decide what it plays, and how loud its
+    // voice and its music are against each other. The levels are worked out by AnimeLogon -- its volume,
+    // its switch, giving way to other programs -- so the engine only multiplies by them, and a change to
+    // how they are worked out is made in AnimeLogon alone. Each was added at the end, so an engine finds
+    // it only where `size` reaches it; with one missing, from an older AnimeLogon, the engine does as
+    // the field says. Every AnimeLogon that runs plugins (1.2.0 on) has both levels.
+    //
     // How loud the engine's own sound -- its music and the rest, and its voice too while `voiceLevel` is
-    // not there -- may be, in thousandths of what its own settings make it. Host: as AnimeLogon's sound
-    // settings have it, 0 with its sound switched off and its volume otherwise. Host and preview (a
-    // preview started with `audio`): falling to 0 while another program makes sound on the output and
-    // coming back once that has stopped (settings.ini `video_audio_yield`). It moves over fractions of a
-    // second, as a fade, and the engine applies it as it reads it, every frame. Written by itself. Added
-    // at the end, so `size` tells an engine whether it is there; 1000 until AnimeLogon first writes it,
-    // and in prepare mode.
+    // not there -- may be, in thousandths of what its own settings make it: settings.ini `audio`,
+    // `audio_volume` and `video_audio_yield`. Host: 0 with AnimeLogon's sound switched off and its volume
+    // otherwise. Host and preview (a preview started with `audio`): falling to 0 while another program
+    // makes sound on the output and coming back once that has stopped. It moves over fractions of a
+    // second, as a fade, and the engine applies it as it reads it, every frame. Written by itself. 1000
+    // until AnimeLogon first writes it, and in prepare mode.
     volatile LONG soundLevel = 1000;
     uint32_t soundReserved = 0;
     // How loud a voice -- a character speaking -- may be, in thousandths of what the engine's own
-    // settings make it: as `soundLevel`, but never falling for another program's sound. A voice is not
-    // background: the person hears it over whatever else plays, which only the music gives way to.
-    // Host: 0 with AnimeLogon's sound switched off and its volume otherwise; preview: 1000. Written by
-    // itself. Added at the end, so `size` tells an engine whether it is there; an engine that finds it
-    // missing applies `soundLevel` to its voice as well.
+    // settings make it: as `soundLevel`, but never falling for another program's sound (settings.ini
+    // `audio` and `audio_volume`). A voice is not background: the person hears it over whatever else
+    // plays, which only the music gives way to. Host: 0 with AnimeLogon's sound switched off and its
+    // volume otherwise; preview: 1000. Written by itself. An engine that finds it missing applies
+    // `soundLevel` to its voice as well.
     volatile LONG voiceLevel = 1000;
     uint32_t voiceReserved = 0;
-    // Host: the output device chosen in AnimeLogon's sound settings (settings.ini `audio_device`), the
-    // endpoint id Windows gives it (IMMDevice::GetId), ending in 0; empty when none is chosen. The
-    // engine's sound -- its music and its voice -- goes there while it is connected, as AnimeLogon's
-    // own does, so that a person who chose speakers hears the plugin from the speakers. While it is not
-    // connected, and when it is empty, the engine plays where it would by itself (the signed-in
-    // person's default output). Written once, before the engine starts; empty in preview and prepare,
-    // where nothing is chosen for the engine. Added at the end, so `size` tells an engine whether it
-    // is there.
-    wchar_t audioDevice[kAudioDeviceMax]{};
+    // Host: the output device chosen in AnimeLogon's sound settings, settings.ini `audio_device` as it
+    // stands: the endpoint id Windows gives it (IMMDevice::GetId), ending in 0; empty when none is chosen
+    // (`auto`). The engine's sound -- its music and its voice -- goes there while it is connected, as
+    // AnimeLogon's own does, so that a person who chose speakers hears the plugin from the speakers.
+    // While it is not connected, and when it is empty, the engine plays where it would by itself (the
+    // signed-in person's default output). Written once, before the engine starts; empty in preview and
+    // prepare, where nothing is chosen for the engine. Missing, from AnimeLogon 1.2.1 or older, the
+    // engine in host mode may read `audio_device` from %ProgramData%\AnimeLogon\settings.ini itself
+    // (UTF-8 `key = value` lines, `#` or `;` beginning a comment; `auto`, or no such line, is none),
+    // which is what this field would say: an engine that follows the setting then follows it under that
+    // AnimeLogon too.
+    wchar_t soundDevice[kSoundDeviceMax]{};
 };
 static_assert(sizeof(Command) == 17672 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632 &&
                   offsetof(Command, soundLevel) == 17144 && offsetof(Command, voiceLevel) == 17152 &&
-                  offsetof(Command, audioDevice) == 17160,
+                  offsetof(Command, soundDevice) == 17160,
               "the contract's Command layout");
 
 // Engine -> AnimeLogon.

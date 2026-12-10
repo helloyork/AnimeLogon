@@ -517,7 +517,7 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings, bool engineSou
         }
         // A device chosen in the settings that is not connected gives way to where the signed-in
         // user's sound goes, as for no choice: the spectrum listens there (ListeningDevice), and a
-        // plugin's engine plays there too (pluginipc.h Command::audioDevice). SYSTEM's own default
+        // plugin's engine plays there too (pluginipc.h Command::soundDevice). SYSTEM's own default
         // is any device at all.
         if (!configured.empty() && id == configured && en && !DeviceActive(en.Get(), id)) {
             const wchar_t *instead = nullptr;
