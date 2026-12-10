@@ -517,7 +517,9 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
         return 0.0f;
     };
     for (const wchar_t *id : {L"battery", L"media", L"countdown"}) {
-        const skin::Box *flat = plate(drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0"}}));
+        // Kept while its boxes are looked at: they go with the panel.
+        const skin::Panel plain = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0"}});
+        const skin::Box *flat = plate(plain);
         CHECK(flat && flat->style.opacity > 0.0f && blur(flat) == 0.0f);
         const skin::Panel glassy = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
         CHECK(plate(glassy) && plate(glassy)->style.opacity > 0.0f && blur(plate(glassy)) == 0.25f);
