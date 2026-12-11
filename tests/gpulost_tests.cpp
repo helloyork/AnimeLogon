@@ -16,6 +16,8 @@
 
 #include "animelogon/gpulost.h"
 #include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "presenter.h"
 #include "stallclock.h"
@@ -83,10 +85,21 @@ TEST(PresenterSaysWhyItsDeviceWasLost) {
         std::printf("      skipped: no Direct3D 12 device to remove\n");
         return;
     }
-    wchar_t temp[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, temp);
-    const std::wstring log = std::wstring(temp) + animelogon::Format(L"animelogon-gpulost-%lu.log", GetCurrentProcessId());
+    // An elevated process, as the tests are where CI runs them, writes its log only into a directory
+    // no other account can change; a sandbox's own directory counts as one, so the log goes into a
+    // sandbox of this run's.
+    wchar_t temp[MAX_PATH + 1] = {}, longer[32768] = {};
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    std::wstring box = n && n < ARRAYSIZE(longer) ? longer : temp;
+    while (!box.empty() && box.back() == L'\\') box.pop_back();
+    box += animelogon::Format(L"\\animelogon-gpulost-%lu", GetCurrentProcessId());
+    CreateDirectoryW(box.c_str(), nullptr);
+    const std::wstring log = box + L"\\present.log";
     DeleteFileW(log.c_str());
+    animelogon::paths::UseSandbox(box);
+    std::wstring why;
+    CHECK(animelogon::secure::IsTrustedDirectory(box, &why));
     const std::wstring before = animelogon::log::Path();
     animelogon::log::Open(log);
     {
@@ -108,7 +121,9 @@ TEST(PresenterSaysWhyItsDeviceWasLost) {
         CHECK(presenter.RemovedReason() == S_OK);
     }
     animelogon::log::Open(before);
+    animelogon::paths::UseSandbox(L"");
     DeleteFileW(log.c_str());
+    RemoveDirectoryW(box.c_str());
 }
 
 // The lock screen's loop turns several times a second. A turn more than a second after the one before

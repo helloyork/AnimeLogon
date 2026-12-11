@@ -16,7 +16,9 @@
       <number id="cells" label="分段数量" detail="频段升至最高时的分段数；双向时为两侧之和。" default="8" min="2" max="64" step="1"/>
     </option>
     <option value="dots" label="圆点"/>
-    <option value="line" label="曲线"/>
+    <option value="line" label="曲线">
+      <number id="glow" label="光晕" detail="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。" default="0" min="0" max="1" step="0.01" unit="percent" zero="none"/>
+    </option>
     <option value="area" label="填充曲线"/>
   </choice>
   <choice id="direction" label="方向" detail="频段自基线伸展的方向；双向时自中线向两侧伸展。" default="up">
@@ -91,6 +93,7 @@
             gap={Settings.spectrum.gap}
             radius={Settings.spectrum.radius}
             stroke={Settings.spectrum.stroke}
+            glow={Settings.glow}
             floor={Settings.spectrum.floor}
             track-opacity={Settings.spectrum.track_opacity}
             peak={Settings.spectrum.peak}
@@ -155,6 +158,8 @@
   <string key="0 为直角，0.5 为半圆形端点。">0 gives square ends, 0.5 round ends.</string>
   <string key="线宽">Line width</string>
   <string key="曲线的粗细，相对于组件大小。">The line's thickness, relative to the component's size.</string>
+  <string key="光晕">Glow</string>
+  <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">How strongly the line glows round it in its own colours. At 0 it doesn't glow.</string>
   <string key="最小高度">Minimum height</string>
   <string key="无声音时各频段的高度，以频谱高度的比例计。">The bands' height while nothing is heard, as a share of the spectrum's height.</string>
   <string key="不透明度">Opacity</string>
@@ -220,6 +225,8 @@
   <string key="0 为直角，0.5 为半圆形端点。">0 で端が直角、0.5 で端が半円になります。</string>
   <string key="线宽">線の太さ</string>
   <string key="曲线的粗细，相对于组件大小。">曲線の太さで、コンポーネントのサイズを基準とします。</string>
+  <string key="光晕">グロー</string>
+  <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">曲線の周りに曲線自身の色で広がる柔らかな光の強さです。0 にすると光りません。</string>
   <string key="最小高度">最小の高さ</string>
   <string key="无声音时各频段的高度，以频谱高度的比例计。">無音時の各帯域の高さで、スペクトラムの高さに対する割合です。</string>
   <string key="不透明度">不透明度</string>
@@ -285,6 +292,8 @@
   <string key="0 为直角，0.5 为半圆形端点。">0 為直角，0.5 為半圓形端點。</string>
   <string key="线宽">線寬</string>
   <string key="曲线的粗细，相对于组件大小。">曲線的粗細，相對於元件大小。</string>
+  <string key="光晕">光暈</string>
+  <string key="曲线周围以其自身颜色发出的柔光的强度；为 0 时不发光。">曲線周圍以其自身顏色發出的柔光的強度；為 0 時不發光。</string>
   <string key="最小高度">最小高度</string>
   <string key="无声音时各频段的高度，以频谱高度的比例计。">無聲音時各頻段的高度，以頻譜高度的比例計算。</string>
   <string key="不透明度">不透明度</string>
