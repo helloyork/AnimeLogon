@@ -250,7 +250,10 @@ A `<keys>` follows one of four things:
 
 The rests are worked out from the moment, so they are the same every time that moment is drawn, and
 from the clip's `id` and `seed`, not from where the clip or its keys are written: adding a layer does
-not move them. `by="wake"` runs as the lock screen fades in once the user wakes it, 0 to 1;
+not move them. A `<wander>`'s drift and the rests of keys with their own `gap` come likewise from the
+layer's `id` (or bone's, or the camera), the property and how many motions of that property come
+before it: adding or removing a layer, or a motion of another property, leaves them as they were.
+`by="wake"` runs as the lock screen fades in once the user wakes it, 0 to 1;
 `by="clock.day"` through the local day, 0 at midnight, 0.5 at noon.
 
 The still picture is the scene at `still` seconds, whatever its timeline: keys on it, and clips, are

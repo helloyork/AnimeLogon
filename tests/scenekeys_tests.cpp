@@ -435,7 +435,7 @@ TEST(SceneMotionsAreMadeKeys) {
     d = Read(baked);
     const sg::Motion *turn = TrackOf(d, L"layer-1", L"rotation");
     CHECK(turn && d.nodes[0].motions.size() == 2 && d.nodes[0].motions[1].property == L"rotation" && turn->keys.front().value == turn->keys.back().value);
-    // The wander before them is as it was. (One after them would be another: a motion's chance comes from its place.)
+    // The wander of another property is as it was.
     const auto yOf = [](const sg::Document &doc, double t) {
         const sg::Frame f = At(doc, t);
         return Find(f.nodes, L"layer-1")->y;
@@ -467,6 +467,45 @@ TEST(SceneMotionsAreMadeKeys) {
     // Nothing to make keys of.
     Refused(Start(), LR"({"do":"bake","id":"layer-1","property":"x"})");
     Refused(baked, LR"({"do":"bake","id":"layer-1","property":"opacity"})");
+}
+
+// A wander's path and a run's rests come from what they move, the property and how many motions of it come first,
+// not from where they are among all motions or all layers: adding or taking away a motion of another property, or
+// another layer, leaves them to the bit; taking away a later motion of the same property leaves an earlier one too.
+TEST(SceneRandomMotionsKeepTheirPathsWhateverIsAddedBesideThem) {
+    const auto scene = [](const std::string &before, const std::string &layer, const std::string &camera) {
+        return Read("<scene format=\"3\" name=\"t\" width=\"1920\" height=\"1080\">" + before + "<fill id=\"fill-1\" color=\"#102030\" x=\"100\" y=\"100\" "
+                    "width=\"300\" height=\"200\">" + layer + "</fill><camera>" + camera + "</camera></scene>");
+    };
+    const std::string wander = "<wander property=\"x\" amplitude=\"40\" period=\"1.7\"/>",
+                      rests = "<keys property=\"opacity\" duration=\"0.5\" gap=\"1-3\"><key at=\"0\" value=\"1\"/><key at=\"0.5\" value=\"0.2\"/></keys>",
+                      zoom = "<wander property=\"scale\" amplitude=\"0.1\" period=\"3\"/>";
+    const sg::Document alone = scene("", wander + rests, zoom);
+    const std::vector<sg::Document> beside{
+        scene("", "<wave property=\"y\" amplitude=\"5\" period=\"2\"/><wander property=\"rotation\" amplitude=\"4\" period=\"1\"/>" + wander +
+                      "<keys property=\"y\" duration=\"2\" gap=\"0.5-4\"><key at=\"0\" value=\"0\"/><key at=\"2\" value=\"9\"/></keys>" + rests,
+              "<wander property=\"x\" amplitude=\"9\" period=\"2\"/>" + zoom),
+        scene("<fill id=\"fill-0\" color=\"#000000\"><wander property=\"x\" amplitude=\"3\" period=\"1\"/></fill>", wander + rests, zoom),
+        scene("", wander + rests + "<wander property=\"x\" amplitude=\"7\" period=\"0.8\"/>", zoom + "<wander property=\"scale\" amplitude=\"0.2\" period=\"5\"/>"),
+    };
+    const auto own = [](const sg::Document &d, double t) {
+        const sg::Frame f = At(d, t);
+        const sg::Placed *p = Find(f.nodes, L"fill-1");
+        return std::array<float, 2>{p->x, p->opacity};
+    };
+    int moved = 0;
+    for (double t = 0; t < 30; t += 0.037) {
+        const auto a = own(alone, t);
+        moved += a[0] != own(alone, 0)[0];
+        CHECK(own(beside[0], t) == a && own(beside[1], t) == a);
+        CHECK(At(beside[0], t).cameraScale == At(alone, t).cameraScale && At(beside[1], t).cameraScale == At(alone, t).cameraScale);
+    }
+    CHECK(moved > 700);
+    // Taking the later wander of x away leaves the earlier one's path.
+    sg::Document fewer = beside[2];
+    fewer.nodes[0].motions.pop_back();
+    fewer.camera.pop_back();
+    for (double t = 0; t < 30; t += 0.037) CHECK(own(fewer, t) == own(alone, t) && At(fewer, t).cameraScale == At(alone, t).cameraScale);
 }
 
 // Each limit with its own reason: keys on a track, keys in the scene, motions of a bone and of the camera, clips.
