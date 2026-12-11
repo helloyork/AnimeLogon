@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace updates {
 
@@ -84,26 +86,49 @@ DWORD SetEnabled(bool on);
 //
 // A version without Steam has no Workshop to show on its Discover page. What the page shows instead
 // is read from discover.json at the root of the repository's master branch, so that it can change
-// without a new release: {"format": 1, "store": "https://store.steampowered.com/app/<id>/..."}, or
-// an empty store for none. GitHub is asked first and GitCode's mirror only when GitHub gives no
-// readable answer. Nothing but the program's name and version is sent.
+// without a new release:
+//
+//   {"format": 1,
+//    "text":   {"zh-Hans": "...", "zh-Hant": "...", "en": "...", "ja": "..."},
+//    "link":   "https://store.steampowered.com/app/<id>/AnimeLogon/",
+//    "button": {"zh-Hans": "...", "en": "..."}}
+//
+// One line, and a button that opens `link`; `link` and `button` may be left out, and `text` and
+// `button` may each be one string for every language. The page shows each in its own language
+// (app/web/src/steam/DiscoverElsewhere.tsx). GitHub is asked first and GitCode's mirror only when
+// GitHub gives no readable answer. Nothing but the program's name and version is sent.
 
-// Whether `url` is a page of Steam's store: https, on store.steampowered.com exactly (no port, no
-// account), printable ASCII only. Nothing else is opened from discover.json.
+// Whether `url` may be opened from discover.json: https, a host name of letters, digits, dots and
+// hyphens with at most a port after it (no account, which could make it read as another host),
+// printable ASCII only and nothing a browser's command line reads in another way (spaces, quotes,
+// backslashes).
+bool IsDiscoverLink(std::wstring_view url);
+
+// Whether `url` is a page of Steam's store: IsDiscoverLink, on store.steampowered.com exactly, no
+// port. The page then says that wallpapers are shared through Steam.
 bool IsStoreLink(std::wstring_view url);
 
+// What discover.json says.
+struct DiscoverContent {
+    // The line and the button's label, by language tag ("zh-Hans", "en"...); a tag of "" is one
+    // string written for every language. Each is one line, at most kMostDiscoverLine characters.
+    std::vector<std::pair<std::wstring, std::wstring>> text, button;
+    std::wstring link;  // IsDiscoverLink, or empty for no button
+};
+constexpr size_t kMostDiscoverLine = 200;
+
 // Reads discover.json. False when `json` is not one (unreadable, not an object, no format number),
-// so that the next place is asked; true otherwise, with the store page in `store` when it names one
-// this version can use: format 1 and IsStoreLink. A later format is read as naming none.
-bool ReadDiscover(std::wstring_view json, std::wstring *store);
+// so that the next place is asked; true otherwise, with what it says in `content`. A later format
+// than this version reads says nothing to it; so does any member that is not as described above.
+bool ReadDiscover(std::wstring_view json, DiscoverContent *content);
 
 // Where discover.json is read from, in order.
 extern const wchar_t *const kDiscoverUrls[2];
 
 struct DiscoverAnswer {
     bool done = false;
-    std::wstring store;  // the Steam store's page, or empty
-    std::wstring host;   // the place that answered (github.com, gitcode.com), or empty when none did
+    DiscoverContent content;
+    std::wstring host;  // the place that answered (github.com, gitcode.com), or empty when none did
 };
 
 // One reading of discover.json, on a thread of its own; `done` is posted to `window` when it has its
