@@ -442,7 +442,8 @@ function firstKeys(layer: SceneLayer, p: Life): SceneLifeKey[] {
   const at = layer.attributes, end = at[p + '-end'];
   if (p === 'color') {
     const from = channels(at.color?.startsWith('#') ? at.color : '#FFFFFF'), to = end?.startsWith('#') ? channels(end) : from;
-    return [{ at: '0', value: '#FFFFFF' }, { at: '1', value: '#' + to.map((v, i) => hex2(from[i] ? (Math.min(v, from[i]) / from[i]) * 255 : 255)).join('') }];
+    const last = '#' + to.map((v, i) => hex2(from[i] ? (Math.min(v, from[i]) / from[i]) * 255 : 255)).join('');
+    return [{ at: '0', value: '#FFFFFF' }, { at: '1', value: last.endsWith('FF') ? last.slice(0, 7) : last }];
   }
   const was = p === 'size' ? +(at.size ?? NaN) : 1, last = end !== undefined && !end.startsWith('$') && was > 0 ? +end / was : 1;
   return [{ at: '0', value: '1' }, { at: '1', value: String(+Math.max(0, Math.min(p === 'size' ? 100 : 1, last)).toFixed(3)) }];

@@ -27,6 +27,8 @@ function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null
   };
   return walk(scene()?.layers ?? []);
 }
+// A mask is changed; where particles are born is a change of them.
+const areaStep = (on: string): Key => (on.endsWith(EMIT) ? 'step.change' : 'step.area');
 function nameOf(id: string): string {
   if (!id || id === CAMERA) return tr('layers.camera');
   // Where a particles layer's particles are born is that layer's (areatool.ts EMIT).
@@ -93,7 +95,7 @@ function editName(e: Args, all: Args[]): string {
       if (!id && all.every(x => x.do === 'motionAdd' && !x.id)) return said('step.add', tr('ready.camera'));
       return said('step.change', nameOf(id));
     case 'motionSet': case 'motionRemove': return said('step.change', nameOf(id));
-    case 'maskAdd': return said('step.area', nameOf(id));
+    case 'maskAdd': return said(areaStep(id), nameOf(id));
     case 'drag': return many(e.ids, 'step.move', 'step.move');
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
@@ -144,7 +146,7 @@ export function stepOf(op: string, a: Args): string {
     }
     case 'projectPicture': return tr(a.asset ? 'step.replace' : 'step.picture');
     case 'projectBrush': case 'projectPick': case 'projectShape':
-      return a.chosen ? tr('step.selection') : said('step.area', nameOf(str(a.on)));
+      return a.chosen ? tr('step.selection') : said(areaStep(str(a.on)), nameOf(str(a.on)));
     case 'projectCut': return tr('area.cut');
     case 'projectRig': {
       const edits = (a.edits as Args[] | undefined) ?? [];
