@@ -82,6 +82,26 @@
 .fx > .add-row { margin-top: 2px; }
 .add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
 
+/* --- the effect browser (editor/EffectBrowser.tsx): tiles two or more abreast, each a moving thumbnail over its
+   name. A thumbnail is frames one under the other, moved up a frame at a time. --- */
+.fxbrowser .addpanel-head .ttl { flex: none; }
+.fxbrowser .fxon { flex: 1; min-width: 0; text-align: right; }
+.fxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s2); padding: 2px var(--s2) var(--s1); }
+.fxtile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px; border: 1px solid transparent; border-radius: var(--r-md); background: none; color: var(--text-1); font: 400 12px/18px var(--font); text-align: left; cursor: pointer; }
+.fxtile:hover { background: var(--surface-3); }
+.fxtile:focus-visible { border-color: var(--accent); background: var(--surface-3); outline: none; box-shadow: 0 0 0 1px var(--accent); }
+.fxtile.off { opacity: .45; cursor: default; }
+.fxtile.off:hover { background: none; }
+.fxthumb { position: relative; display: block; aspect-ratio: 224 / 140; overflow: hidden; border-radius: var(--r-sm); background: #1c1c21; }
+.fxthumb > img { position: absolute; left: 0; top: 0; width: 100%; user-select: none; pointer-events: none; }
+.fxthumb > .fxstill { height: 100%; object-fit: cover; opacity: .55; filter: saturate(.6); }
+.fxthumb > .fxstrip { opacity: 0; animation: fx-strip 3s steps(1) infinite; transition: opacity .2s; }
+.fxthumb.drawn > .fxstrip { opacity: 1; }
+.fxthumb.drawn > .fxstill { visibility: hidden; }
+@keyframes fx-strip { to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) { .fxthumb > .fxstrip { animation: none !important; transition: none; } }
+.fxname { padding: 0 2px; }
+
 /* --- the values --- */
 /* Before each label the place of its key frame mark; at the end of its control what it is bound to. */
 .props.scene-props { grid-template-columns: 14px 70px minmax(0, 1fr); column-gap: 6px; }

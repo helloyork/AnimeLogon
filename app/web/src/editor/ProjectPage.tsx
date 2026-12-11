@@ -13,6 +13,7 @@ import { AddPanel } from './AddPanel';
 import { StageTools } from './BoneView';
 import { Canvas } from './Canvas';
 import { Edge, FoldButton, useColumns, useDock } from './columns';
+import { EffectBrowser } from './EffectBrowser';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
@@ -40,8 +41,8 @@ export function ProjectPage() {
   useKeys();
   // What is to be added is listed in the right column: folded, it comes back.
   useEffect(() => {
-    if (s.adding && columns.columns.right.folded) columns.fold('right', false);
-  }, [s.adding]);
+    if ((s.adding || s.browsing) && columns.columns.right.folded) columns.fold('right', false);
+  }, [s.adding, s.browsing]);
   return (
     <div className="themepage">
       <header className="subhead" data-own-keys>
@@ -81,7 +82,7 @@ export function ProjectPage() {
           <Canvas />
         </div>
         <Timeline of={dock} />
-        {s.adding ? <AddPanel /> : <Inspector />}
+        {s.adding ? <AddPanel /> : s.browsing ? <EffectBrowser /> : <Inspector />}
         <Edge side="left" of={columns} />
         <Edge side="right" of={columns} />
       </div>

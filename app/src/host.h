@@ -24,6 +24,7 @@
 #include "staging.h"
 
 #include "answering.h"
+#include "effectthumbs.h"
 #include "frame.h"
 #include "importable.h"
 #include "json.h"
@@ -560,6 +561,17 @@ private:
     // A picture or a mask of the project, by the name of its pixels, small, as a PNG; empty when there is none.
     const std::vector<uint8_t> &ProjectThumb(const std::wstring &pixels);
     std::map<std::wstring, std::vector<uint8_t>> thumbs_;
+
+    // --- the effect browser's moving thumbnails of the project's picture (host_effects.cpp, effectthumbs.h)
+    // From the page: effectThumbs {picture, width, height, side, sprite, list}; to it, effectThumb {key, ok, frames}
+    // as each is drawn, which it then fetches as fx/<key>.jpg.
+    void EffectThumbs(const json::Value &m);
+    void EffectThumbsMade();
+    // Before the folder of the project they are of goes: nothing is read from it after.
+    void ForgetEffectThumbs();
+    static constexpr UINT kEffectThumbs = WM_APP + 61;
+    std::unique_ptr<effectthumbs::Maker> effectThumbs_;
+    std::shared_ptr<effectthumbs::Gate> effectGate_ = std::make_shared<effectthumbs::Gate>();
 
     // --- areas of it, painted, picked and cut out (host_area.cpp)
     static constexpr UINT kAreaDone = WM_APP + 37;

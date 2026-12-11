@@ -772,6 +772,8 @@ export type FromNative =
   | { type: 'project'; project: Project | null }
   | ProjectAnswer
   | ({ type: 'projectCatalog' } & SceneCatalog)
+  // A moving thumbnail of the effect browser drawn, to be fetched as fx/<key>.jpg; or not (editor/fxthumbs.ts)
+  | { type: 'effectThumb'; key: string; ok: boolean; frames: number }
   | { type: 'projectRecent'; projects: RecentProject[] }
   | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }

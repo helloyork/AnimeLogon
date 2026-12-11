@@ -5,6 +5,7 @@ import { ORIGIN } from '../native';
 import { getState } from '../store';
 import { findLayer, groundOf, nextId, type Edit, type Values } from './scene';
 import type { Key } from '../i18n';
+import type { Shows } from './effectlist';
 import { drawPetal } from './wornpictures';
 import type { ProjectScene, SceneLayer } from '../types';
 
@@ -27,6 +28,9 @@ export interface Ready {
   look?(s: ProjectScene, layer: SceneLayer): Promise<Values>;
   // Its area is painted by the author before it does anything: it is made over none, and the brush is taken.
   paints?: Key;
+  // What it adds, for the effect browser's thumbnail of it (effectlist.ts): over the whole picture, whatever area
+  // it is made over.
+  shows: Shows;
 }
 
 // One effect with its values, over an area (the four at a side from `edge` percent on, or `none` until it is painted),
@@ -34,7 +38,7 @@ export interface Ready {
 // and the theme's file go by its name, which begins the effect's id.
 interface Made { type: string; values: Values; area?: Area | 'none'; edge?: number; rises?: { name: string; amplitude: number; period: number }; look?: Ready['look']; paints?: Key }
 const on = (name: string, label: Key, { type, values, area, edge, rises, look, paints }: Made): Ready => ({
-  name, label, icon: type, look, paints,
+  name, label, icon: type, look, paints, shows: { effect: { type, values, rises } },
   make: (s, layer, found) => {
     const id = nextId(name, s), edits: Edit[] = [{ do: 'effectAdd', id: layer.id, type, values: { ...values, ...found }, as: name }];
     if (area === 'none') edits.push({ do: 'maskAdd', id, fill: 0, ...maskSize(layer, s) });
@@ -114,7 +118,7 @@ export function behindFigure(s: ProjectScene): { over?: string } {
 }
 function particles(name: string, values: Values, picture?: () => { width: number; height: number; bytes: string }): Ready {
   return {
-    name, label: ('particles.' + name) as Key, icon: name,
+    name, label: ('particles.' + name) as Key, icon: name, shows: { particles: { preset: name, values, sprite: !!picture } },
     make: s => {
       const id = nextId('particles', s);
       const edits: Edit[] = [{ do: 'add', kind: 'particles', preset: name, ...behindFigure(s) }];
