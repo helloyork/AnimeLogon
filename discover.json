@@ -1,1 +1,16 @@
-{"format": 1, "store": ""}
+{
+  "format": 1,
+  "text": {
+    "zh-Hans": "壁纸分享将随 Steam 版 AnimeLogon 提供。",
+    "zh-Hant": "桌布分享將隨 Steam 版 AnimeLogon 提供。",
+    "en": "Wallpaper sharing comes with AnimeLogon on Steam.",
+    "ja": "壁紙の共有は Steam 版 AnimeLogon で提供されます。"
+  },
+  "link": "",
+  "button": {
+    "zh-Hans": "打开 Steam 商店页面",
+    "zh-Hant": "開啟 Steam 商店頁面",
+    "en": "Open the Steam store page",
+    "ja": "Steam ストアのページを開く"
+  }
+}

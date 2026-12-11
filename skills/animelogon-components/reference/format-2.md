@@ -399,6 +399,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
 | `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
 | `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the point of its box its anchor holds, or counterclockwise when negative. |
+| `delay` | 0 to 60 | `0` | Seconds after the wallpaper appears before anything of the panel's entrance begins: its `enter-delay` counts from then, and its CSS animations start then. See [Where the person puts it](#markup-placement). |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
 | `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
@@ -541,11 +542,12 @@ The functions of `transform` apply right to left: `rotate(30deg) translateY(-1.4
 
 ### Where the person puts it
 
-Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin, size and rotation. What they set wins over what the markup writes, an expression included.
+Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin, size, rotation and entrance delay. What they set wins over what the markup writes, an expression included.
 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
 - Any panel can be rotated; a component cannot prevent it. A panel turns about the point of its box its anchor holds: the middle of its top edge for `anchor="top"`, its middle for `center`, a corner for a corner. Its anchor and offsets put that point where they put it on a panel that is not turned, so when what the panel holds grows or shrinks, the panel grows or shrinks away from that point and does not move. The theme page turns a panel about its middle and moves its offsets to keep it there. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
+- Any panel's entrance can be delayed (`delay`); a component cannot prevent it. During the delay nothing of the panel shows; then it comes in by its `enter-delay`, `enter` and `enter-duration`, and its CSS animations (`animation`) start, as if the panel were drawn for the first time then. The theme page's previews and stills show the panel as it is once it has come in.
 
 `resize` says how the person may resize a panel:
 
@@ -793,7 +795,8 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 | `cells` | whole number, 2 to 64 | `12` | How many cells `blocks` splits a band's whole reach into; both ways, on both sides together. A band at rest lights one. |
 | `track-opacity` | 0 to 1 | `0` | Opacity of each band's whole reach, drawn under it in its colours, times the element's; with `blocks`, of the cells not lit. 0 draws none. |
 | `spin` | −600 to 600 | `0` | Seconds a ring takes to turn once: clockwise, or anticlockwise below 0. 0 holds it still. |
-| `waves` | whole number, 0 to 32 | `0` | How many times a ring's `line` or `area` rises and falls, evenly round it, a crest at the top; how far each wave reaches follows the bands near it. 0 follows the bands themselves. |
+| `waves` | whole number, 0 to 32 | `0` | How many crests a ring's `line` or `area` has, evenly round it; each carries an equal share of the bands, from the bass up, and rises as loud as they are. 0 follows the bands themselves. |
+| `drift` | −600 to 600 | `0` | Seconds the crests of `waves` take to travel once round the ring, each with its bands: clockwise, or anticlockwise below 0. 0 holds them still. |
 | `glow` | 0 to 1 | `0` | How strongly a `line` glows: its own colours, blurred round it. 0 draws none. |
 | `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
 | `bands` | whole number, 4 to 128 | `64` | How many bands. |
@@ -812,7 +815,7 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 **Stops** are written as comma-separated "colour position" pairs, such as `"#8FD3FF 0%, #F3A6FF 100%"`.
 
-**A ring.** `shape="ring"` sets the bands round a circle, in any `mode`: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bands reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius`, `cells`, `track-opacity` and `peak` are as in a row. A dot is as wide as a band would be on the circle halfway between the two. `line` is a closed line round the ring as far out as the bands reach, smoothed across neighbouring bands (both ways, a second as far in), and `area` fills between it and the circle the bands start from (both ways, between the two lines). With `waves`, the line instead rises and falls that many times, evenly: each wave reaches as far as the bands near it, squared and at most half the distance between the circles, so that ordinary loudness makes gentle waves and only the loudest deep ones, and its troughs lie on the circle the bands start from (both ways, the two lines meet on the circle between). With `gradient="vertical"` the colours run along each band from its foot to its tip, round the centre for a line or an area; with `horizontal` from the box's left to its right; and with `level` each bar or dot takes the colour of its height. `spin` turns the whole ring; it stops while the component holds still. `mode="ring"`, written before there was `shape`, is `shape="ring"` with bars.
+**A ring.** `shape="ring"` sets the bands round a circle, in any `mode`: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bands reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius`, `cells`, `track-opacity` and `peak` are as in a row. A dot is as wide as a band would be on the circle halfway between the two. `line` is a closed line round the ring as far out as the bands reach, smoothed across neighbouring bands (both ways, a second as far in), and `area` fills between it and the circle the bands start from (both ways, between the two lines). With `waves`, the line instead has that many crests, evenly round the ring, and comes back to the circle the bands start from between them (both ways, the two lines meet on the circle between). The crests take the bands in turn, an equal share each: the one at the top the bass, the next ones clockwise further up the pitch (anticlockwise with `bass="right"`). Each rises as loud as its bands sound, read as amplitude rather than decibels and at most half the distance between the circles, so that ordinary loudness makes gentle crests and a beat a tall one. `drift` moves the crests round the ring with their bands; like `spin`, it stops while the component holds still. With `gradient="vertical"` the colours run along each band from its foot to its tip, round the centre for a line or an area; with `horizontal` from the box's left to its right; and with `level` each bar or dot takes the colour of its height. `spin` turns the whole ring; it stops while the component holds still. `mode="ring"`, written before there was `shape`, is `shape="ring"` with bars.
 
 ```svelte
 <spectrum shape="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
@@ -981,6 +984,8 @@ Format 2 elements can move on their own. The lock screen draws them as they move
 ### Entrance
 
 When the lock screen appears, each panel comes in as its `enter`, `enter-delay` and `enter-duration` say; see [Markup and styles](#markup-panel). Declare the ready-made `<animation/>` group in `<settings>` and name it in the panel's `extend`, and the person can change all three under Entrance in the theme editor; see [Settings](#settings-ready-made).
+
+The person can also delay any panel's entrance (the panel's `delay`): until the delay is over nothing of the panel shows, and then it comes in as those three say, and its CSS animations start then. See [Where the person puts it](#markup-placement).
 
 <a id="motion-transition"></a>
 
@@ -1546,7 +1551,7 @@ The attributes of a ready-made group are its settings' defaults, written out or 
 | Element | Its settings, with their defaults | On an element that names it |
 |---|---|---|
 | `<textstyle>` | see [Text styles](#settings-textstyle) | The font, size, color and the rest of one text. |
-| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. |
+| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. In the theme editor's Entrance card, Delay is the panel's `delay` (see [Where the person puts it](#markup-placement)); this group's `delay`, the component's own wait, is not listed beside it unless the person changed it before. |
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
 | `<backdrop/>` | see [Background plate](#settings-backdrop) | A glow behind what it holds, or a plate round it. |
@@ -3270,7 +3275,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
-  - a panel's place, size and rotation: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+  - a panel's place, size, rotation and entrance delay: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate`, `p1.delay` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.

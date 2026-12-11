@@ -124,13 +124,21 @@ function particles(name: string, values: Values, picture?: () => { width: number
     },
   };
 }
+// Long enough in the air to come all the way down; none like the next, and near and far: a few large near ones, blurred
+// as before a lens focused beyond them, and many small sharp ones behind. `size` is the nearest ones'.
+const DEPTH = { 'size-random': '0.6 1.4', 'opacity-random': '0.7 1', distance: '0 0.8', focus: 0.8, defocus: 0.6 };
 export const FALLING: Ready[] = [
-  // Long enough in the air to come all the way down.
-  particles('petals', { color: '#FFFFFF', size: 22, rate: 10, lifetime: 18 }, drawPetal),
-  particles('snow', { rate: 32, lifetime: 24, max: 1600 }),
-  particles('rain', {}),
-  particles('fireflies', { rate: 8, size: 14 }),
+  particles('petals', { color: '#FFFFFF', size: 30, rate: 14, lifetime: 18, ...DEPTH }, drawPetal),
+  particles('snow', { size: 10, rate: 48, lifetime: 24, max: 1600, ...DEPTH, 'size-random': '0.5 1.5', 'opacity-random': '0.6 1', distance: '0 0.9', focus: 0.9 }),
+  // Streaks are not blurred: they are thin, and their speed blurs them already.
+  particles('rain', { 'opacity-random': '0.4 1', distance: '0 0.7' }),
+  particles('fireflies', { rate: 8, size: 14, ...DEPTH, distance: '0 0.6', focus: 0.6, defocus: 0.5 }),
 ];
+// What the other kinds are added with besides their kind: points of light of every size and brightness.
+export const OTHER_PARTICLES: Record<string, Values> = {
+  stars: { 'size-random': '0.4 1.8', 'opacity-random': '0.3 1' },
+  dust: { 'size-random': '0.4 1.8', 'opacity-random': '0.3 1', distance: '0 0.6' },
+};
 
 // The whole picture slowly nearer and farther and from side to side, never so far that its edge shows.
 export const CAMERA_MOVES = (s: ProjectScene): Edit[] => [
