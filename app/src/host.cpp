@@ -905,6 +905,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kDrawn:
         Answered(drawing_.get());
         return 0;
+    case kEffectThumbs:
+        EffectThumbsMade();
+        return 0;
     case kCopied:
         Copied();
         return 0;
@@ -2728,6 +2731,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"fx/", 0) == 0 && EndsWith(path, L".jpg")) {
+        // fx/<key>.jpg: a moving thumbnail of the effect browser, once it is drawn (host_effects.cpp).
+        if (const auto kept = effectThumbs_ ? effectThumbs_->Kept(path.substr(3, path.size() - 7)) : nullptr) body = *kept;
+        type = L"image/jpeg";
     } else if (path.rfind(L"pixels/", 0) == 0 && EndsWith(path, L".png")) {
         // pixels/<name>.png: a picture or a mask of the open project's scene, small, for the list of layers.
         body = ProjectThumb(path.substr(7, path.size() - 11));
@@ -3329,6 +3336,7 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring op = m[L"op"].Str();
     // What the other window saved a moment ago is read before anything here changes it.
     if (ready_ && library_.SettingsChanged()) Reread();
+    if (op == L"effectThumbs") return EffectThumbs(m);
     if (OnProjectMessage(op, m)) return;
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;

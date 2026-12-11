@@ -4,6 +4,7 @@ import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
 import { liftFor, pv } from './preview';
 import { send } from './native';
+import { timing as thumbTiming } from './editor/fxthumbs';
 import { applyFlow, apply, closeProject, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
 
 export function exposeForTests() {
@@ -17,6 +18,8 @@ export function exposeForTests() {
     FEED: () => getState().feed,
     PROJECT: () => getState().project,
     STATE: () => getState(),
+    // When the effect browser's thumbnails came (editor/fxthumbs.ts).
+    FXTIMING: () => thumbTiming,
   };
   for (const [name, get] of Object.entries(getters)) Object.defineProperty(w, name, { get, configurable: true });
   Object.assign(w, {
