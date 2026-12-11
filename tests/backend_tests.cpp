@@ -1066,6 +1066,10 @@ print("hello from the " .. Session.state .. " screen")
     o.locked = false;
     o.trusted = false;
     o.linger = 0.3;
+    // backend.exe runs below normal priority: on a machine whose processors are all busy it has taken
+    // longer to start than the three seconds a call waits for it on a lock screen, and longer than the
+    // waits below once were. A call made meanwhile waits for it here as long as the test does.
+    o.queue = 60;
     backend::Manager m(o, [&](const Message &x) { got.push_back(x); });
     backend::Run run;
     run.component = L"c1";
@@ -1095,16 +1099,18 @@ print("hello from the " .. Session.state .. " screen")
             if (got[i].kind == kind && (kind != Kind::Reply || got[i].id == id)) return (int)i;
         return -1;
     };
-    CHECK(pump(1, 20));
+    CHECK(pump(1, 60));
     const int ready = where(Kind::Ready), write = where(Kind::Write), reply = where(Kind::Reply, 1);
     CHECK(ready >= 0 && write > ready && reply > write);
+    if (!(ready >= 0 && write > ready && reply > write))  // what came instead, for the log
+        for (const Message &x : got) std::printf("    came: kind %d, id %llu, %ls\n", (int)x.kind, (unsigned long long)x.id, x.text.c_str());
     if (reply >= 0) CHECK(got[reply].ok && got[reply].values.size() == 1 && got[reply].values[0].number() == 2);
     CHECK(where(Kind::Reply, 2) >= 0 && got[where(Kind::Reply, 2)].text == L"unavailable");
     bool hello = false;
     for (const Message &x : got) hello = hello || (x.kind == Kind::Log && x.text == L"hello from the startup screen");
     CHECK(hello);
     m.Call(3, L"c1", L"where", {}, L"i1");
-    CHECK(pump(3, 10));
+    CHECK(pump(3, 30));
     if (where(Kind::Reply, 3) >= 0) {
         const Message &r = got[where(Kind::Reply, 3)];
         CHECK(r.ok && r.values.size() == 6 && r.values[0].number() == 4 && r.values[1].string() == L"startup" && r.values[2].boolean() &&
@@ -1114,13 +1120,13 @@ print("hello from the " .. Session.state .. " screen")
         if (r.values.size() == 6) CHECK(r.values[4].number() == 3 && r.values[5].string() == L"#102030");
     }
     m.Call(4, L"c1", L"nope", {}, L"i1");
-    CHECK(pump(4, 10) && got[where(Kind::Reply, 4)].text == L"undefined");
+    CHECK(pump(4, 30) && got[where(Kind::Reply, 4)].text == L"undefined");
     m.Call(5, L"c1", L"spin", {}, L"i1");
-    CHECK(pump(5, 15) && got[where(Kind::Reply, 5)].text == L"timeout");
+    CHECK(pump(5, 30) && got[where(Kind::Reply, 5)].text == L"timeout");
     CHECK(where(Kind::Strike) >= 0);
     // It ends a while after its screen does, and has its on_stop first.
     m.Uncover();
-    const ULONGLONG until = GetTickCount64() + 10000;
+    const ULONGLONG until = GetTickCount64() + 30000;
     while (m.Any() && GetTickCount64() < until) {
         m.Tick();
         Sleep(10);
@@ -1137,7 +1143,7 @@ print("hello from the " .. Session.state .. " screen")
     got.clear();
     backend::Manager crashing(o, [&](const Message &x) { got.push_back(x); });
     crashing.Cover({run});
-    const ULONGLONG crashUntil = GetTickCount64() + 15000;
+    const ULONGLONG crashUntil = GetTickCount64() + 60000;
     while (where(Kind::Strike) < 0 && GetTickCount64() < crashUntil) {
         crashing.Tick();
         Sleep(10);
@@ -1156,7 +1162,7 @@ print("hello from the " .. Session.state .. " screen")
     o.limits.instructions = 400'000'000;
     backend::Manager slow(o, [&](const Message &x) { got.push_back(x); });
     slow.Cover({run});
-    const ULONGLONG readyUntil = GetTickCount64() + 15000;
+    const ULONGLONG readyUntil = GetTickCount64() + 60000;
     while (where(Kind::Ready) < 0 && GetTickCount64() < readyUntil) {
         slow.Tick();
         Sleep(10);
