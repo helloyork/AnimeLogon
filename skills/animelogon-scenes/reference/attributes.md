@@ -61,14 +61,14 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `rate` | number, 0 to 5000 | `20` | yes | Particles born a second, at most `max` alive at once. The user's particle density setting thins them. |
 | `lifetime` | number, 0.1 to 60 | `4` | no | Seconds each particle lives, give or take a fifth. |
 | `emit` | `top` `bottom` `left` `right` `point` `line` `area` | `top` | no | Where they are born: just outside one edge of the box, at its centre (`point`), along its middle across (`line`), or anywhere in it (`area`). |
-| `speed` | number, 0 to 10000 | `100` | yes | Speed at birth, in points a second, give or take a fifth. |
+| `speed` | number, 0 to 10000 | `100` | yes | Speed at birth, in points a second; each particle's own is `speed-random` times it. |
 | `angle` | number, -360 to 360 | `90` | no | Direction at birth, in degrees: 0 right, 90 down, 180 left, 270 up. |
 | `spread` | number, 0 to 360 | `10` | no | Directions at birth spread over this many degrees around `angle`. |
 | `gravity` | number, -10000 to 10000 | `0` | no | Downward pull, in points a second each second; negative pulls up. |
 | `wind` | number, -10000 to 10000 | `0` | yes | The air's drift across, in points a second; particles move with it. |
 | `drag` | number, 0 to 10 | `0` | no | How fast a particle's own speed fades, a second; with gravity it settles at gravity / drag. |
-| `spin` | number, -3600 to 3600 | `0` | no | Degrees a second each particle turns, half to twice as fast and either way. Each starts at a random angle. |
-| `size` | number, 0 to 2000 | `16` | yes | Size in points, give or take 30 percent. |
+| `spin` | number, -3600 to 3600 | `0` | no | Degrees a second each particle turns, either way and as many times as fast as `spin-random` picks. Each starts at an angle `rotation-random` picks. |
+| `size` | number, 0 to 2000 | `16` | yes | Size in points; each particle's own is `size-random` times it. |
 | `size-end` | number, 0 to 2000 | — | no | Size at the end of a particle's life; unwritten, the same as `size`. |
 | `opacity-end` | number, 0 to 1 | — | no | Opacity at the end of a particle's life; unwritten, 1. |
 | `color` | colour, `#RRGGBB` or `#RRGGBBAA` | `#FFFFFF` | yes | Colour, which also tints a picture. |
@@ -80,6 +80,14 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `sway` | number, 0 to 1000 | `0` | yes | Side-to-side drift, in points, each particle at its own pace (2 to 5 seconds a swing); half as much up and down. |
 | `twinkle` | number, 0 to 1 | `0` | yes | How far each particle's brightness rises and falls, at its own pace. |
 | `stretch` | number, 0 to 1 | `0` | no | Draws each particle as a streak along its motion, as long as it moves in this many seconds. |
+| `size-random` | two numbers, 0 to 10 | `0.7 1.3` | no | From and to: each particle's size is `size` times a number picked between them. `0.4 1.6` makes some small and a few large. |
+| `speed-random` | two numbers, 0 to 10 | `0.8 1.2` | no | From and to: each particle's speed at birth is `speed` times a number picked between them. |
+| `opacity-random` | two numbers, 0 to 1 | `1 1` | no | From and to: each particle is as opaque as a number picked between them times what it would be. `0.5 1` makes some faint. |
+| `rotation-random` | two numbers, -360 to 360 | `0 360` | no | From and to, in degrees: the angle each particle starts at, picked between them. `-15 15` keeps them nearly upright. |
+| `spin-random` | two numbers, 0 to 10 | `0.5 1.5` | no | From and to: each particle turns `spin` times a number picked between them, either way. |
+| `distance` | two numbers, 0 to 1 | `0 0` | no | From and to: how far away each particle is, picked between them, 0 as near as written and 1 four times as far. A farther one is smaller, fainter and slower by as much, and stays as much longer, so as many are in the air at once; with the `normal` blend the farther ones are drawn first. `0 0` puts them all as near as written. |
+| `focus` | number, 0 to 1 | `0` | yes | The distance that is sharp, 0 to 1, as `distance` counts it. |
+| `defocus` | number, 0 to 1 | `0` | yes | How soft particles away from `focus` are: at 1, one a whole distance from it is blurred over its own size. 0 leaves every particle sharp. |
 
 ## `<bone>`
 
