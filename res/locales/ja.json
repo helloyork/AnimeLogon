@@ -469,6 +469,8 @@
   "discover.no_description": "作成者は説明を追加していません。",
   "discover.on_steam": "AnimeLogon は Steam で入手できます",
   "discover.open_store": "Steam ストアのページを開く",
+  "discover.open_link": "リンクを開く",
+  "discover.by_steam": "壁紙の共有は Steam が提供しています",
   "discover.open_workshop": "Steam でワークショップを開く",
   "discover.resolution": "解像度",
   "discover.results": "検索結果",

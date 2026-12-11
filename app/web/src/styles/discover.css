@@ -8,9 +8,17 @@
 .disc-search input::-webkit-search-cancel-button { cursor: pointer; }
 .disc-create { margin-left: auto; }
 /* Without Steam (src/steam/DiscoverElsewhere.tsx) the head has Create a wallpaper alone, which never
-   breaks onto a second line; below it, where AnimeLogon is on Steam. */
+   breaks onto a second line; below it, as wide as the theme library, a wallpaper across the page and
+   under it the line discover.json says, with its button at the other end. */
 .disc-head.alone::before { content: none; }
-.disc-note { margin: 0; color: var(--text-2); }
+.disc-else { flex: 1; min-height: 0; overflow-y: auto; }
+.disc-in { max-width: 1280px; margin: 0 auto; padding: var(--s2) var(--s10) var(--s12); }
+.disc-banner { display: block; width: 100%; aspect-ratio: 3 / 1; max-height: 45vh; object-fit: cover; border-radius: var(--r-lg); background: var(--surface-3); }
+.disc-words { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3) var(--s6); margin-top: var(--s5); }
+.disc-say { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.disc-line { margin: 0; color: var(--text-1); font: 600 16px/24px var(--font); overflow-wrap: anywhere; }
+.disc-by { margin: 0; color: var(--text-3); font-size: 12px; line-height: 18px; }
+.disc-go { flex: none; }
 /* The order and its time range: as quiet as the buttons beside them, and as wide as what they say. */
 .select.disc-order.fui-Dropdown { flex: none; width: auto; min-width: 0; border-color: transparent; background: transparent; }
 .select.disc-order.fui-Dropdown:hover { background: var(--surface-hover); }
@@ -227,6 +235,7 @@ button.shelf-pick { pointer-events: auto; cursor: pointer; }
 /* Too narrow for both: the item chosen comes over the results. */
 @media (max-width: 900px) {
   .disc-head { padding: var(--s3) var(--s5); }
+  .disc-in { padding: var(--s1) var(--s5) var(--s10); }
   .disc-results { padding: var(--s3) var(--s5) var(--s6); }
   .disc-body.with-detail { grid-template-columns: minmax(0, 1fr); }
   .disc-detail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; width: min(380px, 100%); box-shadow: var(--shadow-pop); }
