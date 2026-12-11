@@ -70,14 +70,22 @@ export async function takeArea(on: 'brush' | 'cut') {
   if (!areaRef(on)) return;
   if (boneTool().on) leaveBones();
   setAreaTool({ on, way: on === 'cut' ? 'pick' : 'paint' });
+  painting = areaRef(on)?.on ?? '';
 }
 export const leaveArea = () => { if (tool.on) setAreaTool({ on: '' }); };
 
-let was = getState().sel;
+// Put away when what is selected has no area, and when what it painted is gone, as an effect is by undo: it would go
+// on to paint the layer the effect was on.
+let was = getState().sel, painting = '';
+const there = (id: string) => {
+  const look = (list: SceneLayer[]): boolean => list.some(l => l.id === id || l.effects.some(e => e.id === id) || (!!l.layers && look(l.layers)));
+  return look(scene()?.layers ?? []);
+};
 subscribe(() => {
   const { sel } = getState();
-  if (tool.on && (!scene() || (sel !== was && !areaRef()))) leaveArea();
+  if (tool.on && (!scene() || (sel !== was && !areaRef()) || (painting && !there(painting)))) leaveArea();
   was = sel;
+  painting = tool.on ? areaRef()?.on ?? '' : '';
 });
 onBones(() => { if (boneTool().on) leaveArea(); });
 
