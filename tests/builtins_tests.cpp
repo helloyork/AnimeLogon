@@ -645,6 +645,7 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"spectrum_ring", "an area turning back", {{L"mode", L"area"}, {L"spin", L"on"}, {L"spin_direction", L"counterclockwise"}}, &sample, true},
         {L"spectrum_ring", "a line following each band, no glow", {{L"mode", L"line"}, {L"waves", L"0"}, {L"glow", L"0"}}, &sample, true},
         {L"spectrum_ring", "an area in many waves", {{L"mode", L"area"}, {L"area_waves", L"16"}}, &sample, true},
+        {L"spectrum_ring", "nothing in the middle, switched off", {{L"content.middle", L"false"}}, &sample, true},
         {L"spectrum_ring", "a line whose crests travel back fast", {{L"mode", L"line"}, {L"wave_speed", L"-20"}}, &sample, true},
         {L"spectrum", "a glowing line", {{L"mode", L"line"}, {L"glow", L"0.8"}}, &sample, true},
         {L"spectrum", "blocks by height", {{L"mode", L"blocks"}, {L"gradient", L"level"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
