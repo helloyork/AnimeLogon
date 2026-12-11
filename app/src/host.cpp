@@ -2685,13 +2685,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const UINT w = ParamSize(query, L"w", 384, 1920);
             UINT h = 0;
             Shape(id, w, &h);
-            const std::vector<Screen> wall = Wall(w, h);
+            // With bare=1, its wallpaper alone as one display shows it, whatever the settings say of
+            // components: the pictures on the Discover page without Steam.
+            const bool bare = Param(query, L"bare") == L"1";
+            const std::vector<Screen> wall = bare ? std::vector<Screen>() : Wall(w, h);
             const theme::Theme t = library_.Edited(id);
             // With moving=1 or blending=1, without the panels the page draws from frames over it
             // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
-            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
-            const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            if (!bare && wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
+            const Draw draw = !bare && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
             // Drawn on a thread of its own (DrawLater); the same picture asked for again meanwhile, as it is at each new
             // minute, or with the theme changed again, is drawn once, as it is then.
             if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, w, h, draw, wall, id, unseen)) {
@@ -2699,7 +2702,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     Picture drawn;
                     return drawing(&drawn) ? Bmp(drawn) : std::vector<uint8_t>();
                 };
-                drawKey = path + L"?w=" + std::to_wstring(w) + (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
+                drawKey = path + L"?w=" + std::to_wstring(w) + (bare ? L"&bare=1" : L"") +
+                          (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
             } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", nullptr, id, &unseen)) {
                 bmp = &p;
             }
@@ -3647,8 +3651,8 @@ void Host::OnMessage(const json::Value &m) {
         // The newer version's setup program, and its release page, at the place that sent it just now.
         else if (to == L"update") target = update_.download;
         else if (to == L"updatePage") target = update_.page;
-        // AnimeLogon's page in Steam's store, as discover.json named it (checked again: nothing else opens).
-        else if (to == L"store" && updates::IsStoreLink(discover_.store)) target = discover_.store;
+        // The Discover page's button: the link discover.json named (checked again: nothing else opens).
+        else if (to == L"discover" && updates::IsDiscoverLink(discover_.content.link)) target = discover_.content.link;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -3702,10 +3706,20 @@ void Host::CheckForUpdate() {
     updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
 }
 
-// Tells the Discover page what discover.json said: the store page, or none.
+// Tells the Discover page what discover.json said: its line and its button's label by language, and
+// whether it has a link and whether that is Steam's store; the link itself stays here (op "link").
 void Host::SendDiscover() {
+    const updates::DiscoverContent &c = discover_.content;
     json::Writer w;
-    w.BeginObject().Member(L"type", L"discoverState").Member(L"store", discover_.store).Member(L"host", discover_.host).EndObject();
+    w.BeginObject().Member(L"type", L"discoverState").Member(L"host", discover_.host);
+    const auto lines = [&](const wchar_t *key, const std::vector<std::pair<std::wstring, std::wstring>> &of) {
+        w.Key(key).BeginObject();
+        for (const auto &[tag, line] : of) w.Member(tag, line);
+        w.EndObject();
+    };
+    lines(L"text", c.text);
+    lines(L"button", c.button);
+    w.Member(L"link", !c.link.empty()).Member(L"steam", updates::IsStoreLink(c.link)).EndObject();
     Send(w);
 }
 

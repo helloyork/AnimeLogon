@@ -4,6 +4,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <cwctype>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -302,24 +303,102 @@ const wchar_t *const kDiscoverUrls[2] = {L"https://raw.githubusercontent.com/hel
 // The places above as the page names them.
 static const wchar_t *const kDiscoverHosts[2] = {L"github.com", L"gitcode.com"};
 
-bool IsStoreLink(std::wstring_view url) {
-    constexpr std::wstring_view kStore = L"https://store.steampowered.com";
-    if (url.size() < kStore.size() || url.size() > 2048) return false;
+bool IsDiscoverLink(std::wstring_view url) {
+    constexpr std::wstring_view kScheme = L"https://";
+    if (url.size() <= kScheme.size() || url.size() > 2048 || _wcsnicmp(url.data(), kScheme.data(), kScheme.size()) != 0) return false;
     // Nothing a browser or the shell reads in another way: spaces, quotes, backslashes, controls.
     for (const wchar_t c : url)
         if (c <= L' ' || c > L'~' || c == L'"' || c == L'\\') return false;
-    if (_wcsnicmp(url.data(), kStore.data(), kStore.size()) != 0) return false;
-    // The host ends there: no port, and nothing that makes it the name of an account at another host.
-    return url.size() == kStore.size() || url[kStore.size()] == L'/';
+    // The host, up to where the path, query or fragment begins: a name, and at most a port. An
+    // account ("name@") would let the link read as one host and open another.
+    const std::wstring_view rest = url.substr(kScheme.size());
+    const std::wstring_view authority = rest.substr(0, rest.find_first_of(L"/?#"));
+    const size_t colon = authority.find(L':');
+    const std::wstring_view host = authority.substr(0, colon);
+    if (host.empty() || host.front() == L'.' || host.front() == L'-' || host.back() == L'.' || host.back() == L'-' ||
+        host.find(L'.') == std::wstring_view::npos)
+        return false;
+    for (const wchar_t c : host)
+        if (!iswalnum(c) && c != L'.' && c != L'-') return false;
+    if (colon != std::wstring_view::npos) {
+        const std::wstring_view port = authority.substr(colon + 1);
+        if (port.empty() || port.size() > 5) return false;
+        for (const wchar_t c : port)
+            if (c < L'0' || c > L'9') return false;
+    }
+    return true;
 }
 
-bool ReadDiscover(std::wstring_view text, std::wstring *store) {
-    store->clear();
+bool IsStoreLink(std::wstring_view url) {
+    constexpr std::wstring_view kStore = L"https://store.steampowered.com";
+    if (!IsDiscoverLink(url) || url.size() < kStore.size() || _wcsnicmp(url.data(), kStore.data(), kStore.size()) != 0) return false;
+    // The host ends there, with no port.
+    return url.size() == kStore.size() || url[kStore.size()] == L'/' || url[kStore.size()] == L'?' || url[kStore.size()] == L'#';
+}
+
+namespace {
+
+// One line of discover.json's text: line breaks, tabs and other controls become spaces, runs of
+// spaces one, and it is cut at kMostDiscoverLine characters (never inside a character written as a
+// pair). Empty when nothing is left.
+std::wstring OneLine(std::wstring_view s) {
+    std::wstring out;
+    for (const wchar_t c : s) {
+        const bool space = c < L' ' || c == L' ' || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
+        if (space) {
+            if (!out.empty() && out.back() != L' ') out += L' ';
+        } else {
+            out += c;
+        }
+    }
+    if (out.size() > kMostDiscoverLine) {
+        size_t n = kMostDiscoverLine;
+        if (IS_HIGH_SURROGATE(out[n - 1])) --n;
+        out.resize(n);
+    }
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+}
+
+// A language tag as the page knows them ("zh-Hans", "en"): letters, digits and hyphens.
+bool IsLanguageTag(std::wstring_view tag) {
+    if (tag.empty() || tag.size() > 16) return false;
+    for (const wchar_t c : tag)
+        if (!(c < 0x80 && (iswalnum(c) || c == L'-'))) return false;
+    return true;
+}
+
+// `text` or `button`: one string for every language (tag ""), or a string for each language tag.
+std::vector<std::pair<std::wstring, std::wstring>> ReadLines(const json::Value &v) {
+    std::vector<std::pair<std::wstring, std::wstring>> lines;
+    if (v.IsString()) {
+        std::wstring line = OneLine(v.Str());
+        if (!line.empty()) lines.emplace_back(L"", std::move(line));
+    } else if (v.IsObject()) {
+        for (const auto &[tag, value] : v.Members()) {
+            if (lines.size() == 16) break;
+            if (!IsLanguageTag(tag) || !value.IsString()) continue;
+            std::wstring line = OneLine(value.Str());
+            if (!line.empty()) lines.emplace_back(tag, std::move(line));
+        }
+    }
+    return lines;
+}
+
+}  // namespace
+
+bool ReadDiscover(std::wstring_view text, DiscoverContent *content) {
+    *content = {};
     if (!text.empty() && text[0] == L'\xFEFF') text.remove_prefix(1);  // a byte order mark, as Notepad writes one
     json::Value v;
     if (!json::Parse(text, &v) || !v.IsObject() || !v[L"format"].IsNumber() || v[L"format"].Num() < 1) return false;
-    // A later format may say what this version cannot read: it is shown none.
-    if (v[L"format"].Num() == 1 && IsStoreLink(v[L"store"].Str())) *store = v[L"store"].Str();
+    // A later format may say what this version cannot read: it is shown none of it.
+    if (v[L"format"].Num() != 1) return true;
+    content->text = ReadLines(v[L"text"]);
+    if (IsDiscoverLink(v[L"link"].Str())) {
+        content->link = v[L"link"].Str();
+        content->button = ReadLines(v[L"button"]);
+    }
     return true;
 }
 
@@ -354,7 +433,7 @@ DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, U
         a.done = true;
         if (!file.empty()) {
             std::string body;
-            if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.store)) a.host = L"file";
+            if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.content)) a.host = L"file";
             else ALOG(L"discover: %s is not a discover.json", file.c_str());
         }
         for (int i = 0; file.empty() && i < 2 && a.host.empty(); ++i) {
@@ -365,12 +444,14 @@ DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, U
                 ALOG(L"discover: %s could not be reached (%lu, after %llu ms)", kDiscoverHosts[i], error, GetTickCount64() - start);
             else if (status != 200)
                 ALOG(L"discover: %s answered %lu", kDiscoverHosts[i], status);
-            else if (!ReadDiscover(animelogon::FromUtf8(body), &a.store))
+            else if (!ReadDiscover(animelogon::FromUtf8(body), &a.content))
                 ALOG(L"discover: %s answered with no discover.json", kDiscoverHosts[i]);
             else
                 a.host = kDiscoverHosts[i];
         }
-        if (!a.host.empty()) ALOG(L"discover: %s names %s", a.host.c_str(), a.store.empty() ? L"no store page" : a.store.c_str());
+        if (!a.host.empty())
+            ALOG(L"discover: %s says %zu line(s), %s", a.host.c_str(), a.content.text.size(),
+                 a.content.link.empty() ? L"no link" : a.content.link.c_str());
         std::lock_guard<std::mutex> hold(s->m);
         if (s->stopping) return;
         s->answer = std::move(a);
