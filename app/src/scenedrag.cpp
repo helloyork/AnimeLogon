@@ -76,6 +76,7 @@ public:
     Making(sg::Document *d, const Canvas &c) : d_(*d), c_(c) {}
 
     Refusal Run(const Drag &drag) {
+        at_ = drag.at;
         const std::set<std::wstring> ids(drag.ids.begin(), drag.ids.end());
         if (ids.empty() || (drag.kind != Kind::Move && ids.size() != 1)) return Refusal::Gone;
         for (const std::wstring &id : ids) {
@@ -337,17 +338,35 @@ private:
     }
 
     // Sets a property that is `now` at rest: as it is written, or through the keys or the drive that set it. Additive
-    // keys add to that, so they stay as they are.
+    // keys add to that, so they stay as they are. With a moment to set keys at (Drag::at), only the key there changes,
+    // or one is made there; otherwise they all move.
     void SetTo(Node *n, const wchar_t *property, double now, double to) {
-        for (sg::Motion &m : n->motions) {
+        for (size_t i = 0; i < n->motions.size(); ++i) {
+            sg::Motion &m = n->motions[i];
             if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive) || m.add) continue;
             // Sizes grow in proportion; places and angles move along.
             const bool size = now > 0 && (!wcscmp(property, L"width") || !wcscmp(property, L"height"));
+            const auto moved = [&](double v) { return size ? v * to / now : v + to - now; };
             const auto change = [&](std::wstring *value) {
                 double v = 0;
                 if (!Number(*value, &v)) wrong_ = true;
-                else *value = Text(size ? v * to / now : v + to - now);
+                else *value = Text(moved(v));
             };
+            double along = 0;
+            if (std::isfinite(at_) && m.kind == sg::MotionKind::Keys && sg::KeysAlong(d_, n->id, n->motions, i, at_, &along)) {
+                along = std::round(along * 1e4) / 1e4;
+                const auto there = std::find_if(m.keys.begin(), m.keys.end(), [&](const sg::Key &k) { return std::abs(k.at - along) < 0.001; });
+                if (there != m.keys.end()) {
+                    change(&there->value);
+                    return;
+                }
+                sg::Key made;
+                made.at = along;
+                made.ease = sg::Ease::Auto;
+                made.value = Text(moved(sg::KeysValue(d_, {}, m, along, 1)[0]));
+                m.keys.insert(std::upper_bound(m.keys.begin(), m.keys.end(), along, [](double a, const sg::Key &k) { return a < k.at; }), made);
+                return;
+            }
             for (sg::Key &k : m.keys) change(&k.value);
             if (m.kind == sg::MotionKind::Drive) {
                 change(&m.from);
@@ -401,6 +420,7 @@ private:
     sg::Document &d_;
     const Canvas &c_;
     bool wrong_ = false;  // a value is not a number
+    double at_ = std::numeric_limits<double>::quiet_NaN();  // Drag::at
 };
 
 }  // namespace

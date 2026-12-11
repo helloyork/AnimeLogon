@@ -349,6 +349,28 @@ export function keepSelection(sel: Selection, s: ProjectScene, moved: (ref: Trac
 export const movedTo = (at: number, by: number, scale: number, pivot: number, length: number) =>
   Math.min(length, Math.max(0, pivot + (at - pivot) * scale + by));
 
+// How far keys may be moved together (sceneedit.cpp MoveKeys holds them as a wall holds a drag): by no more than keeps
+// every one of them within its track's run, each given with the times of its keys and its run's length.
+export function shiftRoom(tracks: { at: number[]; length: number }[]): [number, number] {
+  let low = -Infinity, high = Infinity;
+  for (const t of tracks) {
+    if (!t.at.length) continue;
+    low = Math.max(low, -Math.min(...t.at));
+    high = Math.min(high, t.length - Math.max(...t.at));
+  }
+  return [Math.min(0, low) || 0, Math.max(0, high)];  // || 0: no -0
+}
+// And scaled about each track's `pivot` by no more than keeps them in it.
+export function scaleRoom(tracks: { at: number[]; length: number; pivot: number }[]): number {
+  let most = Infinity;
+  for (const t of tracks)
+    for (const a of t.at) {
+      if (a > t.pivot + 1e-9) most = Math.min(most, (t.length - t.pivot) / (a - t.pivot));
+      else if (a < t.pivot - 1e-9) most = Math.min(most, t.pivot / (t.pivot - a));
+    }
+  return Math.max(1, most);
+}
+
 /* --- copied keys --- */
 // Keys copied: each track's, with times from the earliest of them all, their values and eases as written.
 export interface Copied { holder: string; tracks: { ref: TrackRef; keys: { at: number; value: string; ease?: Ease; bezier?: string }[] }[] }

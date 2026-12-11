@@ -160,14 +160,17 @@ export function Timeline({ of }: { of: DockHeld }) {
     e.stopPropagation();
     const el = e.currentTarget, was = stageTime(), playing = !stageHeld();
     el.setPointerCapture(e.pointerId);
-    let at = what === 'still' ? scene.still : length;
+    // Moved as far as the pointer goes from where it took hold, wherever on the mark that was.
+    const from = what === 'still' ? scene.still : length, grasped = timeAt(e.clientX, true) - from;
+    let at = from;
     const place = (t: number) => {
       const left = `${((t - viewRef.current.from) / viewRef.current.span) * 100}%`;
       for (const m of what === 'still' ? [stillLine.current, stillFlag.current] : [endLine.current, endGrip.current]) if (m) m.style.left = left;
       if (what === 'end' && past.current) past.current.style.left = left;
     };
     const move = (ev: PointerEvent) => {
-      at = what === 'still' ? Math.min(length, timeAt(ev.clientX, ev.ctrlKey)) : Math.max(0.1, Math.min(3600, timeAt(ev.clientX, ev.ctrlKey)));
+      const t = timeAt(ev.clientX, true) - grasped, near = ev.ctrlKey ? t : onFrame(t);
+      at = what === 'still' ? Math.max(0, Math.min(length, near)) : Math.max(0.1, Math.min(3600, near));
       place(at);
       if (what === 'still') seekStage(at);
     };

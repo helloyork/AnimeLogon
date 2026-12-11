@@ -1745,6 +1745,42 @@ Frame AtRest(const Document &d, const Values &values) {
     return FrameOf(ev);
 }
 
+bool KeysAlong(const Document &d, const std::wstring &holder, const std::vector<Motion> &motions, size_t index, double t, double *along) {
+    if (index >= motions.size()) return false;
+    const Motion &m = motions[index];
+    if (m.kind != MotionKind::Keys || !m.by.empty()) return false;
+    if (const Clip *c = m.clip.empty() ? nullptr : d.FindClip(m.clip); c && !c->by.empty()) return false;
+    // The numbers its rests come from, as Evaluator::Apply and FrameOf take them: the layer's id, then the bone's.
+    uint32_t salt = Hash(0xCA3E1A00u, 0);
+    if (!holder.empty()) {
+        const size_t slash = holder.find(L'/');
+        salt = 0x51A7E000u;
+        for (wchar_t c : holder.substr(0, slash)) salt = Hash(salt, (uint32_t)c);
+        if (slash != std::wstring::npos) {
+            salt = Hash(salt, 0xB0E5u);
+            for (wchar_t c : holder.substr(slash + 1)) salt = Hash(salt, (uint32_t)c);
+        }
+    }
+    uint32_t seed = salt, nth = 1;
+    for (wchar_t c : m.property) seed = Hash(seed, (uint32_t)c);
+    for (size_t j = 0; j < index; ++j) nth += motions[j].property == m.property;
+    seed = Hash(seed, nth);
+    Inputs in;
+    in.time = t;
+    const Values none;
+    Evaluator ev{d, none, in};
+    bool known = true;
+    *along = ev.Along(m, seed, &known);
+    return known;
+}
+
+std::array<float, 4> KeysValue(const Document &d, const Values &values, const Motion &keys, double along, size_t width) {
+    if (keys.keys.empty()) return {};
+    const Inputs none;
+    Evaluator ev{d, values, none};
+    return ev.KeysAt(keys, along, std::min<size_t>(width, 4));
+}
+
 bool CheckRigs(const Document &d, const Rigs &rigs, std::wstring *why) {
     auto fail = [&](int line, const std::wstring &s) {
         if (why) *why = Format(L"line %d: %s", line, s.c_str());

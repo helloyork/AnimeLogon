@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   alongOf, animated, clipSeed, copyKeys, hash, keepSelection, keysAt, localAt, mainRun, motionSeed, movedTo, passesIn, pasted, saltOf, selectKeys,
-  sheetRows, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
+  scaleRoom, sheetRows, shiftRoom, shownFor, timeOf, trackKey, unit, valueAt, written, numbers,
 } from '../src/editor/sheet.ts';
 import { tracksOf } from '../src/editor/tracks.ts';
 
@@ -120,6 +120,16 @@ test('keys are selected, added to, toggled, kept where they went, and moved as t
   assert.deepEqual([...keepSelection(selectKeys(new Map(), [{ ref: y, at: 5 }], 'only'), scene, (_, at) => at + 1).values()].map(v => v.at), [[6]]);
   assert.equal(movedTo(6, 7, 1, 0, 12), 12);
   assert.equal(movedTo(6, 0, 0.5, 2, 12), 4);
+});
+
+test('keys dragged together stay within each of their runs', () => {
+  // One track 12 s long with keys at 2 and 10, another 0.5 s long with one at 0.25: no further back than 0.25 s, no
+  // further on than 0.25 s.
+  assert.deepEqual(shiftRoom([{ at: [2, 10], length: 12 }, { at: [0.25], length: 0.5 }]), [-0.25, 0.25]);
+  assert.deepEqual(shiftRoom([{ at: [0], length: 12 }]), [0, 12]);
+  // Scaled about 6: the key at 10 reaches 12 at 1.5 times, the one at 2 reaches 0 at 1.5 times too.
+  assert.equal(scaleRoom([{ at: [2, 10], length: 12, pivot: 6 }]), 1.5);
+  assert.equal(scaleRoom([{ at: [6], length: 12, pivot: 6 }]), Infinity);
 });
 
 test('keys copied are pasted from the playhead, on the tracks they came from or another layer\'s same ones', () => {

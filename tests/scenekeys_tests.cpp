@@ -295,6 +295,53 @@ TEST(SceneKeysAreEased) {
 
 // Clips: added, set, taken away; tracks put in them and back, their keys where they were or spread over the new run;
 // the main timeline's length. A clip has a name of the person's.
+// A layer dragged on the stage with the playhead's moment (automatic keying): the key there changes, or one is made
+// there from what its keys come to then, and the others stay; dragged without it, all its keys move together. In a clip,
+// at the clip's own time.
+TEST(SceneKeysAreSetByADragAtAMoment) {
+    const app::scenedrag::Canvas canvas{3840, 2160, {}, [](const sg::Placed &) { return sg::Size{3840, 2160}; }};
+    const auto dragged = [&](const MomentRef &on, const std::wstring &at, const MomentRef &before = nullptr, double to = 0.6) {
+        json::Value v;
+        CHECK(json::Parse(Format(LR"({"do":"drag","ids":["fill-1"],"from":[0.5,0.5],"to":[%g,0.5],"free":true)", to) + at + L"}", &v));
+        const edit::Result r = edit::Apply(*on, v, {[](const scenedraft::Pixels &) { return Pixels(7); }, before, canvas});
+        if (!r) std::printf("  refused: %ls\n", r.why.c_str());
+        CHECK(r);
+        return r ? r.moment : on;
+    };
+    // The keys of fill-1's x as they are, each time and value within a thousandth of what is expected.
+    const auto keys = [&](const MomentRef &on, std::vector<std::array<double, 2>> want) {
+        const sg::Document d = Read(on);
+        const sg::Motion *x = TrackOf(d, L"fill-1", L"x");
+        bool same = x && x->keys.size() == want.size();
+        for (size_t i = 0; same && i < want.size(); ++i) same = std::abs(x->keys[i].at - want[i][0]) < 1e-3 && std::abs(std::stod(x->keys[i].value) - want[i][1]) < 1e-3;
+        if (!same) std::printf("  keys: %ls\n", KeysText(on, L"fill-1", L"x").c_str());
+        return same;
+    };
+    MomentRef m = Done(Start(), LR"({"do":"add","kind":"fill","color":"#FF0000"})");
+    m = Done(m, LR"({"do":"set","id":"fill-1","values":{"x":100,"y":100,"width":400,"height":300}})");
+    m = Done(m, LR"({"do":"keySet","id":"fill-1","property":"x","at":0,"value":"100","ease":"linear"})");
+    m = Done(m, LR"({"do":"keySet","id":"fill-1","property":"x","at":4,"value":"500","ease":"linear"})");
+    // All of them, by how far the drag goes.
+    const sg::Document moved = Read(dragged(m, L""));
+    const sg::Motion *whole = TrackOf(moved, L"fill-1", L"x");
+    CHECK(whole && whole->keys.size() == 2);
+    const double by = whole ? std::stod(whole->keys[0].value) - 100 : 0;
+    CHECK(by > 1 && keys(dragged(m, L""), {{0, 100 + by}, {4, 500 + by}}));
+    // One made at 2 s, where the keys come to 300, eased automatically; the one at 4 s changed alone.
+    CHECK(keys(dragged(m, L",\"at\":2"), {{0, 100}, {2, 300 + by}, {4, 500}}));
+    const sg::Document one = Read(dragged(m, L",\"at\":2"));
+    const sg::Motion *made = TrackOf(one, L"fill-1", L"x");
+    CHECK(made && made->keys.size() == 3 && made->keys[1].ease == sg::Ease::Auto);
+    CHECK(keys(dragged(m, L",\"at\":4"), {{0, 100}, {4, 500 + by}}));
+    // In a clip of 2 s that loops, its keys spread from the 12 s of the main timeline to 0 and 2/3 s: 7 s into the scene
+    // is 1 s into the clip, past the last key, where the value is 500.
+    m = Done(m, LR"({"do":"clipAdd","values":{"length":2}})");
+    m = Done(m, LR"({"do":"trackClip","id":"fill-1","property":"x","clip":"clip-1","fit":true})");
+    CHECK(keys(dragged(m, L",\"at\":7"), {{0, 100}, {2 / 3., 500}, {1, 500 + by}}));
+    // The steps of one gesture, as a drag on the stage makes them: each from the scene it began with.
+    CHECK(keys(dragged(dragged(m, L",\"at\":7", m), L",\"at\":7", m, 0.55), {{0, 100}, {2 / 3., 500}, {1, 500 + by / 2}}));
+}
+
 TEST(SceneTracksFollowClipsAndTheMainTimeline) {
     MomentRef m = Start();
     for (const wchar_t *e : {LR"({"do":"keySet","id":"layer-1","property":"x","at":0,"value":"0"})", LR"({"do":"keySet","id":"layer-1","property":"x","at":0.3,"value":"30"})",

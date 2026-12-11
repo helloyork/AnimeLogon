@@ -18,7 +18,7 @@ import { getState, select } from '../store';
 import type { ProjectScene } from '../types';
 import { cx } from '../ui/controls';
 import {
-  alongOf, isInput, isSelected, keysOfMotion, keysOfSelection, localAt, movedTo, passesIn, selectKeys, timeOf, trackKey, tOf, valueAt, xOf,
+  alongOf, isInput, isSelected, keysOfMotion, keysOfSelection, localAt, movedTo, passesIn, scaleRoom, selectKeys, shiftRoom, timeOf, trackKey, tOf, valueAt, xOf,
   type Pass, type Run, type SheetRow, type View,
 } from './sheet';
 import { clipName } from './keyframes';
@@ -55,6 +55,7 @@ interface KeyDrag {
   times: number;         // the scale
   live: ReturnType<typeof liveEdits> | null;
   ending: boolean;
+  room: { low: number; high: number; most: number };  // how far they may be moved and scaled
 }
 interface BoxDrag { kind: 'box'; x0: number; y0: number; x1: number; y1: number; how: 'only' | 'add' | 'toggle'; moved: boolean }
 interface EndDrag { kind: 'end'; x0: number; end: End; length: number; moved: boolean }
@@ -131,10 +132,13 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const top = el.scrollTop, X = (t: number) => PAD + xOf(view, t), tFrom = tOf(view, -PAD - NEAR), tTo = tOf(view, w);
     hits.current = [];
     ends.current = [];
+    // What is selected, by track and by the key's time to a tenth of a millisecond (as the native side writes them).
+    const chosenAt = new Map([...sel].map(([key, v]) => [key, new Set(v.at.map(a => Math.round(a * 1e4)))]));
+    const isChosen = (ref: TrackRef, a: number) => !!chosenAt.get(trackKey(ref))?.has(Math.round(a * 1e4));
     // Where a key selected is drawn while it is dragged: as the native side will put it (sheet.ts movedTo).
     const pivots = new Map<string, number>();
     const at = (t: Track, a: number, run: Run) => {
-      if (!keyDrag || !isSelected(sel, t.ref, a)) return a;
+      if (!keyDrag || !isChosen(t.ref, a)) return a;
       const key = trackKey(t.ref);
       if (!pivots.has(key)) pivots.set(key, playheadIn(t, keyDrag.before, keyDrag.playhead) ?? 0);
       return movedTo(a, keyDrag.by, keyDrag.times, pivots.get(key)!, run.length);
@@ -207,7 +211,7 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
         }
       }
       for (const m of marks.values()) {
-        const chosen = m.keys.every(x => isSelected(sel, x.ref, x.at));
+        const chosen = m.keys.every(x => isChosen(x.ref, x.at));
         const faint = (m as Hit & { faint?: boolean }).faint;
         g.globalAlpha = faint ? 0.45 : 1;
         if (row.kind === 'track') drawKey(g, m.x, m.y, (m as Hit & { ease?: string }).ease ?? 'linear', chosen ? i.chosen : i.key, chosen);
@@ -267,8 +271,8 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
         return;
       }
       if (!chosen) selectSheet(selectKeys(sel, h.keys, e.shiftKey ? 'add' : 'only'));
-      const playhead = stageTime();
-      drag.current = { kind: 'keys', x0: x, t0: h.time, back: !!h.pass?.back, scale: e.shiftKey, playhead, before: now.current.s, keys: keysOfSelection(keying().selected), by: 0, times: 1, live: null, ending: false };
+      const playhead = stageTime(), before = now.current.s, keys = keysOfSelection(keying().selected);
+      drag.current = { kind: 'keys', x0: x, t0: h.time, back: !!h.pass?.back, scale: e.shiftKey, playhead, before, keys, by: 0, times: 1, live: null, ending: false, room: roomOf(keys, before, playhead) };
     } else {
       drag.current = { kind: 'box', x0: x, y0: y, x1: x, y1: y, how: e.shiftKey ? 'add' : e.ctrlKey || e.metaKey ? 'toggle' : 'only', moved: false };
     }
@@ -301,12 +305,12 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const t = timeAtX(x);
     if (d.scale) {
       const from = d.t0 - d.playhead, to = t - d.playhead;
-      d.times = Math.abs(from) < 1e-6 ? 1 : Math.max(0, to / from);
+      d.times = Math.abs(from) < 1e-6 ? 1 : Math.min(d.room.most, Math.max(0, to / from));
       d.by = 0;
     } else {
-      // The key taken lands on a frame of the scene's time, unless Ctrl is held.
+      // The key taken lands on a frame of the scene's time, unless Ctrl is held; all of them stay in their runs.
       const landed = e.ctrlKey ? t : onFrame(t);
-      d.by = (landed - d.t0) * (d.back ? -1 : 1);
+      d.by = Math.min(d.room.high, Math.max(d.room.low, (landed - d.t0) * (d.back ? -1 : 1)));
       d.times = 1;
     }
     d.live ??= liveEdits();
@@ -482,6 +486,18 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
       <KeyMenu at={menu} onClose={() => setMenu(null)} onDelete={removeSelected} />
     </>
   );
+}
+
+// How far keys may go together: as far as keeps each in its track's run.
+function roomOf(keys: KeysOf[], s: ProjectScene, playhead: number) {
+  const all = tracksOf(s), runs: { at: number[]; length: number; pivot: number }[] = [];
+  for (const k of keys) {
+    const t = all.find(x => trackKey(x.ref) === trackKey(k)), along = t && alongOf(t, s);
+    if (!t || !along || isInput(along)) continue;
+    runs.push({ at: k.at, length: along.length, pivot: playheadIn(t, s, playhead) ?? 0 });
+  }
+  const [low, high] = shiftRoom(runs);
+  return { low, high, most: scaleRoom(runs) };
 }
 
 function removeSelected() {

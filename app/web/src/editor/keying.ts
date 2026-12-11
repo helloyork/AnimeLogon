@@ -107,6 +107,10 @@ export function keyedValue(ref: TrackRef, value: string | number): Edit[] | null
   return [];
 }
 
+// What a drag, a resize or a turn on the stage adds to say that with automatic keying on, a property set by keys is set
+// at the playhead: the key there changes, or one is made there (sceneedit.cpp, scenedrag::Drag::at).
+export const keyedAt = (): { at?: number } => (state.auto ? { at: +stageTime().toFixed(4) } : {});
+
 /* --- copying --- */
 let copied: Copied | null = null;
 export function copySelected() {

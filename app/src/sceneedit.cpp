@@ -2070,7 +2070,16 @@ bool PutPlaces(Scene &s, const sg::Document &to, const sg::Document &was, const 
             for (size_t i = 0; i < n.motions.size() && i < there->motions.size(); ++i) {
                 const sg::Motion &to = n.motions[i], &from = there->motions[i];
                 const Scene::At motion = MotionAt(&*at, (int)i);
-                if (!motion || to.property != from.property || to.kind != from.kind || to.keys.size() != from.keys.size()) continue;
+                if (!motion || to.property != from.property || to.kind != from.kind) continue;
+                // A key made where the drag set the property at a moment (scenedrag::Drag::at): the one at a time the
+                // keys there were did not have.
+                if (to.keys.size() == from.keys.size() + 1 && to.keys.size() == motion->children.size() + 1) {
+                    size_t made = 0;
+                    while (made < from.keys.size() && std::abs(to.keys[made].at - from.keys[made].at) < 1e-9) ++made;
+                    Element key{L"key", {{L"at", Text(to.keys[made].at)}, {L"value", to.keys[made].value}, {L"ease", L"auto"}}, {}, 0};
+                    motion->children.insert(motion->children.begin() + made, std::move(key));
+                }
+                if (to.keys.size() != from.keys.size() && to.keys.size() != motion->children.size()) continue;
                 if (to.kind == sg::MotionKind::Drive) {
                     Put(&*motion, L"from", to.from);
                     Put(&*motion, L"to", to.to);
@@ -2369,6 +2378,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
         drag.middle = v[L"middle"].Bool();
         drag.step = std::clamp(v[L"step"].Num(), 0.0, 360.0);
         drag.free = v[L"free"].Bool();
+        if (v[L"at"].IsNumber()) drag.at = std::max(0.0, v[L"at"].Num());
         return Drag(m, with.before ? *with.before : m, with.canvas, drag);
     }
     ALOG(L"project: the page asked for an edit there is not: %s", what.c_str());

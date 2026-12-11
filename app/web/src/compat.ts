@@ -2,6 +2,8 @@
 // as globals and the actions a person would take. Nothing in the page uses these.
 import * as keyframes from './editor/keyframes';
 import * as tracks from './editor/tracks';
+import * as sheet from './editor/sheet';
+import * as keying from './editor/keying';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { applyFlow, apply, closeProject, deleteFlow, getState, leaveTheme, openDialog, openFeed, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
@@ -50,8 +52,11 @@ export function exposeForTests() {
     render: () => {},
     fitPreview: () => {},
     // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
-    // track readers they are made of (editor/tracks.ts).
+    // track readers they are made of (editor/tracks.ts); where the dope sheet puts keys (editor/sheet.ts), and the keys
+    // selected on it and automatic keying (editor/keying.ts).
     keyframes,
     tracks,
+    sheet,
+    keying,
   });
 }
