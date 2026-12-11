@@ -8,6 +8,7 @@
 #include <string>
 
 #include "animelogon/log.h"
+#include "animelogon/text.h"
 #include "check.h"
 #include "updates.h"
 
@@ -145,7 +146,26 @@ TEST(DiscoverReadsALineAndALinkFromDiscoverJson) {
     CHECK(!updates::ReadDiscover(L"<html><body>Sign in</body></html>", &c));
     CHECK(!updates::ReadDiscover(L"", &c));
     CHECK(std::wstring(updates::kDiscoverUrls[0]) == L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json");
-    CHECK(std::wstring(updates::kDiscoverUrls[1]) == L"https://raw.gitcode.com/nominaawa/AnimeLogon/raw/main/discover.json");
+    CHECK(std::wstring(updates::kDiscoverUrls[1]) ==
+          L"https://api.gitcode.com/api/v5/repos/nominaawa/AnimeLogon/contents/discover.json?ref=main");
+}
+
+TEST(DiscoverReadsGitCodesCopyOutOfItsContentsApi) {
+    // As GitCode answers, trimmed: {"format": 1, "text": "壁"} in base64, here with a line break in it.
+    std::string file;
+    CHECK(updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "size": 31, "name": "discover.json",
+        "content": "eyJmb3JtYXQiOiAxLCAidGV4\ndCI6ICLlo4EifQ==", "sha": "95de6cb4"})",
+                                       &file));
+    CHECK(file == "{\"format\": 1, \"text\": \"\xE5\xA3\x81\"}");
+    updates::DiscoverContent c;
+    CHECK(updates::ReadDiscover(animelogon::FromUtf8(file), &c) && c.text.size() == 1 && c.text[0].second == L"\u58C1");
+    // Not the file: a folder, another encoding, nothing in it, or what GitCode says when there is none.
+    CHECK(!updates::FromGitCodeContents(LR"([{"type": "file", "encoding": "base64", "content": "e30="}])", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "dir", "encoding": "base64", "content": "e30="})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "utf-8", "content": "{}"})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"type": "file", "encoding": "base64", "content": ""})", &file));
+    CHECK(!updates::FromGitCodeContents(LR"({"message": "404 File Not Found"})", &file));
+    CHECK(!updates::FromGitCodeContents(L"<html></html>", &file));
 }
 
 namespace {
