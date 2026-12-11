@@ -128,6 +128,10 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   stays still.
 - **Depth:** give far layers a low `depth` and near ones a high one, and move the camera slowly.
   Overlays that cover the screen say `depth="0"`.
+- **Particles that look painted, not pasted:** give them a wide `size-random` and some
+  `opacity-random`, and a `distance` such as `0 0.8` so that one emitter has near and far ones. A
+  little `defocus` with `focus` on the far ones blurs the few large near ones. Keep them off faces:
+  put the emitter under the figure's layer, or give it a `mask`.
 - **Give the user settings** for what they will want to change: weather on or off and how much,
   colours, how strongly things move. Group them, and hide dependent ones with `when`.
 - **Keep it fast:** keep textures under 300 MB and prefer a few effects on the parts that need them
