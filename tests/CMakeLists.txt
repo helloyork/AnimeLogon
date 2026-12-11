@@ -239,6 +239,10 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
+# Layered Photoshop files from anyone, read, decoded and made a project's scene; their deflate streams.
+target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdfile.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdproject.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
 # Answers to the settings page's requests made on a thread of their own.

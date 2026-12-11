@@ -80,6 +80,9 @@ animelogon_add_executable(app WIN32 LOCALES
         src/projectfolder.cpp
         src/projectbuild.cpp
         src/projects.cpp
+        src/inflate.cpp
+        src/psdfile.cpp
+        src/psdproject.cpp
         src/resources.cpp
         src/rigedit.cpp
         src/rigpaint.cpp

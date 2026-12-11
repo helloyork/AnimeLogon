@@ -409,17 +409,49 @@ bool LooksLikePicture(const std::wstring &path) {
     return OneOf(Extension(path), kPictureExtensions, ARRAYSIZE(kPictureExtensions));
 }
 
+namespace {
+
+// The theme.xml of a new theme whose wallpaper is staged in dir\wallpaper\: it and the clock.
+Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const std::wstring &wallpaper, bool picture, const Origin &origin,
+                       const Progress &progress);
+
+}  // namespace
+
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &named, const Origin &origin) {
     const std::wstring name = ThemeName(named.empty() ? FileStem(source) : named);
     bool picture = false;
     Result r = StageWallpaper(source, dir + L"\\wallpaper", name, cancel, progress, &picture);
     if (!r.ok) return r;
+    const Result staged = StageMediaTheme(dir, name, PackageWallpaperName(source, picture), picture, origin, progress);
+    if (!staged.ok) return staged;
+    r.name = name;
+    return r;
+}
 
+Result MediaOf(const image::Picture &picture, const std::wstring &source, const std::wstring &dir, const std::wstring &named) {
+    const std::wstring name = ThemeName(named.empty() ? FileStem(source) : named);
+    image::Picture p = picture;
+    int w = 0, h = 0;
+    image::FitSize((uint32_t)p.width, (uint32_t)p.height, &w, &h);
+    if (p.width <= 0 || p.height <= 0 || w != p.width || h != p.height || p.bgra.size() != (size_t)p.width * p.height * 4)
+        return Error(animelogon::i18n::Tr("picture.error.size"));
+    for (size_t i = 3; i < p.bgra.size(); i += 4) p.bgra[i] = 255;
+    Result r = StageImage(p, dir + L"\\wallpaper", name, FileName(source));
+    if (!r.ok) return r;
+    return StageMediaTheme(dir, name, L"wallpaper.png", true, {}, nullptr);
+}
+
+namespace {
+
+Result StageMediaTheme(const std::wstring &dir, const std::wstring &name, const std::wstring &wallpaper, bool picture, const Origin &origin,
+                       const Progress &progress) {
+    Result r;
+    r.ok = true;
     theme::Theme t;
     t.name = name;
     Credit(origin, &t);
-    t.wallpaper = PackageWallpaperName(source, picture);
+    t.wallpaper = wallpaper;
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
     // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
@@ -435,6 +467,8 @@ Result Media(const std::wstring &source, const std::wstring &dir, const std::ato
     r.name = name;
     return r;
 }
+
+}  // namespace
 
 Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                  const Progress &progress, const std::wstring &named) {

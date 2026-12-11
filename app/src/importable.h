@@ -23,6 +23,8 @@ inline constexpr const wchar_t *kVideos[] = {L"mp4", L"mkv", L"mov", L"webm", L"
 inline constexpr const wchar_t *kPictures[] = {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif",
                                                L"tif", L"tiff", L"heic", L"heif", L"avif"};
 inline constexpr const wchar_t *kPackages[] = {L"altheme"};
+// Pictures with layers, which only a new project in the Editor takes (psdproject.h).
+inline constexpr const wchar_t *kLayered[] = {L"psd", L"psb"};
 // A component on its own: a format 1 component.xml, a format 2 component.alc (standing for the folder
 // it is in), or a format 2 component packed for sharing (.alcomp).
 inline constexpr const wchar_t *kComponents[] = {L"xml", L"alc", L"alcomp"};
