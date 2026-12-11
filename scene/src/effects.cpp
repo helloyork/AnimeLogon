@@ -88,13 +88,14 @@ struct EffectChain::State {
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
     // Offscreen pictures kept between frames by their size (Surface::Fit): the low-resolution ones effects work in,
-    // taken during one effect and given back after it (busy), and those borrowed until they are returned. One of
-    // exactly the size asked for is taken, never a larger one, so that what is drawn does not depend on what was
-    // drawn before; one that has not been used for kKept frames goes.
-    struct Pooled { Surface surface; bool fine = false, busy = false, borrowed = false; uint64_t used = 0; };
+    // taken during one effect and given back after it (busy), those borrowed until they are returned, and those kept
+    // by a KeptSurface. One of exactly the size asked for is taken, never a larger one, so that what is drawn does not
+    // depend on what was drawn before. One that nothing has used for kKept frames goes: soon, as a size that has moved
+    // on leaves a set of large pictures behind, but not at once, as two sizes can take turns within a frame or two.
+    struct Pooled { Surface surface; bool fine = false, busy = false, borrowed = false, kept = false; uint64_t used = 0; };
     std::list<Pooled> pool;
     uint64_t frames = 0;
-    static constexpr uint64_t kKept = 60;
+    static constexpr uint64_t kKept = 8;
     // Box-sized copies of a picture and its mask for authors' shaders, which read them at their own uv.
     std::map<std::pair<int, int>, Surface> boxPictures, boxMasks;
 
@@ -102,7 +103,7 @@ struct EffectChain::State {
     Pooled *Free(int w, int h, bool fine) {
         const int tw = Surface::Side(w, true), th = Surface::Side(h, true);
         for (auto &p : pool)
-            if (!p.busy && !p.borrowed && p.fine == fine && p.surface.width == tw && p.surface.height == th) {
+            if (!p.busy && !p.borrowed && !p.kept && p.fine == fine && p.surface.width == tw && p.surface.height == th) {
                 p.used = frames;
                 return &p;
             }
@@ -127,6 +128,11 @@ struct EffectChain::State {
     }
     void Return(Surface *surface) {
         for (auto &p : pool) if (&p.surface == surface) p.borrowed = false;
+    }
+    // A kept picture let go of stays for kKept frames from now.
+    void Release(Surface *surface) {
+        for (auto &p : pool)
+            if (&p.surface == surface) p.kept = false, p.used = frames;
     }
     void Pass(ID3D11PixelShader *shader, const Constants &c, const Surface &target, int w, int h,
               ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
@@ -444,18 +450,50 @@ bool EffectChain::Chain(const std::vector<sg::PlacedEffect> &effects, const Effe
 Surface *EffectChain::Borrow(int w, int h) { return s_->Borrow(w, h); }
 void EffectChain::Return(Surface *surface) { s_->Return(surface); }
 
+bool EffectChain::Keep(KeptSurface *kept, int w, int h) {
+    auto &s = *s_;
+    if (kept->surface_ && kept->chain_ == this && kept->surface_->width == Surface::Side(w, true) && kept->surface_->height == Surface::Side(h, true)) {
+        for (auto &p : s.pool) if (&p.surface == kept->surface_) p.used = s.frames;
+        return true;
+    }
+    kept->Release();
+    State::Pooled *p = s.Free(w, h, false);
+    if (!p) return false;
+    p->kept = true;
+    kept->chain_ = this;
+    kept->surface_ = &p->surface;
+    return true;
+}
+
+KeptSurface &KeptSurface::operator=(KeptSurface &&other) noexcept {
+    if (this != &other) {
+        Release();
+        chain_ = other.chain_;
+        surface_ = other.surface_;
+        other.chain_ = nullptr;
+        other.surface_ = nullptr;
+    }
+    return *this;
+}
+
+void KeptSurface::Release() {
+    if (chain_ && surface_ && chain_->s_) chain_->s_->Release(surface_);
+    chain_ = nullptr;
+    surface_ = nullptr;
+}
+
 void EffectChain::Frame() {
     auto &s = *s_;
     ++s.frames;
     for (auto it = s.pool.begin(); it != s.pool.end();) {
         it->busy = it->borrowed = false;
-        it = it->used + State::kKept < s.frames ? s.pool.erase(it) : std::next(it);
+        it = !it->kept && it->used + State::kKept < s.frames ? s.pool.erase(it) : std::next(it);
     }
 }
 
 void EffectChain::Trim() {
     if (!s_) return;
-    s_->pool.clear();
+    s_->pool.remove_if([](const State::Pooled &p) { return !p.kept; });
     s_->boxPictures.clear();
     s_->boxMasks.clear();
 }

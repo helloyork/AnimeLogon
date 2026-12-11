@@ -169,22 +169,22 @@ struct Renderer::State {
     std::map<const sg::Node *, Texture> drawn;  // Lottie and shader layers, drawn for this frame
     // How deep groups that cannot be drawn straight onto what is below them can be nested, each in a picture of its own.
     static constexpr size_t kLayers = sg::kMaxNesting + 2;
+    EffectChain chain;
     // A node with effects is drawn into its own picture, its box with a margin around it for what
     // the effects move outward, and the effects run over that. The picture is kept while nothing
     // it depends on changes, so a still node with effects costs one composite a frame. Its size, margin
     // and all, is worked out again for each frame, from that frame alone.
     struct Effected {
-        Surface picture;
+        KeptSurface picture;
         std::string key;
         int margin = 0;
         // A layer with a rig whose effects include some that spread past its outline: the layer bent, and
         // those run over that. `picture` is then what it is at rest, when others come before them.
-        Surface bent;
+        KeptSurface bent;
         std::string bentKey;
         int bentMargin = 0;
     };
-    std::map<const sg::Node *, Effected> effected;
-    EffectChain chain;
+    std::map<const sg::Node *, Effected> effected;  // its pictures are the chain's, which is made before and goes after it
     std::map<std::wstring, MaskView> masks;
     RenderQuality quality = RenderQuality::Auto;
     int soft = 2;  // the coarsest resolution divisor blurs, glows and rays work at this frame
@@ -1080,10 +1080,10 @@ struct Renderer::State {
         DrawConstants c;
         Corners(&c, padded, target);
         c.opacity = p.opacity;
-        Show(&c, e.picture, W, H, e.margin);
+        Show(&c, *e.picture, W, H, e.margin);
         ID3D11ShaderResourceView *mask = nullptr;
         Mask(&c, p.mask, &mask);
-        Quad(target, c, p.blend, e.picture.view.Get(), mask);
+        Quad(target, c, p.blend, e.picture->view.Get(), mask);
         return true;
     }
     // A box with a margin of mx and my of its size around it, as a unit square on what `m` maps onto.
@@ -1145,10 +1145,10 @@ struct Renderer::State {
             if (!inside)
                 for (const Seen::Side &side : here->sides) key.append((const char *)&side, sizeof(side));
         }
-        if (key != e.key || !e.picture.texture) {
+        if (key != e.key || !e.picture) {
             e.key.clear();
-            if (!e.picture.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect picture");
-            const Texture picture = View(e.picture, w, h);
+            if (!chain.Keep(&e.picture, w, h)) return Fail(why, L"cannot allocate an effect picture");
+            const Texture picture = View(*e.picture, w, h);
             const float clear[4]{};
             context->ClearRenderTargetView(picture.target.Get(), clear);
             const bool outside = onCanvas;
@@ -1159,7 +1159,7 @@ struct Renderer::State {
             onCanvas = outside;
             seenHere = was;
             if (!drew) return false;
-            if (!chain.Run(effects, {W, H, M, p.full, room, MaskOf(p.mask)}, &e.picture, masks, shaders, in->data, soft, why)) return false;
+            if (!chain.Run(effects, {W, H, M, p.full, room, MaskOf(p.mask)}, e.picture.get(), masks, shaders, in->data, soft, why)) return false;
             e.key = std::move(key);
         }
         return true;
@@ -1193,12 +1193,12 @@ struct Renderer::State {
         if (e) e->margin = before.empty() || p.full ? 0 : EffectChain::Margin(before, W, H);
         if (!before.empty()) {
             if (!RestPicture(p, before, room, W, H, box, parentBox, depth, e, why)) return false;
-            Show(&c, e->picture, W, H, e->margin);
-            picture = e->picture.view.Get();
+            Show(&c, *e->picture, W, H, e->margin);
+            picture = e->picture->view.Get();
             texel = (double)at.rig->mesh.width / W;
             const double mx = (double)e->margin / W, my = (double)e->margin / H;
             if (room.Tight())
-                sides = chain.Sides(picture, W + 2.0 * e->margin, H + 2.0 * e->margin, e->picture.width, e->picture.height,
+                sides = chain.Sides(picture, W + 2.0 * e->margin, H + 2.0 * e->margin, e->picture->width, e->picture->height,
                                     {-mx, -my, 1 + 2 * mx, 1 + 2 * my}, MaskOf(p.mask));
         } else {
             const Texture *t = nullptr;
@@ -1245,12 +1245,12 @@ struct Renderer::State {
         key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
         key.append((const char *)room.sides.data(), sizeof(room.sides));
         EffectsKey(after, &key);
-        if (key != e->bentKey || !e->bent.texture) {
+        if (key != e->bentKey || !e->bent) {
             e->bentKey.clear();
-            if (!e->bent.Fit(device.Get(), w, h)) return Fail(why, L"cannot allocate an effect picture");
+            if (!chain.Keep(&e->bent, w, h)) return Fail(why, L"cannot allocate an effect picture");
             const Affine inside = Move(M, M) * Scale(W, H);
             const float clear[4]{};
-            const Texture bent = View(e->bent, w, h);
+            const Texture bent = View(*e->bent, w, h);
             context->ClearRenderTargetView(bent.target.Get(), clear);
             if (!Bend(bent, inside, c, at, texel, picture, mask, sides, why)) return false;
             // The masks of those effects, bent the same way, each in a picture borrowed until they have run.
@@ -1273,7 +1273,7 @@ struct Renderer::State {
                 if (!Bend(over, inside, mc, at, texel, from->second.view, nullptr, sides, why)) return giveBack(), false;
                 moved[effect.mask] = {s.view.Get(), (float)w / s.width, (float)h / s.height, true};
             }
-            const bool ran = chain.Run(after, {W, H, M, p.full, room}, &e->bent, moved, shaders, in->data, soft, why);
+            const bool ran = chain.Run(after, {W, H, M, p.full, room}, e->bent.get(), moved, shaders, in->data, soft, why);
             giveBack();
             if (!ran) return false;
             e->bentKey = std::move(key);
@@ -1281,8 +1281,8 @@ struct Renderer::State {
         DrawConstants out;
         Corners(&out, Padded(m, box, (double)M / W, (double)M / H), target);
         out.opacity = p.opacity;
-        Show(&out, e->bent, W, H, M);
-        Quad(target, out, p.blend, e->bent.view.Get(), nullptr);
+        Show(&out, *e->bent, W, H, M);
+        Quad(target, out, p.blend, e->bent->view.Get(), nullptr);
         return true;
     }
 

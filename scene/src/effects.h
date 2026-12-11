@@ -27,11 +27,18 @@ struct Surface {
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
     int width = 0, height = 0;  // the texture's size
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-    // The texture's size for a part of w x h in use: w and h rounded up to whole steps of 64 pixels when `room`,
-    // otherwise w x h. It depends on nothing else, and above all not on the sizes the picture had before: a picture
-    // read between its pixels is read where the place given, a fraction of the texture's size, lands after rounding,
-    // so the same frame read from a texture of another size comes out a level different here and there.
-    static int Side(int n, bool room) { return room ? (n + 63) / 64 * 64 : n; }
+    // The texture's side for n pixels of it in use: n itself, or with `room` n rounded up to a whole step, 64 pixels
+    // and twice that from each 1024 on, so that a picture is at most an eighth larger and a size moving a little
+    // seldom needs another texture. It depends on nothing else, and above all not on the sizes the picture had
+    // before: a picture read between its pixels is read where the place given, a fraction of the texture's size,
+    // lands after rounding, so the same frame read from a texture of another size comes out a level different here
+    // and there.
+    static int Side(int n, bool room) {
+        if (!room) return n;
+        int step = 64;
+        while (step * 16 <= n) step *= 2;
+        return (n + step - 1) / step * step;
+    }
     // Makes the texture that size, keeping the one there is if it already is.
     bool Fit(ID3D11Device *device, int w, int h, bool room = true, DXGI_FORMAT pixels = DXGI_FORMAT_B8G8R8A8_UNORM);
 };
@@ -66,6 +73,29 @@ struct EffectBox {
 // The largest side of a node's effect picture, margin included.
 constexpr int kMaxEffectPicture = 8192;
 
+class EffectChain;
+// One of the chain's pictures kept from frame to frame while what it shows does not change (EffectChain::Keep). Let
+// go of, or made another size, it goes back to the chain, where it stays a while for whatever needs that size next:
+// a size going back and forth between two finds the texture it had a moment ago. The chain must outlive it.
+class KeptSurface {
+public:
+    KeptSurface() = default;
+    KeptSurface(KeptSurface &&other) noexcept { *this = std::move(other); }
+    KeptSurface &operator=(KeptSurface &&other) noexcept;
+    KeptSurface(const KeptSurface &) = delete;
+    KeptSurface &operator=(const KeptSurface &) = delete;
+    ~KeptSurface() { Release(); }
+    Surface *get() const { return surface_; }
+    Surface &operator*() const { return *surface_; }
+    Surface *operator->() const { return surface_; }
+    explicit operator bool() const { return surface_ != nullptr; }
+    void Release();
+private:
+    friend class EffectChain;
+    EffectChain *chain_ = nullptr;
+    Surface *surface_ = nullptr;
+};
+
 class EffectChain {
 public:
     EffectChain();
@@ -94,13 +124,16 @@ public:
     // the card has no room for it. Like those the effects work in, it is one of a few kept between frames by size.
     Surface *Borrow(int w, int h);
     void Return(Surface *surface);
+    // Makes `kept` a picture for w x h as Borrow would, keeping the one it has if that is already of the size.
+    bool Keep(KeptSurface *kept, int w, int h);
     // Says that a frame is being drawn: what has been borrowed is back, and pictures not used for a while go.
     void Frame();
-    // Lets go of scratch textures, as when the canvas changes size.
+    // Lets go of the pictures that are not kept, as when the canvas changes size.
     void Trim();
     // How many it keeps.
     size_t Pooled() const;
 private:
+    friend class KeptSurface;
     struct State;
     std::unique_ptr<State> s_;
     bool Chain(const std::vector<scenegraph::PlacedEffect> &effects, const EffectBox &box, Surface *a, Surface *b,
