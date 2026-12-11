@@ -252,6 +252,9 @@ struct Frame {
     float cameraX = 0, cameraY = 0, cameraScale = 1, cameraRotation = 0;
     std::vector<Placed> nodes;  // only the visible ones, in drawing order
 };
+// Each property of each node, effect, bone and the camera is worked out on its own: as written, then replaced by the
+// <keys> or <drive> that sets it, plus each additive <keys> times its weight, plus each <wave> and <wander>, in that
+// order whatever order they are written in. Keys are first placed along what they follow (Motion).
 Frame Evaluate(const Document &document, const Values &values, const Inputs &inputs);
 // The same with the nodes whose condition does not hold, which are not drawn (Placed::shown).
 Frame EvaluateAll(const Document &document, const Values &values, const Inputs &inputs);

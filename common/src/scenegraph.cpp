@@ -1377,6 +1377,7 @@ struct Evaluator {
             }
     }
 
+    // One motion, the i-th of `motions`, applied to `value` as its kind says (Move gives the order).
     void Apply(const std::vector<Motion> &motions, uint32_t salt, size_t i, std::array<float, 4> *value, size_t width) {
         const Motion &m = motions[i];
         const uint32_t seed = Hash(salt, (uint32_t)i + 1);
@@ -1387,37 +1388,37 @@ struct Evaluator {
             return;
         }
         switch (m.kind) {
-            case MotionKind::Keys: {
-                bool known = true;
-                const double t = Along(m, seed, &known);
-                // An input not known now (no battery) holds the keys at their first.
-                const auto v = known ? KeysAt(m, t, width) : Vec(Resolve(d, values, m.keys.front().value));
-                if (!m.add) {
-                    for (size_t c = 0; c < width; ++c) (*value)[c] = v[c];
-                    break;
-                }
-                const double w = Weight(motions, salt, m);
-                for (size_t c = 0; c < width; ++c) (*value)[c] = (float)((*value)[c] + w * v[c]);
+        case MotionKind::Keys: {
+            bool known = true;
+            const double t = Along(m, seed, &known);
+            // An input not known now (no battery) holds the keys at their first.
+            const auto v = known ? KeysAt(m, t, width) : Vec(Resolve(d, values, m.keys.front().value));
+            if (!m.add) {
+                for (size_t c = 0; c < width; ++c) (*value)[c] = v[c];
                 break;
             }
-            case MotionKind::Drive: {
-                bool known = true;
-                const double input = Input(m.by, m.smoothing, &known);
-                const double u = known ? std::clamp((input - m.inLow) / (m.inHigh - m.inLow), 0.0, 1.0) : 0;
-                const auto va = Vec(Resolve(d, values, m.from)), vb = Vec(Resolve(d, values, m.to));
-                for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);
-                break;
-            }
-            case MotionKind::Wave: {
-                const double period = std::max(0.05, Num(m.period));
-                (*value)[0] += (float)(Num(m.amplitude) * std::sin(2 * kPi * (in.time / period + (m.phase.empty() ? 0 : Num(m.phase)))));
-                break;
-            }
-            case MotionKind::Wander: {
-                const double x = in.time / std::max(0.05, Num(m.period));
-                (*value)[0] += (float)(Num(m.amplitude) * (0.7 * Noise1(x, seed) + 0.3 * Noise1(x * 2.3 + 17, seed ^ 0x5bd1e995u)));
-                break;
-            }
+            const double w = Weight(motions, salt, m);
+            for (size_t c = 0; c < width; ++c) (*value)[c] = (float)((*value)[c] + w * v[c]);
+            break;
+        }
+        case MotionKind::Drive: {
+            bool known = true;
+            const double input = Input(m.by, m.smoothing, &known);
+            const double u = known ? std::clamp((input - m.inLow) / (m.inHigh - m.inLow), 0.0, 1.0) : 0;
+            const auto va = Vec(Resolve(d, values, m.from)), vb = Vec(Resolve(d, values, m.to));
+            for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);
+            break;
+        }
+        case MotionKind::Wave: {
+            const double period = std::max(0.05, Num(m.period));
+            (*value)[0] += (float)(Num(m.amplitude) * std::sin(2 * kPi * (in.time / period + (m.phase.empty() ? 0 : Num(m.phase)))));
+            break;
+        }
+        case MotionKind::Wander: {
+            const double x = in.time / std::max(0.05, Num(m.period));
+            (*value)[0] += (float)(Num(m.amplitude) * (0.7 * Noise1(x, seed) + 0.3 * Noise1(x * 2.3 + 17, seed ^ 0x5bd1e995u)));
+            break;
+        }
         }
     }
 
