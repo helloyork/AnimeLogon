@@ -138,18 +138,28 @@
 .toolstrip > .fold.right { margin-left: auto; }
 .toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
 
-/* The timeline (editor/Timeline.tsx): a line of controls -- the buttons, the moment, the speed, the fold --
-   then the names of the tracks beside a ruler with the playhead running down through the tracks. */
-.timeline { --names: var(--l); position: relative; z-index: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--bg); }
+/* The timeline (editor/Timeline.tsx): a line of controls -- the buttons, the moment, how it plays, the length, automatic
+   keys, which tracks, the speed, the fold -- then the names of the tracks beside a ruler, and under them the dope
+   sheet (editor/DopeSheet.tsx), with the playhead running down through the ruler and the tracks. */
+.timeline {
+  --names: var(--l);
+  --key: #e8a33a;
+  --key-line: rgba(232, 163, 58, .55);
+  --still: #e8a33a;
+  --row-holder: color-mix(in srgb, var(--surface-2), transparent 30%);
+  --row-part: color-mix(in srgb, var(--surface-2), transparent 70%);
+  position: relative; z-index: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--bg);
+}
+@media (prefers-color-scheme: light) { .timeline { --key: #c7801a; --key-line: rgba(199, 128, 26, .55); --still: #c7801a; } }
 .project.no-left > .timeline { --names: 168px; }
-.time-line { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; height: 40px; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-line { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; height: 40px; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); overflow: hidden; }
 .timeline.folded .time-line { border-bottom: 0; }
 .time-line > * { flex: none; }
 .time-line > .grow { flex: 1; }
-.time-line .time-now {
+.time-line .time-now, .time-line input.time-length {
   width: 78px;
   height: 26px;
-  margin: 0 var(--s1);
+  margin: 0 0 0 var(--s1);
   padding: 0 6px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
@@ -162,7 +172,15 @@
 }
 .time-line button.time-now:hover:not(:disabled) { background: var(--surface-hover); }
 .time-line button.time-now:disabled { color: var(--text-3); cursor: default; }
-.time-line input.time-now { border-color: var(--accent); background: var(--field); outline: none; }
+.time-line input:is(.time-now, .time-length) { border-color: var(--accent); background: var(--field); outline: none; }
+.time-line .time-total { margin-right: var(--s2); color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.time-line .time-loop[aria-pressed="true"] { color: var(--accent); }
+.time-line .time-length { margin-left: var(--s1); }
+.time-line .time-auto { margin-left: var(--s1); }
+.time-line .time-auto svg { color: var(--text-3); }
+.time-line .time-auto.on { border-color: #c42b1c; background: #c42b1c; color: #fff; }
+.time-line .time-auto.on svg { color: #fff; }
+.time-line .time-shows { min-width: 120px; margin-left: var(--s2); }
 .time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
 .time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
 /* Room at either end for the first and last numbers, which are centred on their seconds. */
@@ -174,19 +192,41 @@
 .time-track .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); pointer-events: none; }
 .time-track .tick.major { height: 8px; background: var(--text-3); }
 .time-track .tick > i { position: absolute; bottom: 10px; left: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; }
-.time-head { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+.time-head { position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
 .time-head::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 6px; border-radius: 0 0 3px 3px; background: var(--accent); }
-.time-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--names) minmax(0, 1fr); overflow: hidden; }
-.time-names { min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 12px; line-height: 24px; }
-.time-names-head { height: 28px; padding: 2px var(--s3) 0; border-bottom: 1px solid var(--border); color: var(--text-3); }
-.time-name { height: 24px; padding: 0 var(--s3); color: var(--text-1); }
-.time-name.owner { font-weight: 600; }
-.time-tracks { position: relative; min-width: 0; background: var(--bg-stage); }
-.time-tracks > .time-strip { height: 28px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
-.time-row { height: 24px; border-bottom: 1px solid var(--border); }
-.time-row.owner { background: color-mix(in srgb, var(--surface-2), transparent 40%); }
-/* The playhead down through the ruler and the tracks, on the ruler's scale. */
-.time-lane { position: absolute; top: 0; bottom: 0; left: 12px; right: 12px; pointer-events: none; }
+.time-head[hidden] { display: none; }
+/* The still picture's moment and the end of the main timeline, on the ruler, each taken hold of to drag it. */
+.time-still-flag {
+  position: absolute; top: 2px; z-index: 1; padding: 0 4px; border-radius: 0 3px 3px 0; background: var(--still); color: #1b1300;
+  font-size: 10px; line-height: 13px; white-space: nowrap; cursor: ew-resize; touch-action: none;
+}
+.time-end-grip { position: absolute; top: 0; bottom: 0; z-index: 1; width: 9px; margin-left: -4px; cursor: ew-resize; touch-action: none; }
+.time-end-grip::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: 3px; border-radius: 2px; background: var(--text-2); }
+.time-end-grip:hover::after { background: var(--accent); }
+/* The names and the ruler stay at the top while the tracks go under them. */
+.time-body { position: relative; flex: 1; min-height: 0; display: grid; grid-template: 28px 1fr / var(--names) minmax(0, 1fr); overflow-x: hidden; overflow-y: auto; }
+.time-names-head { position: sticky; top: 0; z-index: 4; height: 28px; padding: 2px var(--s3) 0; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text-3); font-size: 12px; line-height: 24px; }
+.time-ruler { position: sticky; top: 0; z-index: 4; min-width: 0; }
+.time-ruler > .time-strip { height: 28px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-names { min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 12px; }
+.time-name { display: flex; align-items: center; gap: 2px; height: 24px; padding-right: var(--s2); border-bottom: 1px solid var(--border); color: var(--text-2); cursor: default; user-select: none; }
+.time-name.holder { background: var(--row-holder); color: var(--text-1); font-weight: 600; }
+.time-name.part { background: var(--row-part); color: var(--text-1); }
+.time-name.track { border-left: 2px solid transparent; }
+.time-name.picked { background: color-mix(in srgb, var(--accent), transparent 80%); color: var(--text-1); }
+.time-name .twist { flex: none; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--text-3); }
+.time-name button.twist:hover { background: var(--surface-hover); color: var(--text-1); }
+.time-name .tag { flex: none; margin-left: auto; padding: 0 4px; border-radius: 3px; background: var(--surface-2); color: var(--text-3); font-size: 10px; line-height: 14px; font-weight: 400; }
+.time-keys { position: relative; min-width: 0; background: var(--bg-stage); }
+.time-keys > canvas { position: sticky; z-index: 1; display: block; width: 100%; outline: none; touch-action: none; }
+.time-keys > canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The playhead, the still picture's moment and the end down through the tracks, on the ruler's scale; past the end, the
+   time the main timeline comes round again, darker. */
+.time-lane { position: absolute; top: 0; bottom: 0; left: 12px; right: 12px; z-index: 2; pointer-events: none; }
+.time-lane > .time-head::before { display: none; }
+.time-still { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--still); opacity: .8; }
+.time-end { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-3); }
+.time-past { position: absolute; top: 0; bottom: 0; right: -12px; background: rgba(0, 0, 0, .22); }
 /* The edge it shares with the stage and the list above it. */
 .edge.time { top: -5px; bottom: auto; left: 0; right: 0; width: auto; height: 9px; cursor: row-resize; }
 .edge.time::after { top: 4px; bottom: auto; left: 0; right: 0; width: auto; height: 1px; }

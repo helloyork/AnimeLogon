@@ -1449,6 +1449,14 @@ Result SetLength(const Moment &m, double length, bool fit) {
     return s.Done();
 }
 
+Result SetStill(const Moment &m, double still) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    if (!std::isfinite(still) || still < 0 || still > 3600) return Refuse("project.refused.value");
+    Put(&s.root, L"still", Text(still));
+    return s.Done();
+}
+
 Result Bake(const Moment &m, const std::wstring &on, const std::wstring &property) {
     Scene s(m);
     sg::Document d;
@@ -2281,7 +2289,7 @@ void WriteTable(json::Writer &w, const std::vector<sg::AttributeInfo> &table, co
 // keysMove {keys: [{...track, at: [...]}], shift, scale, pivot, value}, reckoned from the scene when the gesture began
 // as a drag is; keysEase {keys, ease, bezier}; trackClip {...track, clip, fit}; trackAdd {id, property, weight, clip,
 // keys: [{at, value, ease}]}; trackSet {...track, values: {weight, smoothing}}; trackRemove {...track}; clipAdd {values};
-// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; bake {id, property}. rename takes a
+// clipSet {clip, values, fit}; clipRemove {clip, fit}; sceneLength {length, fit}; sceneStill {still}; bake {id, property}. rename takes a
 // clip's id too.
 Result Apply(const Moment &m, const json::Value &v, const With &with) {
     const std::wstring what = v[L"do"].Str(), id = v[L"id"].Str(), effect = v[L"effect"].Str(), asset = v[L"asset"].Str();
@@ -2326,6 +2334,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"clipSet") return SetClip(m, v[L"clip"].Str(), ValuesOf(v[L"values"]), v[L"fit"].Bool());
     if (what == L"clipRemove") return RemoveClip(m, v[L"clip"].Str(), v[L"fit"].Bool());
     if (what == L"sceneLength") return SetLength(m, NumberOr(v[L"length"], std::nan("")), v[L"fit"].Bool());
+    if (what == L"sceneStill") return SetStill(m, NumberOr(v[L"still"], std::nan("")));
     if (what == L"bake") return Bake(m, id, v[L"property"].Str());
     if (what == L"maskAdd" || what == L"maskFill") {
         const bool add = what == L"maskAdd";

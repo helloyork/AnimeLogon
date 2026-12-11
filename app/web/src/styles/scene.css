@@ -88,8 +88,17 @@
 :root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
 .props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
 .props.scene-props:empty { display: none; }
-.key-mark { display: grid; place-items: center; width: 14px; height: 24px; }
-.key-mark.on > i { width: 7px; height: 7px; border: 1.5px solid var(--accent); transform: rotate(45deg); }
+/* The key frame mark (scenefields.tsx KeyMark): hollow, half filled where the value has key frames but none at the
+   playhead, filled where one is there. */
+.key-mark { --key: #e8a33a; display: grid; place-items: center; width: 14px; height: 24px; padding: 0; border: 0; background: none; color: inherit; }
+@media (prefers-color-scheme: light) { .key-mark { --key: #c7801a; } }
+button.key-mark { cursor: pointer; }
+button.key-mark > i { width: 7px; height: 7px; border: 1.5px solid var(--text-3); transform: rotate(45deg); }
+button.key-mark.half > i { border-color: var(--key); background: linear-gradient(135deg, transparent 50%, var(--key) 50%); }
+button.key-mark.on > i { border-color: var(--key); background: var(--key); }
+button.key-mark:hover:not(:disabled) > i { border-color: var(--accent); }
+button.key-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 2px; }
+button.key-mark:disabled { cursor: default; opacity: .35; }
 /* A value changed from what it is by default: its label is marked, and its reset comes over its unit when pointed at. */
 .scene-props .plabel.changed { color: var(--text-1); font-weight: 600; }
 /* The values a preset sets, while it is shown on the stage and for a moment once it is chosen (PresetPick.tsx). */

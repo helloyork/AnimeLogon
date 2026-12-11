@@ -1,7 +1,8 @@
 // One value of a layer of the project's picture, or of one of its effects or bones, as a row of the panel's grid:
-// the place for its key frame mark, its label, the control the native side's catalogue asks for, and at the end
-// what the value is bound to (binding.ts) - the sound, data, a wave over time, or whoever uses the theme - which
-// opens where that is chosen and set.
+// its key frame mark, its label, the control the native side's catalogue asks for, and at the end what the value is
+// bound to (binding.ts) - key frames, the sound, data, a wave over time, or whoever uses the theme - which opens where
+// that is chosen and set. A value with key frames shows what it is at the playhead, and setting it sets the key there
+// (keying.ts keyedValue).
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
 import { ArrowSync16Regular, Clock16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
@@ -13,7 +14,10 @@ import { bindingOf, changedFrom, dataInputs, takesWhole, type Binding } from './
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { useLit, type Lit } from './PresetPick';
+import { keyedValue, playheadIn, toggleKey, usePlayhead } from './keying';
+import { valueAt } from './sheet';
 import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
+import { keyNear, keySet, trackOf, type Track, type TrackRef } from './tracks';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -75,7 +79,8 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
-    g.live.step(latest.current(g.last));
+    const last = latest.current(g.last);
+    if (last.length) g.live.step(last);
     g.live.end();
   };
   // Gone while it is held (another layer is picked by a key): what it came to stays.
@@ -84,13 +89,14 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
   // As it is shown, and back: to the last digit that is.
   const said = (v: number) => +(v * c.factor).toFixed(c.digits), meant = (d: number) => clamp(+(+d.toFixed(c.digits) / c.factor).toFixed(5), c.min, c.max);
   const place = clamp((shown - c.low) / (c.high - c.low || 1), 0, 1) ** (1 / c.bend);
+  // Nothing is made of a change that makes no edit (a value with key frames, where none may be set).
   const move = (v: number) => {
-    const next = clamp(v, c.low, c.high);
-    if (next === shown) return;
+    const next = clamp(v, c.low, c.high), edits = next === shown ? [] : change(next, true);
+    if (!edits.length) return;
     gesture.current ??= { live: liveEdits(), last: next };
     gesture.current.last = next;
     setHeld(next);
-    gesture.current.live.step(change(next, true));
+    gesture.current.live.step(edits);
   };
   // Dragged by its label: a step of its last digit for each pixel the pointer goes, ten with Shift; one at the end.
   const from = useRef(0);
@@ -112,8 +118,10 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
         onPointerUp={end} onKeyUp={end} onBlur={end} />
       <NumberInput label={label} value={said(shown)} min={said(c.min)} max={said(c.max)} step={unit} digits={c.digits} unit={c.unit}
         onCommit={typed => {
+          const edits = change(meant(typed));
+          if (!edits.length) return;
           setHeld(meant(typed));
-          edit(change(meant(typed)));
+          edit(edits);
         }} />
     </Prop>
   );
@@ -203,20 +211,31 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 // A row: the place for its key frame mark, its label, its control, and at the end what it is bound to. Its label
 // is marked while it is changed from what it is by default, and lit while a preset that sets it is shown.
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
-  const raw = written(o)[a.name], value = valueOf(o, a), label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
+  const raw = written(o)[a.name], label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
   const owner = o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
-  const set = (v: string | number | boolean | null) => [setting(o, { [a.name]: v })];
+  // Its key frames, if it has them: then what it is at the playhead, which follows the playhead as it moves.
+  const keyable = keyableOf(a), ref = trackRefOf(o, a), s = scene(), track = keyable && s ? trackOf(s, ref) : null;
+  const time = usePlayhead(!!track);
+  const value = track && s ? valueAt(track, s, time) : valueOf(o, a);
+  const set = (v: string | number | boolean | null): Edit[] => {
+    const keyed = track && v !== null && typeof v !== 'boolean' ? keyedValue(ref, v) : null;
+    return keyed ?? [setting(o, { [a.name]: v })];
+  };
   // Where a layer is and how large has no default worth going back to: what puts it back is filling the stage.
   const placed = !o.effect && !o.bone && PLACED.includes(a.name);
   const reset = { modified: !placed && changedFrom(raw, unwritten(a, o.bone ? {} : o.layer.attributes)), onReset: () => void edit(set(null)) };
-  const write = (v: string | number | boolean, gesture?: number) => void edit(set(v), gesture ? { gesture, live: true } : {});
+  const write = (v: string | number | boolean, gesture?: number) => {
+    const edits = set(v);
+    if (edits.length) void edit(edits, gesture ? { gesture, live: true } : {});
+  };
   const bindable = a.type === 'number' || a.type === 'integer' || a.type === 'color';
   // Whether its binding is open is kept here, so that it stays open while the row changes with what it is bound to.
   const [open, setOpen] = useState(false);
   const b = bindable ? bindingNow(o, a) : 'none', bind = bindable ? <Bind o={o} a={a} b={b} open={open} setOpen={setOpen} /> : undefined;
-  const mark = <KeyMark on={b === 'keys'} />;
-  // What sets it by itself leaves nothing to set here: the row says what does, and opens it.
-  if (takesWhole(b)) {
+  const mark = <KeyMark o={o} a={a} b={b} track={keyable ? track : undefined} time={time} value={value} />;
+  // What sets it by itself leaves nothing to set here: the row says what does, and opens it. Key frames leave what it
+  // is at the playhead to set.
+  if (takesWhole(b) && b !== 'keys') {
     const says = saidOf(o, a, b);
     return <>{mark}<Prop label={label} detail={detail} summary={says} bind={bind} lit={lit}><button type="button" className="moved-by" onClick={() => setOpen(true)}>{says}</button></Prop></>;
   }
@@ -242,10 +261,28 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
 
 const PLACED = ['x', 'y', 'width', 'height'];
 
-// The place before a value's label where its key frame mark goes. Key frames are not made here yet: it shows only
-// that a value has them, as a scene may.
-function KeyMark({ on }: { on: boolean }) {
-  return on ? <span className="key-mark on" title={tr('moves.by_keys')}><i aria-hidden="true" /></span> : <span className="key-mark" />;
+// What can have key frames: a number or a colour that the format lets motions move.
+const keyableOf = (a: CatalogAttribute) => !!a.moves && (a.type === 'number' || a.type === 'integer' || a.type === 'color');
+// The track of key frames that sets a value.
+const trackRefOf = (o: Owner, a: CatalogAttribute): TrackRef => ({ id: mover(o), property: property(o, a.name) });
+
+// Before a value's label, its key frame mark: hollow where it has no key frames, half filled where it has them but none
+// at the playhead, filled where one is there. Pressed, it adds a key frame at the playhead, as the value is there, or
+// takes away the one there. A value set by the sound, data or the theme's user has none to add; nor has one whose keys
+// follow an input rather than time. K adds one to the value whose control has the focus (keys.ts).
+function KeyMark({ o, a, b, track, time, value }: { o: Owner; a: CatalogAttribute; b: Binding; track: Track | null | undefined; time: number; value: string }) {
+  const s = scene();
+  if (track === undefined || !s) return <span className="key-mark" />;
+  const at = playheadIn(track, s, time), here = track && at !== null && keyNear(track.motion, at) >= 0;
+  const state = !track ? 'none' : here ? 'on' : 'half', name = valueName(o.of, a.name);
+  const off = b === 'sound' || b === 'data' || b === 'user' || at === null;
+  return (
+    <button type="button" className={cx('key-mark', state)} aria-pressed={!!here} disabled={off} data-key-id={mover(o)} data-key-property={property(o, a.name)}
+      aria-label={tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })} title={off ? undefined : tr(here ? 'keys.mark.remove' : 'keys.mark.add', { name })}
+      onClick={() => toggleKey(trackRefOf(o, a), value)}>
+      <i aria-hidden="true" />
+    </button>
+  );
 }
 
 // A point of the layer, in percent across and down it; or how far down a line across it is at either side. The stage
@@ -322,9 +359,13 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
     return fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
   };
   const go = (to: Binding) => {
-    if (to === b || to === 'keys') return;
+    if (to === b) return;
     const base = +value, edits = unbound(o, a), property_ = property(o, a.name);
-    if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
+    // Key frames: the first, at the playhead, as it is now.
+    if (to === 'keys') {
+      const s = scene(), at = s ? playheadIn(null, s) : null;
+      if (at !== null) edits.push(keySet(trackRefOf(o, a), { at, value, ease: 'auto' }));
+    } else if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
     else if (to === 'data') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: inputs[0] ?? 'clock.day', from: base, to: farther(base) } });
     else if (to === 'wave') {
       // As much either way as there is room for, within reason.
@@ -339,8 +380,7 @@ function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
   };
   const moves = number && a.moves;
   const ways: [Binding, Key, boolean][] = [
-    // Key frames are made on the timeline, which is still to come: a value that has them says so.
-    ['keys', 'moves.keys', false],
+    ['keys', 'moves.keys', moves],
     ...(moves ? [['sound', 'moves.sound', true], ['data', 'moves.data', inputs.length > 0], ['wave', 'moves.time', true]] as [Binding, Key, boolean][] : []),
     ['user', 'moves.user', true],
   ];

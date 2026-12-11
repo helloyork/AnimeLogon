@@ -20,8 +20,9 @@ interface Clock {
   since: number;   // performance.now() when it was last set
   speed: number;
   reach: number;   // the furthest moment it has been taken to or played to since the start
+  loop: number;    // where it comes round to the start while playing, and the furthest it is taken to; 0 for never
 }
-let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0 };
+let clock: Clock = { project: '', playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: 0 };
 const listeners = new Set<() => void>();
 const listen = (f: () => void) => {
   listeners.add(f);
@@ -34,17 +35,25 @@ function set(change: Partial<Clock>) {
 
 // The moment now, in seconds.
 export function stageTime() {
-  const t = clock.playing ? clock.at + ((performance.now() - clock.since) / 1000) * clock.speed : clock.at;
+  let t = clock.playing ? clock.at + ((performance.now() - clock.since) / 1000) * clock.speed : clock.at;
+  if (clock.loop > 0 && clock.playing && t >= clock.loop) t %= clock.loop;
   if (t > clock.reach) clock.reach = t;
   return t;
 }
+export const stageLoop = () => clock.loop;
 export const stageHeld = () => !clock.playing;
 export const stageSpeed = () => clock.speed;
 export const stageReach = () => Math.max(clock.reach, stageTime());
 
 // The project the stage shows: another one than before starts at 0, playing at the usual speed.
 export function stageFor(project: string) {
-  if (project !== clock.project) clock = { project, playing: true, at: 0, since: performance.now(), speed: 1, reach: 0 };
+  if (project !== clock.project) clock = { project, playing: true, at: 0, since: performance.now(), speed: 1, reach: 0, loop: clock.loop };
+}
+// Played round from `seconds` back to the start, and taken no further than that; or, with 0, played on for ever.
+export function loopStage(seconds: number) {
+  if (seconds === clock.loop) return;
+  const t = stageTime();
+  set({ loop: seconds, at: seconds > 0 ? Math.min(t, seconds) : t, since: performance.now() });
 }
 
 export function playStage(on: boolean) {
@@ -53,7 +62,7 @@ export function playStage(on: boolean) {
 }
 // Held at `t` (seconds, not before 0), or playing on from it when `play`.
 export function seekStage(t: number, play = false) {
-  const at = Math.max(0, t);
+  const at = Math.max(0, clock.loop > 0 ? Math.min(t, clock.loop) : t);
   set({ playing: play, at, since: performance.now(), reach: at === 0 ? 0 : Math.max(clock.reach, at) });
 }
 // The nearest frame's moment to `t`.

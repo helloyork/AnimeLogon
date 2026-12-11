@@ -345,6 +345,10 @@ TEST(SceneTracksFollowClipsAndTheMainTimeline) {
     CHECK(KeysText(Done(m, LR"({"do":"sceneLength","length":8,"fit":true})"), L"layer-1", L"x") == L"4=1 8=2");
     Refused(m, LR"({"do":"sceneLength","length":0.01})");
     Refused(m, LR"({"do":"sceneLength"})");
+    // The moment of the still picture.
+    CHECK(Read(Done(m, LR"({"do":"sceneStill","still":3.5})")).still == 3.5);
+    Refused(m, LR"({"do":"sceneStill","still":-1})");
+    Refused(m, LR"({"do":"sceneStill"})");
 
     // What the page is told of it.
     json::Writer w;
