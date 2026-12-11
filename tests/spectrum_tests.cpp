@@ -769,6 +769,82 @@ TEST(SpectrumDrawsEveryStyleInARowAndARing) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+TEST(RingSpectrumLineRisesInEvenWavesAndGlows) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (const wchar_t *own : {L"<spectrum waves=\"6\"/>", L"<spectrum glow=\"0.5\"/>"}) CHECK(!ParsesWith(own));
+    skin::Text t;
+    skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}}, &t);
+    CHECK(t.audio.waves == 0 && t.audio.glow == 0.0f);
+    skin::ReadText(L"spectrum", {{L"shape", L"ring"}, {L"mode", L"line"}, {L"waves", L"7"}, {L"glow", L"0.4"}}, &t);
+    CHECK(t.audio.waves == 7 && t.audio.glow == 0.4f);
+    CHECK(skin::IsAttributeValue(L"spectrum", L"waves", L"0") && !skin::IsAttributeValue(L"spectrum", L"waves", L"33") &&
+          !skin::IsAttributeValue(L"spectrum", L"waves", L"2.5") && !skin::IsAttributeValue(L"spectrum", L"glow", L"1.5"));
+
+    Picture background, out;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 0);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    // A white spectrum in the middle of the screen: a ring 4 em (216 pixels) across, its inner circle
+    // 54 pixels out, or a row 8 em by 1 em.
+    auto draw = [&](const std::wstring &attributes, const wchar_t *size) {
+        auto c = std::make_shared<alc::Component>();
+        std::wstring error;
+        const std::wstring text = L"<meta format=\"2\" name=\"S\"/>\n<div anchor=\"center\" size=\"10\"><spectrum " + attributes +
+                                  L" colors=\"#FFFFFF 0%\" style=\"display: block; " + size + L"\"/></div>";
+        if (!alc::Parse(ToUtf8(text), c.get(), &error)) return false;
+        alc::Moment m;
+        m.format = us;
+        return preview.Render(background, alc::Instance(c, {}).Render(m), ClockStyle{}, us, SYSTEMTIME{}, &out);
+    };
+    auto sum = [&](int x, int y) {
+        const uint8_t *p = out.bgra.data() + ((size_t)y * 960 + x) * 4;
+        return p[0] + p[1] + p[2];
+    };
+    auto count = [&](int least) {
+        size_t n = 0;
+        for (int y = 0; y < 540; ++y)
+            for (int x = 0; x < 960; ++x) n += sum(x, y) >= least;
+        return n;
+    };
+    // How far out the line lies at an angle clockwise from the top: the farthest bright pixel on that ray.
+    auto outTo = [&](double degrees) {
+        const double a = degrees * 3.14159265358979 / 180.0;
+        double farthest = 0.0;
+        for (double r = 40.0; r < 118.0; r += 0.5)
+            if (sum((int)(480.0 + r * std::sin(a)), (int)(270.0 - r * std::cos(a))) >= 300) farthest = r;
+        return farthest;
+    };
+
+    // Six waves: crests at the top and every 60 degrees on, the troughs between them down by the
+    // inner circle.
+    CHECK(draw(L"shape=\"ring\" mode=\"line\" inner=\"0.5\" bands=\"48\" floor=\"0.8\" stroke=\"0.03\" waves=\"6\"", L"width: 4em"));
+    for (int k = 0; k < 6; ++k) {
+        const double crest = outTo(60.0 * k), trough = outTo(60.0 * k + 30.0);
+        std::printf("    wave %d: crest %.1f, trough %.1f\n", k, crest, trough);
+        CHECK(crest > trough + 12.0 && trough > 50.0 && trough < 62.0 && crest < 111.0);
+    }
+    // Without waves the line follows the bands: no such even rise and fall.
+    CHECK(draw(L"shape=\"ring\" mode=\"line\" inner=\"0.5\" bands=\"48\" floor=\"0.8\" stroke=\"0.03\"", L"width: 4em"));
+    double most = 0.0, least = 1e9;
+    for (int k = 0; k < 12; ++k) most = std::max(most, outTo(30.0 * k)), least = std::min(least, outTo(30.0 * k));
+    CHECK(least > 90.0 && most - least < 12.0);
+
+    // The glow: faint light round the line, in a ring and in a row, that is not there without it.
+    for (const wchar_t *size : {L"width: 4em", L"width: 8em; height: 1em"}) {
+        const std::wstring look = std::wstring(*size == L'w' && size[7] == L'4' ? L"shape=\"ring\" " : L"") +
+                                  L"mode=\"line\" inner=\"0.5\" bands=\"16\" floor=\"0.5\" stroke=\"0.06\"";
+        CHECK(draw(look, size));
+        const size_t faint = count(30), bright = count(300);
+        CHECK(draw(look + L" glow=\"1\"", size));
+        const size_t glowing = count(30);
+        std::printf("    %ls: %zu faint without glow, %zu with; %zu bright\n", size, faint, glowing, bright);
+        CHECK(glowing > faint * 3 / 2 && bright > 200);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 namespace {
 // Three beats in two seconds and silence between them, read a window at a time up to `t`.
 spectrum::Frame Beats(spectrum::Analyzer *analyzer, double t) {
