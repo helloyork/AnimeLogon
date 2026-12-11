@@ -62,6 +62,21 @@ struct Cut {
 };
 Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height, const std::vector<Cut> &cuts);
 
+// A layer of a picture that came with layers of its own (psdproject.h): a picture, or a group of more.
+// Places are in pixels of the `width` x `height` picture the scene is made for.
+struct Brought {
+    std::wstring name;  // what the person called it; one too long is cut, one empty takes a name of its kind
+    bool group = false;
+    std::wstring pixels;  // a picture's: the name of its pixels
+    double x = 0, y = 0, width = 0, height = 0;  // a picture's
+    double opacity = 1;
+    std::wstring blend;  // "multiply", "screen", "add", or empty for normal
+    bool hidden = false;
+    std::vector<Brought> children;  // a group's, from the bottom up
+};
+// A scene of that shape, as FromPicture makes one, with `background` filling it and the layers over it.
+Result FromLayers(const std::wstring &name, const std::wstring &background, int width, int height, const std::vector<Brought> &layers);
+
 // The layers that are in no group, from the bottom up; the first is the background. Each has the name the
 // page shows.
 struct Top {

@@ -416,7 +416,7 @@ bool Projects::Begin(std::unique_ptr<project::Folder> f, const project::Moment &
     return Refuse("project.refused.disk", why);
 }
 
-bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstring &name, std::wstring *why) {
+bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstring &name, std::wstring *why, project::AnimationRef animation) {
     // What an import stages for a new theme: the wallpaper, and theme.xml with the clock's colours chosen
     // for it.
     const std::wstring staged = f->dir() + L"\\new", id = NewWallpaperId();
@@ -429,7 +429,7 @@ bool Projects::BeginStaged(std::unique_ptr<project::Folder> f, const std::wstrin
     }
     secure::RemoveTree(staged);
     t.wallpaper = id;
-    return Begin(std::move(f), {project::Text(theme::Normalize(t)), project::Text(""), nullptr}, name, why);
+    return Begin(std::move(f), {project::Text(theme::Normalize(t)), project::Text(""), std::move(animation)}, name, why);
 }
 
 project::Moment Projects::Plain() {
