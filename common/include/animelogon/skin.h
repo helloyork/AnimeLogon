@@ -614,6 +614,10 @@ struct Panel {
     // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
     // not turned, so turning it never moves it.
     float rotate = 0.0f;
+    // Format 2: seconds the panel waits, from the moment the wallpaper is up, before anything of its
+    // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
+    // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.
+    float delay = 0.0f;
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;

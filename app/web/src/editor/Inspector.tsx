@@ -286,6 +286,15 @@ function groupFields(inst: Instance, g: Group) {
   return settingFields(inst, shownIn(g, (inst.settings || []).filter(st => st.groupId === g.id)), st => presetViewKey(g, st));
 }
 
+// The card of a ready-made <animation/>: its effect, then how long the panel's entrance waits, which the
+// person may set for any format 2 panel (p1.delay), and its duration. The group's own delay is how the
+// component comes in and is not offered beside it, unless it was changed here before (shownIn).
+function animationFields(inst: Instance, g: Group, single: boolean) {
+  const fields = groupFields(inst, g);
+  if (single && adjustment(inst.id, 'p1.delay')) fields.splice(Math.min(1, fields.length), 0, <PanelField key="p1.delay" instId={inst.id} pk="p1" attr="delay" />);
+  return fields;
+}
+
 /* --- one component --- */
 function InstanceView({ inst }: { inst: Instance }) {
   // What it shows starts open, as how it looks does: the switches that show or hide its parts, and
@@ -374,7 +383,7 @@ function InstanceView({ inst }: { inst: Instance }) {
           )}
           {cards.map(g => (
             <Section key={g.id} value={'g:' + g.id} title={g.label} sections={sections}>
-              <div className="props">{groupFields(inst, g)}</div>
+              <div className="props">{g.preset === 'animation' ? animationFields(inst, g, single) : groupFields(inst, g)}</div>
             </Section>
           ))}
           {parts.length + rows.length > 0 && (
@@ -405,6 +414,12 @@ function InstanceView({ inst }: { inst: Instance }) {
           {single && adjustment(inst.id, 'p1.enter') && (
             <Section value="enter" title={tr('inspector.enter')} sections={sections}>
               <EnterFields instId={inst.id} pk="p1" />
+            </Section>
+          )}
+          {/* A format 2 component whose author offers no <animation/> card still has its entrance's wait. */}
+          {single && !adjustment(inst.id, 'p1.enter') && adjustment(inst.id, 'p1.delay') && !cards.some(g => g.preset === 'animation') && (
+            <Section value="enter" title={tr('inspector.enter')} sections={sections}>
+              <div className="props"><PanelField instId={inst.id} pk="p1" attr="delay" /></div>
             </Section>
           )}
         </>
@@ -476,6 +491,12 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
         <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId={inst.id} pk={pt.key} /></Section>
         {inst.id !== 'wallpaper' && adjustment(inst.id, pt.key + '.enter') && (
           <Section value="enter" title={tr('inspector.enter')} sections={sections}><EnterFields instId={inst.id} pk={pt.key} /></Section>
+        )}
+        {/* A format 2 panel's: how long its entrance waits; how it comes in is the component's <animation/> card. */}
+        {inst.id !== 'wallpaper' && !adjustment(inst.id, pt.key + '.enter') && adjustment(inst.id, pt.key + '.delay') && (
+          <Section value="enter" title={tr('inspector.enter')} sections={sections}>
+            <div className="props"><PanelField instId={inst.id} pk={pt.key} attr="delay" /></div>
+          </Section>
         )}
       </>
     );

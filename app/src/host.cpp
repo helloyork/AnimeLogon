@@ -2685,16 +2685,13 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const UINT w = ParamSize(query, L"w", 384, 1920);
             UINT h = 0;
             Shape(id, w, &h);
-            // With bare=1, its wallpaper alone as one display shows it, whatever the settings say of
-            // components: the pictures on the Discover page without Steam.
-            const bool bare = Param(query, L"bare") == L"1";
-            const std::vector<Screen> wall = bare ? std::vector<Screen>() : Wall(w, h);
+            const std::vector<Screen> wall = Wall(w, h);
             const theme::Theme t = library_.Edited(id);
             // With moving=1 or blending=1, without the panels the page draws from frames over it
             // (moving/<theme>.json).
             std::vector<std::wstring> unseen;
-            if (!bare && wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
-            const Draw draw = !bare && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
+            if (wall.empty() && library_.settings().components) unseen = LivePanelsAsked(t, query);
+            const Draw draw = library_.settings().components ? Draw::Everything : Draw::WallpaperOnly;
             // Drawn on a thread of its own (DrawLater); the same picture asked for again meanwhile, as it is at each new
             // minute, or with the theme changed again, is drawn once, as it is then.
             if (std::function<bool(Picture *)> drawing = pictures_.ThemeAside(t, w, h, draw, wall, id, unseen)) {
@@ -2702,8 +2699,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     Picture drawn;
                     return drawing(&drawn) ? Bmp(drawn) : std::vector<uint8_t>();
                 };
-                drawKey = path + L"?w=" + std::to_wstring(w) + (bare ? L"&bare=1" : L"") +
-                          (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
+                drawKey = path + L"?w=" + std::to_wstring(w) + (unseen.empty() ? L"" : L"&moving=" + Param(query, L"moving") + L"&blending=" + Param(query, L"blending"));
             } else if (pictures_.Theme(t, w, h, draw, &p, nullptr, &wall, L"", nullptr, id, &unseen)) {
                 bmp = &p;
             }
@@ -2908,7 +2904,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                                          : panel.enter == skin::Enter::None ? L"none"
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
-                    w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
+                    // Its entrance waits for the person's delay, then for its own (SkinView's Arrived).
+                    w.Member(L"delay", (double)(panel.delay + panel.enterDelay)).Member(L"duration", (double)panel.enterDuration);
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
                     w.Member(L"instance", i.id).Member(L"takes", takes);
                     if (cover != covers.end()) w.Member(L"cover", cover->second);

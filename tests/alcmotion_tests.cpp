@@ -1873,10 +1873,10 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
         return out;
     };
     CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
-    // Every panel can be turned, as it can be moved, whatever it says about its size.
-    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate ");
-    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate ");
-    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate ");
+    // Every panel can be turned, and its entrance delayed, as it can be moved, whatever it says about its size.
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate delay ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate delay ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate delay ");
     CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
     CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
     CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
@@ -2054,6 +2054,95 @@ TEST(alcmotion_panels_turn) {
         CHECK(Near(g.right - g.left, 216.0f, 0.5f) && Near(g.bottom - g.top, 72.0f, 0.5f));  // 6 em by 2, at 36 px
         CHECK(Near((g.left + g.right) / 2.0f, 320.0f, 1.0f) && Near((g.top + g.bottom) / 2.0f, 180.0f, 1.0f));
         CHECK(Near(told[0].area.radiusX, 18.0f, 0.01f));
+    }
+}
+
+TEST(alcmotion_a_panels_entrance_waits_the_persons_delay) {
+    // A panel's delay is seconds from 0 to 60; only a panel takes it.
+    CHECK(Fails(L"<div delay=\"61\">a</div>", L"is not a value for delay on a panel"));
+    CHECK(Fails(L"<div delay=\"-1\">a</div>", L"is not a value for delay on a panel"));
+    CHECK(Compile(L"<div delay=\"2.5\">a</div>") != nullptr && Compile(L"<div delay={1 + 1}>a</div>") != nullptr);
+    CHECK(Compile(L"<div><p delay=\"1\">a</p></div>") == nullptr);
+
+    // Every panel has it, one that cannot be resized too, at 0 unless the markup or the person
+    // says otherwise; the theme page offers it in hundredths of a second.
+    const auto c = Compile(L"<div delay=\"1.5\">a</div><div resize=\"none\">b</div>");
+    CHECK(c && c->panels.size() == 2);
+    if (!c || c->panels.size() != 2) return;
+    CHECK(alc::IsPlacement(*c, L"p1.delay") && alc::IsPlacement(*c, L"p2.delay") && !alc::IsPlacement(*c, L"p3.delay"));
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    CHECK(skin::Accepts(s, L"p2.delay", L"0") && skin::Accepts(s, L"p2.delay", L"60") && skin::Accepts(s, L"p2.delay", L"0.01"));
+    CHECK(!skin::Accepts(s, L"p2.delay", L"60.5") && !skin::Accepts(s, L"p2.delay", L"-0.5") && !skin::Accepts(s, L"p2.delay", L"1s"));
+    skin::Adjustment wait1, wait2;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) {
+            if (a.key == L"p1.delay") wait1 = a;
+            if (a.key == L"p2.delay") wait2 = a;
+        }
+    CHECK(wait1.min == 0 && wait1.max == 60 && wait1.step == 0.01 && wait1.label == L"延迟");
+    CHECK(skin::Effective(s, {}, wait1) == L"1.5" && skin::Effective(s, {}, wait2) == L"0");
+    CHECK(skin::Effective(s, {{L"p2.delay", L"3.25"}}, wait2) == L"3.25");
+    const skin::Resolved r = alc::Instance(c, {{L"p2.delay", L"4"}}).Render(At());
+    CHECK(r.panels.size() == 2 && r.panels[0].delay == 1.5f && r.panels[1].delay == 4.0f);
+
+    // A theme and settings.ini keep it as they keep a panel's turn.
+    CHECK(theme::IsSetKey(L"p1.delay") && theme::IsSetKey(L"p12.delay") && !theme::IsSetKey(L"p0.delay") && !theme::IsSetKey(L"p1.l1.delay"));
+    std::vector<std::wstring> problems;
+    const Settings read = ParseSettings(L"theme = default\ntheme.default.clock.p1.delay = 2.75\n", &problems);
+    CHECK(problems.empty());
+    const auto o = read.themeOverrides.find(L"default");
+    CHECK(o != read.themeOverrides.end());
+    if (o != read.themeOverrides.end()) {
+        const auto clock = o->second.instances.find(L"clock");
+        CHECK(clock != o->second.instances.end() && clock->second.values.count(L"p1.delay") && clock->second.values.at(L"p1.delay") == L"2.75");
+    }
+
+    // On the logon screen nothing of the panel shows until its wait is over; then it comes in after
+    // its own enter-delay, over its enter-duration. Previews and stills (a negative time) show it in
+    // place whatever it waits.
+    const std::wstring square = L"<div anchor=\"center\" size=\"20\" enter-delay=\"0.5\" enter-duration=\"0.4\">"
+                                L"<div style=\"width: 2em; height: 2em; background: #FF0000\"></div></div>";
+    {
+        Canvas canvas;
+        CHECK(canvas.Show(square, 50, nullptr, {{L"p1.delay", L"2"}}));
+        canvas.view.SetEntrance(-1.0f);
+        CHECK(Canvas::Reddest(canvas.Draw()) > 240 && !canvas.view.Entering());
+        canvas.view.SetEntrance(2.4f);
+        CHECK(Canvas::Reddest(canvas.Draw()) < 8 && canvas.view.Entering());
+        canvas.view.SetEntrance(2.7f);
+        const int halfway = Canvas::Reddest(canvas.Draw());
+        CHECK(halfway > 8 && halfway < 240 && canvas.view.Entering());
+        canvas.view.SetEntrance(2.95f);
+        CHECK(Canvas::Reddest(canvas.Draw()) > 240 && !canvas.view.Entering());
+        // Without the person's delay, the same panel is in by then.
+        CHECK(canvas.Show(square));
+        canvas.view.SetEntrance(0.95f);
+        CHECK(Canvas::Reddest(canvas.Draw()) > 240 && !canvas.view.Entering());
+    }
+
+    // What the panel plays starts when its wait is over, however long it was evaluated before: a
+    // fade of 1 s that plays once is half way at 2.5 s after the wallpaper came up when the panel
+    // waits 2 s. The panel's own enter-delay holds back only its entrance, as it always has.
+    const std::wstring fading = L"<div anchor=\"center\" size=\"20\" enter=\"none\"><div class=\"b\"></div></div>"
+                                L"<style>.b { width: 2em; height: 2em; background: #FF0000; opacity: 0;"
+                                L" animation: show 1s linear forwards } @keyframes show { from { opacity: 0 } to { opacity: 1 } }</style>";
+    for (const bool waits : {true, false}) {
+        Canvas canvas;
+        canvas.clock = 100.0;  // the moment the wallpaper came up
+        CHECK(canvas.Show(fading, 50, nullptr, {{waits ? L"p1.delay" : L"p1.dummy", L"2"}}));
+        for (const double t : {0.0, 0.5, 1.0, 1.5, 1.98}) {
+            canvas.clock = 100.0 + t;
+            canvas.view.SetEntrance((float)t);
+            const int shown = Canvas::Reddest(canvas.Draw());
+            CHECK(waits ? shown < 8 : t < 1.0 || shown > 240);
+        }
+        canvas.clock = 102.5;
+        canvas.view.SetEntrance(2.5f);
+        const int now = Canvas::Reddest(canvas.Draw());
+        CHECK(waits ? Near((float)now, 128.0f, 12.0f) : now > 240);
+        canvas.clock = 103.2;
+        canvas.view.SetEntrance(3.2f);
+        CHECK(Canvas::Reddest(canvas.Draw()) > 240);
     }
 }
 

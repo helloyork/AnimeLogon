@@ -138,6 +138,8 @@ export function viewFor(key: string, step: number): View {
     case 'width': case 'height': if (panel) return plain('em', 1); break;
     // A format 2 panel's turn about its middle.
     case 'rotate': if (panel) return plain('°', 0); break;
+    // How long a format 2 panel's entrance waits, to a hundredth of a second.
+    case 'delay': if (panel) return plain(t('unit.seconds'), 2); break;
     case 'tracking': case 'x': case 'y': case 'blur': case 'rise': return plain('em', 3);
     case 'space': case 'gap': case 'padding-x': case 'padding-y': return plain('em', 2);
     // A plate's corners are in em; a bar's are a share of its thickness.
