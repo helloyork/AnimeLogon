@@ -174,12 +174,13 @@ std::vector<std::wstring> FilesIn(const std::wstring &dir) {
     return names;
 }
 
-// Waits for `dir` to hold one file, and that not `was`; its name, or nothing. Up to a minute: reading and
-// keeping a video's first frame has taken more than ten seconds on a busy machine (four tests at once on
-// a CI runner's four processors). It returns as soon as the file is there.
+// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing. A file still
+// being written (Keep writes `<name>.<thread>.part` and then renames it) is not counted: on a busy machine
+// the poll can come while it is there.
 std::wstring OneFileIn(const std::wstring &dir, const std::wstring &was = L"") {
-    for (int tries = 0; tries < 3000; ++tries) {
-        const std::vector<std::wstring> names = FilesIn(dir);
+    for (int tries = 0; tries < 500; ++tries) {
+        std::vector<std::wstring> names = FilesIn(dir);
+        names.erase(std::remove_if(names.begin(), names.end(), [](const std::wstring &n) { return n.size() > 5 && n.compare(n.size() - 5, 5, L".part") == 0; }), names.end());
         if (names.size() == 1 && names[0] != was) return names[0];
         Sleep(20);
     }
