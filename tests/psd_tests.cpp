@@ -365,7 +365,6 @@ std::vector<uint8_t> Write(const TDoc &d) {
         }
     for (int k = used; k < d.channels; ++k) planes[k % 4].resize(planes[0].size());
     o.U16((unsigned)d.compositeCompression);
-    const size_t rowBytes = (size_t)d.width * d.depth / 8;
     std::vector<std::vector<uint8_t>> rows;
     std::vector<uint8_t> raw;
     for (int k = 0; k < d.channels; ++k) {
@@ -377,7 +376,7 @@ std::vector<uint8_t> Write(const TDoc &d) {
                 if (d.depth == 16) row.push_back((uint8_t)(s >> 8));
                 row.push_back((uint8_t)s);
             }
-            if (d.compositeCompression == kRle) rows.push_back(PackBits(row.data(), rowBytes));
+            if (d.compositeCompression == kRle) rows.push_back(PackBits(row.data(), row.size()));
             else raw.insert(raw.end(), row.begin(), row.end());
         }
     }
@@ -388,6 +387,13 @@ std::vector<uint8_t> Write(const TDoc &d) {
         o.Bytes(raw);
     }
     return o.b;
+}
+
+// With ANIMELOGON_PSD_SEEDS=<folder>, a file written by a test is also kept there, to start fuzzing from.
+void Seed(const std::string &name, const std::vector<uint8_t> &f) {
+    const char *folder = std::getenv("ANIMELOGON_PSD_SEEDS");
+    if (!folder || !*folder) return;
+    if (FILE *x = std::fopen((std::string(folder) + "\\" + name).c_str(), "wb")) std::fwrite(f.data(), 1, f.size(), x), std::fclose(x);
 }
 
 // --- reading what was made --------------------------------------------------------------------------
@@ -600,6 +606,7 @@ TEST(PsdDecodesEveryCompressionAtEightAndSixteenBitsAndInTheLargeFormat) {
                 d.composite = gradient;
                 d.channels = 4;
                 const std::vector<uint8_t> f = Write(d);
+                Seed("v" + std::to_string(version) + "-" + std::to_string(depth) + "-" + std::to_string(compression) + ".psd", f);
                 psd::Document read;
                 CHECK(psd::Read(f.data(), f.size(), &read) == psd::Problem::None);
                 CHECK(read.big == (version == 2) && read.layers.size() == 1);
@@ -639,6 +646,7 @@ TEST(PsdAppliesMasksAndAveragesOntoASmallerGrid) {
     off.maskFlags = 2;  // switched off
     d.layers.push_back(off);
     const std::vector<uint8_t> f = Write(d);
+    Seed("masks.psd", f);
     psd::Document read;
     CHECK(psd::Read(f.data(), f.size(), &read) == psd::Problem::None && read.layers.size() == 2);
     psd::Picture p;
@@ -1068,4 +1076,54 @@ TEST(PsdFilesFromProgramsBecomeScenesThatLookAsTheyDid) {
         std::printf("    at rest against its own picture: %.2f on average, %d at most (of 255)\n", sum / (rest.size() / 4), most);
     } while (FindNextFileW(h, &found));
     FindClose(h);
+}
+
+// With ANIMELOGON_PSD_FUZZ=<seconds> and ANIMELOGON_PSD_SEEDS=<folder>, the files there are damaged at random for
+// that long and each made a scene: refused with a reason or made, never read past (run it in a build with
+// AddressSanitizer to see that).
+TEST(PsdFilesDamagedAtRandomAreRefusedOrMadeForAsLongAsAsked) {
+    const char *seconds = std::getenv("ANIMELOGON_PSD_FUZZ"), *folder = std::getenv("ANIMELOGON_PSD_SEEDS");
+    if (!seconds || !folder) return;
+    std::vector<std::vector<uint8_t>> seeds;
+    WIN32_FIND_DATAA found{};
+    HANDLE h = FindFirstFileA((std::string(folder) + "\\*.ps?").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (FILE *x = std::fopen((std::string(folder) + "\\" + found.cFileName).c_str(), "rb")) {
+            std::fseek(x, 0, SEEK_END);
+            std::vector<uint8_t> b((size_t)_ftelli64(x));
+            std::fseek(x, 0, SEEK_SET);
+            std::fread(b.data(), 1, b.size(), x);
+            std::fclose(x);
+            seeds.push_back(std::move(b));
+        }
+    } while (FindNextFileA(h, &found));
+    FindClose(h);
+    std::mt19937_64 random(5);
+    const ULONGLONG until = GetTickCount64() + (ULONGLONG)(std::atof(seconds) * 1000);
+    int runs = 0, made = 0;
+    while (GetTickCount64() < until && !seeds.empty()) {
+        std::vector<uint8_t> bad = seeds[runs++ % seeds.size()];
+        const int changes = 1 + (int)(random() % 6);
+        for (int c = 0; c < changes && !bad.empty(); ++c) {
+            const size_t at = random() % bad.size();
+            switch (random() % 5) {
+                case 0: bad[at] ^= (uint8_t)(1 << (random() % 8)); break;
+                case 1: bad[at] = (uint8_t)random(); break;
+                case 2: {
+                    const uint32_t values[] = {0, 1, 0x7fffffff, 0xffffffff, 0x80000000, 65535, (uint32_t)random()};
+                    const uint32_t v = values[random() % 7];
+                    for (int k = 0; k < 4 && at + k < bad.size(); ++k) bad[at + k] = (uint8_t)(v >> (24 - 8 * k));
+                    break;
+                }
+                case 3: bad.resize(at); break;
+                case 4: bad.erase(bad.begin() + (std::ptrdiff_t)at, bad.begin() + (std::ptrdiff_t)std::min(bad.size(), at + 1 + random() % 64)); break;
+            }
+        }
+        Made m;
+        MakeIt(bad, &m);
+        CHECK(m.ok || !m.why.empty());
+        made += m.ok;
+    }
+    std::printf("  %d files damaged, %d of them made\n", runs, made);
 }
