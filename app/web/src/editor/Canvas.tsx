@@ -30,7 +30,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular } from '@fluentui/react-icons';
-import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
+import { MOST_PIECES, MovingFrames, sceneCost, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
   cancelGesture,
@@ -1300,7 +1300,7 @@ export function Canvas() {
                 <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
                   <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !frame.static} front={characters} slots={pieces}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
-                    // A project's picture is drawn at the moment of the stage's time (StageTime.tsx), played or held.
+                    // A project's picture is drawn at the moment of the stage's time (Timeline.tsx), played or held.
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} clock={layered ? stageClock : undefined} still={!signIn}
                     query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') : undefined}
                     onFrame={asked => { stageFrame(true); setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock'); }}
@@ -1362,7 +1362,8 @@ export function Canvas() {
         <Desktop16Regular />
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {signIn ? <span>· {tr('canvas.sign_in_note')}</span> : !s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
-        {/* Why a project's picture is not shown as it is now. */}
+        {/* What drawing a project's picture costs, and why it is not shown as it is now. */}
+        {layered && <StageCost />}
         {layered && s.stageWhy && <span className="warn" role="status">{s.stageWhy}</span>}
       </div>
       {/* How far the stage is zoomed; pressed, it is shown whole again. */}
@@ -1375,6 +1376,27 @@ export function Canvas() {
       <ItemMenu at={menu} onClose={() => setMenu(null)} />
     </div>
   );
+}
+
+// What drawing a project's picture costs: the graphics card's time for a frame and the memory its renderer
+// takes, as it last said (media.tsx sceneCost), twice a second without going through React. Nothing while
+// it has said nothing for a while, as when the stage is held.
+const COST_MS = 500, COST_KEPT_MS = 12000;
+function StageCost() {
+  const line = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const show = () => {
+      const el = line.current;
+      if (!el) return;
+      const { milliseconds, bytes, at } = sceneCost, fresh = at && performance.now() - at < COST_KEPT_MS;
+      const text = fresh && bytes ? `· ${tr('canvas.cost', { ms: milliseconds.toFixed(1) })} · ${tr('canvas.memory', { mb: Math.round(bytes / (1 << 20)) })}` : '';
+      if (el.textContent !== text) el.textContent = text;
+    };
+    show();
+    const timer = window.setInterval(show, COST_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span ref={line} className="num stage-cost" />;
 }
 
 // Over the stage while a colour is picked: the stage as it was captured, frozen, and beside the

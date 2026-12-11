@@ -21,8 +21,8 @@ import { ShapePicture, Outline } from './Outline';
 import { AreaView } from './AreaView';
 import { areaRef, useAreaTool } from './areatool';
 import { ChainView } from './BoneView';
-import { CAMERA, canAnimate, chainOf, effectOf, sceneLayer } from './scene';
-import { CameraView, EffectView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
+import { CAMERA, canAnimate, chainOf, effectOf, isGround, sceneLayer } from './scene';
+import { CameraView, FreeGround, GroundEffects, SceneLayerView } from './SceneView';
 import { inLook, presetViewKey, shownIn } from './readymade';
 import { OpenRow, Section, useSections, type Sections } from './sections';
 import { GreetingView, MusicView, PluginSoundOff } from './sound';
@@ -40,8 +40,9 @@ export function Inspector() {
   const inst = instOf(sel.inst);
   // In the Editor only a part is under what the list names.
   const layer = EDITOR ? sceneLayer(sel.inst) : undefined, effect = effectOf(layer, sel.part), chain = chainOf(layer, sel.part);
-  const depth = effect || chain ? 2 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
-  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${sel.part ?? ''}/${area}`;
+  // An effect is shown in its layer's stack, unfolded: the panel stays where it is.
+  const depth = chain ? 2 : effect ? 0 : !inst ? 0 : sel.part ? 2 : inst.id === 'wallpaper' || EDITOR ? 0 : 1;
+  const area = useAreaTool().on, key = `${sel.inst ?? ''}/${effect ? '' : sel.part ?? ''}/${area}`;
   const content = useRef<HTMLDivElement>(null);
   const shownDepth = useRef(depth);
   const shownKey = useRef(key);
@@ -64,7 +65,7 @@ export function Inspector() {
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else if (!EDITOR) view = <Overview />;
-  else if (layer && effect) view = <EffectView layer={layer} effect={effect} />;
+  else if (layer && effect) view = isGround(layer.id) ? <BackgroundView /> : <SceneLayerView layer={layer} />;
   else if (layer && chain) view = <ChainView layer={layer} chain={chain} />;
   else if (layer) view = <SceneLayerView layer={layer} />;
   else if (sel.inst === CAMERA) view = <CameraView />;
@@ -161,7 +162,7 @@ function ThemeSections({ sections }: { sections: Sections }) {
 
 /* --- the Editor: the background, a layer --- */
 function BackgroundView() {
-  const sections = useSections('background', ['effects', 'look']);
+  const sections = useSections('background', ['look']);
   const t = useStore().open!, wp = t.wallpaper;
   return (
     <>
@@ -169,8 +170,8 @@ function BackgroundView() {
         sub={<div className="sub"><span className="t-cap3 ellipsis num" title={wp.name}>{[wp.name, wp.meta].filter(Boolean).join(' · ')}</span></div>}>
         <ChangeWallpaper />
       </Head>
-      {canAnimate() && <GroundEffects sections={sections} />}
       {wp.kind !== 'none' && <Section value="look" title={tr('inspector.look')} sections={sections}><WallpaperFields /><FreeGround /></Section>}
+      {canAnimate() && <GroundEffects />}
     </>
   );
 }

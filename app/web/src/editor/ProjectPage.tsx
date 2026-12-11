@@ -1,5 +1,6 @@
-// The Editor with a project open, in three columns: everything that is drawn (LayerList.tsx), the stage under
-// the tools that work on it and over its time (StageTime.tsx), and what is selected. Changes save themselves;
+// The Editor with a project open: the tools that work on the stage across the top; under them everything that
+// is drawn (LayerList.tsx) on the left, the stage in the middle, and what is selected on the right, all the way
+// down; and under the list and the stage, the timeline (Timeline.tsx). Changes save themselves;
 // undo and redo go through the project's own steps. Building it puts its theme in the library, in place of the
 // one built before; in the Steam edition it is published from here, without that.
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
@@ -11,11 +12,11 @@ import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddPanel } from './AddPanel';
 import { StageTools } from './BoneView';
 import { Canvas } from './Canvas';
-import { Edge, FoldButton, useColumns } from './columns';
+import { Edge, FoldButton, useColumns, useDock } from './columns';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
-import { StageTime } from './StageTime';
+import { Timeline } from './Timeline';
 import { LockPreviewButton, UndoRedo } from './tools';
 // What each change is called, for undo and redo to say.
 import './steps';
@@ -35,7 +36,7 @@ function PublishButton() {
 export function ProjectPage() {
   const s = useStore();
   const p = s.project!, busy = !!s.busy;
-  const columns = useColumns();
+  const columns = useColumns(), dock = useDock();
   useKeys();
   // What is to be added is listed in the right column: folded, it comes back.
   useEffect(() => {
@@ -67,22 +68,22 @@ export function ProjectPage() {
           </Menu>
         </div>
       </header>
-      <div className={cx('project', columns.className)} style={columns.style}>
+      <div className={cx('project', columns.className, dock.dock.folded && 'time-folded')} style={{ ...columns.style, ...dock.style }}>
+        {/* What the pointer does on the stage: one tool is chosen at a time, and what it can be set to goes
+            after them. */}
+        <div className="toolstrip" data-own-keys>
+          <FoldButton side="left" of={columns} />
+          <StageTools />
+          <FoldButton side="right" of={columns} />
+        </div>
         <LayerList />
         <div className="middle">
-          <Edge side="left" of={columns} />
-          {/* What the pointer does on the stage: one tool is chosen at a time, and what it can be set to goes
-              after them. */}
-          <div className="toolstrip" data-own-keys>
-            <FoldButton side="left" of={columns} />
-            <StageTools />
-            <FoldButton side="right" of={columns} />
-          </div>
           <Canvas />
-          <StageTime />
-          <Edge side="right" of={columns} />
         </div>
+        <Timeline of={dock} />
         {s.adding ? <AddPanel /> : <Inspector />}
+        <Edge side="left" of={columns} />
+        <Edge side="right" of={columns} />
       </div>
     </div>
   );

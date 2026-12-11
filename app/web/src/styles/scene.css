@@ -44,6 +44,42 @@
 .drag-tip { position: fixed; z-index: 30; max-width: 220px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); pointer-events: none; }
 .name-box { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-xs); background: var(--surface-1); color: var(--text-1); font: inherit; outline: none; user-select: text; }
 .layers-foot > .lrow { min-height: 38px; }
+/* How many effects a layer has, which are in the right column. */
+.lrow .tag { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-xs); color: var(--text-3); font-size: 11px; line-height: 16px; }
+.lrow.on .tag { border-color: var(--border-strong); color: var(--text-2); }
+
+/* --- a layer's effects, in the right column (editor/SceneView.tsx EffectStack): a heading, a card for each in
+   the order they are applied, what adds another --- */
+.fx { margin: var(--s3) 10px var(--s2); }
+.fx-head { margin: 0 2px var(--s2); color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx-stack { position: relative; display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s1); }
+.fx-stack > .drop-line { right: 0; }
+.fx-stack.moving, .fx-stack.moving * { cursor: grabbing; }
+.fx-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .fx-card { box-shadow: 0 1px 2px rgba(0, 0, 0, .04); } }
+.fx-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fx-card.lifted { opacity: .5; }
+.fx-card.off .fx-h > .ic, .fx-card.off .fx-name { opacity: .5; }
+.fx-h { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 4px 0 2px; cursor: pointer; }
+.fx-grip { flex: none; display: grid; place-items: center; width: 18px; height: 28px; color: var(--text-3); cursor: grab; touch-action: none; }
+.fx-grip:hover { color: var(--text-1); }
+.fx-grip svg { width: 14px; height: 14px; }
+.fx-h > .ic { flex: none; display: grid; place-items: center; width: 20px; color: var(--text-2); }
+.fx-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 600 13px/28px var(--font); text-align: left; cursor: pointer; }
+.fx-name > .ellipsis { min-width: 0; }
+.fx-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-type { flex: none; color: var(--text-3); font-size: 11px; font-weight: 400; }
+.fx-h > .name-box { margin: 0 4px; }
+.fx-acts { flex: none; display: flex; align-items: center; }
+.fx-acts :is(.eye, .more) { color: var(--text-3); opacity: 0; }
+.fx-card:hover .fx-acts :is(.eye, .more), .fx-card.on .fx-acts :is(.eye, .more), .fx-card.off .fx-acts .eye,
+.fx-acts :is(.eye, .more):focus-visible, .fx-acts .more[aria-expanded="true"] { opacity: 1; }
+.fx-acts :is(.eye, .more):hover { color: var(--text-1); }
+.fx-acts .fx-fold { color: var(--text-2); }
+.fx-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
+.fx-mask { display: flex; flex-direction: column; gap: var(--s2); }
+.fx-mask > .pgroup { margin: var(--s1) 0 0; color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx > .add-row { margin-top: 2px; }
 .add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
 
 /* --- the values --- */
