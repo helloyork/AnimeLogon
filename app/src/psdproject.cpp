@@ -56,11 +56,11 @@ struct Item {
 };
 
 enum class Note { Adjustment, Fill, Styled, Vector, Ranges, Baked, NormalBlend, GroupBlend, Clipped, HiddenClipped,
-                  LimitHidden, LimitGroup, LimitBackground, Nesting, Count };
+                  LimitHidden, LimitGroup, LimitBackground, Nesting, FadedGroup, Count };
 constexpr const char *kNoteKeys[] = {"psd.note.adjustment", "psd.note.fill", "psd.note.styled", "psd.note.vector", "psd.note.ranges",
                                      "psd.note.baked", "psd.note.normal_blend", "psd.note.group_blend", "psd.note.clipped",
                                      "psd.note.hidden_clipped", "psd.note.limit_hidden", "psd.note.limit_group", "psd.note.limit_background",
-                                     "psd.note.nesting"};
+                                     "psd.note.nesting", "psd.note.faded_group"};
 static_assert(sizeof(kNoteKeys) / sizeof(kNoteKeys[0]) == (size_t)Note::Count);
 
 std::wstring Called(const std::wstring &name) {
@@ -600,7 +600,7 @@ std::wstring Problem(psd::Problem p, const psd::Document &d) {
     switch (p) {
     case psd::Problem::NotPsd: return i18n::Tr("psd.refused.not_psd");
     case psd::Problem::Mode: {
-        static const char *const kModes[] = {"psd.mode.bitmap", "psd.mode.grayscale", "psd.mode.indexed", "", "psd.mode.cmyk",
+        static const char *const kModes[] = {"psd.mode.bitmap", "", "psd.mode.indexed", "", "psd.mode.cmyk",
                                              "", "", "psd.mode.multichannel", "psd.mode.duotone", "psd.mode.lab"};
         const char *key = d.mode >= 0 && d.mode < 10 && *kModes[d.mode] ? kModes[d.mode] : "psd.mode.other";
         return i18n::Tr("psd.refused.mode", {{L"mode", i18n::Tr(key)}});
@@ -720,9 +720,11 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
     // Each picture drawn, put down on what is under it, kept and let go of before the next. `under` is what the
     // layers of the list are drawn over: everything before them, or for a group drawn apart (one with an opacity
     // or a mode of its own), nothing but what it holds; with `shown` false, they are hidden and put nothing down.
+    // `apart` is true in a group that passes through in Photoshop but that a scene draws apart, being faded: a
+    // mode in it would work there only with what the group holds, so it is given the colours it makes in Photoshop.
     bool unkept = false;
-    const std::function<std::vector<sceneedit::Brought>(const std::vector<Item> &, psd::Picture *, bool)> bring =
-        [&](const std::vector<Item> &list, psd::Picture *under, bool shown) {
+    const std::function<std::vector<sceneedit::Brought>(const std::vector<Item> &, psd::Picture *, bool, bool)> bring =
+        [&](const std::vector<Item> &list, psd::Picture *under, bool shown, bool apart) {
             std::vector<sceneedit::Brought> brought;
             for (const Item &it : list) {
                 if (drawer.failed || unkept) break;
@@ -736,17 +738,17 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
                 if (it.group) {
                     b.group = true;
                     if (it.opacity >= 1 && b.blend.empty()) {
-                        b.children = bring(it.children, under, drawn);
+                        b.children = bring(it.children, under, drawn, apart);
                     } else if (it.through) {
                         // Photoshop draws what a group passing through holds over what is under it, and then fades
                         // that in by the group's opacity.
                         psd::Picture inside = *under;
-                        b.children = bring(it.children, &inside, drawn);
+                        b.children = bring(it.children, &inside, drawn, true);
                         if (drawn) Fade(under, inside, it.opacity);
                     } else {
-                        psd::Picture apart;
-                        b.children = bring(it.children, &apart, drawn);
-                        if (drawn) Put(under, apart, it.blend, it.opacity, false);
+                        psd::Picture own;
+                        b.children = bring(it.children, &own, drawn, false);
+                        if (drawn) Put(under, own, it.blend, it.opacity, false);
                     }
                     if (b.children.empty()) continue;
                 } else {
@@ -772,9 +774,11 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
                     if (p.at.empty()) continue;
                     // What the scene cannot blend is given the colours it makes over what is under it now.
                     uint32_t mode = it.blend;
-                    if (!blend) {
+                    if (!blend || (apart && !b.blend.empty())) {
+                        if (blend) planner.notes.Add(Note::FadedGroup, it.name);
                         Bake(&p, *under, it.blend);
                         mode = kNormal;
+                        b.blend.clear();
                     }
                     if (drawn) Put(under, p, mode, it.opacity, false);
                     b.x = p.at.left;
@@ -789,7 +793,7 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
             return brought;
         };
     psd::Picture flat = background;
-    const std::vector<sceneedit::Brought> layers = bring(items, &flat, true);
+    const std::vector<sceneedit::Brought> layers = bring(items, &flat, true, false);
     if (drawer.failed) return stopped();
     // The project's picture: the one the file keeps of itself, or else the scene at rest.
     psd::Picture own;

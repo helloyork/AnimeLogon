@@ -305,12 +305,12 @@ Problem Read(const uint8_t *bytes, size_t size, Document *out) {
     const int most = d.big ? kMaxSide : 30000;
     if (r.bad || d.channels < 1 || d.channels > 56 || d.width < 1 || d.height < 1 || d.width > most || d.height > most) return Problem::Damaged;
     *out = d;  // so that a refusal can say what it was
-    if (d.mode != 3) return Problem::Mode;
+    if (d.mode != kRgb && d.mode != kGray) return Problem::Mode;
     if (d.depth != 8 && d.depth != 16) return d.depth == 1 || d.depth == 32 ? Problem::Depth : Problem::Damaged;
-    if (d.channels < 3) return Problem::Damaged;
+    if (d.channels < Colors(d)) return Problem::Damaged;
     if ((uint64_t)d.width * (uint64_t)d.height > kMaxPixels) return Problem::TooLarge;
 
-    r.Part(r.U32());  // the colour mode's data: none for RGB
+    r.Part(r.U32());  // the colour mode's data: none for RGB or grey
     Reader resources = r.Part(r.U32());
     if (r.bad) return Problem::Damaged;
     bool merged = true;
@@ -352,8 +352,9 @@ Problem Read(const uint8_t *bytes, size_t size, Document *out) {
     }
     d.compositeAt = r.at;
     d.composite = merged && r.Has(2);
-    // A fourth channel is the transparency only when the layer count says so; otherwise it is a saved selection.
-    d.compositeAlpha = d.channels >= 4 && transparent;
+    // The channel after the colours is the transparency only when the layer count says so; otherwise it is a saved
+    // selection.
+    d.compositeAlpha = d.channels > Colors(d) && transparent;
     *out = std::move(d);
     return Problem::None;
 }
@@ -637,11 +638,14 @@ bool DecodeLayer(const uint8_t *bytes, size_t size, const Document &d, const Lay
     if (masked && m.outside == 0) r = r.And(m.rect);
     if (r.empty()) return true;
     const int bytesPer = d.depth / 8;
-    const int ids[4] = {0, 1, 2, -1};
+    // Red, green, blue and the transparency; a grey file's one colour is read once and stands for all three.
+    const bool grey = Colors(d) == 1;
+    const int ids[4] = {0, 1, 2, -1}, from[3] = {0, grey ? 0 : 1, grey ? 0 : 2};
     Rows rows[4];
     bool has[4]{};
     std::vector<uint8_t> line[4], scratch;
     for (int i = 0; i < 4; ++i) {
+        if (grey && (i == 1 || i == 2)) continue;
         const Channel *c = ChannelOf(layer, ids[i]);
         if (!c || c->size < 2) continue;
         if (!rows[i].OpenChannel(bytes, *c, layer.rect.width(), layer.rect.height(), bytesPer, d.big)) return false;
@@ -676,7 +680,7 @@ bool DecodeLayer(const uint8_t *bytes, size_t size, const Document &d, const Lay
             float a = has[3] ? Sample(line[3].data(), lx, bytesPer) : 1.0f;
             if (masked) a *= maskRow && x >= m.rect.left && x < m.rect.right ? Sample(maskLine.data(), x - m.rect.left, bytesPer) : outside;
             float *p = &rgba[(size_t)(x - r.left) * 4];
-            for (int k = 0; k < 3; ++k) p[k] = (has[k] ? Sample(line[k].data(), lx, bytesPer) : 0.0f) * a;
+            for (int k = 0; k < 3; ++k) p[k] = (has[from[k]] ? Sample(line[from[k]].data(), lx, bytesPer) : 0.0f) * a;
             p[3] = a;
         }
         resample.Row(y, rgba.data());
@@ -729,7 +733,8 @@ bool DecodeComposite(const uint8_t *bytes, size_t size, const Document &d, const
     const uint8_t *p = bytes + d.compositeAt;
     const int compression = p[0] << 8 | p[1];
     const uint64_t left = size - d.compositeAt - 2;
-    const int bytesPer = d.depth / 8, used = d.compositeAlpha ? 4 : 3;
+    // The colours' channels, three or a grey one, then the transparency when there is one.
+    const int bytesPer = d.depth / 8, colors = Colors(d), used = colors + (d.compositeAlpha ? 1 : 0);
     const size_t rowBytes = (size_t)d.width * bytesPer;
     Rows rows[4];
     const uint8_t *data = p + 2;
@@ -768,10 +773,10 @@ bool DecodeComposite(const uint8_t *bytes, size_t size, const Document &d, const
         for (int i = 0; i < used; ++i)
             if (!rows[i].Next(line[i].data())) return false;
         for (int x = 0; x < d.width; ++x) {
-            const float a = used == 4 ? Sample(line[3].data(), x, bytesPer) : 1.0f;
+            const float a = used > colors ? Sample(line[colors].data(), x, bytesPer) : 1.0f;
             float *q = &rgba[(size_t)x * 4];
             // Over white.
-            for (int k = 0; k < 3; ++k) q[k] = Sample(line[k].data(), x, bytesPer) * a + (1 - a);
+            for (int k = 0; k < 3; ++k) q[k] = Sample(line[colors == 1 ? 0 : k].data(), x, bytesPer) * a + (1 - a);
             q[3] = 1;
         }
         resample.Row(y, rgba.data());

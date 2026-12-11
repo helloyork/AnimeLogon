@@ -250,7 +250,7 @@ std::vector<uint8_t> LayerInfo(const TDoc &d) {
             }
         const int ids[4] = {-1, 0, 1, 2};
         for (int id : ids) {
-            if (id == -1 && !l.alpha) continue;
+            if ((id == -1 && !l.alpha) || (d.mode == 1 && id > 0)) continue;  // grey: its one colour from red
             channels.push_back({id, Channel(planes[id < 0 ? 3 : id], w, h, d.depth, l.compression, big)});
         }
         if (l.masked) {
@@ -355,7 +355,7 @@ std::vector<uint8_t> Write(const TDoc &d) {
     o.Len(lm.b.size(), big), o.Bytes(lm.b);
     // The picture of everything.
     const int most = d.depth == 16 ? 65535 : 255;
-    const int used = d.transparent && d.channels >= 4 ? 4 : 3;
+    const int colors = d.mode == 1 ? 1 : 3, used = d.transparent && d.channels > colors ? colors + 1 : colors;
     std::vector<uint16_t> planes[4];
     for (int y = 0; y < d.height; ++y)
         for (int x = 0; x < d.width; ++x) {
@@ -368,7 +368,7 @@ std::vector<uint8_t> Write(const TDoc &d) {
     std::vector<std::vector<uint8_t>> rows;
     std::vector<uint8_t> raw;
     for (int k = 0; k < d.channels; ++k) {
-        const std::vector<uint16_t> &p = planes[k < 4 ? k : 0];
+        const std::vector<uint16_t> &p = colors == 1 ? planes[k == 0 ? 0 : 3] : planes[k < 4 ? k : 0];
         for (int y = 0; y < d.height; ++y) {
             std::vector<uint8_t> row;
             for (int x = 0; x < d.width; ++x) {
@@ -523,12 +523,12 @@ TEST(InflateRefusesWhatIsCutShortOrDamaged) {
 
 // --- reading ----------------------------------------------------------------------------------------
 
-TEST(PsdRefusesOtherModesAndDepthsByName) {
+TEST(PsdRefusesOtherModesThanRgbAndGreyAndDepthsByName) {
     TDoc d;
     d.layers.push_back(Solid("a", kAll, {10, 20, 30}));
     psd::Document read;
     CHECK(psd::Read(Write(d).data(), Write(d).size(), &read) == psd::Problem::None);
-    for (int mode : {0, 1, 2, 4, 7, 8, 9}) {
+    for (int mode : {0, 2, 4, 7, 8, 9}) {
         TDoc m = d;
         m.mode = mode;
         if (mode == 0) m.depth = 1;
@@ -546,6 +546,66 @@ TEST(PsdRefusesOtherModesAndDepthsByName) {
     CHECK(psd::Read(f.data(), f.size(), &read) == psd::Problem::Depth && read.depth == 32);
     const uint8_t notOne[] = "not a photoshop file at all, really";
     CHECK(psd::Read(notOne, sizeof(notOne), &read) == psd::Problem::NotPsd);
+}
+
+// A grey file, at 8 and 16 bits and in both formats, is read as RGB of the same value in all three, which loses
+// nothing: its layers, their transparency and masks, and the picture it keeps of itself.
+TEST(PsdInGreyIsReadAsTheSameGreyInRgb) {
+    const Paint ramp = [](int x, int y) { return Rgba{(uint8_t)(x * 4 + y), 0, 0, (uint8_t)(y < 16 ? 255 : 128)}; };
+    for (int version : {1, 2})
+        for (int depth : {8, 16}) {
+            TDoc d;
+            d.version = version;
+            d.depth = depth;
+            d.lr16 = depth == 16;
+            d.mode = 1;
+            d.channels = 2;
+            d.layers.push_back(Solid("paper", kAll, {230, 0, 0}));
+            TLayer ink = Solid("ink", {4, 8, 28, 40}, {0, 0, 0});
+            ink.paint = ramp;
+            ink.masked = true;
+            ink.maskRect = {4, 8, 28, 24};
+            ink.outside = 0;
+            ink.mask = [](int, int) { return (uint8_t)255; };
+            d.layers.push_back(ink);
+            d.composite = ramp;
+            const std::vector<uint8_t> f = Write(d);
+            Seed("grey-v" + std::to_string(version) + "-" + std::to_string(depth) + ".psd", f);
+            psd::Document read;
+            CHECK(psd::Read(f.data(), f.size(), &read) == psd::Problem::None && read.mode == psd::kGray && read.compositeAlpha);
+            if (read.layers.size() != 2) {
+                CHECK(false);
+                continue;
+            }
+            psd::Picture p;
+            CHECK(psd::DecodeLayer(f.data(), f.size(), read, read.layers[1], psd::Grid::For(read, 1), &p));
+            // The mask leaves columns 8 to 24.
+            CHECK(p.at == (psd::Rect{4, 8, 28, 24}));
+            bool same = p.at == (psd::Rect{4, 8, 28, 24});
+            for (int y = p.at.top; same && y < p.at.bottom; ++y)
+                for (int x = p.at.left; same && x < p.at.right; ++x) {
+                    const uint8_t *q = &p.bgra[((size_t)(y - p.at.top) * p.at.width() + (x - p.at.left)) * 4];
+                    const Rgba c = ramp(x, y);
+                    same = q[0] == c.r && q[1] == c.r && q[2] == c.r && q[3] == c.a;
+                }
+            if (!same) std::printf("  version %d, %d bits\n", version, depth);
+            CHECK(same);
+            psd::Picture all;
+            CHECK(psd::DecodeComposite(f.data(), f.size(), read, psd::Grid::For(read, 1), &all));
+            if (all.bgra.size() == (size_t)64 * 32 * 4) {
+                // Over white: 40 at half cover is 40 / 2 + 255 / 2.
+                const uint8_t *q = &all.bgra[((size_t)20 * 64 + 10) * 4];
+                const int want = (int)std::lround(ramp(10, 20).r * 128 / 255.0 + 255 * (1 - 128 / 255.0));
+                CHECK(std::abs(q[0] - want) <= 1 && q[0] == q[1] && q[1] == q[2]);
+            }
+            Made m;
+            MakeIt(f, &m);
+            CHECK(m.ok && m.scene.nodes.size() == 2);
+            if (m.ok && m.scene.nodes.size() == 2) {
+                const sd::Pixels *ground = PixelsOf(m, m.scene.nodes[0]);
+                CHECK(ground && At(*ground, 0, 0)[0] == 230 && At(*ground, 0, 0)[2] == 230);
+            }
+        }
 }
 
 TEST(PsdReadsLayersGroupsAndWhatEachSays) {
@@ -782,6 +842,31 @@ TEST(PsdModesInGroupsAreWorkedOutWithWhatPhotoshopPutsUnderThem) {
 
 // A group passing through that is made one picture, here for lying deeper than a scene may, keeps what the modes in
 // it made with what is under it.
+// In a faded group that passes through, which a scene draws apart, a mode the scene has keeps the colours it makes
+// in Photoshop with what is under the group.
+TEST(PsdModeTheSceneHasInAFadedGroupKeepsPhotoshopsColors) {
+    TDoc d;
+    d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));
+    d.layers.push_back(Divider());
+    d.layers.push_back(Solid("shade", {0, 0, 8, 8}, {128, 128, 128}));
+    d.layers.back().blend = "mul ";
+    TLayer group = GroupEnd("faded");
+    group.opacity = 128;
+    d.layers.push_back(group);
+    Made m;
+    MakeIt(Write(d), &m);
+    CHECK(m.ok && m.scene.nodes.size() == 2 && m.scene.nodes[1].children.size() == 1);
+    if (!m.ok || m.scene.nodes.size() != 2 || m.scene.nodes[1].children.size() != 1) return;
+    const sg::Node &shade = m.scene.nodes[1].children[0];
+    const sd::Pixels *p = PixelsOf(m, shade);
+    CHECK(p && Attr(shade, L"blend").empty());
+    if (!p) return;
+    // The sky multiplied by half: 50, 75, 100.
+    const auto c = At(*p, 2, 2);
+    CHECK(std::abs(c[2] - 50) <= 1 && std::abs(c[1] - 75) <= 1 && std::abs(c[0] - 100) <= 1);
+    CHECK(!m.made.notes.empty() && m.made.notes[0].find(L"shade") != std::wstring::npos);
+}
+
 TEST(PsdGroupMadeOnePictureKeepsWhatItsModesMadeWithWhatIsUnderIt) {
     TDoc d;
     d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));

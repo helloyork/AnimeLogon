@@ -2,10 +2,11 @@
 // layers, groups, masks and the picture Photoshop stored of all of them together, for a new project in the
 // Editor (psdproject.h). Only the settings app reads one, as the signed-in person.
 //
-// What is taken: RGB at 8 or 16 bits a channel; layers of pixels, with their names, order, visibility,
+// What is taken: RGB and greyscale at 8 or 16 bits a channel, grey read as the same value in red, green and
+// blue, which loses nothing; layers of pixels, with their names, order, visibility,
 // opacity, blend mode, clipping and masks; groups, as groups; text and smart objects by the pixels the file
-// keeps of them. What is refused, before any pixel is read: every other colour mode (bitmap, greyscale,
-// indexed, CMYK, multichannel, duotone, Lab) and 1 or 32 bits a channel, each said by name. What is read
+// keeps of them. What is refused, before any pixel is read: every other colour mode (bitmap, indexed,
+// CMYK, multichannel, duotone, Lab) and 1 or 32 bits a channel, each said by name. What is read
 // but not drawn is told by the layer (Layer::styled and the rest), for whoever turns it into layers to say.
 //
 // Everything is checked against the bytes there are: every length before it is used, every count and size
@@ -33,7 +34,7 @@ enum class Problem {
     None,
     NotPsd,     // it does not begin as one
     Damaged,    // it begins as one but does not hold together
-    Mode,       // a colour mode other than RGB: Document::mode says which
+    Mode,       // a colour mode other than RGB or greyscale: Document::mode says which
     Depth,      // 1 or 32 bits a channel: Document::depth says which
     TooLarge,   // the canvas is over kMaxPixels, or a side over kMaxSide
     TooMany,    // more than kMaxLayers layers, or groups nested deeper than kMaxNesting
@@ -90,15 +91,21 @@ struct Layer {
     std::vector<Layer> children;  // a group's, from the bottom up
 };
 
+// The colour modes taken, as the file numbers them.
+constexpr int kGray = 1, kRgb = 3;
+
 struct Document {
     bool big = false;  // the large document format
     int width = 0, height = 0, depth = 0, mode = 0, channels = 0;
-    // The picture of all the layers together that the file keeps, when it has a real one, and whether its
-    // fourth channel is the transparency.
+    // The picture of all the layers together that the file keeps, when it has a real one, and whether the
+    // channel after its colours is the transparency.
     bool composite = false, compositeAlpha = false;
     uint64_t compositeAt = 0;  // where it begins: its compression word
     std::vector<Layer> layers;  // from the bottom up
 };
+
+// How many channels a document's colours take: one for grey, three for RGB.
+inline int Colors(const Document &d) { return d.mode == kGray ? 1 : 3; }
 
 // Reads the structure of the file: no pixels yet. `bytes` must outlive whatever is decoded of it.
 Problem Read(const uint8_t *bytes, size_t size, Document *out);
