@@ -2904,7 +2904,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                                          : panel.enter == skin::Enter::None ? L"none"
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
-                    w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
+                    // Its entrance waits for the person's delay, then for its own (SkinView's Arrived).
+                    w.Member(L"delay", (double)(panel.delay + panel.enterDelay)).Member(L"duration", (double)panel.enterDuration);
                     w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).Member(L"moving", moving);
                     w.Member(L"instance", i.id).Member(L"takes", takes);
                     if (cover != covers.end()) w.Member(L"cover", cover->second);

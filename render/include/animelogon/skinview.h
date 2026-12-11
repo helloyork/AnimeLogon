@@ -259,8 +259,10 @@ public:
     bool Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, float opacity = 1.0f);
 
     // The logon screen brings each panel in as its `enter`, `enter-delay` and `enter-duration`
-    // say, counted from the moment the wallpaper is up: `seconds` is how long ago that was.
-    // Negative (the default, and what previews use) draws every panel in place.
+    // say, counted from the moment the wallpaper is up and after the person's delay for it
+    // (skin::Panel::delay), which also holds back the start of its CSS animations and <animate>s:
+    // `seconds` is how long ago the wallpaper came up. Negative (the default, and what previews and
+    // stills use) draws every panel in place.
     void SetEntrance(float seconds) { entrance_ = seconds; }
     // Whether some panel is still on its way in at the time last set.
     bool Entering() const;
@@ -622,6 +624,9 @@ private:
     double Now() const;
     // drawn_: skin_ as its motion has it at `now`; what has gone out is dropped.
     void Animate(double now);
+    // Moves the start of the CSS animations and <animate>s of each panel still waiting out the
+    // person's delay (skin::Panel::delay) on the logon screen to the end of that wait.
+    void Hold(double now);
     // Keeps going out what went out of `next` since skin_, and notes what came in.
     void Carry(skin::Resolved *next, double now);
     // The words each text of `skin` shows at `now`, for a bar its fraction (Tick).

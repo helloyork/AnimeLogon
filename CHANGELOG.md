@@ -47,6 +47,7 @@ Changes merged into the develop branch for the next release.
 - When a theme uses imported font files, **Export theme package…** can export them with it: tick **Also export font files**. They are saved next to the theme package under their font names, several of them in a folder of their own, and nothing already there is overwritten. The other person imports them under Settings › Fonts.
 - **Audio spectrum** and **Ring spectrum** have more styles: **Blocks**, bars split into blocks like a level meter, and **Dots**, a dot at the tip of each band. The ring can also be a **Line** or a **Filled line** round the circle. **Track opacity**, under Properties › Spectrum, shows faintly how far each band can reach, or the blocks not lit. With **Gradient direction** set to **By height**, each block takes the color of where it is. The ring can turn slowly: turn on **Auto-rotate** and set its speed and direction.
 - For component authors, `<spectrum>` has `shape="ring"`, which draws any `mode` round a circle, the modes `blocks` and `dots`, and the attributes `cells`, `track-opacity` and `spin`. `mode="ring"` still draws bars round a circle.
+- Any component's entrance on the lock screen can start later: set **Delay** under **Entrance** on the component's page, in the theme page and in the Editor, from 0 to 60 seconds. Until then nothing of the component shows; then it comes in and its animations start. For component authors, every panel takes the attribute `delay`, which the person's value replaces, and a theme gives it as `p1.delay`.
 
 ### Changed
 

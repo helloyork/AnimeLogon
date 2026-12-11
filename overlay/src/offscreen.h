@@ -71,7 +71,8 @@ public:
             sound.seconds = i * 0.1;
             layer_.SetAudio(sound);
         }
-        layer_.SetEntrance(60.0f);
+        // Every panel as it is once in, however long its entrance waits.
+        layer_.SetEntrance(-1.0f);
         presenter_.SetComponents(&layer_, perTarget, places);
         for (const Presenter::Target &t : targets) {
             const plan::Wallpaper &w = t.wallpaper;

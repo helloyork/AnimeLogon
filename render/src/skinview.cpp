@@ -1869,7 +1869,36 @@ void SkinView::EaseTo(const std::wstring &id, const skin::Motion &m, double now,
     std::copy(e.value, e.value + channels, target);
 }
 
+void SkinView::Hold(double now) {
+    if (entrance_ < 0.0f) return;
+    for (const skin::Panel &p : skin_.panels) {
+        if (p.delay <= 0.0f || entrance_ >= p.delay) continue;
+        // Still waiting: what it plays starts when the wait is over, and so starts again from its
+        // beginning however long it was evaluated before (the logon screen evaluates it at once).
+        const double start = now + (double)(p.delay - entrance_);
+        auto live = [&](const skin::Live &l) {
+            if (l.key.empty() || l.animations.empty()) return;
+            if (const auto it = born_.find(l.key); it != born_.end()) it->second = start;
+        };
+        live(p.live);
+        for (const skin::Line &l : p.lines) {
+            live(l.live);
+            for (const skin::Text &t : l.texts) live(t.live);
+        }
+        if (!p.root) continue;
+        auto box = [&](const skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element || b.live.key.empty()) return;
+            live(b.live);
+            for (const skin::BoxAnimation &a : b.animations)
+                if (const auto it = played_.find(b.live.key + L"|@" + a.animation.name); it != played_.end()) it->second.start = start;
+        };
+        box(*p.root);
+        EachBox(*p.root, box);
+    }
+}
+
 void SkinView::Animate(double now) {
+    Hold(now);
     if (!animated_) {
         motion_.clear();
         return;
@@ -3432,10 +3461,11 @@ std::vector<SkinView::Region> SkinView::Regions(size_t slot) const {
 
 namespace {
 
-// How far in a panel is, 0 to 1, `seconds` after the wallpaper came up.
+// How far in a panel is, 0 to 1, `seconds` after the wallpaper came up: its entrance begins once
+// the person's delay and then the panel's own enter-delay have passed.
 float Arrived(const skin::Panel &panel, float seconds) {
     if (seconds < 0.0f) return 1.0f;
-    const float t = seconds - panel.enterDelay;
+    const float t = seconds - panel.delay - panel.enterDelay;
     if (panel.enter == skin::Enter::None || panel.enterDuration <= 0.0f) return t >= 0.0f ? 1.0f : 0.0f;
     return std::clamp(t / panel.enterDuration, 0.0f, 1.0f);
 }
