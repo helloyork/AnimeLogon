@@ -112,15 +112,15 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"particles.lifetime", L"Seconds each particle lives, give or take a fifth."},
     {L"particles.emit", L"Where they are born: just outside one edge of the box, at its centre (`point`), along its "
                         L"middle across (`line`), or anywhere in it (`area`)."},
-    {L"particles.speed", L"Speed at birth, in points a second, give or take a fifth."},
+    {L"particles.speed", L"Speed at birth, in points a second; each particle's own is `speed-random` times it."},
     {L"particles.angle", L"Direction at birth, in degrees: 0 right, 90 down, 180 left, 270 up."},
     {L"particles.spread", L"Directions at birth spread over this many degrees around `angle`."},
     {L"particles.gravity", L"Downward pull, in points a second each second; negative pulls up."},
     {L"particles.wind", L"The air's drift across, in points a second; particles move with it."},
     {L"particles.drag", L"How fast a particle's own speed fades, a second; with gravity it settles at gravity / drag."},
-    {L"particles.spin", L"Degrees a second each particle turns, half to twice as fast and either way. Each starts at a "
-                        L"random angle."},
-    {L"particles.size", L"Size in points, give or take 30 percent."},
+    {L"particles.spin", L"Degrees a second each particle turns, either way and as many times as fast as `spin-random` "
+                        L"picks. Each starts at an angle `rotation-random` picks."},
+    {L"particles.size", L"Size in points; each particle's own is `size-random` times it."},
     {L"particles.size-end", L"Size at the end of a particle's life; unwritten, the same as `size`."},
     {L"particles.opacity-end", L"Opacity at the end of a particle's life; unwritten, 1."},
     {L"particles.color", L"Colour, which also tints a picture."},
@@ -134,6 +134,21 @@ const std::map<std::wstring, std::wstring> kAbout = {
                         L"much up and down."},
     {L"particles.twinkle", L"How far each particle's brightness rises and falls, at its own pace."},
     {L"particles.stretch", L"Draws each particle as a streak along its motion, as long as it moves in this many seconds."},
+    {L"particles.size-random", L"From and to: each particle's size is `size` times a number picked between them. "
+                               L"`0.4 1.6` makes some small and a few large."},
+    {L"particles.speed-random", L"From and to: each particle's speed at birth is `speed` times a number picked between them."},
+    {L"particles.opacity-random", L"From and to: each particle is as opaque as a number picked between them times what it "
+                                  L"would be. `0.5 1` makes some faint."},
+    {L"particles.rotation-random", L"From and to, in degrees: the angle each particle starts at, picked between them. "
+                                   L"`-15 15` keeps them nearly upright."},
+    {L"particles.spin-random", L"From and to: each particle turns `spin` times a number picked between them, either way."},
+    {L"particles.distance", L"From and to: how far away each particle is, picked between them, 0 as near as written and 1 "
+                            L"four times as far. A farther one is smaller, fainter and slower by as much, and stays as much "
+                            L"longer, so as many are in the air at once; with the `normal` blend the farther ones are "
+                            L"drawn first. `0 0` puts them all as near as written."},
+    {L"particles.focus", L"The distance that is sharp, 0 to 1, as `distance` counts it."},
+    {L"particles.defocus", L"How soft particles away from `focus` are: at 1, one a whole distance from it is blurred over "
+                           L"its own size. 0 leaves every particle sharp."},
     // Effects. Distances are fractions of the node's box height unless said otherwise.
     {L"effect bend.strength", L"How far the far end swings: 1 is 12 percent of the box's length from its root."},
     {L"effect bend.period", L"Seconds for one swing there and back."},
