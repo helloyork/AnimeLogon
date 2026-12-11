@@ -706,6 +706,7 @@ private:
     static spectrum::Shape ShapeOf(const skin::Text &text);
     bool Brushes(Built::Spectrum &place, const skin::Text &text);
     void DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px);
+    void Glow(ID2D1Geometry *line, ID2D1Brush *brush, float width, float strength, float alpha);
 
     skin::Resolved skin_;
     // skin_ as its motion draws it at the moment: what panels are built from and drawn by. The same
@@ -809,6 +810,8 @@ private:
     std::vector<Audio> spectra_;
 
     Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc_;
+    Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;  // records what is drawn into a picture mid-frame (Glow)
+    Microsoft::WRL::ComPtr<ID2D1Effect> glow_;              // blurs that picture (Glow)
     Microsoft::WRL::ComPtr<ID2D1Factory> factory_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_;  // round caps and joins, for lines
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;

@@ -870,27 +870,53 @@ Microsoft::WRL::ComPtr<ID2D1Brush> RadialBrush(ID2D1DeviceContext *dc, const D2D
     return radial;
 }
 
-// A closed, smooth line through points round a centre, each curve between two of them bent toward
-// those beside them; where it would bend nearer the centre than `nearest` or farther than `farthest`,
-// held at that distance.
-void RoundThrough(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D2D1_POINT_2F centre, float nearest,
-                  float farthest, D2D1_FIGURE_BEGIN begin) {
-    const size_t n = points.size();
-    if (n < 2) return;
-    auto at = [&](ptrdiff_t i) { return points[(size_t)((i % (ptrdiff_t)n + (ptrdiff_t)n) % (ptrdiff_t)n)]; };
-    auto held = [&](D2D1_POINT_2F p) {
-        const float dx = p.x - centre.x, dy = p.y - centre.y, d = std::sqrt(dx * dx + dy * dy);
-        if (d <= 1e-3f) return p;
-        const float to = std::clamp(d, nearest, farthest) / d;
-        return D2D1::Point2F(centre.x + dx * to, centre.y + dy * to);
-    };
-    sink->BeginFigure(points.front(), begin);
-    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i) {
-        const D2D1_POINT_2F p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
-        const D2D1_POINT_2F c1 = held(D2D1::Point2F(p1.x + (p2.x - p0.x) / 6.0f, p1.y + (p2.y - p0.y) / 6.0f));
-        const D2D1_POINT_2F c2 = held(D2D1::Point2F(p2.x - (p3.x - p1.x) / 6.0f, p2.y - (p3.y - p1.y) / 6.0f));
-        sink->AddBezier(D2D1::BezierSegment(c1, c2, p2));
+// The outline of a ring's line: the bands' shares of their reach, smoothed round the circle so that
+// neighbouring bands rise and fall together in broad swells rather than a tooth each, then read at
+// `count` evenly spaced angles, between the bands as well as at them. A share is how far out the
+// line lies there; read between bands as a radius, the line is a circle bent outward and in, never
+// the corners of a polygon rounded off.
+std::vector<float> Swells(const std::vector<float> &shares, float spread, int count) {
+    const int n = (int)shares.size();
+    std::vector<float> out((size_t)std::max(count, 0), 0.0f);
+    if (n == 0 || count <= 0) return out;
+    auto wrap = [n](int i) { return (size_t)((i % n + n) % n); };
+    // A bell of `spread` bands either side, round the circle (wrapping, so the band before the
+    // first is the last).
+    std::vector<float> smooth((size_t)n);
+    const int reach = std::min(n / 2, (int)std::ceil(spread * 3.0f));
+    std::vector<float> bell((size_t)reach + 1);
+    for (int k = 0; k <= reach; ++k) bell[(size_t)k] = spread > 0.0f ? std::exp(-0.5f * (float)(k * k) / (spread * spread)) : (k == 0);
+    for (int j = 0; j < n; ++j) {
+        float sum = shares[(size_t)j] * bell[0], weight = bell[0];
+        for (int k = 1; k <= reach; ++k) {
+            sum += (shares[wrap(j - k)] + shares[wrap(j + k)]) * bell[(size_t)k];
+            weight += 2.0f * bell[(size_t)k];
+        }
+        smooth[(size_t)j] = sum / weight;
     }
+    // Between bands, a smooth curve through them (Catmull-Rom), kept within the reach.
+    for (int i = 0; i < count; ++i) {
+        const float t = (float)i * (float)n / (float)count;
+        const int j = (int)std::floor(t);
+        const float f = t - (float)j;
+        const float p0 = smooth[wrap(j - 1)], p1 = smooth[wrap(j)], p2 = smooth[wrap(j + 1)], p3 = smooth[wrap(j + 2)];
+        const float v = p1 + 0.5f * f * (p2 - p0 + f * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + f * (3.0f * (p1 - p2) + p3 - p0)));
+        out[(size_t)i] = std::clamp(v, 0.0f, 1.0f);
+    }
+    return out;
+}
+
+// A line's glow is the line drawn kGlowWidth times as wide and blurred, as far as a Gaussian of
+// GlowBlur (its standard deviation) spreads it: some three of those beyond the wide line's edge.
+constexpr float kGlowWidth = 2.0f;
+float GlowBlur(float width) { return std::max(2.0f, width * 1.5f); }
+float GlowReach(float width) { return width * kGlowWidth / 2.0f + 3.0f * GlowBlur(width); }
+
+// A closed figure through points.
+void Closed(ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &points, D2D1_FIGURE_BEGIN begin) {
+    if (points.size() < 2) return;
+    sink->BeginFigure(points.front(), begin);
+    sink->AddLines(points.data() + 1, (UINT32)(points.size() - 1));
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
 }
 
@@ -1045,6 +1071,8 @@ void SkinView::Release() {
     slots_.clear();
     images_.clear();
     shadows_.clear();
+    glow_.Reset();
+    recorder_.Reset();
     round_.Reset();
     factory_.Reset();
     files_.clear();
@@ -2417,9 +2445,11 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
         const float fade = t.live.fade;
         line.words = line.words || !Boxlike(t);
         if (t.spectrum) {
-            // A line's stroke reaches half its width beyond the room; bars, cells and dots stay in it.
+            // A line's stroke reaches half its width beyond the room, and its glow further; bars,
+            // cells and dots stay in it.
+            const float stroke = std::max(1.0f, t.audio.stroke * px);
             const float overhang = t.audio.mode == skin::Mode::Line || t.audio.mode == skin::Mode::Area
-                                       ? std::ceil(t.audio.stroke * px / 2.0f) + 1.0f
+                                       ? std::ceil(t.audio.glow > 0.0f && t.audio.mode == skin::Mode::Line ? GlowReach(stroke) : stroke / 2.0f) + 1.0f
                                        : 0.0f;
             auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
             const float width = std::max(1.0f, t.length * px * spectra);
@@ -3147,6 +3177,38 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     return !stops.empty() && make(&place.fill) && make(&place.peak);
 }
 
+// A line's glow, under it: the line, drawn wider into a picture of its own and blurred, in its own
+// colours (the brush's, at `alpha`), `strength` from 0 (none) to 1. The picture is recorded on a
+// device context of its own, so that the one drawing the frame keeps its target.
+void SkinView::Glow(ID2D1Geometry *line, ID2D1Brush *brush, float width, float strength, float alpha) {
+    strength = std::clamp(strength, 0.0f, 1.0f);
+    if (strength <= 0.0f || !line || !brush || !dc_) return;
+    if (!recorder_) {
+        ComPtr<ID2D1Device> device;
+        dc_->GetDevice(&device);
+        if (!device || FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &recorder_))) return;
+        recorder_->SetUnitMode(D2D1_UNIT_MODE_PIXELS);
+    }
+    ComPtr<ID2D1CommandList> picture;
+    if (FAILED(recorder_->CreateCommandList(&picture))) return;
+    recorder_->SetTarget(picture.Get());
+    recorder_->BeginDraw();
+    recorder_->SetTransform(D2D1::IdentityMatrix());
+    brush->SetOpacity(alpha * strength);
+    recorder_->DrawGeometry(line, brush, width * kGlowWidth, round_.Get());
+    const HRESULT drawn = recorder_->EndDraw();
+    recorder_->SetTarget(nullptr);
+    brush->SetOpacity(alpha);
+    if (FAILED(drawn) || FAILED(picture->Close())) return;
+    if (!glow_ && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &glow_)))
+        glow_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+    if (!glow_) return;
+    glow_->SetInput(0, picture.Get());
+    glow_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, GlowBlur(width));
+    dc_->DrawImage(glow_.Get());
+    glow_->SetInput(0, nullptr);  // the picture is the next frame's to make again
+}
+
 void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px) {
     const skin::Spectrum &a = text.audio;
     const spectrum::Bands &bands = spectra_[place.audio].bands;
@@ -3218,20 +3280,36 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     if (a.mode == skin::Mode::Line || a.mode == skin::Mode::Area) {
         if (!factory_) return;
         if (a.ring) {
-            // A closed line through the bands' tips round the ring (both ways, a second through
-            // their feet), or the area between it and the circle the bands start from (both ways,
-            // between the two lines).
-            const float slant = spin * 3.14159265f / 180.0f;
-            auto at = [&](int j, float r) {
-                const float angle = slant + 2.0f * 3.14159265f * (float)j / (float)n;
-                return D2D1::Point2F(centre.x + r * std::sin(angle), centre.y - r * std::cos(angle));
-            };
-            std::vector<D2D1_POINT_2F> tips((size_t)n), feet((size_t)n);
-            const float between = (inner + outer) / 2.0f;
+            // A closed line round the ring, or the area between it and the circle the bands start
+            // from; both ways, a second line as far in, and the area between the two. How far out it
+            // lies is read at many angles, between the bands as well as at them, so that it is a
+            // circle bent out and in, smooth however few the bands.
+            //
+            // With waves it rises and falls that many times, evenly round the ring with a crest at
+            // the top, each wave as deep as the bands near it reach: the bands smoothed broadly round
+            // the ring, their levels squared so that ordinary loudness makes gentle waves and only
+            // the loudest deep ones, and at most half the reach. Without, it lies as far out as the
+            // bands themselves reach, smoothed across a few neighbours so that no band makes a tooth
+            // of its own.
+            const int waves = std::clamp(a.waves, 0, 32);
+            std::vector<float> shares((size_t)n);
             for (int j = 0; j < n; ++j) {
-                const float h = reach(levels, bandAt(j)) * length;
-                tips[(size_t)j] = at(j, down ? outer - h : both ? between + h : inner + h);
-                feet[(size_t)j] = at(j, between - h);
+                const size_t k = bandAt(j);
+                const float level = std::clamp(k < levels.size() ? levels[k] : 0.0f, 0.0f, 1.0f);
+                shares[(size_t)j] = waves ? (rest + (1.0f - rest) * level * level) * 0.5f : reach(levels, k);
+            }
+            const int count = std::max({240, 3 * n, 24 * waves});
+            const std::vector<float> outline = Swells(shares, (float)n / (waves ? 6.0f : 36.0f), count);
+            const float slant = spin * 3.14159265f / 180.0f, between = (inner + outer) / 2.0f;
+            std::vector<D2D1_POINT_2F> tips((size_t)count), feet((size_t)count);
+            for (int i = 0; i < count; ++i) {
+                const float angle = 2.0f * 3.14159265f * (float)i / (float)count;
+                float h = outline[(size_t)i] * length;
+                if (waves) h *= 0.5f + 0.5f * std::cos((float)waves * angle);
+                const float sx = std::sin(slant + angle), cy = std::cos(slant + angle);
+                const float out = down ? outer - h : both ? between + h : inner + h, in = between - h;
+                tips[(size_t)i] = D2D1::Point2F(centre.x + out * sx, centre.y - out * cy);
+                feet[(size_t)i] = D2D1::Point2F(centre.x + in * sx, centre.y - in * cy);
             }
             const bool area = a.mode == skin::Mode::Area;
             ComPtr<ID2D1PathGeometry> path;
@@ -3240,8 +3318,8 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             // The two edges of the area fill only what lies between them.
             sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
             const D2D1_FIGURE_BEGIN begin = area ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW;
-            RoundThrough(sink.Get(), tips, centre, inner, outer, begin);
-            if (both) RoundThrough(sink.Get(), feet, centre, inner, outer, begin);
+            Closed(sink.Get(), tips, begin);
+            if (both) Closed(sink.Get(), feet, begin);
             else if (area) Circle(sink.Get(), centre, down ? outer : inner);
             if (FAILED(sink->Close())) return;
             ComPtr<ID2D1Brush> flowing;
@@ -3250,8 +3328,13 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
                 flowing->SetOpacity(alpha);
                 brush = flowing.Get();
             }
-            if (area) dc_->FillGeometry(path.Get(), brush);
-            else dc_->DrawGeometry(path.Get(), brush, std::max(1.0f, a.stroke * px), round_.Get());
+            const float width = std::max(1.0f, a.stroke * px);
+            if (area) {
+                dc_->FillGeometry(path.Get(), brush);
+            } else {
+                Glow(path.Get(), brush, width, a.glow, alpha);
+                dc_->DrawGeometry(path.Get(), brush, width, round_.Get());
+            }
             return;
         }
         // A line through the bands' tops (and, both ways, their bottoms), flat to the room's ends.
@@ -3302,8 +3385,13 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             }
         }
         if (FAILED(sink->Close())) return;
-        if (area) dc_->FillGeometry(path.Get(), fill);
-        else dc_->DrawGeometry(path.Get(), fill, std::max(1.0f, a.stroke * px), round_.Get());
+        if (area) {
+            dc_->FillGeometry(path.Get(), fill);
+        } else {
+            const float width = std::max(1.0f, a.stroke * px);
+            Glow(path.Get(), fill, width, a.glow, alpha);
+            dc_->DrawGeometry(path.Get(), fill, width, round_.Get());
+        }
         return;
     }
 
