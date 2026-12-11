@@ -62,7 +62,7 @@ Changes merged into the develop branch for the next release.
 - On a theme's page, in the theme library and in the lock screen preview, a blurred wallpaper that is a web page, a plug-in or a scene moves more smoothly.
 - The settings app no longer stops responding for a moment each minute while the theme library draws the pictures of the themes again with the new time. They are drawn in the background, and each card keeps its picture until the new one is ready.
 - The lock screen can be previewed at an upright 9:16 as well: press the arrow beside **Preview lock screen**. A 1280 × 1024 display is called 5:4, no longer 4:3.
-- **Discover** is at the right end of the settings app's top bar in every version, not only the Steam version. **Create a wallpaper** there opens the Editor. Without Steam, the page links to AnimeLogon's page in the Steam store once there is one.
+- **Discover** is at the right end of the settings app's top bar in every version, not only the Steam version. **Create a wallpaper** there opens the Editor. Without Steam, the page shows one of your wallpapers across the top and a line of news under it, sometimes with a button, such as one to AnimeLogon's page in the Steam store once there is one.
 - In a theme's menu, in the theme library and on the theme's page, **Duplicate…**, **Rename…**, **Credits…**, the two exports, **Publish to the Workshop…**, **New project from this theme** and resetting are now under **Edit**. **Customize**, **Preview lock screen**, favorites, rotation and **Delete…** stay where they were.
 - On a component's page, **Content** is open at first, as **Appearance** is, so that settings such as the ring spectrum's **Center**, which can hide the cover, are easy to find.
 

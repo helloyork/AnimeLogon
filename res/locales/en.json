@@ -478,6 +478,8 @@
   "discover.no_description": "The author hasn't added a description.",
   "discover.on_steam": "AnimeLogon is available on Steam",
   "discover.open_store": "Open the Steam store page",
+  "discover.open_link": "Open link",
+  "discover.by_steam": "Wallpaper sharing is provided by Steam",
   "discover.open_workshop": "Open the Workshop in Steam",
   "discover.resolution": "Resolution",
   "discover.results": "Results",
