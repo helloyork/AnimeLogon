@@ -535,6 +535,198 @@ TEST(SceneBentLayerIsPickedWhereItIs) {
     CHECK(at(140, 90, nullptr) == L"back" && at(82, 140, nullptr) == L"l back");
 }
 
+namespace {
+// The moments a scene is drawn at in one order and then in another, and what is drawn between them the second time.
+const double kMoments[] = {0.4, 1.7, 3, 4.65, 6.5};
+const double kBetween[] = {11.2, 0.05, 7.3, 2.95};
+// A frame and, when `cuts` names nodes, the pieces that begin with them (scenepieces.h), each within what it reaches,
+// one after another.
+std::vector<uint8_t> Drawn(ID3D11Device *device, scene::Renderer &renderer, int w, int h, double time, const std::vector<std::wstring> &cuts,
+                           float scale = 1) {
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    const size_t room = cuts.size();
+    const scene::PieceLayout layout(w, h, room);
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = (UINT)layout.TextureWidth(); d.Height = (UINT)layout.TextureHeight();
+    d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> output, staging;
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &output))) return {};
+    d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &staging))) return {};
+    scene::Inputs in;
+    in.data.time = time;
+    in.pieces = cuts;
+    float ms = 0;
+    std::wstring why;
+    scene::PiecesDrawn drawn;
+    if (!renderer.Draw(in, nullptr, output.Get(), scale, &ms, &why, false, room, room ? &drawn : nullptr)) {
+        std::wprintf(L"    %s\n", why.c_str());
+        return {};
+    }
+    context->CopyResource(staging.Get(), output.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
+    std::vector<uint8_t> out;
+    for (size_t i = 0; i <= (room ? drawn.count : 0); ++i) {
+        const POINT at = layout.At(i);
+        const RECT whole{0, 0, w, h}, r = i ? drawn.reach[i - 1] : whole;
+        const LONG reach[4]{r.left, r.top, r.right, r.bottom};
+        out.insert(out.end(), (const uint8_t *)reach, (const uint8_t *)(reach + 4));
+        for (int y = r.top; y < r.bottom; ++y) {
+            const uint8_t *row = (const uint8_t *)m.pData + (size_t)(at.y + y) * m.RowPitch + (size_t)(at.x + r.left) * 4;
+            out.insert(out.end(), row, row + (size_t)(r.right - r.left) * 4);
+        }
+    }
+    context->Unmap(staging.Get(), 0);
+    return out;
+}
+// Whether two drawings of a moment are the same to the bit, saying how they differ when not.
+bool Same(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, const std::wstring &what, double time) {
+    if (!a.empty() && a == b) return true;
+    size_t differ = 0;
+    int most = 0;
+    for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        const int d = std::abs(a[i] - b[i]);
+        differ += d != 0;
+        most = std::max(most, d);
+    }
+    std::wprintf(L"    %s at %.2f s: %zu and %zu bytes, %zu differ, by up to %d\n", what.c_str(), time, a.size(), b.size(), differ, most);
+    return false;
+}
+// Draws kMoments in order on one renderer, then on another in the other order with other moments, a trim and another
+// resolution between, then on the first again after all it drew; every drawing of a moment must be the same.
+bool InAnyOrder(ID3D11Device *device, const scene::Files &library, int w, int h, const std::vector<std::wstring> &cuts, const std::wstring &what,
+                RenderQuality quality = RenderQuality::High) {
+    scene::Renderer one, other;
+    std::wstring why;
+    if (!one.Open(device, library, w, h, 0, &why) || !other.Open(device, library, w, h, 0, &why)) {
+        std::wprintf(L"    %s: %s\n", what.c_str(), why.c_str());
+        return false;
+    }
+    one.SetQuality(quality);
+    other.SetQuality(quality);
+    const size_t n = std::size(kMoments);
+    std::vector<std::vector<uint8_t>> first;
+    for (const double t : kMoments) first.push_back(Drawn(device, one, w, h, t, cuts));
+    bool same = true;
+    for (size_t i = n; i-- > 0;) {
+        Drawn(device, other, w, h, kBetween[i % std::size(kBetween)], cuts);
+        if (i == 2) other.Trim();
+        if (i == 1) Drawn(device, other, w, h, kMoments[i] + 0.5, cuts, 0.5f);
+        same = Same(first[i], Drawn(device, other, w, h, kMoments[i], cuts), what + L", in the other order", kMoments[i]) && same;
+    }
+    for (size_t i = 0; i < n; ++i) same = Same(first[i], Drawn(device, one, w, h, kMoments[i], cuts), what + L", again", kMoments[i]) && same;
+    return same;
+}
+}  // namespace
+
+// Frames are a function of the moment alone (and of the scene, its values, the size and the settings): what was drawn
+// before must not show in them, as when the Editor's stage goes to a moment, or a still is made of one. Here on WARP,
+// with what keeps pictures between frames: effects, bent layers and what spreads from them, a group with effects
+// round a swaying layer, particles, a camera that zooms, and the scene in pieces.
+TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
+    Stage s;
+    {
+        // Light and dark specks over a slope, so that a picture read a little differently shows.
+        std::vector<uint8_t> bgra(200 * 140 * 4), tex;
+        for (int y = 0; y < 140; ++y)
+            for (int x = 0; x < 200; ++x) {
+                uint32_t h = (uint32_t)x * 1597334677u ^ (uint32_t)y * 3812015801u;
+                h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+                uint8_t *p = &bgra[((size_t)y * 200 + x) * 4];
+                p[0] = (uint8_t)(40 + x / 2 + (h & 63)); p[1] = (uint8_t)(30 + y + ((h >> 8) & 63)); p[2] = (uint8_t)(h >> 16 & 255); p[3] = 255;
+            }
+        std::wstring why;
+        CHECK(scene::EncodeTexture(s.device.Get(), bgra.data(), 200, 140, 200 * 4, scene::TextureKind::Exact, &tex, &why));
+        s.Put(L"specks.tex", tex);
+    }
+    const std::string assets = kAssets + "<image id=\"specks\" file=\"specks.tex\"/>";
+    const std::string camera = "<camera><keys duration=\"8\" property=\"scale\" repeat=\"bounce\"><key at=\"0\" ease=\"smooth\" value=\"1\"/>"
+                               "<key at=\"8\" ease=\"smooth\" value=\"1.12\"/></keys><wander amplitude=\"9\" period=\"5\" property=\"x\"/></camera>";
+    const std::string sway = "<bone id=\"red-1\"><sway strength=\"30\" period=\"4\"/></bone><bone id=\"blue-2\"><sway strength=\"25\" period=\"3\" seed=\"2\"/></bone>";
+    const std::string back = "<layer id=\"back\" source=\"specks\" full=\"true\"><effect type=\"bend\" strength=\"0.06\" period=\"3\" mask=\"tip\"/>"
+                             "<effect type=\"water\" horizon=\"0.6 0.55\" glints=\"0.6\"/><effect type=\"flow\" amount=\"0.02\" speed=\"0.05\"/>"
+                             "<effect id=\"glow\" type=\"glow\" threshold=\"0.4\" radius=\"0.03\" strength=\"0.6\"/>"
+                             "<effect id=\"rays\" type=\"rays\" center=\"0.6 0.1\" length=\"0.4\" strength=\"0.3\"/>"
+                             "<wave property=\"glow.strength\" amplitude=\"0.3\" period=\"2.5\"/></layer>";
+    const std::string specks = "<particles id=\"p\" preset=\"petals\" source=\"other\" size=\"14\" rate=\"8\" max=\"60\" lifetime=\"6\"/>";
+    struct Case {
+        const wchar_t *what;
+        std::string body;
+        std::vector<std::wstring> cuts;
+    };
+    const Case cases[]{
+        // A layer cut off at the bottom, breathing where a mask lets it, glowing round its outline as its strands sway.
+        {L"a bent layer", kBack + Layer(sway + "<effect type=\"breathe\" amount=\"0.03\" period=\"2\" mask=\"tip\"/>"
+                                               "<effect id=\"g\" type=\"glow\" threshold=\"0.1\" radius=\"0.06\" strength=\"1.5\"/>"
+                                               "<wander property=\"g.strength\" amplitude=\"0.8\" period=\"0.7\"/>",
+                                        " x=\"60\" y=\"40\"") + camera,
+         {L"l"}},
+        {L"a picture with effects and particles", back + specks + camera, {L"p"}},
+        // Effects on a group make room for what swings out of it; a layer seen through cannot be drawn straight on.
+        {L"a group with effects round a bent layer", back + "<group id=\"g\" x=\"20\"><effect type=\"grade\" brightness=\"0.05\"/>" + Layer(sway) +
+                                                         "</group><layer id=\"o\" source=\"hair\" rig=\"bones\" x=\"110\" opacity=\"0.8\">" + sway +
+                                                         "<effect type=\"tint\" color=\"#40FF80\" amount=\"0.5\" mask=\"tip\"/></layer>" + specks +
+                                                         "<particles id=\"far\" preset=\"dust\" distance=\"0.1 0.9\" focus=\"0.2\" defocus=\"0.7\" size=\"6\"/>" + camera,
+         {L"g", L"o"}},
+    };
+    for (const Case &c : cases) {
+        scene::Files library;
+        std::wstring why;
+        if (!s.Import(Scene(c.body, "", assets, kWidth * 2, kHeight), &library, &why)) {
+            std::wprintf(L"    %s: %s\n", c.what, why.c_str());
+            CHECK(false);
+            continue;
+        }
+        CHECK(InAnyOrder(s.device.Get(), library, kWidth * 2, kHeight, {}, c.what));
+        CHECK(InAnyOrder(s.device.Get(), library, kWidth * 2, kHeight, c.cuts, std::wstring(c.what) + L" in pieces"));
+    }
+}
+
+// The same with ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', on this machine's graphics card at
+// 1280 x 720 or ANIMELOGON_SCENE_SIZES (as 1920x1080;3840x2160), whole and in two pieces divided at the topmost nodes.
+TEST(SceneMomentsOnThisMachineAreDrawnTheSameWhateverWasDrawnBefore) {
+    const auto listed = [](const wchar_t *name, const wchar_t *without) {
+        std::vector<wchar_t> text(32767);
+        std::wstring rest = GetEnvironmentVariableW(name, text.data(), (DWORD)text.size()) ? text.data() : without;
+        std::vector<std::wstring> out;
+        while (!rest.empty()) {
+            const size_t end = std::min(rest.find(L';'), rest.size());
+            if (end) out.push_back(rest.substr(0, end));
+            rest.erase(0, end + 1);
+        }
+        return out;
+    };
+    const std::vector<std::wstring> scenes = listed(L"ANIMELOGON_SCENES", L"");
+    if (scenes.empty()) return;
+    ComPtr<ID3D11Device> device;
+    std::wstring why;
+    CHECK(scene::Device(&device, &why));
+    if (!device) return;
+    for (const std::wstring &size : listed(L"ANIMELOGON_SCENE_SIZES", L"1280x720"))
+        for (const std::wstring &dir : scenes) {
+            int width = 0, height = 0;
+            CHECK(swscanf_s(size.c_str(), L"%dx%d", &width, &height) == 2);
+            scene::Files files;
+            sg::Document document;
+            if (!scene::LoadFiles(dir, false, &files, &document, &why)) {
+                std::wprintf(L"    %s: %s\n", dir.c_str(), why.c_str());
+                CHECK(false);
+                continue;
+            }
+            std::vector<std::wstring> cuts;
+            for (size_t n = document.nodes.size(); n-- > 1 && cuts.size() < 2;)
+                if (!document.nodes[n].id.empty()) cuts.insert(cuts.begin(), document.nodes[n].id);
+            for (const auto &pieces : {std::vector<std::wstring>{}, cuts}) {
+                const bool same = InAnyOrder(device.Get(), files, width, height, pieces, dir + L" at " + size + (pieces.empty() ? L"" : L" in pieces"));
+                std::wprintf(L"    %s at %s%s: %s\n", dir.c_str(), size.c_str(), pieces.empty() ? L"" : L" in pieces", same ? L"the same" : L"NOT the same");
+                CHECK(same);
+            }
+        }
+}
+
 // With ANIMELOGON_SCENES set to imported scenes' folders, separated by ';', what a frame of each costs on this
 // machine's graphics card: the card's and the processor's time and the memory. A software renderer measures
 // nothing and is refused. Also, each a list with ';' between:
