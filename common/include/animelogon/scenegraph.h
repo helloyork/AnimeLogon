@@ -125,6 +125,15 @@ struct Bone {
     int line = 0;
 };
 
+// How much a layer shows of a shape of its rig: an eyelid closed, a mouth open (rig.h). Which points the shape moves,
+// and how far, is the rig's alone: a document only names it and weighs it (CheckRigs).
+struct Shape {
+    std::wstring id;
+    std::wstring weight = L"0";   // 0 for none of it .. 1 for all of it, or $setting
+    std::vector<Motion> motions;  // of "weight", and of the weights of its additive keys
+    int line = 0;
+};
+
 struct Node {
     NodeKind kind = NodeKind::Layer;
     std::wstring id;
@@ -133,6 +142,7 @@ struct Node {
     std::vector<Motion> motions;
     std::vector<Node> children;  // groups only
     std::vector<Bone> bones;     // layers with a rig only
+    std::vector<Shape> shapes;   // layers with a rig only
     Attributes params;           // a shader layer's <param slot value>, a Lottie layer's <slot id value>
     // Particles only: <over-life property="size|opacity|color"> curves, at most one a property, each as keys whose `at`
     // is how far through its life a particle is, 0 at its birth and 1 at its end, and whose values are multiples of
@@ -232,6 +242,11 @@ struct PlacedBone {
     rig::Sway sway;
 };
 
+struct PlacedShape {
+    const Shape *shape = nullptr;
+    float weight = 0;     // 0..1
+};
+
 // A node as it is at one moment. Positions are in stage points (space=stage) or percent of the
 // screen height (space=screen); mapping onto a display is the renderer's job.
 struct Placed {
@@ -256,6 +271,7 @@ struct Placed {
     // curves over a particle's life by property, kLifeSamples values evenly from its birth to its end.
     std::vector<std::wstring> sources;
     std::map<std::wstring, std::vector<std::array<float, 4>>> life;
+    std::vector<PlacedShape> shapes;  // those the document names
     std::vector<Placed> children;
 };
 
@@ -277,7 +293,7 @@ Frame AtRest(const Document &document, const Values &values = {});
 // The document's rigs by asset id, as rig::Read gave them.
 using Rigs = std::map<std::wstring, std::shared_ptr<const rig::Rig>>;
 // Whether the document's rigs are all there, no larger together than a scene may have, and have every
-// bone its layers name. `why` names the line of a bone that is missing.
+// bone and shape its layers name. `why` names the line of a bone or a shape that is missing.
 bool CheckRigs(const Document &document, const Rigs &rigs, std::wstring *why);
 // Reads every rig of the document and checks them so: whoever takes a scene's files, with or without
 // rights, reads its rigs by this alone. `bytes` gives a file by its name in the document, or false.
@@ -285,6 +301,11 @@ bool ReadRigs(const Document &document, const std::function<bool(const std::wstr
               std::wstring *why);
 // How the bones of a placed layer's rig are held at `time`: one a bone, in the rig's order.
 std::vector<rig::BonePose> PoseOf(const Placed &layer, const rig::Rig &rig, double time);
+// How much of each of the rig's shapes a placed layer shows, in the rig's order: 0 for those it does not name.
+std::vector<float> ShapesOf(const Placed &layer, const rig::Rig &rig);
+// Where every vertex of a placed layer's rig is at `time`, as the renderer draws it: moved by its shapes, then bent by
+// its bones (rig::Deform). `out` has room for one a vertex.
+void Bent(const Placed &layer, const rig::Rig &rig, double time, rig::Place *out);
 
 // --- Layout ----------------------------------------------------------------------------------
 // How big a node's box is, in its parent's units: the rules the renderer draws by.
@@ -347,8 +368,8 @@ std::vector<std::wstring> EffectTypes();
 // What the reader takes, from the same tables it checks against, for the format's reference and for the
 // settings app's controls.
 struct AttributeInfo {
-    // "node" (every node), "layer", "fill", "particles", "over-life", "bone", "sway", "effect <type>"; and of the timeline,
-    // "scene" (its length), "clip", "keys" and "key"
+    // "node" (every node), "layer", "fill", "particles", "over-life", "bone", "sway", "shape", "effect <type>"; and of
+    // the timeline, "scene" (its length), "clip", "keys" and "key"
     std::wstring element;
     std::wstring name;
     std::wstring values;   // the values taken, in words

@@ -365,6 +365,36 @@ shape the rig was made for; not an `<image>` setting, whose picture has another 
 - Strands that are drawn over one another, with no gap between them, are one sheet to the mesh. Give
   them nearly the same sway, or put them on layers of their own.
 
+### Shapes
+
+```xml
+<clips><clip id="blink" length="0.3" repeat="once" gap="3-6"/></clips>
+<layer source="girl" rig="girl-rig">
+  <bone id="head"><wander property="rotation" amplitude="2" period="5"/></bone>
+  <shape id="eyes-shut">
+    <keys property="weight" clip="blink"><key at="0" value="0" ease="out"/><key at="0.12" value="1" ease="in"/><key at="0.3" value="0"/></keys>
+  </shape>
+  <shape id="smile" weight="$smile"/>
+</layer>
+```
+
+Besides its bones a rig may have up to 16 shapes: an eyelid shut, a mouth open, a sleeve gathered. A
+shape says how far some points of the mesh go from where they rest. `<shape id>` beside the bones
+says how much of it the layer shows: `weight` from 0, none of it (the default), to 1, all of it, in
+proportion between. Motions inside the shape move `weight` as any other property, after the same
+rules (keys on the main timeline or in a clip, additive keys, waves, drives, `$id`), and the weight is
+held within 0 to 1 whatever they add. As with bones, the rig decides which shapes there are; one the
+rig does not have is an error.
+
+- **The shapes come first, then the bones.** Each point goes by every shape's offsets times its
+  weight, and the bones then bend it from there, so shut eyes turn with the head and a lifted hem
+  sways as hair does. Two shapes over the same points add up.
+- A shape moves the mesh, not the picture: the eyelid that comes down is the picture's own eyelid,
+  stretched over the eye. What is under it at rest is not drawn twice.
+- `rig_preview` makes shapes from `shape` lines (Checking and previewing).
+- A layer with shapes keeps all of its picture when imported, as a shape may stretch any part of it.
+- Shapes cost a little time on the processor for each point they move, each frame they change.
+
 ## Layer shaders and Lottie
 
 A layer whose source is a `kind="layer"` shader draws its box with it; `<param slot value>` inside
@@ -608,5 +638,7 @@ sway b1-1 strength=9 period=15 swings=4
 
 `bone <id> <parent or -> <head> <tail>` is one bone, `stiff` for what does not bend along its length (a
 head, an arm); `chain <id> <parent or ->` is bones `<id>-1`, `<id>-2` and on through the points. What is
-to stay still needs a bone too, one that nothing moves. `sway`, `wave` and `pose` lines only move the
-preview: the scene says it again in its own way.
+to stay still needs a bone too, one that nothing moves. `shape <id> <x> <y> <radius> <dx> <dy>` adds to
+the shape `<id>`: the points within `radius` of `x y` go by `dx dy` at the middle and less towards the
+rim; several lines with one id make one shape. `sway`, `wave`, `pose` and `show <shape> <weight>
+[<period>]` lines only move the preview: the scene says it again in its own way.

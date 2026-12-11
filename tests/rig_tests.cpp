@@ -737,3 +737,147 @@ TEST(RigFilesRoundTripAndAreCheckedCompletely) {
     }
     CHECK(taken > 0 && taken < 15000);
 }
+
+namespace {
+// The strands' rig with two shapes: the left strand's lower half drawn in towards the middle, and the cap raised.
+rig::Rig WithShapes() {
+    rig::Rig r = Bound(Shape(300, 400, Strands), StrandBones(), 1.0 / 16);
+    rig::Shape in{L"in", {}}, up{L"cap-up", {}};
+    for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
+        const double x = (double)r.mesh.vertices[v].x / r.mesh.width * 300, y = (double)r.mesh.vertices[v].y / r.mesh.height * 400;
+        if (x < 150 && y > 240) in.moves.push_back({(uint16_t)v, (int16_t)std::lround((y - 240) * 4), -7});
+        if (y < 100) up.moves.push_back({(uint16_t)v, 0, -300});
+    }
+    r.shapes = {in, up};
+    return r;
+}
+}  // namespace
+
+TEST(RigShapesMoveTheVerticesBeforeTheBonesBendThem) {
+    const rig::Rig r = WithShapes();
+    CHECK(r.shapes[0].moves.size() > 10 && r.shapes[1].moves.size() > 10);
+    const size_t n = r.mesh.vertices.size();
+    const auto deformed = [&](const std::vector<rig::BonePose> &pose, const std::vector<float> &weights) {
+        std::vector<rig::Place> out(n);
+        rig::Deform(r, rig::Solve(r, pose), out.data(), weights);
+        return out;
+    };
+    const auto same = [](const std::vector<rig::Place> &a, const std::vector<rig::Place> &b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const rig::Place &p, const rig::Place &q) { return p.x == q.x && p.y == q.y; });
+    };
+    // At no weight, exactly as without shapes, at rest and posed; and at rest exactly where the vertices rest.
+    std::vector<rig::BonePose> pose(r.bones.size());
+    const auto rest = deformed(pose, {0, 0});
+    CHECK(same(rest, Posed(r, pose)) && same(rest, deformed(pose, {})));
+    for (size_t v = 0; v < n; ++v) CHECK(rest[v].x == rig::RestPlace(r.mesh, r.mesh.vertices[v]).x && rest[v].y == rig::RestPlace(r.mesh, r.mesh.vertices[v]).y);
+    pose[1].rotation = 25, pose[2].rotation = -10, pose[5].scaleX = 1.3, pose[0].x = 0.05;
+    CHECK(same(deformed(pose, {0, 0}), Posed(r, pose)));
+    // At rest, a shape moves each vertex by its offsets times its weight; two shapes add up.
+    std::vector<rig::BonePose> still(r.bones.size());
+    for (const float w : {0.5f, 1.0f}) {
+        const auto moved = deformed(still, {w, 0}), both = deformed(still, {w, 1});
+        size_t at = 0;
+        for (size_t v = 0; v < n; ++v) {
+            double dx = 0, dy = 0, upY = 0;
+            if (at < r.shapes[0].moves.size() && r.shapes[0].moves[at].vertex == v) dx = r.shapes[0].moves[at].x, dy = r.shapes[0].moves[at].y, ++at;
+            for (const auto &m : r.shapes[1].moves) if (m.vertex == v) upY = m.y;
+            CHECK(std::abs(moved[v].x * r.mesh.width - (r.mesh.vertices[v].x + w * dx)) < 1e-2);
+            CHECK(std::abs(moved[v].y * r.mesh.height - (r.mesh.vertices[v].y + w * dy)) < 1e-2);
+            CHECK(std::abs(both[v].y * r.mesh.height - (r.mesh.vertices[v].y + w * dy + upY)) < 1e-2);
+        }
+    }
+    // Posed, each vertex is where the bones take it from where the shapes put it: as in a rig whose mesh rests there.
+    const auto motions = rig::Solve(r, pose);
+    rig::Rig moved = r;
+    moved.shapes.clear();
+    for (const rig::Shape &shape : r.shapes)
+        for (const auto &m : shape.moves) moved.mesh.vertices[m.vertex].x += m.x, moved.mesh.vertices[m.vertex].y += m.y;
+    std::vector<rig::Place> out(n), expected(n);
+    rig::Deform(r, motions, out.data(), {1, 1});
+    rig::Deform(moved, motions, expected.data());
+    const auto unshaped = Posed(r, pose);
+    size_t apart = 0;
+    for (size_t v = 0; v < n; ++v) {
+        CHECK(std::abs(out[v].x - expected[v].x) < 1e-6 && std::abs(out[v].y - expected[v].y) < 1e-6);
+        apart += std::abs(out[v].x - unshaped[v].x) > 1e-3;
+    }
+    CHECK(apart >= r.shapes[0].moves.size() / 2);
+    // Weights for fewer shapes than the rig has weigh those; more are left alone.
+    CHECK(same(deformed(still, {1}), deformed(still, {1, 0})) && same(deformed(still, {0, 0, 1}), rest));
+}
+
+TEST(RigShapesRoundTripAndAreCheckedCompletely) {
+    const rig::Rig r = WithShapes();
+    rig::Rig plain = r;
+    plain.shapes.clear();
+    const std::vector<uint8_t> without = rig::Write(plain), file = rig::Write(r);
+    // Without shapes the file is the version 1 it always was; with them, version 2 and the shapes after the triangles.
+    const size_t shapes = rig::kHeaderBytes + r.bones.size() * rig::kBoneBytes + r.mesh.vertices.size() * rig::kVertexBytes + r.mesh.triangles.size() * 2;
+    CHECK(without.size() == shapes && without[4] == 1 && file[4] == 2 && file.size() <= rig::kMaxBytes);
+    CHECK(file.size() == shapes + 4 + 2 * rig::kShapeBytes + (r.shapes[0].moves.size() + r.shapes[1].moves.size()) * rig::kMoveBytes);
+    CHECK(std::equal(without.begin() + 8, without.end(), file.begin() + 8));
+    rig::Rig back;
+    std::wstring why;
+    CHECK(rig::Read(file.data(), file.size(), &back, &why) && rig::Write(back) == file);
+    CHECK(back.shapes.size() == 2 && back.shapes[1].id == L"cap-up" && back.shapes[0].moves.size() == r.shapes[0].moves.size());
+    CHECK(back.shapes[0].moves[3].vertex == r.shapes[0].moves[3].vertex && back.shapes[0].moves[3].x == r.shapes[0].moves[3].x &&
+          back.shapes[0].moves[3].y == -7 && back.shapes[1].moves[0].y == -300);
+    // A shape may move nothing yet: one just made.
+    rig::Rig empty = r;
+    empty.shapes.push_back({L"later", {}});
+    const auto withEmpty = rig::Write(empty);
+    CHECK(!withEmpty.empty() && rig::Read(withEmpty.data(), withEmpty.size(), &back, &why) && back.shapes[2].moves.empty());
+
+    auto refused = [&](size_t at, std::initializer_list<int> bytes) {
+        auto f = file;
+        for (int b : bytes) f[at++] = (uint8_t)b;
+        return !rig::Read(f.data(), f.size(), nullptr, &why);
+    };
+    const size_t first = shapes + 4, moves = first + rig::kShapeBytes, second = moves + r.shapes[0].moves.size() * rig::kMoveBytes;
+    CHECK(refused(4, {1}) && refused(4, {3}));                                              // a version with or without them
+    CHECK(refused(shapes, {0}) && refused(shapes, {1}) && refused(shapes, {17}) && refused(shapes + 3, {1}));  // how many
+    CHECK(refused(first, {0}) && refused(first, {'A'}) && refused(first, {'-'}) && refused(first + 31, {'a'}));  // ids
+    CHECK(refused(second, {'i', 'n', 0, 0, 0, 0}));                                         // one id twice
+    const int more = (int)r.shapes[0].moves.size() + 1;
+    CHECK(refused(first + 32, {0xFF, 0xFF, 0, 0}) && refused(first + 32, {more & 0xFF, more >> 8}));  // moves: more than vertices, more than written
+    CHECK(refused(moves, {0xFF, 0xFF}) && refused(moves + rig::kMoveBytes, {file[moves], file[moves + 1]}));  // a vertex: none, not increasing
+    CHECK(refused(moves + 2, {0, 0, 0, 0}));                                                // a move of nothing
+    CHECK(refused(moves + 2, {0x00, 0x40}) && refused(moves + 4, {0x00, 0x80}));             // further than the box
+    CHECK(!refused(moves + 2, {0xFF, 0x3F}) && !refused(moves + 4, {0x01, 0xC0}));           // as far as the box
+    for (size_t size : {shapes, shapes + 3, first + 10, moves + 1, file.size() - 1}) CHECK(!rig::Read(file.data(), size, nullptr, &why));
+    auto longer = file;
+    longer.push_back(0);
+    CHECK(!rig::Read(longer.data(), longer.size(), nullptr, &why));
+
+    // What is not a rig is not written.
+    rig::Rig bad = r;
+    bad.shapes[0].moves[1].vertex = bad.shapes[0].moves[0].vertex;
+    CHECK(rig::Write(bad).empty());
+    bad = r;
+    bad.shapes[1].id = L"in";
+    CHECK(rig::Write(bad).empty());
+    bad = r;
+    bad.shapes.resize(rig::kMaxShapes + 1, {L"x", {}});
+    CHECK(rig::Write(bad).empty());
+    bad = r;
+    bad.shapes[0].moves[0].x = bad.shapes[0].moves[0].y = 0;
+    CHECK(rig::Write(bad).empty());
+
+    // Changed at random where the shapes are: refused, or a rig that is the one file that stands for it.
+    draw::Source source(12);
+    size_t taken = 0;
+    for (int i = 0; i < 20000; ++i) {
+        auto f = file;
+        for (size_t k = 1 + source.Below(2); k; --k) f[shapes + source.Below(f.size() - shapes)] = (uint8_t)source.Next();
+        if (source.Below(8) == 0) f.resize(shapes + source.Below(f.size() - shapes));
+        rig::Rig x;
+        if (!rig::Read(f.data(), f.size(), &x, &why)) continue;
+        ++taken;
+        CHECK(rig::Write(x) == f);
+        std::vector<rig::Place> out(x.mesh.vertices.size());
+        rig::Deform(x, rig::Solve(x, std::vector<rig::BonePose>(x.bones.size(), {30})), out.data(), std::vector<float>(x.shapes.size(), 1));
+        for (const rig::Place &p : out) CHECK(std::isfinite(p.x) && std::isfinite(p.y));
+    }
+    std::printf("  %zu of 20000 changed files taken\n", taken);
+    CHECK(taken > 0 && taken < 15000);
+}

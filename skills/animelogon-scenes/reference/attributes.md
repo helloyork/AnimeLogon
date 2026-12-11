@@ -42,7 +42,7 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `fps` | number, 1 to 60 | `24` | no | Frames a second of a frame sequence. |
 | `repeat` | `once` `loop` `bounce` | `loop` | no | How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back. |
 | `gap` | seconds, `min-max` or one number | — | no | A frame sequence rests on its first frame this long between runs, a different time from the range each run. `2.5-6` with `repeat="bounce"` blinks an eye. |
-| `rig` | a `<rig>` asset's id | — | no | What bends the layer: a mesh over its picture, with bones. `<bone>`s inside the layer move them. The picture is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for. |
+| `rig` | a `<rig>` asset's id | — | no | What bends the layer: a mesh over its picture, with bones and perhaps shapes. `<bone>`s inside the layer move the bones, `<shape>`s weigh the shapes. The picture is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for. |
 
 ## `<fill>`
 
@@ -124,6 +124,12 @@ Every attribute of the nodes, particles and built-in effects of a scene, with th
 | `lean` | number, -180 to 180 | `0` | yes | How far the tip is turned all the time, in degrees, as by a steady wind. |
 | `phase` | number, 0 to 1 | `0` | yes | A head start, in swings. Strands side by side look best 0.05 to 0.1 apart. |
 | `seed` | whole number, 0 to 1e+06 | `0` | no | Picks another irregularity. |
+
+## `<shape>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `weight` | number, 0 to 1 | `0` | yes | How much of the rig's shape the layer shows: 0 none of it, 1 all of it, between in proportion. The shape moves the points first; the bones then bend them from there. |
 
 ## Built-in effects
 
@@ -411,9 +417,9 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | Lottie animations | 4, 16 MB each |
 | Shaders | 8, 64 KB of source each |
 | Sounds | 16, 30 seconds and 32 MB each |
-| Rigs | 8, 64 bones and 8192 vertices each, 32768 vertices together |
+| Rigs | 8, 64 bones, 8192 vertices and 16 shapes each, 32768 vertices together |
 | Settings | 32 |
-| Motions on one node, on one bone, or on the camera | 64 |
+| Motions on one node, on one bone, on one shape, or on the camera | 64 |
 | Keys in one `<keys>` | 256 |
 | Keys in the scene, `<over-life>` keys among them | 8192 |
 | Clips | 64 |

@@ -86,8 +86,9 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"layer.repeat", L"How a frame sequence plays: once (stopping on its last frame), over and over, or forwards and back."},
     {L"layer.gap", L"A frame sequence rests on its first frame this long between runs, a different time from the range "
                    L"each run. `2.5-6` with `repeat=\"bounce\"` blinks an eye."},
-    {L"layer.rig", L"What bends the layer: a mesh over its picture, with bones. `<bone>`s inside the layer move them. The picture "
-                   L"is an `<image>` or `<frames>` of the scene's own, of the shape the rig was made for."},
+    {L"layer.rig", L"What bends the layer: a mesh over its picture, with bones and perhaps shapes. `<bone>`s inside the layer move "
+                   L"the bones, `<shape>`s weigh the shapes. The picture is an `<image>` or `<frames>` of the scene's own, of the shape "
+                   L"the rig was made for."},
     {L"bone.rotation", L"Degrees clockwise about the bone's head, from how it is at rest. What hangs from the bone turns with it."},
     {L"bone.x", L"Moved across, in widths of the layer's box, as the bone it hangs from is turned."},
     {L"bone.y", L"Moved down, in heights of the layer's box."},
@@ -102,6 +103,8 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"sway.lean", L"How far the tip is turned all the time, in degrees, as by a steady wind."},
     {L"sway.phase", L"A head start, in swings. Strands side by side look best 0.05 to 0.1 apart."},
     {L"sway.seed", L"Picks another irregularity."},
+    {L"shape.weight", L"How much of the rig's shape the layer shows: 0 none of it, 1 all of it, between in proportion. The shape moves "
+                      L"the points first; the bones then bend them from there."},
     {L"scene.length", L"The main timeline, in seconds: `<keys>` that follow neither a `duration`, a `clip` nor `by` run along "
                       L"it, over and over."},
     {L"clip.length", L"Seconds of one run. Its keys' `at` are from 0 to this. Needed unless the clip follows `by`."},
@@ -385,7 +388,7 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
 }
 
 struct Tally {
-    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0, keys = 0;
+    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0, shapes = 0, keys = 0;
     double particles = 0;
     void Keys(const std::vector<sg::Motion> &list) {
         for (const auto &m : list) keys += (int)m.keys.size();
@@ -415,6 +418,11 @@ void Count(const sg::Node &n, Tally *t) {
     for (const auto &b : n.bones) {
         t->motions += (int)b.motions.size() + b.sways;
         t->Keys(b.motions);
+    }
+    t->shapes += (int)n.shapes.size();
+    for (const auto &sh : n.shapes) {
+        t->motions += (int)sh.motions.size();
+        t->Keys(sh.motions);
     }
     for (const auto &c : n.children) Count(c, t);
 }
@@ -588,6 +596,7 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     count(t.effects, L"effect", L"effects");
     count(t.shaderEffects, L"effect shader", L"effect shaders");
     count(t.bones, L"moving bone", L"moving bones");
+    count(t.shapes, L"shape", L"shapes");
     count(t.motions, L"motion", L"motions");
     count(t.keys, L"key", L"keys");
     count((int)d.clips.size(), L"clip", L"clips");
@@ -609,7 +618,8 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                                                       : L"%zu picture files take %s of video memory once compressed",
                                   largest.size(), Megabytes(textures).c_str()) + big);
     for (const auto &[id, r] : rigs)
-        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()));
+        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()) +
+                           (r->shapes.empty() ? L"" : Format(L", %zu shape%s", r->shapes.size(), r->shapes.size() == 1 ? L"" : L"s")));
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
     if (!sounds.empty()) {
@@ -751,10 +761,10 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
     s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
-    s += Format(L"| Rigs | %zu, %zu bones and %zu vertices each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones, rig::kMaxVertices,
-                sg::kMaxRigVertices);
+    s += Format(L"| Rigs | %zu, %zu bones, %zu vertices and %zu shapes each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones,
+                rig::kMaxVertices, rig::kMaxShapes, sg::kMaxRigVertices);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
-    s += Format(L"| Motions on one node, on one bone, or on the camera | %zu |\n", sg::kMaxMotionsPerNode);
+    s += Format(L"| Motions on one node, on one bone, on one shape, or on the camera | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
     s += Format(L"| Keys in the scene, `<over-life>` keys among them | %zu |\n", sg::kMaxAllKeys);
     s += Format(L"| Clips | %zu |\n", sg::kMaxClips);
