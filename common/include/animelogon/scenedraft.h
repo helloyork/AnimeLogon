@@ -20,7 +20,7 @@ namespace animelogon::scenedraft {
 // A picture's or a mask's longer side.
 constexpr int kMaxSide = 8192;
 // The longest a rig's file can be (rig::kMaxBytes).
-constexpr size_t kMaxRigBytes = 232992;
+constexpr size_t kMaxRigBytes = 1020004;
 
 enum class Format {
     Color,  // 4 bytes a pixel: B G R A, the colours not weighted by the alpha
