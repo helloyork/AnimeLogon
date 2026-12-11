@@ -376,7 +376,7 @@ int main(int argc, char **argv) {
     }
     // The strings in the language the expectations are written in, whatever this machine shows.
     i18n::Use(i18n::Lang::ZhHans);
-    return check::RunAll();
+    return check::RunAll(argc, argv);
 }
 
 TEST(SettingsKeepHowScenesAreDrawn) {
@@ -439,7 +439,7 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
 
     // The entries are named by the program's full path: the lock screen's first, then the settings
     // app's; one that keeps only other settings says nothing about the card.
-    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu";
+    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu-" + std::to_wstring(GetCurrentProcessId());
     RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
     HKEY hive = nullptr, entries = nullptr;
     CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, scratch.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &hive, nullptr) == ERROR_SUCCESS);
@@ -468,6 +468,7 @@ TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
     RegCloseKey(entries);
     RegCloseKey(hive);
     RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\AnimeLogonTests");  // only once no other run's key is under it
 
     // A card this computer does not have is passed over for what Windows' settings ask.
     std::wstring why;

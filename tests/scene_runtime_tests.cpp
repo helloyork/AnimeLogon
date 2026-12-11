@@ -94,8 +94,10 @@ TEST(SceneAcknowledgesVideoOnItsFirstFrameAndWhilePaused) {
 }
 
 // Windows takes its time over scene.exe, as it may while it starts: whoever asked goes on meanwhile, also
-// when it no longer wants the scene, and the scene is drawn once scene.exe is there.
-TEST(SceneRendererStillBeingMadeHoldsNobody) {
+// when it no longer wants the scene, and the scene is drawn once scene.exe is there. It holds the build's
+// own scene.exe, which it cannot while another test runs it and which no other test can start while it
+// does, so it runs with nothing beside it.
+SERIAL_TEST(SceneRendererStillBeingMadeHoldsNobody) {
     std::wstring why;
     ComPtr<ID3D11Device> device;
     if (!scene::Device(&device, &why)) {

@@ -346,35 +346,44 @@ TEST(PageShowsSomethingOnceNotOneColour) {
     CHECK(!web::HasContent({}, 64, 36));
 }
 
-// With the runtime: a page that plays a tone, listens to what plays and turns green when pressed,
-// on a 320 x 180 display.
-TEST(WebWallpaperComesInOverItsStillAndTakesClicksAsItsThemeSays) {
-    const std::wstring program = web::Program();
-    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
-    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
-        return;
-    }
+namespace {
+
+// With the runtime: a page that plays a tone, listens to what plays and turns green when pressed, as the
+// web wallpaper of a theme in a library of its own, on a 320 x 180 display. Not `ready`, having said why,
+// where web.exe cannot show it here.
+struct WebWallsPage {
+    std::wstring program, dir;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                 D3D11_SDK_VERSION, &device, nullptr, &context))) {
-        std::printf("  skipped: no hardware adapter\n");
-        return;
-    }
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC description{};
-    if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
-        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
-        std::printf("  skipped: the Basic Render Driver cannot share textures with the sandbox\n");
-        return;
-    }
-    CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
-    const std::wstring dir = TempDir(L"webwalls"), folder = dir + L"\\page";
-    library::UseForTests(dir + L"\\library");
-    std::filesystem::create_directories(dir + L"\\library");
-    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#c00}</style></head>
+    Store store;
+    bool ready = false;
+
+    explicit WebWallsPage(const wchar_t *name) {
+        program = web::Program();
+        const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+        if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
+            return;
+        }
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                     D3D11_SDK_VERSION, &device, nullptr, &context))) {
+            std::printf("  skipped: no hardware adapter\n");
+            return;
+        }
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC description{};
+        if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+            (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+            std::printf("  skipped: the Basic Render Driver cannot share textures with the sandbox\n");
+            return;
+        }
+        CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+        dir = TempDir(name);
+        const std::wstring folder = dir + L"\\page";
+        library::UseForTests(dir + L"\\library");
+        std::filesystem::create_directories(dir + L"\\library");
+        Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#c00}</style></head>
 <body><script>
 addEventListener('mousedown', function () { document.body.style.background = '#0c0'; });
 wallpaperRegisterAudioListener(function () {});
@@ -383,9 +392,41 @@ addEventListener('load', function () {
   g.gain.value = 0.5; o.connect(g); g.connect(a.destination); o.start();
 });
 </script></body></html>)");
-    std::wstring why;
-    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
-    const Store store = WebStore(dir);
+        std::wstring why;
+        CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+        store = WebStore(dir);
+        ready = true;
+    }
+    ~WebWallsPage() {
+        if (dir.empty()) return;
+        library::UseForTests(L"");
+        std::error_code ignored;
+        std::filesystem::remove_all(dir, ignored);
+    }
+    WebWallsPage(const WebWallsPage &) = delete;
+    WebWallsPage &operator=(const WebWallsPage &) = delete;
+
+    // Ending a run takes Chromium a moment, aside -- some seconds on a busy machine: then the runs'
+    // directories are gone too.
+    bool Ended() const {
+        for (const ULONGLONG until = GetTickCount64() + 40000; GetTickCount64() < until; Sleep(50)) {
+            size_t left = 0;
+            std::error_code none;
+            for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", none)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+            if (left == 0) return true;
+        }
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST(WebWallpaperComesInOverItsStillAndTakesClicksAsItsThemeSays) {
+    const WebWallsPage page(L"webwalls");
+    if (!page.ready) return;
+    const ComPtr<ID3D11Device> &device = page.device;
+    const ComPtr<ID3D11DeviceContext> &context = page.context;
+    const Store &store = page.store;
 
     // The middle of the page as the screen would show it: blue, green, red.
     auto middle = [&](const Presenter::Picture &p, uint8_t *bgr) {
@@ -499,31 +540,28 @@ addEventListener('load', function () {
         CHECK(webs.Static(kWeb) && !webs.Running());
         webs.End();
     }
-    // Ending a run takes Chromium a moment, aside -- some seconds on a busy machine: then the runs'
-    // directories are gone too.
-    auto ended = [&] {
-        for (const ULONGLONG until = GetTickCount64() + 40000; GetTickCount64() < until; Sleep(50)) {
-            size_t left = 0;
-            std::error_code none;
-            for (const auto &e : std::filesystem::directory_iterator(dir + L"\\library\\web-runs", none)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
-            if (left == 0) return true;
-        }
-        return false;
-    };
-    // Windows takes its time over web.exe, as it may while it starts: the screen goes on with the still
-    // and nothing has failed, however long that is; a screen that ends first does not wait for it, and
-    // one that stays gets its page once web.exe is there.
+    CHECK(page.Ended());
+}
+
+// Windows takes its time over web.exe, as it may while it starts: the screen goes on with the still and
+// nothing has failed, however long that is; a screen that ends first does not wait for it, and one that
+// stays gets its page once web.exe is there. It holds the build's own web.exe, which it cannot while
+// another test runs it and which no other test can start while it does, so it runs with nothing beside it.
+SERIAL_TEST(WebWallpaperStillBeingMadeHoldsNobody) {
+    const WebWallsPage page(L"webwalls-held");
+    if (!page.ready) return;
+    const ComPtr<ID3D11Device> &device = page.device;
     for (const bool stays : {false, true}) {
         Settings s = ParseSettings(L"theme = " + kTheme + L"\n");
-        const plan::Plan plan = plan::Build(s, OneMonitor(), store);
+        const plan::Plan plan = plan::Build(s, OneMonitor(), page.store);
         const plan::Wallpaper &w = plan.displays[0].wallpaper;
         WallpaperHealth health;
         WebWalls webs(health);
         webs.Prepare(plan);
         webs.Power(false, false);
         // Not while a run still closes: held back as it starts a process of its own, it could not end.
-        CHECK(ended());
-        HeldFile held(program);
+        CHECK(page.Ended());
+        HeldFile held(page.program);
         CHECK(held.held());
         ULONGLONG longest = 0;
         auto timed = [&](auto what) {
@@ -545,8 +583,5 @@ addEventListener('load', function () {
         CHECK(longest < 2000);
         CHECK(!webs.Running() && health.Failures(kWeb) == 0);
     }
-    CHECK(ended());
-    std::error_code ignored;
-    library::UseForTests(L"");
-    std::filesystem::remove_all(dir, ignored);
+    CHECK(page.Ended());
 }
