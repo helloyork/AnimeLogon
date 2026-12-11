@@ -2523,6 +2523,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 // counted from the first tick with the wallpaper up -- a plugin's picture, when it has one.
                 layer.SetEntrance(entranceHeld ? 0.0f : (float)(shownAt - entranceStart));
                 componentsFading = entranceHeld || layer.Entering();
+                // A panel's entrance may wait for as long as the person set (skin::Panel::delay).
+                if (!componentsFading)
+                    ALOG(L"overlay: every component is in, %.0f ms after they began to come in", (shownAt - entranceStart) * 1000.0);
                 presenter.SetComponentOpacity(1.0f);
             }
             // A video moves on to a newer frame once a step of the wallpaper's cap, and through a
