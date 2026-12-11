@@ -11,10 +11,13 @@ import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
+import { stageTimed } from './StageTime';
+import { stageToStart, stepStage } from './stageclock';
 import { undoRedo } from './tools';
 
-// Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete
-// and the arrow keys act on the picture, never on a control in the panel or the toolbar.
+// Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete,
+// the arrow keys and the stage's time (Home, comma, period) act on the picture, never on a control in the panel
+// or the toolbar.
 export function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
@@ -78,6 +81,14 @@ export function useKeys() {
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
+      // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back
+      // and on (StageTime.tsx).
+      if (!mod && s.project && stageTimed() && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
+        e.preventDefault();
+        if (e.key === 'Home') stageToStart();
+        else stepStage(e.key === ',' ? -1 : 1);
+        return;
+      }
       const sel = s.sel;
       if (e.key === 'Escape') {
         if (areaTool().on) return leaveArea();

@@ -1,7 +1,7 @@
 // The Editor with a project open, in three columns: everything that is drawn (LayerList.tsx), the stage under
-// the tools that work on it, and what is selected. Changes save themselves; undo and redo go through the
-// project's own steps. Building it puts its theme in the library, in place of the one built before; in the
-// Steam edition it is published from here, without that.
+// the tools that work on it and over its time (StageTime.tsx), and what is selected. Changes save themselves;
+// undo and redo go through the project's own steps. Building it puts its theme in the library, in place of the
+// one built before; in the Steam edition it is published from here, without that.
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import { ArrowLeft16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { useEffect } from 'react';
@@ -15,6 +15,7 @@ import { Edge, FoldButton, useColumns } from './columns';
 import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
+import { StageTime } from './StageTime';
 import { LockPreviewButton, UndoRedo } from './tools';
 // What each change is called, for undo and redo to say.
 import './steps';
@@ -78,6 +79,7 @@ export function ProjectPage() {
             <FoldButton side="right" of={columns} />
           </div>
           <Canvas />
+          <StageTime />
           <Edge side="right" of={columns} />
         </div>
         {s.adding ? <AddPanel /> : <Inspector />}
