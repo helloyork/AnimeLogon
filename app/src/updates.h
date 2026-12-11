@@ -127,8 +127,13 @@ constexpr size_t kMostDiscoverLine = 200;
 // than this version reads says nothing to it; so does any member that is not as described above.
 bool ReadDiscover(std::wstring_view json, DiscoverContent *content);
 
-// Where discover.json is read from: GitHub's master branch, then GitCode's copy of it.
+// Where discover.json is read from: GitHub's master branch, and GitCode's copy of it through
+// GitCode's contents API, which answers with the file inside JSON (FromGitCodeContents).
 extern const wchar_t *const kDiscoverUrls[2];
+
+// The file in an answer of GitCode's contents API, {"type": "file", "encoding": "base64",
+// "content": "..."}, or false when `answer` is not one.
+bool FromGitCodeContents(std::wstring_view answer, std::string *file);
 
 struct DiscoverAnswer {
     bool done = false;

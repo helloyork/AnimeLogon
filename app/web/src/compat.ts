@@ -1,5 +1,7 @@
 // What end-to-end test scripts driving the page through DevTools read and call on it: the state
 // as globals and the actions a person would take. Nothing in the page uses these.
+import * as keyframes from './editor/keyframes';
+import * as tracks from './editor/tracks';
 import { liftFor, pv } from './preview';
 import { send } from './native';
 import { timing as thumbTiming } from './editor/fxthumbs';
@@ -50,5 +52,9 @@ export function exposeForTests() {
     // The old page rebuilt itself on render(); this one follows its state, so there is nothing to do.
     render: () => {},
     fitPreview: () => {},
+    // The keyframe edits of the project's scene as the Editor makes them (editor/keyframes.ts), and the edits and
+    // track readers they are made of (editor/tracks.ts).
+    keyframes,
+    tracks,
   });
 }
