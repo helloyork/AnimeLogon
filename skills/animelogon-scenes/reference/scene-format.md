@@ -179,7 +179,8 @@ So a wave can sway what keys move, and additive keys can shake what a drive sets
   stretch. A loop whose last key has the first one's value joins smoothly.
 - **Additive keys**, `add="true"`, add their value to whatever the property is otherwise: a sway
   baked as keys over keys someone placed, or a beat on top of a slow drift. Their values are amounts
-  to add, not places. `weight`, 0 to 1 (default 1), says how much: it can be `$id`, so the user turns
+  to add, not places: of a property with a range, as much as that range below nothing or above it
+  (an additive opacity from -1 to 1). `weight`, 0 to 1 (default 1), says how much: it can be `$id`, so the user turns
   it up or down, and with an `id` on the keys it is moved by a motion beside them as `<id>.weight`
   (`<drive property="gust.weight" by="$wind" from="0" to="1"/>`). Additive keys move numbers, not
   colours. At rest, as the Editor lays a scene out, they add nothing.
@@ -249,7 +250,10 @@ A `<keys>` follows one of four things:
 
 The rests are worked out from the moment, so they are the same every time that moment is drawn, and
 from the clip's `id` and `seed`, not from where the clip or its keys are written: adding a layer does
-not move them. `by="wake"` runs as the lock screen fades in once the user wakes it, 0 to 1;
+not move them. A `<wander>`'s drift and the rests of keys with their own `gap` come likewise from the
+layer's `id` (or bone's, or the camera), the property and how many motions of that property come
+before it: adding or removing a layer, or a motion of another property, leaves them as they were.
+`by="wake"` runs as the lock screen fades in once the user wakes it, 0 to 1;
 `by="clock.day"` through the local day, 0 at midnight, 0.5 at noon.
 
 The still picture is the scene at `still` seconds, whatever its timeline: keys on it, and clips, are

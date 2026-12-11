@@ -1,0 +1,71 @@
+// Keyframe edits of the project's scene, sent (editor/tracks.ts makes them): each call one step to undo, and a drag
+// of keys one step however long it lasts. What tracks, keys and clips are called, for undo and for whatever shows them.
+import { t as tr, type Key } from '../i18n';
+import type { ProjectScene, SceneClip } from '../types';
+import { CAMERA, edit, findLayer, liveEdits, scene } from './scene';
+import * as make from './tracks';
+import type { Ease, KeysOf, KeyValue, Shift, TrackRef } from './tracks';
+import { effectLabel, layerName, valueName } from './scenewords';
+
+export const setKey = (t: TrackRef, key: KeyValue) => edit([make.keySet(t, key)]);
+export const setKeys = (keys: { track: TrackRef; key: KeyValue }[]) => edit(keys.map(k => make.keySet(k.track, k.key)));
+export const removeKeys = (keys: KeysOf[]) => edit(keys.map(k => make.keyRemove(k, k.at)));
+export const moveKeys = (keys: KeysOf[], s: Shift) => edit([make.keysMove(keys, s)]);
+export const easeKeys = (keys: KeysOf[], ease: Ease, bezier?: string) => edit([make.keysEase(keys, ease, bezier)]);
+export const putInClip = (t: TrackRef, clip: string, fit = false) => edit([make.trackClip(t, clip, fit)]);
+export const addTrack = (id: string, property: string, o?: Parameters<typeof make.trackAdd>[2]) => edit([make.trackAdd(id, property, o)]);
+export const setTrack = (t: TrackRef, values: Parameters<typeof make.trackSet>[1]) => edit([make.trackSet(t, values)]);
+export const removeTrack = (t: TrackRef) => edit([make.trackRemove(t)]);
+export const addClip = (values?: Parameters<typeof make.clipAdd>[0]) => edit([make.clipAdd(values)]);
+export const setClip = (clip: string, values: Parameters<typeof make.clipSet>[1], fit = false) => edit([make.clipSet(clip, values, fit)]);
+export const removeClip = (clip: string, fit = false) => edit([make.clipRemove(clip, fit)]);
+export const setSceneLength = (length: number, fit = false) => edit([make.sceneLength(length, fit)]);
+export const bake = (id: string, property: string) => edit([make.bake(id, property)]);
+
+// Keys dragged: each `to` moves them from where they were when the drag began, the latest shown as it comes; `end`
+// writes the last one, `cancel` puts them back. With `refused`, it is told why a move is not made instead of the person.
+export function dragKeys(keys: KeysOf[], refused?: (why: string) => void) {
+  const live = liveEdits(refused);
+  return {
+    to: (s: Shift) => live.step([make.keysMove(keys, s)]),
+    end: () => live.end(),
+    cancel: () => live.cancel(),
+  };
+}
+
+/* --- names --- */
+const CAMERA_PROPERTIES: Record<string, Key> = { x: 'scene.camera.x', y: 'scene.camera.y', scale: 'scene.camera.scale', rotation: 'scene.camera.rotation' };
+// A clip as the person knows it: its name, or "Clip 2" by where it is among them.
+export function clipName(clip: SceneClip | string, s: ProjectScene | null = scene()): string {
+  const id = typeof clip === 'string' ? clip : clip.id, at = s?.clips.findIndex(c => c.id === id) ?? -1;
+  const named = typeof clip === 'string' ? s?.clips[at]?.name : clip.name;
+  return named || tr('clip.unnamed', { n: at + 1 || 1 });
+}
+// What a track moves, as the fields that set it are labelled: "X" of a layer, "Strength" of its glow, a bone's
+// rotation, the camera's zoom; an additive track's weight as what it adds to.
+export function propertyName(id: string, property: string, s: ProjectScene | null = scene()): string {
+  if (!id || id === CAMERA) return CAMERA_PROPERTIES[property] ? tr(CAMERA_PROPERTIES[property]) : property;
+  const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
+  const dot = property.indexOf('.');
+  if (dot > 0) {
+    const of = property.slice(0, dot), name = property.slice(dot + 1);
+    if (name === 'weight') {
+      const motions = slash > 0 ? layer?.bones?.find(b => b.id === id.slice(slash + 1))?.motions : layer?.motions;
+      const added = motions?.find(m => m.add === 'true' && m.id === of);
+      if (added) return propertyName(id, added.property, s);
+    }
+    const effect = layer?.effects.find(e => e.id === of);
+    if (effect) return `${effectLabel(layer!, effect)} · ${valueName(effect.type, name)}`;
+    if (of === 'sway') return valueName('sway', name);
+  }
+  if (slash > 0) return valueName('bone', property);
+  const kind = layer?.kind === 'group' ? 'node' : layer?.kind ?? 'node', own = valueName(kind, property);
+  return own !== property ? own : valueName('node', property);
+}
+// What holds a track: a layer, a bone, the camera.
+export function holderName(id: string, s: ProjectScene | null = scene()): string {
+  if (!id || id === CAMERA) return tr('layers.camera');
+  const slash = id.indexOf('/'), layer = findLayer(slash > 0 ? id.slice(0, slash) : id, s)?.layer;
+  if (!layer) return id;
+  return slash > 0 ? id.slice(slash + 1) : layerName(layer);
+}

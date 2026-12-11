@@ -262,6 +262,9 @@ export interface ProjectScene {
   name: string;
   width: number;   // its stage, in points: what places and sizes are measured in
   height: number;
+  length: number;  // the main timeline, in seconds: what keys of no clip, input or duration of their own run along
+  still: number;   // the moment of it the still picture is taken at
+  clips: SceneClip[];
   layers: SceneLayer[];  // from the bottom up
   camera: { motions: SceneMotion[] };
   // `area`: the ready-made shape a mask still has, or empty (editor/ready.ts AREAS), and where that begins, in
@@ -307,9 +310,33 @@ export interface SceneEffect {
 }
 // What moves a property: an attribute of the layer it is in, or `<effect>.<parameter>`. `keys` and `drive` set
 // it, `wave` and `wander` add to it.
+// A run of time that keys of several tracks share (scene-format.md "Clips"): `length` seconds, or along the input
+// `by` from 0 to 1; repeated as `repeat` says, after `delay`, with a rest of `gap` ("2-6": 2 to 6 s at random)
+// between runs. Named by the author, or not (editor/keyframes.ts clipName).
+export interface SceneClip {
+  id: string;
+  name: string;
+  length?: string;
+  by?: string;
+  repeat?: string;
+  delay?: string;
+  gap?: string;
+  seed?: string;
+  smoothing?: string;
+}
 export interface SceneMotion {
   kind: 'keys' | 'wave' | 'wander' | 'drive';
   property: string;
+  // Keys: in the clip of this id; added to what sets the property rather than setting it, as the track `id`
+  // whose `weight` (0 to 1) it is added at.
+  clip?: string;
+  add?: string;
+  id?: string;
+  weight?: string;
+  delay?: string;
+  gap?: string;
+  seed?: string;
+  hidden?: string;
   amplitude?: string;
   period?: string;
   phase?: string;
@@ -320,7 +347,7 @@ export interface SceneMotion {
   smoothing?: string;
   duration?: string;
   repeat?: string;
-  keys?: { at: string; value: string; ease?: string }[];
+  keys?: { at: string; value: string; ease?: string; bezier?: string }[];
 }
 // A value left to whoever uses the theme: shown among the theme's settings, under this name.
 export interface SceneSetting {
@@ -348,7 +375,7 @@ export interface SceneCatalog {
   effects: { type: string; moves: boolean; params: CatalogAttribute[] }[];
   presets: Record<string, Record<string, string>>;
   data: { name: string; words: string[] }[];
-  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys', number>;
+  most: Record<'layers' | 'nesting' | 'layerEffects' | 'effects' | 'particleLayers' | 'pictures' | 'motions' | 'keys' | 'allKeys' | 'clips', number>;
 }
 // Answers the project* ops (app/src/host_project.cpp): `why` is a sentence for the person, empty when they
 // declined or picked nothing; `made` the ids of what the edits made.
