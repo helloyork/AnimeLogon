@@ -2518,15 +2518,9 @@ void Host::LockInput(const json::Value &m) {
                              device == L"pen" ? LockSession::Device::Pen : device == L"touch" ? LockSession::Device::Touch : LockSession::Device::Mouse,
                              (float)(m[L"x"].Num() * session->width()), (float)(m[L"y"].Num() * session->height()), (int)m[L"wheel"].Num());
     }
-    std::wstring next;
-    if (a.themeStep) {
-        std::vector<std::wstring> ids;
-        for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-        next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-    }
     json::Writer w;
     w.BeginObject().Member(L"type", L"lockInput").Member(L"seq", m[L"seq"].Num()).Member(L"wake", a.wake);
-    w.Member(L"took", a.took).Member(L"theme", next).EndObject();
+    w.Member(L"took", a.took).EndObject();
     Send(w);
 }
 
@@ -2963,18 +2957,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // A component of the lock-screen preview that takes input, as it is this moment, cut to what it
         // touches: lock/<theme>/live/<instance>.bmp, X-Part-Box saying where. 204 when it is as last
         // sent. X-Live-Moving: it moves on its own, worth asking again soon. What a button held long
-        // enough did comes with it: X-Live-Wake, X-Live-Theme (the theme to show).
+        // enough did comes with it: X-Live-Wake.
         const size_t at = path.find(L"/live/");
         const std::wstring id = path.substr(5, at - 5), instance = path.substr(at + 6, path.size() - at - 6 - 4);
         if (LockSession *session = !IsIconic(hwnd_) ? LockFor(id, query) : nullptr) {
             const LockSession::Answer a = session->Tick();
             if (a.wake) liveHeaders += L"\r\nX-Live-Wake: 1";
-            if (a.themeStep) {
-                std::vector<std::wstring> ids;
-                for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
-                const std::wstring next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
-                if (!next.empty()) liveHeaders += L"\r\nX-Live-Theme: " + next;
-            }
             RECT where{};
             bool same = false, moving = false;
             int rate = kFpsDisplay;

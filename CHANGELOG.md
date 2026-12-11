@@ -74,6 +74,7 @@ Changes merged into the develop branch for the next release.
 - In a theme's menu, in the theme library and on the theme's page, **Duplicate…**, **Rename…**, **Credits…**, the two exports, **Publish to the Workshop…**, **New project from this theme** and resetting are now under **Edit**. **Customize**, **Preview lock screen**, favorites, rotation and **Delete…** stay where they were.
 - On a component's page, **Content** is open at first, as **Appearance** is, so that settings such as the ring spectrum's **Center**, which can hide the cover, are easy to find.
 - For scene authors, a `<wave>` or `<wander>` written before the `<keys>` or `<drive>` that sets the same property now adds to it, as the scene format always said, instead of being lost.
+- For component authors, `Theme.next()` and `Theme.previous()` are gone: a component can no longer show another theme while the lock screen is up. Which theme is shown is the person's choice, in the theme library and the theme rotation. A component whose markup calls them no longer loads, and in a script they are an error on that line.
 
 ### Fixed
 

@@ -78,7 +78,6 @@
 #include "storefeed.h"
 #include "servicecalls.h"
 #include "systemcontrol.h"
-#include "themestep.h"
 #include "trackfollow.h"
 #include "videocap.h"
 #include "wake.h"
@@ -183,11 +182,9 @@ struct Overlay {
     bool hadUser = false;        // somebody has been signed in to this session
     ULONGLONG seenAt = 0;        // when the parked wait saw the logon screen
     // What components asked of the wallpaper for as long as this screen is up (alc::WallpaperAction):
-    // the music's level and whether it is muted; and how many themes on (or back, below 0) they
-    // asked for, not yet shown (theme.next, theme.previous).
+    // the music's level and whether it is muted.
     float wallpaperLevel = 1.0f;
     bool wallpaperMute = false;
-    int themeSteps = 0;
     LUID card{};  // the graphics card the device was asked for (lockgpu.h); zero for Windows' default
 };
 
@@ -400,9 +397,6 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
             if (g_pressMedia) g_pressMedia->Do(o.action, media);
         } else if (isWallpaper) {
             DoWallpaper(wallpaper);
-        } else if (o.action == L"theme.next" || o.action == L"theme.previous") {
-            // Shown by the frame loop, which lays the screen out again: not from inside a message.
-            g_overlay.themeSteps += o.action == L"theme.next" ? 1 : -1;
         } else {
             g_pressLayer->Turn(o.instance, o.action);
         }
@@ -1148,7 +1142,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // What components asked of the wallpaper last time is over: the settings hold again.
     g_overlay.wallpaperLevel = 1.0f;
     g_overlay.wallpaperMute = false;
-    g_overlay.themeSteps = 0;
     g_music.SetLevel(1.0f);
 
     // Timed from here: covering the screen, opening the videos and setting up the components may
@@ -1855,8 +1848,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         }
     };
     if (!opt.windowed && !done && !musicOn) startMusic(0.0);
-    // Another theme's music, once the one before has faded out (a theme asked for, below).
-    bool musicDue = false;
     // Whether the plan has background music that can be heard, for wallpaper.volume.
     auto hasMusic = [&] {
         const animelogon::AudioSettings &a = settings.audio;
@@ -1994,10 +1985,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // No display was attached at the last look: the screen is still laid out for those before.
     bool displaysGone = false;
 
-    // Another installed theme components asked for (theme.next, theme.previous), for as long as the
-    // screen is up: settings.ini as loaded with that theme shown. Nothing is written, so the next lock
-    // shows what the settings say. Kept when the displays change meanwhile.
-    std::optional<animelogon::Settings> switched;
     // A scene's renderer and a plugin's engine are made for the layout they started with.
     auto anyScene = [](const plan::Plan &p) {
         return std::any_of(p.displays.begin(), p.displays.end(), [](const plan::Display &d) {
@@ -2010,37 +1997,25 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // frame: the new windows are made, drawn and shown over the old ones, which go only then. The
     // keyboard hook stays in, the videos keep playing where they were and the sound track with
     // them. `t` is the videos' clock. Fallback when only the long way will do: tearing the
-    // appearance down and going live afresh, as a layout with a scene wallpaper needs. `given`: the
-    // plan of a theme asked for (themeAfter), shown in place of what the settings say once its
-    // wallpaper is ready, with its own music.
+    // appearance down and going live afresh, as a layout with a scene wallpaper needs.
     enum class Relaid { Done, NoDisplays, Fallback, DeviceLost };
-    auto relayOut = [&](double t, plan::Plan *given = nullptr) -> Relaid {
+    auto relayOut = [&](double t) -> Relaid {
         const ULONGLONG began = GetTickCount64();
         Beat();
         std::wstring why;
-        const animelogon::Settings fresh = switched ? *switched : animelogon::rotation::LoadShown(&why);
-        plan::Plan next = given ? std::move(*given) : plan::Build(fresh, animelogon::EnumerateMonitors(), animelogon::DiskStore());
+        const animelogon::Settings fresh = animelogon::rotation::LoadShown(&why);
+        plan::Plan next = plan::Build(fresh, animelogon::EnumerateMonitors(), animelogon::DiskStore());
         // With no display at all the screen stays laid out for the displays it was made for, so
         // that the same displays coming back (a panel that powered down and dropped off its port)
         // are no change at all.
         if (next.displays.empty()) return Relaid::NoDisplays;
         madeFor = displaylayout::Current();
         if (anyScene(plan) || anyScene(next)) return Relaid::Fallback;
-        if (given)
-            ALOG(L"components: another theme was asked for -- showing it in place for this lock: %s", next.displays.front().themeId.c_str());
-        else
-            ALOG(L"overlay: the displays changed -- laying the screen out again in place: %zu display(s), %zu before",
-                 next.displays.size(), targets.size());
+        ALOG(L"overlay: the displays changed -- laying the screen out again in place: %zu display(s), %zu before",
+             next.displays.size(), targets.size());
         for (const std::wstring &p : next.problems) ALOG(L"theme: %s", p.c_str());
         for (const plan::Display &d : next.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
-        const plan::Music musicBefore = plan.music;
         plan = std::move(next);
-        // Another theme's music takes over once this one has faded out; the same music plays on.
-        if (given && !plan.music.SameAs(musicBefore)) {
-            audio.FadeOut(0.3f);
-            track.clear();
-            musicDue = true;
-        }
         targetPlan();
         requestImages();
         // The videos still shown play on, new ones open, the rest close (closing waits for their
@@ -2078,17 +2053,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         componentsStart();
         placeComponents();
         bool ready = true, changed = false;
-        // A theme asked for shows once its wallpaper is ready -- a video's first frame, an image read
-        // -- or after a second, the old windows up meanwhile.
-        for (const ULONGLONG until = GetTickCount64() + 1000; given && GetTickCount64() < until;) {
-            ready = true;
-            compose(t, &ready, &changed, nullptr);
-            if (ready) break;
-            Sleep(10);
-            Beat();
-        }
-        ready = true;
-        changed = false;
         const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, nullptr);
         if (!presenter.Render(pictures, 0.0f, 1.0f) && presenter.DeviceLost()) return Relaid::DeviceLost;
         rendered(pictures);
@@ -2107,34 +2071,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         return Relaid::Done;
     };
 
-    // The plan of the theme after the one the primary display shows (before it, unless `forward`),
-    // in the order themes are chosen from (themestep.h). A theme whose wallpaper is a scene or a
-    // plugin is passed over, as is one that does not load; none is chosen while a scene or a plugin
-    // is shown. False when there is none to show.
-    auto themeAfter = [&](bool forward, plan::Plan *out) -> bool {
-        if (plan.displays.empty() || anyScene(plan)) return false;
-        const animelogon::Settings base = switched ? *switched : settings;
-        std::vector<std::wstring> library;
-        for (const animelogon::ThemeEntry &e : animelogon::ListThemes()) library.push_back(e.id);
-        const plan::Display &primary = plan.displays.front();
-        const auto monitors = animelogon::EnumerateMonitors();
-        animelogon::Settings chosen;
-        const std::wstring id =
-            themestep::Next(themestep::Order(base.favorites, library), primary.themeId, forward, [&](const std::wstring &candidate) {
-                animelogon::Settings s = base;
-                s.theme = candidate;
-                if (s.monitorMode == animelogon::MonitorMode::PerMonitor)
-                    if (const auto own = s.screens.find(primary.monitorKey); own != s.screens.end()) own->second = candidate;
-                plan::Plan p = plan::Build(s, monitors, animelogon::DiskStore());
-                if (p.displays.empty() || anyScene(p) || p.displays.front().themeId != candidate) return false;
-                chosen = std::move(s);
-                *out = std::move(p);
-                return true;
-            });
-        if (id.empty()) return false;
-        switched = std::move(chosen);
-        return true;
-    };
     // What reached the glass on the first display, for the log.
     int shownFrames = 0;
     double firstT = -1.0, lastT = 0.0;
@@ -2626,39 +2562,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 end = LiveEnd::Dismissed;
                 break;
             }
-        }
-
-        // Another theme components asked for, shown in place, one step a turn; its music once the last
-        // has faded.
-        if (g_overlay.themeSteps != 0 && (emergency || g_overlay.woke)) g_overlay.themeSteps = 0;
-        if (g_overlay.themeSteps != 0) {
-            const bool forward = g_overlay.themeSteps > 0;
-            g_overlay.themeSteps += forward ? -1 : 1;
-            plan::Plan next;
-            if (opt.windowed || relayoutAt) {
-                g_overlay.themeSteps = 0;
-                ALOG(L"components: another theme was asked for -- not while %s", opt.windowed ? L"windowed" : L"the displays change");
-            } else if (!themeAfter(forward, &next)) {
-                g_overlay.themeSteps = 0;
-                ALOG(L"components: another theme was asked for -- there is none to show in place (a scene or plugin is shown, or no other theme)");
-            } else {
-                const Relaid relaid = relayOut(t, &next);
-                if (relaid == Relaid::DeviceLost) {
-                    ALOG(L"overlay: the graphics device was lost showing another theme -- exiting so a fresh one starts");
-                    end = LiveEnd::Leave;
-                    break;
-                }
-                if (relaid == Relaid::Fallback) {
-                    ALOG(L"overlay: another theme could not be shown in place -- laying the screen out again from the start");
-                    g_overlay.rebuildForDisplays = false;
-                    end = LiveEnd::Rebuild;
-                    break;
-                }
-            }
-        }
-        if (musicDue && !audio.Sounding() && !emergency) {
-            musicDue = false;
-            startMusic(t);
         }
 
         // The windows were laid out for displays that are no longer there.
