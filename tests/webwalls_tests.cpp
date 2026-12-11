@@ -383,8 +383,11 @@ struct WebWallsPage {
         const std::wstring folder = dir + L"\\page";
         library::UseForTests(dir + L"\\library");
         std::filesystem::create_directories(dir + L"\\library");
+        // Red, with a blue band across its top: a page with something on it shows at once, where one that is
+        // one colour all over would wait eight seconds to be sure (web::Sight), of the fifteen a run has to
+        // show something -- too few on a busy machine.
         Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#c00}</style></head>
-<body><script>
+<body><div style="height:20px;background:#00c"></div><script>
 addEventListener('mousedown', function () { document.body.style.background = '#0c0'; });
 wallpaperRegisterAudioListener(function () {});
 addEventListener('load', function () {
