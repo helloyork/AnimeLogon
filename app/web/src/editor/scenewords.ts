@@ -5,7 +5,7 @@ import { known, t, type Key } from '../i18n';
 import type { CatalogAttribute, ProjectScene, SceneEffect, SceneLayer, Setting } from '../types';
 import type { View } from './fields';
 import { addedAs, groundOf, isGround, scene, theCatalog } from './scene';
-import { AMOUNTS, strengthsOf } from './strengths';
+import { RATES, usualOf } from './presets';
 
 const named = (key: string, otherwise: string) => (known(key) ? t(key) : otherwise);
 
@@ -75,14 +75,14 @@ function reachOf(of: string, a: CatalogAttribute): [number, number] {
   const low = a.min ?? 0, high = a.max ?? 1;
   return part ? [Math.max(low, part[0]), Math.min(high, part[1])] : [low, high];
 }
-// What it most often is: of an effect offered in strengths the middle one's, of particles their kind's, else what
-// it is unwritten. `as` is what the effect was added as, or the particles' kind.
+// What it most often is: of an effect as it is added (presets.ts), of particles their kind's, else what it is
+// unwritten. `as` is what the effect was added as, or the particles' kind.
 function usual(of: string, a: CatalogAttribute, as: string): number {
   // What particles come to is most often what they were.
   const was = a.name.endsWith('-end') && theCatalog()?.layers.particles.find(x => x.name === a.name.slice(0, -4));
   if (was) return usual(of, was, as);
-  const set = of === 'particles' ? AMOUNTS[as] : strengthsOf(as, of);
-  return Number(set?.[1]?.[1][a.name] ?? (of === 'particles' ? theCatalog()?.presets[as]?.[a.name] : undefined) ?? a.default);
+  const set = of === 'particles' ? (as in RATES ? { rate: RATES[as] } : undefined) : usualOf(as, of);
+  return Number(set?.[a.name] ?? (of === 'particles' ? theCatalog()?.presets[as]?.[a.name] : undefined) ?? a.default);
 }
 export interface Scale {
   low: number;

@@ -10,6 +10,7 @@ import { cx, NumberInput, Segmented, TextInput } from '../ui/controls';
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, unwritten, type Edit, type Values } from './scene';
+import { useLit, type Lit } from './PresetRow';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -38,12 +39,17 @@ export function valueOf(o: Owner, a: CatalogAttribute): string {
   const raw = written(o)[a.name] ?? unwritten(a, o.bone ? {} : o.layer.attributes);
   return settingOf(raw)?.default ?? raw;
 }
+// A number as its row shows it, with its unit.
+export function saidValue(o: Owner, a: CatalogAttribute, v: number): string {
+  const c = scale(o, a);
+  return `${(v * c.factor).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`;
+}
 
 /* --- a number --- */
 const PLACES = 1000;
 // The slider runs over the part of the range one works in, unevenly where that helps (scenewords.ts scaleOf);
 // what is typed may be anything the format takes. `change` is told whether it is a step of a drag.
-export function SceneNumber({ id, label, detail, value, scale: c, modified = false, onReset, change }: {
+export function SceneNumber({ id, label, detail, value, scale: c, modified = false, onReset, lit, change }: {
   id: string;
   label: string;
   detail?: string;
@@ -51,6 +57,7 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
   scale: Scale;
   modified?: boolean;
   onReset?: () => void;
+  lit?: Lit;
   change: (v: number, live?: boolean) => Edit[];
 }) {
   const [held, setHeld] = useState<number | null>(null);
@@ -88,7 +95,7 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
     end,
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} scrub={scrub} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} lit={lit} scrub={scrub} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
       <input type="range" className="slider" id={id} aria-label={label} aria-valuetext={`${said(shown).toFixed(c.digits)} ${c.unit}`} min={0} max={PLACES} step={1} value={Math.round(place * PLACES)} style={{ '--f': String(place) } as CSSProperties}
         onChange={e => move(meant((c.low + (c.high - c.low) * (+e.currentTarget.value / PLACES) ** c.bend) * c.factor))}
         onKeyDown={e => {
@@ -112,7 +119,7 @@ export const range = (low: number, high: number, factor: number, digits: number,
 /* --- any value --- */
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], value = valueOf(o, a), label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
-  const id = `sc-${o.bone?.id ?? o.effect?.id ?? o.layer.id}-${a.name}`;
+  const owner = o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
   const set = (v: string | number | boolean | null) => [setting(o, { [a.name]: v })];
   const reset = { modified: raw !== undefined && !raw.startsWith('$'), onReset: () => void edit(set(null)) };
   const write = (v: string | number | boolean, gesture?: number) => void edit(set(v), gesture ? { gesture, live: true } : {});
@@ -123,7 +130,7 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
     return <>{mark}<Prop label={label} detail={detail} summary={said.text}><Moves o={o} a={a} says={said.text} /></Prop></>;
   }
   if (a.type === 'number' || a.type === 'integer') {
-    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} change={v => set(v)} /></>;
+    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} lit={lit} change={v => set(v)} /></>;
   }
   if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} write={write} /></>;
   if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;

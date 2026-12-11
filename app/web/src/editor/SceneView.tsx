@@ -7,19 +7,20 @@ import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
-import { Button, Crumbs, cx, IconButton, Segmented, Switch } from '../ui/controls';
+import { Button, Crumbs, cx, IconButton, Switch } from '../ui/controls';
 import { AddMotion } from './AddMenu';
 import { takeArea } from './areatool';
-import { ChoiceField, Prop } from './fields';
+import { ChoiceField } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
 import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
 import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
-import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName } from './scenewords';
+import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
+import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
-import { AMOUNTS, strengthAt, strengthsOf, type Strengths } from './strengths';
+import { PresetRow } from './PresetRow';
+import { offerOf } from './presets';
 
 export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (
@@ -67,26 +68,15 @@ export function Effects({ layer }: { layer: SceneLayer | undefined }) {
 }
 
 /* --- an effect --- */
-// The strengths it is offered in: a row over its values, which it sets together.
-export function StrengthRow({ s, has, set, label = tr('scene.preset') }: { s: Strengths; has: (name: string) => string; set: (v: Values) => void; label?: string }) {
-  const at = strengthAt(s, has);
-  return (
-    <>
-      <span />
-      <Prop label={label}>
-        <Segmented label={label} options={s.map(([key], i) => ({ value: String(i), label: tr(key) }))} value={String(at)} onChange={i => set(s[+i][1])} />
-      </Prop>
-    </>
-  );
-}
-
 export function EffectView({ layer, effect }: { layer: SceneLayer; effect: SceneEffect }) {
   useStore();
   askCatalog();
   const sections = useSections('effect', ['values', 'area']);
   const o: Owner = { layer, effect, of: effect.type }, info = effectInfo(effect.type), off = hidden(effect.params);
-  const byName = new Map(info?.params.map(a => [a.name, a])), strengths = strengthsOf(addedAs(effect), effect.type);
-  const free = strengths?.every(([, v]) => Object.keys(v).every(k => !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  const byName = new Map(info?.params.map(a => [a.name, a])), offer = offerOf(addedAs(effect), effect.type);
+  // What a preset sets is free to be set: no sound, data or setting has it.
+  const free = offer?.presets.every(v => Object.keys(v).every(k => byName.has(k) && !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  const said = (v: Values) => Object.entries(v).map(([k, x]) => `${valueName(effect.type, k)} ${saidValue(o, byName.get(k)!, +x!)}`).join(' · ');
   return (
     <>
       <Head title={effectLabel(layer, effect)} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={
@@ -98,7 +88,7 @@ export function EffectView({ layer, effect }: { layer: SceneLayer; effect: Scene
       {info && (
         <Section value="values" title={effectLabel(layer, effect)} sections={sections}>
           <div className="props scene-props">
-            {strengths && free && <StrengthRow s={strengths} has={name => valueOf(o, byName.get(name)!)} set={v => setEffect(effect.id, v)} />}
+            {offer && free && <PresetRow owner={effect.id} presets={offer.presets} look={offer.look} has={name => valueOf(o, byName.get(name)!)} edits={v => [{ do: 'effectSet', effect: effect.id, values: v }]} said={said} />}
             {inOrder(effect.type, info.params).map(a => <SceneField key={a.name} o={o} a={a} />)}
           </div>
         </Section>
@@ -209,8 +199,7 @@ function Together() {
 }
 
 function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections }) {
-  const all = attributesOf('particles'), o: Owner = { layer, of: 'particles' }, preset = layer.attributes.preset ?? '', amounts = AMOUNTS[preset];
-  const rate = all.find(a => a.name === 'rate');
+  const all = attributesOf('particles'), o: Owner = { layer, of: 'particles' }, preset = layer.attributes.preset ?? '';
   const set = (values: Values) => edit([{ do: 'set', id: layer.id, values }]);
   // Another kind is that kind as it comes: what was changed of the one before was for it.
   const change = (to: string) => {
@@ -227,7 +216,6 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
             {value === 'common' && preset && (
               <><span /><ChoiceField id="particles-kind" label={tr('scene.kind')} value={preset} modified={false} onReset={() => {}} options={Object.keys(theCatalog()?.presets ?? {}).map(p => ({ value: p, label: particlesName(p) }))} write={change} /></>
             )}
-            {value === 'common' && amounts && rate && <StrengthRow s={amounts} has={() => valueOf(o, rate)} set={set} />}
             {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
           </div>
         </Section>

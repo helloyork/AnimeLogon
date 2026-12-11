@@ -14,10 +14,12 @@ import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type Bone
 import { WeightSections } from './BoneWeights';
 import { ChoiceField } from './fields';
 import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
+import { PresetRow, useLit } from './PresetRow';
+import { SWINGS } from './presets';
 import { askCatalog, canAnimate, chainOf, chainsOf, edit, theCatalog, type Values } from './scene';
 import { boneIcon } from './sceneicons';
-import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { Head, StrengthRow } from './SceneView';
+import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
+import { Head } from './SceneView';
 import { layerName, valueDetail, valueName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
 
@@ -147,8 +149,11 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
   const sections = useSections('bone', ['sway', 'breath', 'head', 'bone']), list = theCatalog()?.layers.sway ?? [], bone = boneOf(layer, chain.id), id = boneId(layer, chain.id);
   const values = Object.fromEntries(Object.entries(bone.values).filter(([k]) => k.startsWith('sway.')).map(([k, v]) => [k.slice(5), v]));
   const o: Owner = { layer, of: 'sway', bone: { id, name: chain.name, values, motions: bone.motions, before: 'sway.' } };
-  const find = (name: string) => list.find(a => a.name === name), set = (v: Values) => edit([{ do: 'boneSet', id, values: Object.fromEntries(Object.entries(v).map(([k, x]) => ['sway.' + k, x])) }]);
-  const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), parents = parentsFor(layer, chain);
+  const find = (name: string) => list.find(a => a.name === name);
+  const period = find('period'), swings = +(values.swings ?? 1), others = beside(layer, chain), parents = parentsFor(layer, chain), periodLit = useLit(id, 'period');
+  // A wind is written for its number of swings; this chain may repeat after another number of them.
+  const wind = (v: Values) => [{ do: 'boneSet', id, values: { 'sway.strength': v.strength, 'sway.period': +((Number(v.period) / SWINGS) * swings).toFixed(4) } }];
+  const windSaid = (v: Values) => `${valueName('sway', 'strength')} ${saidValue(o, find('strength')!, Number(v.strength))} · ${valueName('sway', 'period')} ${(Number(v.period) / SWINGS).toFixed(1)} ${tr('unit.seconds')}`;
   // What a wind sets is free to be set: no sound or setting has it.
   const free = !values.strength?.startsWith('$') && !bone.motions.some(m => m.property === 'sway.strength' && (m.kind === 'drive' || m.kind === 'keys'));
   const head = <Head title={chain.name} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={<ChainItems layer={layer} chain={chain} />} />;
@@ -163,10 +168,10 @@ export function ChainView({ layer, chain }: { layer: SceneLayer; chain: BoneChai
           <>
             <div className="props scene-props">
               {/* The period is said for one swing, whatever the number of them after which it repeats. */}
-              {free && <StrengthRow label={tr('bones.wind')} s={WINDS} has={name => (name === 'period' ? String((+valueOf(o, period) / swings) * 3) : valueOf(o, find(name)!))} set={v => set({ ...v, period: (+v.period! / 3) * swings })} />}
+              {free && <PresetRow owner={id} presets={WINDS.presets} look={WINDS.look} has={name => (name === 'period' ? String((+valueOf(o, period) / swings) * SWINGS) : valueOf(o, find(name)!))} edits={wind} said={windSaid} />}
               <SceneField o={o} a={find('strength')!} />
               <span />
-              <SceneNumber id="bone-period" label={valueName('sway', 'period')} detail={valueDetail('sway', 'period')} value={+valueOf(o, period) / swings} scale={range(0.5, 12, 1, 1, tr('unit.seconds'), { min: 0.2, max: 60, bend: 1.6 })}
+              <SceneNumber id="bone-period" label={valueName('sway', 'period')} detail={valueDetail('sway', 'period')} value={+valueOf(o, period) / swings} scale={range(0.5, 12, 1, 1, tr('unit.seconds'), { min: 0.2, max: 60, bend: 1.6 })} lit={periodLit}
                 change={v => [{ do: 'boneSet', id, values: { 'sway.period': +(v * swings).toFixed(4) } }]} />
               {['lag', 'phase', 'irregularity', 'lean'].map(n => find(n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
             </div>

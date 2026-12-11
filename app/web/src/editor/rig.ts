@@ -4,7 +4,7 @@
 import { newGesture } from '../preview';
 import { getState, select, toast } from '../store';
 import type { BoneChain, ProjectAnswer, SceneBone, SceneLayer, SceneMotion } from '../types';
-import { strengthsOf } from './strengths';
+import { offerOf, SWINGS } from './presets';
 import { ask, chainPart, chainsOf, edit, findLayer, groundOf, scene, type Edit, type Values } from './scene';
 
 /* --- what there is --- */
@@ -31,10 +31,9 @@ export function boneOf(layer: SceneLayer, chain: string): SceneBone {
 }
 
 /* --- swaying --- */
-// So many swings make up a period, after which everything repeats: an irregular sway needs some.
-const SWINGS = 3;
-export const WINDS = strengthsOf('sway', 'sway')!;
-const USUAL: Values = { ...WINDS[1][1], swings: SWINGS, lag: 0.35, irregularity: 0.35 };
+// So many swings make up a period, after which everything repeats: an irregular sway needs some (presets.ts SWINGS).
+export const WINDS = offerOf('sway', 'sway')!;
+const USUAL: Values = { ...WINDS.presets[1], swings: SWINGS, lag: 0.35, irregularity: 0.35 };
 // Strands side by side swing a little apart. How far, in swings, and another irregularity.
 const APART = 0.13;
 const apart = (n: number): Values => ({ phase: +((n * APART) % 1).toFixed(2), seed: n });

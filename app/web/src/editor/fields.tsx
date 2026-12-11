@@ -43,7 +43,8 @@ function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void 
 // `summary` is the value as the heading of its section says it while the section is folded, after
 // the label. With `scrub`, the value is dragged by its label, left and right, as in image editors: it is given how many
 // pixels the pointer has gone since the press, and whether Shift is held.
-export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, scrub, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; scrub?: Scrub; children: ReactNode }) {
+// `lit` lights the row up, as a preset that sets it is pointed at or chosen (PresetRow.tsx).
+export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, scrub, lit, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; scrub?: Scrub; lit?: 'hover' | 'chosen'; children: ReactNode }) {
   const said = useSummary<HTMLLabelElement>(summary ? `${label} ${summary}` : null);
   const press = (e: ReactPointerEvent<HTMLLabelElement>) => {
     if (!scrub || e.button !== 0) return;
@@ -69,10 +70,10 @@ export function Prop({ id, label, detail, modified = false, onReset, top, sub, s
   };
   return (
     <>
-      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub', scrub && 'scrub')} htmlFor={id} id={id ? id + '-label' : undefined} onPointerDown={scrub ? press : undefined}>
+      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub', scrub && 'scrub', lit && 'lit-' + lit)} htmlFor={id} id={id ? id + '-label' : undefined} onPointerDown={scrub ? press : undefined}>
         <Name label={label} detail={detail} />
       </label>
-      <div className="pctl">
+      <div className={cx('pctl', lit && 'lit-' + lit)}>
         <div className="pmain">{children}</div>
         <Reset modified={modified} onReset={onReset} />
       </div>
