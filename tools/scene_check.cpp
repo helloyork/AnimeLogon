@@ -580,7 +580,8 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                                                       : L"%zu picture files take %s of video memory once compressed",
                                   largest.size(), Megabytes(textures).c_str()) + big);
     for (const auto &[id, r] : rigs)
-        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()));
+        summary->push_back(Format(L"rig %s: %zu bones, %zu vertices", id.c_str(), r->bones.size(), r->mesh.vertices.size()) +
+                           (r->shapes.empty() ? L"" : Format(L", %zu shape%s", r->shapes.size(), r->shapes.size() == 1 ? L"" : L"s")));
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
     if (!sounds.empty()) {

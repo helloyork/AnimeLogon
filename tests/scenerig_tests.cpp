@@ -1336,3 +1336,33 @@ TEST(SceneShapedLayerIsPickedWhereItIs) {
     };
     CHECK(at(115, 120) == L"l back" && at(68, 120) == L"back" && at(37, 120) == L"l back");
 }
+
+// In a project, a layer's shapes stay while its rig is made again with them, and go with the rig.
+TEST(ProjectsKeepTheShapesTheirRigsStillHave) {
+    namespace edit = app::sceneedit;
+    edit::Moment m;
+    m.scene.document = Scene(Layer("<bone id=\"red-1\" rotation=\"3\"/><shape id=\"lean\" weight=\"0.5\"/>"
+                                   "<shape id=\"lift\"><wave property=\"weight\" amplitude=\"0.5\" period=\"2\"/></shape>"));
+    for (const wchar_t *id : {L"hair", L"other", L"blink", L"tip", L"bones"}) m.scene.pixels[id] = std::wstring(L"pixels-") + id;
+    CHECK(Parses(m.scene.document));
+    const auto shapesOf = [](const edit::Result &r) {
+        std::wstring ids;
+        sg::Document d;
+        if (r && Parses(r.moment->scene.document, &d))
+            for (const sg::Shape &s : d.nodes[0].shapes) ids += (ids.empty() ? L"" : L" ") + s.id;
+        return ids;
+    };
+    // Made again with only one of the shapes: that one stays, with its weight; the bones are as before.
+    rig::Rig r;
+    CHECK(rig::Read(ShapedRig().data(), ShapedRig().size(), &r, nullptr));
+    r.shapes.pop_back();
+    app::rigedit::Made made;
+    made.rig = std::make_shared<const rig::Rig>(r);
+    for (const rig::BoundBone &b : r.bones) made.bones.emplace_back(b.id, b.id);
+    const edit::Result bent = edit::Bend(m, L"l", L"pixels-new", made);
+    CHECK(shapesOf(bent) == L"lean" && bent.moment->scene.document.find("weight=\"0.5\"") != std::string::npos &&
+          bent.moment->scene.document.find("rotation=\"3\"") != std::string::npos);
+    // Without a rig, without its bones and shapes.
+    const edit::Result gone = edit::RemoveAsset(m, L"bones");
+    CHECK(gone && shapesOf(gone).empty() && gone.moment->scene.document.find("<bone") == std::string::npos);
+}
