@@ -211,11 +211,14 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const reset = { modified: !placed && changedFrom(raw, unwritten(a, o.bone ? {} : o.layer.attributes)), onReset: () => void edit(set(null)) };
   const write = (v: string | number | boolean, gesture?: number) => void edit(set(v), gesture ? { gesture, live: true } : {});
   const bindable = a.type === 'number' || a.type === 'integer' || a.type === 'color';
-  const b = bindable ? bindingNow(o, a) : 'none', bind = bindable ? <Bind o={o} a={a} b={b} /> : undefined;
+  // Whether its binding is open is kept here, so that it stays open while the row changes with what it is bound to.
+  const [open, setOpen] = useState(false);
+  const b = bindable ? bindingNow(o, a) : 'none', bind = bindable ? <Bind o={o} a={a} b={b} open={open} setOpen={setOpen} /> : undefined;
   const mark = <KeyMark on={b === 'keys'} />;
   // What sets it by itself leaves nothing to set here: the row says what does, and opens it.
   if (takesWhole(b)) {
-    return <>{mark}<Prop label={label} detail={detail} summary={saidOf(o, a, b)} bind={bind} lit={lit}><Bind o={o} a={a} b={b} says={saidOf(o, a, b)} /></Prop></>;
+    const says = saidOf(o, a, b);
+    return <>{mark}<Prop label={label} detail={detail} summary={says} bind={bind} lit={lit}><button type="button" className="moved-by" onClick={() => setOpen(true)}>{says}</button></Prop></>;
   }
   if (a.type === 'number' || a.type === 'integer') {
     return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} bind={bind} lit={lit} change={v => set(v)} /></>;
@@ -293,18 +296,15 @@ const BIND_ICONS: Record<Binding, ReactNode> = {
   none: <Link16Regular />, keys: <Diamond16Regular />, sound: <MusicNote216Regular />, data: <Clock16Regular />, wave: <ArrowSync16Regular />, user: <People16Regular />,
 };
 
-// At the end of a value's row: what it is bound to, which opens where that is chosen and set. With `says`, the
-// words that stand in the row in place of a control that would set nothing.
-function Bind({ o, a, b, says }: { o: Owner; a: CatalogAttribute; b: Binding; says?: string }) {
+// At the end of a value's row: what it is bound to, which opens where that is chosen and set.
+function Bind({ o, a, b, open, setOpen }: { o: Owner; a: CatalogAttribute; b: Binding; open: boolean; setOpen: (open: boolean) => void }) {
   const name = valueName(o.of, a.name);
   return (
-    <Popover positioning={{ position: 'before', align: 'top', offset: 8 }} trapFocus>
+    <Popover open={open} onOpenChange={(_, d) => setOpen(d.open)} positioning={{ position: 'before', align: 'top', offset: 8 }} trapFocus>
       <PopoverTrigger disableButtonEnhancement>
-        {says ? <button type="button" className="moved-by">{says}</button> : (
-          <button type="button" className={cx('bind', b !== 'none' && 'on')} aria-label={tr('moves.open', { name })} title={b === 'none' ? tr('moves.open', { name }) : saidOf(o, a, b)}>
-            {BIND_ICONS[b]}
-          </button>
-        )}
+        <button type="button" className={cx('bind', b !== 'none' && 'on')} aria-label={tr('moves.open', { name })} title={b === 'none' ? tr('moves.open', { name }) : saidOf(o, a, b)}>
+          {BIND_ICONS[b]}
+        </button>
       </PopoverTrigger>
       <PopoverSurface className="pop bind-pop" aria-label={tr('moves.open', { name })}><BindPanel o={o} a={a} /></PopoverSurface>
     </Popover>

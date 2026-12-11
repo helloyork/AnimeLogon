@@ -79,7 +79,9 @@ function editName(e: Args, all: Args[]): string {
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
     case 'wear': return said('step.change', nameOf(id));
-    case 'setting': case 'settingRemove': return said('step.change', nameOf(str(e.on) || id));
+    case 'setting': return said('step.change', nameOf(str(e.on) || id));
+    // A setting taken away is named as it was shown to whoever uses the theme.
+    case 'settingRemove': return said('step.change', scene()?.settings?.find(x => x.id === id)?.label || nameOf(id));
   }
   return '';
 }
