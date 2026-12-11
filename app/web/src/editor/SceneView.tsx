@@ -145,7 +145,7 @@ const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', '
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const s = useStore();
   askCatalog();
-  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['kind', 'common'] : ['effects', 'look', 'place']);
+  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['kind', 'common', 'depth'] : ['effects', 'look', 'place']);
   const all = attributesOf(layer.kind), name = layerName(layer), top = s.project?.scene?.layers.some(l => l.id === layer.id);
   const pick = (names: string[]) => names.map(n => all.find(a => a.name === n)).filter((a): a is CatalogAttribute => !!a);
   const o = (of: string): Owner => ({ layer, of });

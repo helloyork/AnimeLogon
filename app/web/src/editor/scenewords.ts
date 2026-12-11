@@ -53,6 +53,7 @@ const UNITS: Record<string, Unit> = {
   'sway.strength': 'degrees', 'sway.lean': 'degrees', lag: 'share', phase: 'share', irregularity: 'share',
   'node.x': 'width', 'node.width': 'width', 'node.y': 'height', 'node.height': 'height',
   'particles.size': 'height', 'particles.size-end': 'height', 'particles.sway': 'height', 'particles.speed': 'speed', 'particles.wind': 'speed', 'particles.gravity': 'pull',
+  'size-random': 'share', 'speed-random': 'share', 'opacity-random': 'share', 'spin-random': 'share', 'rotation-random': 'degrees', distance: 'share', focus: 'share', defocus: 'share',
 };
 const unitOf = (of: string, name: string): Unit => UNITS[`${of}.${name}`] ?? UNITS[name] ?? 'plain';
 
@@ -63,6 +64,7 @@ const REACH: Record<string, [number, number]> = {
   'particles.rate': [0, 800], 'particles.lifetime': [0.1, 30], 'particles.speed': [0, 2000], 'particles.gravity': [-500, 500], 'particles.wind': [-400, 400],
   'particles.size': [0, 160], 'particles.size-end': [0, 160], 'particles.spin': [-720, 720], 'particles.sway': [0, 200],
   'particles.stretch': [0, 0.2], 'particles.max': [1, 4000], 'particles.seed': [0, 100],
+  'particles.size-random': [0, 3], 'particles.speed-random': [0, 3], 'particles.spin-random': [0, 3], 'particles.rotation-random': [-180, 360],
   'sway.strength': [0, 60], 'sway.lean': [-60, 60], 'sway.lag': [0, 1],
   period: [0.2, 20], angle: [-180, 180], 'flow.direction': [-180, 180], 'water.direction': [-180, 180], 'water.speed': [0, 4], 'water.size': [0.1, 4], 'flow.speed': [0, 2], 'haze.speed': [0, 3], 'rings.speed': [0, 3],
   'speed-x': [-1, 1], 'speed-y': [-1, 1], 'glow.radius': [0, 0.2], 'glow.strength': [0, 2], 'rays.strength': [0, 2], 'wave.amplitude': [0, 0.05], 'wave.length': [0.01, 1],
@@ -156,5 +158,7 @@ export function inOrder(type: string, params: CatalogAttribute[]) {
 // A layer of particles has many: the first group is open, the others fold.
 export const PARTICLE_GROUPS: [string, Key, string[]][] = [
   ['common', 'scene.particles', ['rate', 'size', 'speed', 'wind', 'color']],
+  // Each particle its own, and near and far: what keeps them from looking pasted on.
+  ['depth', 'scene.depth', ['size-random', 'opacity-random', 'speed-random', 'rotation-random', 'spin-random', 'distance', 'focus', 'defocus']],
   ['motion', 'scene.motion', ['emit', 'angle', 'spread', 'gravity', 'drag', 'sway', 'spin', 'lifetime', 'fade', 'twinkle', 'stretch', 'size-end', 'opacity-end', 'color-end']],
 ];
