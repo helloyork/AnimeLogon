@@ -1,6 +1,7 @@
 #include "effectthumbs.h"
 
 #include <objbase.h>
+#include <timeapi.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -13,6 +14,8 @@
 #include "animelogon/scenelive.h"
 
 #include "projectfolder.h"
+
+#pragma comment(lib, "winmm.lib")
 
 using Microsoft::WRL::ComPtr;
 using namespace animelogon;
@@ -225,9 +228,7 @@ void Maker::Loop() {
                 ALOG(L"effect thumbnails: the renderer goes, after %llu s with nothing to draw", (unsigned long long)(kIdleMs / 1000));
                 live_.reset();
                 process_ = 0;
-                pictureOf_.reset();
-                pictured_ = nullptr;
-                picture_.reset();
+                pictures_.clear();
                 continue;
             }
             if (stop_) break;
@@ -245,19 +246,24 @@ void Maker::Loop() {
     if (SUCCEEDED(com)) CoUninitialize();
 }
 
-bool Maker::Picture(const Batch &batch, std::wstring *why) {
-    if (pictured_ == &batch && picture_) return true;
-    pictured_ = nullptr;
-    picture_ = Smaller(batch.picture ? batch.picture() : nullptr, std::clamp(batch.side, 16, kMaxSide));
-    if (!picture_ || picture_->format != sd::Format::Color) {
-        *why = L"the picture cannot be read";
-        picture_.reset();
-        return false;
+const Maker::Shrunk *Maker::Picture(const Batch &batch, const std::wstring &name, std::wstring *why) {
+    if (batch.project != picturesOf_) {
+        pictures_.clear();
+        picturesOf_ = batch.project;
     }
-    pictureName_ = project::NameOf(*picture_);
-    spriteName_ = batch.sprite ? project::NameOf(*batch.sprite) : L"";
-    pictured_ = &batch;
-    return true;
+    const int side = std::clamp(batch.side, 16, kMaxSide);
+    const std::wstring key = name + L"@" + std::to_wstring(side);
+    if (const auto it = pictures_.find(key); it != pictures_.end()) return &it->second;
+    Shrunk shrunk;
+    shrunk.pixels = Smaller(batch.picture ? batch.picture(name) : nullptr, side);
+    if (!shrunk.pixels || shrunk.pixels->format != sd::Format::Color) {
+        *why = L"the picture cannot be read";
+        return nullptr;
+    }
+    shrunk.name = project::NameOf(*shrunk.pixels);
+    // A few: the picture of the layer selected, and the background's.
+    if (pictures_.size() >= 4) pictures_.clear();
+    return &(pictures_[key] = std::move(shrunk));
 }
 
 Made Maker::Draw(const Job &job) {
@@ -274,14 +280,23 @@ Made Maker::Draw(const Job &job) {
     // One the renderer would refuse is refused here, without it.
     scenegraph::Document document;
     if (!scenegraph::Parse(ask.document, scenegraph::Mode::Package, &document, &made.why)) return made;
-    if (!Picture(batch, &made.why)) return made;
-    pictureOf_ = job.batch;
     sd::State state;
     state.document = ask.document;
-    state.pixels[L"picture"] = pictureName_;
-    if (!spriteName_.empty() && ask.document.find("id=\"sprite\"") != std::string::npos) state.pixels[L"sprite"] = spriteName_;
-    const sd::Source source = [picture = picture_, sprite = batch.sprite, pictureName = pictureName_, spriteName = spriteName_](const std::wstring &name) {
-        return name == pictureName ? picture : name == spriteName ? sprite : nullptr;
+    sd::PixelsRef picture;
+    std::wstring pictureName, spriteName;
+    if (ask.document.find("id=\"picture\"") != std::string::npos) {
+        const Shrunk *shrunk = Picture(batch, ask.picture, &made.why);
+        if (!shrunk) return made;
+        picture = shrunk->pixels;
+        pictureName = shrunk->name;
+        state.pixels[L"picture"] = pictureName;
+    }
+    if (batch.sprite && ask.document.find("id=\"sprite\"") != std::string::npos) {
+        spriteName = project::NameOf(*batch.sprite);
+        state.pixels[L"sprite"] = spriteName;
+    }
+    const sd::Source source = [picture, sprite = batch.sprite, pictureName, spriteName](const std::wstring &name) {
+        return !name.empty() && name == pictureName ? picture : !name.empty() && name == spriteName ? sprite : nullptr;
     };
     if (live_ && (liveWidth_ != width || liveHeight_ != height)) live_.reset();
     if (!live_) {
@@ -299,6 +314,12 @@ Made Maker::Draw(const Job &job) {
     }
     std::vector<uint8_t> strip((size_t)width * height * 4 * frames);
     scene::LiveFrame frame;
+    // A frame is there a millisecond or two after it is asked for, but each look for it would wait for the system's
+    // next tick, 15.6 ms away, two of them a frame: the ticks come every millisecond while the frames are drawn.
+    struct Ticks {
+        const bool fine = timeBeginPeriod(1) == TIMERR_NOERROR;
+        ~Ticks() { if (fine) timeEndPeriod(1); }
+    } ticks;
     for (int i = 0; i < frames; ++i) {
         scene::Inputs inputs;
         inputs.data.time = ask.from + ask.step * i;

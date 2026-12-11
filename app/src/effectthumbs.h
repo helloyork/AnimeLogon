@@ -33,11 +33,12 @@ constexpr int kMaxWidth = 480, kMaxHeight = 320;
 // The longest side the picture is drawn from: thumbnails are small, a picture of the project may be 8192 across.
 constexpr int kMaxSide = 2048;
 
-// One thumbnail: a scene (scenegraph::Mode::Package) whose <image id="picture"> is the picture of the batch it is
-// in, and whose <image id="sprite">, if it has one, the batch's sprite; drawn at `frames` moments `step` seconds
+// One thumbnail: a scene (scenegraph::Mode::Package) whose <image id="picture">, if it has one, is the batch's
+// picture `picture`, and whose <image id="sprite"> the batch's sprite; drawn at `frames` moments `step` seconds
 // apart from `from`.
 struct Ask {
     std::wstring key;  // the page's name for it: letters, digits and '-', at most 80
+    std::wstring picture;
     std::string document;
     double from = 0, step = 0;
     int frames = 1;
@@ -45,8 +46,9 @@ struct Ask {
 // Thumbnails of one picture, each `width` x `height` a frame.
 struct Batch {
     std::wstring project;  // whose they are: those kept are let go of when another is asked for
-    // The picture, read on the thread that draws: from the project's folder, or the wallpaper it was made from.
-    std::function<animelogon::scenedraft::PixelsRef()> picture;
+    // A picture by the name the page gives it, read on the thread that draws: from the project's folder, or with
+    // none the wallpaper the project was made from.
+    std::function<animelogon::scenedraft::PixelsRef(const std::wstring &name)> picture;
     animelogon::scenedraft::PixelsRef sprite;  // what particles wear, or null
     int width = 0, height = 0;
     int side = kMaxSide;  // the longest side the picture is made smaller to before it is drawn
@@ -108,8 +110,12 @@ private:
     };
     void Loop();
     Made Draw(const Job &job);
-    // The picture of the batch being drawn, made smaller, and its name.
-    bool Picture(const Batch &batch, std::wstring *why);
+    // A picture of the batch being drawn, made smaller, and the name of its pixels.
+    struct Shrunk {
+        animelogon::scenedraft::PixelsRef pixels;
+        std::wstring name;
+    };
+    const Shrunk *Picture(const Batch &batch, const std::wstring &name, std::wstring *why);
     void Keep(const std::wstring &key, std::shared_ptr<const std::vector<uint8_t>> jpeg);
 
     HWND window_;
@@ -127,10 +133,8 @@ private:
     // The thread's own.
     std::unique_ptr<animelogon::scene::Live> live_;
     int liveWidth_ = 0, liveHeight_ = 0;
-    const Batch *pictured_ = nullptr;  // the batch whose picture is made
-    std::shared_ptr<const Batch> pictureOf_;  // and kept, so that it is not another at the same address
-    animelogon::scenedraft::PixelsRef picture_;
-    std::wstring pictureName_, spriteName_;
+    std::wstring picturesOf_;                // the project the pictures made smaller are of
+    std::map<std::wstring, Shrunk> pictures_;  // by the page's name and the side they were made smaller to
     std::atomic<DWORD> process_{0};
 
     std::thread thread_;

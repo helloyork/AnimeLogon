@@ -2,12 +2,12 @@
 // the page's list of them, tell the page as each is drawn, and let go of them with the project.
 //
 // From the page:
-//   effectThumbs {picture, width, height, side, sprite, list}
-//       `picture`: the name of the pixels of the project's picture they are of; empty for the picture the project
-//       was made from while it is not yet a scene. `width` x `height`: a frame. `side`: the longest side the
-//       picture is made smaller to. `sprite` {width, height, bytes}: what particles wear, B G R A in base64.
-//       `list` [{key, document, from, step, frames}]: in the order they are to be drawn, in place of any
-//       asked for before and not drawn yet.
+//   effectThumbs {width, height, side, sprite, list}
+//       `width` x `height`: a frame. `side`: the longest side a picture is made smaller to. `sprite` {width,
+//       height, bytes}: what particles wear, B G R A in base64. `list` [{key, picture, document, from, step,
+//       frames}]: in the order they are to be drawn, in place of any asked for before and not drawn yet; `picture`
+//       the name of the pixels of the project's picture the scene's "picture" is, empty for the picture the
+//       project was made from while it is not yet a scene.
 // To the page:
 //   effectThumb {key, ok, frames}   drawn, and to be fetched as fx/<key>.jpg; or not (ok false)
 #include "host.h"
@@ -30,18 +30,16 @@ void Host::EffectThumbs(const json::Value &m) {
     batch->width = (int)m[L"width"].Num();
     batch->height = (int)m[L"height"].Num();
     batch->side = (int)m[L"side"].Num(effectthumbs::kMaxSide);
-    const std::wstring picture = m[L"picture"].Str();
-    if (!picture.empty()) {
-        // From the project's folder, which goes with the project: not once the gate is closed.
-        batch->picture = [gate = effectGate_, folder = projects_.folder(), picture]() -> scenedraft::PixelsRef {
-            std::lock_guard<std::mutex> lock(gate->mutex);
-            return gate->closed ? nullptr : folder->Get(picture);
-        };
-    } else {
-        WallpaperInfo w;
-        if (library_.stores().Store().LoadWallpaper(library_.Edited(projects_.id()).wallpaper, &w, nullptr) && w.kind == WallpaperKind::Image)
-            batch->picture = [w] { return projectbuild::ReadWallpaper(w); };
-    }
+    // The picture the project was made from, for one that is not yet a scene.
+    WallpaperInfo w;
+    const bool wallpaper = !projects_.now().animation &&
+                           library_.stores().Store().LoadWallpaper(library_.Edited(projects_.id()).wallpaper, &w, nullptr) && w.kind == WallpaperKind::Image;
+    // Else from the project's folder, which goes with the project: not once the gate is closed.
+    batch->picture = [gate = effectGate_, folder = projects_.folder(), wallpaper, w](const std::wstring &name) -> scenedraft::PixelsRef {
+        if (name.empty()) return wallpaper ? projectbuild::ReadWallpaper(w) : nullptr;
+        std::lock_guard<std::mutex> lock(gate->mutex);
+        return gate->closed ? nullptr : folder->Get(name);
+    };
     if (const json::Value &s = m[L"sprite"]; s.IsObject()) {
         auto sprite = std::make_shared<scenedraft::Pixels>();
         sprite->width = (int)s[L"width"].Num();
@@ -53,6 +51,7 @@ void Host::EffectThumbs(const json::Value &m) {
     for (const json::Value &a : m[L"list"].Items()) {
         effectthumbs::Ask ask;
         ask.key = a[L"key"].Str();
+        ask.picture = a[L"picture"].Str();
         ask.document = ToUtf8(a[L"document"].Str());
         ask.from = a[L"from"].Num();
         ask.step = a[L"step"].Num();

@@ -105,13 +105,13 @@ TEST(EffectThumbnailsAreDrawnInTheOrderAskedAndKept) {
     const sd::PixelsRef picture = Stripes(640, 400);
     auto batch = std::make_shared<Batch>();
     batch->project = L"p1";
-    batch->picture = [picture] { return picture; };
+    batch->picture = [picture](const std::wstring &) { return picture; };
     batch->width = 80;
     batch->height = 50;
     batch->side = 320;
-    batch->asks.push_back({L"waves", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"wave\" amplitude=\"0.08\" length=\"0.5\" period=\"1\" direction=\"vertical\"/></layer>"), 0, 0.25, 4});
-    batch->asks.push_back({L"grey", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"grade\" saturation=\"0\"/></layer>"), 0, 0, 1});
-    batch->asks.push_back({L"wrong", Scene("<hologram/>"), 0, 0, 1});
+    batch->asks.push_back({L"waves", L"p", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"wave\" amplitude=\"0.08\" length=\"0.5\" period=\"1\" direction=\"vertical\"/></layer>"), 0, 0.25, 4});
+    batch->asks.push_back({L"grey", L"p", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"grade\" saturation=\"0\"/></layer>"), 0, 0, 1});
+    batch->asks.push_back({L"wrong", L"p", Scene("<hologram/>"), 0, 0, 1});
     maker.Ask(batch);
     std::vector<Made> made = Wait(maker, 3);
     CHECK(made.size() == 3);
@@ -126,7 +126,7 @@ TEST(EffectThumbnailsAreDrawnInTheOrderAskedAndKept) {
     // Asked again, those kept are there at once, and only the rest is drawn.
     batch = std::make_shared<Batch>(*batch);
     batch->asks.erase(batch->asks.begin() + 2);
-    batch->asks.push_back({L"blur", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"blur\" radius=\"0.05\"/></layer>"), 0, 0, 1});
+    batch->asks.push_back({L"blur", L"p", Scene("<layer source=\"picture\" full=\"true\"><effect type=\"blur\" radius=\"0.05\"/></layer>"), 0, 0, 1});
     maker.Ask(batch);
     made = Wait(maker, 3);
     CHECK(made.size() == 3 && made[0].ms == 0 && made[1].ms == 0 && made[2].key == L"blur" && made[2].ok);
