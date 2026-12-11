@@ -8,7 +8,7 @@ import { openDialog, select, startAdding, toast, useStore } from '../store';
 import { takeArea } from './areatool';
 import type { ProjectScene, SceneLayer } from '../types';
 import { IconButton } from '../ui/controls';
-import { behindFigure, CAMERA_MOVES, FALLING, MOTIONS, plain, type Ready } from './ready';
+import { behindFigure, CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, plain, type Ready } from './ready';
 import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, findLayer, nextId, scene, theCatalog } from './scene';
 import { cameraIcon, effectIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
 import { effectName, layerName, particlesName } from './scenewords';
@@ -51,7 +51,8 @@ async function addFill() {
   if (done?.made[0]) select(done.made[0]);
 }
 async function addParticles(preset: string) {
-  const done = await change(s => [{ do: 'add', kind: 'particles', preset, ...behindFigure(s) }]);
+  const values = OTHER_PARTICLES[preset];
+  const done = await change(s => [{ do: 'add', kind: 'particles', preset, ...behindFigure(s) }, ...(values ? [{ do: 'set', id: nextId('particles', s), values }] : [])]);
   if (done?.made[0]) select(done.made[0]);
 }
 

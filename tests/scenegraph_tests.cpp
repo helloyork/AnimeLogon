@@ -173,6 +173,27 @@ TEST(SceneGraphKeepsItsLimits) {
     CHECK(!Parses(kAssets + "<particles max=\"15000\"/><particles max=\"6000\"/>"));
 }
 
+// Particles take ranges, two numbers within what each allows, and a distance with its focus.
+TEST(SceneGraphReadsParticleRangesAndDistances) {
+    CHECK(Parses(kAssets + "<particles size-random=\"0.4 1.6\" speed-random=\"1.5 0.5\" opacity-random=\"0 1\" rotation-random=\"-30 30\" "
+                           "spin-random=\"0 2\" distance=\"0 1\" focus=\"0.5\" defocus=\"0.8\"/>"));
+    for (const char *bad : {"size-random=\"1\"", "size-random=\"0.5 11\"", "opacity-random=\"0.5 1.5\"", "rotation-random=\"0 400\"",
+                            "distance=\"-0.1 0.5\"", "distance=\"0 1 2\"", "focus=\"2\"", "defocus=\"-1\"", "depth-range=\"0 1\""})
+        CHECK(!Parses(kAssets + "<particles " + bad + "/>"));
+    // Unwritten, they are what particles always had; a preset leaves them so.
+    sg::Document d;
+    std::wstring why;
+    CHECK(sg::Parse(Scene(kAssets + "<particles preset=\"petals\"/>"), sg::Mode::Package, &d, &why));
+    const sg::Frame f = sg::Evaluate(d, {}, {});
+    if (f.nodes.size() != 1) { CHECK(false); return; }
+    const auto &t = f.nodes[0].text;
+    CHECK(t.at(L"size-random") == L"0.7 1.3" && t.at(L"speed-random") == L"0.8 1.2" && t.at(L"opacity-random") == L"1 1" &&
+          t.at(L"rotation-random") == L"0 360" && t.at(L"spin-random") == L"0.5 1.5" && t.at(L"distance") == L"0 0");
+    // The focus can move, as a camera's does; the ranges are each particle's from its birth and cannot.
+    CHECK(Parses(kAssets + "<particles><wave property=\"focus\" amplitude=\"0.2\" period=\"8\"/></particles>"));
+    CHECK(!Parses(kAssets + "<particles><wave property=\"distance\" amplitude=\"0.2\" period=\"8\"/></particles>"));
+}
+
 TEST(SceneGraphChecksBindingsAndMotions) {
     const std::string settings =
         "<settings><number id=\"n\" label=\"n\" min=\"0\" max=\"1\" default=\"0.5\"/><number id=\"big\" label=\"b\" min=\"0\" max=\"9\" default=\"1\"/>"
