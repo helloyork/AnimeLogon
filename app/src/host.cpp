@@ -3679,7 +3679,10 @@ void Host::OnMessage(const json::Value &m) {
             wchar_t named[MAX_PATH * 2] = L"";
             const DWORD n = GetEnvironmentVariableW(L"ANIMELOGON_FAKE_DISCOVER", named, ARRAYSIZE(named));
             if (!paths::Sandbox().empty() && n && n < ARRAYSIZE(named)) file = named;
-            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, file, hwnd_, kDiscoverDone);
+            // GitCode's copy first in Chinese, as the update check asks (CheckForUpdate).
+            const i18n::Lang lang = i18n::Current();
+            const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            discoverCheck_ = std::make_unique<updates::DiscoverCheck>(L"" ANIMELOGON_VERSION, mirrorFirst, file, hwnd_, kDiscoverDone);
         }
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {

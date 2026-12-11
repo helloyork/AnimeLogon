@@ -298,8 +298,10 @@ DWORD SetEnabled(bool on) {
 
 // --- the Discover page without Steam ---------------------------------------------------------
 
+// GitCode's own pages at gitcode.com/<owner>/<repo>/raw/... answer every address with the site's
+// HTML; files come from raw.gitcode.com. The mirror's default branch is main, as it was created.
 const wchar_t *const kDiscoverUrls[2] = {L"https://raw.githubusercontent.com/helloyork/AnimeLogon/master/discover.json",
-                                         L"https://gitcode.com/nominaawa/AnimeLogon/raw/master/discover.json"};
+                                         L"https://raw.gitcode.com/nominaawa/AnimeLogon/raw/main/discover.json"};
 // The places above as the page names them.
 static const wchar_t *const kDiscoverHosts[2] = {L"github.com", L"gitcode.com"};
 
@@ -425,10 +427,12 @@ struct DiscoverCheck::State : net::Requests {
     std::thread thread;
 };
 
-DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, UINT done) : state_(std::make_shared<State>()) {
+DiscoverCheck::DiscoverCheck(std::wstring own, bool mirrorFirst, std::wstring file, HWND window, UINT done)
+    : state_(std::make_shared<State>()) {
     state_->agent = L"AnimeLogon/" + own;
     std::shared_ptr<State> s = state_;
-    state_->thread = std::thread([s, file, window, done] {
+    state_->thread = std::thread([s, mirrorFirst, file, window, done] {
+        const int order[2] = {mirrorFirst ? 1 : 0, mirrorFirst ? 0 : 1};
         DiscoverAnswer a;
         a.done = true;
         if (!file.empty()) {
@@ -436,7 +440,8 @@ DiscoverCheck::DiscoverCheck(std::wstring own, std::wstring file, HWND window, U
             if (ReadSmallFile(file, kMostDiscoverBytes, &body) && ReadDiscover(animelogon::FromUtf8(body), &a.content)) a.host = L"file";
             else ALOG(L"discover: %s is not a discover.json", file.c_str());
         }
-        for (int i = 0; file.empty() && i < 2 && a.host.empty(); ++i) {
+        for (int k = 0; file.empty() && k < 2 && a.host.empty(); ++k) {
+            const int i = order[k];
             DWORD status = 0, error = 0;
             std::string body;
             const ULONGLONG start = GetTickCount64();
