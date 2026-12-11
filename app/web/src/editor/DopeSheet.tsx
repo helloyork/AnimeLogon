@@ -63,13 +63,24 @@ type Drag = KeyDrag | BoxDrag | EndDrag;
 
 // The colours of what is drawn, as the page's theme has them.
 interface Ink { key: string; chosen: string; summary: string; line: string; band: string; part: string; grid: string; text: string; clips: string[] }
-function inkOf(el: Element): Ink {
-  const css = getComputedStyle(el), v = (name: string) => css.getPropertyValue(name).trim();
-  return {
+// A custom property holds what was written (`color-mix(...)`, `var(...)`), which a canvas does not take; a colour set
+// from it on an element nobody sees comes back worked out.
+function inkOf(el: HTMLElement): Ink {
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  el.appendChild(probe);
+  const css = getComputedStyle(probe), v = (name: string) => {
+    probe.style.color = '';
+    probe.style.color = `var(${name})`;
+    return getComputedStyle(el).getPropertyValue(name).trim() ? css.color : '';
+  };
+  const ink = {
     key: v('--key') || '#e8a33a', chosen: v('--accent') || '#4a8af4', summary: v('--text-3') || '#888', line: v('--key-line') || 'rgba(232,163,58,.5)',
     band: v('--row-holder') || 'rgba(127,127,127,.12)', part: v('--row-part') || 'rgba(127,127,127,.06)', grid: v('--border') || 'rgba(127,127,127,.2)', text: v('--text-2') || '#aaa',
     clips: ['#8a6fdf', '#3fa7a0', '#d0698f', '#6f9be0', '#b7973c'],
   };
+  probe.remove();
+  return ink;
 }
 
 // It lies in what scrolls the names and the keys together, whose top `top` pixels the ruler covers; `children` lie over
@@ -105,8 +116,14 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     el.addEventListener('scroll', scrolled);
     return () => { ro.disconnect(); el.removeEventListener('scroll', scrolled); };
   }, [top]);
-  // The theme's colours, read again whenever the page is drawn anew.
-  useEffect(() => { if (canvas.current) ink.current = inkOf(canvas.current); });
+  // The theme's colours, read again whenever the page is drawn anew and when Windows goes light or dark.
+  useEffect(() => { if (area.current) ink.current = inkOf(area.current); });
+  useEffect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const changed = () => { if (area.current) ink.current = inkOf(area.current); repaint(); };
+    scheme.addEventListener('change', changed);
+    return () => scheme.removeEventListener('change', changed);
+  }, []);
   // Keys selected that are gone are let go of; while a drag lasts or settles, what it moved is followed by the drag.
   useEffect(() => { if (!drag.current) keepSheet(s); }, [s]);
 
@@ -128,7 +145,7 @@ export function DopeSheet({ top, rows, view, s, onView, most, children }: {
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    const i = ink.current ?? (ink.current = inkOf(c));
+    const i = ink.current ?? (ink.current = inkOf(area.current ?? c));
     const top = el.scrollTop, X = (t: number) => PAD + xOf(view, t), tFrom = tOf(view, -PAD - NEAR), tTo = tOf(view, w);
     hits.current = [];
     ends.current = [];

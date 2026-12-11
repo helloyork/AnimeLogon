@@ -290,9 +290,10 @@ export function sheetRows(s: ProjectScene, holders: string[], closed: ReadonlySe
     for (const e of effects) {
       const its = mine.filter(t => effectOf(t) === e);
       if (!its.length) continue;
-      const k = `p:${holder}|${e.id}`, o = !closed.has(k);
-      rows.push({ key: k, kind: 'part', depth: 1, label: names.effect(holder, e.id), holder, of: its.map(t => t.ref), open: o });
-      if (o) its.forEach(t => rows.push(track(t, 2)));
+      const k = `p:${holder}|${e.id}`, o = !closed.has(k), label = names.effect(holder, e.id);
+      rows.push({ key: k, kind: 'part', depth: 1, label, holder, of: its.map(t => t.ref), open: o });
+      // Under the effect's own row, its values go by their names alone.
+      if (o) its.forEach(t => { const r = track(t, 2); if (r.label.startsWith(label + ' · ')) r.label = r.label.slice(label.length + 3); rows.push(r); });
     }
     const bones = [...new Set(mine.filter(t => t.ref.id !== holder).map(t => t.ref.id))];
     for (const b of bones) {
