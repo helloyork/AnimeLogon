@@ -168,14 +168,15 @@ function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: 
   };
   return (
     <div ref={card} role="listitem" className={cx('fx-card', on && 'on', open && 'open', off && 'off', lifted && 'lifted')} aria-label={name}>
-      <div className="fx-h" onClick={press}>
+      {/* The second press of a double click, which names it, leaves it as the first left it. */}
+      <div className="fx-h" onClick={e => { if (e.detail < 2) press(); }}>
         <span className="fx-grip" title={tr('scene.effect.drag')} aria-hidden="true" onPointerDown={grab} onClick={e => e.stopPropagation()}><ReOrderDotsVertical16Regular /></span>
         <span className="ic">{effectIcon(addedAs(effect), effect.type)}</span>
         {naming ? (
           <EffectName effect={effect.id} name={name} done={() => setNaming(false)} />
         ) : (
           <button type="button" className="fx-name" aria-expanded={open} aria-current={on || undefined} onKeyDown={key}
-            onClick={e => { e.stopPropagation(); press(); }} onDoubleClick={e => { e.stopPropagation(); setNaming(true); }}>
+            onClick={e => { e.stopPropagation(); if (e.detail < 2) press(); }} onDoubleClick={e => { e.stopPropagation(); setNaming(true); }}>
             <span className="ellipsis">{name}</span>
             {name !== effect.type && <small className="fx-type">{effect.type}</small>}
           </button>
