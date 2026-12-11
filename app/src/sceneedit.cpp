@@ -247,11 +247,13 @@ private:
         return {};
     }
 
-    // Takes out the pictures, masks and rigs nothing names any more, and bones nothing is said of.
+    // Takes out the pictures, masks and rigs nothing names any more, and bones and shapes nothing is said of.
     void DropUnused() {
         Each(root, [](Element &e) {
             auto &list = e.children;
-            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" && c.children.empty() && c.attributes.size() < 2; }), list.end());
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) {
+                return (c.name == L"bone" || c.name == L"shape") && c.children.empty() && c.attributes.size() < 2;
+            }), list.end());
         });
         std::set<std::wstring> used;
         Each(root, [&](const Element &e) {
@@ -891,8 +893,13 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
         bones.push_back(c);
         Put(&bones.back(), L"id", now->second);
     }
+    // What weighs a shape stays while the rig still has it: a shape moves points of the mesh it was made over.
+    for (const Element &c : at->children)
+        if (c.name == L"shape" && made.rig &&
+            std::any_of(made.rig->shapes.begin(), made.rig->shapes.end(), [&](const animelogon::rig::Shape &kept) { return kept.id == Get(c, L"id"); }))
+            bones.push_back(c);
     for (const auto &[id, sway] : made.sways) {
-        auto bone = std::find_if(bones.begin(), bones.end(), [&, of = id](const Element &e) { return Get(e, L"id") == of; });
+        auto bone = std::find_if(bones.begin(), bones.end(), [&, of = id](const Element &e) { return e.name == L"bone" && Get(e, L"id") == of; });
         if (bone == bones.end()) bone = bones.insert(bones.end(), Element{L"bone", {{L"id", id}}, {}, 0});
         bone->children.insert(bone->children.begin(), Element{L"sway", sway, {}, 0});
     }
@@ -910,7 +917,7 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
     at = s.Layer(layer);
     Put(&*at, L"rig", asset.empty() ? std::nullopt : std::optional(asset));
     auto &list = at->children;
-    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+    list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" || c.name == L"shape"; }), list.end());
     list.insert(list.end(), bones.begin(), bones.end());
     s.made = made.drawn;
     return s.Done();
@@ -1174,8 +1181,8 @@ scenedraft::State Built(const Moment &m, const sg::OwnSize &own) {
         const std::function<void(const Element &)> walk = [&](const Element &e) {
             ++n;
             for (const Element &c : e.children) {
-                // A bone's motions are drawn by its layer's number.
-                const bool bone = c.name == L"bone";
+                // A bone's motions, and a shape's, are drawn by its layer's number.
+                const bool bone = c.name == L"bone" || c.name == L"shape";
                 for (const Element *motion = bone ? c.children.data() : &c, *end = motion + (bone ? c.children.size() : 1); motion != end; ++motion)
                     if (motion->name == L"wander" || (motion->name == L"keys" && motion->Find(L"gap"))) numbered = n;
                 if (IsLayer(c)) walk(c);
@@ -1279,7 +1286,7 @@ Result RemoveAsset(const Moment &m, const std::wstring &asset) {
         if (Get(e, L"mask") == asset) Put(&e, L"mask", std::nullopt);
         if (Get(e, L"rig") == asset) {
             Put(&e, L"rig", std::nullopt);
-            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone"; }), list.end());
+            list.erase(std::remove_if(list.begin(), list.end(), [](const Element &c) { return c.name == L"bone" || c.name == L"shape"; }), list.end());
         }
     });
     return s.Done();
@@ -1644,7 +1651,7 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
 void WriteCatalog(json::Writer &w) {
     const auto table = sg::AttributeTable();
     w.Key(L"layers").BeginObject();
-    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles", L"bone", L"sway"}) {
+    for (const wchar_t *element : {L"node", L"layer", L"fill", L"particles", L"bone", L"sway", L"shape"}) {
         w.Key(element);
         WriteTable(w, table, element);
     }

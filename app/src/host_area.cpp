@@ -57,7 +57,7 @@ bool Nothing(const scenedraft::Pixels &p) {
 }
 
 // The scene with what carries the layer `id` about taken out of it: the camera's motions, its own and those of the
-// groups it is in, and its bones. Its effects go on.
+// groups it is in, and its bones and shapes. Its effects go on.
 std::string Still(const std::string &document, const std::wstring &id) {
     scenegraph::Document d;
     if (!scenegraph::Parse(document, scenegraph::Mode::Package, &d, nullptr)) return document;
@@ -66,7 +66,7 @@ std::string Still(const std::string &document, const std::wstring &id) {
         auto &list = e->children;
         list.erase(std::remove_if(list.begin(), list.end(), [](const xml::Element &c) {
             const std::wstring *p = c.Find(L"property");
-            return c.name == L"bone" || (p && kPlace.count(*p));
+            return c.name == L"bone" || c.name == L"shape" || (p && kPlace.count(*p));
         }), list.end());
         auto &attributes = e->attributes;
         attributes.erase(std::remove_if(attributes.begin(), attributes.end(), [](const auto &a) { return a.first == L"rig"; }), attributes.end());
