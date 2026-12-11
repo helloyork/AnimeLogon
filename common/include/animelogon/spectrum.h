@@ -57,6 +57,8 @@ struct Shape {
 // level is its power per octave in decibels, read over a fixed range: pink noise, and so roughly
 // music, reads level across the bands.
 void Targets(const Frame &frame, const Shape &shape, std::vector<float> *levels);
+// The decibels a level spans from 0 to 1: a level `d / kLevelDecibels` below another is d dB quieter.
+constexpr float kLevelDecibels = 40.0f;
 
 // One spectrum's bands as they move from frame to frame.
 class Bands {

@@ -2122,7 +2122,7 @@ void SkinView::SettleAudio(const spectrum::Frame &frame) {
 
 bool SkinView::Moving() const {
     for (const Audio &a : spectra_)
-        if (const skin::Spectrum &s = SpectrumOf(a).audio; a.bands.Moving() || s.flow > 0.0f || (s.ring && s.spin != 0.0f))
+        if (const skin::Spectrum &s = SpectrumOf(a).audio; a.bands.Moving() || s.flow > 0.0f || (s.ring && (s.spin != 0.0f || (s.waves > 0 && s.drift != 0.0f && (s.mode == skin::Mode::Line || s.mode == skin::Mode::Area)))))
             return true;
     return false;
 }
@@ -3253,31 +3253,64 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
         if (a.ring) {
             // A closed line round the ring, or the area between it and the circle the bands start
             // from; both ways, a second line as far in, and the area between the two. How far out it
-            // lies is read at many angles, between the bands as well as at them, so that it is a
-            // circle bent out and in, smooth however few the bands.
+            // lies is read at many angles, so that it is a circle bent out and in, smooth however few
+            // the bands or crests.
             //
-            // With waves it rises and falls that many times, evenly round the ring with a crest at
-            // the top, each wave as deep as the bands near it reach: the bands smoothed broadly round
-            // the ring, their levels squared so that ordinary loudness makes gentle waves and only
-            // the loudest deep ones, and at most half the reach. Without, it lies as far out as the
-            // bands themselves reach, smoothed across a few neighbours so that no band makes a tooth
-            // of its own.
+            // With waves it has that many crests, evenly round the ring, and between them it comes
+            // back to the circle the bands start from. The crests take the bands in turn, an equal
+            // share each, from the bass up (clockwise, or anticlockwise with the bass to the right),
+            // and travel round the ring with them once in `drift` seconds, on the view's clock. Each
+            // rises as loud as its bands sound -- their level turned back from decibels, so that
+            // ordinary loudness makes gentle crests and a beat a tall one -- at most half the reach.
+            // Without waves the line lies as far out as the bands themselves reach, smoothed across
+            // a few neighbours so that no band makes a tooth of its own.
             const int waves = std::clamp(a.waves, 0, 32);
-            std::vector<float> shares((size_t)n);
-            for (int j = 0; j < n; ++j) {
-                const size_t k = bandAt(j);
-                const float level = std::clamp(k < levels.size() ? levels[k] : 0.0f, 0.0f, 1.0f);
-                shares[(size_t)j] = waves ? (rest + (1.0f - rest) * level * level) * 0.5f : reach(levels, k);
-            }
             const int count = std::max({240, 3 * n, 24 * waves});
-            const std::vector<float> outline = Swells(shares, (float)n / (waves ? 6.0f : 36.0f), count);
+            std::vector<float> outline;
+            if (waves) {
+                std::vector<float> crests((size_t)waves);
+                const size_t heard = levels.size();
+                for (int c = 0; c < waves; ++c) {
+                    // The crest at the top carries the bass; the others go up the pitch round the ring.
+                    const int g = (a.bass == skin::Bass::Right ? waves - c : c) % waves;
+                    const size_t from = heard * (size_t)g / (size_t)waves, to = std::max(from + 1, heard * (size_t)(g + 1) / (size_t)waves);
+                    // Halfway between the bands' mean and their loudest, so that a single loud band shows.
+                    float sum = 0.0f, most = 0.0f;
+                    for (size_t k = from; k < to && k < heard; ++k) {
+                        const float v = std::clamp(levels[k], 0.0f, 1.0f);
+                        sum += v;
+                        most = std::max(most, v);
+                    }
+                    const float level = (sum / (float)(to - from) + most) / 2.0f;
+                    const float loud = level > 0.0f ? std::pow(10.0f, (level - 1.0f) * spectrum::kLevelDecibels / 20.0f) : 0.0f;
+                    crests[(size_t)c] = (rest + (1.0f - rest) * loud) * 0.5f;
+                }
+                const float moved = a.drift != 0.0f ? (float)(std::fmod(Now(), (double)std::abs(a.drift)) / a.drift) : 0.0f;
+                outline.resize((size_t)count);
+                // Each crest's height at its place, Catmull-Rom between the crests so that a tall one
+                // and a low one beside it share the slope between; a cosine down to the circle midway.
+                for (int i = 0; i < count; ++i) {
+                    // Where on the ring, counted in crests from the first one where it is now.
+                    float t = (float)i * (float)waves / (float)count - moved * (float)waves;
+                    t -= (float)waves * std::floor(t / (float)waves);
+                    const int c = (int)std::floor(t);
+                    const float f = t - (float)c;
+                    auto at = [&](int k) { return crests[(size_t)(((k % waves) + waves) % waves)]; };
+                    const float p0 = at(c - 1), p1 = at(c), p2 = at(c + 1), p3 = at(c + 2);
+                    const float height = std::max(0.0f, p1 + 0.5f * f * (p2 - p0 + f * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + f * (3.0f * (p1 - p2) + p3 - p0))));
+                    outline[(size_t)i] = height * (0.5f + 0.5f * std::cos(2.0f * 3.14159265f * f));
+                }
+            } else {
+                std::vector<float> shares((size_t)n);
+                for (int j = 0; j < n; ++j) shares[(size_t)j] = reach(levels, bandAt(j));
+                outline = Swells(shares, (float)n / 36.0f, count);
+            }
             const float slant = spin * 3.14159265f / 180.0f, between = (inner + outer) / 2.0f;
             std::vector<D2D1_POINT_2F> tips((size_t)count), feet((size_t)count);
             for (int i = 0; i < count; ++i) {
-                const float angle = 2.0f * 3.14159265f * (float)i / (float)count;
-                float h = outline[(size_t)i] * length;
-                if (waves) h *= 0.5f + 0.5f * std::cos((float)waves * angle);
-                const float sx = std::sin(slant + angle), cy = std::cos(slant + angle);
+                const float angle = slant + 2.0f * 3.14159265f * (float)i / (float)count;
+                const float h = outline[(size_t)i] * length;
+                const float sx = std::sin(angle), cy = std::cos(angle);
                 const float out = down ? outer - h : both ? between + h : inner + h, in = between - h;
                 tips[(size_t)i] = D2D1::Point2F(centre.x + out * sx, centre.y - out * cy);
                 feet[(size_t)i] = D2D1::Point2F(centre.x + in * sx, centre.y - in * cy);
