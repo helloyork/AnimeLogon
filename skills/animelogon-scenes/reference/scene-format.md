@@ -440,6 +440,52 @@ far ones small and sharp, as through a lens focused on the distance.
 
 AnimeLogon 1.2.1 and earlier do not know these attributes and refuse a scene that writes any of them.
 
+**Over their lives.** An `<over-life>` curve inside the emitter says what a particle's `size`, `opacity`
+or `color` is multiplied by as it goes through its life. Each `<key>`'s `at` is how far through its life,
+0 at its birth and 1 at its end, and its `value` a multiple: a number for the size (0 to 100) and the
+opacity (0 to 1), a colour for the colour, which multiplies each channel of `color` and its alpha.
+Before the first key and after the last the value holds; between keys it eases as `<keys>` do
+(`ease`, `bezier`, `auto`). One curve for each of the three at most, each with 1 to 32 keys, and not
+beside the older `size-end`, `opacity-end` or `color-end` of the same value: a curve takes their place.
+
+```xml
+<particles preset="dust" size="6">
+  <over-life property="size"><key at="0" value="0.2" ease="auto"/><key at="0.25" value="1.2" ease="auto"/><key at="1" value="0.5"/></over-life>
+  <over-life property="color"><key at="0" value="#FFFFFF" ease="smooth"/><key at="1" value="#FF9050"/></over-life>
+</particles>
+```
+
+**Born on a mask.** `emit="mask"` with `emit-mask="<mask id>"` gives particles off where the mask is
+bright: the mask lies over the emitter's box as a node's `mask` does, as many are born in a place as it
+is bright there, none where it is black. The mask only says where they are born; where they go after
+is the emitter's as ever, and the node's own `mask` still hides them where it is dark.
+
+```xml
+<particles emit="mask" emit-mask="branches" source="petal" speed="30" angle="100" gravity="20"/>
+```
+
+**Eddies and whirls.** `turbulence` carries each particle about the way it goes, up to about twice
+that many points each way, by eddies `turbulence-scale` points across that change `turbulence-speed`
+times a second; neighbours are carried alike, so they drift together like smoke or dust in a draught.
+`vortex` turns each one about `vortex-center` (fractions of the box) as it ages, that many degrees a
+second clockwise there, half as fast `vortex-radius` points out and slower beyond: a spiral of
+particles leaving the centre, a slow swirl round it. Both are worked out from the particle's age, so
+any moment can still be drawn directly. A streak (`stretch`) lies along the way it would go without them.
+
+```xml
+<particles emit="point" preset="fireflies" turbulence="40" turbulence-scale="150" vortex="25" vortex-radius="400"/>
+```
+
+**Several pictures.** `source` can name up to 8 pictures or frame sequences apart by spaces: each
+particle wears one of them, as many each, picked by its number and the seed. Each picture is drawn
+once for each of its frames, so many frames make many draws; `scene_check` warns past 16.
+
+```xml
+<particles source="petal-a petal-b leaf" preset="petals"/>
+```
+
+AnimeLogon 1.2.1 and earlier refuse a scene with any of these.
+
 ## Data
 
 What a `when`, a `<drive>` and keys or a clip `by` an input can read: the time and clock, the date, the battery and power, what

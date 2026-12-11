@@ -35,6 +35,9 @@ constexpr size_t kMaxSounds = 16;
 // The main timeline's length in seconds when the scene does not say.
 constexpr double kDefaultLength = 12;
 constexpr size_t kMaxRigs = 8, kMaxRigVertices = 32768;  // the vertices of all of them together
+// Particles: the pictures one emitter can wear, the keys of one curve over a particle's life, and how many places
+// along that life a curve is worked out at for the renderer (Placed::life).
+constexpr size_t kMaxParticleSources = 8, kMaxLifeKeys = 32, kLifeSamples = 64;
 // A sound is short: a greeting, a chime.
 constexpr double kMaxSoundSeconds = 30;
 
@@ -131,6 +134,10 @@ struct Node {
     std::vector<Node> children;  // groups only
     std::vector<Bone> bones;     // layers with a rig only
     Attributes params;           // a shader layer's <param slot value>, a Lottie layer's <slot id value>
+    // Particles only: <over-life property="size|opacity|color"> curves, at most one a property, each as keys whose `at`
+    // is how far through its life a particle is, 0 at its birth and 1 at its end, and whose values are multiples of
+    // what the emitter says (a colour's of each channel).
+    std::vector<Motion> lives;
     int line = 0;
     const std::wstring *Find(std::wstring_view name) const;
 };
@@ -245,6 +252,10 @@ struct Placed {
     std::vector<PlacedEffect> effects;
     std::wstring rig;               // the asset id of what bends a layer, empty for none
     std::vector<PlacedBone> bones;  // those the document names
+    // Particles: the pictures they wear, each particle one of them (`source` is the first), and each of the emitter's
+    // curves over a particle's life by property, kLifeSamples values evenly from its birth to its end.
+    std::vector<std::wstring> sources;
+    std::map<std::wstring, std::vector<std::array<float, 4>>> life;
     std::vector<Placed> children;
 };
 
@@ -336,7 +347,7 @@ std::vector<std::wstring> EffectTypes();
 // What the reader takes, from the same tables it checks against, for the format's reference and for the
 // settings app's controls.
 struct AttributeInfo {
-    // "node" (every node), "layer", "fill", "particles", "bone", "sway", "effect <type>"; and of the timeline,
+    // "node" (every node), "layer", "fill", "particles", "over-life", "bone", "sway", "effect <type>"; and of the timeline,
     // "scene" (its length), "clip", "keys" and "key"
     std::wstring element;
     std::wstring name;
@@ -344,7 +355,7 @@ struct AttributeInfo {
     std::wstring fallback; // the value when the attribute is not written, empty for none
     bool animated = false; // whether a motion can move it
     // `values` for a program: "number", "integer", "bool", "enum" (one of `words`), "color", "colors",
-    // "pair", "range", "asset" or "vector"; and the lowest and highest a number, or each of a pair's or a
+    // "pair", "range", "asset", "assets" (one or more) or "vector"; and the lowest and highest a number, or each of a pair's or a
     // range's, may be (both 0 for the rest).
     std::wstring type;
     double low = 0, high = 0;

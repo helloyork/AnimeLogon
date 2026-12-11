@@ -194,6 +194,79 @@ TEST(SceneGraphReadsParticleRangesAndDistances) {
     CHECK(!Parses(kAssets + "<particles><wave property=\"distance\" amplitude=\"0.2\" period=\"8\"/></particles>"));
 }
 
+// Curves over a particle's life, birth on a mask, eddies and whirls, and several pictures.
+TEST(SceneGraphReadsParticleCurvesMasksWhirlsAndPictures) {
+    const std::string life = "<over-life property=\"size\"><key at=\"0\" value=\"0\"/><key at=\"0.2\" value=\"1.5\" ease=\"auto\"/><key at=\"1\" value=\"0.5\"/></over-life>"
+                             "<over-life property=\"opacity\"><key at=\"0.5\" value=\"1\" ease=\"bezier\" bezier=\"0.3 0 0.7 1\"/><key at=\"1\" value=\"0\"/></over-life>"
+                             "<over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\"/><key at=\"1\" value=\"#FF8040\"/></over-life>";
+    std::wstring why;
+    CHECK(Parses(kAssets + "<particles emit=\"mask\" emit-mask=\"hair\" source=\"sky hero blink\" turbulence=\"30\" turbulence-scale=\"120\" "
+                           "turbulence-speed=\"0.3\" vortex=\"-45\" vortex-center=\"0.5 1.2\" vortex-radius=\"500\">" + life + "</particles>", &why));
+    // Nine pictures are too many.
+    std::string assets = "<assets>", nine;
+    for (int i = 0; i < 9; ++i) {
+        assets += "<image id=\"p" + std::to_string(i) + "\" file=\"p" + std::to_string(i) + ".png\"/>";
+        nine += (i ? " p" : "p") + std::to_string(i);
+    }
+    CHECK(Parses(assets + "</assets><particles source=\"" + nine.substr(3) + "\"/>") && !Parses(assets + "</assets><particles source=\"" + nine + "\"/>"));
+    // The eddies' strength can move; the whirl, like a spin, is how long each particle has turned, and cannot.
+    CHECK(Parses(kAssets + "<particles turbulence=\"10\"><wave property=\"turbulence\" amplitude=\"5\" period=\"8\"/></particles>"));
+    CHECK(!Parses(kAssets + "<particles vortex=\"10\"><wave property=\"vortex\" amplitude=\"5\" period=\"8\"/></particles>"));
+    for (const char *bad : {
+             // A mask to be born on, and only with emit="mask"; a mask, not a picture.
+             "<particles emit=\"mask\"/>", "<particles emit-mask=\"hair\"/>", "<particles emit=\"mask\" emit-mask=\"sky\"/>",
+             // Pictures particles wear: one to eight, each once, none a mask.
+             "<particles source=\"sky sky\"/>", "<particles source=\"sky hair\"/>", "<particles source=\"sky hero nothing\"/>",
+             // A curve for each of size, opacity and colour at most, not beside its older -end; keys in order from 0 to 1.
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life><over-life property=\"size\"><key at=\"0\" value=\"2\"/></over-life></particles>",
+             "<particles size-end=\"3\"><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles color-end=\"#000000\"><over-life property=\"color\"><key at=\"0\" value=\"#FFFFFF\"/></over-life></particles>",
+             "<particles><over-life property=\"spin\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"1.5\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0.5\" value=\"1\"/><key at=\"0.4\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"200\"/></over-life></particles>",
+             "<particles><over-life property=\"opacity\"><key at=\"0\" value=\"2\"/></over-life></particles>",
+             "<particles><over-life property=\"color\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\" clip=\"x\"><key at=\"0\" value=\"1\"/></over-life></particles>",
+             "<particles><over-life property=\"size\"><key at=\"0\" value=\"1\" ease=\"wobbly\"/></over-life></particles>",
+             "<layer source=\"sky\"><over-life property=\"size\"><key at=\"0\" value=\"1\"/></over-life></layer>",
+             "<particles turbulence=\"-1\"/>", "<particles turbulence-scale=\"0\"/>", "<particles vortex-center=\"3 0\"/>", "<particles vortex-radius=\"0\"/>"})
+        CHECK(!Parses(kAssets + bad));
+    std::string many = "<particles><over-life property=\"size\">";
+    for (int i = 0; i <= (int)sg::kMaxLifeKeys; ++i) many += "<key at=\"" + std::to_string(i / 40.0) + "\" value=\"1\"/>";
+    CHECK(!Parses(kAssets + many + "</over-life></particles>"));
+    // A setting can choose between masks to be born on, and between sets of pictures.
+    const std::string choices = "<settings><choice id=\"kind\" label=\"k\" default=\"sky hero\"><option value=\"sky hero\" label=\"a\"/>"
+                                "<option value=\"blink\" label=\"b\"/></choice><choice id=\"from\" label=\"f\" default=\"mask\"><option value=\"mask\" label=\"a\"/>"
+                                "<option value=\"top\" label=\"b\"/></choice><number id=\"n\" label=\"n\" min=\"0\" max=\"2\" default=\"1\"/></settings>";
+    CHECK(Parses(choices + kAssets + "<particles source=\"$kind\" emit=\"$from\" emit-mask=\"hair\"/>"));
+    CHECK(!Parses(choices + kAssets + "<particles source=\"$kind\" emit=\"$from\"/>"));
+
+    // Worked out at evenly spaced places from birth to end: held before the first key and after the last, eased between.
+    sg::Document d;
+    // A key's value can be a setting's.
+    CHECK(sg::Parse(Scene(choices + kAssets + "<particles><over-life property=\"size\"><key at=\"0\" value=\"$n\"/></over-life></particles>"),
+                    sg::Mode::Package, &d, &why));
+    CHECK(Near(sg::Evaluate(d, {{L"n", L"2"}}, {}).nodes[0].life.at(L"size")[40][0], 2));
+    CHECK(sg::Parse(Scene(choices + kAssets + "<particles id=\"p\" source=\"$kind\" size=\"10\">" + life + "</particles>"), sg::Mode::Package, &d, &why));
+    const sg::Frame f = sg::Evaluate(d, {{L"kind", L"blink"}}, {});
+    const sg::Placed *p = Find(f.nodes, L"p");
+    if (!p || p->life.size() != 3) { CHECK(false); return; }
+    CHECK(p->sources == std::vector<std::wstring>{L"blink"} && p->source == L"blink");
+    CHECK(sg::Evaluate(d, {}, {}).nodes[0].sources == (std::vector<std::wstring>{L"sky", L"hero"}));
+    const auto &size = p->life.at(L"size"), &opacity = p->life.at(L"opacity"), &color = p->life.at(L"color");
+    CHECK(size.size() == sg::kLifeSamples && Near(size[0][0], 0) && Near(size[sg::kLifeSamples - 1][0], 0.5));
+    // Automatic between 0.2 and 1: from 1.5 down to 0.5, never past either.
+    bool between = true;
+    for (size_t i = 13; i < sg::kLifeSamples; ++i) between = between && size[i][0] <= 1.5f + 1e-4f && size[i][0] >= 0.5f - 1e-4f;
+    CHECK(between && size[20][0] < size[13][0] && size[40][0] > 0.5f);
+    // Held at the first key until it.
+    CHECK(Near(opacity[0][0], 1) && Near(opacity[31][0], 1) && Near(opacity[63][0], 0) && opacity[48][0] > 0.2f && opacity[48][0] < 0.8f);
+    // Colours each way: blue goes from 1 to a quarter.
+    CHECK(Near(color[0][2], 1) && Near(color[63][2], 64 / 255.0) && Near(color[63][0], 1) && Near(color[63][3], 1));
+}
+
 TEST(SceneGraphChecksBindingsAndMotions) {
     const std::string settings =
         "<settings><number id=\"n\" label=\"n\" min=\"0\" max=\"1\" default=\"0.5\"/><number id=\"big\" label=\"b\" min=\"0\" max=\"9\" default=\"1\"/>"
