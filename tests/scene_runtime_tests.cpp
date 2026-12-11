@@ -115,7 +115,9 @@ SERIAL_TEST(SceneRendererStillBeingMadeHoldsNobody) {
     ULONGLONG before = GetTickCount64();
     CHECK(kept.Start(device.Get(), files, 64, 64, options, &why));
     CHECK(dropped.Start(device.Get(), files, 64, 64, options, &why));
-    CHECK(GetTickCount64() - before < 5000);
+    // Had they waited for scene.exe, they would not be back before the holder lets go, after half a minute.
+    // Making their two sandboxes has itself taken more than five seconds on a busy machine.
+    CHECK(GetTickCount64() - before < 15000);
     CHECK(held.Wanted(10000));
     CHECK(kept.Arrive(&why) == scene::Host::Arrival::Waiting);
     CHECK(!kept.Failed(&why) && !kept.Ready() && !kept.Poll());
