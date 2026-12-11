@@ -64,7 +64,8 @@ export function setBoneMode(mode: BoneMode) {
     if (first) select(layer.id, bonePart(first.id));
   }
   if (mode === 'mesh' && layer && chainPart(getState().sel.part)) select(layer.id);
-  setBoneTool({ mode, joint: null });
+  // Its own mode shows the mesh, which can be hidden there to see what is painted.
+  setBoneTool({ mode, joint: null, ...(mode === 'mesh' && tool.mode !== 'mesh' ? { mesh: true } : {}) });
 }
 export const leaveBones = () => setBoneTool({ on: false, joint: null });
 

@@ -46,8 +46,9 @@ export async function showMesh(layer: string, rig: string) {
 }
 
 /* --- over the stage --- */
-// How far from the pointer the vertices are shown, in pixels of the stage, where no brush says.
-const NEAR = 56;
+// How far from the pointer the vertices are shown, in pixels of the stage, where no brush says; how large they are; and how
+// long an edge is drawn as clearly as any, in as many steps of faintness.
+const NEAR = 44, DOT = 1.75, CLEAR = 12, SHADES = 4;
 export function MeshMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
   const tool = useBoneTool(), rig = rigFileOf(layer), mesh = useMeshShown();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -64,18 +65,24 @@ export function MeshMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     g.setTransform(scale, 0, 0, scale, 0, 0);
     const ox = q[0].x, oy = q[0].y, ax = q[1].x - ox, ay = q[1].y - oy, dx = q[3].x - ox, dy = q[3].y - oy, p = mesh.points;
     const x = (v: number) => ox + ax * p[v * 2] + dx * p[v * 2 + 1], y = (v: number) => oy + ay * p[v * 2] + dy * p[v * 2 + 1];
-    g.beginPath();
+    // An edge only a few pixels long is drawn fainter: where the mesh is fine its lines would hide the picture and the
+    // area painted under them.
+    const paths = Array.from({ length: SHADES }, () => new Path2D());
     for (let e = 0; e < mesh.edges.length; e += 2) {
-      g.moveTo(x(mesh.edges[e]), y(mesh.edges[e]));
-      g.lineTo(x(mesh.edges[e + 1]), y(mesh.edges[e + 1]));
+      const x0 = x(mesh.edges[e]), y0 = y(mesh.edges[e]), x1 = x(mesh.edges[e + 1]), y1 = y(mesh.edges[e + 1]);
+      const path = paths[Math.min(SHADES - 1, Math.floor(Math.hypot(x1 - x0, y1 - y0) / CLEAR * SHADES))];
+      path.moveTo(x0, y0);
+      path.lineTo(x1, y1);
     }
-    g.lineJoin = 'round';
-    g.strokeStyle = 'rgba(0, 0, 0, .45)';
-    g.lineWidth = 2;
-    g.stroke();
-    g.strokeStyle = 'rgba(255, 255, 255, .7)';
-    g.lineWidth = 0.75;
-    g.stroke();
+    paths.forEach((path, i) => {
+      const f = (i + 1) / SHADES;
+      g.strokeStyle = `rgba(0, 0, 0, ${(0.4 * f).toFixed(3)})`;
+      g.lineWidth = 1.75;
+      g.stroke(path);
+      g.strokeStyle = `rgba(255, 255, 255, ${(0.7 * f).toFixed(3)})`;
+      g.lineWidth = 0.75;
+      g.stroke(path);
+    });
     // The vertices under the brush, or near the pointer.
     const pen = penAt();
     if (!pen) return;
@@ -84,12 +91,12 @@ export function MeshMarks({ layer, size }: { layer: SceneLayer; size: Size }) {
     for (let v = 0; v < p.length / 2; v++) {
       const vx = x(v), vy = y(v);
       if ((vx - pen.x) ** 2 + (vy - pen.y) ** 2 > near2) continue;
-      g.moveTo(vx + 2.5, vy);
-      g.arc(vx, vy, 2.5, 0, Math.PI * 2);
+      g.moveTo(vx + DOT, vy);
+      g.arc(vx, vy, DOT, 0, Math.PI * 2);
     }
     g.fillStyle = '#fff';
     g.strokeStyle = 'rgba(0, 0, 0, .7)';
-    g.lineWidth = 1;
+    g.lineWidth = 0.75;
     g.fill();
     g.stroke();
   };

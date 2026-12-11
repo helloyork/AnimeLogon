@@ -43,7 +43,7 @@ export function MeshView({ layer }: { layer: SceneLayer }) {
           <SceneNumber id="mesh-detail" label={tr('bones.mesh.detail')} value={setup.detail} scale={range(0.5, 3, 100, 0, '%')}
             modified={setup.detail !== 1} onReset={() => void edit([{ do: 'meshSet', id, values: { detail: null } }])}
             change={detail => [{ do: 'meshSet', id, values: { detail } }]} />
-          <SceneNumber id="mesh-margin" label={tr('bones.mesh.margin')} value={margin} scale={range(0, 0.05, long, 0, tr('unit.pixels'), { max: 0.1 })}
+          <SceneNumber id="mesh-margin" label={tr('bones.mesh.margin')} value={margin} scale={range(0, 0.05, long, 0, 'px', { max: 0.1 })}
             modified={setup.margin > 0} onReset={() => void edit([{ do: 'meshSet', id, values: { margin: null } }])}
             change={v => [{ do: 'meshSet', id, values: { margin: Math.max(0.0001, v) } }]} />
           <Prop id="mesh-count" label={tr('bones.mesh.count')} summary={vertices === null ? null : String(vertices)}>

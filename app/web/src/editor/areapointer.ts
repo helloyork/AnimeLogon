@@ -120,7 +120,8 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
 let before: Promise<unknown> = Promise.resolve();
 function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
   const t = areaTool(), gesture = newGesture(), name = `area ${ref.on} ${ref.chosen} ${ref.mesh}`;
-  const how = { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep ? 0.6 : 0, ...areaSize(ref) };
+  // A mesh's mask is of a region, whatever the picture there shows: its brush keeps to no edge.
+  const how = { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep && !ref.mesh ? 0.6 : 0, ...areaSize(ref) };
   // On the stage while the layer's place there is not known, and in the layer from then on.
   type At = { p: Point; q: Quad | null; pressure: number };
   let points: At[] = [], over = false, cancelled = false, begun = false, wake: (() => void) | null = null;

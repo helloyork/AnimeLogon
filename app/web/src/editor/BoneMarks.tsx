@@ -74,7 +74,7 @@ export function BoneMarks({ width, height }: Size) {
   return (
     <div ref={root} className={cx('bone-marks', tool.mode, chains.some(c => c.id === picked && !holds(c)) && 'some')}>
       {tool.mode === 'weights' && layer && <WeightMarks layer={layer} size={size} />}
-      {(tool.mesh || tool.mode === 'mesh') && layer && <MeshMarks layer={layer} size={size} />}
+      {tool.mesh && layer && <MeshMarks layer={layer} size={size} />}
       <svg aria-hidden="true">
         {order.map(c => (
           <g key={c.id} className={cx('chain', c.id === picked && 'on', c.id === hover && 'hover', holds(c) && 'holds')} onPointerEnter={() => pointAtBones(true)} onPointerLeave={() => pointAtBones(false)}>

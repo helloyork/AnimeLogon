@@ -118,11 +118,9 @@ function BoneOptions() {
                 options={[{ value: 'paint', label: tr('area.paint') }, { value: 'erase', label: tr('area.erase') }]} />
             </>
           )}
-          {tool.mode !== 'mesh' && (
-            <label className="tool-field"><span>{tr('bones.mesh.show')}</span>
-              <Switch label={tr('bones.mesh.show')} checked={tool.mesh} disabled={!layer?.attributes.rig} onChange={mesh => setBoneTool({ mesh })} />
-            </label>
-          )}
+          <label className="tool-field"><span>{tr('bones.mesh.show')}</span>
+            <Switch label={tr('bones.mesh.show')} checked={tool.mesh} disabled={!layer?.attributes.rig} onChange={mesh => setBoneTool({ mesh })} />
+          </label>
           {tool.mode === 'weights' && (
             <Segmented label={tr('bones.brush')} value={tool.brush} onChange={v => setBoneTool({ brush: v as Brush })}
               options={[{ value: 'raise', label: tr('bones.raise') }, { value: 'lower', label: tr('bones.lower') }, { value: 'smooth', label: tr('bones.smooth') }]} />
