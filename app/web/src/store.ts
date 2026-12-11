@@ -7,6 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
+import { thumbMade } from './editor/fxthumbs';
 import { flushDrafts } from './feed/drafts';
 import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setHit, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
@@ -96,6 +97,8 @@ export interface State {
   adding: boolean;
   addUnder: boolean;                // it goes under every layer, rather than on top
   addHover: string | null;
+  // In the Editor, the effect browser is there in place of the adjustments (editor/EffectBrowser.tsx).
+  browsing: boolean;
   // The logs and last crash of the component whose details are open, as the native side last read
   // them (asked for with the op componentLog when the details open).
   componentLog: ComponentLog | null;
@@ -134,6 +137,7 @@ let state: State = {
   adding: false,
   addUnder: false,
   addHover: null,
+  browsing: false,
   componentLog: null,
 };
 const listeners = new Set<() => void>();
@@ -289,13 +293,13 @@ export const showLibrary = () => send('showMain', { what: 'library' });
 export function openTheme(id: string) {
   if (EDITOR) return send('showMain', { what: 'theme:' + id });
   resetPreview();
-  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null });
+  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null, browsing: false });
   send('open', { theme: id, seq: ++pv.seq });
 }
 // Back to the library, closing the open theme.
 export function leaveTheme() {
   send('close');
-  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null });
+  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null, browsing: false });
 }
 
 /* --- the pages of a theme --- */
@@ -319,7 +323,7 @@ export function showPage(page: ThemePage) {
   if (page === state.themePage || !pagesOf().includes(page)) return;
   // The marks of the program's parts are those of the frame shown, which is the other page's now.
   pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper');
-  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
+  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null, browsing: false });
 }
 
 /* --- adding components on a theme's page --- */
@@ -333,7 +337,9 @@ export function addComponent(component: string, at?: { x: number; y: number }) {
   setState({ adding: false, addHover: null });
 }
 // The list of components to add, for one on top of the others or with `under` one under every layer.
-export const startAdding = (under = false) => setState({ adding: true, addUnder: under, addHover: null });
+export const startAdding = (under = false) => setState({ adding: true, addUnder: under, addHover: null, browsing: false });
+// The effect browser, for an effect on the layer selected.
+export const startBrowsing = () => setState({ browsing: true, adding: false, addHover: null });
 // The new instance's first panel, centred on where it was dropped: its offsets are percentages of
 // the display from the anchor (editor/geometry.ts).
 function placeDropped(instance: string) {
@@ -514,7 +520,7 @@ function showProject(project: Project | null) {
     inGroup: findLayer(state.inGroup, now) ? state.inGroup : null,
     // Filling the picture again, the lowest layer is the background, which is selected when nothing is.
     ...(gone || (at && !state.sel.part && now!.layers[0].id === at.layer.id && at.layer.attributes.full === 'true') ? { sel: { inst: null, part: null } } : lost ? { sel: { inst: state.sel.inst, part: null } } : {}),
-    ...(project ? {} : { adding: false, addHover: null, hover: null, stageWhy: '' }),
+    ...(project ? {} : { adding: false, addHover: null, browsing: false, hover: null, stageWhy: '' }),
   });
 }
 
@@ -532,6 +538,7 @@ export function goBack() {
   if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
   if (state.adding) return setState({ adding: false, addHover: null });
+  if (state.browsing) return setState({ browsing: false });
   const { inst, part } = state.sel;
   if (part) return select(inst === 'wallpaper' ? null : inst, null);
   if (state.project) return closeProject();
@@ -854,6 +861,7 @@ function receive(m: FromNative) {
     case 'project': takeProject(m.project); break;
     case 'projectRecent': setState({ recent: m.projects }); break;
     case 'projectCatalog': setCatalog(m); break;
+    case 'effectThumb': thumbMade(m); break;
     case 'projectHit': setHit(m); break;
     case 'projectWeights': setWeights(m); break;
     case 'projectArea': setArea(m); break;
