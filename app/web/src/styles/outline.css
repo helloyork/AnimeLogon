@@ -107,7 +107,7 @@
 .edge.right::after { left: 3px; }
 .edge:hover::after, .edge.held::after, .edge:focus-visible::after { width: 2px; background: var(--accent); }
 .edge:focus-visible { outline: none; }
-.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr); }
+.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr) auto; }
 .toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
 .toolstrip > .tools > * { flex: none; }
 .toolstrip .tool-options { display: flex; align-items: center; gap: var(--s1); }
@@ -127,6 +127,35 @@
 .toolstrip > .fold { flex: none; color: var(--text-2); }
 .toolstrip > .fold.right { margin-left: auto; }
 .toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+/* The stage's time under it (editor/StageTime.tsx): the buttons, the moment, a ruler with the playhead, the speed. */
+.stage-time { display: flex; align-items: center; gap: 2px; min-width: 0; height: 44px; padding: 0 var(--s3) 0 var(--s2); border-top: 1px solid var(--border); background: var(--surface-1); }
+.stage-time > .btn { flex: none; }
+.stage-time .time-now {
+  flex: none;
+  width: 78px;
+  height: 26px;
+  margin: 0 var(--s1);
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text-1);
+  font: 13px/24px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: text;
+}
+.stage-time button.time-now:hover { background: var(--surface-hover); }
+.stage-time input.time-now { border-color: var(--accent); background: var(--field); outline: none; }
+/* Room at either end for the first and last numbers, which are centred on their seconds. */
+.time-strip { position: relative; flex: 1; min-width: 96px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); background: var(--bg-stage); cursor: pointer; touch-action: none; }
+.time-track { position: relative; height: 100%; }
+.time-track .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); pointer-events: none; }
+.time-track .tick.major { height: 8px; background: var(--text-3); }
+.time-track .tick > i { position: absolute; bottom: 10px; left: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; }
+.time-head { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
+.time-head::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 6px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.stage-time .time-speed { flex: none; min-width: 72px; margin-left: var(--s2); }
 .layers { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 13px; line-height: 20px; }
 .layers-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
 .layers-list { flex: 1; min-height: 0; padding: var(--s2); overflow-x: hidden; overflow-y: auto; }
