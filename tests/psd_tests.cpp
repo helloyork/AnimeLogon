@@ -772,6 +772,34 @@ TEST(PsdModesInGroupsAreWorkedOutWithWhatPhotoshopPutsUnderThem) {
     }
 }
 
+// A group passing through that is made one picture, here for lying deeper than a scene may, keeps what the modes in
+// it made with what is under it.
+TEST(PsdGroupMadeOnePictureKeepsWhatItsModesMadeWithWhatIsUnderIt) {
+    TDoc d;
+    d.layers.push_back(Solid("sky", kAll, {100, 150, 200}));
+    for (int i = 0; i < 5; ++i) d.layers.push_back(Divider());
+    d.layers.push_back(Solid("plain", {0, 0, 8, 8}, {0, 0, 0}));
+    d.layers.push_back(Solid("screen", {0, 0, 8, 16}, {100, 100, 100}));
+    d.layers.back().blend = "scrn";
+    for (int i = 5; i-- > 0;) d.layers.push_back(GroupEnd("level " + std::to_string(i + 1)));
+    Made m;
+    MakeIt(Write(d), &m);
+    CHECK(m.ok);
+    if (!m.ok) return;
+    const sg::Node *n = &m.scene.nodes.back();
+    while (n->kind == sg::NodeKind::Group && !n->children.empty()) n = &n->children.back();
+    const sd::Pixels *p = PixelsOf(m, *n);
+    CHECK(p && p->width == 16 && Attr(*n, L"blend").empty());
+    if (!p) return;
+    // Screen of 100 over black, and over the sky: 1 - (1 - a)(1 - b).
+    const auto dark = At(*p, 2, 2), light = At(*p, 12, 2);
+    CHECK(std::abs(dark[2] - 100) <= 1 && dark[3] == 255);
+    CHECK(std::abs(light[2] - 161) <= 1 && std::abs(light[1] - 191) <= 1 && std::abs(light[0] - 222) <= 1 && light[3] == 255);
+    std::wstring all;
+    for (const std::wstring &w : m.made.notes) all += w;
+    CHECK(all.find(L"level 5") != std::wstring::npos);
+}
+
 TEST(PsdOfMoreLayersThanASceneMayHaveIsMadeToFit) {
     TDoc d;
     d.layers.push_back(Solid("Background", kAll, {0, 0, 0}));

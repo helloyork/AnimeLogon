@@ -397,8 +397,9 @@ void Put(psd::Picture *canvas, const psd::Picture &p, uint32_t blend, float opac
     }
 }
 
-// `canvas` faded towards `to`, which is the same picture with more on it, by `amount`.
-void Fade(psd::Picture *canvas, const psd::Picture &to, float amount) {
+// `canvas` faded towards `to`, which is the same picture with more on it, by `amount`, and where there is a `mask`,
+// by as much less as it says.
+void Fade(psd::Picture *canvas, const psd::Picture &to, float amount, const psd::Plane *mask = nullptr) {
     psd::Picture out;
     out.at = to.at;
     out.bgra.assign(to.bgra.size(), 0);
@@ -409,7 +410,12 @@ void Fade(psd::Picture *canvas, const psd::Picture &to, float amount) {
             const bool in = y >= canvas->at.top && y < canvas->at.bottom && x >= canvas->at.left && x < canvas->at.right;
             const uint8_t none[4] = {0, 0, 0, 0};
             const uint8_t *c = in ? &canvas->bgra[((size_t)(y - canvas->at.top) * canvas->at.width() + (x - canvas->at.left)) * 4] : none;
-            const float ac = c[3] / 255.0f * (1 - amount), at = t[3] / 255.0f * amount, a = ac + at;
+            float by = amount;
+            if (mask) {
+                const bool on = y >= mask->at.top && y < mask->at.bottom && x >= mask->at.left && x < mask->at.right;
+                by *= (on ? mask->values[(size_t)(y - mask->at.top) * mask->at.width() + (x - mask->at.left)] : mask->outside) / 255.0f;
+            }
+            const float ac = c[3] / 255.0f * (1 - by), at = t[3] / 255.0f * by, a = ac + at;
             if (a <= 0) continue;
             for (int k = 0; k < 3; ++k) out.bgra[i + k] = (uint8_t)std::lround(std::clamp((c[k] * ac + t[k] * at) / a, 0.0f, 255.0f));
             out.bgra[i + 3] = (uint8_t)std::lround(std::clamp(a, 0.0f, 1.0f) * 255);
@@ -432,6 +438,34 @@ void Bake(psd::Picture *p, const psd::Picture &under, uint32_t mode) {
             Blend(mode, cb, cs, blended);
             for (int k = 0; k < 3; ++k) to[2 - k] = (uint8_t)std::lround(std::clamp((1 - ab) * cs[k] + ab * blended[k], 0.0f, 1.0f) * 255);
         }
+}
+
+// The colours that `p`, as much as it covers, puts down as normal over `under` to make `over`: what was drawn over
+// `under` from what `p` was drawn from, with modes that worked with it.
+void Unmix(psd::Picture *p, const psd::Picture &over, const psd::Picture &under) {
+    const auto at = [](const psd::Picture &q, int x, int y) -> const uint8_t * {
+        if (y < q.at.top || y >= q.at.bottom || x < q.at.left || x >= q.at.right) return nullptr;
+        return &q.bgra[((size_t)(y - q.at.top) * q.at.width() + (x - q.at.left)) * 4];
+    };
+    for (int y = p->at.top; y < p->at.bottom; ++y)
+        for (int x = p->at.left; x < p->at.right; ++x) {
+            uint8_t *c = &p->bgra[((size_t)(y - p->at.top) * p->at.width() + (x - p->at.left)) * 4];
+            const uint8_t *r = at(over, x, y), *b = at(under, x, y);
+            if (!c[3] || !r) continue;
+            const float a = c[3] / 255.0f, ab = b ? b[3] / 255.0f : 0, ar = r[3] / 255.0f;
+            for (int k = 0; k < 3; ++k) {
+                // In light weighted by cover: what is over less what shows of what was under, by what covers.
+                const float wanted = r[k] / 255.0f * ar - (b ? b[k] / 255.0f * ab : 0) * (1 - a);
+                c[k] = (uint8_t)std::lround(std::clamp(wanted / a, 0.0f, 1.0f) * 255);
+            }
+        }
+}
+
+// Whether something drawn by `ops` works with what is under it by a mode other than normal.
+bool HasModes(const std::vector<Op> &ops) {
+    for (const Op &op : ops)
+        if ((op.blend != kNormal && op.blend != kPass && op.blend != kDissolve) || HasModes(op.inside)) return true;
+    return false;
 }
 
 void ApplyMask(psd::Picture *p, const psd::Plane &mask) {
@@ -479,6 +513,22 @@ public:
         for (const Op &op : ops) {
             if (failed) return;
             psd::Picture p;
+            if (op.whole && op.layer && op.layer->blend == kPass && op.blend == kNormal && !op.clip) {
+                // A group passing through puts what it holds down on what is under it, faded in by its opacity and
+                // its mask.
+                const bool masked = op.layer->mask.present && !op.layer->mask.disabled;
+                if (!masked && op.opacity >= 1) {
+                    Draw(op.inside, canvas);
+                    continue;
+                }
+                psd::Picture inside = *canvas;
+                Draw(op.inside, &inside);
+                psd::Plane plane;
+                if (masked && !psd::DecodeMask(bytes_, size_, d_, *op.layer, grid_, &plane, cancel_)) failed = true;
+                if (failed) return;
+                Fade(canvas, inside, op.opacity, masked ? &plane : nullptr);
+                continue;
+            }
             if (op.whole) {
                 Draw(op.inside, &p);
                 if (op.layer) Mask(*op.layer, &p);
@@ -702,6 +752,20 @@ bool MakeFrom(const uint8_t *bytes, size_t size, const std::wstring &name, const
                 } else {
                     psd::Picture p;
                     drawer.Draw(it.ops, &p);
+                    // A group passing through made one picture: what modes in it made with what is under it.
+                    if (it.through && HasModes(it.ops) && !p.at.empty()) {
+                        psd::Picture over;
+                        over.at = p.at.And(under->at);
+                        if (!over.at.empty()) {
+                            over.bgra.resize((size_t)over.at.width() * over.at.height() * 4);
+                            for (int y = over.at.top; y < over.at.bottom; ++y)
+                                memcpy(&over.bgra[(size_t)(y - over.at.top) * over.at.width() * 4],
+                                       &under->bgra[((size_t)(y - under->at.top) * under->at.width() + (over.at.left - under->at.left)) * 4],
+                                       (size_t)over.at.width() * 4);
+                        }
+                        drawer.Draw(it.ops, &over);
+                        if (!drawer.failed) Unmix(&p, over, *under);
+                    }
                     for (const psd::Layer *g : it.masks) drawer.Mask(*g, &p);
                     if (drawer.failed) break;
                     Trim(&p);
