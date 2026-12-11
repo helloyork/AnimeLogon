@@ -126,7 +126,7 @@ Result SetBone(const Moment &m, const std::wstring &id, const Values &values);
 // Puts what became of a layer's bones into the scene: `rig` is the name of made.rig's file among the pixels.
 Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made);
 
-// A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
+// A new mask over a layer or an effect, or where particles are born ("<layer>#emit", AreaId), in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
 Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixels, const std::wstring &area = L"");
 // A mask in one of the ready-made shapes: "whole", "lower", "upper", "left", "right" or "middle", or not valid for
@@ -134,8 +134,9 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
 // are full a fifth of the picture farther; nothing of them is beyond it.
 constexpr int kAreaEdge = 50;
 animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
-// The area of a layer or an effect: its mask; or with `chosen`, what is being chosen of a layer to be cut out of it
-// (project::Chosen).
+// The area of a layer or an effect: its mask; with `on` "<layer>#emit", the mask a particles layer's particles are
+// born on (its emit-mask, which makes it emit="mask"); or with `chosen`, what is being chosen of a layer to be cut out
+// of it (project::Chosen).
 struct AreaId {
     std::wstring on;
     bool chosen = false;
@@ -161,8 +162,15 @@ struct CutPart {
 };
 Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canvas);
 
-// The picture a layer of particles wears. A picture the scene has already is not taken in twice.
-Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels);
+// A picture made small enough for particles to wear: its longer side at most 256 pixels.
+animelogon::scenedraft::Pixels Worn(const animelogon::scenedraft::Pixels &picture);
+// The picture a layer of particles wears; with `add`, one more beside those it wears (at most
+// scenegraph::kMaxParticleSources). A picture the scene has already is not taken in twice.
+Result Wear(const Moment &m, const std::wstring &id, const std::wstring &pixels, bool add = false);
+// A curve over the particles' lives for "size", "opacity" or "color" (an <over-life>): the attributes of each of its
+// keys, in their order; none takes the curve away. It takes the place of the property's -end attribute.
+Result SetLife(const Moment &m, const std::wstring &id, const std::wstring &property,
+               const std::vector<std::vector<std::pair<std::wstring, std::wstring>>> &keys);
 
 // What whoever uses the theme can set (scenegraph::Setting): a number within a range, or a colour.
 struct Setting {

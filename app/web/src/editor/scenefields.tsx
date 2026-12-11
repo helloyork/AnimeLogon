@@ -226,8 +226,8 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} bind={bind} lit={lit} write={write} /></>;
   if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} lit={lit} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;
   if (a.type === 'bool') return <ToggleField id={id} label={label} detail={detail} value={value === 'true'} {...reset} write={v => write(v)} />;
-  // Particles' pairs are what each particle picks its own value from.
-  if (a.type === 'pair' && o.of === 'particles') return <>{mark}<SceneRange id={id} label={label} detail={detail} value={value} scale={{ ...scale(o, a), bend: 1 }} {...reset} lit={lit} change={v => set(v)} /></>;
+  // Particles' pairs are what each particle picks its own value from; their whirl's centre is a point.
+  if (a.type === 'pair' && o.of === 'particles' && a.name !== 'vortex-center') return <>{mark}<SceneRange id={id} label={label} detail={detail} value={value} scale={{ ...scale(o, a), bend: 1 }} {...reset} lit={lit} change={v => set(v)} /></>;
   if (a.type === 'pair') return <>{mark}<PairField parts={a.name === 'horizon' ? ENDS : POINT} min={(a.min ?? 0) * 100} max={(a.max ?? 1) * 100} id={id} label={label} detail={detail} value={value} {...reset} write={v => write(v)} /></>;
   if (a.type === 'colors') {
     return (

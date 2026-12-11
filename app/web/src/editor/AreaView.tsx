@@ -8,7 +8,7 @@ import { Button, IconButton, NumberInput, Segmented, Slider } from '../ui/contro
 import { areaShown, onArea } from './areapointer';
 import { AREA_SIZES, areaRef, areaSize, cutOut, setAreaTool, shapeArea, takeArea, useAreaTool, type AreaLook, type AreaWay } from './areatool';
 import { Prop, ToggleField } from './fields';
-import { canAnimate, effectOf } from './scene';
+import { canAnimate, effectOf, EMIT } from './scene';
 import { Head } from './SceneView';
 import { effectLabel, layerName } from './scenewords';
 import { Section, useSections } from './sections';
@@ -59,6 +59,7 @@ export function AreaView() {
   if (!ref || !tool.on) return null;
   const on = tool.on;
   const effect = ref.chosen ? undefined : effectOf(ref.layer, 'fx:' + ref.on), name = effect ? effectLabel(ref.layer, effect) : layerName(ref.layer);
+  const title = tool.on === 'cut' ? tr('tools.cut') : ref.on.endsWith(EMIT) ? tr('scene.born') : tr('scene.area');
   const percent = (id: string, label: string, value: number, set: (v: number) => void, least = 0) => (
     <Prop id={id} label={label} summary={`${Math.round(value * 100)} %`}>
       <Slider id={id} label={label} min={least} max={1} step={0.01} value={value} onChange={set} onDone={() => {}} />
@@ -68,7 +69,7 @@ export function AreaView() {
   const act = (how: Parameters<typeof shapeArea>[0]) => <Button size="sm" disabled={!there} onClick={() => void shapeArea(how, pixels / long)}>{tr(`area.${how}`)}</Button>;
   return (
     <>
-      <Head title={tr(tool.on === 'cut' ? 'tools.cut' : 'scene.area')} path={[{ label: name, go: () => setAreaTool({ on: '' }) }]} />
+      <Head title={title} path={[{ label: name, go: () => setAreaTool({ on: '' }) }]} />
       <Section value="brush" title={tr('area.paint')} sections={sections}>
         <div className="props">
           <Prop id="area-size" label={tr('area.size')} summary={`${Math.round(tool.size * long * 2)} px`}>

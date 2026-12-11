@@ -830,15 +830,16 @@ bool Projects::Bend(Library &library, const std::wstring &layer, const rigedit::
 }
 
 bool Projects::Picture(Library &library, const scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
-                       std::vector<std::wstring> *made, std::wstring *why) {
+                       std::vector<std::wstring> *made, std::wstring *why, const std::wstring &wear) {
     if (!open_ || !open_->now.animation) return Refuse("project.refused.gone", why);
     // A mask is no picture: it is replaced by what is painted. Nor is a rig (sceneedit::Replace).
     if (asset.compare(0, 5, L"mask-") == 0) return Refuse("project.refused.value", why);
     if (!EndStroke()) return Refuse("project.refused.disk", why);
     Take(library);
-    const std::wstring name = open_->folder->Put(pixels);
+    const std::wstring name = open_->folder->Put(wear.empty() ? pixels : sceneedit::Worn(pixels));
     if (name.empty()) return Refuse("project.refused.disk", why);
     const sceneedit::Moment &scene = *open_->now.animation;
+    if (!wear.empty()) return Set(library, sceneedit::Wear(scene, wear, name, true), made, why);
     return Set(library, asset.empty() ? sceneedit::AddPicture(scene, name, place) : sceneedit::Replace(scene, asset, name), made, why);
 }
 

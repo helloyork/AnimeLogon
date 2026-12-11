@@ -5,7 +5,7 @@ import { t as tr, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
-import { CAMERA, chainsOf, findLayer, scene } from './scene';
+import { CAMERA, chainsOf, EMIT, findLayer, scene } from './scene';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
 
 type Args = Record<string, unknown>;
@@ -27,6 +27,8 @@ function effectBy(id: string): { layer: SceneLayer; effect: SceneEffect } | null
 }
 function nameOf(id: string): string {
   if (!id || id === CAMERA) return tr('layers.camera');
+  // Where a particles layer's particles are born is that layer's (areatool.ts EMIT).
+  if (id.endsWith(EMIT)) return nameOf(id.slice(0, -EMIT.length));
   const slash = id.indexOf('/');
   if (slash > 0) {
     const layer = findLayer(id.slice(0, slash))?.layer, chain = id.slice(slash + 1).replace(/-\d+$/, '');
@@ -78,7 +80,7 @@ function editName(e: Args, all: Args[]): string {
     case 'drag': return many(e.ids, 'step.move', 'step.move');
     case 'size': return said('step.size', nameOf(id));
     case 'turn': return said('step.turn', nameOf(id));
-    case 'wear': return said('step.change', nameOf(id));
+    case 'wear': case 'lifeSet': return said('step.change', nameOf(id));
     case 'setting': return said('step.change', nameOf(str(e.on) || id));
     // A setting taken away is named as it was shown to whoever uses the theme.
     case 'settingRemove': return said('step.change', scene()?.settings?.find(x => x.id === id)?.label || nameOf(id));
