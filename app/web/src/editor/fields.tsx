@@ -176,8 +176,20 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
   // A value that stands for nothing (no peak, no flow) is said as that alone.
   const unit = view.unit(display), digits = display.toFixed(view.digits);
   const summary = unit === t('unit.none') ? unit : unit ? `${digits} ${unit}` : digits;
+  // Dragged by its label: a step for each pixel the pointer goes, ten with Shift; one gesture to undo.
+  const from = useRef(0);
+  const scrub: Scrub = {
+    start: () => { from.current = shown; },
+    by: (pixels, faster) => {
+      const v = clamp(roundTo(from.current + Math.round(pixels) * step * (faster ? 10 : 1), step), min, max);
+      if (!gesture.current) gesture.current = newGesture();
+      setLive(v);
+      write(v, gesture.current);
+    },
+    end,
+  };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={summary}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={summary} scrub={scrub}>
       <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end} proportional={proportional}
         onChange={v => {
           if (!gesture.current) gesture.current = newGesture();

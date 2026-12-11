@@ -398,6 +398,20 @@ TEST(ProjectStepsAreCalledWhatThePageCalledThem) {
     CHECK(page.Undo() && page.projects.RedoStep() == L"Change bend" && page.projects.UndoStep().empty());
     CHECK(page.Undo() && page.projects.RedoStep().empty() && page.projects.UndoStep() == L"Add bend");
     CHECK(page.Redo() && page.Redo() && page.projects.UndoStep() == L"Change bend" && !page.projects.CanRedo());
+    // A slider on the theme's page: the library keeps what it moves until it is let go of, and the step then made
+    // is called what the slider's messages were.
+    page.projects.Gesture(9, L"Move clock", true);
+    CHECK(page.library.SetValue(L"clock", L"p1.offset-x", L"7", 9));
+    page.projects.Gesture(9, L"Move clock", true);
+    CHECK(page.library.SetValue(L"clock", L"p1.offset-x", L"8", 9));
+    page.projects.Commit();
+    CHECK(page.library.Save() && page.projects.UndoStep() == L"Move clock");
+    // Let go of after something else, it is called nothing rather than what that was.
+    page.projects.Gesture(11, L"Move clock", true);
+    CHECK(page.library.SetValue(L"clock", L"p1.offset-x", L"9", 11));
+    page.projects.Gesture(0);
+    page.projects.Commit();
+    CHECK(page.library.Save() && page.projects.UndoStep().empty());
 }
 
 // A project and an installed theme that show the same picture, both in one window.

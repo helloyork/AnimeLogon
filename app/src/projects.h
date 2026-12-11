@@ -123,8 +123,12 @@ public:
     // slider still moving) is taken first, so that the order is the order things were done in.
     // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
     // `step` is what the page calls what the message does ("Add “Petals”"), which undo and redo say of the
-    // step it makes: also of one a later message of the same gesture makes.
-    void Gesture(int gesture, const std::wstring &step = L"");
+    // step it makes: also of one a later message of the same gesture makes. `live`: the message is a change still
+    // being made (a slider held), which the library keeps until it is let go of: Commit.
+    void Gesture(int gesture, const std::wstring &step = L"", bool live = false);
+    // A slider let go of: what the library kept of it becomes a step now, the step of the gesture it was moved in
+    // when that was the message just before, and called what that was called.
+    void Commit() { if (open_) Gesture(open_->live); }
     // Library::Cancel for whatever was changed in a gesture, a stroke that is not ended included.
     bool Cancel(Library &library, int gesture);
     // Its picture becomes a scene, and layers cut out of it become layers of that.
@@ -198,6 +202,7 @@ private:
         std::vector<Kept> undo, redo;
         std::vector<Kept> dropped;  // what could be redone before the last step
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
+        int live = 0;                // the gesture of the message before, when that was a live change
         std::wstring said;                // what the message being answered does, as the page called it
         std::map<int, std::wstring> steps;  // the same of the latest gestures
         struct {

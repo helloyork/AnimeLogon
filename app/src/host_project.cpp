@@ -94,7 +94,8 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         FinishArea();
         FinishRig();
     }
-    projects_.Gesture((int)m[L"gesture"].Num(), m[L"step"].Str());
+    if (op == L"commit") projects_.Commit();
+    else projects_.Gesture((int)m[L"gesture"].Num(), m[L"step"].Str(), m[L"live"].Bool());
     const int seq = (int)m[L"seq"].Num();
     const std::wstring id = projects_.id();
     if (op.rfind(L"project", 0) != 0) {

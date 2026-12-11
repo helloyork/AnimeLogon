@@ -561,9 +561,10 @@ bool Projects::SaveAside(std::function<void()> failed) const {
     return gathered && painted;
 }
 
-void Projects::Gesture(int gesture, const std::wstring &step) {
+void Projects::Gesture(int gesture, const std::wstring &step, bool live) {
     if (!open_) return;
     open_->asked = gesture;
+    open_->live = live ? gesture : 0;
     open_->said = step.substr(0, 200);
     if (!gesture || step.empty()) return;
     open_->steps[gesture] = open_->said;
