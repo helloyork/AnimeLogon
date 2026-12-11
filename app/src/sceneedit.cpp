@@ -26,6 +26,8 @@ namespace {
 constexpr double kStageSide = 1080;
 // The longest side of a picture particles wear: they are small, and there are many.
 constexpr int kMaxWorn = 256;
+// What the ids of layers cut out of a picture begin with ("cut-1"), which names them (DefaultName).
+constexpr const wchar_t *kCut = L"cut";
 
 bool IsLayer(const Element &e) { return e.name == L"layer" || e.name == L"fill" || e.name == L"particles" || e.name == L"group"; }
 bool IsMotion(const Element &e) { return e.name == L"keys" || e.name == L"wave" || e.name == L"wander" || e.name == L"drive"; }
@@ -384,11 +386,15 @@ Scene::At MotionAt(Element *in, int at) {
     return {};
 }
 
-// The name of a layer the person has not named: what it is, and its number.
+// The name of a layer the person has not named: what it is, and its number. A picture's part cut out of it
+// (CutOut) is its foreground; those after the first have their number.
 std::wstring DefaultName(const std::wstring &id, const std::wstring &kind) {
     const size_t dash = id.rfind(L'-');
     long long n = 0;
-    if (dash == std::wstring::npos || id.substr(0, dash) != kind || !ParseInt(std::wstring_view(id).substr(dash + 1), &n)) return id;
+    if (dash == std::wstring::npos || !ParseInt(std::wstring_view(id).substr(dash + 1), &n)) return id;
+    const std::wstring stem = id.substr(0, dash);
+    if (stem == kCut && kind == L"layer") return n > 1 ? i18n::Tr("project.layer.cut") + L" " + std::to_wstring(n) : i18n::Tr("project.layer.cut");
+    if (stem != kind) return id;
     return i18n::Tr("project.layer." + ToUtf8(kind), {{L"n", std::to_wstring(n)}});
 }
 
@@ -974,17 +980,11 @@ Result CutOut(const Moment &m, const CutPart &cut, const scenedrag::Canvas &canv
     const Scene::At at = s.Layer(cut.layer);
     Element e{L"layer", at->attributes, {}, 0};
     for (const wchar_t *name : {L"mask", L"rig", L"hidden", L"full", L"fit"}) Put(&e, name, std::nullopt);
-    const std::wstring id = s.NewId(L"layer");
+    // Not named: it is called the foreground in whatever language the Editor is in (DefaultName), as a bone is.
+    const std::wstring id = s.NewId(kCut);
     Put(&e, L"id", id);
     Put(&e, L"source", front);
     at.parent->children.insert(at.parent->children.begin() + at.index + 1, std::move(e));
-    // The first is the foreground; those after it are numbered.
-    std::set<std::wstring> taken;
-    for (const auto &[named, name] : m.names) taken.insert(name);
-    const std::wstring called = i18n::Tr("project.layer.cut");
-    std::wstring name = called;
-    for (int n = 2; taken.count(name); ++n) name = called + L" " + std::to_wstring(n);
-    s.Name(id, name);
     s.made.push_back(id);
     s.chosen = {};
     s.clicks = {};

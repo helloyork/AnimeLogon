@@ -89,12 +89,8 @@ export async function pickAt(ref: AreaRef, p: Point, size: Size, inside: boolean
   clicked = clicked.filter(x => x !== c);
   tell();
 }
-// What a click there does: what is in the area already is left out again.
-export function adds(ref: AreaRef, p: Point, size: Size): boolean {
-  const q = boxOf(ref.layer.id, size, true), u = q && within(q, p), s = shown;
-  if (!u || !s || s.empty || s.on !== ref.on || s.chosen !== ref.chosen || !(u.x >= 0 && u.y >= 0 && u.x < 1 && u.y < 1)) return true;
-  return !(bytesOf[Math.floor(u.y * s.height) * s.width + Math.floor(u.x * s.width)] > 127);
-}
+// A click adds what is like the place clicked, wherever it is; with Alt, or the other button, it leaves that out, as in
+// other editors: a click that took away what it landed in surprised people adding to it.
 let pressed = { x: 0, y: 0, t: -Infinity };
 function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
   const plain = event.button === 0 && !event.altKey;
@@ -109,7 +105,7 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
     const b = box;
     box = null;
     if (cancelled) return;
-    if (!drawn) return twice ? undefined : void pickAt(ref, p, size, plain && adds(ref, p, size));
+    if (!drawn) return twice ? undefined : void pickAt(ref, p, size, plain);
     const q = await placed(ref.layer.id, size);
     const c = q && b && [b.from, { x: b.to.x, y: b.from.y }, b.to, { x: b.from.x, y: b.to.y }].map(x => within(q, x)!);
     if (!c) return;

@@ -469,7 +469,11 @@ TEST(WhatIsChosenStaysUntilItIsCutOut) {
         CHECK(page.projects.CutOut(page.library, cut, canvas, &page.made, &page.why) && page.projects.Save() && page.made.size() == 1);
         const project::Animation &now = *page.projects.now().animation;
         const std::wstring layer = page.made.empty() ? L"" : page.made[0];
-        CHECK(now.chosen.pixels.empty() && now.scene.pixels.at(L"image-1") == cut.behind && now.names.at(layer) == (i == 1 ? i18n::Tr("project.layer.cut") : i18n::Tr("project.layer.cut") + L" 2"));
+        // Not named by the person: called the foreground in the language the Editor is in, as it is read.
+        const std::vector<edit::Top> tops = edit::Tops(now);
+        const auto top = std::find_if(tops.begin(), tops.end(), [&](const edit::Top &t) { return t.id == layer; });
+        CHECK(now.chosen.pixels.empty() && now.scene.pixels.at(L"image-1") == cut.behind && !now.names.count(layer) && top != tops.end() &&
+              top->name == (i == 1 ? i18n::Tr("project.layer.cut") : i18n::Tr("project.layer.cut") + L" 2"));
     }
     CHECK(page.Undo() && page.Undo() && page.Now() == before && AreaName(page, id) == chosen);
 }

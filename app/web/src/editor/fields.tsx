@@ -41,12 +41,35 @@ function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void 
 
 // A row of the grid: the label in the first column, the control and its reset button in the second.
 // `summary` is the value as the heading of its section says it while the section is folded, after
-// the label.
-export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; children: ReactNode }) {
+// the label. With `scrub`, the value is dragged by its label, left and right, as in image editors: it is given how many
+// pixels the pointer has gone since the press, and whether Shift is held.
+export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, scrub, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; scrub?: Scrub; children: ReactNode }) {
   const said = useSummary<HTMLLabelElement>(summary ? `${label} ${summary}` : null);
+  const press = (e: ReactPointerEvent<HTMLLabelElement>) => {
+    if (!scrub || e.button !== 0) return;
+    const el = e.currentTarget, x0 = e.clientX;
+    let moved = false;
+    el.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => {
+      moved ||= Math.abs(m.clientX - x0) >= 3;
+      if (moved) scrub.by(m.clientX - x0, m.shiftKey);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      scrub.end();
+      // A drag is not a click, which would put the focus in the control.
+      if (moved) el.addEventListener('click', c => c.preventDefault(), { once: true, capture: true });
+    };
+    scrub.start();
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
   return (
     <>
-      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub')} htmlFor={id} id={id ? id + '-label' : undefined}>
+      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub', scrub && 'scrub')} htmlFor={id} id={id ? id + '-label' : undefined} onPointerDown={scrub ? press : undefined}>
         <Name label={label} detail={detail} />
       </label>
       <div className="pctl">
@@ -55,6 +78,13 @@ export function Prop({ id, label, detail, modified = false, onReset, top, sub, s
       </div>
     </>
   );
+}
+
+// What dragging a value by its label does (Prop).
+export interface Scrub {
+  start: () => void;
+  by: (pixels: number, faster: boolean) => void;
+  end: () => void;
 }
 
 /* --- numbers --- */

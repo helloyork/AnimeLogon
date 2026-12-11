@@ -698,20 +698,33 @@ export function Canvas() {
     }
     const p = local(e);
     // The second and later presses of a quick run at one place, where components are drawn over each
-    // other: each picks the one under the one the run is at.
+    // other: each picks the one under the one the run is at, and after the lowest the project's layers.
+    // Pressed on what is selected, a drag still moves it, whatever is over it: only a click that does not
+    // move goes on down the run. A click and then a drag would otherwise move a layer over a component
+    // the click had just picked.
     if (n > 1 && series.current) {
       const under = layersAt(p.x, p.y);
-      if (under.length > 1) {
+      if (under.length > 1 || (under.length === 1 && layered)) {
         e.preventDefault();
         const at = under.findIndex(b => pickKey(b) === series.current);
-        const next = under[(at + 1) % under.length];
+        const toLayers = layered && at === under.length - 1, next = under[(at + 1) % under.length];
+        const mine = under.find(b => pickKey(b) === selKey());
+        if (mine) {
+          return startDrag(e, mine.instance, mine.key.split('.')[0], null, () => {
+            if (!toLayers) {
+              series.current = pickKey(next);
+              return pick(next);
+            }
+            series.current = '';
+            void pickedAt(p, stage).then(([id]) => id && select(id));
+          });
+        }
+        if (toLayers) return pressLayers(e, p, 1);
         series.current = pickKey(next);
-        if (at === under.length - 1 && layered) return pressLayers(e, p, 1);
         pick(next);
         startDrag(e, next.instance, next.key.split('.')[0], null);
         return;
       }
-      if (under.length === 1 && layered) return pressLayers(e, p, 1);
     }
     let hit = hitTest(p.x, p.y, k, onPage);
     if (layered && (!hit || (n > 1 && !series.current))) return pressLayers(e, p, n);
@@ -858,7 +871,8 @@ export function Canvas() {
 
   // `from`: a move let go a moment ago and pressed again before its exact picture came. This drag
   // goes on from where that one was let go, reckoned as it was and moving the same lift.
-  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | null = null, from: Drag | null = null) {
+  // `instead`: what a click that does not move picks, or does.
+  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | (() => void) | null = null, from: Drag | null = null) {
     const screen = getState().screen, g = from ? from.g : geometry(inst, pk, k, stage, screen, step);
     if (!g) return;
     const x0 = from ? from.left - g.r.left : 0, y0 = from ? from.top - g.r.top : 0;
@@ -892,7 +906,8 @@ export function Canvas() {
         lf.end();
         settle();
         if (cancelled) return;
-        if (instead) pick(instead);
+        if (typeof instead === 'function') instead();
+        else if (instead) pick(instead);
         else if (partOnClick) select(inst, partOnClick);
         return;
       }

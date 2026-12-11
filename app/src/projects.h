@@ -18,6 +18,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -121,7 +122,9 @@ public:
     // --- editing it. `library` is the one over these stores: what it holds that was not saved yet (a
     // slider still moving) is taken first, so that the order is the order things were done in.
     // The gesture the page's message is part of: changes in one gesture are one step, as in the library.
-    void Gesture(int gesture) { if (open_) open_->asked = gesture; }
+    // `step` is what the page calls what the message does ("Add “Petals”"), which undo and redo say of the
+    // step it makes: also of one a later message of the same gesture makes.
+    void Gesture(int gesture, const std::wstring &step = L"");
     // Library::Cancel for whatever was changed in a gesture, a stroke that is not ended included.
     bool Cancel(Library &library, int gesture);
     // Its picture becomes a scene, and layers cut out of it become layers of that.
@@ -157,10 +160,13 @@ public:
     // A picture as a new layer, or with `asset` in place of one the scene has.
     bool Picture(Library &library, const animelogon::scenedraft::Pixels &pixels, const sceneedit::Place &place, const std::wstring &asset,
                  std::vector<std::wstring> *made, std::wstring *why);
-    bool Undo(Library &library) { return Go(library, open_ ? &open_->undo : nullptr, open_ ? &open_->redo : nullptr); }
-    bool Redo(Library &library) { return Go(library, open_ ? &open_->redo : nullptr, open_ ? &open_->undo : nullptr); }
+    bool Undo(Library &library) { return open_ && Go(library, &open_->undo, &open_->redo); }
+    bool Redo(Library &library) { return open_ && Go(library, &open_->redo, &open_->undo); }
     bool CanUndo() const { return open_ && !open_->undo.empty(); }
     bool CanRedo() const { return open_ && !open_->redo.empty(); }
+    // What the step Undo or Redo would take back or make again is called; empty when the page did not say.
+    std::wstring UndoStep() const { return CanUndo() ? open_->undo.back().step : std::wstring(); }
+    std::wstring RedoStep() const { return CanRedo() ? open_->redo.back().step : std::wstring(); }
     // Writes the project as it is. False when it could not: it stays as it was on disk, and as it is here.
     bool Save() const;
     // Save, with the state written on a thread of its own (project::Folder::WriteAside) once what it names has been
@@ -181,12 +187,19 @@ public:
     static std::wstring NewDir(const std::wstring &name);
 
 private:
+    // A step to undo or redo: the project as it was, or is to be again, and what was done between that and the
+    // project next to it, as the page called it. Kept here only, never written.
+    struct Kept : project::Moment {
+        std::wstring step;
+    };
     struct Opened {
         std::unique_ptr<project::Folder> folder;
         project::Moment now;
-        std::vector<project::Moment> undo, redo;
-        std::vector<project::Moment> dropped;  // what could be redone before the last step
+        std::vector<Kept> undo, redo;
+        std::vector<Kept> dropped;  // what could be redone before the last step
         int gesture = 0, asked = 0;  // the last step's, and the message's being answered
+        std::wstring said;                // what the message being answered does, as the page called it
+        std::map<int, std::wstring> steps;  // the same of the latest gestures
         struct {
             sceneedit::AreaId on;
             std::shared_ptr<animelogon::scenedraft::Pixels> pixels;
@@ -206,7 +219,8 @@ private:
     void Step(project::Moment next) const;
     void Take(const std::string &edits) const;
     void Take(const Library &library) const;
-    bool Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to);
+    bool Go(Library &library, std::vector<Kept> *from, std::vector<Kept> *to);
+    std::wstring StepName() const;
     bool Set(Library &library, const sceneedit::Result &result, std::vector<std::wstring> *made, std::wstring *why,
              const std::vector<std::wstring> *stack = nullptr);
     void Put(Library &library, project::Moment next, const std::vector<std::wstring> &stack);

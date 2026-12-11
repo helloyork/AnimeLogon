@@ -8,7 +8,7 @@ import { EDITOR, listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import { flushDrafts } from './feed/drafts';
-import { CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setHit, setWeights } from './editor/scene';
+import { askHit, CAMERA, chainOf, effectOf, findLayer, isGround, setArea, setCatalog, setHit, setWeights } from './editor/scene';
 import type { PublishForm } from './steam/publish';
 import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Project, ProjectAnswer, RecentProject, Rotation, RotationPeriod, SceneControls, StackItem, ThemeEntry, ThemeLayer, ThemePage, Workshop } from './types';
 
@@ -325,9 +325,10 @@ export function showPage(page: ThemePage) {
 /* --- adding components on a theme's page --- */
 // Where a component dropped on the stage is to go, in fractions of the stage, until the native side
 // says which instance it became.
-let dropAt: { x: number; y: number } | null = null;
+let dropAt: { x: number; y: number } | null = null, under = false;
 export function addComponent(component: string, at?: { x: number; y: number }) {
   dropAt = at ?? null;
+  under = state.addUnder && !at && !!state.project;
   send('add', { component, ...(state.addUnder ? { to: 0 } : {}), seq: ++pv.seq });
   setState({ adding: false, addHover: null });
 }
@@ -342,6 +343,43 @@ function placeDropped(instance: string) {
   const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
   liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y) }, newGesture());
   endGesture();
+}
+
+// A component added under every layer of a project's picture, where the layers would hide it: it goes where they cover
+// least of it, of some places across the picture the one nearest where it was put, and it is said that it is behind them.
+async function placeUnder(instance: string) {
+  if (!under) return;
+  under = false;
+  let box: Bound | undefined;
+  for (let i = 0; i < 80 && !(box = pv.bounds.find(b => b.instance === instance && b.key === 'p1')); i++) await new Promise(r => setTimeout(r, 50));
+  if (!box || !pv.width || !pv.height) return;
+  const w = (box.right - box.left) / pv.width, h = (box.bottom - box.top) / pv.height;
+  const was = { x: (box.left + box.right) / 2 / pv.width, y: (box.top + box.bottom) / 2 / pv.height };
+  // How many of nine points of it a layer other than the background is over, or another component, centred at `c`.
+  const others = pv.bounds.filter(b => b.instance !== instance && b.instance !== 'wallpaper');
+  const covered = async (c: { x: number; y: number }) => {
+    const points = [0.15, 0.5, 0.85].flatMap(v => [0.15, 0.5, 0.85].map(u => ({ x: c.x + (u - 0.5) * w, y: c.y + (v - 0.5) * h })));
+    const tops = await Promise.all(points.map(q => askHit(q.x, q.y)));
+    return points.filter((q, i) => (tops[i][0] && !isGround(tops[i][0]))
+      || others.some(b => q.x * pv.width >= b.left && q.x * pv.width <= b.right && q.y * pv.height >= b.top && q.y * pv.height <= b.bottom)).length;
+  };
+  // Some places across and down the picture, inside it with a little room.
+  const span = (size: number, n: number) => Array.from({ length: n }, (_, i) => (size >= 0.9 ? 0.5 : 0.03 + size / 2 + ((0.94 - size) * i) / (n - 1)));
+  const places = [was, ...span(h, 3).flatMap(y => span(w, 5).map(x => ({ x, y })))];
+  const counts = await Promise.all(places.map(covered));
+  // Gone meanwhile, by undo.
+  if (!state.open?.instances.some(i => i.id === instance)) return;
+  const far = (a: { x: number; y: number }) => Math.hypot(a.x - was.x, a.y - was.y);
+  let best = 0;
+  places.forEach((c, i) => {
+    if (counts[i] < counts[best] || (counts[i] === counts[best] && far(c) < far(places[best]))) best = i;
+  });
+  if (best > 0) {
+    const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+    liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(places[best].x), 'p1.offset-y': pct(places[best].y) }, newGesture());
+    endGesture();
+  }
+  toast(t(best > 0 ? 'layers.added_under_moved' : counts[0] ? 'layers.added_under_hidden' : 'layers.added_under'));
 }
 
 /* --- the order the open theme's components and layers are drawn in --- */
@@ -801,7 +839,7 @@ function receive(m: FromNative) {
     case 'diagnostics': setState({ diagnosing: m.busy }); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text, title: m.title }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0, cancellable: m.cancellable ?? true } : null }); break;
-    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
+    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); void placeUnder(m.instance); break;
     case 'partAdded': setState({ sel: { inst: 'wallpaper', part: m.instance } }); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;

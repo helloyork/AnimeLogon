@@ -108,7 +108,7 @@ function BoneOptions() {
   return (
         <>
           <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
-            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, ...(chainsOf(layer).length ? [{ value: 'weights', label: tr('bones.weights') }] : [])]} />
+            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length }]} />
           {tool.mode === 'weights' && (
             <Segmented label={tr('bones.brush')} value={tool.brush} onChange={v => setBoneTool({ brush: v as Brush })}
               options={[{ value: 'raise', label: tr('bones.raise') }, { value: 'lower', label: tr('bones.lower') }, { value: 'smooth', label: tr('bones.smooth') }]} />

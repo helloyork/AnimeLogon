@@ -7,7 +7,7 @@ import { t as tr, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion, SceneSetting } from '../types';
 import { cx, NumberInput, Segmented, TextInput } from '../ui/controls';
-import { ChoiceField, ColorField, GradientField, Prop, ToggleField } from './fields';
+import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
 import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, unwritten, type Edit, type Values } from './scene';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
@@ -80,8 +80,15 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
     setHeld(next);
     gesture.current.live.step(change(next, true));
   };
+  // Dragged by its label: a step of its last digit for each pixel the pointer goes, ten with Shift; one at the end.
+  const from = useRef(0);
+  const scrub: Scrub = {
+    start: () => { from.current = said(shown); },
+    by: (pixels, faster) => move(meant(from.current + Math.round(pixels) * unit * (faster ? 10 : 1))),
+    end,
+  };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} scrub={scrub} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
       <input type="range" className="slider" id={id} aria-label={label} aria-valuetext={`${said(shown).toFixed(c.digits)} ${c.unit}`} min={0} max={PLACES} step={1} value={Math.round(place * PLACES)} style={{ '--f': String(place) } as CSSProperties}
         onChange={e => move(meant((c.low + (c.high - c.low) * (+e.currentTarget.value / PLACES) ** c.bend) * c.factor))}
         onKeyDown={e => {

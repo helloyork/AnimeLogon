@@ -287,6 +287,16 @@ export function pressPoint(layer: string, effect: string, name: string, p: Point
 let nudge: { g: ReturnType<typeof gesture>; ids: string; x: number; y: number; timer: number } | null = null;
 // The layers selected moved by so much of the stage, steps in quick succession being one step to undo. False when
 // none of them can be.
+// How far one of the picture's pixels is, across and down, in fractions of the frame: from where the picture the
+// project began with lies, so that a nudge by the arrow keys is a pixel of it, as in an image editor. Null where there is
+// no such picture or it is not placed yet.
+export function pixelStep(): { x: number; y: number } | null {
+  const s = scene(), first = s && (groundOf(s) ?? s.layers.find(l => l.kind === 'layer'));
+  const picture = first && s!.assets.find(a => a.id === first.attributes.source), c = first && places[first.id]?.rest;
+  if (!picture?.width || !picture.height || !c) return null;
+  const across = Math.hypot(c[2] - c[0], c[3] - c[1]), down = Math.hypot(c[6] - c[0], c[7] - c[1]);
+  return across > 0 && down > 0 ? { x: across / picture.width, y: down / picture.height } : null;
+}
 export function nudgeLayers(dx: number, dy: number): boolean {
   const ids = outermost(chosen()).filter(id => !isGround(id));
   if (!ids.length) return false;

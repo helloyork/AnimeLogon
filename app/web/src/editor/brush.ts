@@ -40,6 +40,17 @@ let at: Point | null = null, opposite = false;
 export const penAt = () => at;
 // Whether the press that is followed does the opposite of what the tool is set to.
 export const turned = () => opposite;
+// Whether Alt is held, which makes a click of the picking tool leave out instead of add: the pen says so before the press.
+let alt = false;
+export const altHeld = () => alt;
+const watchAlt = (e: KeyboardEvent) => {
+  if (e.altKey === alt) return;
+  alt = e.altKey;
+  tell();
+};
+window.addEventListener('keydown', watchAlt, true);
+window.addEventListener('keyup', watchAlt, true);
+window.addEventListener('blur', () => { if (alt) { alt = false; tell(); } });
 export function pointPen(p: Point | null) {
   at = p;
   tell();

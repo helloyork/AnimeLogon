@@ -250,6 +250,9 @@ export interface Project {
   asScene: '' | 'moves' | 'other';
   canUndo: boolean;
   canRedo: boolean;
+  // What the step undo or redo would take back or make again is called (editor/steps.ts); empty when it was not said.
+  undoStep: string;
+  redoStep: string;
   scene: ProjectScene | null;  // what its picture has become once it is animated
 }
 

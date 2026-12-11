@@ -17,8 +17,15 @@ const webview: WebView | undefined = (window as unknown as { chrome?: { webview?
 // first window has the themes installed. Each has its own state; what one saves the other is told.
 export const EDITOR = new URLSearchParams(globalThis.location?.search ?? '').get('window') === 'editor';
 
+// What a message that changes the project is called, for undo and redo to say (editor/steps.ts); set by the
+// Editor, empty for the rest.
+let stepOf: (op: string, args: Record<string, unknown>) => string = () => '';
+export const nameSteps = (f: typeof stepOf) => { stepOf = f; };
+
 export function send(op: string, args?: Record<string, unknown>) {
-  webview?.postMessage({ op, ...args });
+  let step = '';
+  try { step = EDITOR ? stepOf(op, args ?? {}) : ''; } catch { step = ''; }
+  webview?.postMessage({ op, ...args, ...(step ? { step } : {}) });
 }
 
 export function listen(handler: (m: FromNative) => void) {

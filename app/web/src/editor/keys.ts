@@ -7,10 +7,11 @@ import { areaTool, leaveArea, sizeArea } from './areatool';
 import { boneTool, escapeBones } from './bonetool';
 import { sizeBrush } from './weightbrush';
 import { CAMERA, chosen, duplicateLayers, findLayer, groupLayers, isGround, restackLayer, sceneLayer, ungroupLayer } from './scene';
-import { endNudge, nudgeLayers } from './scenepointer';
+import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
+import { undoRedo } from './tools';
 
 // Keys on a page with a stage. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete
 // and the arrow keys act on the picture, never on a control in the panel or the toolbar.
@@ -34,8 +35,8 @@ export function useKeys() {
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       // What the arrow keys moved is one step before whatever else is done.
       if (!e.key.startsWith('Arrow') && e.key !== 'Shift') { endNudge(); endJoint(); }
-      if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
-      if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
+      if (mod && k === 'z' && !typing) { e.preventDefault(); undoRedo(e.shiftKey ? 'redo' : 'undo'); return; }
+      if (mod && k === 'y' && !typing) { e.preventDefault(); undoRedo('redo'); return; }
       if (popped) return;
       // Ctrl+] and Ctrl+[ draw the selected component or layer one further up or down, with Shift as far as
       // it may go; anywhere but in a text box, as undo is.
@@ -90,10 +91,11 @@ export function useKeys() {
         else select(null);
         return;
       }
-      const step = e.shiftKey ? 1 : 0.1;
-      const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
+      // A pixel of the picture, ten with Shift; a thousandth of the frame, a hundredth with Shift, where there is none.
+      const px = pixelStep(), n = e.shiftKey ? 10 : 1, sx = px ? px.x * n : n / 1000, sy = px ? px.y * n : n / 1000;
+      const d = ({ ArrowLeft: [-sx, 0], ArrowRight: [sx, 0], ArrowUp: [0, -sy], ArrowDown: [0, sy] } as Record<string, number[]>)[e.key];
       if (d && ids.length) {
-        if (nudgeLayers(d[0] / 100, d[1] / 100)) e.preventDefault();
+        if (nudgeLayers(d[0], d[1])) e.preventDefault();
         return;
       }
       const inst = instOf(sel.inst);

@@ -1206,6 +1206,24 @@ std::vector<rig::Bone> BonesOf(const Skeleton &s) {
 }
 
 namespace {
+// Whether any of a chain lies over what its layer shows: in its picture's box, where the picture, and the layer's mask if it
+// has one, are not transparent. A chain drawn wholly beside the picture would bend nothing.
+bool OnPicture(const Chain &c, const sd::Pixels &picture, const sd::Pixels *mask) {
+    constexpr int kSamples = 24;  // along each bone
+    constexpr uint8_t kSeen = 8;
+    const bool masked = mask && sd::Valid(*mask) && mask->format == sd::Format::Mask;
+    const auto at = [](const sd::Pixels &p, Point f) { return (size_t)std::clamp((int)(f.y * p.height), 0, p.height - 1) * p.width + std::clamp((int)(f.x * p.width), 0, p.width - 1); };
+    for (size_t i = 1; i < c.joints.size(); ++i)
+        for (int k = 0; k <= kSamples; ++k) {
+            const Point f = Mix(c.joints[i - 1], c.joints[i], (double)k / kSamples);
+            if (!(f.x >= 0 && f.y >= 0 && f.x < 1 && f.y < 1)) continue;
+            if (picture.bytes[at(picture, f) * 4 + 3] < kSeen) continue;
+            if (masked && mask->bytes[at(*mask, f)] < kSeen) continue;
+            return true;
+        }
+    return false;
+}
+
 bool BoundWith(Told *told, const rig::Mesh &mesh, const std::vector<rig::Bone> &bones, const sd::Pixels *picture, const sd::Pixels *mask, int how, rig::Rig *out, std::wstring *why) {
     // The bones' lines by chain, to whole units: a rig that was written and read has its bones so.
     rig::Resting resting;
@@ -1292,6 +1310,9 @@ Made Make(const From &from, const std::vector<json::Value> &edits) {
             m.why = e.out.why;
             return m;
         }
+    // A chain drawn now that misses the picture altogether is refused, as one whose mesh could not be made is.
+    for (const std::wstring &id : e.out.drawn)
+        if (const Chain *c = e.s.Find(id); c && !OnPicture(*c, *from.picture, from.mask.get())) return refuse("project.refused.bones_outside");
     Told told;
     if (e.laid) {
         auto &list = e.s.chains;

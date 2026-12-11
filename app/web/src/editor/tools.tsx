@@ -4,15 +4,24 @@ import { ArrowRedo16Regular, ArrowUndo16Regular, ChevronDown12Regular, Play16Reg
 import { t as tr } from '../i18n';
 import { edit } from '../preview';
 import { SHAPES } from '../ratio';
-import { setState } from '../store';
+import { getState, setState, toast } from '../store';
 import { Button, IconButton } from '../ui/controls';
 
-// `of` is what is undone: the open theme, or the project it is the theme of.
-export function UndoRedo({ of }: { of: { canUndo: boolean; canRedo: boolean } }) {
+// Undo or redo, by the button or the keys. A project's steps have names (editor/steps.ts): what was taken back or made
+// again is said, as a short notice.
+export function undoRedo(which: 'undo' | 'redo') {
+  const p = getState().project, named = p && getState().open?.id === p.id ? (which === 'undo' ? p.undoStep : p.redoStep) : '';
+  const can = p && getState().open?.id === p.id ? (which === 'undo' ? p.canUndo : p.canRedo) : true;
+  edit(which);
+  if (can && named) toast(tr(which === 'undo' ? 'edit.undone' : 'edit.redone', { step: named }));
+}
+
+// `of` is what is undone: the open theme, or the project it is the theme of, whose steps have names.
+export function UndoRedo({ of }: { of: { canUndo: boolean; canRedo: boolean; undoStep?: string; redoStep?: string } }) {
   return (
     <>
-      <IconButton size="sm" label={tr('edit.undo')} tip={tr('edit.undo.tip')} icon={<ArrowUndo16Regular />} disabled={!of.canUndo} onClick={() => edit('undo')} />
-      <IconButton size="sm" label={tr('edit.redo')} tip={tr('edit.redo.tip')} icon={<ArrowRedo16Regular />} disabled={!of.canRedo} onClick={() => edit('redo')} />
+      <IconButton size="sm" label={tr('edit.undo')} tip={of.canUndo && of.undoStep ? tr('edit.undo.named', { step: of.undoStep }) : tr('edit.undo.tip')} icon={<ArrowUndo16Regular />} disabled={!of.canUndo} onClick={() => undoRedo('undo')} />
+      <IconButton size="sm" label={tr('edit.redo')} tip={of.canRedo && of.redoStep ? tr('edit.redo.named', { step: of.redoStep }) : tr('edit.redo.tip')} icon={<ArrowRedo16Regular />} disabled={!of.canRedo} onClick={() => undoRedo('redo')} />
     </>
   );
 }

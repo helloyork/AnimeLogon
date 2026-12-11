@@ -211,8 +211,8 @@ export function liveEdits(refused?: (why: string) => void) {
 }
 
 // Edits that need the picture to be animated: it is, in the same step, where it was not yet. `make` is given
-// the scene there is then.
-export async function change(make: (s: ProjectScene) => Edit[]): Promise<ProjectAnswer | null> {
+// the scene there is then, and may take a while.
+export async function change(make: (s: ProjectScene) => Edit[] | Promise<Edit[]>): Promise<ProjectAnswer | null> {
   const gesture = newGesture();
   if (!scene()) {
     const a = await ask('projectAnimate', { gesture });
@@ -222,7 +222,7 @@ export async function change(make: (s: ProjectScene) => Edit[]): Promise<Project
     }
   }
   const s = scene();
-  const a = s && await edit(make(s), { gesture });
+  const a = s && await edit(await make(s), { gesture });
   return a?.ok ? a : null;
 }
 

@@ -591,7 +591,7 @@ TEST(CutOutLayersLieWhereTheyLay) {
         const bool beyond = n % 2 == 1;
         edit::CutPart cut{L"target", L"bb", L"cc", beyond ? RECT{-20, 60, 220, 315} : RECT{40, 60, 220, 270}, 400, 300};
         const edit::Result r = edit::CutOut(a, cut, canvas);
-        CHECK(r && r.made == std::vector<std::wstring>{L"layer-1"});
+        CHECK(r && r.made == std::vector<std::wstring>{L"cut-1"});
         if (!r) {
             std::printf("  %d: %s\n  %s\n", n, ToUtf8(r.why).c_str(), text.c_str());
             continue;
@@ -601,7 +601,7 @@ TEST(CutOutLayersLieWhereTheyLay) {
         const sg::Frame was = sg::AtRest(before), now = sg::AtRest(after);
         const sg::OwnSize sizes = [beyond](const sg::Placed &p) { return p.source == L"image-1" ? sg::Size{400, 300} : p.source == L"image-2" ? (beyond ? sg::Size{240, 255} : sg::Size{180, 210}) : sg::Size{}; };
         const std::vector<sg::Place> places = sg::Places(was, own, stage), there = sg::Places(now, sizes, stage);
-        const sg::Place *target = Find(places, L"target"), *front = Find(there, L"layer-1");
+        const sg::Place *target = Find(places, L"target"), *front = Find(there, L"cut-1");
         CHECK(target && front && there.size() == places.size() + 1);
         if (!target || !front) continue;
         double off = 0;
@@ -620,7 +620,7 @@ TEST(CutOutLayersLieWhereTheyLay) {
         CHECK(off <= .2);
         // Just over the one it is from.
         for (size_t i = 0; i + 1 < there.size(); ++i)
-            if (there[i].placed->node->id == L"target") CHECK(there[i + 1].placed->node->id == L"layer-1");
+            if (there[i].placed->node->id == L"target") CHECK(there[i + 1].placed->node->id == L"cut-1");
     }
     std::printf("  300 cut out, %d of what fills its group; at most %.3f px away\n", full, worst);
 }

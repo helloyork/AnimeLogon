@@ -9,6 +9,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include "animelogon/i18n.h"
 #include "animelogon/rig.h"
 #include "animelogon/secure.h"
 #include "animelogon/scenegraph.h"
@@ -151,6 +152,10 @@ TEST(RigEditALineBecomesAChainAndTheRestStays) {
     CHECK(t.Chain(L"bone-1").bones() == had + 2 && t.Now().chains.size() == 3);
     CHECK(t(LR"({"do":"draw","points":)" + Line(242, 160, 280, 200) + LR"(,"parts":1,"from":{"chain":"bone-2","at":2}})"));
     CHECK(t.Now().chains.size() == 4 && t.Chain(t.made.drawn.at(0)).on == L"bone-2");
+    // Beside the figure, or off the picture, a chain would bend nothing: refused, and the bones stay as they were.
+    const std::wstring before = t.Ids();
+    CHECK(!t(LR"({"do":"draw","points":)" + Line(10, 100, 20, 380) + L"}") && t.made.why == i18n::Tr("project.refused.bones_outside") && t.Ids() == before);
+    CHECK(!t(LR"({"do":"draw","points":[[-0.6,-0.5],[-0.45,-0.4],[-0.3,-0.2]]})") && t.made.why == i18n::Tr("project.refused.bones_outside") && t.Ids() == before);
     // Not a line, and nothing that is there.
     CHECK(!t(LR"({"do":"draw","points":[[0.2,0.2]]})") && !t.made.why.empty() && !t.made.rig);
     CHECK(!t(LR"({"do":"joint","chain":"bone-9","at":0,"to":[0.2,0.2]})") && !t(LR"({"do":"nothing","chain":"bone-1"})"));

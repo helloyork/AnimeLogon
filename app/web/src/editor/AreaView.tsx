@@ -27,12 +27,12 @@ export function CutTaker() {
     </Button>
   );
 }
-// There while something is selected that has an area to paint.
+// Always in its place in the strip; it can be used while something is selected that has an area to paint.
 export function BrushTaker() {
   useStore();
   const on = useAreaTool().on === 'brush';
-  return !areaRef('brush') ? null : (
-    <Button size="sm" variant={on ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={on} title={tr('tools.area.tip')} aria-label={tr('scene.area')} onClick={() => void takeArea('brush')}>
+  return (
+    <Button size="sm" variant={on ? 'primary' : 'ghost'} icon={<PaintBrush16Regular />} aria-pressed={on} disabled={!areaRef('brush')} title={tr('tools.area.tip')} aria-label={tr('scene.area')} onClick={() => void takeArea('brush')}>
       <span className="word">{tr('scene.area')}</span>
     </Button>
   );

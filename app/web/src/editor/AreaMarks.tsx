@@ -8,9 +8,9 @@ import { t as tr } from '../i18n';
 import { ORIGIN } from '../native';
 import { useStore } from '../store';
 import { cx } from '../ui/controls';
-import { adds, areaShown, boxDrawn, dabArea, pending, pickAt, workOn } from './areapointer';
+import { areaShown, boxDrawn, dabArea, pending, pickAt, workOn } from './areapointer';
 import { areaRef, useAreaTool, type AreaLook } from './areatool';
-import { turned } from './brush';
+import { altHeld, turned } from './brush';
 import { BrushPen } from './BrushPen';
 import { scene } from './scene';
 import { boxOf, onPlaces, type Size } from './scenepointer';
@@ -195,10 +195,10 @@ export function AreaMarks({ width, height }: Size) {
       {tool.way === 'pick' && clicks.map((c, i) => <span key={i} className={cx('area-click', !c.inside && 'less')} />)}
       <div className="area-box" hidden />
       <BrushPen layer={layer} stage={size} label={tr(tool.way === 'pick' ? 'area.pick' : tool.way === 'erase' ? 'area.erase' : 'area.paint')} picks={tool.way === 'pick'} size={tool.size} softness={tool.softness}
-        less={p => (tool.way === 'pick' ? turned() || !!(p && ref && !adds(ref, p, size)) : (tool.way === 'erase') !== turned())}
+        less={() => (tool.way === 'pick' ? turned() || altHeld() : (tool.way === 'erase') !== turned())}
         press={(p, other) => {
           if (!ref) return;
-          if (tool.way === 'pick') void pickAt(ref, p, size, !other && adds(ref, p, size));
+          if (tool.way === 'pick') void pickAt(ref, p, size, !other);
           else dabArea(ref, p, size, (tool.way === 'erase') !== other);
         }} />
     </div>

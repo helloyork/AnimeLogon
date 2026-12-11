@@ -16,6 +16,8 @@ import { Inspector } from './Inspector';
 import { useKeys } from './keys';
 import { LayerList } from './LayerList';
 import { LockPreviewButton, UndoRedo } from './tools';
+// What each change is called, for undo and redo to say.
+import './steps';
 
 // While nobody could install a scene, a project whose theme has one is not published, and the button says so.
 function PublishButton() {

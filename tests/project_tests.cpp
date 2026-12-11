@@ -379,6 +379,27 @@ TEST(ProjectUndoesEverythingInOrder) {
     CHECK(Bytes(paths::SettingsPath()) == ini && !CompareFileTime(&before.ftLastWriteTime, &after.ftLastWriteTime));
 }
 
+// Undo and redo say what the step they take back or make again was called: by the message that made it, or by another of
+// its gesture; a picture made a scene first is called what is then done to it.
+TEST(ProjectStepsAreCalledWhatThePageCalledThem) {
+    const Box box;
+    Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.projects.UndoStep().empty() && page.projects.RedoStep().empty());
+    page.projects.Gesture(5, L"Add bend");
+    CHECK(page.projects.Animate(page.library, &page.why));
+    json::Value v;
+    CHECK(json::Parse(LR"([{"do":"effectAdd","id":"layer-1","type":"bend"}])", &v) && page.projects.Edit(page.library, v.Items(), &page.made, &page.why));
+    CHECK(page.projects.UndoStep() == L"Add bend");
+    // A later message of the gesture that says nothing keeps the name; the next gesture has its own, or none.
+    CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"strength":0.2}})", 5) && page.projects.UndoStep() == L"Add bend");
+    CHECK(page.Edit(LR"({"do":"effectSet","effect":"bend-1","values":{"strength":0.3}})", 6) && page.projects.UndoStep().empty());
+    page.projects.Gesture(7, L"Change bend");
+    CHECK(json::Parse(LR"([{"do":"effectSet","effect":"bend-1","values":{"strength":0.4}}])", &v) && page.projects.Edit(page.library, v.Items(), &page.made, &page.why));
+    CHECK(page.Undo() && page.projects.RedoStep() == L"Change bend" && page.projects.UndoStep().empty());
+    CHECK(page.Undo() && page.projects.RedoStep().empty() && page.projects.UndoStep() == L"Add bend");
+    CHECK(page.Redo() && page.Redo() && page.projects.UndoStep() == L"Change bend" && !page.projects.CanRedo());
+}
+
 // A project and an installed theme that show the same picture, both in one window.
 TEST(ProjectAndInstalledThemesAreApart) {
     const Box box;

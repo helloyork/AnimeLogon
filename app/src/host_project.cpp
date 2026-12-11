@@ -19,7 +19,8 @@
 //                                            areas of its picture: host_area.cpp
 //   projectRig, projectBones, projectWeights  the bones of a layer: host_rig.cpp
 // Everything else a theme's page sends works on the project while its theme is the one open
-// (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps.
+// (`open {theme: <the project's id>}`), `undo` and `redo` on the project's own steps. Any message may have
+// `step`, what the page calls what it does, which undo and redo then say of the step it makes (Projects::Gesture).
 //
 // To the page:
 //   project {project}                        the project whenever it changed, or null
@@ -93,7 +94,7 @@ bool Host::OnProjectMessage(const std::wstring &op, const json::Value &m) {
         FinishArea();
         FinishRig();
     }
-    projects_.Gesture((int)m[L"gesture"].Num());
+    projects_.Gesture((int)m[L"gesture"].Num(), m[L"step"].Str());
     const int seq = (int)m[L"seq"].Num();
     const std::wstring id = projects_.id();
     if (op.rfind(L"project", 0) != 0) {

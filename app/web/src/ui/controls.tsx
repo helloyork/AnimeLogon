@@ -253,19 +253,24 @@ export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, 
 }
 
 /* --- a few short choices side by side --- */
-export function Segmented({ label, options, value, onChange, id }: { label: string; options: { value: string; label: string }[]; value: string; onChange: (v: string) => void; id?: string }) {
+// One that is `disabled` stays in its place, greyed, and the arrow keys pass over it.
+export function Segmented({ label, options, value, onChange, id }: { label: string; options: { value: string; label: string; disabled?: boolean }[]; value: string; onChange: (v: string) => void; id?: string }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const at = Math.max(0, options.findIndex(o => o.value === value));
   const move = (e: KeyboardEvent, d: number) => {
     e.preventDefault();
-    const i = (at + d + options.length) % options.length;
+    let i = at;
+    for (let n = 0; n < options.length; n++) {
+      i = (i + d + options.length) % options.length;
+      if (!options[i].disabled) break;
+    }
     onChange(options[i].value);
     refs.current[i]?.focus();
   };
   return (
     <div className="seg" role="radiogroup" aria-label={label} id={id}>
       {options.map((o, i) => (
-        <button key={o.value} ref={el => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1}
+        <button key={o.value} ref={el => { refs.current[i] = el; }} type="button" role="radio" aria-checked={i === at} tabIndex={i === at ? 0 : -1} disabled={o.disabled}
           onClick={() => onChange(o.value)}
           onKeyDown={e => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowDown') move(e, 1);

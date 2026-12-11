@@ -4,10 +4,11 @@
 import { Menu, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Add16Regular, PuzzlePiece16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
-import { openDialog, select, startAdding, useStore } from '../store';
+import { openDialog, select, startAdding, toast, useStore } from '../store';
+import { takeArea } from './areatool';
 import type { ProjectScene, SceneLayer } from '../types';
 import { IconButton } from '../ui/controls';
-import { CAMERA_MOVES, FALLING, MOTIONS, plain, type Ready } from './ready';
+import { behindFigure, CAMERA_MOVES, FALLING, MOTIONS, plain, type Ready } from './ready';
 import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, findLayer, nextId, scene, theCatalog } from './scene';
 import { cameraIcon, effectIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
 import { effectName, layerName, particlesName } from './scenewords';
@@ -21,16 +22,22 @@ function targetOf(s: ProjectScene, inst: string | null): SceneLayer {
 
 async function add(r: Ready, inst: string | null) {
   let made: ReturnType<Ready['make']> | null = null, on = '';
-  const done = await change(s => {
+  const done = await change(async s => {
     const layer = targetOf(s, inst);
     on = layer.id;
-    made = r.make(s, layer);
+    // What it looks for in the picture first.
+    made = r.make(s, layer, r.look ? await r.look(s, layer) : undefined);
     return made.edits;
   });
   if (!done || !made) return;
   const { layer, effect } = made as ReturnType<Ready['make']>;
   if (layer) select(layer);
   else if (effect) select(on, effectPart(effect));
+  // What does nothing until its area is painted: the brush is in hand, and it is said what to paint.
+  if (effect && r.paints) {
+    await takeArea('brush');
+    toast(tr(r.paints));
+  }
 }
 async function addCamera() {
   if (await change(CAMERA_MOVES)) select(CAMERA);
@@ -44,7 +51,7 @@ async function addFill() {
   if (done?.made[0]) select(done.made[0]);
 }
 async function addParticles(preset: string) {
-  const done = await change(() => [{ do: 'add', kind: 'particles', preset }]);
+  const done = await change(s => [{ do: 'add', kind: 'particles', preset, ...behindFigure(s) }]);
   if (done?.made[0]) select(done.made[0]);
 }
 

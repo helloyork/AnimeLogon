@@ -1,7 +1,9 @@
 // What "+" adds that is ready to use: effects and particles with values chosen by looking at them, over the part
 // of the picture they are most often for. Each is made of the same effects the person can add and change one by
 // one (the strengths they are offered in: strengths.ts).
-import { nextId, type Edit, type Values } from './scene';
+import { ORIGIN } from '../native';
+import { getState } from '../store';
+import { findLayer, groundOf, nextId, type Edit, type Values } from './scene';
 import type { Key } from '../i18n';
 import { drawPetal } from './wornpictures';
 import type { ProjectScene, SceneLayer } from '../types';
@@ -18,19 +20,25 @@ export interface Ready {
   name: string;
   label: Key;
   icon: string;  // the effect or the particles it is shown as
-  // What it does to `layer`; with `select`, which of what it made is selected: a layer's or an effect's id.
-  make(s: ProjectScene, layer: SceneLayer): { edits: Edit[]; layer?: string; effect?: string };
+  // What it does to `layer`; with `select`, which of what it made is selected: a layer's or an effect's id. `found`
+  // is what `look` found in the layer's picture first.
+  make(s: ProjectScene, layer: SceneLayer, found?: Values): { edits: Edit[]; layer?: string; effect?: string };
+  // What is looked for in the layer's picture before it is made: where the light is.
+  look?(s: ProjectScene, layer: SceneLayer): Promise<Values>;
+  // Its area is painted by the author before it does anything: it is made over none, and the brush is taken.
+  paints?: Key;
 }
 
-// One effect with its values, over an area (the four at a side from `edge` percent on), and what moves them: light
-// does not move by itself. What it is made of is nobody else's to know: the list, the panel and the theme's file
-// go by its name, which begins the effect's id.
-interface Made { type: string; values: Values; area?: Area; edge?: number; rises?: { name: string; amplitude: number; period: number } }
-const on = (name: string, label: Key, { type, values, area, edge, rises }: Made): Ready => ({
-  name, label, icon: type,
-  make: (s, layer) => {
-    const id = nextId(name, s), edits: Edit[] = [{ do: 'effectAdd', id: layer.id, type, values, as: name }];
-    if (area) edits.push({ do: 'maskAdd', id, area, ...(edge === undefined ? {} : { edge }), ...maskSize(layer, s) });
+// One effect with its values, over an area (the four at a side from `edge` percent on, or `none` until it is painted),
+// and what moves them: light does not move by itself. What it is made of is nobody else's to know: the list, the panel
+// and the theme's file go by its name, which begins the effect's id.
+interface Made { type: string; values: Values; area?: Area | 'none'; edge?: number; rises?: { name: string; amplitude: number; period: number }; look?: Ready['look']; paints?: Key }
+const on = (name: string, label: Key, { type, values, area, edge, rises, look, paints }: Made): Ready => ({
+  name, label, icon: type, look, paints,
+  make: (s, layer, found) => {
+    const id = nextId(name, s), edits: Edit[] = [{ do: 'effectAdd', id: layer.id, type, values: { ...values, ...found }, as: name }];
+    if (area === 'none') edits.push({ do: 'maskAdd', id, fill: 0, ...maskSize(layer, s) });
+    else if (area) edits.push({ do: 'maskAdd', id, area, ...(edge === undefined ? {} : { edge }), ...maskSize(layer, s) });
     if (rises) edits.push({ do: 'motionAdd', id: layer.id, motion: { kind: 'wave', property: `${id}.${rises.name}`, amplitude: rises.amplitude, period: rises.period } });
     return { edits, effect: id };
   },
@@ -48,24 +56,68 @@ const STARTS: Record<string, Values> = {
 };
 export const plain = (type: string) => on(type, 'add.effect', { type, values: STARTS[type] ?? {} });
 
+// Where a layer's picture is brightest, as a place in its box ("0.42 0.18"): the middle of the brightest part of it
+// some tenth of its size across, so that a light comes from the sun or the lamp rather than one white pixel. Nothing
+// when it cannot be read.
+export async function brightest(s: ProjectScene, layer: SceneLayer): Promise<Values> {
+  const asset = layer.kind === 'layer' ? s.assets.find(a => a.id === layer.attributes.source) : undefined;
+  if (!asset?.pixels) return {};
+  const picture = new Image();
+  picture.src = `${ORIGIN}pixels/${asset.pixels}.png`;
+  try { await picture.decode(); } catch { return {}; }
+  const side = 64, w = Math.max(1, Math.round(side * Math.min(1, picture.width / picture.height))), h = Math.max(1, Math.round(side * Math.min(1, picture.height / picture.width)));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  if (!g) return {};
+  g.drawImage(picture, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, light = new Float32Array(w * h);
+  // What is not there gives no light.
+  for (let i = 0; i < w * h; i++) light[i] = ((0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]) * px[i * 4 + 3]) / 255;
+  const r = Math.max(1, Math.round(side / 20));
+  let best = -1, bx = 0.5, by = 0.5;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) sum += light[Math.min(h - 1, Math.max(0, y + dy)) * w + Math.min(w - 1, Math.max(0, x + dx))];
+      if (sum > best) [best, bx, by] = [sum, (x + 0.5) / w, (y + 0.5) / h];
+    }
+  }
+  return { center: `${bx.toFixed(2)} ${by.toFixed(2)}` };
+}
+
 /* --- on a layer --- */
 export const MOTIONS: Ready[] = [
-  on('hair', 'ready.hair', { type: 'bend', values: { strength: 0.2, period: 4, waves: 0.35 }, area: 'middle' }),
-  // Nothing is moved above its horizon, so it needs no area to begin with.
-  on('water', 'ready.water', { type: 'water', values: { horizon: '0.58 0.58' } }),
+  // Over nothing until the author paints the hair: a guess of where it is would move the face with it.
+  on('hair', 'ready.hair', { type: 'bend', values: { strength: 0.2, period: 4, waves: 0.35 }, area: 'none', paints: 'ready.hair.paint' }),
+  // Below its horizon only where the author paints the water: floors and pillars there stay still.
+  on('water', 'ready.water', { type: 'water', values: { horizon: '0.58 0.58' }, area: 'none', paints: 'ready.water.paint' }),
   on('breathing', 'ready.breathing', { type: 'breathe', values: { amount: 0.01, period: 4.5 }, area: 'middle' }),
-  on('rays', 'ready.rays', { type: 'rays', values: { strength: 0.15, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.08, period: 7 } }),
+  // From where the picture is brightest, when it can be told.
+  on('rays', 'ready.rays', { type: 'rays', values: { strength: 0.15, length: 0.6, center: '0.3 0' }, rises: { name: 'strength', amplitude: 0.08, period: 7 }, look: brightest }),
   on('glow', 'ready.glow', { type: 'glow', values: { strength: 0.3, radius: 0.04, threshold: 0.75 }, rises: { name: 'strength', amplitude: 0.15, period: 5 } }),
   on('clouds', 'ready.clouds', { type: 'flow', values: { direction: 0, speed: 0.05, amount: 0.014 }, area: 'upper', edge: 50 }),
 ];
 
 /* --- layers of their own --- */
+// Where particles go: directly under the topmost picture cut out of the background, the figure, so that they never fall
+// over a face; the item of the theme's stack they go over (sceneedit.cpp Apply's `over`, "" the background). On top of
+// everything where there is no such picture.
+export function behindFigure(s: ProjectScene): { over?: string } {
+  const stack = getState().open?.stack ?? [], ground = groundOf(s)?.id;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const l = stack[i].kind === 'layer' ? findLayer(stack[i].id, s)?.layer : undefined;
+    if (l?.kind === 'layer' && l.id !== ground) return { over: i > 0 ? stack[i - 1].id : '' };
+  }
+  return {};
+}
 function particles(name: string, values: Values, picture?: () => { width: number; height: number; bytes: string }): Ready {
   return {
     name, label: ('particles.' + name) as Key, icon: name,
     make: s => {
       const id = nextId('particles', s);
-      const edits: Edit[] = [{ do: 'add', kind: 'particles', preset: name }];
+      const edits: Edit[] = [{ do: 'add', kind: 'particles', preset: name, ...behindFigure(s) }];
       if (Object.keys(values).length) edits.push({ do: 'set', id, values });
       if (picture) edits.push({ do: 'wear', id, ...picture() });
       return { edits, layer: id };

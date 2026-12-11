@@ -2,9 +2,9 @@
 // there are, and what each takes, is the native side's catalogue (scene.ts); a value that has no name here is
 // shown by the one it has there.
 import { known, t, type Key } from '../i18n';
-import type { CatalogAttribute, SceneEffect, SceneLayer, Setting } from '../types';
+import type { CatalogAttribute, ProjectScene, SceneEffect, SceneLayer, Setting } from '../types';
 import type { View } from './fields';
-import { addedAs, isGround, scene, theCatalog } from './scene';
+import { addedAs, groundOf, isGround, scene, theCatalog } from './scene';
 import { AMOUNTS, strengthsOf } from './strengths';
 
 const named = (key: string, otherwise: string) => (known(key) ? t(key) : otherwise);
@@ -94,18 +94,27 @@ export interface Scale {
   unit: string;
   bend: number;    // the value is as far along as the slider's place to this power
 }
+// How many of the picture's pixels one unit of the project's stage is: the stage was made the shape of the picture the
+// project began with, its shorter side 1080 (app/src/sceneedit.cpp FromPicture). 1 where there is no picture.
+export function pixelsPerUnit(s: ProjectScene | null = scene()): number {
+  const first = s && (groundOf(s) ?? s.layers.find(l => l.kind === 'layer')), picture = first && s!.assets.find(a => a.id === first.attributes.source);
+  return picture?.width && s?.width ? picture.width / s.width : 1;
+}
 // How a value is shown: in what unit, scaled how, with how many digits: enough for what it most often is.
-// `whole` for a layer that fills the display, whose height is the display's.
-function shownAs(of: string, name: string, stage: { width: number; height: number }, span: number, is: number, whole: boolean) {
-  const unit = unitOf(of, name);
-  const factor = ['share', 'part', 'flow'].includes(unit) ? 100 : unit === 'width' ? 100 / stage.width : ['height', 'speed', 'pull'].includes(unit) ? 100 / stage.height : 1;
+// `whole` for a layer that fills the display, whose height is the display's. With `pixels`, how many of the picture's
+// pixels a unit of the stage is, places, sizes and speeds on the stage are in those pixels, as in an image editor;
+// without, in percent of the stage (a setting of an installed theme, which has no picture to count).
+function shownAs(of: string, name: string, stage: { width: number; height: number }, span: number, is: number, whole: boolean, pixels?: number) {
+  const unit = unitOf(of, name), inPixels = pixels !== undefined && ['width', 'height', 'speed', 'pull'].includes(unit);
+  const factor = inPixels ? pixels : ['share', 'part', 'flow'].includes(unit) ? 100 : unit === 'width' ? 100 / stage.width : ['height', 'speed', 'pull'].includes(unit) ? 100 / stage.height : 1;
   const said: Record<Unit, string> = {
     share: '%', part: t(whole ? 'unit.picture_height' : 'unit.percent_height'), width: t('unit.picture_width'), height: t('unit.picture_height'), speed: t('unit.percent_second'), pull: t('unit.percent_second2'),
     seconds: t('unit.seconds'), degrees: '°', spin: t('unit.degrees_second'), rate: t('unit.per_second'), flow: t(whole ? 'unit.percent_second' : 'unit.layer_second'), births: t('unit.births'),
     pieces: t('unit.pieces'), each: t('unit.each_second'), pixels: t('unit.pixels'), plain: '',
   };
+  if (inPixels) Object.assign(said, { width: 'px', height: 'px', speed: 'px/s', pull: 'px/s²' });
   const shown = Math.abs(is * factor), room = span * factor, round = ['degrees', 'spin', 'pieces', 'births'].includes(unit) || name === 'seed';
-  const digits = round ? 0 : of === 'node' && (unit === 'width' || unit === 'height') ? 1
+  const digits = round || (inPixels && of === 'node') ? 0 : of === 'node' && (unit === 'width' || unit === 'height') ? 1
     : Math.max(room >= 100 ? 0 : room >= 10 ? 1 : 2, shown > 0 && shown < 1 ? 2 : shown > 0 && shown < 10 && unit !== 'share' ? 1 : 0);
   return { factor, digits, unit: said[unit] };
 }
@@ -128,7 +137,7 @@ export function scaleOf(of: string, a: CatalogAttribute, as = '', whole = true, 
   }
   const [low, high] = reachOf(of, a), is = usual(of, a, as), stage = scene() ?? { width: 1920, height: 1080 };
   const at = (is - low) / (high - low), uneven = of !== 'node' && at > 0.001 && at < 0.999 && (at < 0.2 || at > 0.8);
-  return { low, high, min: a.min ?? low, max: a.max ?? high, ...shownAs(of, a.name, stage, high - low, is, whole), bend: uneven ? Math.log(at) / Math.log(at < 0.2 ? PLACE : 1 - PLACE) : 1 };
+  return { low, high, min: a.min ?? low, max: a.max ?? high, ...shownAs(of, a.name, stage, high - low, is, whole, pixelsPerUnit()), bend: uneven ? Math.log(at) / Math.log(at < 0.2 ? PLACE : 1 - PLACE) : 1 };
 }
 
 /* --- order: what is used most first --- */

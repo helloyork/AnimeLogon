@@ -561,13 +561,32 @@ bool Projects::SaveAside(std::function<void()> failed) const {
     return gathered && painted;
 }
 
+void Projects::Gesture(int gesture, const std::wstring &step) {
+    if (!open_) return;
+    open_->asked = gesture;
+    open_->said = step.substr(0, 200);
+    if (!gesture || step.empty()) return;
+    open_->steps[gesture] = open_->said;
+    // Gestures are numbered as they begin: the earliest go first.
+    while (open_->steps.size() > 64) open_->steps.erase(open_->steps.begin());
+}
+
+// What the step being made is called: what its gesture was called, or the message being answered.
+std::wstring Projects::StepName() const {
+    const auto named = open_->asked ? open_->steps.find(open_->asked) : open_->steps.end();
+    return named != open_->steps.end() ? named->second : open_->said;
+}
+
 void Projects::Step(project::Moment next) const {
     if (next == open_->now) return;
     if (!open_->asked || open_->asked != open_->gesture) {
-        open_->undo.push_back(open_->now);
+        open_->undo.push_back({open_->now, StepName()});
         if (open_->undo.size() > kMostSteps) open_->undo.erase(open_->undo.begin());
         open_->dropped = std::exchange(open_->redo, {});
         open_->gesture = open_->asked;
+    } else if (!open_->undo.empty() && open_->undo.back().step.empty()) {
+        // A picture made a scene first is one step with what is then done to it, and is called that.
+        open_->undo.back().step = StepName();
     }
     open_->now = std::move(next);
 }
@@ -587,14 +606,15 @@ void Projects::Take(const std::string &edits) const {
 
 void Projects::Take(const Library &library) const { Take(EditsOf(library.settings().OverridesFor(id()))); }
 
-bool Projects::Go(Library &library, std::vector<project::Moment> *from, std::vector<project::Moment> *to) {
+bool Projects::Go(Library &library, std::vector<Kept> *from, std::vector<Kept> *to) {
     if (!open_) return false;
     open_->asked = 0;
     EndStroke();
     Take(library);
     if (from->empty()) return false;
-    to->push_back(open_->now);
-    open_->now = std::move(from->back());
+    // What was done between the two goes with the other: it is what is made again, or taken back again.
+    to->push_back({open_->now, from->back().step});
+    open_->now = std::move(static_cast<project::Moment &>(from->back()));
     from->pop_back();
     open_->gesture = 0;
     Stand();
@@ -829,6 +849,7 @@ void Projects::Write(json::Writer &w, bool dragging) const {
     const project::Info &info = open_->folder->info();
     w.BeginObject().Member(L"id", info.id).Member(L"name", info.name).Member(L"folder", open_->folder->dir());
     w.Member(L"built", info.built).Member(L"canUndo", CanUndo()).Member(L"canRedo", CanRedo());
+    w.Member(L"undoStep", UndoStep()).Member(L"redoStep", RedoStep());
     // Whether its theme has a scene, which decides whether it can be published.
     if (!dragging || !open_->asScene) open_->asScene = projectbuild::BuiltAsScene(*open_->folder, open_->now);
     const projectbuild::AsScene as = *open_->asScene;
