@@ -406,7 +406,7 @@ Result FromPicture(const std::wstring &name, const std::wstring &pixels, int wid
     auto side = [unit](int v) { return std::to_wstring(std::clamp((int)std::lround(v * unit), 16, 16384)); };
     std::wstring called(Trim(name.substr(0, 64)));
     if (called.empty()) called = i18n::Tr("project.unnamed");
-    Scene s(Element{L"scene", {{L"format", L"2"}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
+    Scene s(Element{L"scene", {{L"format", std::to_wstring(sg::kFormat)}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
     const std::wstring image = s.AddAsset(L"image", L"pictures", pixels);
     for (const Cut &c : cuts) {
         const std::wstring source = c.picture.empty() ? image : s.AddAsset(L"image", L"pictures", c.picture);
@@ -420,6 +420,54 @@ Result FromPicture(const std::wstring &name, const std::wstring &pixels, int wid
     return AddLayer(s, {L"layer", {{L"id", s.NewId(L"layer")}, {L"source", image}, {L"full", L"true"}}, {}, 0}, {L"", 0});
 }
 Result FromPicture(const std::wstring &name, const std::wstring &pixels, int width, int height) { return FromPicture(name, pixels, width, height, {}); }
+
+Result FromLayers(const std::wstring &name, const std::wstring &background, int width, int height, const std::vector<Brought> &layers) {
+    const Result made = FromPicture(name, background, width, height);
+    if (!made) return made;
+    Scene s(*made.moment);
+    if (!s.ok()) return s.Broken();
+    double stageWidth = 0, stageHeight = 0;
+    Number(Get(s.root, L"width"), &stageWidth);
+    Number(Get(s.root, L"height"), &stageHeight);
+    const double across = stageWidth / width, down = stageHeight / height;
+    // Layers are made with their own groups' ids taken, so their numbers rise from the bottom up.
+    const std::function<bool(Element *, const std::vector<Brought> &, size_t)> add = [&](Element *parent, const std::vector<Brought> &list, size_t depth) {
+        for (const Brought &b : list) {
+            if (depth > sg::kMaxNesting) return false;
+            Element e{b.group ? L"group" : L"layer", {{L"id", s.NewId(b.group ? L"group" : L"layer")}}, {}, 0};
+            if (!b.group) {
+                if (b.pixels.empty() || !(b.width > 0 && b.height > 0)) return false;
+                Put(&e, L"source", s.AddAsset(L"image", L"pictures", b.pixels));
+                Put(&e, L"x", Text(b.x * across));
+                Put(&e, L"y", Text(b.y * down));
+                Put(&e, L"width", Text(std::max(b.width * across, 0.0001)));
+                Put(&e, L"height", Text(std::max(b.height * down, 0.0001)));
+            }
+            if (b.opacity < 1) Put(&e, L"opacity", Text(std::clamp(b.opacity, 0.0, 1.0)));
+            if (!b.blend.empty()) Put(&e, L"blend", b.blend);
+            if (b.hidden) Put(&e, L"hidden", L"true");
+            std::wstring called(Trim(b.name));
+            for (wchar_t &c : called)
+                if (c < 32 || c == 127) c = L' ';
+            called = std::wstring(Trim(called.substr(0, 64)));
+            if (!called.empty() && IS_HIGH_SURROGATE(called.back())) called.pop_back();
+            s.Name(Get(e, L"id"), called);
+            Scene::Insert(parent, -1, std::move(e));
+            if (b.group) {
+                Element *group = &parent->children.back();
+                for (size_t i = parent->children.size(); i-- > 0;)
+                    if (IsLayer(parent->children[i])) {
+                        group = &parent->children[i];
+                        break;
+                    }
+                if (!add(group, b.children, depth + 1)) return false;
+            }
+        }
+        return true;
+    };
+    if (!add(&s.root, layers, 0)) return Refuse("project.refused.value");
+    return s.Done();
+}
 
 std::vector<Top> Tops(const Moment &m) {
     std::vector<Top> tops;

@@ -1,25 +1,28 @@
-// What the Editor's right column shows of the project's picture: a layer, one of its effects, the camera, and
-// of the background what moves it. The values come from the native side's catalogue (scenefields.tsx).
-import type { ReactNode } from 'react';
-import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { MoreHorizontal16Regular, PaintBrush16Regular } from '@fluentui/react-icons';
+// What the Editor's right column shows of the project's picture: a layer - its transform, what it shows, the stack
+// of its effects - the camera, and of the background its effects. The values come from the native side's catalogue
+// (scenefields.tsx).
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, MoreHorizontal16Regular, PaintBrush16Regular, ReOrderDotsVertical16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
-import { Button, Crumbs, cx, IconButton, Segmented, Switch } from '../ui/controls';
+import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddMotion } from './AddMenu';
 import { takeArea } from './areatool';
-import { ChoiceField, Prop } from './fields';
+import { ChoiceField } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
-import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
+import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
+import { dropEffectAt } from './effectstack';
 import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
-import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName } from './scenewords';
+import { PresetPick } from './PresetPick';
+import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
+import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
-import { AMOUNTS, strengthAt, strengthsOf, type Strengths } from './strengths';
+import { presetsOf } from './strengths';
 
 export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (
@@ -42,68 +45,201 @@ export function Head({ title, path, menu }: { title: string; path?: { label: str
 const Grid = ({ o, list }: { o: Owner; list: CatalogAttribute[] }) => <div className="props scene-props">{list.map(a => <SceneField key={a.name} o={o} a={a} />)}</div>;
 
 /* --- a layer's effects --- */
-export function Effects({ layer }: { layer: SceneLayer | undefined }) {
+// The stack of a layer's effects, in the order they are applied, each a card that unfolds to all of its values
+// and its mask. A card pressed selects its effect, which the stage then marks; dragged by its handle, it goes
+// elsewhere in the stack. Under them, what adds another.
+
+// Which cards are unfolded, by effect, for as long as the window is open. A card unfolds when its effect is
+// selected, and stays so until it is folded.
+const unfolded = new Set<string>();
+
+export function EffectStack({ layer }: { layer: SceneLayer | undefined }) {
+  const s = useStore();
+  askCatalog();
+  const [, setTurns] = useState(0);
+  const stack = useRef<HTMLDivElement>(null);
+  const [line, setLine] = useState<number | null>(null);
+  const [lifted, setLifted] = useState('');
+  const on = layer && s.sel.inst === layer.id ? effectOf(layer, s.sel.part)?.id : undefined;
+  const opened = useRef<string | undefined>(undefined);
+  if (on !== opened.current) {
+    opened.current = on;
+    if (on) unfolded.add(on);
+  }
+  const effects = layer?.effects ?? [];
+  const fold = (id: string, open: boolean) => {
+    if (open) unfolded.add(id);
+    else unfolded.delete(id);
+    setTurns(n => n + 1);
+  };
+  // Dragged by its handle: a line where it would go, which it goes to once let go.
+  const grab = (e: ReactPointerEvent<HTMLElement>, from: number, effect: string) => {
+    if (e.button !== 0 || !stack.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const box = stack.current, handle = e.currentTarget, y0 = e.clientY;
+    const cards = () => [...box.querySelectorAll<HTMLElement>(':scope > .fx-card')];
+    let to: ReturnType<typeof dropEffectAt> = null, moving = false;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.abs(ev.clientY - y0) < 4) return;
+      moving = true;
+      setLifted(effect);
+      const all = cards();
+      to = dropEffectAt(all.map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; }), from, ev.clientY);
+      const at = to && (all[to.line] ? all[to.line].offsetTop - 5 : all[all.length - 1].offsetTop + all[all.length - 1].offsetHeight + 3);
+      setLine(at);
+    };
+    const end = (ev: PointerEvent) => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      setLine(null);
+      setLifted('');
+      if (ev.type === 'pointerup' && moving && to) void edit([{ do: 'effectMove', effect, at: to.at }]);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  };
   return (
-    <>
-      {!!layer?.effects.length && (
-        <div className="list fx-list">
-          {layer.effects.map(e => {
-            const name = effectLabel(layer, e);
-            return (
-              <div key={e.id} className="item">
-                <button type="button" className="go" onClick={() => select(layer.id, effectPart(e.id))}>
-                  <span className="ic">{effectIcon(addedAs(e), e.type)}</span>
-                  <span className="tx"><span className="ellipsis">{name}</span></span>
-                </button>
-                <Switch checked={!hidden(e.params)} label={tr('inspector.show_named', { name })} onChange={on => setEffect(e.id, { hidden: on ? null : true })} />
-              </div>
-            );
-          })}
+    <div className="fx">
+      <h3 className="fx-head">{tr('scene.effects.n', { n: effects.length })}</h3>
+      {layer && effects.length > 0 && (
+        <div ref={stack} className={cx('fx-stack', lifted && 'moving')} role="list" aria-label={tr('scene.effects')}>
+          {effects.map((e, i) => (
+            <EffectCard key={e.id} layer={layer} effect={e} at={i} count={effects.length} on={on === e.id} open={unfolded.has(e.id)} lifted={lifted === e.id}
+              fold={open => fold(e.id, open)} grab={ev => grab(ev, i, e.id)} />
+          ))}
+          {line !== null && <span className="drop-line" style={{ top: line, left: 0 }} aria-hidden="true" />}
         </div>
       )}
       <AddMotion />
-    </>
+    </div>
   );
 }
 
-/* --- an effect --- */
-// The strengths it is offered in: a row over its values, which it sets together.
-export function StrengthRow({ s, has, set, label = tr('scene.preset') }: { s: Strengths; has: (name: string) => string; set: (v: Values) => void; label?: string }) {
-  const at = strengthAt(s, has);
+function EffectCard({ layer, effect, at, count, on, open, lifted, fold, grab }: {
+  layer: SceneLayer;
+  effect: SceneEffect;
+  at: number;
+  count: number;
+  on: boolean;
+  open: boolean;
+  lifted: boolean;
+  fold: (open: boolean) => void;
+  grab: (e: ReactPointerEvent<HTMLElement>) => void;
+}) {
+  const name = effectLabel(layer, effect), off = hidden(effect.params);
+  const [naming, setNaming] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const pick = () => select(layer.id, effectPart(effect.id));
+  // Selected elsewhere, on the stage or by adding it, it is brought into sight.
+  const seen = useRef(on);
+  if (on !== seen.current) {
+    seen.current = on;
+    if (on) requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }));
+  }
+  const press = () => {
+    if (!on) {
+      pick();
+      if (!open) fold(true);
+    } else fold(!open);
+  };
+  const move = (to: number) => edit([{ do: 'effectMove', effect: effect.id, at: to }]);
+  const key = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Delete') removeEffect(effect.id);
+    else if (e.key === 'F2') setNaming(true);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
   return (
-    <>
-      <span />
-      <Prop label={label}>
-        <Segmented label={label} options={s.map(([key], i) => ({ value: String(i), label: tr(key) }))} value={String(at)} onChange={i => set(s[+i][1])} />
-      </Prop>
-    </>
+    <div ref={card} role="listitem" className={cx('fx-card', on && 'on', open && 'open', off && 'off', lifted && 'lifted')} aria-label={name}>
+      {/* The second press of a double click, which names it, leaves it as the first left it. */}
+      <div className="fx-h" onClick={e => { if (e.detail < 2) press(); }}>
+        <span className="fx-grip" title={tr('scene.effect.drag')} aria-hidden="true" onPointerDown={grab} onClick={e => e.stopPropagation()}><ReOrderDotsVertical16Regular /></span>
+        <span className="ic">{effectIcon(addedAs(effect), effect.type)}</span>
+        {naming ? (
+          <EffectName effect={effect.id} name={name} done={() => setNaming(false)} />
+        ) : (
+          <button type="button" className="fx-name" aria-expanded={open} aria-current={on || undefined} onKeyDown={key}
+            onClick={e => { e.stopPropagation(); if (e.detail < 2) press(); }} onDoubleClick={e => { e.stopPropagation(); setNaming(true); }}>
+            <span className="ellipsis">{name}</span>
+            {name !== effect.type && <small className="fx-type">{effect.type}</small>}
+          </button>
+        )}
+        <span className="fx-acts" onClick={e => e.stopPropagation()}>
+          <IconButton size="sm" quiet className="eye" role="switch" aria-checked={!off} label={tr('inspector.show_named', { name })} tip={tr(off ? 'layers.show' : 'layers.hide', { name })}
+            icon={off ? <EyeOff16Regular /> : <Eye16Regular />} onClick={() => setEffect(effect.id, { hidden: off ? null : true })} />
+          <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
+            <MenuTrigger disableButtonEnhancement>
+              <IconButton size="sm" quiet className="more" label={tr('layers.options', { name })} icon={<MoreHorizontal16Regular />} />
+            </MenuTrigger>
+            <MenuPopover className="menu">
+              <MenuList>
+                <MenuItem onClick={() => setEffect(effect.id, { hidden: off ? null : true })}>{tr(off ? 'layers.show_it' : 'layers.hide_it')}</MenuItem>
+                <MenuItem secondaryContent="F2" onClick={() => setNaming(true)}>{tr('layers.rename')}</MenuItem>
+                <MenuDivider />
+                <MenuItem disabled={at === 0} onClick={() => move(at - 1)}>{tr('scene.effect.up')}</MenuItem>
+                <MenuItem disabled={at === count - 1} onClick={() => move(at + 1)}>{tr('scene.effect.down')}</MenuItem>
+                <MenuDivider />
+                <MenuItem secondaryContent="Delete" onClick={() => removeEffect(effect.id)}>{tr('layers.delete')}</MenuItem>
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+          <IconButton size="sm" quiet className="fx-fold" aria-expanded={open} label={tr(open ? 'layers.fold' : 'layers.unfold', { name })}
+            icon={open ? <ChevronDown12Regular /> : <ChevronRight12Regular />} onClick={() => fold(!open)} />
+        </span>
+      </div>
+      {/* A press anywhere in it selects its effect first: the mask it paints is the selected effect's. */}
+      {open && <div className="fx-b" onPointerDownCapture={() => { if (!on) pick(); }}><EffectFields layer={layer} effect={effect} /></div>}
+    </div>
   );
 }
 
-export function EffectView({ layer, effect }: { layer: SceneLayer; effect: SceneEffect }) {
-  useStore();
-  askCatalog();
-  const sections = useSections('effect', ['values', 'area']);
-  const o: Owner = { layer, effect, of: effect.type }, info = effectInfo(effect.type), off = hidden(effect.params);
-  const byName = new Map(info?.params.map(a => [a.name, a])), strengths = strengthsOf(addedAs(effect), effect.type);
-  const free = strengths?.every(([, v]) => Object.keys(v).every(k => !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+// Its name, typed in its card. An empty one gives it back the name of what it is.
+function EffectName({ effect, name, done }: { effect: string; name: string; done: () => void }) {
+  const [text, setText] = useState(name);
+  const over = useRef(false);
+  const end = (keep: boolean) => {
+    if (over.current) return;
+    over.current = true;
+    if (keep && text.trim() !== name) void edit([{ do: 'rename', id: effect, name: text.trim() }]);
+    done();
+  };
+  return (
+    <input className="name-box" autoFocus value={text} maxLength={64} spellCheck={false} aria-label={tr('layers.name')} onFocus={e => e.currentTarget.select()}
+      onChange={e => setText(e.currentTarget.value)} onBlur={() => end(true)} onClick={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Enter') end(true);
+        if (e.key === 'Escape') end(false);
+      }} />
+  );
+}
+
+// All of an effect's values, under the presets it is offered in, and its mask.
+function EffectFields({ layer, effect }: { layer: SceneLayer; effect: SceneEffect }) {
+  const o: Owner = { layer, effect, of: effect.type }, info = effectInfo(effect.type);
+  const byName = new Map(info?.params.map(a => [a.name, a])), presets = presetsOf(addedAs(effect), effect.type);
+  // What a preset sets is free to be set: no sound, data, key frames or setting has it.
+  const free = presets?.every(([, v]) => Object.keys(v).every(k => byName.has(k) && !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  const said = (v: Values) => Object.entries(v).map(([k, x]) => `${valueName(effect.type, k)} ${saidValue(o, byName.get(k)!, Number(x))}`).join(' · ');
   return (
     <>
-      <Head title={effectLabel(layer, effect)} path={[{ label: layerName(layer), go: () => select(layer.id) }]} menu={
-        <>
-          <MenuItem onClick={() => setEffect(effect.id, { hidden: off ? null : true })}>{tr(off ? 'layers.show_it' : 'layers.hide_it')}</MenuItem>
-          <MenuItem secondaryContent="Delete" onClick={() => removeEffect(effect.id)}>{tr('layers.delete')}</MenuItem>
-        </>
-      } />
       {info && (
-        <Section value="values" title={effectLabel(layer, effect)} sections={sections}>
-          <div className="props scene-props">
-            {strengths && free && <StrengthRow s={strengths} has={name => valueOf(o, byName.get(name)!)} set={v => setEffect(effect.id, v)} />}
-            {inOrder(effect.type, info.params).map(a => <SceneField key={a.name} o={o} a={a} />)}
-          </div>
-        </Section>
+        <div className="props scene-props">
+          {presets && free && <PresetPick id={`preset-${effect.id}`} owner={effect.id} presets={presets} has={name => valueOf(o, byName.get(name)!)} said={said}
+            edits={v => [{ do: 'effectSet', effect: effect.id, values: v }]} />}
+          {inOrder(effect.type, info.params).map(a => <SceneField key={a.name} o={o} a={a} />)}
+        </div>
       )}
-      <Section value="area" title={tr('scene.area')} sections={sections}><AreaField layer={layer} on={effect.id} mask={effect.mask} clear={() => setEffect(effect.id, { mask: null })} /></Section>
+      <div className="fx-mask">
+        <h4 className="pgroup">{tr('scene.area')}</h4>
+        <AreaField layer={layer} on={effect.id} mask={effect.mask} clear={() => setEffect(effect.id, { mask: null })} />
+      </div>
     </>
   );
 }
@@ -139,13 +275,15 @@ function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; 
 }
 
 /* --- a layer --- */
-const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale', 'scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth'];
+// Its transform first: where it is, how large and turned, how opaque, how it is blended. Then what it shows, then its
+// effects, its own mask, and what is seldom changed.
+const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth'];
 const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', 'colors', 'gradient'], particles: [], group: [] };
 
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const s = useStore();
   askCatalog();
-  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['kind', 'common', 'depth'] : ['effects', 'look', 'place']);
+  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'kind', 'common', 'depth'] : ['transform', 'content']);
   const all = attributesOf(layer.kind), name = layerName(layer), top = s.project?.scene?.layers.some(l => l.id === layer.id);
   const pick = (names: string[]) => names.map(n => all.find(a => a.name === n)).filter((a): a is CatalogAttribute => !!a);
   const o = (of: string): Owner => ({ layer, of });
@@ -154,7 +292,7 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
     return (
       <>
         <Head title={tr('layers.several', { n: several })} menu={<LayerItems id={layer.id} />} />
-        <Section value="look" title={tr('scene.look')} sections={sections}><Together /></Section>
+        <Section value="transform" title={tr('scene.transform')} sections={sections}><Together /></Section>
       </>
     );
   }
@@ -162,27 +300,24 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const fills = layer.attributes.full === 'true' || ((layer.kind === 'fill' || layer.kind === 'particles') && !(layer.attributes.width && layer.attributes.height));
   const own = OWN[layer.kind].filter(n => n !== 'gradient' || layer.attributes.colors);
   const free = () => edit([{ do: 'drag', ids: [layer.id], from: [0.5, 0.5], to: [0.5, 0.5], free: true }]);
+  // A group without a size is as large as what it holds.
+  const place = fills ? [] : PLACE.filter(n => layer.kind !== 'group' || !['width', 'height'].includes(n) || layer.attributes[n]);
   return (
     <>
       <Head title={name} menu={<LayerItems id={layer.id} />} />
-      {layer.kind === 'particles' ? <Particles layer={layer} sections={sections} /> : (
-        <Section value="effects" title={tr('scene.effects')} sections={sections}><Effects layer={layer} /></Section>
+      <Section value="transform" title={tr('scene.transform')} sections={sections}>
+        <Grid o={o('node')} list={pick([...place, 'scale', 'opacity', 'blend'])} />
+        {fills ? <Button size="sm" className="in-section" onClick={free}>{tr('scene.free')}</Button>
+          : layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
+      </Section>
+      {layer.kind === 'layer' && (
+        <Section value="content" title={tr('scene.picture')} sections={sections}>
+          <Button size="sm" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>
+        </Section>
       )}
-      <Section value="look" title={tr('scene.look')} sections={sections}>
-        <Grid o={o(layer.kind)} list={pick(own)} />
-        <Grid o={o('node')} list={pick(['opacity', 'blend'])} />
-        {layer.kind === 'layer' && <Button size="sm" className="in-section" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>}
-      </Section>
-      <Section value="place" title={tr('scene.place')} sections={sections}>
-        {fills ? <Button size="sm" onClick={free}>{tr('scene.free')}</Button> : (
-          <>
-            {/* A group without a size is as large as what it holds. */}
-            <Grid o={o('node')} list={pick(PLACE.filter(n => layer.kind !== 'group' || !['width', 'height'].includes(n) || layer.attributes[n]))} />
-            {layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
-          </>
-        )}
-      </Section>
-      {layer.kind === 'particles' && <Section value="effects" title={tr('scene.effects')} sections={sections}><Effects layer={layer} /></Section>}
+      {layer.kind === 'fill' && <Section value="content" title={tr('scene.fill')} sections={sections}><Grid o={o('fill')} list={pick(own)} /></Section>}
+      {layer.kind === 'particles' && <Particles layer={layer} sections={sections} />}
+      <EffectStack layer={layer} />
       <Section value="area" title={tr('scene.area')} sections={sections}>
         <AreaField layer={layer} on={layer.id} mask={layer.mask} clear={() => edit([{ do: 'set', id: layer.id, values: { mask: null } }])} />
       </Section>
@@ -209,8 +344,7 @@ function Together() {
 }
 
 function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections }) {
-  const all = attributesOf('particles'), o: Owner = { layer, of: 'particles' }, preset = layer.attributes.preset ?? '', amounts = AMOUNTS[preset];
-  const rate = all.find(a => a.name === 'rate');
+  const all = attributesOf('particles'), preset = layer.attributes.preset ?? '';
   const set = (values: Values) => edit([{ do: 'set', id: layer.id, values }]);
   // Another kind is that kind as it comes: what was changed of the one before was for it.
   const change = (to: string) => {
@@ -227,8 +361,7 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
             {value === 'common' && preset && (
               <><span /><ChoiceField id="particles-kind" label={tr('scene.kind')} value={preset} modified={false} onReset={() => {}} options={Object.keys(theCatalog()?.presets ?? {}).map(p => ({ value: p, label: particlesName(p) }))} write={change} /></>
             )}
-            {value === 'common' && amounts && rate && <StrengthRow s={amounts} has={() => valueOf(o, rate)} set={set} />}
-            {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
+            {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={{ layer, of: 'particles' }} a={a} />)}
           </div>
         </Section>
       ))}
@@ -278,10 +411,10 @@ export function removeCamera() {
 }
 
 /* --- the background --- */
-// Over the wallpaper's own fields: what moves it. Under them, what lets go of it.
-export function GroundEffects({ sections }: { sections: Sections }) {
+// Under the wallpaper's own fields: its effects. With them, what lets go of it.
+export function GroundEffects() {
   useStore();
-  return <Section value="effects" title={tr('scene.effects')} sections={sections}><Effects layer={groundOf()} /></Section>;
+  return <EffectStack layer={groundOf()} />;
 }
 export function FreeGround() {
   const ground = groundOf();

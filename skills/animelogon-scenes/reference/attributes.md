@@ -299,6 +299,51 @@ Film grain, fresh 24 times a second.
 | `amount` | number, 0 to 1 | `0.1` | yes | How strong the grain is. |
 | `size` | number, 0.5 to 4 | `1` | yes | The size of a grain, in screen pixels. |
 
+## The timeline
+
+The main timeline's length, clips and keys; how they fit together is in [scene-format.md](scene-format.md).
+
+### `<scene>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `length` | number, 0.1 to 3600 | `12` | no | The main timeline, in seconds: `<keys>` that follow neither a `duration`, a `clip` nor `by` run along it, over and over. |
+
+### `<clip>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `length` | number, 0.01 to 3600 | — | no | Seconds of one run. Its keys' `at` are from 0 to this. Needed unless the clip follows `by`. |
+| `repeat` | `once` `loop` `bounce` | `loop` | no | `once` holds the last keys after one run; `loop` runs again; `bounce` runs there and back. |
+| `delay` | number, 0 to 3600 | `0` | no | Seconds after the scene starts before the first run. |
+| `gap` | seconds, `min-max` or one number | — | no | Rests at the first keys between runs, for a time picked anew each time from this range: `3-6`. Every `<keys>` in the clip rests and runs at the same moments. |
+| `seed` | whole number, 0 to 1e+06 | `0` | no | Picks other rests. Without it a clip's rests come from its id, so clips with the same `gap` still rest at different moments. |
+| `by` | a number data name, or a number setting's `$id` | — | no | Follows this input instead of time: its keys' `at` are values of it, as `clock.day` 0 to 1 or `wake`. Takes none of the time's attributes. |
+| `smoothing` | number, 0 to 1 | `0.5` | no | With `by="audio.*"`, how gently it follows the sound, as a `<drive>`'s. |
+
+### `<keys>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `duration` | number, 0.01 to 3600 | — | no | Seconds of a run of the keys' own, with `repeat`, `delay` and `gap`, as a clip of their own. |
+| `repeat` | `once` `loop` `bounce` | `loop` | no | With `duration`: as a clip's. |
+| `delay` | number, 0 to 3600 | `0` | no | With `duration`: as a clip's. |
+| `gap` | seconds, `min-max` or one number | — | no | With `duration`: as a clip's, its rests the keys' own. |
+| `clip` | a `<clip>`'s id | — | no | Follows that clip's time or input, as every `<keys>` in it does. |
+| `by` | a number data name, or a number setting's `$id` | — | no | Follows this input: the keys' `at` are its values, and between them the value follows the curve the keys and their eases make. Below the first and above the last the value holds. |
+| `smoothing` | number, 0 to 1 | `0.5` | no | With `by="audio.*"`, how gently it follows the sound, as a `<drive>`'s. |
+| `add` | `true` `false` | `false` | no | `true` adds the keys' value, times `weight`, to what the property is otherwise, instead of setting it. A property takes any number of additive keys besides one `<keys>` or `<drive>` that sets it. An additive `<keys>` may have an `id`. |
+| `weight` | number, 0 to 1 | `1` | yes | With `add`: how much of the keys' value is added. Moved as `<id>.weight` by a motion beside the keys, which needs the keys' `id`. |
+
+### `<key>`
+
+| Attribute | Value | Default | Moves | Description |
+|---|---|---|---|---|
+| `at` | number | — | no | Seconds into what the keys follow, from 0 to its length; or with an input, a value of it. In order. |
+| `value` | a value of the property, or its `$id` | — | no | The property's value at `at`. |
+| `ease` | `linear` `smooth` `in` `out` `step` `bezier` `auto` | `linear` | no | How the value goes from this key to the next: `linear`, `smooth`, `in` (slow, then fast), `out` (fast, then slow), `step` (holds, then jumps), `bezier`, or `auto`, a smooth curve through the keys that never goes past any of them and is flat at the first and the last. |
+| `bezier` | four numbers, `x1 y1 x2 y2`; the x 0 to 1 | — | no | With `ease="bezier"`: the curve's two control points, as CSS's `cubic-bezier`. |
+
 ## Particle presets
 
 What each `preset` writes for the attributes the element leaves out.
@@ -338,7 +383,7 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 
 | What | At most |
 |---|---|
-| `scene.xml` | 256 KB, UTF-8 |
+| `scene.xml` | 512 KB, UTF-8 |
 | Nodes, groups included | 64 |
 | Group nesting | 4 levels |
 | Effects on one node | 8 |
@@ -353,7 +398,9 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | Sounds | 16, 30 seconds and 32 MB each |
 | Rigs | 8, 64 bones and 8192 vertices each, 32768 vertices together |
 | Settings | 32 |
-| Motions on one node, or on one bone | 16 |
-| Keys in one `<keys>` | 64 |
+| Motions on one node, on one bone, or on the camera | 64 |
+| Keys in one `<keys>` | 256 |
+| Keys in the scene | 8192 |
+| Clips | 64 |
 | Video memory of all pictures once compressed | 512 MB (300 MB or less is best) |
 | A picture's longer side | 8192 pixels; larger ones are scaled down when imported |

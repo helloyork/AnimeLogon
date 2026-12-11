@@ -273,7 +273,7 @@ private:
         state_.pixels[L"hair"] = Keep(hair);
         const int mark = std::max(16, h / 27);
         state_.document = ToUtf8(Format(
-            L"<scene format=\"2\" name=\"Live\" width=\"%d\" height=\"%d\">"
+            L"<scene format=\"3\" name=\"Live\" width=\"%d\" height=\"%d\">"
             L"<assets><image id=\"back\" file=\"back.png\"/><image id=\"hero\" file=\"hero.png\"/><mask id=\"hair\" file=\"hair.png\"/></assets>"
             L"<layer id=\"back\" source=\"back\" full=\"true\" depth=\"0\"/>"
             L"<layer id=\"hero\" source=\"hero\" x=\"%d\" y=\"%d\" depth=\"0\">"

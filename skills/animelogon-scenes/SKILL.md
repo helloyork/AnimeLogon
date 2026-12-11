@@ -1,6 +1,6 @@
 ---
 name: animelogon-scenes
-description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="2">) with its pictures, masks, frame sequences, particles, effects, rigs of bones, Lottie animations, HLSL shaders and greeting sounds, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), add a welcome voice played at the desktop, write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
+description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="3">) with its pictures, masks, frame sequences, particles, effects, rigs of bones, Lottie animations, HLSL shaders and greeting sounds, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), add a welcome voice played at the desktop, write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
 license: MIT. See LICENSE in this folder.
 ---
 
@@ -21,7 +21,7 @@ are what development builds read.
 Read these as you need them:
 
 - [reference/scene-format.md](reference/scene-format.md): the package, the stage, assets, nodes and
-  placing them, the camera, motions, effects, particles, data, settings, the shader contract, and
+  placing them, the camera, motions, time (the main timeline, clips, keys along an input), effects, particles, data, settings, the shader contract, and
   what makes a scene fast. Read it before writing a scene from scratch.
 - [reference/attributes.md](reference/attributes.md): every attribute of every node, particle
   emitter and built-in effect with its values, default and meaning, the particle presets, the data
@@ -58,7 +58,7 @@ usually built from pictures. A picture bent by bones is written out under Rigs i
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
-<scene format="2" name="Garden" author="Your name" width="1920" height="1080" still="3">
+<scene format="3" name="Garden" author="Your name" width="1920" height="1080" still="3" length="12">
   <settings>
     <toggle id="petals" label="Falling petals" default="on"/>
     <number id="sway" label="Hair sway" min="0" max="1" step="0.05" default="0.5"/>
@@ -79,6 +79,7 @@ usually built from pictures. A picture bent by bones is written out under Rigs i
       <effect type="bend" mask="hair" strength="$sway" period="3.4" root="top"/>
     </layer>
     <layer source="eyes" x="236" y="214" fps="24" repeat="bounce" gap="2.5-6"/>
+    <keys property="y"><key at="0" value="1080" ease="auto"/><key at="6" value="1072" ease="auto"/><key at="12" value="1080"/></keys>
   </group>
   <particles preset="petals" source="petal" when="$petals" depth="0.9"/>
 </scene>
@@ -88,8 +89,8 @@ usually built from pictures. A picture bent by bones is written out under Rigs i
 
 Most refusals come from these. The full rules are in `scene-format.md`.
 
-- Root `<scene format="2" name="...">`; `name` is required. `<settings>`, `<assets>` and `<camera>`
-  come at most once each; nodes follow in drawing order.
+- Root `<scene format="3" name="...">`; `name` is required. `<settings>`, `<assets>`, `<clips>` and
+  `<camera>` come at most once each; nodes follow in drawing order. Format 2 is still read, as 3.
 - Unknown elements and attributes are errors, not ignored. Each node takes only its own attributes
   and the common ones (`attributes.md`); effects take only their own.
 - Every asset has a unique id and one `file` (a `<frames>` has 1 to 120 `<frame file>`). File paths
@@ -100,15 +101,19 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - A value is either written out or a whole `$id`; `$id` must suit the attribute for every value the
   setting can take. `"$strength 14"` is refused: put the parts in separate slots.
 - A motion's `property` must be one that moves (`attributes.md`, **Moves**), and one `<keys>` or
-  `<drive>` at most sets each property. An effect's properties move as `<effect id>.<name>`, so
-  give it an `id`.
+  `<drive>` at most sets each property; additive `<keys add="true">` add as many as you like. An
+  effect's properties move as `<effect id>.<name>`, so give it an `id`.
+- A `<keys>` follows at most one of `duration` (with `repeat`, `delay`, `gap`), `clip` and `by`;
+  with none it runs along the main timeline, `length` seconds. Its keys' `at` go up, within the
+  length it follows (any values along an input).
 - A `rig` goes on a layer whose source is an image or frames of the scene's own, and `<bone>`s inside that
   layer, one for each bone, with ids the rig has.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name other settings.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
   particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 8 rigs, 16 sounds, 32 settings,
-  512 MB of textures.
+  64 motions a node, bone or camera, 256 keys a `<keys>` and 8192 in all, 64 clips, 512 KB of
+  `scene.xml`, 512 MB of textures.
 - At most one `<greeting sounds="a b" volume="0.8"/>`: literal `<sound>` ids and a volume, no `$id`
   and no `when`. It only suggests the theme's greeting, which the user changes on the theme's page.
   It is not a node: a scene still draws at least one node.
@@ -126,6 +131,11 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   Long hair, ribbons and sleeves: a rig with a chain of bones down each strand and a `<sway>` on its
   first bone, strands side by side 0.05 to 0.1 apart in `phase`. Put bones that nothing moves in what
   stays still.
+- **Time:** put most keys on the main timeline (`<keys>` without `duration`), so that what moves
+  keeps in step, and make its last key the first one's value with `ease="auto"` for a seamless loop.
+  What has its own rhythm, such as a blink at random moments, goes in a `<clip>`: every `<keys>` in it
+  moves at once, both eyelids, or the lids and a bone of the head. A clip `by="clock.day"` or
+  `by="wake"` follows the day or the wake-up instead of time.
 - **Depth:** give far layers a low `depth` and near ones a high one, and move the camera slowly.
   Overlays that cover the screen say `depth="0"`.
 - **Particles that look painted, not pasted:** give them a wide `size-random` and some

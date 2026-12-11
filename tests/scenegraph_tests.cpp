@@ -152,8 +152,8 @@ TEST(SceneGraphRejectsWhatItDoesNotKnow) {
         CHECK(!Parses(std::string("<assets><image id=\"x\" file=\"") + file + "\"/></assets><layer source=\"x\"/>"));
     CHECK(!Parses("<assets><video id=\"a\" file=\"a.mp4\"/><video id=\"b\" file=\"b.mp4\"/></assets><layer source=\"a\"/>"));
     sg::Document d;
-    CHECK(!sg::Parse("<scene format=\"1\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"format 2") != std::wstring::npos);
-    CHECK(!sg::Parse("<scene format=\"3\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"newer") != std::wstring::npos);
+    CHECK(!sg::Parse("<scene format=\"1\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"format 3") != std::wstring::npos);
+    CHECK(!sg::Parse("<scene format=\"4\" name=\"x\"/>", sg::Mode::Package, &d, &why) && why.find(L"newer") != std::wstring::npos);
 }
 
 TEST(SceneGraphKeepsItsLimits) {

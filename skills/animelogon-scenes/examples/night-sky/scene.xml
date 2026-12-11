@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A night sky: a gradient the user can recolour, twinkling stars they can turn off or thin out,
      and a camera that drifts slowly so the stars move a little against the sky. -->
-<scene format="2" name="Night sky" author="AnimeLogon" width="1920" height="1080" still="6">
+<scene format="3" name="Night sky" author="AnimeLogon" width="1920" height="1080" still="6">
   <settings>
     <group label="Sky">
       <colors id="sky" label="Sky colours" default="#070B1E 0%, #1E2463 55%, #5A3F8C 100%"/>

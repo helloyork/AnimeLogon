@@ -3,7 +3,9 @@
 //
 // Its frames are asked for as an installed scene's are (scene/<project id>.bmp, media.tsx SceneFrames), and
 // each says where the layers are in it: X-Scene-Layers (LiveStage::Places), and the moment of the scene it
-// was drawn at, in seconds: X-Scene-Time. The page sets that moment (t, editor/stageclock.ts); one held there
+// was drawn at, in seconds: X-Scene-Time; and what the renderer costs, for the line under the stage:
+// X-Scene-Cost, the graphics card's milliseconds for its newest frame and the bytes of its memory it takes.
+// The page sets that moment (t, editor/stageclock.ts); one held there
 // is asked for as a single frame (motion=0).
 //
 // From the page:
@@ -163,6 +165,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     const auto add = [&](const std::wstring &header) { *headers += (headers->empty() ? L"" : L"\r\n") + header; };
     add(L"X-Scene-Layers: " + stage_.Places());
     add(Format(L"X-Scene-Time: %.6f", stage_.DrawnAt()));
+    add(Format(L"X-Scene-Cost: %.3f %llu", stage_.Milliseconds(), (unsigned long long)stage_.VideoMemory()));
     add(kFrameStep);
     // A single picture drawn before the change it was asked for after: the next is on its way.
     if (!motion && !f->current) add(kMoreFrames);

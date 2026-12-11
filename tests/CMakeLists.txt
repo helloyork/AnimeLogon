@@ -249,6 +249,10 @@ target_sources(animelogon_tests PRIVATE project_tests.cpp project_publish_tests.
                                         ${PROJECT_SOURCE_DIR}/app/src/scenedrag.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/sceneedit.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/scenestill.cpp)
+# Layered Photoshop files from anyone, read, decoded and made a project's scene; their deflate streams.
+target_sources(animelogon_tests PRIVATE psd_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/inflate.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdfile.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/psdproject.cpp)
 # Where a scene's layers are on a display, dragging them, and a project's scene on the settings app's stage.
 target_sources(animelogon_tests PRIVATE scenestage_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/livestage.cpp)
 # Answers to the settings page's requests made on a thread of their own.
@@ -397,6 +401,10 @@ target_link_libraries(animelogon_tests PRIVATE d3d12)
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.
 target_sources(animelogon_tests PRIVATE scenerig_tests.cpp)
+# Scene format 3's timeline: the main timeline, clips, keys by an input, automatic eases and additive keys, read,
+# worked out and drawn; and format 2 scenes drawn alike written back as format 3.
+target_sources(animelogon_tests PRIVATE scenetimeline_tests.cpp)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_SCENE_EXAMPLES=L\"${PROJECT_SOURCE_DIR}/skills/animelogon-scenes/examples\"")
 # The bones of a project's layer as they are drawn, changed, undone and built, and their painted weights.
 target_sources(animelogon_tests PRIVATE rigedit_tests.cpp)
 # An area of a picture painted, picked, changed and cut out.

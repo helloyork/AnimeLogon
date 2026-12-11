@@ -17,14 +17,15 @@ const wchar_t *const kSpaces[] = {L"stage", L"screen", nullptr};
 const wchar_t *const kFits[] = {L"cover", L"contain", L"stretch", nullptr};
 const wchar_t *const kBlends[] = {L"normal", L"add", L"screen", L"multiply", nullptr};
 const wchar_t *const kRepeats[] = {L"once", L"loop", L"bounce", nullptr};
-const wchar_t *const kEases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"bezier", nullptr};
+const wchar_t *const kEases[] = {L"linear", L"smooth", L"in", L"out", L"step", L"bezier", L"auto", nullptr};
 const wchar_t *const kGradients[] = {L"vertical", L"horizontal", nullptr};
 const wchar_t *const kPresets[] = {L"rain", L"snow", L"petals", L"fireflies", L"stars", L"dust", nullptr};
 const wchar_t *const kEmits[] = {L"top", L"bottom", L"left", L"right", L"point", L"line", L"area", nullptr};
 const wchar_t *const kRoots[] = {L"top", L"bottom", L"left", L"right", nullptr};
 const wchar_t *const kDirections[] = {L"horizontal", L"vertical", nullptr};
 
-enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector };
+// Data: a number data name or a number setting's $id. Clip: a <clip>'s id.
+enum class Type { Number, Integer, Bool, Enum, Color, Colors, Pair, Range, Asset, Vector, Data, Clip };
 // One attribute a kind of node or effect takes. `animated` ones can be the target of a motion.
 struct Prop {
     const wchar_t *name;
@@ -124,6 +125,40 @@ const Prop kParticles[] = {
     {L"focus", Type::Number, 0, 1, nullptr, true, L"0"},
     {L"defocus", Type::Number, 0, 1, nullptr, true, L"0"},
 };
+
+// The timeline. <scene length> is the main timeline's length; a <clip> is a run of time keys share, or an input
+// whose values the keys' `at` are; <keys> say which they follow and whether they add to the property.
+const Prop kLength{L"length", Type::Number, 0.1, 3600, nullptr, false, L"12"};
+const Prop kClip[] = {
+    {L"length", Type::Number, 0.01, 3600, nullptr, false, L""},
+    {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
+    {L"delay", Type::Number, 0, 3600, nullptr, false, L"0"},
+    {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
+    {L"seed", Type::Integer, 0, 1000000, nullptr, false, L"0"},
+    {L"by", Type::Data, 0, 0, nullptr, false, L""},
+    {L"smoothing", Type::Number, 0, 1, nullptr, false, L"0.5"},
+};
+const Prop kKeys[] = {
+    {L"duration", Type::Number, 0.01, 3600, nullptr, false, L""},
+    {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
+    {L"delay", Type::Number, 0, 3600, nullptr, false, L"0"},
+    {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
+    {L"clip", Type::Clip, 0, 0, nullptr, false, L""},
+    {L"by", Type::Data, 0, 0, nullptr, false, L""},
+    {L"smoothing", Type::Number, 0, 1, nullptr, false, L"0.5"},
+    {L"add", Type::Bool, 0, 0, nullptr, false, L"false"},
+    {L"weight", Type::Number, 0, 1, nullptr, true, L"1"},
+};
+const Prop kKey[] = {
+    {L"at", Type::Number, -1e9, 1e9, nullptr, false, L""},
+    {L"value", Type::Vector, 0, 0, nullptr, false, L""},
+    {L"ease", Type::Enum, 0, 0, kEases, false, L"linear"},
+    {L"bezier", Type::Vector, 0, 0, nullptr, false, L""},
+};
+const Prop &KeysProp(const wchar_t *name) {
+    for (const Prop &p : kKeys) if (!wcscmp(p.name, name)) return p;
+    return kKeys[0];
+}
 
 // What each particle preset changes from the plain defaults; anything written on the element wins.
 struct PresetValue {
@@ -378,8 +413,11 @@ class Checker {
 public:
     Document d;
     std::wstring error;
-    size_t nodes = 0, effects = 0, emitters = 0, particles = 0, order = 0;
+    size_t nodes = 0, effects = 0, emitters = 0, particles = 0, order = 0, keys = 0;
     std::set<std::wstring> ids;
+    // The ids of the additive keys among the motions being read (of a node, a bone or the camera): their weights
+    // can be moved, as "<id>.weight".
+    std::set<std::wstring> tracks;
 
     bool Fail(int line, const std::wstring &s) { error = Format(L"line %d: %s", line, s.c_str()); return false; }
     bool Fail(const xml::Element &e, const std::wstring &s) { return Fail(e.line, s); }
@@ -412,6 +450,11 @@ public:
             return a && std::find(kinds.begin(), kinds.end(), a->kind) != kinds.end();
         }
         case Type::Vector: return !Components(v).empty() || v == L"true" || v == L"false";
+        case Type::Data: {
+            const DataName *dn = FindData(v);
+            return dn && !dn->words;
+        }
+        case Type::Clip: return d.FindClip(v) != nullptr;
         }
         return false;
     }
@@ -593,9 +636,27 @@ public:
         return true;
     }
 
+    // Notes the ids of the additive keys among a node's, a bone's or the camera's children before their motions are
+    // read, so that a motion can move a weight whether it is written before or after the keys it weighs.
+    void Tracks(const xml::Element &holder) {
+        tracks.clear();
+        for (const auto &c : holder.children) {
+            const auto *add = c.Find(L"add"), *id = c.Find(L"id");
+            if (c.name == L"keys" && add && *add == L"true" && id) tracks.insert(*id);
+        }
+    }
+    // An additive keys' weight, "<id>.weight".
+    bool Weight(const std::wstring &property, Prop *out) const {
+        const size_t dot = property.find(L'.');
+        if (dot == std::wstring::npos || property.compare(dot + 1, std::wstring::npos, L"weight") || !tracks.count(property.substr(0, dot))) return false;
+        *out = KeysProp(L"weight");
+        return true;
+    }
+
     // What a motion's property is: its type and range. Returns false when the node has no such
     // animated property.
     bool Target(const Node &n, const std::wstring &property, Prop *out) {
+        if (Weight(property, out)) return true;
         const size_t dot = property.find(L'.');
         if (dot != std::wstring::npos) {
             const std::wstring owner = property.substr(0, dot), name = property.substr(dot + 1);
@@ -625,7 +686,8 @@ public:
     }
 
     // The same for a bone: its pose's numbers, and those of its sway that may move.
-    static bool Target(const Bone &b, const std::wstring &property, Prop *out) {
+    bool Target(const Bone &b, const std::wstring &property, Prop *out) {
+        if (Weight(property, out)) return true;
         auto look = [&](const Prop *begin, const Prop *end, const std::wstring &name) {
             for (const Prop *p = begin; p != end; ++p) if (name == p->name && p->animated) { *out = *p; return true; }
             return false;
@@ -648,7 +710,7 @@ public:
         if (node || bone) {
             if (!(bone ? Target(*bone, m.property, &target) : Target(*node, m.property, &target))) return Fail(e, L"not an animated property: " + m.property);
         }
-        else {
+        else if (!Weight(m.property, &target)) {
             if (m.property != L"x" && m.property != L"y" && m.property != L"scale" && m.property != L"rotation")
                 return Fail(e, L"the camera moves x, y, scale and rotation");
             target = {L"camera", Type::Number, m.property == L"scale" ? 0.1 : -kBig, m.property == L"scale" ? 10 : kBig, nullptr, true, L""};
@@ -679,6 +741,12 @@ public:
                     m.gapMax = m.gapMin;
                     if (dash != std::wstring::npos) Number(std::wstring_view(v).substr(dash + 1), &m.gapMax);
                 }
+                else if (k == L"clip") { known = true; if (!d.FindClip(v)) return Fail(e, L"unknown clip " + v); m.clip = v; }
+                else if (k == L"by") { known = true; m.by = v; }
+                else if (k == L"smoothing") { known = true; if (!number(L"smoothing", 0, 1, &m.smoothing)) return false; }
+                else if (k == L"add") { known = true; if (v != L"true") return Fail(e, L"add is true or not written"); m.add = true; }
+                else if (k == L"weight") { known = true; if (!Value(e.line, KeysProp(L"weight"), v)) return false; m.weight = v; }
+                else if (k == L"id") { known = true; if (!IsId(v) || !ids.insert(v).second) return Fail(e, L"ids must be unique"); m.id = v; }
                 break;
             case MotionKind::Wave: case MotionKind::Wander:
                 if (k == L"amplitude") { known = true; if (!Value(e.line, amount, v)) return false; m.amplitude = v; }
@@ -699,14 +767,28 @@ public:
             if (!known) return Fail(e, L"unknown attribute " + k);
         }
         if (m.kind == MotionKind::Keys) {
-            if (m.duration <= 0) return Fail(e, L"keys need a duration");
-            if (e.children.empty() || e.children.size() > kMaxKeys) return Fail(e, L"keys hold 1 to 64 keys");
-            double last = -1;
+            // What the keys follow: an input, a clip, a run of their own, or the main timeline.
+            const bool own = e.Find(L"duration") != nullptr;
+            const Clip *clip = m.clip.empty() ? nullptr : d.FindClip(m.clip);
+            if (own + (clip != nullptr) + !m.by.empty() > 1) return Fail(e, L"keys follow one of a duration, a clip and by");
+            if (!own && (e.Find(L"repeat") || e.Find(L"delay") || e.Find(L"gap"))) return Fail(e, L"repeat, delay and gap go with a duration");
+            if (!m.by.empty() && !Input(e, m.by)) return false;
+            if (e.Find(L"smoothing") && m.by.rfind(L"audio.", 0) != 0) return Fail(e, L"only keys by the sound take smoothing");
+            if ((e.Find(L"weight") || !m.id.empty()) && !m.add) return Fail(e, L"only additive keys take an id and a weight");
+            if (m.add && !numeric) return Fail(e, L"additive keys move a number");
+            const bool input = !m.by.empty() || (clip && !clip->by.empty());
+            const double longest = own ? m.duration : clip ? clip->length : d.length;
+            if (e.children.empty() || e.children.size() > kMaxKeys) return Fail(e, Format(L"keys hold 1 to %zu keys", kMaxKeys));
+            if ((keys += e.children.size()) > kMaxAllKeys) return Fail(e, Format(L"a scene holds at most %zu keys", kMaxAllKeys));
+            double last = 0;
             for (const auto &k : e.children) {
                 Key key;
                 const auto *at = k.Find(L"at"), *value = k.Find(L"value");
                 if (k.name != L"key" || !at || !value || !k.children.empty()) return Fail(k, L"a key needs at and value");
-                if (!Number(*at, &key.at) || key.at < 0 || key.at > m.duration || key.at <= last) return Fail(k, L"keys go in order within the duration");
+                // Along an input, any values in order; in time, from 0 to the length of what they follow.
+                const bool first = &k == &e.children.front();
+                if (!Number(*at, &key.at) || (!first && key.at <= last) || (!input && (key.at < 0 || key.at > longest)))
+                    return Fail(k, input ? L"keys go in order of the input" : L"keys go in order within the length they follow");
                 last = key.at;
                 if (!Value(k.line, target, *value)) return false;
                 key.value = *value;
@@ -730,21 +812,82 @@ public:
         if (m.kind == MotionKind::Drive) {
             if (m.by.empty() || m.from.empty() || m.to.empty()) return Fail(e, L"drive needs by, from and to");
             if (e.Find(L"smoothing") && m.by.rfind(L"audio.", 0) != 0) return Fail(e, L"only a drive by the sound takes smoothing");
+            if (!Input(e, m.by)) return false;
             if (m.by[0] == L'$') {
                 const Setting *s = FindSetting(m.by.substr(1));
-                if (!s || s->image || s->base.kind != skin::SettingKind::Number) return Fail(e, L"drive by a number setting or a number data");
                 if (!e.Find(L"range")) { m.inLow = s->base.min; m.inHigh = s->base.max; }
-            } else {
-                const DataName *dn = FindData(m.by);
-                if (!dn || dn->words) return Fail(e, L"drive by a number setting or a number data");
-                if (!e.Find(L"range") && m.by == L"date.month") { m.inLow = 1; m.inHigh = 12; }
+            } else if (!e.Find(L"range") && m.by == L"date.month") {
+                m.inLow = 1; m.inHigh = 12;
             }
         }
+        // A weight is set by keys or a drive and moved by waves; adding to it would weigh what adds by itself.
+        Prop weight{};
+        if (m.add && Weight(m.property, &weight)) return Fail(e, L"a weight is not added to: " + m.property);
+        const auto sets = [](const Motion &x) { return x.kind == MotionKind::Drive || (x.kind == MotionKind::Keys && !x.add); };
         for (const auto &other : *out)
-            if (other.property == m.property && (other.kind == MotionKind::Keys || other.kind == MotionKind::Drive) &&
-                (m.kind == MotionKind::Keys || m.kind == MotionKind::Drive))
-                return Fail(e, L"only one keys or drive sets a property: " + m.property);
+            if (other.property == m.property && sets(other) && sets(m)) return Fail(e, L"only one keys or drive sets a property: " + m.property);
         out->push_back(std::move(m));
+        return true;
+    }
+
+    // What drives a drive, or keys or a clip by an input: a number data name, or a number setting.
+    bool Input(const xml::Element &e, const std::wstring &by) {
+        if (!by.empty() && by[0] == L'$') {
+            const Setting *s = FindSetting(by.substr(1));
+            if (s && !s->image && s->base.kind == skin::SettingKind::Number) return true;
+        } else if (const DataName *dn = FindData(by); dn && !dn->words) {
+            return true;
+        }
+        return Fail(e, e.name + L" by a number setting or a number data");
+    }
+
+    // <clips><clip id length repeat delay gap seed/><clip id by smoothing/></clips>
+    bool ReadClips(const xml::Element &e) {
+        for (const auto &c : e.children) {
+            if (c.name != L"clip" || !c.children.empty()) return Fail(c, L"clips holds <clip/>s");
+            if (d.clips.size() == kMaxClips) return Fail(c, L"too many clips");
+            Clip clip;
+            clip.line = c.line;
+            const auto *id = c.Find(L"id");
+            if (!id || !IsId(*id) || d.FindClip(*id)) return Fail(c, L"a clip needs a unique id");
+            clip.id = *id;
+            double seed = 0;
+            for (const auto &[k, v] : c.attributes) {
+                if (k == L"id") continue;
+                const Prop *p = nullptr;
+                for (const Prop &q : kClip) if (k == q.name) p = &q;
+                if (!p) return Fail(c, L"clip does not take " + k);
+                if (k == L"by") {
+                    if (!Input(c, v)) return false;
+                    clip.by = v;
+                    continue;
+                }
+                if (!Literal(*p, v, {})) return Fail(c, Format(L"%s: invalid value \"%s\"", p->name, v.c_str()));
+                if (k == L"length") Number(v, &clip.length);
+                else if (k == L"repeat") clip.repeat = (Repeat)IndexOf(kRepeats, v);
+                else if (k == L"delay") Number(v, &clip.delay);
+                else if (k == L"seed") Number(v, &seed);
+                else if (k == L"smoothing") Number(v, &clip.smoothing);
+                else if (k == L"gap") {
+                    const size_t dash = v.find(L'-', 1);
+                    Number(std::wstring_view(v).substr(0, dash), &clip.gapMin);
+                    clip.gapMax = clip.gapMin;
+                    if (dash != std::wstring::npos) Number(std::wstring_view(v).substr(dash + 1), &clip.gapMax);
+                }
+            }
+            if (!clip.by.empty()) {
+                for (const wchar_t *time : {L"length", L"repeat", L"delay", L"gap", L"seed"})
+                    if (c.Find(time)) return Fail(c, Format(L"a clip by an input has no %s", time));
+            } else if (!c.Find(L"length")) {
+                return Fail(c, L"a clip needs a length or by");
+            }
+            if (c.Find(L"smoothing") && clip.by.rfind(L"audio.", 0) != 0) return Fail(c, L"only a clip by the sound takes smoothing");
+            // Its rests are its own: they come from its id, not from where it is written, and `seed` picks others.
+            uint32_t own = 0xC11B5EEDu;
+            for (wchar_t ch : clip.id) own = Hash(own, (uint32_t)ch);
+            clip.seed = Hash(own, (uint32_t)seed);
+            d.clips.push_back(std::move(clip));
+        }
         return true;
     }
 
@@ -829,6 +972,7 @@ public:
                 b.sway.emplace_back(k, v);
             }
         }
+        Tracks(e);
         for (const auto &c : e.children) {
             if (!IsMotion(c)) continue;
             if (b.motions.size() == kMaxMotionsPerNode) return Fail(c, L"too many motions on one bone");
@@ -924,6 +1068,7 @@ public:
                 n.children.push_back(std::move(child));
             } else return Fail(c, Format(L"%s cannot hold %s", e.name.c_str(), c.name.c_str()));
         }
+        Tracks(e);
         for (const auto &c : e.children)
             if (IsMotion(c)) {
                 if (n.motions.size() == kMaxMotionsPerNode) return Fail(c, L"too many motions on one node");
@@ -964,10 +1109,11 @@ public:
         const auto &root = d.xml;
         const auto *format = root.Find(L"format");
         if (root.name != L"scene" || !format) return Fail(root, L"expected a scene");
-        if (*format != L"2") {
+        // Format 2 is read as 3: nothing it can say means anything else there.
+        if (*format != L"3" && *format != L"2") {
             double v = 0;
             if (Number(*format, &v) && v > kFormat) return Fail(root, L"this scene needs a newer AnimeLogon");
-            return Fail(root, L"expected scene format 2");
+            return Fail(root, L"expected scene format 3");
         }
         double w = 1920, h = 1080;
         for (const auto &[k, v] : root.attributes) {
@@ -979,15 +1125,19 @@ public:
                 if (!Number(v, &n) || n < 16 || n > 16384 || n != std::floor(n)) return Fail(root, L"invalid stage size");
                 (k == L"width" ? w : h) = n;
             } else if (k == L"still") { if (!Number(v, &d.still) || d.still < 0 || d.still > 3600) return Fail(root, L"invalid still"); }
+            else if (k == L"length") { if (!Literal(kLength, v, {})) return Fail(root, L"invalid length"); Number(v, &d.length); }
             else return Fail(root, L"unknown attribute " + k);
         }
         if (d.name.empty()) return Fail(root, L"a scene needs a name");
         d.width = (int)w; d.height = (int)h;
-        size_t settings = 0, assets = 0, cameras = 0;
+        size_t settings = 0, assets = 0, cameras = 0, clips = 0;
         for (const auto &e : root.children) {
             if (e.name == L"settings") { if (++settings > 1 || !e.attributes.empty() || !Settings(e)) return error.empty() ? Fail(e, L"one <settings>") : false; }
             else if (e.name == L"assets") { if (++assets > 1 || !e.attributes.empty() || !Assets(e)) return error.empty() ? Fail(e, L"one <assets>") : false; }
         }
+        // Clips can follow a setting, and keys anywhere can follow a clip.
+        for (const auto &e : root.children)
+            if (e.name == L"clips" && (++clips > 1 || !e.attributes.empty() || !ReadClips(e))) return error.empty() ? Fail(e, L"one <clips>") : false;
         for (const auto &st : d.settings)
             if (st.image) {
                 const Asset *a = d.FindAsset(st.base.fallback);
@@ -995,15 +1145,17 @@ public:
             }
         bool any = false;
         for (const auto &e : root.children) {
-            if (e.name == L"settings" || e.name == L"assets") continue;
+            if (e.name == L"settings" || e.name == L"assets" || e.name == L"clips") continue;
             if (e.name == L"greeting") {
                 if (!ReadGreeting(e)) return false;
                 continue;
             }
             if (e.name == L"camera") {
                 if (++cameras > 1 || !e.attributes.empty()) return Fail(e, L"one <camera> without attributes");
+                Tracks(e);
                 for (const auto &c : e.children) {
                     if (!IsMotion(c)) return Fail(c, L"the camera holds motions");
+                    if (d.camera.size() == kMaxMotionsPerNode) return Fail(c, L"too many motions on the camera");
                     if (!ReadMotion(c, nullptr, &d.camera)) return false;
                 }
                 continue;
@@ -1144,51 +1296,129 @@ struct Evaluator {
 
     double Num(const std::wstring &v) { const auto c = Components(Resolve(d, values, v)); return c.empty() ? 0 : c[0]; }
 
-    // Applies every motion aimed at `property` to `value`.
+    // An input's value now: a number setting's, or a number data's, which may not be `known` (no battery).
+    double Input(const std::wstring &by, double smoothing, bool *known) {
+        *known = true;
+        if (by[0] == L'$') return Num(by);
+        return DataNumber(in, by, known, smoothing);
+    }
+
+    // Where along its keys a <keys> is now: seconds into what it follows, or the value of its input.
+    double Along(const Motion &m, uint32_t seed, bool *known) {
+        *known = true;
+        if (!m.by.empty()) return Input(m.by, m.smoothing, known);
+        if (const Clip *c = m.clip.empty() ? nullptr : d.FindClip(m.clip)) {
+            if (!c->by.empty()) return Input(c->by, c->smoothing, known);
+            // A clip's rests come from its own seed, so that all its keys rest and run together.
+            return Local(in.time, c->length, c->repeat, c->delay, c->gapMin, c->gapMax, c->seed);
+        }
+        if (m.duration > 0) return Local(in.time, m.duration, m.repeat, m.delay, m.gapMin, m.gapMax, seed);
+        return Local(in.time, d.length, Repeat::Loop, 0, 0, 0, 0);
+    }
+
+    // The keys' value at `t`: held at the first key before it and at the last after it; between two keys, eased
+    // as the earlier one says.
+    std::array<float, 4> KeysAt(const Motion &m, double t, size_t width) {
+        size_t a = 0;
+        for (size_t i = 0; i < m.keys.size(); ++i) if (m.keys[i].at <= t) a = i;
+        size_t b = a;
+        for (size_t i = 0; i < m.keys.size(); ++i) if (m.keys[i].at > t) { b = i; break; }
+        const Key &ka = m.keys[a], &kb = m.keys[b];
+        const auto va = Vec(Resolve(d, values, ka.value)), vb = Vec(Resolve(d, values, kb.value));
+        std::array<float, 4> out{};
+        if (ka.ease == Ease::Auto && b != a && kb.at > ka.at) {
+            // A cubic between the two keys, leaving each at the slope Slope() gives it there.
+            const double dt = kb.at - ka.at, u = std::clamp((t - ka.at) / dt, 0.0, 1.0), u2 = u * u, u3 = u2 * u;
+            const double h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = 3 * u2 - 2 * u3, h11 = u3 - u2;
+            for (size_t c = 0; c < width; ++c)
+                out[c] = (float)(h00 * va[c] + h10 * dt * Slope(m, a, c) + h01 * vb[c] + h11 * dt * Slope(m, b, c));
+            return out;
+        }
+        const double u = b == a || kb.at <= ka.at ? 0 : Ease01(ka, std::clamp((t - ka.at) / (kb.at - ka.at), 0.0, 1.0));
+        for (size_t c = 0; c < width; ++c) out[c] = (float)(va[c] + (vb[c] - va[c]) * u);
+        return out;
+    }
+    // The slope at key i of an automatic ease, in value a second (or a unit of input): flat at the first and last
+    // key and where the values turn; elsewhere that of the line between the keys either side, made no steeper than
+    // three times either side's own, so that the curve never goes past a key (Fritsch and Carlson).
+    double Slope(const Motion &m, size_t i, size_t component) {
+        if (i == 0 || i + 1 >= m.keys.size()) return 0;
+        const Key &p = m.keys[i - 1], &k = m.keys[i], &n = m.keys[i + 1];
+        const double vp = Vec(Resolve(d, values, p.value))[component], vk = Vec(Resolve(d, values, k.value))[component],
+                     vn = Vec(Resolve(d, values, n.value))[component];
+        const double before = (vk - vp) / (k.at - p.at), after = (vn - vk) / (n.at - k.at);
+        if (before * after <= 0) return 0;
+        const double s = (vn - vp) / (n.at - p.at), most = 3 * std::min(std::abs(before), std::abs(after));
+        return std::clamp(s, -most, most);
+    }
+    // An additive keys' weight now: as written or set by a setting, moved by what moves "<id>.weight", within 0..1.
+    double Weight(const std::vector<Motion> &motions, uint32_t salt, const Motion &m) {
+        auto w = Vec(Resolve(d, values, m.weight.empty() ? std::wstring(L"1") : m.weight));
+        if (!m.id.empty()) Move(motions, salt, m.id + L".weight", &w, 1);
+        return std::clamp((double)w[0], 0.0, 1.0);
+    }
+
+    // Applies every motion aimed at `property` to `value`, which comes in as written (or its default). The order is
+    // the same whatever order they are written in:
+    //   1. the one <keys> or <drive> that sets the property, if there is one, replaces the value;
+    //   2. each additive <keys add="true"> adds its value times its weight;
+    //   3. each <wave> and <wander> adds its own.
+    // A <keys> is first worked out where it is along what it follows (Along), then between its keys (KeysAt).
+    // Every motion's pseudo-random numbers come from `salt` and its place among `motions`; a clip's from the clip.
+    // At rest (AtRest) only step 1 is taken, with the first key or the drive's `from`.
     void Move(const std::vector<Motion> &motions, uint32_t salt, const std::wstring &property, std::array<float, 4> *value, size_t width) {
-        for (size_t i = 0; i < motions.size(); ++i) {
-            const Motion &m = motions[i];
-            if (m.property != property) continue;
-            const uint32_t seed = Hash(salt, (uint32_t)i + 1);
-            if (still) {
-                if (m.kind != MotionKind::Keys && m.kind != MotionKind::Drive) continue;
-                const auto v = Vec(Resolve(d, values, m.kind == MotionKind::Keys ? m.keys.front().value : m.from));
+        for (int step = 1; step <= 3; ++step)
+            for (size_t i = 0; i < motions.size(); ++i) {
+                const Motion &m = motions[i];
+                if (m.property != property) continue;
+                const int its = m.kind == MotionKind::Drive || (m.kind == MotionKind::Keys && !m.add) ? 1 : m.kind == MotionKind::Keys ? 2 : 3;
+                if (its != step) continue;
+                Apply(motions, salt, i, value, width);
+            }
+    }
+
+    // One motion, the i-th of `motions`, applied to `value` as its kind says (Move gives the order).
+    void Apply(const std::vector<Motion> &motions, uint32_t salt, size_t i, std::array<float, 4> *value, size_t width) {
+        const Motion &m = motions[i];
+        const uint32_t seed = Hash(salt, (uint32_t)i + 1);
+        if (still) {
+            if ((m.kind != MotionKind::Keys && m.kind != MotionKind::Drive) || m.add) return;
+            const auto v = Vec(Resolve(d, values, m.kind == MotionKind::Keys ? m.keys.front().value : m.from));
+            for (size_t c = 0; c < width; ++c) (*value)[c] = v[c];
+            return;
+        }
+        switch (m.kind) {
+        case MotionKind::Keys: {
+            bool known = true;
+            const double t = Along(m, seed, &known);
+            // An input not known now (no battery) holds the keys at their first.
+            const auto v = known ? KeysAt(m, t, width) : Vec(Resolve(d, values, m.keys.front().value));
+            if (!m.add) {
                 for (size_t c = 0; c < width; ++c) (*value)[c] = v[c];
-                continue;
-            }
-            switch (m.kind) {
-            case MotionKind::Keys: {
-                const double t = Local(in.time, m.duration, m.repeat, m.delay, m.gapMin, m.gapMax, seed);
-                const Key *a = &m.keys.front(), *b = a;
-                for (const Key &k : m.keys) { if (k.at <= t) a = &k; }
-                b = a;
-                for (const Key &k : m.keys) if (k.at > t) { b = &k; break; }
-                const auto va = Vec(Resolve(d, values, a->value)), vb = Vec(Resolve(d, values, b->value));
-                const double u = b == a || b->at <= a->at ? 0 : Ease01(*a, std::clamp((t - a->at) / (b->at - a->at), 0.0, 1.0));
-                for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);
                 break;
             }
-            case MotionKind::Drive: {
-                double input = 0;
-                bool known = true;
-                if (m.by[0] == L'$') input = Num(m.by);
-                else input = DataNumber(in, m.by, &known, m.smoothing);
-                const double u = known ? std::clamp((input - m.inLow) / (m.inHigh - m.inLow), 0.0, 1.0) : 0;
-                const auto va = Vec(Resolve(d, values, m.from)), vb = Vec(Resolve(d, values, m.to));
-                for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);
-                break;
-            }
-            case MotionKind::Wave: {
-                const double period = std::max(0.05, Num(m.period));
-                (*value)[0] += (float)(Num(m.amplitude) * std::sin(2 * kPi * (in.time / period + (m.phase.empty() ? 0 : Num(m.phase)))));
-                break;
-            }
-            case MotionKind::Wander: {
-                const double x = in.time / std::max(0.05, Num(m.period));
-                (*value)[0] += (float)(Num(m.amplitude) * (0.7 * Noise1(x, seed) + 0.3 * Noise1(x * 2.3 + 17, seed ^ 0x5bd1e995u)));
-                break;
-            }
-            }
+            const double w = Weight(motions, salt, m);
+            for (size_t c = 0; c < width; ++c) (*value)[c] = (float)((*value)[c] + w * v[c]);
+            break;
+        }
+        case MotionKind::Drive: {
+            bool known = true;
+            const double input = Input(m.by, m.smoothing, &known);
+            const double u = known ? std::clamp((input - m.inLow) / (m.inHigh - m.inLow), 0.0, 1.0) : 0;
+            const auto va = Vec(Resolve(d, values, m.from)), vb = Vec(Resolve(d, values, m.to));
+            for (size_t c = 0; c < width; ++c) (*value)[c] = (float)(va[c] + (vb[c] - va[c]) * u);
+            break;
+        }
+        case MotionKind::Wave: {
+            const double period = std::max(0.05, Num(m.period));
+            (*value)[0] += (float)(Num(m.amplitude) * std::sin(2 * kPi * (in.time / period + (m.phase.empty() ? 0 : Num(m.phase)))));
+            break;
+        }
+        case MotionKind::Wander: {
+            const double x = in.time / std::max(0.05, Num(m.period));
+            (*value)[0] += (float)(Num(m.amplitude) * (0.7 * Noise1(x, seed) + 0.3 * Noise1(x * 2.3 + 17, seed ^ 0x5bd1e995u)));
+            break;
+        }
         }
     }
 
@@ -1356,16 +1586,31 @@ const Setting *Document::FindSetting(std::wstring_view id) const {
     return nullptr;
 }
 
-bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why) {
-    Checker c;
-    c.d.mode = mode;
+const Clip *Document::FindClip(std::wstring_view id) const {
+    for (const auto &c : clips) if (c.id == id) return &c;
+    return nullptr;
+}
+
+namespace {
+// What a scene's text may hold: every key it may have, and room for the rest.
+xml::Limits TextLimits() {
     xml::Limits limits;
     limits.bytes = kMaxTextBytes;
     limits.depth = 10;
-    limits.elements = 4096;
+    limits.elements = kMaxAllKeys + 4096;
     limits.attributes = 32;
     limits.value = 512;
-    if (!xml::Parse(utf8, &c.d.xml, &c.error, limits) || !c.Run()) { if (why) *why = c.error; return false; }
+    return limits;
+}
+}  // namespace
+
+bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why) {
+    Checker c;
+    c.d.mode = mode;
+    if (!xml::Parse(utf8, &c.d.xml, &c.error, TextLimits()) || !c.Run()) { if (why) *why = c.error; return false; }
+    // Whatever format it was read as, it is written as this one.
+    for (auto &[k, v] : c.d.xml.attributes)
+        if (k == L"format") v = std::to_wstring(kFormat);
     *out = std::move(c.d);
     return true;
 }
@@ -1615,31 +1860,42 @@ bool SpanOf(const Document &d, const std::wstring &text, Span *out) {
     return true;
 }
 
+// The lowest and highest keys can make a value.
+bool KeysSpan(const Document &d, const Motion &m, Span *out) {
+    Span value, a, b;
+    for (size_t i = 0; i < m.keys.size(); ++i) {
+        if (!SpanOf(d, m.keys[i].value, &a)) return false;
+        if (i == 0) value = a;
+        else value.Take(a);
+        // Between two keys the eased fraction stays within 0..1 and the heights of a bezier's control points,
+        // which may reach past them. An automatic ease never goes past either key.
+        if (i + 1 < m.keys.size() && m.keys[i].ease == Ease::Bezier) {
+            if (!SpanOf(d, m.keys[i + 1].value, &b)) return false;
+            const double y1 = m.keys[i].bezier[1], y2 = m.keys[i].bezier[3];
+            for (const double u : {std::min({0.0, y1, y2}), std::max({1.0, y1, y2})})
+                for (const double va : {a.lo, a.hi})
+                    for (const double vb : {b.lo, b.hi}) value.Take(va + (vb - va) * u);
+        }
+    }
+    *out = value;
+    return true;
+}
+
 // The lowest and highest a numeric property can be: as written (or its default), unless keys or a
-// drive set it, widened by what waves and wanders add. False when some part has no bound.
+// drive set it, widened by what additive keys (at any weight from 0 to 1), waves and wanders add. False
+// when some part has no bound.
 bool PropertySpan(const Document &d, const std::vector<Motion> &motions, const std::wstring &written, const std::wstring &property,
                   Span *out) {
     Span value, a, b;
     if (!SpanOf(d, written, &value)) return false;
-    double added = 0;
+    double added = 0, addedLo = 0, addedHi = 0;
     for (const Motion &m : motions) {
         if (m.property != property) continue;
         switch (m.kind) {
         case MotionKind::Keys:
-            for (size_t i = 0; i < m.keys.size(); ++i) {
-                if (!SpanOf(d, m.keys[i].value, &a)) return false;
-                if (i == 0) value = a;
-                else value.Take(a);
-                // Between two keys the eased fraction stays within 0..1 and the heights of a
-                // bezier's control points, which may reach past them.
-                if (i + 1 < m.keys.size() && m.keys[i].ease == Ease::Bezier) {
-                    if (!SpanOf(d, m.keys[i + 1].value, &b)) return false;
-                    const double y1 = m.keys[i].bezier[1], y2 = m.keys[i].bezier[3];
-                    for (const double u : {std::min({0.0, y1, y2}), std::max({1.0, y1, y2})})
-                        for (const double va : {a.lo, a.hi})
-                            for (const double vb : {b.lo, b.hi}) value.Take(va + (vb - va) * u);
-                }
-            }
+            if (!KeysSpan(d, m, &a)) return false;
+            if (!m.add) value = a;
+            else addedLo += std::min(0.0, a.lo), addedHi += std::max(0.0, a.hi);
             break;
         case MotionKind::Drive:
             // The input is held to its range, so the value stays between from and to.
@@ -1654,7 +1910,7 @@ bool PropertySpan(const Document &d, const std::vector<Motion> &motions, const s
             break;
         }
     }
-    *out = {value.lo - added, value.hi + added};
+    *out = {value.lo + addedLo - added, value.hi + addedHi + added};
     return true;
 }
 
@@ -1861,8 +2117,9 @@ bool ReadsSound(const Document &d) {
         return at == 0 || (at == 1 && name[0] == L'!');
     };
     for (const Asset &a : d.assets) if (a.kind == AssetKind::LayerShader || a.kind == AssetKind::EffectShader) return true;
+    for (const Clip &c : d.clips) if (audio(c.by)) return true;
     const auto drives = [&](const std::vector<Motion> &motions) {
-        for (const Motion &m : motions) if (m.kind == MotionKind::Drive && audio(m.by)) return true;
+        for (const Motion &m : motions) if ((m.kind == MotionKind::Drive || m.kind == MotionKind::Keys) && audio(m.by)) return true;
         return false;
     };
     if (drives(d.camera)) return true;
@@ -1952,10 +2209,17 @@ const wchar_t *NameOf(Type type) {
     case Type::Range: return L"range";
     case Type::Asset: return L"asset";
     case Type::Vector: return L"vector";
+    case Type::Data: return L"data";
+    case Type::Clip: return L"clip";
     }
     return L"";
 }
 std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
+    if (element == L"key") {
+        if (std::wstring(p.name) == L"at") return L"number";
+        if (std::wstring(p.name) == L"value") return L"a value of the property, or its `$id`";
+        if (std::wstring(p.name) == L"bezier") return L"four numbers, `x1 y1 x2 y2`; the x 0 to 1";
+    }
     switch (p.type) {
     case Type::Number: return p.lo <= -kBig && p.hi >= kBig ? L"number" : L"number, " + Short(p.lo) + L" to " + Short(p.hi);
     case Type::Integer: return L"whole number, " + Short(p.lo) + L" to " + Short(p.hi);
@@ -1966,6 +2230,8 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Pair: return L"two numbers, " + Short(p.lo) + L" to " + Short(p.hi);
     case Type::Range: return L"seconds, `min-max` or one number";
     case Type::Vector: return L"one to four numbers, or a colour";
+    case Type::Data: return L"a number data name, or a number setting's `$id`";
+    case Type::Clip: return L"a `<clip>`'s id";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
         if (std::wstring(p.name) == L"rig") return L"a `<rig>` asset's id";
@@ -1992,6 +2258,10 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"bone", std::begin(kBone), std::end(kBone));
     add(L"sway", std::begin(kSway), std::end(kSway));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
+    add(L"scene", &kLength, &kLength + 1);
+    add(L"clip", std::begin(kClip), std::end(kClip));
+    add(L"keys", std::begin(kKeys), std::end(kKeys));
+    add(L"key", std::begin(kKey), std::end(kKey));
     return out;
 }
 
@@ -2084,15 +2354,12 @@ bool IsPackagePath(std::wstring_view path) { return PackagePath(path); }
 int FormatOf(std::string_view utf8) {
     xml::Element root;
     std::wstring error;
-    xml::Limits limits;
-    limits.bytes = kMaxTextBytes;
-    limits.depth = 10;
-    limits.elements = 4096;
-    if (!xml::Parse(utf8, &root, &error, limits) || root.name != L"scene") return 0;
+    if (!xml::Parse(utf8, &root, &error, TextLimits()) || root.name != L"scene") return 0;
     const auto *format = root.Find(L"format");
     if (!format) return 0;
     if (*format == L"1") return 1;
     if (*format == L"2") return 2;
+    if (*format == L"3") return 3;
     return 0;
 }
 

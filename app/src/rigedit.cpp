@@ -1389,7 +1389,11 @@ double MarginOf(const sg::Document &document, const sg::Node &layer) {
                     if (a.element == L"effect " + e.type && a.name == name) base = size(a.fallback);
             for (const sg::Motion &m : layer.motions) {
                 if (m.property != e.id + L"." + name) continue;
-                for (const sg::Key &k : m.keys) base = std::max(base, size(k.value));
+                // Additive keys add as much as their largest, at their full weight.
+                double keys = 0;
+                for (const sg::Key &k : m.keys) keys = std::max(keys, size(k.value));
+                if (m.add) adds += keys;
+                else base = std::max(base, keys);
                 base = std::max({base, size(m.from), size(m.to)});
                 adds += size(m.amplitude);
             }
