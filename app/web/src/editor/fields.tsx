@@ -23,6 +23,8 @@ interface Common {
   modified: boolean;
   onReset: () => void;
   sub?: boolean;  // set under the row above it, which turns it on (a strength under its switch)
+  bind?: ReactNode;  // at the end of the row: what the value is bound to, which opens it (scenefields.tsx)
+  lit?: 'hover' | 'chosen';  // lit up while a preset that sets it is shown, or just after one is chosen (PresetPick.tsx)
 }
 
 // What a value is, said on the label: a tooltip, for those who point at it.
@@ -43,7 +45,8 @@ function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void 
 // `summary` is the value as the heading of its section says it while the section is folded, after
 // the label. With `scrub`, the value is dragged by its label, left and right, as in image editors: it is given how many
 // pixels the pointer has gone since the press, and whether Shift is held.
-export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, scrub, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; scrub?: Scrub; children: ReactNode }) {
+// `modified` also marks the label: the value is changed from what it is by default.
+export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, scrub, bind, lit, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; scrub?: Scrub; children: ReactNode }) {
   const said = useSummary<HTMLLabelElement>(summary ? `${label} ${summary}` : null);
   const press = (e: ReactPointerEvent<HTMLLabelElement>) => {
     if (!scrub || e.button !== 0) return;
@@ -69,12 +72,13 @@ export function Prop({ id, label, detail, modified = false, onReset, top, sub, s
   };
   return (
     <>
-      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub', scrub && 'scrub')} htmlFor={id} id={id ? id + '-label' : undefined} onPointerDown={scrub ? press : undefined}>
+      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub', scrub && 'scrub', modified && 'changed', lit && 'lit-' + lit)} htmlFor={id} id={id ? id + '-label' : undefined} onPointerDown={scrub ? press : undefined}>
         <Name label={label} detail={detail} />
       </label>
-      <div className="pctl">
+      <div className={cx('pctl', lit && 'lit-' + lit)}>
         <div className="pmain">{children}</div>
         <Reset modified={modified} onReset={onReset} />
+        {bind}
       </div>
     </>
   );
@@ -211,10 +215,10 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
 
 /* --- choices, switches, dates --- */
 // A few short choices side by side; a longer list drops down.
-export function ChoiceField({ id, label, detail, options, value, modified, write, onReset, sub }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
+export function ChoiceField({ id, label, detail, options, value, modified, write, onReset, sub, lit }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
   const short = options.length <= 4 && options.every(o => o.label.length <= 2);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={options.find(o => o.value === value)?.label}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} lit={lit} summary={options.find(o => o.value === value)?.label}>
       {short ? <Segmented id={id} label={label} options={options} value={value} onChange={write} />
         : <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />}
     </Prop>
@@ -377,7 +381,7 @@ const withAlpha = (picked: string, was: string) => picked + (was.length === 9 ? 
 
 // The colour as typed, its chip opening a picker, a button picking it off the preview, and a row
 // of colours that suit a lock screen.
-export function ColorField({ id, label, detail, value, modified, write, onReset, sub }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
+export function ColorField({ id, label, detail, value, modified, write, onReset, sub, bind, lit }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
   const v0 = String(value).toUpperCase();
   const [hex, setHex] = useState(v0);
   const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(v0));
@@ -397,7 +401,7 @@ export function ColorField({ id, label, detail, value, modified, write, onReset,
     endGesture();
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} top summary={v0}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} bind={bind} lit={lit} top summary={v0}>
       <div className="pcolor">
         <div className="pcolor-row">
           <div className="field sm mono">

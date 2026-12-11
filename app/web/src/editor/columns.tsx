@@ -1,12 +1,13 @@
 // The Editor's side columns: the edge each shares with the stage is dragged to make it wider or narrower,
 // and drawn in past its narrowest it folds away, as it does on a double click; the buttons at the ends of
 // the tool strip fold them and bring them back. How they were left is kept in the page's own storage. A
-// column the person has not touched has the width the window's size gives it (styles/outline.css).
+// column the person has not touched has the width the window's size gives it (styles/outline.css). The
+// timeline under the stage is kept the same way (useDock); its edge is Timeline.tsx's.
 import { useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { PanelLeft16Regular, PanelRight16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { cx, IconButton } from '../ui/controls';
-import { dragged, LIMITS, parseColumns, type Columns, type Side } from './columnwidths';
+import { dragged, LIMITS, parseColumns, parseDock, type Columns, type Dock, type Side } from './columnwidths';
 
 const STORED = 'editor.columns';
 function stored(): Columns {
@@ -34,6 +35,30 @@ export function useColumns() {
   };
 }
 type Held = ReturnType<typeof useColumns>;
+
+// The timeline's height and whether it is folded, kept as the columns are.
+const DOCKED = 'editor.timeline';
+export function useDock() {
+  const [dock, set] = useState<Dock>(() => {
+    try {
+      return parseDock(localStorage.getItem(DOCKED));
+    } catch {
+      return parseDock(null);
+    }
+  });
+  const keep = (next: Dock) => {
+    set(next);
+    try {
+      localStorage.setItem(DOCKED, JSON.stringify(next));
+    } catch { /* as it is until the window closes */ }
+  };
+  return {
+    dock, set, keep,
+    fold: (folded: boolean) => keep({ ...dock, folded }),
+    style: { '--time': dock.height ? `${dock.height}px` : undefined } as CSSProperties,
+  };
+}
+export type DockHeld = ReturnType<typeof useDock>;
 
 const NAMES = { left: 'layers.title', right: 'inspector.label' } as const;
 const STEP = 16;

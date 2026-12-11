@@ -44,32 +44,93 @@
 .drag-tip { position: fixed; z-index: 30; max-width: 220px; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-xs); background: var(--surface-3); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 4px 12px rgba(0, 0, 0, .25); pointer-events: none; }
 .name-box { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--r-xs); background: var(--surface-1); color: var(--text-1); font: inherit; outline: none; user-select: text; }
 .layers-foot > .lrow { min-height: 38px; }
+/* How many effects a layer has, which are in the right column. */
+.lrow .tag { flex: none; padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-xs); color: var(--text-3); font-size: 11px; line-height: 16px; }
+.lrow.on .tag { border-color: var(--border-strong); color: var(--text-2); }
+
+/* --- a layer's effects, in the right column (editor/SceneView.tsx EffectStack): a heading, a card for each in
+   the order they are applied, what adds another --- */
+.fx { margin: var(--s3) 10px var(--s2); }
+.fx-head { margin: 0 2px var(--s2); color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx-stack { position: relative; display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s1); }
+.fx-stack > .drop-line { right: 0; }
+.fx-stack.moving, .fx-stack.moving * { cursor: grabbing; }
+.fx-card { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .fx-card { box-shadow: 0 1px 2px rgba(0, 0, 0, .04); } }
+.fx-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fx-card.lifted { opacity: .5; }
+.fx-card.off .fx-h > .ic, .fx-card.off .fx-name { opacity: .5; }
+.fx-h { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 4px 0 2px; cursor: pointer; }
+.fx-grip { flex: none; display: grid; place-items: center; width: 18px; height: 28px; color: var(--text-3); cursor: grab; touch-action: none; }
+.fx-grip:hover { color: var(--text-1); }
+.fx-grip svg { width: 14px; height: 14px; }
+.fx-h > .ic { flex: none; display: grid; place-items: center; width: 20px; color: var(--text-2); }
+.fx-name { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; height: 28px; padding: 0 4px; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: 600 13px/28px var(--font); text-align: left; cursor: pointer; }
+.fx-name > .ellipsis { min-width: 0; }
+.fx-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-type { flex: none; color: var(--text-3); font-size: 11px; font-weight: 400; }
+.fx-h > .name-box { margin: 0 4px; }
+.fx-acts { flex: none; display: flex; align-items: center; }
+.fx-acts :is(.eye, .more) { color: var(--text-3); opacity: 0; }
+.fx-card:hover .fx-acts :is(.eye, .more), .fx-card.on .fx-acts :is(.eye, .more), .fx-card.off .fx-acts .eye,
+.fx-acts :is(.eye, .more):focus-visible, .fx-acts .more[aria-expanded="true"] { opacity: 1; }
+.fx-acts :is(.eye, .more):hover { color: var(--text-1); }
+.fx-acts .fx-fold { color: var(--text-2); }
+.fx-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
+.fx-mask { display: flex; flex-direction: column; gap: var(--s2); }
+.fx-mask > .pgroup { margin: var(--s1) 0 0; color: var(--text-2); font: 600 12px/18px var(--font); }
+.fx > .add-row { margin-top: 2px; }
 .add-menu { max-height: calc(100vh - 96px); overflow-y: auto; }
 
 /* --- the values --- */
-/* Before each label the mark that opens how the value changes. */
+/* Before each label the place of its key frame mark; at the end of its control what it is bound to. */
 .props.scene-props { grid-template-columns: 14px 70px minmax(0, 1fr); column-gap: 6px; }
 :root:lang(en) .props.scene-props, :root:lang(ja) .props.scene-props { grid-template-columns: 14px 88px minmax(0, 1fr); }
 .props.scene-props + .props.scene-props:not(:empty) { margin-top: var(--s2); }
 .props.scene-props:empty { display: none; }
-.moves { display: grid; place-items: center; width: 20px; height: 24px; margin: 0 -3px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; cursor: pointer; }
-.moves > i { width: 7px; height: 7px; border: 1px solid var(--text-3); transform: rotate(45deg); }
-.moves:hover { background: var(--surface-hover); }
-.moves:hover > i { border-color: var(--text-1); }
-.moves.on > i { border-color: var(--accent); background: var(--accent); }
-.moves:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.key-mark { display: grid; place-items: center; width: 14px; height: 24px; }
+.key-mark.on > i { width: 7px; height: 7px; border: 1.5px solid var(--accent); transform: rotate(45deg); }
+/* A value changed from what it is by default: its label is marked, and its reset comes over its unit when pointed at. */
+.scene-props .plabel.changed { color: var(--text-1); font-weight: 600; }
+/* The values a preset sets, while it is shown on the stage and for a moment once it is chosen (PresetPick.tsx). */
+.scene-props :is(.plabel, .pctl).lit-hover { background: color-mix(in srgb, var(--accent), transparent 82%); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent), transparent 82%); border-radius: 2px; }
+.scene-props :is(.plabel, .pctl).lit-chosen { animation: lit-chosen 1.6s ease-out; border-radius: 2px; }
+@keyframes lit-chosen {
+  from { background: color-mix(in srgb, var(--accent), transparent 72%); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent), transparent 72%); }
+  to { background: transparent; box-shadow: 0 0 0 3px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .scene-props :is(.plabel, .pctl).lit-chosen { animation: none; } }
+.bind { flex: none; display: grid; place-items: center; width: 22px; height: 24px; margin-right: -4px; padding: 0; border: 0; border-radius: var(--r-xs); background: none; color: var(--text-3); cursor: pointer; }
+.bind > svg { width: 14px; height: 14px; }
+.bind:not(.on) { opacity: .6; }
+.bind:hover, .bind[aria-expanded="true"] { opacity: 1; background: var(--surface-hover); color: var(--text-1); }
+.bind.on { color: var(--accent); }
+.bind:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: -1px; }
 .moved-by { flex: 1; min-width: 0; min-height: var(--h-sm); padding: 2px 10px; border: 1px solid color-mix(in srgb, var(--accent), transparent 50%); border-radius: var(--r-xs); background: color-mix(in srgb, var(--accent), transparent 90%); color: var(--text-1); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .moved-by:hover { background: color-mix(in srgb, var(--accent), transparent 82%); }
-.moves-pop { width: 348px; padding: var(--s4); }
-.moves-pop h3 { margin: 0 0 var(--s3); font-size: 13px; line-height: 20px; font-weight: 600; }
-.moves-pop > .seg { display: flex; width: 100%; }
-.moves-pop > .seg > *, .scene-props .seg > * { flex: 1 1 auto; padding-inline: 6px; }
-.moves-pop > .props { margin-top: var(--s4); }
+.bind-pop { width: 320px; padding: var(--s3) var(--s4) var(--s4); }
+.bind-pop h3 { margin: 0 0 var(--s2); font-size: 13px; line-height: 20px; font-weight: 600; }
+.scene-props .seg > * { flex: 1 1 auto; padding-inline: 6px; }
+.bind-ways { display: flex; flex-direction: column; gap: 2px; margin: 0 calc(var(--s2) * -1); }
+.bind-way { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r-xs); background: none; color: var(--text-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bind-way > .ic { display: grid; place-items: center; width: 16px; color: var(--text-2); }
+.bind-way:hover:not(:disabled) { background: var(--surface-hover); }
+.bind-way.on { background: color-mix(in srgb, var(--accent), transparent 82%); }
+.bind-way.on > .ic { color: var(--accent); }
+.bind-way:disabled { color: var(--text-3); cursor: default; }
+.bind-way:disabled > .ic { color: var(--text-3); }
+.bind-way:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bind-line { height: 1px; margin: var(--s1) var(--s2); background: var(--border); }
+.bind-pop > .props { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }
+/* The presets: each entry says what it sets under its name. */
+.preset-of { display: flex; flex-direction: column; min-width: 0; line-height: 18px; }
+.preset-of > small { color: var(--text-3); font-size: 11px; line-height: 16px; }
 /* Values are put back by a button that comes over the unit while the row is pointed at: the sliders have the
    room it would take. */
-.scene-props .pctl, .moves-pop .pctl { position: relative; }
+.scene-props .pctl, .bind-pop .pctl { position: relative; }
 .scene-props .pctl .preset { position: absolute; z-index: 1; right: 3px; width: 22px; border-radius: var(--r-xs); background: var(--surface-2); opacity: 0; pointer-events: none; }
-.scene-props .pctl .preset:empty, .moves-pop .pctl .preset { display: none; }
+.scene-props .pctl:has(> .bind) .preset { right: 25px; }
+.scene-props .pctl .preset:empty, .bind-pop .pctl .preset { display: none; }
 .scene-props .pctl:hover .preset, .scene-props .pctl:focus-within .preset { opacity: 1; pointer-events: auto; }
 .scene-props .ptoggle .preset:empty { display: none; }
 .pair { display: flex; gap: var(--s2); }
@@ -122,10 +183,11 @@
 .scene-marks .why[hidden] { display: none; }
 .props.area-edge { margin-top: var(--s3); }
 /* Beside the first line of a control that has several. */
-.scene-props > .moves:has(+ .plabel.top) { align-self: start; margin-top: 2px; }
+.scene-props > .key-mark:has(+ .plabel.top) { align-self: start; margin-top: 2px; }
+.scene-props .pctl:has(> .pmain > .pcolor) > .bind { align-self: start; margin-top: 2px; }
 /* A number is as wide as what is usually in it, however much may be typed: the slider has the rest. */
-.scene-props .num input, .moves-pop .num input { max-width: 5ch; }
-.scene-props .num, .moves-pop .num { gap: 2px; padding-inline: 7px; }
+.scene-props .num input, .bind-pop .num input { max-width: 5ch; }
+.scene-props .num, .bind-pop .num { gap: 2px; padding-inline: 7px; }
 @media (max-width: 1200px) {
   .props.scene-props { grid-template-columns: 14px 58px minmax(0, 1fr); }
 }

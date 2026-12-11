@@ -105,9 +105,11 @@ public:
     // its own, and is built and published apart from it.
     bool Open(const std::wstring &dir, std::wstring *why);
     // Makes a project in `folder` (project::Folder::New) and opens it: of `moment`, Plain or FromTheme; or
-    // of a picture or a video, once staging::Media has put it in the folder's new\.
+    // of a picture or a video, once staging::Media has put it in the folder's new\ -- with `animation`, the scene
+    // its picture is already, whose pixels the folder has (a Photoshop file's layers, psdproject.h).
     bool Begin(std::unique_ptr<project::Folder> folder, const project::Moment &moment, const std::wstring &name, std::wstring *why);
-    bool BeginStaged(std::unique_ptr<project::Folder> folder, const std::wstring &name, std::wstring *why);
+    bool BeginStaged(std::unique_ptr<project::Folder> folder, const std::wstring &name, std::wstring *why,
+                     project::AnimationRef animation = nullptr);
     static project::Moment Plain();  // a clock over nothing
     static project::Moment FromTheme(const Library &library, const std::wstring &id);
     void Close();

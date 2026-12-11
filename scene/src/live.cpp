@@ -629,5 +629,6 @@ uint64_t Live::VideoMemory(uint64_t *pictures) const {
     if (pictures) *pictures = s_ ? s_->host.TextureBytes() : 0;
     return s_ ? (uint64_t)ReadAcquire64(&s_->status->videoMemoryUsed) : 0;
 }
+float Live::Milliseconds() const { return s_ ? s_->host.Milliseconds() : 0; }
 
 }  // namespace animelogon::scene

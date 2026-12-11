@@ -11,7 +11,7 @@ import { endNudge, nudgeLayers, pixelStep } from './scenepointer';
 import { removeCamera, removeSelected } from './SceneView';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { restackFor } from './stacking';
-import { stageTimed } from './StageTime';
+import { stageTimed } from './Timeline';
 import { stageToStart, stepStage } from './stageclock';
 import { undoRedo } from './tools';
 
@@ -82,7 +82,7 @@ export function useKeys() {
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
       // The stage's time, where a project's picture moves: Home goes back to the start, comma and period a frame back
-      // and on (StageTime.tsx).
+      // and on (Timeline.tsx).
       if (!mod && s.project && stageTimed() && (e.key === 'Home' || e.key === ',' || e.key === '.')) {
         e.preventDefault();
         if (e.key === 'Home') stageToStart();

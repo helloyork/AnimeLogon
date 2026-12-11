@@ -738,6 +738,9 @@ private:
     std::wstring projectOp_, projectLabel_, newProjectName_, projectDir_;
     int projectSeq_ = 0;
     std::unique_ptr<project::Folder> newProject_;
+    // A new project of a Photoshop file: the scene of its layers and what was said of them, from the worker.
+    project::AnimationRef newProjectScene_;
+    std::vector<std::wstring> newProjectNotes_;
     std::unique_ptr<projectbuild::Snapshot> projectTaken_;
     staging::Result projectResult_;
     Library library_;

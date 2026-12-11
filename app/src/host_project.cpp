@@ -2,8 +2,10 @@
 //
 // From the page, each answered by `projectAnswer` unless said otherwise:
 //   projectNew {from, name, theme, choose}   a new project, opened: `from` "picture" or "video", a file the
-//                                            person picks; "theme", the installed theme `theme`; or
-//                                            "empty". In Documents, or with `choose` in a folder they pick.
+//                                            person picks, a picture being also a layered Photoshop file whose
+//                                            layers become the scene's (psdproject.h); "theme", the installed
+//                                            theme `theme`; or "empty". In Documents, or with `choose` in a
+//                                            folder they pick.
 //   projectOpen {folder}                     one of the recent projects, or without `folder` one they pick
 //   projectClose, projectRename {name}
 //   projectAnimate                           its picture becomes a scene
@@ -44,6 +46,7 @@
 
 #include "commit.h"
 #include "importable.h"
+#include "psdproject.h"
 #include "scratch.h"
 
 using namespace animelogon;
@@ -326,7 +329,8 @@ void Host::NewProject(const json::Value &m, int seq) {
         source = SandboxPath(m[L"file"]);
         if (source.empty())
             source = video ? PickFile(hwnd_, i18n::Tr("filter.videos"), importable::Patterns(importable::kVideos), nullptr, false, L"")
-                           : PickFile(hwnd_, i18n::Tr("filter.pictures"), importable::Patterns(importable::kPictures), nullptr, false, L"");
+                           : PickFile(hwnd_, i18n::Tr("filter.project_pictures"),
+                                      importable::Patterns(importable::kPictures) + L";" + importable::Patterns(importable::kLayered), nullptr, false, L"");
         if (source.empty()) return AnswerProject(op, seq, false, L"", {});
         if (name.empty()) name = Stem(source);
     } else if (from == L"theme") {
@@ -350,6 +354,25 @@ void Host::NewProject(const json::Value &m, int seq) {
     // The file is brought in as an import is, only into the project: a video may take minutes.
     newProject_ = std::move(folder);
     newProjectName_ = name;
+    newProjectScene_ = nullptr;
+    newProjectNotes_.clear();
+    if (!video && psdproject::IsPsd(source)) {
+        // Its layers are drawn into the folder's pixels here, as the person; the picture of them all is staged as
+        // a picture is.
+        project::Folder *into = newProject_.get();
+        return ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name, into](const staging::Progress &progress) {
+            staging::Result r;
+            psdproject::Made made;
+            const sceneedit::Keep keep = [into](const scenedraft::Pixels &p) { return into->Put(p); };
+            if (!psdproject::Make(source, name, keep, &cancel_, [&progress](double f) { progress(f * 0.95); }, &made, &r.error)) return r;
+            r = staging::MediaOf(made.picture, source, dir + L"\\new", name);
+            if (r.ok) {
+                newProjectScene_ = made.scene.moment;
+                newProjectNotes_ = std::move(made.notes);
+            }
+            return r;
+        });
+    }
     ProjectWork(L"projectNew", i18n::Tr("busy.processing", {{L"name", name}}), seq, [this, source, dir, name](const staging::Progress &progress) {
         return staging::Media(source, dir + L"\\new", cancel_, progress, name);
     });
@@ -400,9 +423,18 @@ void Host::ProjectDone() {
     std::wstring why = cancel_ ? std::wstring() : r.error;
     if (!r.ok && !cancel_ && why.empty()) why = i18n::Tr("project.build.failed");
     if (op == L"projectNew") {
-        if (ok) ok = projects_.BeginStaged(std::move(newProject_), newProjectName_, &why);
+        if (ok) ok = projects_.BeginStaged(std::move(newProject_), newProjectName_, &why, std::exchange(newProjectScene_, nullptr));
         else project::Folder::Discard(std::move(newProject_));
-        return ProjectOpened(op, ok, projectSeq_, why);
+        newProjectScene_ = nullptr;
+        ProjectOpened(op, ok, projectSeq_, why);
+        // What of a Photoshop file's layers the scene could not have as they were.
+        const std::vector<std::wstring> notes = std::exchange(newProjectNotes_, {});
+        if (ok && !notes.empty()) {
+            std::wstring text;
+            for (const std::wstring &n : notes) text += (text.empty() ? L"" : L"\n") + n;
+            Problem(text, i18n::Tr("psd.notes.title"));
+        }
+        return;
     }
     // A project closed meanwhile, or another opened, is opened once more to say what it was built as.
     if (ok && op == L"projectBuild") {

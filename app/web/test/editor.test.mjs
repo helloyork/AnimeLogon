@@ -1,8 +1,8 @@
 // Where a dragged row of a theme's stack may go (src/editor/stackrows.ts), and how wide the Editor's columns
-// are (src/editor/columnwidths.ts).
+// are and how high its timeline is (src/editor/columnwidths.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dragged, LIMITS, parseColumns } from '../src/editor/columnwidths.ts';
+import { DOCK, dockDragged, dragged, LIMITS, parseColumns, parseDock } from '../src/editor/columnwidths.ts';
 import { placeOf, rowAt, target } from '../src/editor/stackrows.ts';
 
 // Top first, as the list has them: girl, ring, hills, clock. The ranges are the native side's, from the bottom.
@@ -51,4 +51,17 @@ test('columns kept as something else are as they are at first', () => {
   const first = { left: { width: 0, folded: false }, right: { width: 0, folded: false } };
   for (const text of [null, '', '{', '3', '{"left":{"width":"wide","folded":1}}']) assert.deepEqual(parseColumns(text), first);
   assert.deepEqual(parseColumns('{"left":{"width":9000,"folded":true}}').left, { width: LIMITS.left.max, folded: true });
+});
+
+test('the timeline is held to its limits, folds when drawn down, and comes back as it was', () => {
+  assert.deepEqual(dockDragged(240.6, 0), { height: 241, folded: false });
+  assert.deepEqual(dockDragged(5000, 0), { height: DOCK.max, folded: false });
+  assert.deepEqual(dockDragged(DOCK.min - 1, 300), { height: DOCK.min, folded: false });
+  assert.deepEqual(dockDragged(DOCK.min / 2 - 1, 300), { height: 300, folded: true });
+});
+
+test('a timeline kept as something else is as it is at first', () => {
+  for (const text of [null, '', '{', '3', '{"height":"high","folded":1}']) assert.deepEqual(parseDock(text), { height: 0, folded: false });
+  assert.deepEqual(parseDock('{"height":9000,"folded":true}'), { height: DOCK.max, folded: true });
+  assert.deepEqual(parseDock('{"height":40}'), { height: DOCK.min, folded: false });
 });
