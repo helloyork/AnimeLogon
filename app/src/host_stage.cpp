@@ -2,7 +2,9 @@
 // and answer what the page asks about it.
 //
 // Its frames are asked for as an installed scene's are (scene/<project id>.bmp, media.tsx SceneFrames), and
-// each says where the layers are in it: X-Scene-Layers (LiveStage::Places).
+// each says where the layers are in it: X-Scene-Layers (LiveStage::Places), and the moment of the scene it
+// was drawn at, in seconds: X-Scene-Time. The page sets that moment (t, editor/stageclock.ts); one held there
+// is asked for as a single frame (motion=0).
 //
 // From the page:
 //   projectHit {x, y}        what can be seen at a point of the frame shown, in fractions of it
@@ -160,6 +162,7 @@ bool Host::ProjectFrame(UINT width, UINT height, const std::wstring &query, doub
     }
     const auto add = [&](const std::wstring &header) { *headers += (headers->empty() ? L"" : L"\r\n") + header; };
     add(L"X-Scene-Layers: " + stage_.Places());
+    add(Format(L"X-Scene-Time: %.6f", stage_.DrawnAt()));
     add(kFrameStep);
     // A single picture drawn before the change it was asked for after: the next is on its way.
     if (!motion && !f->current) add(kMoreFrames);

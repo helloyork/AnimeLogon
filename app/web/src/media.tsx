@@ -478,6 +478,16 @@ function paintPieces(slots: PieceCanvases[], memory: ArrayBuffer | null, width: 
   });
 }
 
+// Where the moment a scene's frames are drawn at comes from, when not from the time since they began: the moment
+// now, in seconds; whether it is held there; and a way to hear of it being set, played or held (editor/stageclock.ts).
+export interface FrameClock {
+  time(): number;
+  held(): boolean;
+  subscribe(f: () => void): () => void;
+}
+// How often a frame held by its clock is asked for again with nothing changed (host.cpp lets a renderer go after 30 s).
+const HELD_MS = 10000;
+
 // Those that show one picture of the open project's scene, to be asked for again after each edit.
 const edited = new Set<() => void>();
 listen(m => {
@@ -506,11 +516,15 @@ listen(m => {
 // `slots` are where a frame's pieces go, painted together with what is under them: the components are between
 // them (ScenePiece). A picture that is divided comes this way too, as one frame, and is not sent again while it is
 // the same.
-// `stopped` stops its time, at which edits are still shown as they are made.
+// `clock`, where given, says the moment each frame is of, in place of the time since the frames began. While
+// it is held, a single frame of the moment held is asked for, as where frames do not follow one another, and
+// again whenever the clock is set or the project is edited; its frames go on from where it is once it plays.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame; with a URL for it, that picture shows until then (the lock-screen
 // preview has the still already). `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, slots, lock, audio, query, paused, stopped, still = true }: {
+// The canvas a frame is put on says the moment it was drawn at, in seconds, where the native side says so
+// (data-time, from X-Scene-Time).
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, slots, lock, audio, query, paused, clock, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -527,20 +541,14 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   audio?: boolean;
   query?: () => string;
   paused?: boolean;
-  stopped?: boolean;
+  clock?: FrameClock;
   still?: boolean | string;
 }) {
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front, slots });
-  callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front, slots };
-  // How long it has been stopped, and since when it is.
-  const stop = useRef({ since: 0, past: 0 });
-  if (!!stopped !== !!stop.current.since) {
-    const now = performance.now(), { since, past } = stop.current;
-    stop.current = stopped ? { since: now, past } : { since: 0, past: past + now - since };
-  }
+  const callbacks = useRef({ onBounds, onLayers, onFrame, onRegions, query, front, slots, clock });
+  callbacks.current = { onBounds, onLayers, onFrame, onRegions, query, front, slots, clock };
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -572,6 +580,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   useEffect(() => {
     // `fresh`: the first is sent whatever a page before this one was given.
     let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, fresh = true, usual = 33, missed = 0, askedHere = false;
+    // A request on its way, and another wanted once it is answered: one asked for each time the clock is dragged
+    // would leave every answer out of date by the time it came, and nothing would show until the drag stopped.
+    let busy = false, pending = false;
     const started = performance.now();
     // Which of the two shows: the canvas for frames through shared memory, the image otherwise.
     const show = (onCanvas: boolean) => {
@@ -587,21 +598,23 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
     const next = async () => {
       if (!active || hold.current) return;
       if (document.hidden) {
-        timer = window.setTimeout(next, 500);
+        timer = window.setTimeout(run, 500);
         return;
       }
-      const ticket = ++serial, asked = performance.now(), time = moving ? Math.max(0, (stop.current.since || asked) - stop.current.past - started) : 0;
+      // Frames that follow one another, or one at a time: where they do not move, and while the clock is held.
+      const clock = callbacks.current.clock, live = moving && !clock?.held();
+      const ticket = ++serial, asked = performance.now(), time = clock ? clock.time() * 1000 : moving ? asked - started : 0;
       let step = 33;
       try {
         const more = callbacks.current.query?.() ?? '', from = was.current ? `&was=${was.current}` : '';
         was.current = '';
         askedHere = true;
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${fresh ? '&fresh=1' : ''}${from}${more}`, { cache: 'no-store' });
+        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${Math.max(0, time).toFixed(3)}&motion=${live ? 1 : 0}${fresh ? '&fresh=1' : ''}${from}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.status === 204) {
           // Not drawn yet. One of sixty a second is asked for again at once, or it would be late; not for long, as
           // there may be nothing new to draw.
-          timer = window.setTimeout(next, usual < 20 && ++missed < 4 ? 1 : 8);
+          timer = window.setTimeout(run, usual < 20 && ++missed < 4 ? 1 : 8);
           return;
         }
         if (response.ok && response.headers.get('X-Scene-Shared')) {
@@ -611,7 +624,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           if (at.same) {
             attempts = 0;
             callbacks.current.onFrame?.(more);
-            if (moving) timer = window.setTimeout(next, 250);
+            if (live) timer = window.setTimeout(run, 250);
+            else if (clock) timer = window.setTimeout(run, HELD_MS);
             return;
           }
           const memory = await sharedMemory(at.token);
@@ -683,15 +697,21 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           const layers = response.headers.get('X-Scene-Layers');
           if (layers) {
             callbacks.current.onLayers?.(JSON.parse(layers));
-            if (!moving) edited.add(again);
+            if (!live) edited.add(again);
+            else edited.delete(again);
           }
+          const drawnAt = response.headers.get('X-Scene-Time');
+          if (drawnAt) for (const el of [canvas.current, img.current]) if (el) el.dataset.time = drawnAt;
           missed = 0;
           step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');
           callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
-          if (!moving) {
-            if (response.headers.get('X-Scene-More')) timer = window.setTimeout(next, 8);
+          if (!live) {
+            if (response.headers.get('X-Scene-More')) timer = window.setTimeout(run, 8);
+            // Asked again now and then while held, so that the renderer, which is let go of once nothing has
+            // asked for a while, is still there when the clock is next set.
+            else if (clock) timer = window.setTimeout(run, HELD_MS);
             return;
           }
         }
@@ -699,13 +719,28 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         if (++attempts > 100) return;
       }
       // One frame every 33 ms, or as often as it said, counting the time this one took.
-      if (active) timer = window.setTimeout(next, attempts ? 100 : Math.max(0, step - (performance.now() - asked)));
+      if (active) timer = window.setTimeout(run, attempts ? 100 : Math.max(0, step - (performance.now() - asked)));
+    };
+    const run = async () => {
+      if (busy) return void (pending = true);
+      busy = true;
+      try {
+        await next();
+      } finally {
+        busy = false;
+        if (pending && active) {
+          pending = false;
+          clearTimeout(timer);
+          timer = window.setTimeout(run, 0);
+        }
+      }
     };
     const again = kick.current = () => {
+      if (busy) return void (pending = true);
       clearTimeout(timer);
-      timer = window.setTimeout(next, 0);
+      timer = window.setTimeout(run, 0);
     };
-    timer = window.setTimeout(next, 0);
+    timer = window.setTimeout(run, 0);
     return () => {
       active = false;
       framedImage.current = false;
@@ -734,6 +769,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   useEffect(() => {
     if (!paused) kick.current();
   }, [paused]);
+
+  // The clock set, played or held: the frame of where it is now.
+  useEffect(() => clock?.subscribe(() => kick.current()), [clock]);
 
   return (
     <>

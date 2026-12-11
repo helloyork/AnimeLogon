@@ -29,7 +29,7 @@
 // it, the program told where the sketch's controls are, as it keeps clear of Windows' real ones.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
-import { Desktop16Regular, Pause16Regular, Play16Regular } from '@fluentui/react-icons';
+import { Desktop16Regular } from '@fluentui/react-icons';
 import { MOST_PIECES, MovingFrames, SceneFrames, ScenePiece, useFetched, usePieceSlots, WallpaperVideo } from '../media';
 import { calm } from '../motion';
 import {
@@ -61,7 +61,7 @@ import { GlassLayer, type PictureGlass } from '../glass';
 import { mocks, SignIn } from '../lock/LockPreview';
 import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
-import { Button, cx, IconButton, Segmented } from '../ui/controls';
+import { Button, cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, pixelAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
@@ -78,6 +78,7 @@ import { pressWeights } from './weightbrush';
 import { boneLayer } from './rig';
 import { bonePart, chainPart, stageSound } from './scene';
 import { SceneMarks } from './SceneMarks';
+import { stageClock } from './stageclock';
 import { endNudge, pickedAt, pointAtStage, press, pressHandle, pressPoint, setPlaces } from './scenepointer';
 import {
   adjustment,
@@ -771,7 +772,6 @@ export function Canvas() {
   // The right button on a component: it is picked, and the commands that change the order its
   // theme's components are drawn in open where the pointer is.
   const [menu, setMenu] = useState<ItemAt | null>(null);
-  const [stopped, setStopped] = useState(false);
   const onContext = async (e: ReactMouseEvent) => {
     e.preventDefault();
     if (dragRef.current || signIn || area || weighing) return;
@@ -1300,7 +1300,8 @@ export function Canvas() {
                 <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
                   <SceneFrames theme={t.id} width={pv.frame.width} height={pv.frame.height} moving={motion() && !frame.static} front={characters} slots={pieces}
                     // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
-                    refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} stopped={stopped} still={!signIn}
+                    // A project's picture is drawn at the moment of the stage's time (StageTime.tsx), played or held.
+                    refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} clock={layered ? stageClock : undefined} still={!signIn}
                     query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : layered ? () => (stageSound.sample ? '&sample=1' : '') : undefined}
                     onFrame={asked => { stageFrame(true); setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock'); }}
                     onLayers={setPlaces} onBounds={rects => sceneBounds(rects as Bound[], pv.frame.width)} />
@@ -1366,9 +1367,6 @@ export function Canvas() {
       </div>
       {/* How far the stage is zoomed; pressed, it is shown whole again. */}
       <div className="stage-zoom">
-        {layered && motion() && (
-          <IconButton size="sm" label={tr(stopped ? 'canvas.play' : 'canvas.pause')} icon={stopped ? <Play16Regular /> : <Pause16Regular />} onClick={() => setStopped(!stopped)} />
-        )}
         <Button size="sm" variant="ghost" className="num" title={tr('canvas.zoom.tip')} aria-label={tr('canvas.zoom.label', { value: Math.round(view.zoom * 100) })}
           onClick={() => setView(FIT)}>
           {Math.round(view.zoom * 100)}%
