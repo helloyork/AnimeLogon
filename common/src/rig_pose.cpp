@@ -67,12 +67,26 @@ std::vector<BoneMotion> Solve(const Rig &rig, const std::vector<BonePose> &pose)
     return out;
 }
 
-void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out) {
+void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out, const std::vector<float> &shapes) {
     const float width = (float)rig.mesh.width, height = (float)rig.mesh.height;
     constexpr float kPart = 1.0f / (float)kWholeWeight;
+    // Where the shapes put each vertex, in units, before the bones bend it. Only shapes that are there at all
+    // move anything, so a rig none of whose shapes is weighed is bent exactly as one without shapes.
+    std::vector<float> shaped;
+    bool anyShape = false;
+    for (size_t s = 0; s < shapes.size() && s < rig.shapes.size(); ++s) {
+        const float w = shapes[s];
+        if (w == 0 || rig.shapes[s].moves.empty()) continue;
+        if (!anyShape) {
+            shaped.resize(rig.mesh.vertices.size() * 2);
+            for (size_t v = 0; v < rig.mesh.vertices.size(); ++v) shaped[2 * v] = rig.mesh.vertices[v].x, shaped[2 * v + 1] = rig.mesh.vertices[v].y;
+            anyShape = true;
+        }
+        for (const Shape::Move &m : rig.shapes[s].moves) shaped[2 * m.vertex] += w * m.x, shaped[2 * m.vertex + 1] += w * m.y;
+    }
     for (size_t v = 0; v < rig.bindings.size(); ++v) {
         const Binding &b = rig.bindings[v];
-        const float x = rig.mesh.vertices[v].x, y = rig.mesh.vertices[v].y;
+        const float x = anyShape ? shaped[2 * v] : rig.mesh.vertices[v].x, y = anyShape ? shaped[2 * v + 1] : rig.mesh.vertices[v].y;
         float ux = x, uy = y, r = 0, z = 0, dx = 0, dy = 0;
         for (int i = 0; i < kWeights && b.weight[i]; ++i) {
             const BoneMotion &m = motions[b.bone[i]];

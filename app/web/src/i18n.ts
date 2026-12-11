@@ -41,6 +41,9 @@ export function t(key: Key, vars?: Vars): string {
   return fill(TABLES[lang][key] ?? zhHans[key] ?? key, vars);
 }
 
+// The string for `key` in every language there is one in, for a search that finds a thing by any of its names.
+export const everyLanguage = (key: string): string[] => Object.values(TABLES).map(table => table[key]).filter((s): s is string => !!s);
+
 // A count: `key` for any number, `key.one` for exactly one where the language has it (English).
 export function tn(key: Key, n: number, vars?: Vars): string {
   const one = TABLES[lang][key + '.one'];

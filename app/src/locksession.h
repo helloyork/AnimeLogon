@@ -7,8 +7,8 @@
 //
 // What the components ask the machine to do is only shown, never done: the volume, the brightness,
 // muting, what plays and the wallpaper's music change in what the components are given to show
-// (a slider moves, a play button turns to pause), the display "turns off" in the page, and theme.next
-// shows another theme in the preview; nothing reaches the machine's sound, screen or media. The
+// (a slider moves, a play button turns to pause) and the display "turns off" in the page; nothing
+// reaches the machine's sound, screen or media. The
 // components' backends are not run in a preview (their calls are not made, service.ready is false)
 // and nor are their frontend scripts: what they show comes from their stores, as the theme page shows
 // them.
@@ -40,12 +40,6 @@ namespace app {
 // with a pointer event (on:..., bind:value), reads where the pointer is (Pointer), or it takes keys
 // (<permissions><keys>). One that takes none is drawn as a picture, as before.
 bool TakesInput(const animelogon::alc::Component &component);
-
-// The theme a component's theme.next (`forward`) or theme.previous shows after `current`, as the logon
-// screen picks it (overlay/src/themestep.h): the favourites first, then the rest as the library lists
-// them, going round. Empty when there is no other.
-std::wstring StepTheme(const std::vector<std::wstring> &favorites, const std::vector<std::wstring> &library,
-                       const std::wstring &current, bool forward);
 
 // One placement the session draws live.
 struct LivePlacement {
@@ -79,7 +73,6 @@ public:
     // What an input came to, for the page.
     struct Answer {
         bool wake = false;   // the screen wakes
-        int themeStep = 0;   // theme.next (+1) or theme.previous (-1): another theme is shown
         bool took = false;   // a component took it
     };
     enum class Input { Move, Down, Up, Wheel, Leave, Cancel };

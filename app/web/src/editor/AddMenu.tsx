@@ -1,26 +1,26 @@
-// "+" over the Editor's list: components, what makes the picture move, and layers. An effect goes on the layer
-// selected, or on the background; the first one animates the picture by itself. What was added is selected, so
-// that its values are beside the stage at once.
+// "+" over the Editor's list: components, effects (the effect browser, EffectBrowser.tsx), what falls, and layers. An
+// effect goes on the layer selected, or on the background; the first one animates the picture by itself. What was
+// added is selected, so that its values are beside the stage at once.
 import { Menu, MenuGroup, MenuGroupHeader, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { Add16Regular, PuzzlePiece16Regular } from '@fluentui/react-icons';
+import { Add16Regular, PuzzlePiece16Regular, Sparkle16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
-import { openDialog, select, startAdding, toast, useStore } from '../store';
+import { openDialog, select, startAdding, startBrowsing, toast, useStore } from '../store';
 import { takeArea } from './areatool';
 import type { ProjectScene, SceneLayer } from '../types';
 import { IconButton } from '../ui/controls';
-import { behindFigure, CAMERA_MOVES, FALLING, MOTIONS, OTHER_PARTICLES, plain, type Ready } from './ready';
+import { behindFigure, CAMERA_MOVES, FALLING, OTHER_PARTICLES, type Ready } from './ready';
 import { addPicture, askCatalog, CAMERA, canAnimate, change, effectPart, findLayer, nextId, scene, theCatalog } from './scene';
-import { cameraIcon, effectIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
-import { effectName, layerName, particlesName } from './scenewords';
+import { cameraIcon, fillIcon, particleIcon, pictureIcon } from './sceneicons';
+import { layerName, particlesName } from './scenewords';
 
 // The layer an effect goes on: the one selected, unless it is particles, which few effects do anything to; else
 // the lowest.
-function targetOf(s: ProjectScene, inst: string | null): SceneLayer {
+export function targetOf(s: ProjectScene, inst: string | null): SceneLayer {
   const at = findLayer(inst, s)?.layer;
   return at && at.kind !== 'particles' ? at : s.layers[0];
 }
 
-async function add(r: Ready, inst: string | null) {
+export async function add(r: Ready, inst: string | null) {
   let made: ReturnType<Ready['make']> | null = null, on = '';
   const done = await change(async s => {
     const layer = targetOf(s, inst);
@@ -39,7 +39,7 @@ async function add(r: Ready, inst: string | null) {
     toast(tr(r.paints));
   }
 }
-async function addCamera() {
+export async function addCamera() {
   if (await change(CAMERA_MOVES)) select(CAMERA);
 }
 async function addFill() {
@@ -50,7 +50,7 @@ async function addFill() {
   });
   if (done?.made[0]) select(done.made[0]);
 }
-async function addParticles(preset: string) {
+export async function addParticles(preset: string) {
   const values = OTHER_PARTICLES[preset];
   const done = await change(s => [{ do: 'add', kind: 'particles', preset, ...behindFigure(s) }, ...(values ? [{ do: 'set', id: nextId('particles', s), values }] : [])]);
   if (done?.made[0]) select(done.made[0]);
@@ -61,26 +61,13 @@ export function MotionItems({ whole }: { whole?: boolean }) {
   const s = useStore(), now = scene(), inst = s.sel.inst;
   const layer = now && findLayer(inst) ? targetOf(now, inst) : null;
   const catalog = theCatalog(), moving = !!now?.camera.motions.length;
-  const ready = new Set(MOTIONS.map(r => r.icon)), rest = (catalog?.effects ?? []).filter(e => !ready.has(e.type));
   const falls = new Set(FALLING.map(r => r.name)), others = Object.keys(catalog?.presets ?? {}).filter(p => !falls.has(p));
   return (
     <>
       <MenuGroup>
         <MenuGroupHeader>{layer ? tr('add.on_layer', { name: layerName(layer) }) : tr('add.motion')}</MenuGroupHeader>
-        {MOTIONS.map(r => (
-          <MenuItem key={r.name} icon={effectIcon(r.name)} onClick={() => add(r, inst)}>{tr(r.label)}</MenuItem>
-        ))}
+        <MenuItem icon={<Sparkle16Regular />} onClick={() => startBrowsing()}>{tr('fx.browse')}</MenuItem>
         {whole && <MenuItem icon={cameraIcon} disabled={moving} onClick={addCamera}>{tr('ready.camera')}</MenuItem>}
-        <Menu>
-          <MenuTrigger disableButtonEnhancement><MenuItem icon={<Add16Regular />}>{tr('add.more')}</MenuItem></MenuTrigger>
-          <MenuPopover className="menu">
-            <MenuList>
-              {rest.map(e => (
-                <MenuItem key={e.type} icon={effectIcon(e.type)} onClick={() => add(plain(e.type), inst)}>{effectName(e.type)}</MenuItem>
-              ))}
-            </MenuList>
-          </MenuPopover>
-        </Menu>
       </MenuGroup>
       {whole && (
         <MenuGroup>
@@ -120,14 +107,7 @@ export function AddMenu() {
   );
 }
 
-// The same, as a button under a layer's effects.
+// Under a layer's effects: the effect browser.
 export function AddMotion() {
-  return (
-    <Menu positioning={{ position: 'below', align: 'start', offset: 4 }} onOpenChange={(_, d) => { if (d.open) askCatalog(); }}>
-      <MenuTrigger disableButtonEnhancement>
-        <button type="button" className="add-row"><Add16Regular />{tr('add.effect')}</button>
-      </MenuTrigger>
-      <MenuPopover className="menu add-menu"><MenuList><MotionItems /></MenuList></MenuPopover>
-    </Menu>
-  );
+  return <button type="button" className="add-row" onClick={() => startBrowsing()}><Add16Regular />{tr('add.effect')}</button>;
 }
