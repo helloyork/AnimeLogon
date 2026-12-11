@@ -58,17 +58,13 @@ ShaderConstants ShaderInputs(const sg::Inputs &data, double time, int width, int
     return c;
 }
 
-bool Surface::Fit(ID3D11Device *device, int w, int h, bool room, DXGI_FORMAT format) {
-    if (texture && (room ? width >= w && height >= h : width == w && height == h)) return true;
-    int tw = w, th = h;
-    if (room) {
-        tw = std::max((w + 63) / 64 * 64, texture ? width : 0);
-        th = std::max((h + 63) / 64 * 64, texture ? height : 0);
-    }
+bool Surface::Fit(ID3D11Device *device, int w, int h, bool room, DXGI_FORMAT pixels) {
+    const int tw = Side(w, room), th = Side(h, room);
+    if (texture && width == tw && height == th && format == pixels) return true;
     *this = Surface{};
     D3D11_TEXTURE2D_DESC d{};
     d.Width = tw; d.Height = th; d.MipLevels = d.ArraySize = 1;
-    d.Format = format; d.SampleDesc.Count = 1;
+    d.Format = pixels; d.SampleDesc.Count = 1;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     if (FAILED(device->CreateTexture2D(&d, nullptr, &texture)) || FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, &view)) ||
         FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, &target))) {
@@ -76,6 +72,7 @@ bool Surface::Fit(ID3D11Device *device, int w, int h, bool room, DXGI_FORMAT for
         return false;
     }
     width = tw; height = th;
+    format = pixels;
     return true;
 }
 
@@ -90,26 +87,46 @@ struct EffectChain::State {
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> white;
     Surface reaching;  // what Sides makes
-    // Low-resolution pictures, taken during one effect and given back after it.
-    struct Pooled { Surface surface; bool fine = false, busy = false; };
+    // Offscreen pictures kept between frames by their size (Surface::Fit): the low-resolution ones effects work in,
+    // taken during one effect and given back after it (busy), and those borrowed until they are returned. One of
+    // exactly the size asked for is taken, never a larger one, so that what is drawn does not depend on what was
+    // drawn before; one that has not been used for kKept frames goes.
+    struct Pooled { Surface surface; bool fine = false, busy = false, borrowed = false; uint64_t used = 0; };
     std::list<Pooled> pool;
+    uint64_t frames = 0;
+    static constexpr uint64_t kKept = 60;
     // Box-sized copies of a picture and its mask for authors' shaders, which read them at their own uv.
     std::map<std::pair<int, int>, Surface> boxPictures, boxMasks;
 
     // `fine`: with more than 256 steps a colour.
-    Surface *Take(int w, int h, bool fine = false) {
-        Pooled *best = nullptr;
+    Pooled *Free(int w, int h, bool fine) {
+        const int tw = Surface::Side(w, true), th = Surface::Side(h, true);
         for (auto &p : pool)
-            if (!p.busy && p.fine == fine && p.surface.width >= w && p.surface.height >= h &&
-                (!best || (int64_t)p.surface.width * p.surface.height < (int64_t)best->surface.width * best->surface.height)) best = &p;
-        if (!best) {
-            pool.emplace_back();
-            best = &pool.back();
-            best->fine = fine;
-            if (!best->surface.Fit(device.Get(), w, h, true, fine ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) { pool.pop_back(); return nullptr; }
-        }
-        best->busy = true;
-        return &best->surface;
+            if (!p.busy && !p.borrowed && p.fine == fine && p.surface.width == tw && p.surface.height == th) {
+                p.used = frames;
+                return &p;
+            }
+        pool.emplace_back();
+        Pooled &p = pool.back();
+        p.fine = fine;
+        p.used = frames;
+        if (!p.surface.Fit(device.Get(), w, h, true, fine ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM)) { pool.pop_back(); return nullptr; }
+        return &p;
+    }
+    Surface *Take(int w, int h, bool fine = false) {
+        Pooled *p = Free(w, h, fine);
+        if (!p) return nullptr;
+        p->busy = true;
+        return &p->surface;
+    }
+    Surface *Borrow(int w, int h) {
+        Pooled *p = Free(w, h, false);
+        if (!p) return nullptr;
+        p->borrowed = true;
+        return &p->surface;
+    }
+    void Return(Surface *surface) {
+        for (auto &p : pool) if (&p.surface == surface) p.borrowed = false;
     }
     void Pass(ID3D11PixelShader *shader, const Constants &c, const Surface &target, int w, int h,
               ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3 = nullptr) {
@@ -385,11 +402,22 @@ int EffectChain::Margin(const std::vector<sg::PlacedEffect> &effects, int width,
     return (int)std::max(0.0, std::min({std::ceil(m) + 2, 2.0 * longest, (kMaxEffectPicture - longest) / 2.0}));
 }
 
-bool EffectChain::Run(const std::vector<sg::PlacedEffect> &effects, const EffectBox &box, Surface *a, Surface *b,
+bool EffectChain::Run(const std::vector<sg::PlacedEffect> &effects, const EffectBox &box, Surface *a,
                       const std::map<std::wstring, MaskView> &masks, const std::map<std::wstring, ComPtr<ID3D11PixelShader>> &shaders,
-                      const sg::Inputs &data, int soft, Surface **result, std::wstring *why) {
+                      const sg::Inputs &data, int soft, std::wstring *why) {
     auto &s = *s_;
-    if (!b->Fit(s.device.Get(), box.Used(true), box.Used(false))) return Fail(why, L"cannot allocate an effect picture");
+    // The other picture the effects go back and forth between, of a's size.
+    Surface *b = s.Borrow(box.Used(true), box.Used(false));
+    if (!b) return Fail(why, L"cannot allocate an effect picture");
+    const bool done = Chain(effects, box, a, b, masks, shaders, data, soft, why);
+    s.Return(b);
+    return done;
+}
+
+bool EffectChain::Chain(const std::vector<sg::PlacedEffect> &effects, const EffectBox &box, Surface *a, Surface *b,
+                        const std::map<std::wstring, MaskView> &masks, const std::map<std::wstring, ComPtr<ID3D11PixelShader>> &shaders,
+                        const sg::Inputs &data, int soft, std::wstring *why) {
+    auto &s = *s_;
     Surface *in = a, *out = b;
     ID3D11ShaderResourceView *reach = nullptr;
     for (const auto &pe : effects) {
@@ -406,8 +434,23 @@ bool EffectChain::Run(const std::vector<sg::PlacedEffect> &effects, const Effect
         if (!done) return false;
         std::swap(in, out);
     }
-    *result = in;
+    if (in != a) {
+        const D3D11_BOX all{0, 0, 0, (UINT)box.Used(true), (UINT)box.Used(false), 1};
+        s.context->CopySubresourceRegion(a->texture.Get(), 0, 0, 0, 0, in->texture.Get(), 0, &all);
+    }
     return true;
+}
+
+Surface *EffectChain::Borrow(int w, int h) { return s_->Borrow(w, h); }
+void EffectChain::Return(Surface *surface) { s_->Return(surface); }
+
+void EffectChain::Frame() {
+    auto &s = *s_;
+    ++s.frames;
+    for (auto it = s.pool.begin(); it != s.pool.end();) {
+        it->busy = it->borrowed = false;
+        it = it->used + State::kKept < s.frames ? s.pool.erase(it) : std::next(it);
+    }
 }
 
 void EffectChain::Trim() {

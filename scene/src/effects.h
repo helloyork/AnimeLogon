@@ -20,14 +20,20 @@ ShaderConstants ShaderInputs(const scenegraph::Inputs &data, double time, int wi
                              const std::map<std::wstring, std::array<float, 4>> &values, const std::wstring &prefix);
 
 // An offscreen picture. Its texture can be larger than the part in use, so that a picture whose
-// size changes from frame to frame does not need a new texture every frame.
+// size changes a little from frame to frame does not need a new texture every frame.
 struct Surface {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
     int width = 0, height = 0;  // the texture's size
-    // At least w x h; grown in steps of 64 pixels when `room`, otherwise exactly w x h.
-    bool Fit(ID3D11Device *device, int w, int h, bool room = true, DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM);
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    // The texture's size for a part of w x h in use: w and h rounded up to whole steps of 64 pixels when `room`,
+    // otherwise w x h. It depends on nothing else, and above all not on the sizes the picture had before: a picture
+    // read between its pixels is read where the place given, a fraction of the texture's size, lands after rounding,
+    // so the same frame read from a texture of another size comes out a level different here and there.
+    static int Side(int n, bool room) { return room ? (n + 63) / 64 * 64 : n; }
+    // Makes the texture that size, keeping the one there is if it already is.
+    bool Fit(ID3D11Device *device, int w, int h, bool room = true, DXGI_FORMAT pixels = DXGI_FORMAT_B8G8R8A8_UNORM);
 };
 
 // A mask texture and the part of it the picture uses.
@@ -78,12 +84,18 @@ public:
     // It is as it was made until the next call, or the next Run with such a box.
     ID3D11ShaderResourceView *Sides(ID3D11ShaderResourceView *picture, double width, double height, int textureWidth, int textureHeight,
                                     const std::array<double, 4> &crop, const MaskView *over);
-    // Runs `effects` in order over the picture in `a`; `b` is a scratch surface at least as large.
-    // `soft` (1, 2 or 4) is the coarsest resolution divisor blurs, glows and rays may work at.
-    // `*result` is set to whichever of a and b holds the outcome.
-    bool Run(const std::vector<scenegraph::PlacedEffect> &effects, const EffectBox &box, Surface *a, Surface *b,
+    // Runs `effects` in order over the picture in `a` (box.Used(true) x box.Used(false) of it, its texture as Fit
+    // makes it for that), leaving the outcome there. `soft` (1, 2 or 4) is the coarsest resolution divisor blurs,
+    // glows and rays may work at.
+    bool Run(const std::vector<scenegraph::PlacedEffect> &effects, const EffectBox &box, Surface *a,
              const std::map<std::wstring, MaskView> &masks, const std::map<std::wstring, Microsoft::WRL::ComPtr<ID3D11PixelShader>> &shaders,
-             const scenegraph::Inputs &data, int soft, Surface **result, std::wstring *why);
+             const scenegraph::Inputs &data, int soft, std::wstring *why);
+    // An offscreen picture for w x h (Fit with room), the renderer's until it is given back with Return; null when
+    // the card has no room for it. Like those the effects work in, it is one of a few kept between frames by size.
+    Surface *Borrow(int w, int h);
+    void Return(Surface *surface);
+    // Says that a frame is being drawn: what has been borrowed is back, and pictures not used for a while go.
+    void Frame();
     // Lets go of scratch textures, as when the canvas changes size.
     void Trim();
     // How many it keeps.
@@ -91,6 +103,9 @@ public:
 private:
     struct State;
     std::unique_ptr<State> s_;
+    bool Chain(const std::vector<scenegraph::PlacedEffect> &effects, const EffectBox &box, Surface *a, Surface *b,
+               const std::map<std::wstring, MaskView> &masks, const std::map<std::wstring, Microsoft::WRL::ComPtr<ID3D11PixelShader>> &shaders,
+               const scenegraph::Inputs &data, int soft, std::wstring *why);
 };
 
 }  // namespace animelogon::scene
