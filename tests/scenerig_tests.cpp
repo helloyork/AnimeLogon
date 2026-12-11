@@ -668,7 +668,8 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
         // Effects on a group make room for what swings out of it; a layer seen through cannot be drawn straight on.
         {L"a group with effects round a bent layer", back + "<group id=\"g\" x=\"20\"><effect type=\"grade\" brightness=\"0.05\"/>" + Layer(sway) +
                                                          "</group><layer id=\"o\" source=\"hair\" rig=\"bones\" x=\"110\" opacity=\"0.8\">" + sway +
-                                                         "<effect type=\"tint\" color=\"#40FF80\" amount=\"0.5\" mask=\"tip\"/></layer>" + specks + camera,
+                                                         "<effect type=\"tint\" color=\"#40FF80\" amount=\"0.5\" mask=\"tip\"/></layer>" + specks +
+                                                         "<particles id=\"far\" preset=\"dust\" distance=\"0.1 0.9\" focus=\"0.2\" defocus=\"0.7\" size=\"6\"/>" + camera,
          {L"g", L"o"}},
     };
     for (const Case &c : cases) {
