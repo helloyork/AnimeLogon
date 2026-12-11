@@ -888,6 +888,34 @@ TEST(RingSpectrumLineHasCrestsThatCarryTheBandsRoundAndGlows) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// The ring spectrum's middle is switched off from the Center row under Properties (Show center): the
+// plain circle drawn there without a cover goes, and the background shows through the inner circle.
+TEST(RingSpectrumMiddleIsSwitchedOff) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    skin::Skin s;
+    CHECK(BuiltInComponent(L"spectrum_ring", &s) && s.format2);
+    if (s.format2) {
+        Picture background, out;
+        background.width = 960;
+        background.height = 540;
+        background.bgra.assign((size_t)960 * 540 * 4, 255);
+        for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 160;
+        SkinPreview preview;
+        const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+        // The middle of the screen, where the panel's ring is centred: its colour's channels added up.
+        auto middle = [&](const skin::Values &values) {
+            const auto instance = std::make_shared<const alc::Instance>(s.format2, values);
+            CHECK(preview.Render(background, instance, true, ClockStyle{}, us, SYSTEMTIME{}, &out));
+            const uint8_t *p = out.bgra.data() + ((size_t)270 * 960 + 480) * 4;
+            return p[0] + p[1] + p[2];
+        };
+        const int on = middle({}), off = middle({{L"content.middle", L"false"}});
+        std::printf("    the middle with the switch on %d, off %d (the background 480)\n", on, off);
+        CHECK(on < 240 && off > 460 && off < 500);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 namespace {
 // Three beats in two seconds and silence between them, read a window at a time up to `t`.
 spectrum::Frame Beats(spectrum::Analyzer *analyzer, double t) {

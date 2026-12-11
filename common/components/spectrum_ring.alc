@@ -5,10 +5,11 @@
      from an inner circle, in from the outer one, or both ways from between the two; at rest, while
      nothing is heard, they lie low. The line has crests round the ring, each a share of the bands
      from the bass up, rising as loud as they sound and travelling slowly round with them (or, with
-     no waves, it follows the bands themselves); it may glow softly in its own colours. The whole ring may turn slowly. In the middle,
-     as set: the cover of what plays (a plain circle when there is none, as on the sign-in screen at
-     startup, where nothing of the person's plays), a picture the person chooses (a plain circle until
-     they do), a plain circle, or nothing.
+     no waves, it follows the bands themselves); it may glow softly in its own colours. The whole ring
+     may turn slowly. In the middle, unless its switch is off (Show center, which the Center row under
+     Properties carries too), as set: the cover of what plays (a plain circle when there is none, as on
+     the sign-in screen at startup, where nothing of the person's plays), a picture the person chooses
+     (a plain circle until they do), a plain circle, or nothing.
 
      The bands are a <spectrum shape="ring">: its box is square, as wide as the ring, and the inner
      circle's radius is its `inner` share of the outer one's. The middle is placed over it, as large
@@ -67,6 +68,7 @@
   <blend/>
 
   <group id="content" label="显示内容">
+    <toggle id="middle" label="显示中心" default="true"/>
     <choice id="center" label="中心" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。图片：显示所选图片，未选择时显示纯色圆。" default="cover">
       <option value="cover" label="封面"/>
       <option value="picture" label="图片">
@@ -99,7 +101,7 @@
       <number id="low" label="最低频率" detail="以赫兹计。" default="40" min="20" max="1000" step="5" unit="hz"/>
       <number id="high" label="最高频率" detail="以赫兹计。" default="16000" min="1000" max="20000" step="100" unit="hz"/>
     </group>
-    <group id="center" label="中心">
+    <group id="center" label="中心" toggle={Settings.content.middle}>
       <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
       <color id="color" label="颜色" detail="纯色圆的颜色，以及没有封面或未选择图片时的颜色。" default="#101218"/>
       <number id="opacity" label="不透明度" detail="纯色圆的不透明度；封面和图片始终不透明。" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
@@ -121,7 +123,8 @@
 <!-- The ring's diameter in rem, and the middle's: a share of the inner circle's. -->
 {@const D = Settings.spectrum.size}
 {@const middle = D * Settings.spectrum.inner * Settings.center.size}
-{@const center = Settings.content.center}
+<!-- Nothing in the middle while its switch is off, whatever is chosen for it. -->
+{@const center = Settings.content.middle and Settings.content.center or "none"}
 {@const shown = center == "cover" and Media.cover or center == "picture" and Settings.content.picture or nil}
 <!-- The line's and the filled line's crests are set apart, each under its own style. -->
 {@const area = Settings.mode == "area"}
@@ -227,6 +230,7 @@
   <string key="边框颜色">Border color</string>
   <string key="边框不透明度">Border opacity</string>
   <string key="显示内容">Content</string>
+  <string key="显示中心">Show center</string>
   <string key="频谱">Spectrum</string>
   <string key="环形频谱">Ring spectrum</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">Bands grow outward from the inner circle, inward from the outer circle, or to both sides from between the two circles.</string>
@@ -323,6 +327,7 @@
   <string key="边框颜色">枠線の色</string>
   <string key="边框不透明度">枠線の不透明度</string>
   <string key="显示内容">表示内容</string>
+  <string key="显示中心">中央を表示</string>
   <string key="频谱">スペクトラム</string>
   <string key="环形频谱">リング スペクトラム</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">帯域は、内円から外向き、外円から内向き、または 2 つの円の間から両側に伸びます。</string>
@@ -419,6 +424,7 @@
   <string key="边框颜色">邊框顏色</string>
   <string key="边框不透明度">邊框不透明度</string>
   <string key="显示内容">顯示內容</string>
+  <string key="显示中心">顯示中心</string>
   <string key="频谱">頻譜</string>
   <string key="环形频谱">環形頻譜</string>
   <string key="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。">頻段自內圓向外伸展、自外圓向內伸展，或自兩圓之間向兩側伸展。</string>
