@@ -70,7 +70,7 @@ Result Refuse(const char *key, const std::wstring &n) { return {nullptr, i18n::T
 // moment of them again (Done).
 class Scene {
 public:
-    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), names_(m.names), pixels_(m.scene.pixels) {
+    explicit Scene(const Moment &m) : chosen(m.chosen), clicks(m.clicks), meshes(m.meshes), names_(m.names), pixels_(m.scene.pixels) {
         sg::Document d;
         std::wstring why;
         ok_ = sg::Parse(m.scene.document, sg::Mode::Package, &d, &why);
@@ -83,6 +83,7 @@ public:
     std::vector<std::wstring> made;
     project::Chosen chosen;
     project::Clicks clicks;
+    std::map<std::wstring, project::MeshSetup> meshes;  // by rig; one of a rig that has gone goes with it (Done)
 
     struct At {
         Element *parent = nullptr;
@@ -249,6 +250,8 @@ public:
             if (layers.count(id) || m->scene.pixels.count(id.substr(0, id.find(L'/')))) m->names[id] = name;
         if (layers.count(chosen.layer)) m->chosen = chosen;
         if (layers.count(clicks.on)) m->clicks = clicks;
+        for (const auto &[rig, mesh] : meshes)
+            if (!mesh.Plain() && m->scene.pixels.count(rig) && IsAsset(rig, L"rig")) m->meshes[rig] = mesh;
         return {std::move(m), L"", std::move(made)};
     }
 
@@ -1643,6 +1646,8 @@ Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig,
     if (!asset.empty()) {
         s.SetPixels(asset, rig);
         for (const auto &[chain, name] : names) s.Name(asset + L"/" + chain, name);
+        // And how its mesh was made, which made the one it has.
+        if (const auto setup = s.meshes.find(was); asset != was && setup != s.meshes.end()) s.meshes[asset] = setup->second;
     }
     // Found again: an asset may have moved the layers along.
     at = s.Layer(layer);
@@ -1696,6 +1701,10 @@ std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, b
     if (mask) mask->clear();
     if (shared) *shared = false;
     if (id.chosen) return m.chosen.layer == id.on ? m.chosen.pixels : std::wstring();
+    if (!id.mesh.empty()) {
+        const project::MeshSetup setup = MeshOf(m, id.on);
+        return id.mesh == L"finer" ? setup.finer : id.mesh == L"still" ? setup.still : std::wstring();
+    }
     Scene s(m);
     if (!s.ok()) return {};
     const Scene::At layer = s.Layer(id.on), at = layer ? layer : s.Effect(id.on);
@@ -1710,13 +1719,41 @@ std::wstring AreaPixels(const Moment &m, const AreaId &id, std::wstring *mask, b
 bool PictureUnder(const Moment &m, const AreaId &id, std::wstring *layer, std::wstring *pixels) {
     Scene s(m);
     if (!s.ok()) return false;
-    const Scene::At at = s.Layer(id.on), effect = at || id.chosen ? Scene::At{} : s.Effect(id.on);
+    const bool own = id.chosen || !id.mesh.empty();  // what only a layer has
+    const Scene::At at = s.Layer(id.on), effect = at || own ? Scene::At{} : s.Effect(id.on);
     if (!at && !effect) return false;
     const Element &e = at ? *at : *effect.parent;
     *layer = Get(e, L"id");
     const auto named = e.name == L"layer" ? m.scene.pixels.find(Get(e, L"source")) : m.scene.pixels.end();
     *pixels = named == m.scene.pixels.end() ? std::wstring() : named->second;
-    return !id.chosen || !pixels->empty();
+    // A mesh is a rig's: without bones there is none to make.
+    if (!id.mesh.empty() && (Get(e, L"rig").empty() || (id.mesh != L"finer" && id.mesh != L"still"))) return false;
+    return !own || !pixels->empty();
+}
+
+project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer) {
+    Scene s(m);
+    const Scene::At at = s.ok() ? s.Layer(layer) : Scene::At{};
+    const auto setup = at ? m.meshes.find(Get(*at, L"rig")) : m.meshes.end();
+    return setup == m.meshes.end() ? project::MeshSetup{} : setup->second;
+}
+
+Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values) {
+    Scene s(m);
+    if (!s.ok()) return s.Broken();
+    const Scene::At at = s.Layer(layer);
+    const std::wstring rig = at ? Get(*at, L"rig") : std::wstring();
+    if (rig.empty()) return Refuse("project.refused.gone");
+    project::MeshSetup &setup = s.meshes[rig];
+    for (const auto &[name, value] : values) {
+        double v = 0;
+        if (value && !Number(*value, &v)) return Refuse("project.refused.value");
+        // To what a state keeps of them (projectfolder.cpp), so that one read back is the one written.
+        if (name == L"detail") setup.detail = value ? std::clamp(std::round(v * 100) / 100, project::MeshSetup::kLeastDetail, project::MeshSetup::kMostDetail) : 1;
+        else if (name == L"margin") setup.margin = value ? std::clamp(std::round(v * 10000) / 10000, 0.0, project::MeshSetup::kMostMargin) : 0;
+        else return Refuse("project.refused.value");
+    }
+    return s.Done();
 }
 
 Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, const project::Clicks &clicks) {
@@ -1732,6 +1769,9 @@ Result SetArea(const Moment &m, const AreaId &id, const std::wstring &pixels, co
     }
     if (id.chosen) {
         s.chosen = pixels.empty() ? project::Chosen{} : project::Chosen{id.on, pixels};
+    } else if (!id.mesh.empty()) {
+        project::MeshSetup &setup = s.meshes[Get(*s.Layer(id.on), L"rig")];
+        (id.mesh == L"finer" ? setup.finer : setup.still) = pixels;
     } else if (!mask.empty() && !shared && !pixels.empty()) {
         s.SetPixels(mask, pixels);
     } else {
@@ -2312,6 +2352,7 @@ Result Apply(const Moment &m, const json::Value &v, const With &with) {
     if (what == L"effectMove") return MoveEffect(m, effect, at);
     if (what == L"effectSet") return SetEffect(m, effect, ValuesOf(v[L"values"]));
     if (what == L"boneSet") return SetBone(m, id, ValuesOf(v[L"values"]));
+    if (what == L"meshSet") return SetMesh(m, id, ValuesOf(v[L"values"]));
     if (what == L"motionAdd") return AddMotion(m, id, MotionOf(v[L"motion"]));
     if (what == L"motionSet") return SetMotion(m, id, at, MotionOf(v[L"motion"]));
     if (what == L"motionRemove") return RemoveMotion(m, id, at);
@@ -2408,6 +2449,22 @@ void Write(json::Writer &w, const Moment &m, const SizeOf &size) {
             long long edge = 0;
             const bool shaped = dash != std::wstring::npos && ParseInt(std::wstring_view(stem).substr(dash + 1), &edge);
             w.Member(L"area", shaped ? stem.substr(0, dash) : std::wstring()).Member(L"edge", (int)edge);
+        }
+        if (a.kind == sg::AssetKind::Rig) {
+            // How its mesh is made, and how far the effects of a layer it bends push that layer's picture out first, in
+            // parts of the layer's height (rigedit::MarginOf).
+            const auto setup = m.meshes.find(a.id);
+            const project::MeshSetup mesh = setup == m.meshes.end() ? project::MeshSetup{} : setup->second;
+            double effects = 0;
+            const std::function<void(const std::vector<sg::Node> &)> walk = [&](const std::vector<sg::Node> &nodes) {
+                for (const sg::Node &n : nodes) {
+                    if (const std::wstring *rig = n.Find(L"rig"); rig && *rig == a.id) effects = std::max(effects, rigedit::MarginOf(d, n));
+                    walk(n.children);
+                }
+            };
+            walk(d.nodes);
+            w.Key(L"mesh").BeginObject().Member(L"detail", mesh.detail).Member(L"margin", mesh.margin).Member(L"finer", mesh.finer).Member(L"still", mesh.still);
+            w.Member(L"effects", effects).EndObject();
         }
         w.EndObject();
     }

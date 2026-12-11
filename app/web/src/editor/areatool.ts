@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import { newGesture } from '../preview';
 import { getState, select, subscribe, toast } from '../store';
 import type { ProjectAnswer, SceneLayer } from '../types';
-import { boneTool, leaveBones, onBones } from './bonetool';
+import { boneTool, leaveBones, onBones, type MeshMask } from './bonetool';
 import { sized } from './brush';
 import { maskSize } from './ready';
 import { ask, canAnimate, effectOf, findLayer, groundOf, scene } from './scene';
@@ -42,17 +42,25 @@ export const AREA_SIZES = { least: 0.001, most: 0.3 };
 export const sizeArea = (by: number) => setAreaTool({ size: sized(tool.size, by, AREA_SIZES) });
 
 /* --- what it works on --- */
-// `on` is a layer or an effect; `chosen`: not its mask, but what is being chosen of it to be cut out.
-export interface AreaRef { on: string; chosen: boolean; layer: SceneLayer }
-export function areaRef(of: AreaTool['on'] = tool.on): AreaRef | null {
+// `on` is a layer or an effect; `chosen`: not its mask, but what is being chosen of it to be cut out; `mesh`: not its
+// mask, but one of those the mesh of its rig is made with, which the bone tool paints with this brush (bonetool.ts).
+export interface AreaRef { on: string; chosen: boolean; mesh: '' | MeshMask; layer: SceneLayer }
+// With none of these tools in use, the mesh's mask while the bone tool works on it.
+export function areaRef(of: AreaTool['on'] | 'mesh' = tool.on || (meshPainted() ? 'mesh' : '')): AreaRef | null {
   const { inst, part } = getState().sel, ground = groundOf(), layer = inst ? findLayer(inst)?.layer : ground;
   if (!of || !layer) return null;
-  if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, layer } : null;
+  if (of === 'mesh') return layer.kind === 'layer' && layer.attributes.rig ? { on: layer.id, chosen: false, mesh: boneTool().mask, layer } : null;
+  if (of === 'cut') return layer.kind === 'layer' ? { on: layer.id, chosen: true, mesh: '', layer } : null;
   // The background itself is seen everywhere: only its effects have an area.
   const effect = effectOf(layer, part);
   if (!effect && (layer === ground || layer.kind === 'group' || layer.kind === 'particles')) return null;
-  return { on: effect?.id ?? layer.id, chosen: false, layer };
+  return { on: effect?.id ?? layer.id, chosen: false, mesh: '', layer };
 }
+// Whether the bone tool paints a mask of the mesh: then that is the area worked on.
+export const meshPainted = () => boneTool().on && boneTool().mode === 'mesh';
+// Two refs to the same area.
+export const sameArea = (a: { on: string; chosen: boolean; mesh?: string } | null | undefined, b: { on: string; chosen: boolean; mesh?: string } | null | undefined) =>
+  !!a && !!b && a.on === b.on && a.chosen === b.chosen && (a.mesh ?? '') === (b.mesh ?? '');
 // The size of an area that is not there yet.
 export function areaSize(ref: AreaRef) {
   const s = scene();
@@ -100,7 +108,7 @@ export async function working(op: string, args: Record<string, unknown>): Promis
 }
 export function shapeArea(how: 'clear' | 'invert' | 'grow' | 'shrink' | 'feather' | 'holes' | 'specks', by = 0) {
   const ref = areaRef();
-  return ref && working('projectShape', { on: ref.on, chosen: ref.chosen, how, by, ...areaSize(ref) });
+  return ref && working('projectShape', { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, how, by, ...areaSize(ref) });
 }
 // What is chosen becomes a layer, which is selected, ready to be moved or given bones.
 export async function cutOut() {

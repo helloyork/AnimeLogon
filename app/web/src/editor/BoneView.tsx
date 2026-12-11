@@ -6,11 +6,11 @@ import { Add16Regular, Cursor16Regular, MoreHorizontal16Regular, Subtract16Regul
 import { t as tr } from '../i18n';
 import { select, useStore } from '../store';
 import type { BoneChain, SceneLayer } from '../types';
-import { Button, IconButton, Segmented, Select } from '../ui/controls';
+import { Button, IconButton, Segmented, Select, Switch } from '../ui/controls';
 import { AreaStrip, BrushTaker, CutTaker } from './AreaView';
-import { leaveArea, useAreaTool } from './areatool';
+import { leaveArea, setAreaTool, useAreaTool, type AreaWay } from './areatool';
 import { joinBones, splitBone } from './bonepointer';
-import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush } from './bonetool';
+import { leaveBones, setBoneMode, setBoneTool, takeBones, useBoneTool, type BoneMode, type Brush, type MeshMask } from './bonetool';
 import { WeightSections } from './BoneWeights';
 import { ChoiceField } from './fields';
 import { bend, beside, bodyMotion, boneId, boneLayer, boneOf, BREATH, hang, HEAD, holds, isBody, parentsFor, removeChain, setBodyMotion, startSway, stopSway, swayBeside, turnBodyMotion, WINDS, type BodyMotion } from './rig';
@@ -105,11 +105,24 @@ function Takers() {
 
 // What the bones tool is set to, after the tools.
 function BoneOptions() {
-  const s = useStore(), tool = useBoneTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
+  const s = useStore(), tool = useBoneTool(), area = useAreaTool(), layer = boneLayer(), chain = chainOf(layer, s.sel.part), at = tool.joint;
   return (
         <>
           <Segmented label={tr('bones.mode')} value={tool.mode} onChange={mode => setBoneMode(mode as BoneMode)}
-            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length }]} />
+            options={[{ value: 'adjust', label: tr('bones.adjust') }, { value: 'add', label: tr('bones.add') }, { value: 'weights', label: tr('bones.weights'), disabled: !chainsOf(layer).length }, { value: 'mesh', label: tr('bones.mesh'), disabled: !layer?.attributes.rig }]} />
+          {tool.mode === 'mesh' && (
+            <>
+              <Segmented label={tr('bones.mesh.mask')} value={tool.mask} onChange={v => setBoneTool({ mask: v as MeshMask })}
+                options={[{ value: 'finer', label: tr('bones.mesh.finer') }, { value: 'still', label: tr('bones.mesh.still') }]} />
+              <Segmented label={tr('area.way')} value={area.way === 'erase' ? 'erase' : 'paint'} onChange={v => setAreaTool({ way: v as AreaWay })}
+                options={[{ value: 'paint', label: tr('area.paint') }, { value: 'erase', label: tr('area.erase') }]} />
+            </>
+          )}
+          {tool.mode !== 'mesh' && (
+            <label className="tool-field"><span>{tr('bones.mesh.show')}</span>
+              <Switch label={tr('bones.mesh.show')} checked={tool.mesh} disabled={!layer?.attributes.rig} onChange={mesh => setBoneTool({ mesh })} />
+            </label>
+          )}
           {tool.mode === 'weights' && (
             <Segmented label={tr('bones.brush')} value={tool.brush} onChange={v => setBoneTool({ brush: v as Brush })}
               options={[{ value: 'raise', label: tr('bones.raise') }, { value: 'lower', label: tr('bones.lower') }, { value: 'smooth', label: tr('bones.smooth') }]} />

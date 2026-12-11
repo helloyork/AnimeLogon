@@ -631,7 +631,8 @@ private:
     struct RigFor {
         std::wstring picture, mask;  // their files
         double margin = 0;
-        bool operator==(const RigFor &o) const { return picture == o.picture && mask == o.mask && margin == o.margin; }
+        project::MeshSetup mesh;     // as the person set it up, its masks by their files
+        bool operator==(const RigFor &o) const { return picture == o.picture && mask == o.mask && margin == o.margin && mesh == o.mesh; }
     };
     std::map<std::wstring, RigFor> rigFor_;  // a rig's file -> what its mesh and weights were made for
     std::pair<animelogon::scenedraft::PixelsRef, animelogon::scenedraft::PixelsRef> rigPictures_;  // kept in memory while the tool is in use

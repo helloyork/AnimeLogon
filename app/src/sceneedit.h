@@ -190,6 +190,12 @@ Result Bake(const Moment &m, const std::wstring &on, const std::wstring &propert
 Result SetBone(const Moment &m, const std::wstring &id, const Values &values);
 // Puts what became of a layer's bones into the scene: `rig` is the name of made.rig's file among the pixels.
 Result Bend(const Moment &m, const std::wstring &layer, const std::wstring &rig, const rigedit::Made &made);
+// How the mesh of the rig that bends a layer is made: "detail" and "margin" (project::MeshSetup), a value without one going
+// back to how it is by itself. Refused for a layer without bones. What it makes is made when the rig is made again
+// (Host::CheckRigs).
+Result SetMesh(const Moment &m, const std::wstring &layer, const Values &values);
+// How the mesh of a layer's rig is made; as by itself for one without a rig.
+project::MeshSetup MeshOf(const Moment &m, const std::wstring &layer);
 
 // A new mask over a layer or an effect, in place of the one it had. `area` is the ready-made shape it was
 // made with (AreaOf), which it is known by until it is painted on.
@@ -200,11 +206,13 @@ Result AddMask(const Moment &m, const std::wstring &id, const std::wstring &pixe
 constexpr int kAreaEdge = 50;
 animelogon::scenedraft::Pixels AreaOf(const std::wstring &area, int width, int height, int edge = kAreaEdge);
 // The area of a layer or an effect: its mask; or with `chosen`, what is being chosen of a layer to be cut out of it
-// (project::Chosen).
+// (project::Chosen); or with `mesh`, "finer" or "still", one of the masks the mesh of the rig that bends a layer is
+// made with (project::MeshSetup).
 struct AreaId {
     std::wstring on;
     bool chosen = false;
-    bool operator==(const AreaId &o) const { return on == o.on && chosen == o.chosen; }
+    std::wstring mesh;
+    bool operator==(const AreaId &o) const { return on == o.on && chosen == o.chosen && mesh == o.mesh; }
 };
 // The name of its pixels, and of the mask among the scene's; empty without one. `shared`: something else has the
 // same mask.

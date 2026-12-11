@@ -4,7 +4,7 @@
 import { ORIGIN, send } from '../native';
 import { cancelGesture, newGesture } from '../preview';
 import { toast } from '../store';
-import { AREA_SIZES, areaRef, areaSize, areaTool, setAreaTool, working, type AreaRef } from './areatool';
+import { AREA_SIZES, areaRef, areaSize, areaTool, sameArea, setAreaTool, working, type AreaRef } from './areatool';
 import { endAt, endedAt, followPen, pressSize } from './brush';
 import { ask, hearArea } from './scene';
 import { boxOf, onPlaces, tell, type Size } from './scenepointer';
@@ -12,7 +12,7 @@ import { within, type Point, type Quad } from './scenesnap';
 
 /* --- the area as it is --- */
 type Part = [number, number, number, number];
-export interface Shown { on: string; chosen: boolean; width: number; height: number; empty: boolean }
+export interface Shown { on: string; chosen: boolean; mesh: string; width: number; height: number; empty: boolean }
 let shown: Shown | null = null, dirty: Part | null = null, fetching = false, bytesOf = new Uint8Array();
 export const areaShown = () => shown;
 // Whoever draws it: the bytes of a part of it, or of none when there is no area.
@@ -24,9 +24,9 @@ export const onArea = (f: () => void) => {
   return () => { listeners.delete(f); };
 };
 hearArea(m => {
-  const was = shown, { on, chosen, width, height, empty, part } = m;
-  shown = on ? { on, chosen, width, height, empty } : null;
-  const other = !was || was.on !== on || was.chosen !== chosen || was.width !== width || was.height !== height;
+  const was = shown, { on, chosen, mesh, width, height, empty, part } = m;
+  shown = on ? { on, chosen, mesh, width, height, empty } : null;
+  const other = !was || !sameArea(was, shown) || was.width !== width || was.height !== height;
   if (other) bytesOf = new Uint8Array();
   if (!width) dirty = null;
   else if (other) dirty = [0, 0, width, height];
@@ -56,7 +56,7 @@ async function pump() {
 export function workOn(ref: AreaRef | null, by: Take | null) {
   take = by;
   if (!ref) shown = dirty = null;
-  send('projectArea', ref ? { on: ref.on, chosen: ref.chosen, ...areaSize(ref) } : { on: '', chosen: false });
+  send('projectArea', ref ? { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, ...areaSize(ref) } : { on: '', chosen: false });
 }
 
 /* --- what is being done --- */
@@ -85,7 +85,7 @@ export async function pickAt(ref: AreaRef, p: Point, size: Size, inside: boolean
   const c = { x: u.x, y: u.y, inside };
   clicked = [...clicked, c];
   tell();
-  await working('projectPick', { on: ref.on, chosen: ref.chosen, ...c });
+  await working('projectPick', { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, ...c });
   clicked = clicked.filter(x => x !== c);
   tell();
 }
@@ -110,7 +110,7 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
     const c = q && b && [b.from, { x: b.to.x, y: b.from.y }, b.to, { x: b.from.x, y: b.to.y }].map(x => within(q, x)!);
     if (!c) return;
     const span = (v: number[]) => [Math.max(0, Math.min(...v)), Math.min(1, Math.max(...v))], [l, r] = span(c.map(x => x.x)), [t, d] = span(c.map(x => x.y));
-    if (r > l && d > t) void working('projectPick', { on: ref.on, chosen: ref.chosen, box: [l, t, r, d] });
+    if (r > l && d > t) void working('projectPick', { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, box: [l, t, r, d] });
   });
 }
 
@@ -119,8 +119,8 @@ function pressPick(ref: AreaRef, p: Point, size: Size, event: PointerEvent) {
 // before the last is all over waits for it. With `on`, it goes straight on from where that ended.
 let before: Promise<unknown> = Promise.resolve();
 function stroke(ref: AreaRef, size: Size, erase: boolean, on = false) {
-  const t = areaTool(), gesture = newGesture(), name = `area ${ref.on} ${ref.chosen}`;
-  const how = { on: ref.on, chosen: ref.chosen, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep ? 0.6 : 0, ...areaSize(ref) };
+  const t = areaTool(), gesture = newGesture(), name = `area ${ref.on} ${ref.chosen} ${ref.mesh}`;
+  const how = { on: ref.on, chosen: ref.chosen, mesh: ref.mesh, gesture, erase, radius: t.size, softness: t.softness, strength: t.strength, keep: t.keep ? 0.6 : 0, ...areaSize(ref) };
   // On the stage while the layer's place there is not known, and in the layer from then on.
   type At = { p: Point; q: Quad | null; pressure: number };
   let points: At[] = [], over = false, cancelled = false, begun = false, wake: (() => void) | null = null;
@@ -184,7 +184,7 @@ export function dabArea(ref: AreaRef, p: Point, size: Size, erase: boolean) {
 export function pressArea(p: Point, size: Size, event: PointerEvent) {
   const ref = areaRef(), t = areaTool();
   if (!ref || (event.button !== 0 && event.button !== 2)) return;
-  if (t.way === 'pick') pressPick(ref, p, size, event);
+  if (t.way === 'pick' && !ref.mesh) pressPick(ref, p, size, event);
   else if (event.altKey) pressSize(p, event, t, AREA_SIZES, setAreaTool);
   else pressStroke(ref, p, size, event);
 }

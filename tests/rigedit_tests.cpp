@@ -844,3 +844,181 @@ TEST(RigPaintKeepsWhatAChainHasByItselfForTheNextStroke) {
     CHECK(after.rig && anew.rig && !SameWeights(*after.rig, *found.rig) && SameWeights(*after.rig, *anew.rig));
     CHECK(taking < finding * 0.6);
 }
+
+namespace {
+// A mask the size of the figure, whole inside a box.
+sd::PixelsRef MaskOf(double l, double t, double r, double b) {
+    auto p = std::make_shared<sd::Pixels>(sd::Pixels{sd::Format::Mask, kWidth, kHeight, std::vector<uint8_t>((size_t)kWidth * kHeight)});
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth; ++x) p->bytes[(size_t)y * kWidth + x] = x >= l && x < r && y >= t && y < b ? 255 : 0;
+    return p;
+}
+// The vertices of a rig's mesh that lie in a box of the picture.
+std::vector<size_t> VerticesIn(const rig::Rig &r, double l, double t, double right, double b) {
+    std::vector<size_t> out;
+    for (size_t v = 0; v < r.mesh.vertices.size(); ++v) {
+        const double x = r.mesh.vertices[v].x * (double)kWidth / r.mesh.width, y = r.mesh.vertices[v].y * (double)kHeight / r.mesh.height;
+        if (x >= l && x < right && y >= t && y < b) out.push_back(v);
+    }
+    return out;
+}
+// How far, in units, each vertex goes with every bone of a chain turned by `degrees`, the rest as it is.
+std::vector<double> Swung(const rig::Rig &r, const std::wstring &chain, double degrees) {
+    std::vector<rig::BonePose> pose(r.bones.size());
+    for (size_t i = 0; i < r.bones.size(); ++i)
+        if (r.bones[i].id.substr(0, r.bones[i].id.rfind(L'-')) == chain) pose[i].rotation = degrees;
+    std::vector<rig::Place> places(r.mesh.vertices.size());
+    rig::Deform(r, rig::Solve(r, pose), places.data());
+    std::vector<double> out;
+    for (size_t v = 0; v < places.size(); ++v) {
+        const rig::Place at = rig::RestPlace(r.mesh, r.mesh.vertices[v]);
+        out.push_back(std::hypot((places[v].x - at.x) * r.mesh.width, (places[v].y - at.y) * r.mesh.height));
+    }
+    return out;
+}
+}  // namespace
+
+// What is painted to stay still rests however hard the lock it lies on sways, with the chain that holds what rests and
+// with the chains that bend only at their joints where there is none; around it the passage to what goes lies outside
+// it. The same picture, bones and masks make the same rig every time.
+TEST(RigEditStillHoldsWhatIsPaintedUnderSway) {
+    const std::wstring lock = Lock(false, LR"(,"sway":{"strength":6,"period":15,"swings":3})");
+    Try plain, held;
+    held.from.still = MaskOf(30, 200, 90, 340);
+    CHECK(plain(lock) && held(lock));
+    const std::vector<size_t> in = VerticesIn(*held.from.rig, 44, 215, 72, 325);
+    CHECK(in.size() > 4);
+    const std::vector<double> went = Swung(*plain.from.rig, L"bone-1", 30), stays = Swung(*held.from.rig, L"bone-1", 30);
+    double most = 0, before = 1e300;
+    for (const size_t v : in) most = std::max(most, stays[v]);
+    for (const size_t v : VerticesIn(*plain.from.rig, 44, 215, 72, 325)) before = std::min(before, went[v]);
+    std::printf("  painted still: %zu vertices move at most %.3f units; unpainted they moved at least %.0f\n", in.size(), most, before);
+    CHECK(most < 0.5 && before > 50);
+    // Above it, the lock still goes.
+    double above = 0;
+    for (const size_t v : VerticesIn(*held.from.rig, 44, 120, 72, 160)) above = std::max(above, stays[v]);
+    CHECK(above > 20);
+    CHECK(WholeWeights(*held.from.rig));
+    // Made again from the same, the same rig.
+    Try again;
+    again.from.still = held.from.still;
+    CHECK(again(lock) && rig::Write(*again.from.rig) == rig::Write(*held.from.rig));
+    // Unpainted, as one never painted is made again; nothing of what held it counts as painted.
+    CHECK(plain(L"") && edit::PaintedOf(*held.from.rig, Figure().get(), nullptr, held.from.still.get()).more.empty());
+    held.from.stillWas = true;
+    held.from.rigStill = held.from.still;
+    held.from.still = nullptr;
+    CHECK(held(L"") && rig::Write(*held.from.rig) == rig::Write(*plain.from.rig));
+}
+
+// Shapes go over to the mesh a rig is made with anew: on the same mesh, as they were; finer, the same movement over more
+// points; where it cannot follow what a shape did, the shape is left out and said to be.
+TEST(RigEditCarriesShapesOverToANewMesh) {
+    Try t;
+    CHECK(t(Lock(false, LR"(,"parts":4)")));
+    // An eyelid of the face, which comes down over a whole region; and a shape of every other point, which only that mesh has.
+    const auto with = [&](const rig::Rig &r) {
+        rig::Rig out = r;
+        rig::Shape lid{L"lid", {}}, checks{L"checks", {}};
+        for (const size_t v : VerticesIn(r, 110, 50, 190, 110)) lid.moves.push_back({(uint16_t)v, 0, 300});
+        for (const size_t v : VerticesIn(r, 100, 150, 200, 380)) checks.moves.push_back({(uint16_t)v, (int16_t)(v % 2 ? 400 : -400), 0});
+        out.shapes = {lid, checks};
+        return std::make_shared<rig::Rig>(out);
+    };
+    // The same mesh: every shape exactly.
+    {
+        const auto was = with(*t.from.rig);
+        rig::Rig now = *t.from.rig;
+        std::vector<std::wstring> lost;
+        edit::CarryShapes(*was, &now, &lost);
+        CHECK(lost.empty() && now.shapes.size() == 2 && now.shapes[0].moves.size() == was->shapes[0].moves.size() && now.shapes[1].moves.size() == was->shapes[1].moves.size());
+        for (size_t s = 0; s < 2; ++s)
+            for (size_t i = 0; i < now.shapes[s].moves.size(); ++i) {
+                const rig::Shape::Move &a = now.shapes[s].moves[i], &b = was->shapes[s].moves[i];
+                CHECK(a.vertex == b.vertex && a.x == b.x && a.y == b.y);
+            }
+    }
+    // Made finer about the eye: the lid goes over, on more points, as far as it went.
+    t.from.rig = with(*t.from.rig);
+    const size_t had = t.from.rig->shapes[0].moves.size();
+    t.from.finer = MaskOf(100, 40, 200, 120);
+    CHECK(t(L""));
+    CHECK(t.made.lost.empty() || t.made.lost == std::vector<std::wstring>{L"checks"});
+    CHECK(!t.from.rig->shapes.empty() && t.from.rig->shapes[0].id == L"lid");
+    const rig::Shape &lid = t.from.rig->shapes[0];
+    int whole = 0;
+    for (const rig::Shape::Move &m : lid.moves) whole += m.x == 0 && m.y == 300;
+    std::printf("  the lid moved %zu points, made finer %zu, %d of them all the way\n", had, lid.moves.size(), whole);
+    CHECK(lid.moves.size() > had * 3 && whole > (int)had * 2);
+    // Through a change of the bones the lid stays. Made much coarser, what moved point by point is lost, and said to be.
+    t.from.rig = with(*t.from.rig);
+    CHECK(t(LR"({"do":"joint","chain":"bone-1","at":2,"to":[0.21,0.5]})") && t.from.rig->shapes.size() >= 1 && t.from.rig->shapes[0].id == L"lid");
+    t.from.rig = with(*t.from.rig);
+    t.from.finer = nullptr;
+    t.from.detail = 0.5;
+    CHECK(t(L"") && std::count(t.made.lost.begin(), t.made.lost.end(), L"checks") == 1);
+    std::printf("  made coarser, %zu of 2 shapes kept\n", t.from.rig->shapes.size());
+    CHECK(t(LR"({"do":"remove","chains":["bone-1"]})"));
+    if (!t.from.rig) CHECK(t.made.lost == std::vector<std::wstring>{L"lid"});
+}
+
+// How a layer's mesh is made is the project's: set by meshSet and by its masks, one step each, kept through a project
+// closed and opened again, and gone with the rig. The scene says it beside the rig, for the page.
+TEST(ProjectKeepsHowAMeshIsMade) {
+    namespace scene = app::sceneedit;
+    const projectbox::Box box;
+    projectbox::Page page;
+    CHECK(page.New(box.file, L"Harbour") && page.Animate());
+    CHECK(page.projects.Picture(page.library, *Figure(), {L"", -1}, L"", &page.made, &page.why) && page.projects.Save());
+    const std::wstring layer = L"layer-2";
+    // Without bones there is no mesh to set.
+    CHECK(!page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"detail":2}})"));
+    {
+        const edit::Made made = edit::Make({nullptr, Figure(), nullptr, 0}, Edits(Lock(false)));
+        std::wstring file;
+        CHECK(made.why.empty() && page.projects.Bend(page.library, layer, made, false, &file, &page.made, &page.why) && page.projects.Save());
+    }
+    const auto now = [&]() -> const app::project::Animation & { return *page.projects.now().animation; };
+    const auto setup = [&] { return scene::MeshOf(now(), layer); };
+    const std::string plain = page.Now();
+    CHECK(setup().Plain() && now().meshes.empty());
+    CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"detail":2.004,"margin":0.0123456}})", 1));
+    CHECK(setup().detail == 2 && setup().margin == 0.0123 && now().meshes.size() == 1);
+    // Out of range it is as far as it goes; a value it does not have is refused.
+    CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"detail":9}})", 2) && setup().detail == 3);
+    CHECK(!page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"spacing":2}})", 3) && setup().detail == 3);
+    // The masks, as an area of the layer is painted; neither is the layer's own mask.
+    const sd::PixelsRef eyes = MaskOf(120, 60, 180, 90), still = MaskOf(40, 200, 80, 330);
+    page.projects.Gesture(4);
+    CHECK(page.projects.SetArea(page.library, {layer, false, L"finer"}, eyes.get(), {}, &page.why) && page.projects.Save());
+    page.projects.Gesture(5);
+    CHECK(page.projects.SetArea(page.library, {layer, false, L"still"}, still.get(), {}, &page.why) && page.projects.Save());
+    CHECK(!setup().finer.empty() && !setup().still.empty() && scene::AreaPixels(now(), {layer}).empty());
+    CHECK(scene::AreaPixels(now(), {layer, false, L"finer"}) == setup().finer && scene::AreaPixels(now(), {layer, false, L"still"}) == setup().still);
+    // The page is told.
+    {
+        json::Writer w;
+        w.BeginObject();
+        scene::Write(w, now(), [](const std::wstring &, int *, int *) { return false; });
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        int told = 0;
+        for (const json::Value &a : v[L"assets"].Items())
+            if (a[L"kind"].Str() == L"rig") told += a[L"mesh"][L"detail"].Num() == 3 && a[L"mesh"][L"finer"].Str() == setup().finer && a[L"mesh"][L"still"].Str() == setup().still;
+        CHECK(told == 1);
+    }
+    // Undone a step at a time; kept through closing and opening, with the masks' pixels.
+    const std::string set = page.Now();
+    CHECK(page.Undo() && setup().still.empty() && !setup().finer.empty() && page.Redo() && page.Now() == set);
+    const std::wstring folder = page.projects.folder()->dir();
+    page.Close();
+    CHECK(page.Open(folder) && page.Now() == set && page.projects.folder()->Get(setup().finer) && page.projects.folder()->Get(setup().still));
+    // Set back to how it is by itself, as plain as it was.
+    CHECK(page.Edit(LR"({"do":"meshSet","id":"layer-2","values":{"detail":null,"margin":null}})", 6));
+    page.projects.Gesture(7);
+    CHECK(page.projects.SetArea(page.library, {layer, false, L"finer"}, nullptr, {}, &page.why));
+    page.projects.Gesture(8);
+    CHECK(page.projects.SetArea(page.library, {layer, false, L"still"}, nullptr, {}, &page.why) && page.projects.Save());
+    CHECK(setup().Plain() && page.Now() == plain);
+}

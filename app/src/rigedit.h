@@ -64,6 +64,14 @@ struct From {
     double margin = 0;                                // MarginOf
     // Those the rig was made for, where they are others; without `rigPicture` they are the same.
     animelogon::scenedraft::PixelsRef rigPicture, rigMask;
+    // How the person set the mesh up (project::MeshSetup): how much closer its points are, how far it reaches past what
+    // the picture shows as a part of its longer side (0 for as far as by itself), where the points are closer still
+    // (rig::MeshOptions::finer), and what no bone that sways may move, each mask over the picture or null for none.
+    double detail = 1, outward = 0;
+    animelogon::scenedraft::PixelsRef finer, still;
+    // With `stillWas`, the rig there is was made with `rigStill` rather than `still`.
+    bool stillWas = false;
+    animelogon::scenedraft::PixelsRef rigStill;
 };
 
 using Written = std::vector<std::pair<std::wstring, std::wstring>>;
@@ -79,6 +87,9 @@ struct Made {
     std::vector<std::wstring> drawn;  // the chains drawn, for the page to select
     // How a chain that was drawn sways: its id, and the attributes of its <sway>.
     std::vector<std::pair<std::wstring, Written>> sways;
+    // The shapes of the rig there was that the new one does not have: a mesh made anew carries each over (CarryShapes)
+    // unless it is too coarse or too far from where the shape moved points.
+    std::vector<std::wstring> lost;
 };
 
 // Edits as the page sends them, made together or not at all; none at all makes the same bones' mesh and
@@ -108,8 +119,17 @@ Made Make(const From &from, const std::vector<json::Value> &edits);
 // passing into one another as far as they sway apart in the strongest wind (rig::Resting::wind), 4 for 3 with the passage
 // from what rests to the hair setting in gradually and the hair's bones giving way to it before it (rig::Resting::giving),
 // any of which is 0 where there is no such chain; 0 for the bones alone.
+//
+// `still` (a mask over the picture, or null) says what no chain that bends all along may move: as much of each vertex as
+// it says rests, with the chain "rest", or with the chains that bend at their joints alone where there is none, the
+// passage to what moves lying outside it (StillOf). From 1 on.
 bool Bound(const animelogon::rig::Mesh &mesh, const std::vector<animelogon::rig::Bone> &bones, const animelogon::scenedraft::Pixels *picture,
-           const animelogon::scenedraft::Pixels *mask, int how, animelogon::rig::Rig *out, std::wstring *why);
+           const animelogon::scenedraft::Pixels *mask, int how, animelogon::rig::Rig *out, std::wstring *why,
+           const animelogon::scenedraft::Pixels *still = nullptr);
+
+// How much of each vertex of `mesh` the mask `still` over its picture's box says rests: 0 to 1, by the mask at the
+// vertex's place. Empty without a mask, or for one that says nothing anywhere.
+std::vector<double> StillOf(const animelogon::rig::Mesh &mesh, const animelogon::scenedraft::Pixels *still);
 
 // How far beyond a layer's outline its mesh has to reach, in parts of the layer's height: as far as its effects
 // push the picture outwards before it is bent. It goes up in steps, so that a slider moved a little makes no
