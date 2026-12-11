@@ -179,7 +179,8 @@ So a wave can sway what keys move, and additive keys can shake what a drive sets
   stretch. A loop whose last key has the first one's value joins smoothly.
 - **Additive keys**, `add="true"`, add their value to whatever the property is otherwise: a sway
   baked as keys over keys someone placed, or a beat on top of a slow drift. Their values are amounts
-  to add, not places. `weight`, 0 to 1 (default 1), says how much: it can be `$id`, so the user turns
+  to add, not places: of a property with a range, as much as that range below nothing or above it
+  (an additive opacity from -1 to 1). `weight`, 0 to 1 (default 1), says how much: it can be `$id`, so the user turns
   it up or down, and with an `id` on the keys it is moved by a motion beside them as `<id>.weight`
   (`<drive property="gust.weight" by="$wind" from="0" to="1"/>`). Additive keys move numbers, not
   colours. At rest, as the Editor lays a scene out, they add nothing.

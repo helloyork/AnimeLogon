@@ -776,6 +776,13 @@ public:
             if (e.Find(L"smoothing") && m.by.rfind(L"audio.", 0) != 0) return Fail(e, L"only keys by the sound take smoothing");
             if ((e.Find(L"weight") || !m.id.empty()) && !m.add) return Fail(e, L"only additive keys take an id and a weight");
             if (m.add && !numeric) return Fail(e, L"additive keys move a number");
+            // What adds is an amount, below nothing as well as above: as much as the property's whole range either way,
+            // so that an additive opacity can take a layer from shown to hidden.
+            if (m.add && target.type == Type::Number && target.hi - target.lo < kBig) {
+                const double span = target.hi - target.lo;
+                target.lo = -span;
+                target.hi = span;
+            }
             const bool input = !m.by.empty() || (clip && !clip->by.empty());
             const double longest = own ? m.duration : clip ? clip->length : d.length;
             if (e.children.empty() || e.children.size() > kMaxKeys) return Fail(e, Format(L"keys hold 1 to %zu keys", kMaxKeys));
