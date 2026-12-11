@@ -1,15 +1,19 @@
-// One value of a layer of the project's picture, or of one of its effects, as a row of the panel's grid: the
-// control the native side's catalogue asks for, and before it the mark that opens how the value changes
-// (Moves): fixed, with the sound, over time, or left to whoever uses the theme.
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+// One value of a layer of the project's picture, or of one of its effects or bones, as a row of the panel's grid:
+// the place for its key frame mark, its label, the control the native side's catalogue asks for, and at the end
+// what the value is bound to (binding.ts) - the sound, data, a wave over time, or whoever uses the theme - which
+// opens where that is chosen and set.
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
+import { ArrowSync16Regular, Clock16Regular, Diamond16Regular, Dismiss16Regular, Link16Regular, MusicNote216Regular, People16Regular } from '@fluentui/react-icons';
 import { t as tr, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion, SceneSetting } from '../types';
-import { cx, NumberInput, Segmented, TextInput } from '../ui/controls';
+import { cx, NumberInput, TextInput } from '../ui/controls';
+import { bindingOf, changedFrom, dataInputs, takesWhole, type Binding } from './binding';
 import { ChoiceField, ColorField, GradientField, Prop, ToggleField, type Scrub } from './fields';
 import { clamp } from './geometry';
-import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, unwritten, type Edit, type Values } from './scene';
+import { useLit, type Lit } from './PresetPick';
+import { addedAs, edit, findLayer, liveEdits, motionsOf, scene, stageSound, theCatalog, unwritten, type Edit, type Values } from './scene';
 import { effectLabel, layerName, scaleOf, valueDetail, valueName, wordName, type Scale } from './scenewords';
 
 // Whose value it is: an effect's, a bone's, or the layer's own. `of` names it in scenewords.ts.
@@ -39,11 +43,17 @@ export function valueOf(o: Owner, a: CatalogAttribute): string {
   return settingOf(raw)?.default ?? raw;
 }
 
+// A number as its row shows it, with its unit.
+export function saidValue(o: Owner, a: CatalogAttribute, v: number): string {
+  const c = scale(o, a);
+  return `${(v * c.factor).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`;
+}
+
 /* --- a number --- */
 const PLACES = 1000;
 // The slider runs over the part of the range one works in, unevenly where that helps (scenewords.ts scaleOf);
 // what is typed may be anything the format takes. `change` is told whether it is a step of a drag.
-export function SceneNumber({ id, label, detail, value, scale: c, modified = false, onReset, change }: {
+export function SceneNumber({ id, label, detail, value, scale: c, modified = false, onReset, bind, lit, change }: {
   id: string;
   label: string;
   detail?: string;
@@ -51,6 +61,8 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
   scale: Scale;
   modified?: boolean;
   onReset?: () => void;
+  bind?: ReactNode;
+  lit?: Lit;
   change: (v: number, live?: boolean) => Edit[];
 }) {
   const [held, setHeld] = useState<number | null>(null);
@@ -88,7 +100,7 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
     end,
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} scrub={scrub} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} bind={bind} lit={lit} scrub={scrub} summary={`${said(shown).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`}>
       <input type="range" className="slider" id={id} aria-label={label} aria-valuetext={`${said(shown).toFixed(c.digits)} ${c.unit}`} min={0} max={PLACES} step={1} value={Math.round(place * PLACES)} style={{ '--f': String(place) } as CSSProperties}
         onChange={e => move(meant((c.low + (c.high - c.low) * (+e.currentTarget.value / PLACES) ** c.bend) * c.factor))}
         onKeyDown={e => {
@@ -112,7 +124,7 @@ export const range = (low: number, high: number, factor: number, digits: number,
 /* --- a range --- */
 // What each particle picks its own value from: two thumbs on one slider, and the numbers they stand at. `value` is
 // the range as the format writes it, "from to"; `change` is told whether it is a step of a drag.
-export function SceneRange({ id, label, detail, value, scale: c, modified = false, onReset, change }: {
+export function SceneRange({ id, label, detail, value, scale: c, modified = false, onReset, lit, change }: {
   id: string;
   label: string;
   detail?: string;
@@ -120,6 +132,7 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
   scale: Scale;
   modified?: boolean;
   onReset?: () => void;
+  lit?: Lit;
   change: (v: string, live?: boolean) => Edit[];
 }) {
   const [held, setHeld] = useState<[number, number] | null>(null);
@@ -172,7 +185,7 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
   const summary = `${said(shown[0]).toFixed(c.digits)}–${said(shown[1]).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`;
   return (
     // The slider across the whole row, as wide as the one of one value is with its number; the two numbers under it.
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={summary} top>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} lit={lit} summary={summary} top>
       <div className="range-of">
         {/* The part between the thumbs is lit, as the slider of one value is lit up to its thumb. */}
         <div className="range2" style={{ '--a': String(place(shown[0])), '--b': String(place(shown[1])) } as CSSProperties}>{thumb(0)}{thumb(1)}</div>
@@ -187,26 +200,31 @@ export function SceneRange({ id, label, detail, value, scale: c, modified = fals
 }
 
 /* --- any value --- */
+// A row: the place for its key frame mark, its label, its control, and at the end what it is bound to. Its label
+// is marked while it is changed from what it is by default, and lit while a preset that sets it is shown.
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], value = valueOf(o, a), label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
-  const id = `sc-${o.bone?.id ?? o.effect?.id ?? o.layer.id}-${a.name}`;
+  const owner = o.bone?.id ?? o.effect?.id ?? o.layer.id, id = `sc-${owner}-${a.name}`, lit = useLit(owner, a.name);
   const set = (v: string | number | boolean | null) => [setting(o, { [a.name]: v })];
-  const reset = { modified: raw !== undefined && !raw.startsWith('$'), onReset: () => void edit(set(null)) };
+  // Where a layer is and how large has no default worth going back to: what puts it back is filling the stage.
+  const placed = !o.effect && !o.bone && PLACED.includes(a.name);
+  const reset = { modified: !placed && changedFrom(raw, unwritten(a, o.bone ? {} : o.layer.attributes)), onReset: () => void edit(set(null)) };
   const write = (v: string | number | boolean, gesture?: number) => void edit(set(v), gesture ? { gesture, live: true } : {});
-  const said = movedBy(o, a);
-  const mark = a.type === 'number' || a.type === 'integer' || a.type === 'color' ? <Moves o={o} a={a} /> : <span />;
-  // What moves it by itself leaves nothing to set here: the row says what does, and opens it.
-  if (said?.whole) {
-    return <>{mark}<Prop label={label} detail={detail} summary={said.text}><Moves o={o} a={a} says={said.text} /></Prop></>;
+  const bindable = a.type === 'number' || a.type === 'integer' || a.type === 'color';
+  const b = bindable ? bindingNow(o, a) : 'none', bind = bindable ? <Bind o={o} a={a} b={b} /> : undefined;
+  const mark = <KeyMark on={b === 'keys'} />;
+  // What sets it by itself leaves nothing to set here: the row says what does, and opens it.
+  if (takesWhole(b)) {
+    return <>{mark}<Prop label={label} detail={detail} summary={saidOf(o, a, b)} bind={bind} lit={lit}><Bind o={o} a={a} b={b} says={saidOf(o, a, b)} /></Prop></>;
   }
   if (a.type === 'number' || a.type === 'integer') {
-    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} change={v => set(v)} /></>;
+    return <>{mark}<SceneNumber id={id} label={label} detail={detail} value={+value} scale={scale(o, a)} {...reset} bind={bind} lit={lit} change={v => set(v)} /></>;
   }
-  if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} write={write} /></>;
-  if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;
+  if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} bind={bind} lit={lit} write={write} /></>;
+  if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} lit={lit} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;
   if (a.type === 'bool') return <ToggleField id={id} label={label} detail={detail} value={value === 'true'} {...reset} write={v => write(v)} />;
   // Particles' pairs are what each particle picks its own value from.
-  if (a.type === 'pair' && o.of === 'particles') return <>{mark}<SceneRange id={id} label={label} detail={detail} value={value} scale={{ ...scale(o, a), bend: 1 }} {...reset} change={v => set(v)} /></>;
+  if (a.type === 'pair' && o.of === 'particles') return <>{mark}<SceneRange id={id} label={label} detail={detail} value={value} scale={{ ...scale(o, a), bend: 1 }} {...reset} lit={lit} change={v => set(v)} /></>;
   if (a.type === 'pair') return <>{mark}<PairField parts={a.name === 'horizon' ? ENDS : POINT} min={(a.min ?? 0) * 100} max={(a.max ?? 1) * 100} id={id} label={label} detail={detail} value={value} {...reset} write={v => write(v)} /></>;
   if (a.type === 'colors') {
     return (
@@ -217,6 +235,14 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
     );
   }
   return null;
+}
+
+const PLACED = ['x', 'y', 'width', 'height'];
+
+// The place before a value's label where its key frame mark goes. Key frames are not made here yet: it shows only
+// that a value has them, as a scene may.
+function KeyMark({ on }: { on: boolean }) {
+  return on ? <span className="key-mark on" title={tr('moves.by_keys')}><i aria-hidden="true" /></span> : <span className="key-mark" />;
 }
 
 // A point of the layer, in percent across and down it; or how far down a line across it is at either side. The stage
@@ -234,68 +260,73 @@ function PairField({ id, label, detail, value, modified, onReset, write, parts, 
   );
 }
 
-/* --- how a value changes --- */
+/* --- what a value is bound to --- */
 const SOUNDS: [string, Key][] = [['audio.level', 'moves.sound.level'], ['audio.bass', 'moves.sound.bass'], ['audio.mid', 'moves.sound.mid'], ['audio.treble', 'moves.sound.treble']];
-type Mode = 'fixed' | 'sound' | 'time' | 'user' | 'other';
+// The data a value can follow by name; one the catalogue has that is not here is called by its format name.
+const DATA_NAMES: Record<string, Key> = {
+  'clock.day': 'moves.data.clock_day', wake: 'moves.data.wake', 'battery.level': 'moves.data.battery_level', 'media.progress': 'moves.data.media_progress', 'date.month': 'moves.data.date_month',
+};
+const dataName = (name: string) => (DATA_NAMES[name] ? tr(DATA_NAMES[name]) : name);
 
 const movers = (o: Owner, a: CatalogAttribute) => motionsOf(o.bone?.motions ?? o.layer.motions, property(o, a.name));
-function modeOf(o: Owner, a: CatalogAttribute): Mode {
-  if (settingOf(written(o)[a.name] ?? '')) return 'user';
-  const all = movers(o, a).map(m => m.motion);
-  const sets = all.find(m => m.kind === 'drive' || m.kind === 'keys');
-  if (sets) return SOUNDS.some(([by]) => by === sets.by) ? 'sound' : 'other';
-  return all.length ? 'time' : 'fixed';
-}
-// What changes it, in words; `whole` where nothing of the value itself is left to set.
-function movedBy(o: Owner, a: CatalogAttribute): { text: string; whole: boolean } | null {
-  switch (modeOf(o, a)) {
-    case 'user': return { text: tr('moves.by_user'), whole: true };
-    case 'time': return { text: tr(movers(o, a)[0].motion.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander'), whole: false };
-    case 'sound': case 'other': {
-      const by = movers(o, a).find(m => m.motion.kind === 'drive' || m.motion.kind === 'keys')!.motion;
-      const sound = SOUNDS.find(([name]) => name === by.by);
-      return { text: sound ? tr('moves.by_sound', { what: tr(sound[1]) }) : by.kind === 'keys' ? tr('moves.by_keys') : tr('moves.by_data', { what: by.by ?? '' }), whole: true };
-    }
-    default: return null;
+const bindingNow = (o: Owner, a: CatalogAttribute): Binding => bindingOf(movers(o, a).map(m => m.motion), !!settingOf(written(o)[a.name] ?? ''));
+// What it is bound to, in words, for the row and its button.
+function saidOf(o: Owner, a: CatalogAttribute, b: Binding): string {
+  const by = movers(o, a).find(m => m.motion.kind === 'drive' || m.motion.kind === 'keys')?.motion;
+  switch (b) {
+    case 'user': return tr('moves.by_user');
+    case 'keys': return tr('moves.by_keys');
+    case 'sound': return tr('moves.by_sound', { what: tr(SOUNDS.find(([name]) => name === by?.by)?.[1] ?? 'moves.sound.level') });
+    case 'data': return tr('moves.by_data', { what: dataName(by?.by ?? '') });
+    case 'wave': return tr(movers(o, a)[0].motion.kind === 'wave' ? 'moves.by_wave' : 'moves.by_wander');
+    default: return '';
   }
 }
 
-// Takes away what changes a value now, so that it is fixed again at what it is written as.
-function still(o: Owner, a: CatalogAttribute): Edit[] {
+// Takes away what binds a value now, so that it is fixed again at what it is written as.
+function unbound(o: Owner, a: CatalogAttribute): Edit[] {
   const s = settingOf(written(o)[a.name] ?? '');
   return [...movers(o, a).map(m => m.at).sort((x, y) => y - x).map(at => ({ do: 'motionRemove', id: mover(o), at })), ...(s ? [{ do: 'settingRemove', id: s.id }] : [])];
 }
 
-function Moves({ o, a, says }: { o: Owner; a: CatalogAttribute; says?: string }) {
-  useStore();
-  const mode = modeOf(o, a), name = valueName(o.of, a.name), said = movedBy(o, a);
+const BIND_ICONS: Record<Binding, ReactNode> = {
+  none: <Link16Regular />, keys: <Diamond16Regular />, sound: <MusicNote216Regular />, data: <Clock16Regular />, wave: <ArrowSync16Regular />, user: <People16Regular />,
+};
+
+// At the end of a value's row: what it is bound to, which opens where that is chosen and set. With `says`, the
+// words that stand in the row in place of a control that would set nothing.
+function Bind({ o, a, b, says }: { o: Owner; a: CatalogAttribute; b: Binding; says?: string }) {
+  const name = valueName(o.of, a.name);
   return (
-    <Popover positioning={{ position: 'before', align: 'top', offset: 12 }} trapFocus>
+    <Popover positioning={{ position: 'before', align: 'top', offset: 8 }} trapFocus>
       <PopoverTrigger disableButtonEnhancement>
         {says ? <button type="button" className="moved-by">{says}</button> : (
-          <button type="button" className={cx('moves', mode !== 'fixed' && 'on')} aria-label={tr('moves.open', { name })} title={said?.text ?? tr('moves.open', { name })}>
-            <i aria-hidden="true" />
+          <button type="button" className={cx('bind', b !== 'none' && 'on')} aria-label={tr('moves.open', { name })} title={b === 'none' ? tr('moves.open', { name }) : saidOf(o, a, b)}>
+            {BIND_ICONS[b]}
           </button>
         )}
       </PopoverTrigger>
-      <PopoverSurface className="pop moves-pop" aria-label={tr('moves.open', { name })}><MovesPanel o={o} a={a} /></PopoverSurface>
+      <PopoverSurface className="pop bind-pop" aria-label={tr('moves.open', { name })}><BindPanel o={o} a={a} /></PopoverSurface>
     </Popover>
   );
 }
 
-function MovesPanel({ o: was, a }: { o: Owner; a: CatalogAttribute }) {
+function BindPanel({ o, a }: { o: Owner; a: CatalogAttribute }) {
   useStore();
-  // The layer and the effect as they are now: the popover stays while they change.
-  const o = was, mode = modeOf(o, a), number = a.type !== 'color', value = valueOf(o, a), name = valueName(o.of, a.name);
+  const b = bindingNow(o, a), number = a.type !== 'color', value = valueOf(o, a), name = valueName(o.of, a.name);
   const c = scale(o, a), { low, high } = c, span = high - low, fine = (v: number) => +(+(v * c.factor).toFixed(c.digits) / c.factor).toFixed(5);
-  const go = (to: string) => {
-    if (to === mode) return;
-    const base = +value, edits = still(o, a), property_ = property(o, a.name);
-    if (to === 'sound') {
-      // From what it is now to a fifth of its slider farther, or down where there is no room.
-      const at = clamp((base - low) / span, 0, 1) ** (1 / c.bend), far = fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
-      edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: far } });
-    } else if (to === 'time') {
+  const inputs = dataInputs(theCatalog()?.data ?? []);
+  // From what it is now to a fifth of its slider farther, or down where there is no room.
+  const farther = (base: number) => {
+    const at = clamp((base - low) / span, 0, 1) ** (1 / c.bend);
+    return fine(low + span * (at <= 0.75 ? Math.min(1, at + 0.2) : at - 0.3) ** c.bend);
+  };
+  const go = (to: Binding) => {
+    if (to === b || to === 'keys') return;
+    const base = +value, edits = unbound(o, a), property_ = property(o, a.name);
+    if (to === 'sound') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: 'audio.bass', from: base, to: farther(base) } });
+    else if (to === 'data') edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'drive', property: property_, by: inputs[0] ?? 'clock.day', from: base, to: farther(base) } });
+    else if (to === 'wave') {
       // As much either way as there is room for, within reason.
       const room = Math.min(base - low, high - base) / 2;
       edits.push({ do: 'motionAdd', id: mover(o), motion: { kind: 'wave', property: property_, amplitude: Math.max(1 / c.factor / 10 ** c.digits, fine(Math.min(room > 0 ? room : span / 8, span / 4))), period: 6 } });
@@ -306,19 +337,33 @@ function MovesPanel({ o: was, a }: { o: Owner; a: CatalogAttribute }) {
     }
     if (edits.length) edit(edits);
   };
-  const options = [
-    { value: 'fixed', label: tr('moves.fixed') },
-    ...(number && a.moves ? [{ value: 'sound', label: tr('moves.sound') }, { value: 'time', label: tr('moves.time') }] : []),
-    { value: 'user', label: tr('moves.user') },
+  const moves = number && a.moves;
+  const ways: [Binding, Key, boolean][] = [
+    // Key frames are made on the timeline, which is still to come: a value that has them says so.
+    ['keys', 'moves.keys', false],
+    ...(moves ? [['sound', 'moves.sound', true], ['data', 'moves.data', inputs.length > 0], ['wave', 'moves.time', true]] as [Binding, Key, boolean][] : []),
+    ['user', 'moves.user', true],
   ];
   return (
     <>
       <h3>{name}</h3>
-      <Segmented label={tr('moves.open', { name })} options={options} value={mode} onChange={go} />
-      {mode === 'sound' && <BySound o={o} a={a} />}
-      {mode === 'time' && <ByTime o={o} a={a} />}
-      {mode === 'user' && <ByUser o={o} a={a} />}
-      {mode === 'other' && <p className="inote">{movedBy(o, a)?.text}</p>}
+      <div className="bind-ways" role="radiogroup" aria-label={tr('moves.open', { name })}>
+        {ways.map(([way, key, can]) => (
+          <button key={way} type="button" role="radio" aria-checked={b === way} disabled={!can && b !== way} className={cx('bind-way', b === way && 'on')} onClick={() => go(way)}>
+            <span className="ic">{BIND_ICONS[way]}</span>
+            <span className="tx">{tr(key)}</span>
+          </button>
+        ))}
+        <span className="bind-line" aria-hidden="true" />
+        <button type="button" className="bind-way" disabled={b === 'none'} onClick={() => { const e = unbound(o, a); if (e.length) edit(e); }}>
+          <span className="ic"><Dismiss16Regular /></span>
+          <span className="tx">{tr('moves.fixed')}</span>
+        </button>
+      </div>
+      {b === 'sound' && <BySound o={o} a={a} />}
+      {b === 'data' && <ByData o={o} a={a} inputs={inputs} />}
+      {b === 'wave' && <ByTime o={o} a={a} />}
+      {b === 'user' && <ByUser o={o} a={a} />}
     </>
   );
 }
@@ -344,6 +389,21 @@ function BySound({ o, a }: { o: Owner; a: CatalogAttribute }) {
       <SceneNumber id="by-from" label={tr('moves.from')} value={+(m.motion.from ?? 0)} {...common} change={from => [changed(o, m.at, m.motion, { from })]} />
       <SceneNumber id="by-to" label={tr('moves.to')} value={+(m.motion.to ?? 0)} {...common} change={to => [changed(o, m.at, m.motion, { to })]} />
       <SceneNumber id="by-smoothing" label={tr('moves.smoothing')} value={+(m.motion.smoothing ?? SMOOTHING)} scale={range(0, 1, 100, 0, '%')} modified={m.motion.smoothing !== undefined} onReset={() => void edit([changed(o, m.at, m.motion, { smoothing: undefined })])} change={smoothing => [changed(o, m.at, m.motion, { smoothing })]} />
+    </div>
+  );
+}
+
+// Data: which, and what the value is at the lowest and the highest of it.
+function ByData({ o, a, inputs }: { o: Owner; a: CatalogAttribute; inputs: string[] }) {
+  const m = movers(o, a).find(x => x.motion.kind === 'drive');
+  if (!m) return null;
+  const common = { scale: scale(o, a) }, by = m.motion.by ?? '';
+  const options = [...(inputs.includes(by) ? [] : [by]), ...inputs].map(value => ({ value, label: dataName(value) }));
+  return (
+    <div className="props">
+      <ChoiceField id="by-data" label={tr('moves.data.what')} value={by} modified={false} onReset={() => {}} options={options} write={to => void edit([changed(o, m.at, m.motion, { by: to })])} />
+      <SceneNumber id="by-low" label={tr('moves.data.from')} value={+(m.motion.from ?? 0)} {...common} change={from => [changed(o, m.at, m.motion, { from })]} />
+      <SceneNumber id="by-high" label={tr('moves.data.to')} value={+(m.motion.to ?? 0)} {...common} change={to => [changed(o, m.at, m.motion, { to })]} />
     </div>
   );
 }

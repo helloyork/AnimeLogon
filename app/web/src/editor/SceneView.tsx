@@ -1,5 +1,6 @@
-// What the Editor's right column shows of the project's picture: a layer with the stack of its effects, the
-// camera, and of the background its effects. The values come from the native side's catalogue (scenefields.tsx).
+// What the Editor's right column shows of the project's picture: a layer - its transform, what it shows, the stack
+// of its effects - the camera, and of the background its effects. The values come from the native side's catalogue
+// (scenefields.tsx).
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { ChevronDown12Regular, ChevronRight12Regular, Eye16Regular, EyeOff16Regular, MoreHorizontal16Regular, PaintBrush16Regular, ReOrderDotsVertical16Regular } from '@fluentui/react-icons';
@@ -7,20 +8,21 @@ import { t as tr, type Key } from '../i18n';
 import { ORIGIN } from '../native';
 import { getState, select, useStore } from '../store';
 import type { CatalogAttribute, SceneEffect, SceneLayer, SceneMotion } from '../types';
-import { Button, Crumbs, cx, IconButton, Segmented } from '../ui/controls';
+import { Button, Crumbs, cx, IconButton } from '../ui/controls';
 import { AddMotion } from './AddMenu';
 import { takeArea } from './areatool';
-import { ChoiceField, Prop } from './fields';
+import { ChoiceField } from './fields';
 import { LayerItems } from './ItemMenu';
 import { AREAS, maskSize } from './ready';
 import { addedAs, askCatalog, attributesOf, chainPart, chosen, edit, effectInfo, effectOf, effectPart, groundOf, hidden, removeEffect, removeLayers, replacePicture, scene, sceneLayer, setEffect, theCatalog, type Values } from './scene';
 import { dropEffectAt } from './effectstack';
 import { removeChain } from './rig';
 import { effectIcon } from './sceneicons';
-import { range, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
-import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName } from './scenewords';
+import { PresetPick } from './PresetPick';
+import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from './scenefields';
+import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
-import { AMOUNTS, strengthAt, strengthsOf, type Strengths } from './strengths';
+import { presetsOf } from './strengths';
 
 export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (
@@ -41,20 +43,6 @@ export function Head({ title, path, menu }: { title: string; path?: { label: str
 }
 
 const Grid = ({ o, list }: { o: Owner; list: CatalogAttribute[] }) => <div className="props scene-props">{list.map(a => <SceneField key={a.name} o={o} a={a} />)}</div>;
-
-/* --- an effect --- */
-// The strengths it is offered in: a row over its values, which it sets together.
-export function StrengthRow({ s, has, set, label = tr('scene.preset') }: { s: Strengths; has: (name: string) => string; set: (v: Values) => void; label?: string }) {
-  const at = strengthAt(s, has);
-  return (
-    <>
-      <span />
-      <Prop label={label}>
-        <Segmented label={label} options={s.map(([key], i) => ({ value: String(i), label: tr(key) }))} value={String(at)} onChange={i => set(s[+i][1])} />
-      </Prop>
-    </>
-  );
-}
 
 /* --- a layer's effects --- */
 // The stack of a layer's effects, in the order they are applied, each a card that unfolds to all of its values
@@ -232,16 +220,19 @@ function EffectName({ effect, name, done }: { effect: string; name: string; done
   );
 }
 
-// All of an effect's values, under the strengths it is offered in, and its mask.
+// All of an effect's values, under the presets it is offered in, and its mask.
 function EffectFields({ layer, effect }: { layer: SceneLayer; effect: SceneEffect }) {
   const o: Owner = { layer, effect, of: effect.type }, info = effectInfo(effect.type);
-  const byName = new Map(info?.params.map(a => [a.name, a])), strengths = strengthsOf(addedAs(effect), effect.type);
-  const free = strengths?.every(([, v]) => Object.keys(v).every(k => !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  const byName = new Map(info?.params.map(a => [a.name, a])), presets = presetsOf(addedAs(effect), effect.type);
+  // What a preset sets is free to be set: no sound, data, key frames or setting has it.
+  const free = presets?.every(([, v]) => Object.keys(v).every(k => byName.has(k) && !effect.params[k]?.startsWith('$') && !layer.motions.some(m => m.property === `${effect.id}.${k}` && (m.kind === 'drive' || m.kind === 'keys'))));
+  const said = (v: Values) => Object.entries(v).map(([k, x]) => `${valueName(effect.type, k)} ${saidValue(o, byName.get(k)!, Number(x))}`).join(' · ');
   return (
     <>
       {info && (
         <div className="props scene-props">
-          {strengths && free && <StrengthRow s={strengths} has={name => valueOf(o, byName.get(name)!)} set={v => setEffect(effect.id, v)} />}
+          {presets && free && <PresetPick id={`preset-${effect.id}`} owner={effect.id} presets={presets} has={name => valueOf(o, byName.get(name)!)} said={said}
+            edits={v => [{ do: 'effectSet', effect: effect.id, values: v }]} />}
           {inOrder(effect.type, info.params).map(a => <SceneField key={a.name} o={o} a={a} />)}
         </div>
       )}
@@ -284,13 +275,15 @@ function AreaField({ layer, on, mask, clear }: { layer: SceneLayer; on: string; 
 }
 
 /* --- a layer --- */
-const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale', 'scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth'];
+// Its transform first: where it is, how large and turned, how opaque, how it is blended. Then what it shows, then its
+// effects, its own mask, and what is seldom changed.
+const PLACE = ['x', 'y', 'width', 'height', 'rotation'], ADVANCED = ['scale-x', 'scale-y', 'anchor', 'pivot', 'space', 'depth'];
 const OWN: Record<SceneLayer['kind'], string[]> = { layer: [], fill: ['color', 'colors', 'gradient'], particles: [], group: [] };
 
 export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const s = useStore();
   askCatalog();
-  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['kind', 'common', 'depth'] : ['look', 'place']);
+  const sections = useSections(layer.kind, layer.kind === 'particles' ? ['transform', 'kind', 'common', 'depth'] : ['transform', 'content']);
   const all = attributesOf(layer.kind), name = layerName(layer), top = s.project?.scene?.layers.some(l => l.id === layer.id);
   const pick = (names: string[]) => names.map(n => all.find(a => a.name === n)).filter((a): a is CatalogAttribute => !!a);
   const o = (of: string): Owner => ({ layer, of });
@@ -299,7 +292,7 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
     return (
       <>
         <Head title={tr('layers.several', { n: several })} menu={<LayerItems id={layer.id} />} />
-        <Section value="look" title={tr('scene.look')} sections={sections}><Together /></Section>
+        <Section value="transform" title={tr('scene.transform')} sections={sections}><Together /></Section>
       </>
     );
   }
@@ -307,24 +300,23 @@ export function SceneLayerView({ layer }: { layer: SceneLayer }) {
   const fills = layer.attributes.full === 'true' || ((layer.kind === 'fill' || layer.kind === 'particles') && !(layer.attributes.width && layer.attributes.height));
   const own = OWN[layer.kind].filter(n => n !== 'gradient' || layer.attributes.colors);
   const free = () => edit([{ do: 'drag', ids: [layer.id], from: [0.5, 0.5], to: [0.5, 0.5], free: true }]);
+  // A group without a size is as large as what it holds.
+  const place = fills ? [] : PLACE.filter(n => layer.kind !== 'group' || !['width', 'height'].includes(n) || layer.attributes[n]);
   return (
     <>
       <Head title={name} menu={<LayerItems id={layer.id} />} />
+      <Section value="transform" title={tr('scene.transform')} sections={sections}>
+        <Grid o={o('node')} list={pick([...place, 'scale', 'opacity', 'blend'])} />
+        {fills ? <Button size="sm" className="in-section" onClick={free}>{tr('scene.free')}</Button>
+          : layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
+      </Section>
+      {layer.kind === 'layer' && (
+        <Section value="content" title={tr('scene.picture')} sections={sections}>
+          <Button size="sm" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>
+        </Section>
+      )}
+      {layer.kind === 'fill' && <Section value="content" title={tr('scene.fill')} sections={sections}><Grid o={o('fill')} list={pick(own)} /></Section>}
       {layer.kind === 'particles' && <Particles layer={layer} sections={sections} />}
-      <Section value="look" title={tr('scene.look')} sections={sections}>
-        <Grid o={o(layer.kind)} list={pick(own)} />
-        <Grid o={o('node')} list={pick(['opacity', 'blend'])} />
-        {layer.kind === 'layer' && <Button size="sm" className="in-section" onClick={() => replacePicture(layer.attributes.source)}>{tr('scene.replace_picture')}</Button>}
-      </Section>
-      <Section value="place" title={tr('scene.place')} sections={sections}>
-        {fills ? <Button size="sm" onClick={free}>{tr('scene.free')}</Button> : (
-          <>
-            {/* A group without a size is as large as what it holds. */}
-            <Grid o={o('node')} list={pick(PLACE.filter(n => layer.kind !== 'group' || !['width', 'height'].includes(n) || layer.attributes[n]))} />
-            {layer.kind !== 'group' && <Button size="sm" className="in-section" onClick={() => fill(layer)}>{tr('scene.fill_stage')}</Button>}
-          </>
-        )}
-      </Section>
       <EffectStack layer={layer} />
       <Section value="area" title={tr('scene.area')} sections={sections}>
         <AreaField layer={layer} on={layer.id} mask={layer.mask} clear={() => edit([{ do: 'set', id: layer.id, values: { mask: null } }])} />
@@ -352,8 +344,7 @@ function Together() {
 }
 
 function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections }) {
-  const all = attributesOf('particles'), o: Owner = { layer, of: 'particles' }, preset = layer.attributes.preset ?? '', amounts = AMOUNTS[preset];
-  const rate = all.find(a => a.name === 'rate');
+  const all = attributesOf('particles'), preset = layer.attributes.preset ?? '';
   const set = (values: Values) => edit([{ do: 'set', id: layer.id, values }]);
   // Another kind is that kind as it comes: what was changed of the one before was for it.
   const change = (to: string) => {
@@ -370,8 +361,7 @@ function Particles({ layer, sections }: { layer: SceneLayer; sections: Sections 
             {value === 'common' && preset && (
               <><span /><ChoiceField id="particles-kind" label={tr('scene.kind')} value={preset} modified={false} onReset={() => {}} options={Object.keys(theCatalog()?.presets ?? {}).map(p => ({ value: p, label: particlesName(p) }))} write={change} /></>
             )}
-            {value === 'common' && amounts && rate && <StrengthRow s={amounts} has={() => valueOf(o, rate)} set={set} />}
-            {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={o} a={a} />)}
+            {names.map(n => all.find(a => a.name === n)).map(a => a && <SceneField key={a.name} o={{ layer, of: 'particles' }} a={a} />)}
           </div>
         </Section>
       ))}

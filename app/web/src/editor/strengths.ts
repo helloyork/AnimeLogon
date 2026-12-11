@@ -1,4 +1,4 @@
-// The strengths an effect is offered in (the row over its values), and the amounts particles are.
+// The strengths an effect is offered in (its presets), and the amounts particles are.
 import type { Key } from '../i18n';
 import type { Values } from './scene';
 
@@ -27,6 +27,12 @@ export const AMOUNTS: Record<string, Strengths> = {
   fireflies: three(many, { rate: 4 }, { rate: 8 }, { rate: 16 }),
   stars: three(many, { rate: 20 }, { rate: 60 }, { rate: 80 }),
   dust: three(many, { rate: 6 }, { rate: 15 }, { rate: 30 }),
+};
+// Those offered to choose from at the top of an effect's card (PresetPick.tsx): only where two or more values go
+// together. Of one value, its slider is the choice; the strengths still say what it most often is (scenewords.ts).
+export const presetsOf = (as: string, type: string): Strengths | undefined => {
+  const s = strengthsOf(as, type);
+  return s && Object.keys(s[0][1]).length > 1 ? s : undefined;
 };
 // Which of them its values are at, or -1.
 export const strengthAt = (s: Strengths, has: (name: string) => string) => s.findIndex(([, v]) => Object.entries(v).every(([k, x]) => Math.abs(+has(k) - Number(x)) < 1e-6));
