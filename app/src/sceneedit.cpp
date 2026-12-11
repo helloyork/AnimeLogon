@@ -406,7 +406,7 @@ Result FromPicture(const std::wstring &name, const std::wstring &pixels, int wid
     auto side = [unit](int v) { return std::to_wstring(std::clamp((int)std::lround(v * unit), 16, 16384)); };
     std::wstring called(Trim(name.substr(0, 64)));
     if (called.empty()) called = i18n::Tr("project.unnamed");
-    Scene s(Element{L"scene", {{L"format", L"2"}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
+    Scene s(Element{L"scene", {{L"format", std::to_wstring(sg::kFormat)}, {L"name", called}, {L"width", side(width)}, {L"height", side(height)}}, {}, 0});
     const std::wstring image = s.AddAsset(L"image", L"pictures", pixels);
     for (const Cut &c : cuts) {
         const std::wstring source = c.picture.empty() ? image : s.AddAsset(L"image", L"pictures", c.picture);

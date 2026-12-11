@@ -336,10 +336,11 @@ private:
         return true;
     }
 
-    // Sets a property that is `now` at rest: as it is written, or through the keys or the drive that set it.
+    // Sets a property that is `now` at rest: as it is written, or through the keys or the drive that set it. Additive
+    // keys add to that, so they stay as they are.
     void SetTo(Node *n, const wchar_t *property, double now, double to) {
         for (sg::Motion &m : n->motions) {
-            if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive)) continue;
+            if (m.property != property || (m.kind != sg::MotionKind::Keys && m.kind != sg::MotionKind::Drive) || m.add) continue;
             // Sizes grow in proportion; places and angles move along.
             const bool size = now > 0 && (!wcscmp(property, L"width") || !wcscmp(property, L"height"));
             const auto change = [&](std::wstring *value) {

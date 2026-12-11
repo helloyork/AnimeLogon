@@ -102,6 +102,37 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"sway.lean", L"How far the tip is turned all the time, in degrees, as by a steady wind."},
     {L"sway.phase", L"A head start, in swings. Strands side by side look best 0.05 to 0.1 apart."},
     {L"sway.seed", L"Picks another irregularity."},
+    {L"scene.length", L"The main timeline, in seconds: `<keys>` that follow neither a `duration`, a `clip` nor `by` run along "
+                      L"it, over and over."},
+    {L"clip.length", L"Seconds of one run. Its keys' `at` are from 0 to this. Needed unless the clip follows `by`."},
+    {L"clip.repeat", L"`once` holds the last keys after one run; `loop` runs again; `bounce` runs there and back."},
+    {L"clip.delay", L"Seconds after the scene starts before the first run."},
+    {L"clip.gap", L"Rests at the first keys between runs, for a time picked anew each time from this range: `3-6`. Every "
+                  L"`<keys>` in the clip rests and runs at the same moments."},
+    {L"clip.seed", L"Picks other rests. Without it a clip's rests come from its id, so clips with the same `gap` still rest at "
+                   L"different moments."},
+    {L"clip.by", L"Follows this input instead of time: its keys' `at` are values of it, as `clock.day` 0 to 1 or `wake`. "
+                 L"Takes none of the time's attributes."},
+    {L"clip.smoothing", L"With `by=\"audio.*\"`, how gently it follows the sound, as a `<drive>`'s."},
+    {L"keys.duration", L"Seconds of a run of the keys' own, with `repeat`, `delay` and `gap`, as a clip of their own."},
+    {L"keys.repeat", L"With `duration`: as a clip's."},
+    {L"keys.delay", L"With `duration`: as a clip's."},
+    {L"keys.gap", L"With `duration`: as a clip's, its rests the keys' own."},
+    {L"keys.clip", L"Follows that clip's time or input, as every `<keys>` in it does."},
+    {L"keys.by", L"Follows this input: the keys' `at` are its values, and between them the value follows the curve the "
+                 L"keys and their eases make. Below the first and above the last the value holds."},
+    {L"keys.smoothing", L"With `by=\"audio.*\"`, how gently it follows the sound, as a `<drive>`'s."},
+    {L"keys.add", L"`true` adds the keys' value, times `weight`, to what the property is otherwise, instead of setting "
+                  L"it. A property takes any number of additive keys besides one `<keys>` or `<drive>` that sets it. An "
+                  L"additive `<keys>` may have an `id`."},
+    {L"keys.weight", L"With `add`: how much of the keys' value is added. Moved as `<id>.weight` by a motion beside the "
+                     L"keys, which needs the keys' `id`."},
+    {L"key.at", L"Seconds into what the keys follow, from 0 to its length; or with an input, a value of it. In order."},
+    {L"key.value", L"The property's value at `at`."},
+    {L"key.ease", L"How the value goes from this key to the next: `linear`, `smooth`, `in` (slow, then fast), `out` (fast, "
+                  L"then slow), `step` (holds, then jumps), `bezier`, or `auto`, a smooth curve through the keys that never "
+                  L"goes past any of them and is flat at the first and the last."},
+    {L"key.bezier", L"With `ease=\"bezier\"`: the curve's two control points, as CSS's `cubic-bezier`."},
     {L"fill.color", L"The fill's colour."},
     {L"fill.colors", L"A gradient instead of one colour."},
     {L"fill.gradient", L"Which way the gradient runs: top to bottom, or left to right."},
@@ -334,8 +365,11 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
 }
 
 struct Tally {
-    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0;
+    int layers = 0, fills = 0, emitters = 0, groups = 0, effects = 0, shaderEffects = 0, motions = 0, bones = 0, keys = 0;
     double particles = 0;
+    void Keys(const std::vector<sg::Motion> &list) {
+        for (const auto &m : list) keys += (int)m.keys.size();
+    }
 };
 void Count(const sg::Node &n, Tally *t) {
     switch (n.kind) {
@@ -355,8 +389,12 @@ void Count(const sg::Node &n, Tally *t) {
     }
     for (const auto &e : n.effects) (e.source.empty() ? t->effects : t->shaderEffects) += 1;
     t->motions += (int)n.motions.size();
+    t->Keys(n.motions);
     t->bones += (int)n.bones.size();
-    for (const auto &b : n.bones) t->motions += (int)b.motions.size() + b.sways;
+    for (const auto &b : n.bones) {
+        t->motions += (int)b.motions.size() + b.sways;
+        t->Keys(b.motions);
+    }
     for (const auto &c : n.children) Count(c, t);
 }
 
@@ -388,7 +426,7 @@ bool SoundLength(const std::wstring &name, const std::vector<uint8_t> &bytes, do
 void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vector<std::wstring> *warnings, std::vector<std::wstring> *summary) {
     const auto xmlFile = c.files.find(L"scene.xml");
     if (xmlFile == c.files.end()) { problems->push_back(L"scene.xml is missing"); return; }
-    if (xmlFile->second.size() > 256 * 1024) { problems->push_back(L"scene.xml is larger than 256 KB"); return; }
+    if (xmlFile->second.size() > sg::kMaxTextBytes) { problems->push_back(Format(L"scene.xml is larger than %zu KB", sg::kMaxTextBytes >> 10)); return; }
     sg::Document d;
     std::wstring why;
     if (!sg::Parse(std::string_view((const char *)xmlFile->second.data(), xmlFile->second.size()), sg::Mode::Package, &d, &why)) {
@@ -497,7 +535,9 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                                            L"past it; an overlay should say depth=\"0\"", n.line));
     Tally t;
     for (const sg::Node &n : d.nodes) Count(n, &t);
-    summary->push_back(Format(L"\"%s\": stage %d x %d, still picture at %g s", d.name.c_str(), d.width, d.height, d.still));
+    t.Keys(d.camera);
+    summary->push_back(Format(L"\"%s\": stage %d x %d, still picture at %g s, main timeline %g s", d.name.c_str(), d.width, d.height, d.still,
+                              d.length));
     std::wstring holds;
     const auto count = [&](int n, const wchar_t *one, const wchar_t *many) {
         if (n) holds += (holds.empty() ? L"" : L", ") + Format(L"%d %s", n, n == 1 ? one : many);
@@ -511,6 +551,8 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     count(t.shaderEffects, L"effect shader", L"effect shaders");
     count(t.bones, L"moving bone", L"moving bones");
     count(t.motions, L"motion", L"motions");
+    count(t.keys, L"key", L"keys");
+    count((int)d.clips.size(), L"clip", L"clips");
     count((int)d.settings.size(), L"setting", L"settings");
     if (!d.camera.empty()) holds += L", a moving camera";
     summary->push_back(holds);
@@ -617,6 +659,11 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
                 const auto about = kEffects.find(type);
                 if (about == kEffects.end()) missing->push_back(L"effect " + type);
                 else s += about->second + L"\n\n";
+            } else if (element == L"scene" || element == L"clip" || element == L"keys" || element == L"key") {
+                if (element == L"scene")
+                    s += L"\n## The timeline\n\nThe main timeline's length, clips and keys; how they fit together is in "
+                         L"[scene-format.md](scene-format.md).\n";
+                s += L"\n### `<" + element + L">`\n\n";
             } else {
                 s += element == L"node" ? L"\n## Every node\n\n`<layer>`, `<fill>`, `<particles>` and `<group>` all take these.\n\n"
                                         : L"\n## `<" + element + L">`\n\n";
@@ -651,7 +698,7 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     }
 
     s += L"\n## Limits\n\n| What | At most |\n|---|---|\n";
-    s += L"| `scene.xml` | 256 KB, UTF-8 |\n";
+    s += Format(L"| `scene.xml` | %zu KB, UTF-8 |\n", sg::kMaxTextBytes >> 10);
     s += Format(L"| Nodes, groups included | %zu |\n", sg::kMaxNodes);
     s += Format(L"| Group nesting | %zu levels |\n", sg::kMaxNesting);
     s += Format(L"| Effects on one node | %zu |\n", sg::kMaxEffectsPerNode);
@@ -667,8 +714,10 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Rigs | %zu, %zu bones and %zu vertices each, %zu vertices together |\n", sg::kMaxRigs, rig::kMaxBones, rig::kMaxVertices,
                 sg::kMaxRigVertices);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
-    s += Format(L"| Motions on one node, or on one bone | %zu |\n", sg::kMaxMotionsPerNode);
+    s += Format(L"| Motions on one node, on one bone, or on the camera | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
+    s += Format(L"| Keys in the scene | %zu |\n", sg::kMaxAllKeys);
+    s += Format(L"| Clips | %zu |\n", sg::kMaxClips);
     s += Format(L"| Video memory of all pictures once compressed | %zu MB (300 MB or less is best) |\n", sg::kMaxTextureBytes >> 20);
     s += L"| A picture's longer side | 8192 pixels; larger ones are scaled down when imported |\n";
     *out = std::move(s);

@@ -671,6 +671,20 @@ TEST(SceneMomentIsDrawnTheSameWhateverWasDrawnBefore) {
                                                          "<effect type=\"tint\" color=\"#40FF80\" amount=\"0.5\" mask=\"tip\"/></layer>" + specks +
                                                          "<particles id=\"far\" preset=\"dust\" distance=\"0.1 0.9\" focus=\"0.2\" defocus=\"0.7\" size=\"6\"/>" + camera,
          {L"g", L"o"}},
+        // Format 3's timeline: a clip with random rests that a layer's opacity, an additive tilt and a bone's additive
+        // keys follow together, keys on the main timeline with automatic eases, and a weight moved by waking.
+        {L"clips, additive keys and automatic eases",
+         "<clips><clip id=\"wink\" length=\"0.6\" repeat=\"once\" gap=\"0.5-1.5\"/></clips>" + back +
+             Layer(sway + "<bone id=\"red-3\"><keys property=\"rotation\" add=\"true\" clip=\"wink\"><key at=\"0\" value=\"0\" ease=\"auto\"/>"
+                          "<key at=\"0.3\" value=\"25\" ease=\"auto\"/><key at=\"0.6\" value=\"0\"/></keys></bone>"
+                          "<keys property=\"opacity\" clip=\"wink\"><key at=\"0\" value=\"1\" ease=\"auto\"/><key at=\"0.3\" value=\"0.3\" ease=\"auto\"/>"
+                          "<key at=\"0.6\" value=\"1\"/></keys>"
+                          "<keys property=\"x\"><key at=\"0\" value=\"20\" ease=\"auto\"/><key at=\"5\" value=\"70\" ease=\"auto\"/><key at=\"12\" value=\"20\"/></keys>"
+                          "<keys property=\"rotation\" add=\"true\" id=\"tilt\" clip=\"wink\"><key at=\"0\" value=\"0\"/><key at=\"0.3\" value=\"8\"/>"
+                          "<key at=\"0.6\" value=\"0\"/></keys><drive property=\"tilt.weight\" by=\"wake\" from=\"1\" to=\"0.5\"/>",
+                   " y=\"40\"") +
+             specks + camera,
+         {L"l"}},
     };
     for (const Case &c : cases) {
         scene::Files library;

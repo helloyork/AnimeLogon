@@ -21,12 +21,19 @@
 
 namespace animelogon::scenegraph {
 
-constexpr int kFormat = 2;
+// The format Write() writes. Parse() also reads format 2, which is format 3 without what came with it (the
+// scene's length, clips, automatic eases, additive keys and keys driven by data): read as 3, it means the same.
+constexpr int kFormat = 3;
 constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEffects = 32;
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
-constexpr size_t kMaxMotionsPerNode = 16, kMaxKeys = 64, kMaxTextBytes = 256 * 1024;
+// Motions of one node, one bone or the camera; keys in one <keys>, and in the whole scene. A key takes some 40 to
+// 60 bytes as Write() lays it out, so the text can hold every key a scene may have.
+constexpr size_t kMaxMotionsPerNode = 64, kMaxKeys = 256, kMaxAllKeys = 8192, kMaxClips = 64;
+constexpr size_t kMaxTextBytes = 512 * 1024;
 constexpr size_t kMaxSounds = 16;
+// The main timeline's length in seconds when the scene does not say.
+constexpr double kDefaultLength = 12;
 constexpr size_t kMaxRigs = 8, kMaxRigVertices = 32768;  // the vertices of all of them together
 // A sound is short: a greeting, a chime.
 constexpr double kMaxSoundSeconds = 30;
@@ -48,7 +55,9 @@ struct Asset {
 enum class NodeKind { Layer, Fill, Particles, Group };
 enum class MotionKind { Keys, Wave, Wander, Drive };
 enum class Repeat { Once, Loop, Bounce };
-enum class Ease { Linear, Smooth, In, Out, Step, Bezier };
+// `Auto` is a curve through the keys with its slope at each key taken from the keys either side, flat at the
+// first and last key and where the values turn, and never past either key of a stretch.
+enum class Ease { Linear, Smooth, In, Out, Step, Bezier, Auto };
 
 using Attributes = std::vector<std::pair<std::wstring, std::wstring>>;  // in written order
 
@@ -59,18 +68,39 @@ struct Key {
     std::array<float, 4> bezier{};
 };
 
-// <keys> and <drive> set a property's value (at most one of them per property); <wave> and
-// <wander> add to it.
+// <clip>: a run of time that <keys> anywhere in the scene can follow together, so that what they move stays
+// in step (two eyelids that blink at once): its own length, repeat, delay and random rests, the same for
+// every <keys> in it. One with `by` follows data or a setting instead of time: the `at` of its keys are
+// that input's values.
+struct Clip {
+    std::wstring id;
+    double length = 0, delay = 0, gapMin = 0, gapMax = 0;
+    Repeat repeat = Repeat::Loop;
+    std::wstring by;          // a number data name or $setting; empty for time
+    double smoothing = 0.5;   // by the sound, as a drive's
+    uint32_t seed = 0;        // picks the rests: from the clip's id and its written `seed`, so it is the clip's alone
+    int line = 0;
+};
+
+// <keys> and <drive> set a property's value (at most one of them per property); additive <keys add="true">
+// add to it, each times its weight, as many as there are; <wave> and <wander> add to that.
+//
+// Keys follow, by what they say: `by` (an input, whose values their `at` are), `clip` (a <clip>'s time or
+// input), `duration` (a run of their own, with `repeat`, `delay` and `gap`), or none of these: the scene's
+// main timeline, `length` seconds long and looping.
 struct Motion {
     MotionKind kind = MotionKind::Keys;
-    std::wstring property;  // "x", "opacity", "<effect id>.<parameter>"
+    std::wstring property;  // "x", "opacity", "<effect id>.<parameter>", "<additive keys id>.weight"
     double duration = 0, delay = 0, gapMin = 0, gapMax = 0;
     Repeat repeat = Repeat::Loop;
     std::vector<Key> keys;
+    std::wstring clip;                      // keys: the <clip> they follow
+    bool add = false;                       // keys: added to the property, times `weight`
+    std::wstring id, weight;                // additive keys: an id to move the weight by, and the weight (0..1, $setting)
     std::wstring amplitude, period, phase;  // wave, wander: literals or $setting
-    std::wstring by, from, to;              // drive: a data name or $setting, and the values it maps onto
+    std::wstring by, from, to;              // drive, keys: a data name or $setting; drive: the values it maps onto
     double inLow = 0, inHigh = 1;           // drive: the input range mapped onto from..to
-    double smoothing = 0.5;                 // drive by the sound: 0 as it is heard .. 1
+    double smoothing = 0.5;                 // drive or keys by the sound: 0 as it is heard .. 1
     int line = 0;
 };
 
@@ -128,18 +158,21 @@ struct Document {
     std::wstring name, author;
     int width = 1920, height = 1080;
     double still = 0;
+    double length = kDefaultLength;  // the main timeline, in seconds
     std::vector<Setting> settings;
     std::vector<Asset> assets;
+    std::vector<Clip> clips;
     std::vector<Motion> camera;
     std::vector<Node> nodes;
     Greeting greeting;
-    xml::Element xml;
+    xml::Element xml;  // as read, but with format="3" whatever format it was read as
     const Asset *FindAsset(std::wstring_view id) const;
     const Setting *FindSetting(std::wstring_view id) const;
+    const Clip *FindClip(std::wstring_view id) const;
 };
 
 bool Parse(std::string_view utf8, Mode mode, Document *out, std::wstring *why);
-// The canonical text of the document as parsed.
+// The canonical text of the document as parsed, always as format 3.
 std::string Write(const Document &document);
 // Each asset file as written in the package, and the name it has in the library, in a stable order.
 std::vector<std::pair<std::wstring, std::wstring>> StoredNames(const Document &document);
@@ -300,7 +333,9 @@ std::vector<std::wstring> EffectTypes();
 // What the reader takes, from the same tables it checks against, for the format's reference and for the
 // settings app's controls.
 struct AttributeInfo {
-    std::wstring element;  // "node" (every node), "layer", "fill", "particles", "bone", "sway", or "effect <type>"
+    // "node" (every node), "layer", "fill", "particles", "bone", "sway", "effect <type>"; and of the timeline,
+    // "scene" (its length), "clip", "keys" and "key"
+    std::wstring element;
     std::wstring name;
     std::wstring values;   // the values taken, in words
     std::wstring fallback; // the value when the attribute is not written, empty for none
@@ -354,7 +389,7 @@ bool Unpack(const uint8_t *bytes, size_t size, Files *files, std::wstring *why);
 // A file inside a package: up to four segments of letters, digits, '.', '_' and '-', none
 // starting with a dot and none a device name.
 bool IsPackagePath(std::wstring_view path);
-// The `format` a scene.xml declares: 2 for this one, 1 for the first scene format, 0 when the text
+// The `format` a scene.xml declares: 3 or 2 for this one, 1 for the first scene format, 0 when the text
 // is not a scene at all.
 int FormatOf(std::string_view utf8);
 // The picture the user chose for an <image> setting, as the renderer is handed it beside the scene's
