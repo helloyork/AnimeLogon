@@ -1,6 +1,7 @@
 #include "childside.h"
 #include "renderer.h"
 #include "protocol.h"
+#include "animelogon/gpulost.h"
 #include "animelogon/lottiebake.h"
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
@@ -26,8 +27,14 @@ int wmain(int argc, wchar_t **argv) {
     auto *status = static_cast<ipc::Status *>(MapViewOfFile(handles[2], FILE_MAP_WRITE, 0, 0, command->outputBytes));
     const auto *bytes = static_cast<const uint8_t *>(MapViewOfFile(handles[1], FILE_MAP_READ, 0, 0, command->inputBytes));
     if (!status || !bytes) return 3;
+    // Once there is a device, a failure on one that has stopped working says why it stopped (gpulost.h): what
+    // fails then -- a frame not drawn, the shared frame not taken -- is only where the reset was noticed.
+    ID3D11Device *removable = nullptr;
     auto fail = [&](const std::wstring &error, HRESULT hr = E_FAIL) {
-        wcsncpy_s(status->error, error.c_str(), _TRUNCATE); status->result = hr; InterlockedExchange(&status->state, -1); return 4;
+        std::wstring said = error;
+        if (const HRESULT removed = removable ? removable->GetDeviceRemovedReason() : S_OK; removed != S_OK)
+            said += L"; the graphics device was removed: " + gpu::RemovedReason(removed);
+        wcsncpy_s(status->error, said.c_str(), _TRUNCATE); status->result = hr; InterlockedExchange(&status->state, -1); return 4;
     };
     HANDLE token = nullptr; DWORD ac = 0, restricted = 0, n = 0;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return fail(L"renderer token cannot be checked");
@@ -68,6 +75,7 @@ int wmain(int argc, wchar_t **argv) {
     HRESULT hr = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         levels, std::size(levels), D3D11_SDK_VERSION, &device, nullptr, &context);
     if (FAILED(hr)) return fail(L"cannot create hardware scene device", hr);
+    removable = device.Get();
     ComPtr<ID3D11Device1> device1; ComPtr<ID3D11Texture2D> output, video;
     ComPtr<IDXGIKeyedMutex> mutex, videoMutex;
     if (FAILED(device.As(&device1)) || FAILED(device1->OpenSharedResource1(handles[3], IID_PPV_ARGS(&output))) ||

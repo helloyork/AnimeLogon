@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "animelogon/files.h"
+#include "animelogon/gpulost.h"
 #include "animelogon/layers.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
@@ -476,12 +477,25 @@ void Presenter::ReleaseDevice() {
     context_.Reset();
     device_.Reset();
     lost_ = false;
+    removed_ = S_OK;
 }
 
 bool Presenter::DeviceLost() {
     if (!device_) return false;
-    if (!lost_ && device_->GetDeviceRemovedReason() != S_OK) lost_ = true;
+    if (!lost_ && device_->GetDeviceRemovedReason() != S_OK) Lose(nullptr, S_OK);
     return lost_;
+}
+
+void Presenter::Lose(const wchar_t *what, HRESULT hr) {
+    if (lost_) return;
+    lost_ = true;
+    removed_ = device_ ? device_->GetDeviceRemovedReason() : S_OK;
+    const std::wstring reason = animelogon::gpu::RemovedReason(removed_);
+    if (what)
+        ALOG(L"present: the graphics device is lost -- %s failed (0x%08X); its removed reason is %s", what, (unsigned)hr,
+             reason.c_str());
+    else
+        ALOG(L"present: the graphics device is lost; its removed reason is %s", reason.c_str());
 }
 
 bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t *windowClass, HINSTANCE instance,
@@ -524,7 +538,7 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
             if (FAILED(hr)) {
                 ALOG(L"present: no swap chain for the %ldx%ld box around the displays (0x%08X) -- one for each display",
                      box.right - box.left, box.bottom - box.top, hr);
-                if (IsLost(hr)) lost_ = true;
+                if (IsLost(hr)) Lose(L"making the swap chain for the displays", hr);
                 wall.Reset();
             } else {
                 ALOG(L"present: one swap chain of %ldx%ld for the %zu displays", box.right - box.left, box.bottom - box.top, shown.size());
@@ -580,7 +594,7 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
         if (SUCCEEDED(hr)) hr = w.target->SetRoot(w.visual.Get());
         if (FAILED(hr)) {
             ALOG(L"present: composition setup failed (0x%08X)", hr);
-            if (IsLost(hr)) lost_ = true;
+            if (IsLost(hr)) Lose(L"setting up a window's composition", hr);
             DestroyWindow(w.hwnd);
             DestroyWindows();
             return false;
@@ -849,7 +863,8 @@ bool Presenter::Draw(size_t i, const Picture &pic, float dim, ID3D11Texture2D *b
     ComPtr<ID3D11RenderTargetView> rtv;
     const HRESULT hr = device_->CreateRenderTargetView(back, nullptr, &rtv);
     if (FAILED(hr)) {
-        if (IsLost(hr) || DeviceLost()) lost_ = true;
+        if (IsLost(hr)) Lose(L"CreateRenderTargetView", hr);
+        else DeviceLost();
         return false;
     }
     Params p{};
@@ -1153,7 +1168,8 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         ComPtr<ID3D11Texture2D> back;
         HRESULT hr = windows_.front().swapChain->GetBuffer(0, IID_PPV_ARGS(&back));
         if (FAILED(hr)) {
-            if (IsLost(hr) || DeviceLost()) lost_ = true;
+            if (IsLost(hr)) Lose(L"GetBuffer of the displays' swap chain", hr);
+            else DeviceLost();
             return false;
         }
         for (Window &w : windows_) {
@@ -1164,7 +1180,7 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         }
         hr = windows_.front().swapChain->Present(0, 0);
         if (FAILED(hr)) {
-            if (IsLost(hr)) lost_ = true;
+            if (IsLost(hr)) Lose(L"Present of the displays' swap chain", hr);
             return false;
         }
     }
@@ -1176,13 +1192,14 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         ComPtr<ID3D11Texture2D> back;
         HRESULT hr = w.swapChain->GetBuffer(0, IID_PPV_ARGS(&back));
         if (FAILED(hr)) {
-            if (IsLost(hr) || DeviceLost()) lost_ = true;
+            if (IsLost(hr)) Lose(L"GetBuffer of a display's swap chain", hr);
+            else DeviceLost();
             return false;
         }
         if (!Draw(i, i < pictures.size() ? pictures[i] : Picture{}, dim, back.Get())) return false;
         hr = w.swapChain->Present(0, 0);
         if (FAILED(hr)) {
-            if (IsLost(hr)) lost_ = true;
+            if (IsLost(hr)) Lose(L"Present of a display's swap chain", hr);
             return false;
         }
     }

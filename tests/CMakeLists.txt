@@ -379,6 +379,10 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_scene_preview)
 # settings app's pictures and a theme's cover alike.
 target_sources(animelogon_tests PRIVATE layers_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/presenter.cpp)
 target_link_libraries(animelogon_tests PRIVATE dcomp dwmapi dxguid)
+# A graphics device that stops working says why (common gpulost.h), the presenter's on a Direct3D 12 device
+# removed on purpose; and a machine that stopped is not counted against a scene (overlay/src/stallclock.h).
+target_sources(animelogon_tests PRIVATE gpulost_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE d3d12)
 # A layer bent by bones: its mesh, weights, pose and sway, and the file that keeps them.
 target_sources(animelogon_tests PRIVATE rig_tests.cpp)
 # The same in scenes: the format, the rigs checked, and bent layers drawn.

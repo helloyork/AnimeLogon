@@ -4,6 +4,7 @@
 #include <set>
 #include "animelogon/scenehost.h"
 #include "presenter.h"
+#include "stallclock.h"
 #include "wallhealth.h"
 // Renderers survive an appearance. A failure is counted once per lock, and stored (wallhealth.h) so a
 // graphics reset followed by a new overlay does not erase the consecutive-failure limit.
@@ -62,5 +63,8 @@ private:
     // The power state at the start of this lock asked for the still picture.
     bool stillThisLock_ = false;
     bool live_ = false;
+    // The turns of the loop the scenes are looked at on while they run: one long after the one before
+    // is the machine having stopped, not a scene (stallclock.h).
+    stallclock::Looks looks_;
     WallpaperHealth &health_;
 };

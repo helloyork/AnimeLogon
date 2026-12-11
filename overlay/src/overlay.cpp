@@ -29,6 +29,7 @@
 #include "animelogon/backendhost.h"
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
+#include "animelogon/gpulost.h"
 #include "animelogon/hanforms.h"
 #include "animelogon/instance.h"
 #include "animelogon/i18n.h"
@@ -1162,7 +1163,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
 
     // A device lost while parked is replaced by starting a fresh process.
     if (presenter.DeviceLost()) {
-        scenes.Begin(); scenes.FailAll(L"graphics device was reset while preparing this lock"); scenes.End();
+        scenes.Begin();
+        scenes.FailAll(L"graphics device was reset while preparing this lock (" +
+                       animelogon::gpu::RemovedReasonCode(presenter.RemovedReason()) + L")");
+        scenes.End();
         ALOG(L"overlay: the graphics device was lost while parked -- exiting so a fresh one starts");
         return LiveEnd::Leave;
     }
@@ -1890,9 +1894,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             scene = scene || target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin ||
                     target.wallpaper.source == plan::Source::Web;
         if (!scene) return false;
-        scenes.FailAll(L"graphics device was reset");
-        webs.FailAll(L"graphics device was reset");
-        plugins.FailAll(L"graphics device was reset");
+        // With the device's removed reason, which tells a reset of the card over this program's own work
+        // from one over something else's, or a driver that went (gpulost.h).
+        const std::wstring reason = animelogon::gpu::RemovedReasonCode(presenter.RemovedReason());
+        const std::wstring why = L"graphics device was reset (" + reason + L")";
+        scenes.FailAll(why);
+        webs.FailAll(why);
+        plugins.FailAll(why);
         std::vector<Presenter::Target> cpuTargets;
         const auto monitors = animelogon::EnumerateMonitors();
         const RECT wall = animelogon::VirtualBounds(monitors);
@@ -1919,7 +1927,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         power = RegisterPowerSettingNotification(g_overlay.inputWindow,&kConsoleDisplayState,DEVICE_NOTIFY_WINDOW_HANDLE);
         audio.FadeOut(.2f); emergency = true;
         g_overlay.displaysChanged = false;
-        ALOG(L"scene: graphics reset -- CPU static cover is up; input and fade remain active");
+        ALOG(L"scene: graphics reset (%s) -- CPU static cover is up; input and fade remain active", reason.c_str());
         return true;
     };
     if (presenter.DeviceLost() && !staticAfterReset()) {

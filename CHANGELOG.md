@@ -97,6 +97,7 @@ Changes merged into the develop branch for the next release.
 - In the Editor, a component under a layer, once selected, is what a drag on the stage moves, also right after a click on it. Before, a click and then a drag moved the layer in front of it.
 - In the Editor, a line of bones drawn beside a figure or off the picture is refused with a message saying so. Before, it made bones that moved nothing.
 - In the Editor, a layer cut out of a picture is named in the Editor's language.
+- When the whole PC stops for a few seconds while the lock screen is up, as a virtual machine does while its host takes a screenshot of it, a scene or plug-in wallpaper goes on moving once the PC is back, and that lock is not counted as one it failed. Before, a scene stopped and showed its still picture, and after three such locks in a row only the still.
 
 ## 1.2.1
 

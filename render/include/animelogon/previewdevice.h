@@ -10,6 +10,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <memory>
 
 namespace animelogon {
@@ -22,10 +23,11 @@ struct PreviewDevice {
 
     // Nothing can be drawn on it any more (its card went away or was reset), or the card was to be
     // chosen again since it was made (ChooseCardAgain): whoever holds it lets go of it, with all they
-    // made on it, and asks for another.
+    // made on it, and asks for another. The first time it is found lost, the log says why (gpulost.h).
     bool Stale() const;
 
     long chosen = 0;  // how often the card had been chosen again when it was made
+    mutable std::atomic<bool> told{false};  // its loss has been logged
 };
 
 // This thread's device, made when nobody here holds one or the one held is stale; WARP's where there

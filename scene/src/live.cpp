@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 #include <utility>
+#include "animelogon/gpulost.h"
 #include "animelogon/log.h"
 #include "animelogon/text.h"
 #include "protocol.h"
@@ -617,7 +618,7 @@ bool Live::Failed(std::wstring *why) const {
     if (s_->host.Failed(why)) return true;
     if (s_->broken) return !Fail(why, L"the renderer is out of step with the scene's updates");
     if (const HRESULT removed = s_->device->GetDeviceRemovedReason(); FAILED(removed))
-        return !Fail(why, Format(L"the graphics card was reset (0x%08X)", removed));
+        return !Fail(why, L"the graphics card was reset: " + gpu::RemovedReason(removed));
     if (s_->Stalled()) return !Fail(why, L"the renderer has stopped answering");
     return false;
 }

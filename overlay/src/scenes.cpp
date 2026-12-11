@@ -86,6 +86,7 @@ void Scenes::Power(bool onBattery, bool saver) {
 }
 void Scenes::Begin() {
     live_ = true;
+    looks_.Forget();
     for (auto &[id,e] : entries_) {
         e.active = e.failures < 3 && !e.blocked && !e.staticOnly && !stillThisLock_; e.fade = 0; e.last = GetTickCount64(); e.frames = 0;
         if (e.active && e.failed) { e.failed = false; Fail(e.id,L"renderer could not be prepared"); }
@@ -136,6 +137,15 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
     // Drawing faster than the display shows frames gains nothing.
     const float rate = fps == kFpsStill ? 0.f : fps == kFpsDisplay ? refresh : std::min((float)fps, refresh);
     const bool moving = draw && rate > 0;
+    // Seconds since the turn before: the whole machine was stopped, the scenes with it, and the time
+    // without a new frame each is allowed starts again from now rather than counting against them.
+    ULONGLONG gap = 0;
+    if (!live_ || !moving) looks_.Forget();
+    else if (looks_.After(now,&gap)) {
+        bool running = false;
+        for (auto &[id,e] : entries_) if (e.host && e.active && !e.failed) { e.last = now; running = true; }
+        if (running) ALOG(L"scene: %llu ms passed between two turns of the loop (the machine or this process stopped) -- the scenes' time without a new frame starts again",gap);
+    }
     for (auto &[id,e] : entries_) {
         if (!e.host || e.failed) continue;
         if (!Arrived(e,now)) { changed = changed || e.failed; continue; }
@@ -168,6 +178,7 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
 }
 void Scenes::Pause() {
     live_ = false;
+    looks_.Forget();
     for (auto &[id,e] : entries_) if (e.host) {
         scene::Inputs own;
         own.framing = e.framing; own.pieces = e.pieces;

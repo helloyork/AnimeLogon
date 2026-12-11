@@ -45,7 +45,11 @@ public:
     void ReleaseDevice();
     ID3D11Device *device() const { return device_.Get(); }
     IMFDXGIDeviceManager *videoManager() const { return manager_.Get(); }
+    // Whether the device stopped working (its card was reset or went away). The first time that is
+    // found -- here, or by a call failing -- the log says what failed and the device's removed reason.
     bool DeviceLost();
+    // That reason (gpulost.h) once the device is lost; S_OK until then.
+    HRESULT RemovedReason() const { return removed_; }
 
     // Windows are created hidden, on the calling thread's desktop, one for each target with an
     // area. With `keepOld` the windows there were stay up, still showing their last picture,
@@ -229,6 +233,9 @@ private:
     };
 
     bool CreateShaders();
+    // The device is lost: `what` (null when only the device itself says so) failed with `hr`. Logged
+    // once, with the removed reason.
+    void Lose(const wchar_t *what, HRESULT hr);
     void Read(const std::wstring &id, const std::wstring &path, float gain, float offset, const plan::Layer *layer);
     // Works out the steps target `i` is drawn in, its layers among its components.
     void Settle(size_t i);
@@ -269,6 +276,7 @@ private:
     bool visible_ = false;
     float opacity_ = -1.0f;
     bool lost_ = false;
+    HRESULT removed_ = S_OK;
     ComponentLayer *components_ = nullptr;
     std::vector<std::vector<size_t>> componentsPerTarget_;
     std::vector<Stack> stacks_;  // by target

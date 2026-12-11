@@ -14,6 +14,7 @@
 #include "bake.h"
 #include "pluginstills.h"
 #include "screen.h"
+#include "stallclock.h"
 
 using namespace animelogon;
 
@@ -308,6 +309,16 @@ bool Plugins::Tick(bool displayOn, bool onGlass) {
     if (starting_ && !Arrived(now)) return failed_;
     // The time the display is dark does not count towards the first frame: the engine draws nothing then.
     if (!displayOn) startedAt_ += now - lastTick_;
+    // Nor does a turn of the loop seconds after the one before: the whole machine was stopped, the engine
+    // with it (stallclock.h). The wait for its next frame starts again.
+    else if (now - lastTick_ > stallclock::kAwayMs) {
+        startedAt_ += now - lastTick_;
+        if (fade_) {
+            lastFrame_ = now;
+            ALOG(L"plugin: %llu ms passed between two turns of the loop (the machine or this process stopped) -- the wait for "
+                 L"the engine's next frame starts again", now - lastTick_);
+        }
+    }
     lastTick_ = now;
     bool changed = false;
     if (engine_.Poll()) {
