@@ -1,13 +1,12 @@
-// 发现 in a version without Steam, which has no Workshop to show: Create a wallpaper, a wallpaper of
-// the person's own across the page, and under it one line with an optional button, both read from
-// discover.json in the repository the first time the page is shown (app/src/updates.h DiscoverCheck)
-// and sent as discoverState, each in every language it is written in; the page shows the one in its
-// own. The link itself stays on the native side, which opens only what it checked itself.
+// 发现 in a version without Steam, which has no Workshop to show: Create a wallpaper, and in the
+// middle of the page one line with an optional button, both read from discover.json in the repository
+// the first time the page is shown (app/src/updates.h DiscoverCheck) and sent as discoverState, each
+// in every language it is written in; the page shows the one in its own. The link itself stays on
+// the native side, which opens only what it checked itself.
 import { useEffect, useSyncExternalStore } from 'react';
 import { currentLang, t } from '../i18n';
-import { listen, send, thumbUrl } from '../native';
-import { openEditor, openLink, useStore } from '../store';
-import type { ThemeEntry } from '../types';
+import { listen, send } from '../native';
+import { openEditor, openLink } from '../store';
 import { Button } from '../ui/controls';
 import { inLanguage } from './language';
 
@@ -55,36 +54,16 @@ export function DiscoverElsewhere() {
       {/* Nothing while it is read: a line that would change a moment later says nothing. */}
       {s.read && (
         <div className="disc-else" role="status">
-          <div className="disc-in">
-            <Banner />
-            <div className="disc-words">
-              <div className="disc-say">
-                <p className="disc-line">{line}</p>
-                {s.steam && <p className="disc-by">{t('discover.by_steam')}</p>}
-              </div>
-              {s.link && <Button className="disc-go" onClick={() => openLink('discover')}>{label}</Button>}
+          <div className="disc-words">
+            <div className="disc-say">
+              <p className="disc-line">{line}</p>
+              {s.steam && <p className="disc-by">{t('discover.by_steam')}</p>}
             </div>
+            {s.link && <Button onClick={() => openLink('discover')}>{label}</Button>}
           </div>
         </div>
       )}
     </main>
-  );
-}
-
-// A wallpaper of the person's own, without the components: the theme in use, else a built-in one,
-// else any; a picture before a wallpaper that moves, which is shown still. None without a theme.
-function Banner() {
-  const s = useStore();
-  const still = (x: ThemeEntry) => x.wallpaperKind === 'image' || x.wallpaperKind === 'builtin';
-  const rank = (x: ThemeEntry) => (still(x) ? 0 : 4) + (x.id === s.lib?.current ? 0 : 2) + (x.builtIn ? 0 : 1);
-  const theme = (s.lib?.themes ?? [])
-    .filter(x => still(x) || x.wallpaperKind === 'video' || x.wallpaperKind === 'scene')
-    .sort((a, b) => rank(a) - rank(b))[0];
-  if (!theme) return null;
-  // Cut from the picture of a display, at the height the theme keeps in view.
-  return (
-    <img className="disc-banner" src={thumbUrl(theme.id, theme.revision, 1920, 0) + '&bare=1'} alt="" draggable={false}
-      style={{ objectPosition: `50% ${Math.round(theme.focus[1] * 100)}%` }} />
   );
 }
 
