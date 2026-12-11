@@ -287,7 +287,9 @@ function groupFields(inst: Instance, g: Group) {
 
 /* --- one component --- */
 function InstanceView({ inst }: { inst: Instance }) {
-  const sections = useSections('component', ['look', 'content', 'layout', 'parts']);
+  // What it shows starts open, as how it looks does: the switches that show or hide its parts, and
+  // a format 2 component's group of them (`<group id="content">`, a card of its own).
+  const sections = useSections('component', ['look', 'content', 'g:content', 'layout', 'parts']);
   // A single panel's own adjustments are on this page, so its row is left out.
   const parts = (inst.parts || []).filter(p => (inst.panels ?? 1) > 1 || p.key.includes('.'));
   // A format 2 component's groups: cards of their own, and rows of the Properties card; or among how it looks.

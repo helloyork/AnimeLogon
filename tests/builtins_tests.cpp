@@ -517,7 +517,9 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
         return 0.0f;
     };
     for (const wchar_t *id : {L"battery", L"media", L"countdown"}) {
-        const skin::Box *flat = plate(drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0"}}));
+        // Kept while its boxes are looked at: they go with the panel.
+        const skin::Panel plain = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0"}});
+        const skin::Box *flat = plate(plain);
         CHECK(flat && flat->style.opacity > 0.0f && blur(flat) == 0.0f);
         const skin::Panel glassy = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
         CHECK(plate(glassy) && plate(glassy)->style.opacity > 0.0f && blur(plate(glassy)) == 0.25f);
@@ -637,6 +639,12 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"spectrum_ring", "inward", {{L"direction", L"down"}}, &sample, true},
         {L"spectrum_ring", "both ways, bass at the top", {{L"direction", L"both"}, {L"spectrum.bass", L"left"}}, &sample, true},
         {L"spectrum_ring", "with a border, large", {{L"center.border", L"0.04"}, {L"spectrum.size", L"5"}}, &sample, true},
+        {L"spectrum_ring", "blocks with a track", {{L"mode", L"blocks"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
+        {L"spectrum_ring", "dots, turning", {{L"mode", L"dots"}, {L"spin", L"on"}}, &sample, true},
+        {L"spectrum_ring", "a line both ways", {{L"mode", L"line"}, {L"direction", L"both"}}, &sample, true},
+        {L"spectrum_ring", "an area turning back", {{L"mode", L"area"}, {L"spin", L"on"}, {L"spin_direction", L"counterclockwise"}}, &sample, true},
+        {L"spectrum", "blocks by height", {{L"mode", L"blocks"}, {L"gradient", L"level"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
+        {L"spectrum", "dots both ways", {{L"mode", L"dots"}, {L"direction", L"both"}}, &sample, true},
         // The cover card with the cover on the right, and the clock whose digits fade.
         {L"media_card", "the cover on the right", {{L"layout.direction", L"reverse"}}, &sample, true},
         {L"media_card", "the cover on the right, no cover", {{L"layout.direction", L"reverse"}}, &bare, true},

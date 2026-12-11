@@ -39,6 +39,8 @@ Changes merged into the develop branch for the next release.
 - Clocks can write the date in another format and in a language of their own, whatever the clock settings say: set **Date format** and **Language** on the component's page. **Clock**, **Analog clock**, **Compact clock** and **Stacked clock** have both, with **Custom** for a format you write, such as `MM.dd EEE`; **Calendar**, **Date card**, **Flip clock**, **Word clock** and **World clock** have the language.
 - For component authors, the ready-made `<datetime/>` gives a component **Date format** and **Language**: `Time.date`, the names of months and weekdays, AM/PM and the component's own translations follow them, with nothing more to write. `<backdrop around="content">` makes the plate take in what stands out beside the element, such as a unit placed past its edge.
 - When a theme uses imported font files, **Export theme package…** can export them with it: tick **Also export font files**. They are saved next to the theme package under their font names, several of them in a folder of their own, and nothing already there is overwritten. The other person imports them under Settings › Fonts.
+- **Audio spectrum** and **Ring spectrum** have more styles: **Blocks**, bars split into blocks like a level meter, and **Dots**, a dot at the tip of each band. The ring can also be a **Line** or a **Filled line** round the circle. **Track opacity**, under Properties › Spectrum, shows faintly how far each band can reach, or the blocks not lit. With **Gradient direction** set to **By height**, each block takes the color of where it is. The ring can turn slowly: turn on **Auto-rotate** and set its speed and direction.
+- For component authors, `<spectrum>` has `shape="ring"`, which draws any `mode` round a circle, the modes `blocks` and `dots`, and the attributes `cells`, `track-opacity` and `spin`. `mode="ring"` still draws bars round a circle.
 
 ### Changed
 
@@ -54,6 +56,7 @@ Changes merged into the develop branch for the next release.
 - The lock screen can be previewed at an upright 9:16 as well: press the arrow beside **Preview lock screen**. A 1280 × 1024 display is called 5:4, no longer 4:3.
 - **Discover** is at the right end of the settings app's top bar in every version, not only the Steam version. **Create a wallpaper** there opens the Editor. Without Steam, the page links to AnimeLogon's page in the Steam store once there is one.
 - In a theme's menu, in the theme library and on the theme's page, **Duplicate…**, **Rename…**, **Credits…**, the two exports, **Publish to the Workshop…**, **New project from this theme** and resetting are now under **Edit**. **Customize**, **Preview lock screen**, favorites, rotation and **Delete…** stay where they were.
+- On a component's page, **Content** is open at first, as **Appearance** is, so that settings such as the ring spectrum's **Center**, which can hide the cover, are easy to find.
 
 ### Fixed
 

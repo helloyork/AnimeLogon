@@ -364,9 +364,10 @@ private:
             D2D1_RECT_F box{};  // in `text`'s pixels, or under `world` for a box panel's
             // A box panel's: how its box is turned and moved into `text`'s pixels.
             D2D1_MATRIX_3X2_F world = D2D1::IdentityMatrix();
-            // Plain colours, or gradients from `start` to `end` (`linear`), mirrored beyond them.
+            // Plain colours, or gradients from `start` to `end` (`linear`), mirrored beyond them, or
+            // round a ring's centre (`radial`: a ring's line or area, its colours laid along its bands).
             Microsoft::WRL::ComPtr<ID2D1Brush> fill, peak;
-            bool linear = false;
+            bool linear = false, radial = false;
             D2D1_POINT_2F start{}, end{};
             // A <spectrum> box's own (format 2 with HTML elements): `line` and `text` then name
             // nothing.

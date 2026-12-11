@@ -28,7 +28,10 @@ const wchar_t *const kEnters[] = {L"fade", L"rise", L"zoom", L"none"};
 const wchar_t *const kFigures[] = {L"proportional", L"tabular"};
 const wchar_t *const kShapes[] = {L"glow", L"plate"};
 const wchar_t *const kModes[] = {L"bars", L"line", L"area"};
-const wchar_t *const kRingModes[] = {L"bars", L"line", L"area", L"ring"};  // format 2's spectrum
+// Format 2's spectrum: its modes (`ring` as `shape="ring"` with bars, as components written before
+// `shape` was have it) and its shapes.
+const wchar_t *const kRingModes[] = {L"bars", L"line", L"area", L"ring", L"blocks", L"dots"};
+const wchar_t *const kSpectrumShapes[] = {L"row", L"ring"};
 const wchar_t *const kDirections[] = {L"up", L"down", L"both"};
 const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
@@ -48,7 +51,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment, RingMode
+    Segment, RingMode, SpectrumShape
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -174,6 +177,7 @@ WordList WordsOf(Type type) {
     case Type::Plot: return Words(kPlots);
     case Type::Easing: return Words(kEasings);
     case Type::RingMode: return Words(kRingModes);
+    case Type::SpectrumShape: return Words(kSpectrumShapes);
     default: return {nullptr, 0};
     }
 }
@@ -347,6 +351,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Playback:
     case Type::Plot:
     case Type::RingMode:
+    case Type::SpectrumShape:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
@@ -1060,7 +1065,16 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.smoothing = a.Number(L"smoothing", s.smoothing);
     const std::wstring mode = a.String(L"mode", L"bars"), direction = a.String(L"direction", L"up");
     const std::wstring bass = a.String(L"bass", L"left"), gradient = a.String(L"gradient", L"horizontal");
-    s.mode = mode == L"line" ? Mode::Line : mode == L"area" ? Mode::Area : mode == L"ring" ? Mode::Ring : Mode::Bars;
+    s.mode = mode == L"line"     ? Mode::Line
+             : mode == L"area"   ? Mode::Area
+             : mode == L"blocks" ? Mode::Blocks
+             : mode == L"dots"   ? Mode::Dots
+                                 : Mode::Bars;
+    // Format 2's own: round a circle, as `mode="ring"` (bars) has been since before `shape` was.
+    s.ring = mode == L"ring" || a.String(L"shape", L"row") == L"ring";
+    s.cells = (int)std::lround(a.Number(L"cells", (float)s.cells));
+    s.track = a.Number(L"track-opacity", s.track);
+    s.spin = a.Number(L"spin", s.spin);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
     s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
@@ -1314,8 +1328,11 @@ const AttributeSpec kChart[] = {
     {L"fill-opacity", Type::Number, 0, 1},    {L"gap", Type::Number, 0, 0.95},
     {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
     {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
-// A <spectrum>'s own in format 2: a ring among its modes, and the ring's inner circle.
-const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode}, {L"inner", Type::Number, 0, 0.95}};
+// A <spectrum>'s own in format 2: its further modes, a row or a ring, the ring's inner circle and
+// turning, the cells of `blocks`, and the track under the bands.
+const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
+                                    {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
+                                    {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
