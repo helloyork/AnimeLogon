@@ -228,6 +228,7 @@ struct Renderer::State {
     struct Posed {
         const rig::Rig *rig = nullptr;
         std::vector<rig::BonePose> pose;
+        std::vector<float> shapes;  // how much of each of the rig's shapes
         std::vector<rig::Place> places;
         Span span;
         // How far it is outside a box of w x h at most.
@@ -773,11 +774,16 @@ struct Renderer::State {
             const rig::Rig &rig = *r->second;
             Posed &at = posed[p.node];
             std::vector<rig::BonePose> pose = sg::PoseOf(p, rig, in->data.time);
-            if (at.rig == &rig && at.pose.size() == pose.size() && !std::memcmp(at.pose.data(), pose.data(), pose.size() * sizeof(pose[0]))) continue;
+            std::vector<float> shapes = sg::ShapesOf(p, rig);
+            if (at.rig == &rig && at.pose.size() == pose.size() && !std::memcmp(at.pose.data(), pose.data(), pose.size() * sizeof(pose[0])) &&
+                at.shapes == shapes)
+                continue;
             at.rig = &rig;
             at.pose = std::move(pose);
+            at.shapes = std::move(shapes);
             at.places.resize(rig.mesh.vertices.size());
-            rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data());
+            // The shapes move the points first, and the bones bend them from there (rig::Deform).
+            rig::Deform(rig, rig::Solve(rig, at.pose), at.places.data(), at.shapes);
             at.span = SpanOf(at.places);
         }
     }
@@ -1243,6 +1249,7 @@ struct Renderer::State {
         key.append(ToUtf8(p.mask)); key.push_back(0);
         Edition(p.mask, &key);
         key.append((const char *)at.pose.data(), at.pose.size() * sizeof(at.pose[0]));
+        key.append((const char *)at.shapes.data(), at.shapes.size() * sizeof(at.shapes[0]));
         key.append((const char *)room.sides.data(), sizeof(room.sides));
         EffectsKey(after, &key);
         if (key != e->bentKey || !e->bent) {

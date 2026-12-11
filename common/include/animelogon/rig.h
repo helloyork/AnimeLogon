@@ -7,7 +7,13 @@
 //   BuildMesh -> Bind -> (Brush) -> Write ... Read -> Solve -> Deform
 //
 // A moment of a moving layer is worked out from that moment alone: AddSway is a function of the time,
-// Solve and Deform of the pose. Nothing is carried from one frame to the next.
+// Solve and Deform of the pose and of how much of each shape there is. Nothing is carried from one frame
+// to the next.
+//
+// Shapes. Besides its bones a rig may have shapes: an eyelid closed, a mouth open. A shape says how far
+// some of the mesh's points move from where they rest; a layer shows each shape by a weight, 0 for none
+// of it and 1 for all, and the points move by every shape's offsets times its weight first, then are
+// bent by the bones as if they rested there. So a blink still turns with the head.
 //
 // Coordinates. Bones and the results are in the layer's box: x and y from 0 to 1, left to right and top
 // to bottom. Inside, places are whole numbers of units: the box's longer side is kUnits long and the
@@ -22,8 +28,8 @@
 //
 // The file (little-endian, no padding; exactly as long as its counts say):
 //
-//   32 bytes    u32 "ALRG" | u32 version (1) | u32 width | u32 height | u32 bones | u32 vertices |
-//               u32 triangles | u32 how
+//   32 bytes    u32 "ALRG" | u32 version (1, or 2 with shapes) | u32 width | u32 height | u32 bones |
+//               u32 vertices | u32 triangles | u32 how
 //               width, height: the box in units; the longer is kUnits
 //               how: how the weights were made that nobody painted (Rig::how), 0 to 4
 //   56 a bone   32 bytes id (a-z 0-9 -, then zeros) | i32 parent | i32 headX | i32 headY | i32 tailX |
@@ -34,6 +40,13 @@
 //               x, y: the place at rest, in units, which is also the place in the picture; weights
 //               from large to small, adding up to 65535, each of another bone; an unused slot is 0, 0
 //   6 a triangle u16 vertex[3], clockwise as seen, in the order they are drawn
+// Version 2 goes on:
+//   4 bytes     u32 shapes, 1 to kMaxShapes
+//   36 a shape  32 bytes id (as a bone's) | u32 moves, 0 to the vertices; then 6 a move:
+//               u16 vertex | i16 x | i16 y
+//               vertex: each one once, in increasing order; x, y: how far it goes at the shape's whole
+//               weight, in units, from -kUnits to kUnits and not both 0. A vertex not listed stays.
+// A rig without shapes is written as version 1, the file it always was.
 #pragma once
 
 #include <array>
@@ -47,15 +60,16 @@
 
 namespace animelogon::rig {
 
-constexpr size_t kMaxBones = 64, kMaxVertices = 8192, kMaxTriangles = 16384, kMaxId = 32;
+constexpr size_t kMaxBones = 64, kMaxVertices = 8192, kMaxTriangles = 16384, kMaxId = 32, kMaxShapes = 16;
 constexpr int kWeights = 4;         // at most this many bones move a vertex
 constexpr int kUnits = 16383;       // the box's longer side
 constexpr int kWholeWeight = 65535;  // what a vertex's weights add up to
 
 constexpr uint32_t kMagic = 0x47524C41;  // "ALRG"
 constexpr size_t kHeaderBytes = 32, kBoneBytes = 56, kVertexBytes = 16, kTriangleBytes = 6;
-constexpr size_t kMaxBytes =
-    kHeaderBytes + kMaxBones * kBoneBytes + kMaxVertices * kVertexBytes + kMaxTriangles * kTriangleBytes;
+constexpr size_t kShapeBytes = 36, kMoveBytes = 6;
+constexpr size_t kMaxBytes = kHeaderBytes + kMaxBones * kBoneBytes + kMaxVertices * kVertexBytes + kMaxTriangles * kTriangleBytes + 4 +
+                             kMaxShapes * (kShapeBytes + kMaxVertices * kMoveBytes);
 
 // A bone as the document has it. Bones form a forest, each parent before its children. A child whose
 // head lies at its parent's tail carries on from it: such a chain bends as one smooth curve.
@@ -100,10 +114,21 @@ struct BonePose {
     double scaleX = 1, scaleY = 1;     // along the bone, across it
 };
 
+// A shape: where some of the mesh's points go, at its whole weight, from where they rest.
+struct Shape {
+    std::wstring id;  // as a bone's
+    struct Move {
+        uint16_t vertex = 0;
+        int16_t x = 0, y = 0;  // in units
+    };
+    std::vector<Move> moves;  // by vertex, increasing
+};
+
 struct Rig {
     Mesh mesh;
     std::vector<BoundBone> bones;
     std::vector<Binding> bindings;  // one a vertex
+    std::vector<Shape> shapes;      // none, or up to kMaxShapes
     // How its weights were made, so that they can be made again and what was painted be told from them: 0 by the
     // bones alone, 1 with a chain that holds what rests (Resting), 2 as 1 with the hair told also by how its strands run,
     // 3 as 2 with chains that sway passing into one another where they share hair (Resting::wind), 4 as 3 with the rest
@@ -222,8 +247,10 @@ std::vector<BoneMotion> Solve(const Rig &rig, const std::vector<BonePose> &pose)
 struct Place {
     float x = 0, y = 0;  // in the box; may lie outside it
 };
-// Where every vertex is: `out` has room for one a vertex. At rest this is exactly RestPlace.
-void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out);
+// Where every vertex is: `out` has room for one a vertex. `shapes` has a weight for each of the rig's shapes, or is
+// empty for none of them; each vertex goes by its offsets times those weights first and is then bent as if it rested
+// there. At rest, with no shape weighed, this is exactly RestPlace.
+void Deform(const Rig &rig, const std::vector<BoneMotion> &motions, Place *out, const std::vector<float> &shapes = {});
 inline Place RestPlace(const Mesh &mesh, const Vertex &v) {
     return {(float)v.x / (float)mesh.width, (float)v.y / (float)mesh.height};
 }

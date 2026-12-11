@@ -367,7 +367,7 @@ std::vector<std::wstring> LiveStage::Under(double x, double y) const {
         const auto r = named == lastShown_.pixels.end() ? nullptr : RigFor(named->second);
         if (!r) return std::vector<sg::Point>{};
         std::vector<rig::Place> posed(r->mesh.vertices.size());
-        rig::Deform(*r, rig::Solve(*r, sg::PoseOf(layer, *r, lastInputs_.data.time)), posed.data());
+        sg::Bent(layer, *r, lastInputs_.data.time, posed.data());
         return sg::PlacesAt(r->mesh, posed, at);
     };
     for (const sg::Node *n : sg::Under(now, SizesOf(lastShown_), sg::StageOn(d, last_.width, last_.height, lastInputs_.framing),
