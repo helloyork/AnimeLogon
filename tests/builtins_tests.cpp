@@ -643,6 +643,9 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
         {L"spectrum_ring", "dots, turning", {{L"mode", L"dots"}, {L"spin", L"on"}}, &sample, true},
         {L"spectrum_ring", "a line both ways", {{L"mode", L"line"}, {L"direction", L"both"}}, &sample, true},
         {L"spectrum_ring", "an area turning back", {{L"mode", L"area"}, {L"spin", L"on"}, {L"spin_direction", L"counterclockwise"}}, &sample, true},
+        {L"spectrum_ring", "a line following each band, no glow", {{L"mode", L"line"}, {L"waves", L"0"}, {L"glow", L"0"}}, &sample, true},
+        {L"spectrum_ring", "an area in many waves", {{L"mode", L"area"}, {L"area_waves", L"16"}}, &sample, true},
+        {L"spectrum", "a glowing line", {{L"mode", L"line"}, {L"glow", L"0.8"}}, &sample, true},
         {L"spectrum", "blocks by height", {{L"mode", L"blocks"}, {L"gradient", L"level"}, {L"spectrum.track_opacity", L"0.2"}}, &sample, true},
         {L"spectrum", "dots both ways", {{L"mode", L"dots"}, {L"direction", L"both"}}, &sample, true},
         // The cover card with the cover on the right, and the clock whose digits fade.
