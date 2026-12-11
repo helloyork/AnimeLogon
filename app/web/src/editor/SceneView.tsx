@@ -23,6 +23,7 @@ import { range, saidValue, SceneField, SceneNumber, valueOf, type Owner } from '
 import { effectLabel, inOrder, layerName, PARTICLE_GROUPS, particlesName, valueName, wordName } from './scenewords';
 import { Section, useSections, type Sections } from './sections';
 import { presetsOf } from './strengths';
+import { clipSet, runOf } from './tracks';
 
 export function Head({ title, path, menu }: { title: string; path?: { label: string; go?: () => void }[]; menu?: ReactNode }) {
   return (
@@ -543,7 +544,9 @@ export function CameraView() {
     <>
       <Head title={tr('layers.camera')} menu={<MenuItem secondaryContent="Delete" onClick={removeCamera}>{tr('layers.delete')}</MenuItem>} />
       {now.camera.motions.map((m, at) => {
-        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, side = m.property === 'x' ? now.width : now.height, keys = m.keys;
+        // Keys run over their own duration, their clip's length or the main timeline's: a change of it is of that
+        // run, the keys spread over it as they lay over the old one.
+        const name = tr(CAMERA_NAMES[m.property] ?? 'layers.camera'), id = `camera-${at}`, side = m.property === 'x' ? now.width : now.height, keys = m.keys, run = runOf(m, now);
         return (
           <Section key={id} value={m.property} title={name} sections={sections}>
             <div className="props">
@@ -551,8 +554,10 @@ export function CameraView() {
                 <>
                   <SceneNumber id={id + '-from'} label={tr('scene.camera.from')} value={+keys[0].value} scale={zoom} change={v => set(at, m, { keys: keys.map((k, i) => (i ? k : { ...k, value: v })) })} />
                   <SceneNumber id={id + '-to'} label={tr('scene.camera.to')} value={+keys[keys.length - 1].value} scale={zoom} change={v => set(at, m, { keys: keys.map((k, i) => (i < keys.length - 1 ? k : { ...k, value: v })) })} />
-                  <SceneNumber id={id + '-time'} label={tr('inspector.duration')} value={+(m.duration ?? 1)} scale={seconds}
-                    change={v => set(at, m, { duration: v, keys: keys.map(k => ({ ...k, at: +((+k.at / +(m.duration ?? 1)) * v).toFixed(4) })) })} />
+                  {'seconds' in run && (
+                    <SceneNumber id={id + '-time'} label={tr('inspector.duration')} value={run.seconds} scale={seconds}
+                      change={v => (m.clip ? [clipSet(m.clip, { length: v }, true)] : set(at, m, { duration: v, keys: keys.map(k => ({ ...k, at: +((+k.at / run.seconds) * v).toFixed(4) })) }))} />
+                  )}
                 </>
               )}
               {(m.kind === 'wander' || m.kind === 'wave') && (

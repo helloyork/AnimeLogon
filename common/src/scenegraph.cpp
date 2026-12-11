@@ -812,6 +812,13 @@ public:
             if (e.Find(L"smoothing") && m.by.rfind(L"audio.", 0) != 0) return Fail(e, L"only keys by the sound take smoothing");
             if ((e.Find(L"weight") || !m.id.empty()) && !m.add) return Fail(e, L"only additive keys take an id and a weight");
             if (m.add && !numeric) return Fail(e, L"additive keys move a number");
+            // What adds is an amount, below nothing as well as above: as much as the property's whole range either way,
+            // so that an additive opacity can take a layer from shown to hidden.
+            if (m.add && target.type == Type::Number && target.hi - target.lo < kBig) {
+                const double span = target.hi - target.lo;
+                target.lo = -span;
+                target.hi = span;
+            }
             const bool input = !m.by.empty() || (clip && !clip->by.empty());
             const double longest = own ? m.duration : clip ? clip->length : d.length;
             if (e.children.empty() || e.children.size() > kMaxKeys) return Fail(e, Format(L"keys hold 1 to %zu keys", kMaxKeys));
@@ -1500,7 +1507,8 @@ struct Evaluator {
     //   2. each additive <keys add="true"> adds its value times its weight;
     //   3. each <wave> and <wander> adds its own.
     // A <keys> is first worked out where it is along what it follows (Along), then between its keys (KeysAt).
-    // Every motion's pseudo-random numbers come from `salt` and its place among `motions`; a clip's from the clip.
+    // Every motion's pseudo-random numbers come from `salt`, the property it moves and how many motions of that
+    // property come before it; a clip's from the clip.
     // At rest (AtRest) only step 1 is taken, with the first key or the drive's `from`.
     void Move(const std::vector<Motion> &motions, uint32_t salt, const std::wstring &property, std::array<float, 4> *value, size_t width) {
         for (int step = 1; step <= 3; ++step)
@@ -1516,7 +1524,12 @@ struct Evaluator {
     // One motion, the i-th of `motions`, applied to `value` as its kind says (Move gives the order).
     void Apply(const std::vector<Motion> &motions, uint32_t salt, size_t i, std::array<float, 4> *value, size_t width) {
         const Motion &m = motions[i];
-        const uint32_t seed = Hash(salt, (uint32_t)i + 1);
+        // Not from its place among all of them: adding or taking away a motion of another property leaves its
+        // wandering and its rests as they were.
+        uint32_t seed = salt, nth = 1;
+        for (wchar_t c : m.property) seed = Hash(seed, (uint32_t)c);
+        for (size_t j = 0; j < i; ++j) nth += motions[j].property == m.property;
+        seed = Hash(seed, nth);
         if (still) {
             if ((m.kind != MotionKind::Keys && m.kind != MotionKind::Drive) || m.add) return;
             const auto v = Vec(Resolve(d, values, m.kind == MotionKind::Keys ? m.keys.front().value : m.from));
@@ -1592,7 +1605,11 @@ struct Evaluator {
     }
 
     bool Place(const scenegraph::Node &n, Placed *out) {
-        const uint32_t salt = Hash(0x51A7E000u, ++order);
+        // A node's numbers come from its id where it has one, so that adding or taking away another node leaves
+        // them as they were; else from its place.
+        uint32_t salt = Hash(0x51A7E000u, ++order);
+        if (!n.id.empty()) salt = 0x51A7E000u;
+        for (wchar_t c : n.id) salt = Hash(salt, (uint32_t)c);
         const auto *when = n.Find(L"when");
         const bool holds = !when || everything || Holds(d, values, in, *when);
         if (!holds && !all) {

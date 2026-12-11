@@ -1,12 +1,14 @@
 // What each change the Editor's page sends is called ("Add “Petals”"), as undo and redo say what they take back
 // (app/src/projects.h Gesture). Named from what the message asks, with the project as it is before it is done, in
 // the page's language; a message that changes nothing is called nothing.
-import { t as tr, type Key } from '../i18n';
+import { t as tr, tn, type Key } from '../i18n';
 import { nameSteps } from '../native';
 import { getState } from '../store';
 import type { SceneEffect, SceneLayer } from '../types';
 import { CAMERA, chainsOf, EMIT, findLayer, scene } from './scene';
+import { clipName, propertyName } from './keyframes';
 import { effectLabel, effectName, layerName, particlesName } from './scenewords';
+import { keyNear, trackOf } from './tracks';
 
 type Args = Record<string, unknown>;
 const said = (key: Key, name: string) => tr(key, { name });
@@ -36,9 +38,24 @@ function nameOf(id: string): string {
   }
   const layer = findLayer(id)?.layer;
   if (layer) return layerName(layer);
+  if (scene()?.clips.some(c => c.id === id)) return clipName(id);
   const fx = effectBy(id);
   if (fx) return effectLabel(fx.layer, fx.effect);
   return getState().open?.instances.find(i => i.id === id)?.label ?? id;
+}
+// Keys: of a track, "the X of Sea"; several, counted.
+const what = (e: Args) => ({ name: nameOf(str(e.id)), what: propertyName(str(e.id), str(e.property)) });
+const ats = (v: unknown) => (Array.isArray(v) ? v.length : v === undefined ? 0 : 1);
+const counted = (keys: unknown) => (Array.isArray(keys) ? keys.reduce((n: number, k) => n + ats((k as Args)?.at), 0) : 0);
+function keysSet(all: Args[]): string {
+  const sets = all.filter(e => e.do === 'keySet'), s = scene();
+  const isNew = (e: Args) => {
+    const t = s && trackOf(s, { id: str(e.id), property: str(e.property), track: str(e.track) || undefined });
+    return !t || keyNear(t.motion, +(e.at as number)) < 0;
+  };
+  const added = sets.some(isNew);
+  if (sets.length === 1) return tr(added ? 'step.key_add' : 'step.key_change', what(sets[0]));
+  return tn(added ? 'step.keys_add' : 'step.keys_change', sets.length);
 }
 const many = (ids: unknown, one: Key, several: Key) => {
   const list = Array.isArray(ids) ? ids.map(str) : [];
@@ -84,6 +101,19 @@ function editName(e: Args, all: Args[]): string {
     case 'setting': return said('step.change', nameOf(str(e.on) || id));
     // A setting taken away is named as it was shown to whoever uses the theme.
     case 'settingRemove': return said('step.change', scene()?.settings?.find(x => x.id === id)?.label || nameOf(id));
+    case 'keySet': return keysSet(all);
+    case 'keyRemove': return tn('step.keys_remove', all.filter(x => x.do === 'keyRemove').reduce((n, x) => n + ats(x.at), 0));
+    case 'keysMove': return tn('step.keys_move', counted(e.keys));
+    case 'keysEase': return tn('step.keys_ease', counted(e.keys));
+    case 'trackClip': return str(e.clip) ? tr('step.track_clip', { ...what(e), clip: clipName(str(e.clip)) }) : tr('step.track_main', what(e));
+    case 'trackAdd': return tr('step.track_add', what(e));
+    case 'trackSet': return tr('step.track_weight', what(e));
+    case 'trackRemove': return tr('step.track_remove', what(e));
+    case 'clipAdd': return tr('step.clip_add');
+    case 'clipSet': return said('step.clip_set', clipName(str(e.clip)));
+    case 'clipRemove': return said('step.clip_remove', clipName(str(e.clip)));
+    case 'sceneLength': return tr('step.length');
+    case 'bake': return tr('step.bake', what(e));
   }
   return '';
 }
