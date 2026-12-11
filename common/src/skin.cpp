@@ -760,12 +760,15 @@ const Offer *OfferFor(const std::wstring &element, const std::wstring &attribute
 
 // What a format 2 panel offers besides format 1's place and size: a free panel that lets its width
 // and height change apart (resize="free") its box, 0 leaving it as large as what it holds; and every
-// panel how far it is turned (alc::IsPlacement says which a panel has).
+// panel how far it is turned and how long its entrance waits (alc::IsPlacement says which a panel has).
 const Offer kBoxOffers[] = {
     {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     // Every format 2 panel can be turned, as it can be moved (alc::IsPlacement).
     {L"panel", L"rotate", L"旋转", L"绕组件中心旋转的角度，正值为顺时针。", Control::Slider, -180, 180, 1, L"0"},
+    // And its entrance can wait, in hundredths of a second; the words are those of format 1's
+    // enter-delay, which the interface languages already have.
+    {L"panel", L"delay", L"延迟", L"壁纸开始显示后，延迟多久开始入场。", Control::Slider, 0, 60, 0.01, L"0"},
 };
 
 // A format 2 <reflection/> ready-made group (Reflection): the fallbacks are Reflection's own; the
@@ -1077,6 +1080,7 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.spin = a.Number(L"spin", s.spin);
     s.waves = (int)std::lround(a.Number(L"waves", (float)s.waves));
     s.glow = a.Number(L"glow", s.glow);
+    s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
     s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
@@ -1114,6 +1118,7 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->width = a.Number(L"width", 0.0f);
     panel->height = a.Number(L"height", 0.0f);
     panel->rotate = a.Number(L"rotate", 0.0f);
+    panel->delay = a.Number(L"delay", 0.0f);
     const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
     panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
 }
@@ -1293,6 +1298,7 @@ const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
                                  {L"rotate", Type::Number, -180, 180},
+                                 {L"delay", Type::Number, 0, 60},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
                                  // What the theme page calls the panel among a component's others.
@@ -1335,7 +1341,8 @@ const AttributeSpec kChart[] = {
 const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
                                     {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
                                     {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
-                                    {L"waves", Type::Count, 0, 32},       {L"glow", Type::Number, 0, 1}};
+                                    {L"waves", Type::Count, 0, 32},       {L"glow", Type::Number, 0, 1},
+                                    {L"drift", Type::Number, -600, 600}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -2623,7 +2630,8 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
+           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.delay == b.delay && a.glass == b.glass &&
+           a.blend == b.blend && Same(a.live, b.live) &&
            a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
 }
 

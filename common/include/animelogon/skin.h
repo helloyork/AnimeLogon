@@ -345,15 +345,18 @@ struct Spectrum {
     // `Blocks` splits a band's whole reach into. `track`: the opacity, times the opacity, of each
     // band's whole reach drawn under it (bars and dots) or of its cells not lit (blocks); 0 none.
     // `spin`: seconds a ring takes to turn once, clockwise, or anticlockwise below 0; 0 still.
-    // `waves`: how many times a ring's line (or area) rises and falls evenly round it, each wave as
-    // deep as the bands near it reach; 0 follows the bands themselves. `glow`: how strongly a line
-    // glows, its own colours blurred round it; 0 none.
+    // `waves`: how many crests a ring's line (or area) has, evenly round it, each taking its share of
+    // the bands in turn from the bass up and rising as loud as they are; 0 follows the bands
+    // themselves. `drift`: seconds the crests take to travel once round the ring, each with its
+    // bands, clockwise, or anticlockwise below 0; 0 still. `glow`: how strongly a line glows, its
+    // own colours blurred round it; 0 none.
     bool ring = false;
     int cells = 12;
     float track = 0.0f;
     float spin = 0.0f;
     int waves = 0;
     float glow = 0.0f;
+    float drift = 0.0f;
 };
 
 // A text, a bar or a spectrum: what a line holds, in order.
@@ -611,6 +614,10 @@ struct Panel {
     // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
     // not turned, so turning it never moves it.
     float rotate = 0.0f;
+    // Format 2: seconds the panel waits, from the moment the wallpaper is up, before anything of its
+    // entrance begins, which a person can always set (alc::IsPlacement): its enter-delay counts from
+    // the end of it, and its CSS animations and <animate>s start then (SkinView). 0 unless set.
+    float delay = 0.0f;
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;

@@ -44,6 +44,9 @@ public:
                                             animelogon::RenderQuality quality, bool *fresh);
     // The frame given last, if there has been one since Stop.
     const animelogon::plugin::Layers *Last() const { return any_ ? &last_ : nullptr; }
+    // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
+    // drawn with, which may be those of a call or two before.
+    double DrawnAt() const { return lastInputs_.data.time; }
     // Where every layer is in the frame given last, as an object by its id: `now`, its corners as drawn, and
     // `rest`, without motions (its own top left, top right, bottom right and bottom left, x and y of each);
     // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. In fractions of the
