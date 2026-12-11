@@ -1080,6 +1080,7 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.spin = a.Number(L"spin", s.spin);
     s.waves = (int)std::lround(a.Number(L"waves", (float)s.waves));
     s.glow = a.Number(L"glow", s.glow);
+    s.drift = a.Number(L"drift", s.drift);
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
     s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
@@ -1340,7 +1341,8 @@ const AttributeSpec kChart[] = {
 const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode},           {L"shape", Type::SpectrumShape},
                                     {L"inner", Type::Number, 0, 0.95},   {L"cells", Type::Count, 2, 64},
                                     {L"track-opacity", Type::Number, 0, 1}, {L"spin", Type::Number, -600, 600},
-                                    {L"waves", Type::Count, 0, 32},       {L"glow", Type::Number, 0, 1}};
+                                    {L"waves", Type::Count, 0, 32},       {L"glow", Type::Number, 0, 1},
+                                    {L"drift", Type::Number, -600, 600}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
