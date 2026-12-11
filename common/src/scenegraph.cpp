@@ -111,6 +111,18 @@ const Prop kParticles[] = {
     {L"sway", Type::Number, 0, 1000, nullptr, true, L"0"},     // side-to-side drift, in points
     {L"twinkle", Type::Number, 0, 1, nullptr, true, L"0"},     // how far each particle's brightness pulses
     {L"stretch", Type::Number, 0, 1, nullptr, false, L"0"},    // drawn as a streak this many seconds of motion long
+    // What each particle picks its own from: multiples of size, speed, opacity and spin, and the angle it starts at.
+    // Unwritten, they are the ranges particles always had. Picked at birth, they cannot move.
+    {L"size-random", Type::Pair, 0, 10, nullptr, false, L"0.7 1.3"},
+    {L"speed-random", Type::Pair, 0, 10, nullptr, false, L"0.8 1.2"},
+    {L"opacity-random", Type::Pair, 0, 1, nullptr, false, L"1 1"},
+    {L"rotation-random", Type::Pair, -360, 360, nullptr, false, L"0 360"},
+    {L"spin-random", Type::Pair, 0, 10, nullptr, false, L"0.5 1.5"},
+    // How far away each is, 0 as written .. 1 four times as far (smaller, fainter, slower); and which distance is
+    // sharp and how soft the others are, which can move, as a camera's focus does.
+    {L"distance", Type::Pair, 0, 1, nullptr, false, L"0 0"},
+    {L"focus", Type::Number, 0, 1, nullptr, true, L"0"},
+    {L"defocus", Type::Number, 0, 1, nullptr, true, L"0"},
 };
 
 // What each particle preset changes from the plain defaults; anything written on the element wins.
