@@ -39,12 +39,10 @@ constexpr double kOtherSeconds = 0.04;
 constexpr double kListedFrom = 0.5;  // a test that takes less is not worth a line here
 constexpr Cost kCosts[] = {
     {"ProjectStandsAnyEditsOfBones", 36.91},
-    {"WebWallpaperComesInOverItsStillAndTakesClicksAsItsThemeSays", 22.56},
     {"LiveSceneSaysWhenItsRendererIsGone", 20.92},
     {"WebPageIsFrozenWhilePausedAndGoesOnFromWhereItStopped", 20.75},
     {"ComponentsLieBetweenTheLayersOfAScene", 17.61},
     {"SceneEditStandsAnyEdits", 12.92},
-    {"WebWallpaperStillBeingMadeHoldsNobody", 11.17},
     {"ClockLooksAsIn10", 10.75},
     {"ProjectStackStaysInStep", 10.53},
     {"alcmotion_what_moves_only_by_transform_and_opacity_is_moved_as_the_panel_is_put_together", 9.88},
@@ -52,6 +50,7 @@ constexpr Cost kCosts[] = {
     {"WebImportStagesAThemeThatInstalls", 8.99},
     {"ScenePreviewGoesOnWhileASettingIsDragged", 7.74},
     {"DevSessionCountsCrashesAsAnimeLogonDoes", 7.67},
+    {"WebWallpaperComesInOverItsStillAndTakesClicksAsItsThemeSays", 7.03},
     {"ProjectWithoutMotionBuiltAsAPicture", 5.70},
     {"LiveSceneShowsWhatWasDraggedSinceTheFrameBefore", 5.48},
     {"ProjectWithASceneBuiltAndWritten", 5.41},
@@ -65,6 +64,7 @@ constexpr Cost kCosts[] = {
     {"MediaLooksAsIn10", 3.39},
     {"CountdownLooksAsIn10", 3.28},
     {"LayersLieOverASceneAsOverItsPicture", 3.28},
+    {"WebWallpaperStillBeingMadeHoldsNobody", 3.25},
     {"BuiltInsInOneLanguageDrawAsTheyDoInIt", 3.09},
     {"BatteryLooksAsIn10", 3.09},
     {"WebPageOpensTheFilesItIsHanded", 2.91},
