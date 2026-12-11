@@ -1211,12 +1211,12 @@ A very large panel, one filling the screen for instance, reads `Pointer` nearly 
 | `Media.seek(s)` | Moves on `s` seconds, or back when negative (-3600 to 3600). | `seek` |
 | `Media.setProgress(v)`, `Media.stepProgress(d)` | Moves to `v` of the track (0 to 1), or on or back by `d`. | `progress` |
 | `Wallpaper.setVolume(v)`, `Wallpaper.stepVolume(d)`, `Wallpaper.toggleMute()` | Sets the theme's background music's volume, turns it up or down, or mutes it. | — |
-| `Theme.next()`, `Theme.previous()` | Shows the next or previous installed theme: the favorites first, then the rest as the theme library lists them, going round. | — |
 
 - A method that needs a declaration does not exist without it in `<permissions>`: in the markup it is refused at import, and called from a script it is an error on that line. See [Permissions and the install confirmation](#permissions).
 - The system volume is that of the output device the signed-in person uses (when nobody is signed in, the one used last). The brightness is the built-in screen's: on a computer without one, such as a desktop with monitors, the brightness methods do nothing and `System.brightness` is `nil`.
 - The media methods act on what `Media` shows: what plays through Windows' media controls in the session of the person who locked the computer. They work only on that person's lock screen, never on the sign-in screen at startup. The component shows what was asked at once, playing or paused or the new place in the track, until what plays answers a moment later.
-- The background music's volume is a share of what the theme and the settings give it, never louder. The music's level and the theme shown last as long as the lock screen is up: nothing is saved, and the next lock screen shows what the app says. `Theme.next()` and `Theme.previous()` pass over themes whose wallpaper a plug-in provides, and do nothing while one is shown.
+- The background music's volume is a share of what the theme and the settings give it, never louder. It lasts as long as the lock screen is up: nothing is saved, and the next lock screen plays as the app says.
+- A component cannot show another theme or hold the wallpaper still: which theme the lock screen shows is the AnimeLogon app's to say, through the person's choice and the theme rotation.
 - From the interface script, each placement calls built-in methods at most 10 times a second.
 
 <a id="interaction-pages"></a>
@@ -2910,7 +2910,7 @@ The words of `allow` are apart by spaces, each once.
 
 **Private data.** `Media`, `User.picture`, `Notifications`, `Calendar` and `Focus` come from the session of the person who locked the computer. They must be declared even when only the markup reads them; undeclared, those objects are empty.
 
-**Methods that need no declaration.** The methods of `Screen`, `Component`, `Wallpaper` and `Theme` need no declaration and are not on the install confirmation; see [Built-in methods](#interaction-methods).
+**Methods that need no declaration.** The methods of `Screen`, `Component` and `Wallpaper` need no declaration and are not on the install confirmation; see [Built-in methods](#interaction-methods).
 
 <a id="permissions-other"></a>
 
@@ -3812,7 +3812,7 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-media` | Playing, pausing and seeking |
 | `format2-cover` | The album cover and the account picture cut to circles |
 | `format2-details` | More shown when space is pressed |
-| `format2-wallpaper` | Switching theme and setting the background music's volume |
+| `format2-wallpaper` | Muting the background music and setting its volume |
 | `format2-chime` | A chime on the hour and a click on a button |
 | `format2-system` | The processor, memory and network, with a chart of the last minute |
 | `format2-reflection` | A spectrum with a reflection |

@@ -9,8 +9,7 @@
 // Before it is woken, the components that take input work as on the lock screen (app/src/locksession.h):
 // once they are in, each is shown live, its buttons pressed, hovered and dragged with the lock screen's
 // own rules, and only a press nothing takes -- or a key no component takes -- wakes it. What they ask
-// of the machine is only shown: a slider moves, another theme is shown for theme.next; nothing
-// reaches the machine.
+// of the machine is only shown: a slider moves; nothing reaches the machine.
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
@@ -26,7 +25,7 @@ import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '..
 import { Button, cx } from '../ui/controls';
 
 // What an input came to (host.cpp LockInput), by the number it was sent with.
-interface Answer { wake: boolean; took: boolean; theme: string }
+interface Answer { wake: boolean; took: boolean }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
@@ -294,9 +293,7 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
 
 // What a component's long press did, as a live frame's response says it (host.cpp lock/<theme>/live/).
 function answerOf(r: Response): Answer | null {
-  const wake = r.headers.get('X-Live-Wake') === '1';
-  const theme = r.headers.get('X-Live-Theme') || '';
-  return wake || theme ? { wake, took: false, theme } : null;
+  return r.headers.get('X-Live-Wake') === '1' ? { wake: true, took: false } : null;
 }
 
 // A component that takes input, live: the native side draws it as it is each moment, with the pointer
@@ -585,9 +582,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const state = useRef({ woke, input, liveQuery });
   state.current = { woke, input, liveQuery };
   const answer = (a: Answer) => {
-    if (state.current.woke) return;
-    if (a.theme) setState({ lock: { theme: a.theme, ratio } });
-    else if (a.wake) setWoke(true);
+    if (!state.current.woke && a.wake) setWoke(true);
   };
   const where = (e: { clientX: number; clientY: number }) => {
     const r = frame.current?.getBoundingClientRect();

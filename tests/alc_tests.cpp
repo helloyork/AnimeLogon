@@ -362,7 +362,7 @@ TEST(alc_keys_name_a_key_and_what_it_calls) {
     CHECK(Fails(key(L"key=\"space\" description=\"x\""), L"<keys action> calls something"));
     CHECK(Fails(key(L"key=\"space\" action={Screen.wake()}"), L"<keys> needs a description"));
     CHECK(Fails(key(L"key=\"space\" action={Screen.wake()} description=\"x\" when=\"y\""), L"<keys> has no attribute when"));
-    CHECK(Fails(key(L"key=\"space\" action={Screen.wake()} description=\"x\"/><keys key=\"space\" action={Theme.next()} description=\"y\""),
+    CHECK(Fails(key(L"key=\"space\" action={Screen.wake()} description=\"x\"/><keys key=\"space\" action={Component.nextPage()} description=\"y\""),
                 L"the key space is taken twice"));
     std::wstring many = kMeta + L"<permissions>";
     for (wchar_t k = L'a'; k <= L'i'; ++k) many += L"<keys key=\"" + std::wstring(1, k) + L"\" action={Screen.wake()} description=\"x\"/>";
