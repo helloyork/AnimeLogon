@@ -108,20 +108,25 @@ TEST(AnswersOfTheSameKeyAreMadeOnceAndOneAtATime) {
             std::lock_guard<std::mutex> hold(m);
             threads.insert(GetCurrentThreadId());
         };
-        // Both threads held, on two keys.
+        // Both threads held, on two keys, until the gate opens (which it does below, however long it takes a
+        // busy machine to get there).
         CHECK(answering.Run(1, [&] {
             note();
-            WaitForSingleObject(gate, 5000);
+            WaitForSingleObject(gate, 60000);
             Sleep(30);
             firstDone = true;
             return std::vector<uint8_t>{1};
         }, L"x"));
         CHECK(answering.Run(2, [&] {
             note();
-            WaitForSingleObject(gate, 5000);
+            WaitForSingleObject(gate, 60000);
             return std::vector<uint8_t>{2};
         }, L"y"));
-        Sleep(100);
+        // Once each thread has taken its own: at once, or a while later when every processor is busy.
+        for (const ULONGLONG until = GetTickCount64() + 30000; GetTickCount64() < until; Sleep(10)) {
+            std::lock_guard<std::mutex> hold(m);
+            if (threads.size() == 2) break;
+        }
         // Queued: the first of "z" is taken over by the second; the second of "x" waits for the first.
         CHECK(answering.Run(3, [&] {
             ++replacedMade;
@@ -138,7 +143,7 @@ TEST(AnswersOfTheSameKeyAreMadeOnceAndOneAtATime) {
         }, L"x"));
         SetEvent(gate);
         const ULONGLONG start = GetTickCount64();
-        while (made.size() < 5 && GetTickCount64() - start < 5000) {
+        while (made.size() < 5 && GetTickCount64() - start < 30000) {
             MSG msg;
             while (PeekMessageW(&msg, window, kMade, kMade, PM_REMOVE))
                 for (auto &[id, body] : answering.Take()) made[id] = body ? *body : std::vector<uint8_t>();

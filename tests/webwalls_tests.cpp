@@ -583,7 +583,9 @@ SERIAL_TEST(WebWallpaperStillBeingMadeHoldsNobody) {
             CHECK(webs.Picture(w).scene && webs.Picture(w).sceneMix > 0);
         }
         timed([&] { webs.End(); });
-        CHECK(longest < 2000);
+        // Had any of them waited for web.exe, it would not be back before the holder lets go, after half a
+        // minute; without waiting, one has taken more than two seconds on a busy machine.
+        CHECK(longest < 10000);
         CHECK(!webs.Running() && health.Failures(kWeb) == 0);
     }
     CHECK(page.Ended());
