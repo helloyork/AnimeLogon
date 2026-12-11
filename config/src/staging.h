@@ -87,6 +87,10 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &name = L"", const Origin &origin = {});
 
+// A picture already decoded (BGRA, opaque, no larger than image::FitSize leaves one) as a new theme, as
+// Media stages a picture: named `name`, or without one after `source`, the file it came from.
+Result MediaOf(const animelogon::image::Picture &picture, const std::wstring &source, const std::wstring &dir, const std::wstring &name = L"");
+
 // A video or a picture as a wallpaper alone, staged for --commit-wallpaper: normalised as Media
 // does, into dir itself, and named as Media names it.
 Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
