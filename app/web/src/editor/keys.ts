@@ -115,6 +115,10 @@ export function useKeys() {
       }
       if (!d || (multiPanel(inst.id) && !panelOf(sel))) return;  // several panels: the arrows move one at a time
       e.preventDefault();
+      // A component sits on the display, not on the picture: its offsets are percents of the display, which
+      // move a tenth of a percent a press, a whole percent with Shift (a pixel of the picture would round away).
+      const cs = e.shiftKey ? 1 : 0.1;
+      const cd = ({ ArrowLeft: [-cs, 0], ArrowRight: [cs, 0], ArrowUp: [0, -cs], ArrowDown: [0, cs] } as Record<string, number[]>)[e.key];
       const pk = panelKey(sel), now = performance.now();
       if (now - nudge.at > 700) nudge.gesture = newGesture();
       nudge.at = now;
@@ -123,8 +127,8 @@ export function useKeys() {
       const full = valueOf(inst.id, pk + '.anchor') === 'full';
       const g = pv.width && !full ? geometry(inst.id, pk, 1, { width: pv.width, height: pv.height }, s.screen) : null;
       const lim = g ? offsetLimits(g) : { x0: -50, x1: 50, y0: -50, y1: 50 }, from = g ? shownOffset(g) : null;
-      const ox = clamp(roundTo(+(pending[pk + '.offset-x'] ?? nudge.ox ?? from?.ox ?? valueOf(inst.id, pk + '.offset-x')) + d[0], 0.1), lim.x0, lim.x1);
-      const oy = clamp(roundTo(+(pending[pk + '.offset-y'] ?? nudge.oy ?? from?.oy ?? valueOf(inst.id, pk + '.offset-y')) + d[1], 0.1), lim.y0, lim.y1);
+      const ox = clamp(roundTo(+(pending[pk + '.offset-x'] ?? nudge.ox ?? from?.ox ?? valueOf(inst.id, pk + '.offset-x')) + cd[0], 0.1), lim.x0, lim.x1);
+      const oy = clamp(roundTo(+(pending[pk + '.offset-y'] ?? nudge.oy ?? from?.oy ?? valueOf(inst.id, pk + '.offset-y')) + cd[1], 0.1), lim.y0, lim.y1);
       nudge.ox = ox;
       nudge.oy = oy;
       let values: Record<string, string> = { [pk + '.offset-x']: String(ox), [pk + '.offset-y']: String(oy) };
