@@ -47,6 +47,10 @@ public:
     // The moment of the scene the frame given last was drawn at, in seconds: the time of the inputs it was
     // drawn with, which may be those of a call or two before.
     double DrawnAt() const { return lastInputs_.data.time; }
+    // What the renderer costs while it runs: the graphics card's time for its newest frame, in milliseconds,
+    // and the graphics card's memory it takes, in bytes. Both 0 while there is none.
+    float Milliseconds() const { return live_ ? live_->Milliseconds() : 0; }
+    uint64_t VideoMemory() const { return live_ ? live_->VideoMemory() : 0; }
     // Where every layer is in the frame given last, as an object by its id: `now`, its corners as drawn, and
     // `rest`, without motions (its own top left, top right, bottom right and bottom left, x and y of each);
     // `pivot`, the point it turns about, at rest; and `hidden` when it is not drawn. In fractions of the

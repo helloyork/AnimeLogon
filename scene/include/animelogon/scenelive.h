@@ -67,6 +67,8 @@ public:
     // pictures and masks.
     DWORD ProcessId() const;
     uint64_t VideoMemory(uint64_t *pictures = nullptr) const;
+    // The graphics card's time for the newest frame it finished, in milliseconds; 0 before the first.
+    float Milliseconds() const;
 
 private:
     struct State;

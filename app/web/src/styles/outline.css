@@ -80,34 +80,44 @@
 .wpchange { flex: none; display: flex; align-items: center; gap: var(--s1); }
 .ihead .top > .wpchange { margin-left: auto; }
 
-/* --- the Editor with a project open: the list, the stage under its tools, what is selected --- */
+/* --- the Editor with a project open: the tools across the top, the list, the stage, what is selected all the
+   way down, and the timeline under the list and the stage --- */
 /* The columns as wide as they were dragged (editor/columns.tsx), but never so wide that they leave the stage
-   too little; --usual-* until then. */
+   too little; --usual-* until then. The timeline as high as it was dragged, never so high that it leaves the
+   stage less than about 240 pixels; folded, its line of controls alone. */
 .project {
   --usual-left: 232px;
   --usual-right: 320px;
+  --usual-time: clamp(150px, 26vh, 300px);
   --l: min(var(--left, var(--usual-left)), 26vw);
   --r: min(var(--right, var(--usual-right)), 36vw);
+  --t: min(var(--time, var(--usual-time)), max(120px, calc(100vh - 400px)));
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--l) minmax(0, 1fr) var(--r);
+  grid-template: 44px minmax(0, 1fr) auto / var(--l) minmax(0, 1fr) var(--r);
 }
 .project.no-left { --l: 0px; }
 .project.no-right { --r: 0px; }
 .project.no-left > .layers, .project.no-right > .inspector { display: none; }
-.project > .layers { grid-area: 1 / 1; }
-.project > .middle { grid-area: 1 / 2; }
-.project > .inspector { grid-area: 1 / 3; }
-/* The edge a column shares with the stage: a line, with room around it to take hold of. */
+.project > .toolstrip { grid-area: 1 / 1 / 2 / 4; }
+.project > .layers { grid-area: 2 / 1; }
+.project > .middle { grid-area: 2 / 2; }
+.project > .timeline { grid-area: 3 / 1 / 4 / 3; height: var(--t); }
+.project > .timeline.folded { height: auto; }
+.project > .inspector { grid-area: 2 / 3 / 4 / 4; }
+/* The edge a column shares with the stage: a line, with room around it to take hold of. The list's runs down
+   to the timeline, whose names are as wide as the list; what is selected runs all the way down. */
 .edge { position: absolute; top: 0; bottom: 0; z-index: 6; width: 9px; cursor: col-resize; touch-action: none; }
-.edge.left { left: -5px; }
-.edge.right { right: -5px; }
+/* Absolutely placed, each names both ends of its area: an end left out would be the page's edge. */
+.project > .edge.left { grid-area: 2 / 1 / 3 / 2; left: auto; right: -5px; }
+.project > .edge.right { grid-area: 2 / 3 / 4 / 4; left: -5px; }
 .edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background-color .12s; }
 .edge.right::after { left: 3px; }
 .edge:hover::after, .edge.held::after, .edge:focus-visible::after { width: 2px; background: var(--accent); }
 .edge:focus-visible { outline: none; }
-.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: 44px minmax(0, 1fr) auto; }
+.project > .middle { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
 .toolstrip > .tools { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
 .toolstrip > .tools > * { flex: none; }
 .toolstrip .tool-options { display: flex; align-items: center; gap: var(--s1); }
@@ -127,11 +137,16 @@
 .toolstrip > .fold { flex: none; color: var(--text-2); }
 .toolstrip > .fold.right { margin-left: auto; }
 .toolstrip { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
-/* The stage's time under it (editor/StageTime.tsx): the buttons, the moment, a ruler with the playhead, the speed. */
-.stage-time { display: flex; align-items: center; gap: 2px; min-width: 0; height: 44px; padding: 0 var(--s3) 0 var(--s2); border-top: 1px solid var(--border); background: var(--surface-1); }
-.stage-time > .btn { flex: none; }
-.stage-time .time-now {
-  flex: none;
+
+/* The timeline (editor/Timeline.tsx): a line of controls -- the buttons, the moment, the speed, the fold --
+   then the names of the tracks beside a ruler with the playhead running down through the tracks. */
+.timeline { --names: var(--l); position: relative; z-index: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border-strong); background: var(--bg); }
+.project.no-left > .timeline { --names: 168px; }
+.time-line { flex: none; display: flex; align-items: center; gap: 2px; min-width: 0; height: 40px; padding: 0 var(--s2); border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.timeline.folded .time-line { border-bottom: 0; }
+.time-line > * { flex: none; }
+.time-line > .grow { flex: 1; }
+.time-line .time-now {
   width: 78px;
   height: 26px;
   margin: 0 var(--s1);
@@ -145,17 +160,37 @@
   text-align: left;
   cursor: text;
 }
-.stage-time button.time-now:hover { background: var(--surface-hover); }
-.stage-time input.time-now { border-color: var(--accent); background: var(--field); outline: none; }
+.time-line button.time-now:hover:not(:disabled) { background: var(--surface-hover); }
+.time-line button.time-now:disabled { color: var(--text-3); cursor: default; }
+.time-line input.time-now { border-color: var(--accent); background: var(--field); outline: none; }
+.time-line .time-speed { min-width: 72px; margin-left: var(--s2); }
+.time-line .time-fold { margin-left: var(--s1); color: var(--text-2); }
 /* Room at either end for the first and last numbers, which are centred on their seconds. */
-.time-strip { position: relative; flex: 1; min-width: 96px; height: 32px; padding: 0 12px; border-radius: var(--r-sm); background: var(--bg-stage); cursor: pointer; touch-action: none; }
+.time-strip { position: relative; height: 32px; padding: 0 12px; touch-action: none; cursor: pointer; }
+.time-line > .time-strip { flex: 1; min-width: 96px; border-radius: var(--r-sm); background: var(--bg-stage); }
+.time-strip[aria-disabled] { cursor: default; }
+.time-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .time-track { position: relative; height: 100%; }
 .time-track .tick { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--border-strong); pointer-events: none; }
 .time-track .tick.major { height: 8px; background: var(--text-3); }
 .time-track .tick > i { position: absolute; bottom: 10px; left: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-style: normal; line-height: 14px; white-space: nowrap; }
 .time-head { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; }
 .time-head::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 6px; border-radius: 0 0 3px 3px; background: var(--accent); }
-.stage-time .time-speed { flex: none; min-width: 72px; margin-left: var(--s2); }
+.time-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--names) minmax(0, 1fr); overflow: hidden; }
+.time-names { min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 12px; line-height: 24px; }
+.time-names-head { height: 28px; padding: 2px var(--s3) 0; border-bottom: 1px solid var(--border); color: var(--text-3); }
+.time-name { height: 24px; padding: 0 var(--s3); color: var(--text-1); }
+.time-name.owner { font-weight: 600; }
+.time-tracks { position: relative; min-width: 0; background: var(--bg-stage); }
+.time-tracks > .time-strip { height: 28px; border-bottom: 1px solid var(--border); background: var(--surface-1); }
+.time-row { height: 24px; border-bottom: 1px solid var(--border); }
+.time-row.owner { background: color-mix(in srgb, var(--surface-2), transparent 40%); }
+/* The playhead down through the ruler and the tracks, on the ruler's scale. */
+.time-lane { position: absolute; top: 0; bottom: 0; left: 12px; right: 12px; pointer-events: none; }
+/* The edge it shares with the stage and the list above it. */
+.edge.time { top: -5px; bottom: auto; left: 0; right: 0; width: auto; height: 9px; cursor: row-resize; }
+.edge.time::after { top: 4px; bottom: auto; left: 0; right: 0; width: auto; height: 1px; }
+.edge.time:hover::after, .edge.time.held::after, .edge.time:focus-visible::after { width: auto; height: 2px; }
 .layers { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); background: var(--bg); font-size: 13px; line-height: 20px; }
 .layers-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 var(--s2) 0 var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
 .layers-list { flex: 1; min-height: 0; padding: var(--s2); overflow-x: hidden; overflow-y: auto; }
@@ -164,8 +199,8 @@
 
 /* Narrower, the columns give way before the stage does, and then the list goes over what is selected, in one
    column beside the stage. */
-@media (max-width: 1200px) {
-  .project { --usual-left: 196px; --usual-right: 300px; }
+@media (max-width: 1366px) {
+  .project { --usual-left: 208px; --usual-right: 300px; }
   /* Their labels and units run longer (editor.css .props). */
   :root:lang(en) .project, :root:lang(ja) .project, :root:lang(zh-TW) .project { --usual-right: 320px; }
 }
@@ -178,13 +213,16 @@
   .subhead .vsep { margin: 0 var(--s1); }
 }
 @media (max-width: 880px) {
-  .project { grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr) var(--usual-right); }
-  .project > .middle { grid-area: 1 / 1 / 3 / 2; }
-  .project > .layers { grid-area: 1 / 2; border-right: 0; border-left: 1px solid var(--border); }
-  .project > .inspector { grid-area: 2 / 2; border-top: 1px solid var(--border-strong); }
-  .project.no-left > .inspector, .project.no-right > .layers { grid-row: 1 / 3; }
+  .project { grid-template: 44px minmax(0, 2fr) minmax(0, 3fr) auto / minmax(0, 1fr) var(--usual-right); }
+  .project > .toolstrip { grid-area: 1 / 1 / 2 / 3; }
+  .project > .middle { grid-area: 2 / 1 / 4 / 2; }
+  .project > .timeline { grid-area: 4 / 1 / 5 / 2; --names: 140px; }
+  .project > .layers { grid-area: 2 / 2; border-right: 0; border-left: 1px solid var(--border); }
+  .project > .inspector { grid-area: 3 / 2 / 5 / 3; border-top: 1px solid var(--border-strong); }
+  .project.no-left > .inspector { grid-row: 2 / 5; }
+  .project.no-right > .layers { grid-row: 2 / 5; }
   .project.no-left.no-right { grid-template-columns: minmax(0, 1fr) 0; }
-  .edge { display: none; }
+  .edge:not(.time) { display: none; }
 }
 
 /* --- the Editor before a project is open --- */

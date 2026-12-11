@@ -1,8 +1,10 @@
-// The Editor's list of layers and where a dragged row goes (src/editor/layerrows.ts), and what a press on the
-// stage picks and a dragged layer is drawn to (src/editor/scenesnap.ts).
+// The Editor's list of layers and where a dragged row goes (src/editor/layerrows.ts), where a dragged effect goes
+// in the right column (src/editor/effectstack.ts), and what a press on the stage picks and a dragged layer is
+// drawn to (src/editor/scenesnap.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dropEffect, dropLayers, layerRows } from '../src/editor/layerrows.ts';
+import { dropEffectAt } from '../src/editor/effectstack.ts';
+import { dropLayers, layerRows } from '../src/editor/layerrows.ts';
 import { inside, picks, pointAt, quadOf, snapBox, snapPoint, within } from '../src/editor/scenesnap.ts';
 
 const layer = (id, kind = 'layer', more = {}) => ({ id, kind, name: id, named: false, attributes: {}, mask: '', effects: [], motions: [], ...more });
@@ -28,8 +30,9 @@ const drop = (ids, y, inset = 9) => {
   return d && (d.over === undefined ? [d.parent, d.at, d.into ?? ''] : d.over);
 };
 
-test('the list is top first, with what is in groups and the effects set in', () => {
-  assert.deepEqual(rows.map(r => `${r.key}:${r.depth}`), ['date:0', 'petals:0', 'group:0', 'high:1', 'low:1', 'clock:0', 'fill:0', '#ground:0', 'sky/water-1:1', 'sky/glow-1:1']);
+test('the list is top first, with what is in groups set in, and no rows for effects', () => {
+  assert.deepEqual(rows.map(r => `${r.key}:${r.depth}`), ['date:0', 'petals:0', 'group:0', 'high:1', 'low:1', 'clock:0', 'fill:0', '#ground:0']);
+  assert.equal(rows.find(r => r.key === '#ground').folds, false);
   assert.deepEqual(layerRows(stack, scene, new Set(['group', 'sky'])).map(r => r.key), ['date', 'petals', 'group', 'clock', 'fill', '#ground']);
 });
 
@@ -43,11 +46,11 @@ test('a lowest layer that does not fill the picture is under the stack, over an 
   assert.equal(to(['sky'], 45).over, 'fill');
 });
 
-test('the bones of a layer are under it, before its effects, and fold with it', () => {
+test('the bones of a layer are under it, and fold with it', () => {
   const chain = id => ({ id, name: id, named: false, stiff: false, on: '', bone: 0, joints: [[0, 0], [0, 1]] });
   const figure = { ...scene, layers: [scene.layers[0], layer('girl', 'layer', { attributes: { rig: 'rig-1' }, effects: [effect('glow-2')] })], rigs: { 'rig-1': [chain('rest'), chain('bone-1')] } };
   const own = [item('girl', 'layer'), item('clock', 'component')], all = layerRows(own, figure, new Set(['sky']));
-  assert.deepEqual(all.map(r => [r.key, r.kind, r.depth]), [['clock', 'component', 0], ['girl', 'layer', 0], ['girl/rest', 'bone', 1], ['girl/bone-1', 'bone', 1], ['girl/glow-2', 'effect', 1], ['#ground', 'ground', 0]]);
+  assert.deepEqual(all.map(r => [r.key, r.kind, r.depth]), [['clock', 'component', 0], ['girl', 'layer', 0], ['girl/rest', 'bone', 1], ['girl/bone-1', 'bone', 1], ['#ground', 'ground', 0]]);
   assert.deepEqual(layerRows(own, figure, new Set(['sky', 'girl'])).map(r => r.key), ['clock', 'girl', '#ground']);
   // Nothing is dropped on them but what goes beside their layer.
   const boxes = all.map((_, i) => ({ top: i * 40, height: 40 })), d = dropLayers(all, boxes, ['girl'], 2 * 40 + 5, 30);
@@ -85,7 +88,7 @@ test('under the last layer of a group, to the left of it, is under the group', (
 });
 
 test('never under the background', () => {
-  for (const y of [at('#ground') + 35, at('sky/glow-1') + 20, 4000]) assert.equal(drop(['petals'], y), '');
+  for (const y of [at('#ground') + 35, 4000]) assert.equal(drop(['petals'], y), '');
 });
 
 test('a group does not go into itself', () => {
@@ -93,11 +96,16 @@ test('a group does not go into itself', () => {
   assert.equal(drop(['group'], at('low') + 5), null);
 });
 
-test('an effect goes among the effects of its layer', () => {
-  assert.deepEqual(dropEffect(rows, boxes, 'sky/water-1', at('sky/glow-1') + 35), { line: 10, at: 1 });
-  assert.deepEqual(dropEffect(rows, boxes, 'sky/glow-1', at('sky/water-1') + 5), { line: 8, at: 0 });
-  assert.equal(dropEffect(rows, boxes, 'sky/glow-1', 0)?.at, 0);
-  assert.equal(dropEffect(rows, boxes, 'sky/water-1', at('sky/water-1') + 30), null);
+test('an effect goes among the effects of its layer, by the middles of their cards', () => {
+  const middles = [50, 150, 250];
+  assert.deepEqual(dropEffectAt(middles, 0, 280), { line: 3, at: 2 });
+  assert.deepEqual(dropEffectAt(middles, 0, 200), { line: 2, at: 1 });
+  assert.deepEqual(dropEffectAt(middles, 2, 10), { line: 0, at: 0 });
+  assert.deepEqual(dropEffectAt(middles, 2, 120), { line: 1, at: 1 });
+  assert.equal(dropEffectAt(middles, 1, 120), null);
+  assert.equal(dropEffectAt(middles, 1, 180), null);
+  assert.equal(dropEffectAt(middles, 0, 0), null);
+  assert.equal(dropEffectAt(middles, 5, 0), null);
 });
 
 test('a press picks groups whole, and what is in one once it was gone into', () => {

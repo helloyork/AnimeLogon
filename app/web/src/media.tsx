@@ -524,6 +524,10 @@ listen(m => {
 // preview has the still already). `onFrame` is told what `query` added to the request it answers.
 // The canvas a frame is put on says the moment it was drawn at, in seconds, where the native side says so
 // (data-time, from X-Scene-Time).
+// What the renderer of a project's stage said it costs with its newest frame (X-Scene-Cost): the graphics
+// card's milliseconds and the bytes of its memory it takes, and when that was said (performance.now()).
+export const sceneCost = { milliseconds: 0, bytes: 0, at: 0 };
+
 export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onLayers, onFrame, onRegions, style, front, slots, lock, audio, query, paused, clock, still = true }: {
   theme: string;
   width: number;
@@ -702,6 +706,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           }
           const drawnAt = response.headers.get('X-Scene-Time');
           if (drawnAt) for (const el of [canvas.current, img.current]) if (el) el.dataset.time = drawnAt;
+          const cost = response.headers.get('X-Scene-Cost')?.split(' ');
+          if (cost) Object.assign(sceneCost, { milliseconds: Number(cost[0]) || 0, bytes: Number(cost[1]) || 0, at: performance.now() });
           missed = 0;
           step = usual = Number(response.headers.get('X-Scene-Step')) || step;
           const regions = response.headers.get('X-Web-Regions');

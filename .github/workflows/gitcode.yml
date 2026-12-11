@@ -1,7 +1,7 @@
 # Copies a published release's setup program and SHA256SUMS.txt to the same-named release at
 # https://gitcode.com/nominaawa/AnimeLogon, for people in mainland China, where GitHub is
 # unreachable or slow and GitCode serves release files from a CDN inside the country. The GitCode
-# repository holds a README that points here and nothing else; installers only, never code. What
+# repository holds a README that points here, and discover.json; installers only, never code. What
 # GitCode expects and how the copy is checked is in .github/scripts/mirror-release-to-gitcode.mjs.
 #
 # It runs when a release is published (release.yml makes drafts, which are published by hand), by
@@ -9,6 +9,12 @@
 # uploads into GitCode crawl in the daytime in China and are fast in the small hours, so a copy cut
 # off in the day is finished overnight with nobody re-running anything. For a release already
 # copied, that run finds both files there and stops.
+#
+# The discover job copies discover.json, which a version without Steam shows on its Discover page,
+# to the mirror's default branch: when it changes on master, every night (which mends a copy a
+# failed run left behind), and by hand, from the branch the run is started on. A run started by
+# hand from another branch puts that branch's discover.json in front of people reading the mirror,
+# before master has it. How it is copied is in .github/scripts/copy-discover-to-gitcode.mjs.
 #
 # The token is a GitCode personal access token with read/write on Projects and Repository, stored as
 # the GITCODE_TOKEN repository secret. Without it every run says so and does nothing. It expires; a
@@ -18,11 +24,14 @@ name: GitCode mirror
 on:
   release:
     types: [published]
+  push:
+    branches: [master]
+    paths: [discover.json]
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the release to copy, such as v1.0.0
-        required: true
+        description: Tag of the release to copy, such as v1.0.0; empty for the latest release
+        required: false
         type: string
   # 19:37 UTC is 03:37 in Beijing. Scheduled runs use this file as it is on the default branch.
   schedule:
@@ -31,13 +40,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: gitcode-mirror-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
-  cancel-in-progress: false
-
 jobs:
   mirror:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    concurrency:
+      group: gitcode-mirror-${{ github.event.release.tag_name || inputs.tag || 'latest' }}
+      cancel-in-progress: false
     # Room for a daytime copy at tens of kilobytes a second; the nightly run finishes what is left.
     timeout-minutes: 240
     env:
@@ -107,3 +116,49 @@ jobs:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           TAG: ${{ steps.release.outputs.tag }}
         run: node .github/scripts/mirror-release-to-gitcode.mjs --tag "$TAG" --from release-files
+
+  discover:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One copy at a time; a newer push waits for the one running and replaces any still waiting.
+    concurrency:
+      group: gitcode-discover
+      cancel-in-progress: false
+    env:
+      HAS_TOKEN: ${{ secrets.GITCODE_TOKEN != '' }}
+    steps:
+      - name: Check for the token
+        id: token
+        run: |
+          if [ "$HAS_TOKEN" != "true" ]; then
+            echo "::warning::The repository secret GITCODE_TOKEN is not set, so discover.json was not copied to GitCode."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.go == 'true'
+        with:
+          sparse-checkout: .github/scripts
+
+      - uses: actions/setup-node@v5
+        if: steps.token.outputs.go == 'true'
+        with:
+          node-version: "22"
+
+      # The file as git stores it, not as checked out: .gitattributes gives the checkout CRLF, and
+      # GitCode should serve the bytes raw.githubusercontent.com serves.
+      - name: Copy discover.json to GitCode
+        if: steps.token.outputs.go == 'true'
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e HEAD:discover.json 2>/dev/null; then
+            echo "$GITHUB_REF_NAME has no discover.json; nothing to copy."
+            exit 0
+          fi
+          git cat-file blob HEAD:discover.json > "$RUNNER_TEMP/discover.json"
+          node .github/scripts/copy-discover-to-gitcode.mjs --from "$RUNNER_TEMP/discover.json" --commit "$(git rev-parse HEAD)"

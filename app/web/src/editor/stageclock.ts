@@ -1,6 +1,6 @@
 // The time of the open project's stage: the moment of its scene that the stage's frames are drawn at, in
 // seconds. It plays, at a speed, or is held at one moment, which it is taken to by dragging the time strip
-// (StageTime.tsx), by stepping a frame at a time, or by going back to the start. A scene's frame is the same
+// (Timeline.tsx), by stepping a frame at a time, or by going back to the start. A scene's frame is the same
 // for the same moment whenever it is drawn, so a moment held shows exactly what playing shows there.
 //
 // Kept apart from the page's state, as the bone tool is (bonetool.ts), and outside the stage's components:

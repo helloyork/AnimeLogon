@@ -1,21 +1,21 @@
 // The rows of the Editor's list of layers, and where one that is dragged goes (LayerList.tsx). Top first, as
 // everything is drawn: the theme's stack, in which the layers of the project's picture lie among the components,
 // then the lowest of them, which is not in it, the background last. Under an unfolded layer are its bones, a chain in
-// a row, then its effects, in the order they are applied, and under a group also what it holds.
+// a row, and under a group also what it holds. A layer's effects are not rows: they are in the right column
+// (SceneView.tsx EffectStack), and a layer's row says how many it has.
 import type { ProjectScene, SceneLayer, StackItem } from '../types';
 
 export interface Row {
-  key: string;      // the layer's or component's id, `<layer>/<effect>` or `<layer>/<chain>`
+  key: string;      // the layer's or component's id, or `<layer>/<chain>`
   id: string;
-  kind: 'component' | 'cut' | 'layer' | 'bone' | 'effect' | 'ground';
+  kind: 'component' | 'cut' | 'layer' | 'bone' | 'ground';
   depth: number;
-  effect?: string;
   bone?: string;    // the chain's id
   folds?: boolean;  // has something under it
   open?: boolean;
   group?: boolean;
   parent: string;   // the group a layer is in, or empty
-  at: number;       // its place there from the bottom, or an effect's among its layer's
+  at: number;       // its place there from the bottom, or a chain's among its layer's
 }
 
 export const GROUND = '#ground';
@@ -24,11 +24,10 @@ export function layerRows(stack: StackItem[], scene: ProjectScene | null, folded
   const rows: Row[] = [], own = new Set(scene?.layers.map(l => l.id)), placed = new Set<string>();
   const ground = scene?.layers[0]?.attributes.full === 'true' ? scene.layers[0] : undefined;
   const add = (l: SceneLayer, parent: string, at: number, depth: number) => {
-    const bones = scene?.rigs?.[l.attributes.rig] ?? [], group = l.kind === 'group', folds = bones.length > 0 || l.effects.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
+    const bones = scene?.rigs?.[l.attributes.rig] ?? [], group = l.kind === 'group', folds = bones.length > 0 || !!l.layers?.length, open = folds && !folded.has(l.id);
     rows.push({ key: l === ground ? GROUND : l.id, id: l.id, kind: l === ground ? 'ground' : 'layer', depth, folds, open, group, parent, at });
     if (!open) return;
     bones.forEach((c, i) => rows.push({ key: `${l.id}/${c.id}`, id: l.id, kind: 'bone', bone: c.id, depth: depth + 1, parent, at: i }));
-    l.effects.forEach((e, i) => rows.push({ key: `${l.id}/${e.id}`, id: l.id, kind: 'effect', effect: e.id, depth: depth + 1, parent, at: i }));
     l.layers?.map((c, i) => [c, i] as const).reverse().forEach(([c, i]) => add(c, l.id, i, depth + 1));
   };
   [...stack].reverse().forEach(item => {
@@ -76,9 +75,9 @@ export function dropLayers(rows: Row[], boxes: Box[], ids: string[], y: number, 
   // On the background or below it: the end of the list they have.
   if (ground >= 0 && i >= ground) drop = { line: ground, depth: 0, parent: '', at: rows[ground].id ? 1 : 0 };
   else {
-    // An effect and a chain of bones stand for the layer they are of, and are under its middle.
+    // A chain of bones stands for the layer it is of, and is under its middle.
     let under = (y - boxes[i].top) / boxes[i].height;
-    while (rows[i].kind === 'effect' || rows[i].kind === 'bone') {
+    while (rows[i].kind === 'bone') {
       i--;
       under = 1;
     }
@@ -109,13 +108,4 @@ export function dropLayers(rows: Row[], boxes: Box[], ids: string[], y: number, 
   if (next < 0) return drop;
   if (ids.length === 1 && (tops[next].r.id === ids[0] || tops[next - 1]?.r.id === ids[0])) return null;
   return { ...drop, over: tops[next].r.kind === 'ground' ? '' : tops[next].r.id };
-}
-
-// The place among its layer's effects for one dragged to `y`, after it is taken out; null where it stays.
-export function dropEffect(rows: Row[], boxes: Box[], key: string, y: number): { line: number; at: number } | null {
-  const from = rows.findIndex(r => r.key === key), mine = rows.map((r, i) => ({ r, i })).filter(x => x.r.kind === 'effect' && x.r.id === rows[from]?.id);
-  if (from < 0) return null;
-  const before = mine.filter(x => boxes[x.i].top + boxes[x.i].height / 2 < y).length, was = rows[from].at;
-  const at = before > was ? before - 1 : before;
-  return at === was ? null : { line: mine[0].i + before, at };
 }

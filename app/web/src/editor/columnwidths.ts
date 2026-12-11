@@ -30,3 +30,27 @@ export function parseColumns(text: string | null): Columns {
   };
   return { left: of('left'), right: of('right') };
 }
+
+// The timeline under the stage and the list of layers (Timeline.tsx): as high as its top edge was dragged,
+// or folded to its line of controls.
+export interface Dock {
+  height: number;   // in pixels; 0 until the person sets it, for the height the window's size gives it
+  folded: boolean;
+}
+export const DOCK = { min: 120, max: 720 };
+
+const heldDock = (height: number) => Math.round(Math.min(DOCK.max, Math.max(DOCK.min, height)));
+
+// The dock once its edge asks for `asked` pixels: as for a column, less than half its lowest folds it, and it
+// comes back as high as it was before (`was`).
+export const dockDragged = (asked: number, was: number): Dock =>
+  asked < DOCK.min / 2 ? { height: was, folded: true } : { height: heldDock(asked), folded: false };
+
+export function parseDock(text: string | null): Dock {
+  let kept: Partial<Dock> | null = null;
+  try {
+    kept = JSON.parse(text ?? 'null');
+  } catch { /* nothing kept */ }
+  const height = kept?.height;
+  return { height: typeof height === 'number' && height > 0 ? heldDock(height) : 0, folded: kept?.folded === true };
+}
