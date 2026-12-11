@@ -174,9 +174,11 @@ std::vector<std::wstring> FilesIn(const std::wstring &dir) {
     return names;
 }
 
-// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing.
+// Waits for `dir` to hold one file, and that not `was`; its name, or nothing. Up to a minute: reading and
+// keeping a video's first frame has taken more than ten seconds on a busy machine (four tests at once on
+// a CI runner's four processors). It returns as soon as the file is there.
 std::wstring OneFileIn(const std::wstring &dir, const std::wstring &was = L"") {
-    for (int tries = 0; tries < 500; ++tries) {
+    for (int tries = 0; tries < 3000; ++tries) {
         const std::vector<std::wstring> names = FilesIn(dir);
         if (names.size() == 1 && names[0] != was) return names[0];
         Sleep(20);
