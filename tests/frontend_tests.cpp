@@ -232,7 +232,9 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
     CHECK((std::set<std::wstring>(c->variables.begin(), c->variables.end()) == std::set<std::wstring>{L"page", L"items", L"level"}));
     // What it may call: what <permissions> declares, and what needs nothing declared.
     std::wstring why;
-    CHECK(alc::MayCall(*c, L"System.setVolume", &why) && alc::MayCall(*c, L"Screen.wake", &why) && alc::MayCall(*c, L"Theme.next", &why));
+    CHECK(alc::MayCall(*c, L"System.setVolume", &why) && alc::MayCall(*c, L"Screen.wake", &why) &&
+          alc::MayCall(*c, L"Wallpaper.toggleMute", &why));
+    CHECK(!alc::MayCall(*c, L"Theme.next", &why) && why == L"Theme.next is not a method AnimeLogon has");
     CHECK(!alc::MayCall(*c, L"Media.next", &why) && why == L"Media.next is not declared: add next to <media allow>");
     CHECK(!alc::MayCall(*c, L"System.setBrightness", &why) && why == L"System.setBrightness is not declared: add brightness to <system allow>");
     CHECK(!alc::MayCall(*c, L"System.launch", &why) && why == L"System.launch is not a method AnimeLogon has");

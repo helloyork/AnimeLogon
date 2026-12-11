@@ -17,7 +17,6 @@
 // The logon screen's own pieces (overlay/src), as component_dev runs them too.
 #include "componentlayer.h"
 #include "press.h"
-#include "themestep.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -71,11 +70,6 @@ uint64_t Hash(const Picture &p, const RECT &where) {
 }
 
 }  // namespace
-
-std::wstring StepTheme(const std::vector<std::wstring> &favorites, const std::vector<std::wstring> &library,
-                       const std::wstring &current, bool forward) {
-    return themestep::Next(themestep::Order(favorites, library), current, forward, [](const std::wstring &) { return true; });
-}
 
 bool TakesInput(const alc::Component &component) {
     return !component.keys.empty() || NodesTakeInput(component.markup) || alc::ReadsOf(component).pointer;
@@ -244,8 +238,6 @@ void LockSession::Impl::Act(const press::Outcome &o, Answer *a) {
         } else if (alc::ParseWallpaperAction(o.action, &wall)) {
             DoWallpaper(wall);
             Show();
-        } else if (o.action == L"theme.next" || o.action == L"theme.previous") {
-            a->themeStep += o.action == L"theme.next" ? 1 : -1;
         } else {
             layer.Turn(o.instance, o.action);
         }
