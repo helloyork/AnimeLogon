@@ -12,6 +12,7 @@ constexpr double kPi = 3.14159265358979323846;
 // at an ordinary loudness spends half its time above -28 dB in most bands and peaks near -13;
 // quiet ambient tracks sit 15 dB lower. Below the floor a band is at rest.
 constexpr float kFloorDb = -54.0f, kCeilingDb = -14.0f;
+static_assert(kCeilingDb - kFloorDb == kLevelDecibels, "a level spans the range it is read over");
 // Music has less power the higher it goes. Above 1 kHz each octave is read this much louder, so
 // that the treble moves as much as the middle does.
 constexpr float kTrebleLiftDb = 3.0f;
