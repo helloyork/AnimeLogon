@@ -109,6 +109,83 @@ export function SceneNumber({ id, label, detail, value, scale: c, modified = fal
 // One whose range is here rather than in the catalogue.
 export const range = (low: number, high: number, factor: number, digits: number, unit: string, more: Partial<Scale> = {}): Scale => ({ low, high, min: low, max: high, factor, digits, unit, bend: 1, ...more });
 
+/* --- a range --- */
+// What each particle picks its own value from: two thumbs on one slider, and the numbers they stand at. `value` is
+// the range as the format writes it, "from to"; `change` is told whether it is a step of a drag.
+export function SceneRange({ id, label, detail, value, scale: c, modified = false, onReset, change }: {
+  id: string;
+  label: string;
+  detail?: string;
+  value: string;
+  scale: Scale;
+  modified?: boolean;
+  onReset?: () => void;
+  change: (v: string, live?: boolean) => Edit[];
+}) {
+  const [held, setHeld] = useState<[number, number] | null>(null);
+  const gesture = useRef<{ live: ReturnType<typeof liveEdits>; last: string } | null>(null), latest = useRef(change);
+  latest.current = change;
+  useEffect(() => {
+    if (!gesture.current) setHeld(null);
+  }, [value]);
+  const end = () => {
+    const g = gesture.current;
+    gesture.current = null;
+    if (!g) return;
+    g.live.step(latest.current(g.last));
+    g.live.end();
+  };
+  useEffect(() => end, []);
+  const [a = 0, b = a] = value.split(/\s+/).filter(Boolean).map(Number), shown: [number, number] = held ?? [Math.min(a, b), Math.max(a, b)], unit = 10 ** -c.digits;
+  const said = (v: number) => +(v * c.factor).toFixed(c.digits), meant = (d: number) => clamp(+(+d.toFixed(c.digits) / c.factor).toFixed(5), c.min, c.max);
+  const place = (v: number) => clamp((v - c.low) / (c.high - c.low || 1), 0, 1) ** (1 / c.bend);
+  const text = ([x, y]: [number, number]) => `${x} ${y}`;
+  // One end moved to `v`: the other stays where it is, unless it is passed, when it goes along.
+  const moved = (side: 0 | 1, v: number): [number, number] => (side ? [Math.min(shown[0], v), v] : [v, Math.max(shown[1], v)]);
+  const move = (side: 0 | 1, v: number) => {
+    const next = moved(side, clamp(v, c.low, c.high));
+    if (next[0] === shown[0] && next[1] === shown[1]) return;
+    gesture.current ??= { live: liveEdits(), last: text(next) };
+    gesture.current.last = text(next);
+    setHeld(next);
+    gesture.current.live.step(change(text(next), true));
+  };
+  const typed = (side: 0 | 1, d: number) => {
+    const next = moved(side, meant(d));
+    setHeld(next);
+    edit(change(text(next)));
+  };
+  const words = [tr('scene.range.from'), tr('scene.range.to')];
+  // Where the two stand together, the one that can go towards the room is the one grasped.
+  const thumb = (side: 0 | 1) => (
+    <input type="range" className={cx('slider', side === 0 && shown[0] === shown[1] && place(shown[0]) >= 0.5 && 'over')} id={side ? undefined : id} aria-label={`${label} ${words[side]}`}
+      aria-valuetext={`${said(shown[side]).toFixed(c.digits)} ${c.unit}`} min={0} max={PLACES} step={1} value={Math.round(place(shown[side]) * PLACES)}
+      onChange={e => move(side, meant((c.low + (c.high - c.low) * (+e.currentTarget.value / PLACES) ** c.bend) * c.factor))}
+      onKeyDown={e => {
+        const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[e.key];
+        if (!by) return;
+        e.preventDefault();
+        move(side, meant(said(shown[side]) + by * unit));
+      }}
+      onPointerUp={end} onKeyUp={end} onBlur={end} />
+  );
+  const summary = `${said(shown[0]).toFixed(c.digits)}–${said(shown[1]).toFixed(c.digits)}${c.unit ? ' ' + c.unit : ''}`;
+  return (
+    // The slider across the whole row, as wide as the one of one value is with its number; the two numbers under it.
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={summary} top>
+      <div className="range-of">
+        {/* The part between the thumbs is lit, as the slider of one value is lit up to its thumb. */}
+        <div className="range2" style={{ '--a': String(place(shown[0])), '--b': String(place(shown[1])) } as CSSProperties}>{thumb(0)}{thumb(1)}</div>
+        <div className="range-ends">
+          <NumberInput label={`${label} ${words[0]}`} value={said(shown[0])} min={said(c.min)} max={said(c.max)} step={unit} digits={c.digits} unit={c.unit} onCommit={d => typed(0, d)} />
+          <span aria-hidden="true">–</span>
+          <NumberInput label={`${label} ${words[1]}`} value={said(shown[1])} min={said(c.min)} max={said(c.max)} step={unit} digits={c.digits} unit={c.unit} onCommit={d => typed(1, d)} />
+        </div>
+      </div>
+    </Prop>
+  );
+}
+
 /* --- any value --- */
 export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   const raw = written(o)[a.name], value = valueOf(o, a), label = valueName(o.of, a.name), detail = valueDetail(o.of, a.name);
@@ -128,6 +205,8 @@ export function SceneField({ o, a }: { o: Owner; a: CatalogAttribute }) {
   if (a.type === 'color') return <>{mark}<ColorField id={id} label={label} detail={detail} value={value || '#FFFFFF'} {...reset} write={write} /></>;
   if (a.type === 'enum') return <>{mark}<ChoiceField id={id} label={label} detail={detail} value={value} {...reset} options={(a.words ?? []).map(w => ({ value: w, label: wordName(a, w) }))} write={v => write(v)} /></>;
   if (a.type === 'bool') return <ToggleField id={id} label={label} detail={detail} value={value === 'true'} {...reset} write={v => write(v)} />;
+  // Particles' pairs are what each particle picks its own value from.
+  if (a.type === 'pair' && o.of === 'particles') return <>{mark}<SceneRange id={id} label={label} detail={detail} value={value} scale={{ ...scale(o, a), bend: 1 }} {...reset} change={v => set(v)} /></>;
   if (a.type === 'pair') return <>{mark}<PairField parts={a.name === 'horizon' ? ENDS : POINT} min={(a.min ?? 0) * 100} max={(a.max ?? 1) * 100} id={id} label={label} detail={detail} value={value} {...reset} write={v => write(v)} /></>;
   if (a.type === 'colors') {
     return (

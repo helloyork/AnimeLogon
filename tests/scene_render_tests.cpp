@@ -762,6 +762,96 @@ TEST(SceneParticlesWearACutPictureAsTheWholeOne) {
     CHECK(Same(a, b, 2) && Near(a.At(100, 50), 0, 0, 255, 8));
 }
 
+namespace {
+// Sparse white dots, still or drifting down, all over a black stage of 400 x 200, with `attributes` added; drawn at
+// `time` (and the picture `later` seconds after it, when asked).
+struct Dots {
+    Picture at, after;
+};
+bool DrawDots(const std::string &attributes, double time, Dots *out, double later = 0) {
+    Stage s;
+    const std::string xml = Scene("<fill color=\"#000000\"/><particles emit=\"area\" rate=\"40\" lifetime=\"10\" max=\"400\" spread=\"0\" fade=\"0\" seed=\"9\" " +
+                                  attributes + "/>", 400, 200);
+    if (!s.Open({{L"scene.xml", Bytes(xml)}}, 400, 200)) return false;
+    out->at = s.Draw(time);
+    if (later > 0) out->after = s.Draw(time + later);
+    // What is drawn again at the same moment is the same.
+    return out->at.width == 400 && s.Draw(time).bgra == out->at.bgra;
+}
+// The blue of every pixel together.
+double Light(const Picture &p) {
+    double sum = 0;
+    for (size_t i = 0; i < p.bgra.size(); i += 4) sum += p.bgra[i];
+    return sum;
+}
+}  // namespace
+
+// The ranges as they are when not written draw particles exactly as when they are not written.
+TEST(SceneParticleRangesWrittenAsTheyAreDrawTheSame) {
+    Dots plain, written;
+    CHECK(DrawDots("speed=\"30\" size=\"6\" spin=\"40\"", 7, &plain));
+    CHECK(DrawDots("speed=\"30\" size=\"6\" spin=\"40\" size-random=\"0.7 1.3\" speed-random=\"0.8 1.2\" opacity-random=\"1 1\" "
+                   "rotation-random=\"0 360\" spin-random=\"0.5 1.5\" distance=\"0 0\" focus=\"0.5\" defocus=\"0\"", 7, &written));
+    CHECK(!plain.at.bgra.empty() && plain.at.bgra == written.at.bgra);
+}
+
+// Each particle takes its size and opacity from the ranges given.
+TEST(SceneParticlesTakeTheirSizeAndOpacityFromTheirRanges) {
+    Dots whole, half, faint;
+    CHECK(DrawDots("speed=\"0\" size=\"8\" size-random=\"1 1\"", 5, &whole));
+    CHECK(DrawDots("speed=\"0\" size=\"8\" size-random=\"0.5 0.5\"", 5, &half));
+    CHECK(DrawDots("speed=\"0\" size=\"8\" size-random=\"1 1\" opacity-random=\"0.5 0.5\"", 5, &faint));
+    // Half as large covers about a quarter as much; half as opaque gives about half the light, where they are.
+    const double size = Lit(half.at, 20) / (double)Lit(whole.at, 20), light = Light(faint.at) / Light(whole.at);
+    std::printf("  half the size lights %.2f as many pixels; half the opacity gives %.2f of the light\n", size, light);
+    CHECK(size > 0.12 && size < 0.4);
+    CHECK(light > 0.42 && light < 0.58);
+}
+
+// Particles far away are smaller, fainter and slower, and as many of them are in the air.
+TEST(SceneParticlesFarAwayAreSmallerFainterAndSlower) {
+    Dots close, away;
+    // Four times as large and four times as far: drawn as large, at four tenths of the opacity.
+    CHECK(DrawDots("speed=\"40\" angle=\"90\" size=\"6\" size-random=\"1 1\"", 6, &close, 0.25));
+    CHECK(DrawDots("speed=\"40\" angle=\"90\" size=\"24\" size-random=\"1 1\" distance=\"1 1\"", 6, &away, 0.25));
+    const int nearLit = Lit(close.at, 20), farLit = Lit(away.at, 20);
+    const double faint = Light(away.at) / Light(close.at);
+    std::printf("  %d and %d pixels lit, %.2f of the light\n", nearLit, farLit, faint);
+    CHECK(farLit > nearLit * 0.7 && farLit < nearLit * 1.4);
+    CHECK(faint > 0.3 && faint < 0.5);
+    // How far down the dots went in a quarter of a second: the shift that lays the first picture best on the second.
+    const auto moved = [](const Dots &d) {
+        int best = 0;
+        double least = 1e30;
+        for (int dy = 0; dy <= 16; ++dy) {
+            double off = 0;
+            for (int y = 20; y < 180; ++y)
+                for (int x = 0; x < 400; ++x) off += std::abs(d.at.At(x, y)[0] - d.after.At(x, y + dy)[0]);
+            if (off < least) least = off, best = dy;
+        }
+        return best;
+    };
+    std::printf("  %d and %d points down in a quarter of a second\n", moved(close), moved(away));
+    CHECK(moved(close) >= 8 && moved(close) <= 12 && moved(away) >= 1 && moved(away) <= 4);
+}
+
+// Away from the distance in focus, a particle is spread wider and dimmer.
+TEST(SceneParticlesAwayFromTheFocusAreSofter) {
+    Dots sharp, soft;
+    CHECK(DrawDots("speed=\"0\" size=\"10\" size-random=\"1 1\"", 5, &sharp));
+    CHECK(DrawDots("speed=\"0\" size=\"10\" size-random=\"1 1\" focus=\"1\" defocus=\"1\"", 5, &soft));
+    int brightest[2]{};
+    for (size_t i = 0; i < sharp.at.bgra.size(); i += 4) {
+        brightest[0] = std::max<int>(brightest[0], sharp.at.bgra[i]);
+        brightest[1] = std::max<int>(brightest[1], soft.at.bgra[i]);
+    }
+    std::printf("  %d and %d pixels reached, brightest %d and %d\n", Lit(sharp.at, 4), Lit(soft.at, 4), brightest[0], brightest[1]);
+    CHECK(Lit(soft.at, 4) > Lit(sharp.at, 4) * 1.5 && brightest[1] < brightest[0]);
+    // Softened, as much light is there, spread out.
+    const double light = Light(soft.at) / Light(sharp.at);
+    CHECK(light > 0.8 && light < 1.25);
+}
+
 // Frames are timed without failing and, in the main loop, without waiting for the graphics card:
 // a frame waited for is timed itself, and frames that are not carry the card's time for the
 // newest earlier frame it has finished.

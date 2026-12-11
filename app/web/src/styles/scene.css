@@ -73,6 +73,18 @@
 .scene-props .pctl:hover .preset, .scene-props .pctl:focus-within .preset { opacity: 1; pointer-events: auto; }
 .scene-props .ptoggle .preset:empty { display: none; }
 .pair { display: flex; gap: var(--s2); }
+/* A range: two thumbs on one track, lit between them (--a and --b are how far along they are, 0 to 1). Only the
+   thumbs take the pointer, so that each can be grasped where the other's input lies over it. */
+.range-of { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.range-ends { display: flex; align-items: center; gap: var(--s1); }
+.range-ends > span { color: var(--text-3); }
+.range2 { position: relative; height: 20px; }
+.range2::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--track) calc(7px + (100% - 14px) * var(--a, 0)), var(--accent) 0, var(--accent) calc(7px + (100% - 14px) * var(--b, 1)), var(--track) 0); }
+.range2 > .slider { position: absolute; inset: 0; width: 100%; pointer-events: none; }
+.range2 > .slider::-webkit-slider-runnable-track { background: none; }
+.range2 > .slider::-webkit-slider-thumb { pointer-events: auto; }
+.range2 > .slider.over { z-index: 1; }
 .in-section { margin-top: var(--s3); }
 .ihead .top > .more { margin-left: auto; }
 .fx-list { margin-bottom: var(--s1); }

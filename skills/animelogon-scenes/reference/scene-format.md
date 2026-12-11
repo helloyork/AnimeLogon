@@ -339,6 +339,25 @@ dense rain. `preset` fills in what the element leaves out: `rain`, `snow`, `peta
 the emitter's `blend`, so `add` brightens where they overlap, and an emitter can carry effects (a
 `glow` on fireflies). The user's particle density setting thins every emitter.
 
+**No two alike.** Each particle picks its own size, speed, opacity, starting angle and spin from a
+range, two numbers from and to: `size-random="0.5 1.5"` makes some half and some one and a half times
+`size`. Unwritten, the ranges are what particles always had: size 0.7 to 1.3 times, speed 0.8 to 1.2
+times, the whole opacity, any starting angle and spin 0.5 to 1.5 times.
+
+**Near and far.** `distance="0 1"` spreads the particles from as near as written (0) to four times as
+far (1). One farther away is smaller and fainter, and slower by as much as it is smaller: it goes the
+same way across the box in more time and stays as much longer, so as many particles are in the air
+at once as without a distance, the farther ones born fewer. With the `normal` blend the farther ones
+are drawn first. `focus` is the distance in focus, and `defocus` softens a particle by how far it is
+from it: with `distance="0 1" focus="1" defocus="0.6"` the near ones are large and blurred and the
+far ones small and sharp, as through a lens focused on the distance.
+
+```xml
+<particles preset="petals" source="petal" size-random="0.5 1.6" opacity-random="0.6 1" distance="0 0.8" focus="0.5" defocus="0.6"/>
+```
+
+AnimeLogon 1.2.1 and earlier do not know these attributes and refuse a scene that writes any of them.
+
 ## Data
 
 What a `when` and a `<drive>` can read: the time and clock, the date, the battery and power, what
