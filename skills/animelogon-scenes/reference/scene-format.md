@@ -1,6 +1,6 @@
 # The scene format
 
-A scene is an animated wallpaper described by one XML file, `scene.xml` (format 2), and the
+A scene is an animated wallpaper described by one XML file, `scene.xml` (format 3), and the
 pictures, masks, video, Lottie animations and shaders it names. Every frame is worked out from
 the moment and the inputs alone, so any moment can be drawn directly: the still picture, a
 preview at a chosen time and the lock screen all draw the same thing. Nothing in a scene runs
@@ -34,9 +34,10 @@ can show of it is made smaller. A picture is still laid out by its own size.
 ## `<scene>`
 
 ```xml
-<scene format="2" name="Snowfall" author="Your name" width="1920" height="1080" still="12">
+<scene format="3" name="Snowfall" author="Your name" width="1920" height="1080" still="12" length="12">
   <settings>...</settings>
   <assets>...</assets>
+  <clips>...</clips>
   <camera>...</camera>
   ...nodes...
 </scene>
@@ -44,11 +45,12 @@ can show of it is made smaller. A picture is still laid out by its own size.
 
 | Attribute | Value |
 |---|---|
-| `format` | `2` |
+| `format` | `3`. A scene written as format 2 is read as format 3 and means the same. |
 | `name` | 1 to 64 characters. |
 | `author` | Up to 64 characters. |
 | `width`, `height` | The stage: the scene's own size in points, 16 to 16384. Default 1920 x 1080. |
 | `still` | The moment, in seconds, the still picture and thumbnail show. Default 0. |
+| `length` | The main timeline, in seconds, 0.1 to 3600 (see Time below). Default 12. |
 
 **The stage lies on each screen as the theme's fit says**, as a picture wallpaper does. **Fill**, which
 a theme starts with, scales it until it covers the screen, so on a screen of another shape its sides
@@ -149,20 +151,38 @@ move that bone (see Rigs).
 
 | Element | Does |
 |---|---|
-| `<keys property duration repeat delay gap>` with `<key at value ease>` | Sets the value from key frames. |
+| `<keys property>` with `<key at value ease>` | Sets the value from key frames, along time or an input (see Time). |
+| `<keys property add="true" weight id>` | Adds the value from key frames, times its weight. |
 | `<wave property amplitude period phase>` | Adds a sine. |
 | `<wander property amplitude period>` | Adds a smooth random drift. |
 | `<drive property by from to range smoothing>` | Sets the value from data or a setting. |
 
-A property takes at most one `<keys>` or `<drive>`; any number of `<wave>` and `<wander>` add on
-top. Values and amplitudes may be `$id`.
+A property takes at most one `<keys>` or `<drive>` that sets it; any number of additive `<keys>`,
+`<wave>` and `<wander>` add on top. Values, weights and amplitudes may be `$id`. At most 64 motions
+on a node, a bone or the camera, 256 keys in a `<keys>` and 8192 in the scene.
 
-- **`<keys>`**: `duration` in seconds; `repeat` is `once` (holds the last key), `loop` (default) or
-  `bounce` (forwards and back); `delay` waits before the first run. `gap="3-6"` rests at the first
-  key for a different time from 3 to 6 seconds between runs, worked out from the moment, so it is
-  the same every time that moment is drawn. Keys go in order of `at`, from 0 to `duration`. A key's
-  `ease` shapes the way from it to the next key: `linear` (default), `smooth`, `in`, `out`, `step`
-  (holds, then jumps), or `bezier` with `bezier="x1 y1 x2 y2"`.
+**In what order.** Whatever order they are written in, a property is worked out so:
+
+1. its value as written, or its default;
+2. replaced by the one `<keys>` or `<drive>` that sets it, if there is one;
+3. plus each additive `<keys>`, its value times its weight (0 to 1);
+4. plus each `<wave>` and `<wander>`.
+
+So a wave can sway what keys move, and additive keys can shake what a drive sets.
+
+- **`<keys>`**: keys go in order of `at`, along what the keys follow (see Time): seconds, or the
+  values of an input. A key's `ease` shapes the way from it to the next key: `linear` (default),
+  `smooth`, `in`, `out`, `step` (holds, then jumps), `bezier` with `bezier="x1 y1 x2 y2"`, or `auto`.
+  **`auto`** makes a smooth curve through the keys, as an animation program's automatic tangents do:
+  at each key it keeps the slope between the keys either side, so there is no corner there, but it
+  is flat at the first and last key and where the values turn, and never goes past either key of a
+  stretch. A loop whose last key has the first one's value joins smoothly.
+- **Additive keys**, `add="true"`, add their value to whatever the property is otherwise: a sway
+  baked as keys over keys someone placed, or a beat on top of a slow drift. Their values are amounts
+  to add, not places. `weight`, 0 to 1 (default 1), says how much: it can be `$id`, so the user turns
+  it up or down, and with an `id` on the keys it is moved by a motion beside them as `<id>.weight`
+  (`<drive property="gust.weight" by="$wind" from="0" to="1"/>`). Additive keys move numbers, not
+  colours. At rest, as the Editor lays a scene out, they add nothing.
 - **`<wave>`**: `amplitude` either side, `period` in seconds, `phase` 0 to 1.
 - **`<wander>`**: drifts up to about `amplitude` either side, changing direction every `period`
   seconds or so.
@@ -172,6 +192,68 @@ top. Values and amplitudes may be `$id`.
   default 0.5) says how gently the value follows: it rises quickly and falls more slowly, both slower
   with more. At 0 a beat moves the value most of the way within a few frames, which suits a light; at
   0.5 the value is about a tenth of a second late, at 1 about a third, which suits slow things.
+
+## Time
+
+```xml
+<scene format="3" name="Garden" width="1920" height="1080" length="12">
+  <clips>
+    <clip id="blink" length="0.3" repeat="once" gap="3-6"/>
+    <clip id="day" by="clock.day"/>
+  </clips>
+  <layer id="hero" source="hero">
+    <keys property="y"><key at="0" value="820" ease="auto"/><key at="6" value="812" ease="auto"/><key at="12" value="820"/></keys>
+  </layer>
+  <layer id="lid-left" source="lid" x="980" y="310">
+    <keys property="scale-y" clip="blink"><key at="0" value="0" ease="out"/><key at="0.12" value="1" ease="in"/><key at="0.3" value="0"/></keys>
+  </layer>
+  <layer id="lid-right" source="lid" x="1060" y="312">
+    <keys property="scale-y" clip="blink"><key at="0" value="0" ease="out"/><key at="0.12" value="1" ease="in"/><key at="0.3" value="0"/></keys>
+  </layer>
+  <layer id="sky" source="sky" full="true">
+    <effect id="warm" type="tint" color="#FF9040"/>
+    <keys property="warm.amount" clip="day"><key at="0" value="0"/><key at="0.25" value="0.6"/><key at="0.5" value="0"/><key at="0.75" value="0.6"/><key at="1" value="0"/></keys>
+  </layer>
+</scene>
+```
+
+A `<keys>` follows one of four things:
+
+- **The main timeline**, when it says none of the others: the scene's `length` seconds, over and over
+  from the moment the scene starts. Its keys are from 0 to `length`. Keys that all follow it keep in
+  step with each other, however many there are: the place to put most of a scene's motion.
+- **A run of its own**, `duration` seconds long, with `repeat`, `delay` and `gap` as a clip has
+  them (below). Its keys are from 0 to `duration`. Its rests are its own: two such `<keys>` with the
+  same `gap` rest at different moments.
+- **A clip**, `clip="blink"`: the clip's time, which every `<keys>` that names it shares, wherever in
+  the scene they are. Two eyelids in one clip blink at the same moments, and a bone and a layer move
+  together.
+- **An input**, `by="audio.bass"`, a number data name or a number setting: the keys' `at` are values
+  of it, in order, any numbers, and the value follows the curve the keys and their eases make, holding
+  below the first and above the last. Where a `<drive>` maps its input onto a straight line, keys make
+  any curve: a light that answers the bass only above a threshold, a colour through the day. With
+  `audio.*`, `smoothing` is as a drive's. An input not known now (no battery) holds the keys at their
+  first.
+
+`<clips>`, at most one, holds up to 64 `<clip>`s, each with a unique `id`:
+
+| Attribute | Value |
+|---|---|
+| `length` | Seconds of one run, 0.01 to 3600; its keys are from 0 to this. Needed unless the clip has `by`. |
+| `repeat` | `once` holds the last keys after one run; `loop` (default) runs again; `bounce` runs there and back. |
+| `delay` | Seconds after the scene starts before the first run. Default 0. |
+| `gap` | `3-6`: rests at the first keys for a time from 3 to 6 seconds between runs, picked anew each time. |
+| `seed` | 0 to 1000000: other rests. Default 0. |
+| `by` | Instead of time, an input whose values the keys' `at` are: `clock.day`, `wake`, `battery.level`, `$setting`. Takes none of the attributes above. |
+| `smoothing` | With `by="audio.*"`, as a drive's. |
+
+The rests are worked out from the moment, so they are the same every time that moment is drawn, and
+from the clip's `id` and `seed`, not from where the clip or its keys are written: adding a layer does
+not move them. `by="wake"` runs as the lock screen fades in once the user wakes it, 0 to 1;
+`by="clock.day"` through the local day, 0 at midnight, 0.5 at noon.
+
+The still picture is the scene at `still` seconds, whatever its timeline: keys on it, and clips, are
+where they are at that moment.
 
 ## Effects
 
@@ -360,7 +442,7 @@ AnimeLogon 1.2.1 and earlier do not know these attributes and refuse a scene tha
 
 ## Data
 
-What a `when` and a `<drive>` can read: the time and clock, the date, the battery and power, what
+What a `when`, a `<drive>` and keys or a clip `by` an input can read: the time and clock, the date, the battery and power, what
 is playing and how far through it, the sound playing on the PC, and how far the lock screen has
 faded after the user woke it. The names are in [attributes.md](attributes.md). A scene shows no
 text; put text over it with a component.
