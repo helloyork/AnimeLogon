@@ -23,6 +23,19 @@ export function holdingTool(): Key | '' {
   return '';
 }
 
-const follow = () => holdStageFor(holdingTool());
+// A tool can pass through none on its way to another, as the bone tool does when a mode is chosen that changes the
+// selection: the clock is let go only once that has settled, so that it does not play on for an instant between them.
+let settling = false;
+function follow() {
+  const tool = holdingTool();
+  if (tool) holdStageFor(tool);
+  else if (!settling) {
+    settling = true;
+    queueMicrotask(() => {
+      settling = false;
+      holdStageFor(holdingTool());
+    });
+  }
+}
 onArea(follow);
 onBones(follow);
